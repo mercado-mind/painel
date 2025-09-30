@@ -59,10 +59,10 @@ Deno.serve(async (req) => {
       console.info('Token refreshed successfully');
     }
 
-    // Fetch campaigns from Mercado Livre API using seller ID
-    console.info('Fetching seller promotions campaigns for seller:', sellerId);
-    const campaignsResponse = await fetch(
-      `https://api.mercadolibre.com/seller-promotions/users/${sellerId}/campaigns`,
+    // Fetch promotions from Mercado Livre API using seller ID
+    console.info('Fetching seller promotions for seller:', sellerId);
+    const response = await fetch(
+      `https://api.mercadolibre.com/seller-promotions/users/${sellerId}/promotions`,
       {
         headers: {
           'Authorization': `Bearer ${accessToken}`,
@@ -71,27 +71,27 @@ Deno.serve(async (req) => {
       }
     );
 
-    if (!campaignsResponse.ok) {
-      const errorText = await campaignsResponse.text();
-      console.error('Failed to fetch campaigns:', campaignsResponse.status, errorText);
-      throw new Error(`Failed to fetch campaigns: ${campaignsResponse.status}`);
+    if (!response.ok) {
+      const errorText = await response.text();
+      console.error('Failed to fetch promotions:', response.status, errorText);
+      throw new Error(`Failed to fetch promotions: ${response.status} - ${errorText}`);
     }
 
-    const campaignsData = await campaignsResponse.json();
-    console.info('Campaigns fetched:', campaignsData);
+    const promotionsData = await response.json();
+    console.info('Promotions fetched:', promotionsData);
 
     // Transform the response to a standardized format
-    const campaigns = (campaignsData.results || []).map((campaign: any) => ({
-      id: campaign.id,
-      name: campaign.name,
-      status: campaign.status,
-      start_date: campaign.start_date,
-      end_date: campaign.end_date,
-      eligible_items_count: campaign.eligible_items_count || 0,
-      participating_items_count: campaign.participating_items_count || 0
+    const campaigns = (promotionsData.results || []).map((p: any) => ({
+      id: p.id,
+      name: p.name,
+      status: p.status,
+      type: p.type,
+      start_date: p.start_date,
+      end_date: p.end_date,
+      items_count: p.items?.length || 0
     }));
 
-    console.info(`Processed ${campaigns.length} campaigns`);
+    console.info(`Processed ${campaigns.length} promotions`);
 
     return new Response(
       JSON.stringify({ campaigns }),
