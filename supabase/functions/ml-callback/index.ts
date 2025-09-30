@@ -20,14 +20,10 @@ serve(async (req) => {
 
     console.log("Exchanging code for tokens...");
 
-    // Get the origin from the request headers
-    const origin = req.headers.get('origin') || req.headers.get('referer') || '';
-    const baseUrl = origin.replace(/\/$/, ''); // Remove trailing slash if present
-
     // Exchange code for access token
     const clientId = "5362514263882913";
     const clientSecret = "fw5NU1kaH6VJ9JpjyAbyzh3qe2xQOUPo";
-    const redirectUri = `${baseUrl}/callback`;
+    const redirectUri = "https://n8n.srv1017607.hstgr.cloud/rest/oauth2-credential/callback";
 
     const tokenResponse = await fetch("https://api.mercadolibre.com/oauth/token", {
       method: "POST",
