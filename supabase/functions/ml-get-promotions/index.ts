@@ -23,10 +23,10 @@ Deno.serve(async (req) => {
 
     console.info('Fetching promotions for owner:', owner_id);
 
-    // Get access token for this owner
+    // Get access token and ml_user_id for this owner
     const { data: tokenData, error: tokenError } = await supabase
       .from('ml_tokens')
-      .select('access_token, expires_at, refresh_token')
+      .select('access_token, expires_at, refresh_token, ml_user_id')
       .eq('owner_id', owner_id)
       .single();
 
@@ -36,6 +36,7 @@ Deno.serve(async (req) => {
     }
 
     let accessToken = tokenData.access_token;
+    const sellerId = tokenData.ml_user_id;
 
     // Check if token is expired
     const expiresAt = new Date(tokenData.expires_at);
@@ -58,10 +59,10 @@ Deno.serve(async (req) => {
       console.info('Token refreshed successfully');
     }
 
-    // Fetch campaigns from Mercado Livre API
-    console.info('Fetching seller promotions campaigns...');
+    // Fetch campaigns from Mercado Livre API using seller ID
+    console.info('Fetching seller promotions campaigns for seller:', sellerId);
     const campaignsResponse = await fetch(
-      'https://api.mercadolibre.com/seller-promotions/campaigns',
+      `https://api.mercadolibre.com/seller-promotions/users/${sellerId}/campaigns`,
       {
         headers: {
           'Authorization': `Bearer ${accessToken}`,
