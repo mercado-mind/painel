@@ -1,0 +1,10 @@
+project_id = "cesatohbarlbsfohtedh"
+
+[functions.ml-callback]
+verify_jwt = false
+
+[functions.ml-verify-auth]
+verify_jwt = false
+
+[functions.ml-get-listings]
+verify_jwt = false
