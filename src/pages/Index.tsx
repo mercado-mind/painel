@@ -31,8 +31,34 @@ const Index = () => {
     } else if (authResult === "failed") {
       setAuthStatus("failed");
       setSearchParams({});
+    } else {
+      // Check for existing session on page load
+      checkExistingSession();
     }
   }, [searchParams, setSearchParams]);
+
+  const checkExistingSession = async () => {
+    setIsLoading(true);
+    try {
+      const { data, error } = await supabase.functions.invoke("ml-get-listings");
+      
+      if (error) {
+        // No valid session found
+        setAuthStatus("not_connected");
+        return;
+      }
+      
+      if (data.items) {
+        setAuthStatus("success");
+        setListings(data.items);
+      }
+    } catch (error: any) {
+      console.error("Session check error:", error);
+      setAuthStatus("not_connected");
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
   const fetchListings = async () => {
     setIsLoading(true);

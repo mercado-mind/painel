@@ -34,12 +34,40 @@ serve(async (req) => {
       throw new Error("No authentication token found");
     }
 
+    // Check if token is expired
+    const now = new Date();
+    const expiresAt = new Date(tokenData.expires_at);
+    
+    let accessToken = tokenData.access_token;
+    
+    if (now >= expiresAt) {
+      console.log("Access token expired, refreshing...");
+      
+      // Call refresh token function
+      const refreshResponse = await fetch(
+        `${Deno.env.get("SUPABASE_URL")}/functions/v1/ml-refresh-token`,
+        {
+          headers: {
+            Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`,
+          },
+        }
+      );
+
+      if (!refreshResponse.ok) {
+        throw new Error("Failed to refresh access token");
+      }
+
+      const refreshData = await refreshResponse.json();
+      accessToken = refreshData.access_token;
+      console.log("Token refreshed successfully");
+    }
+
     console.log("Fetching user info...");
 
     // Get user ID
     const userResponse = await fetch("https://api.mercadolibre.com/users/me", {
       headers: {
-        Authorization: `Bearer ${tokenData.access_token}`,
+        Authorization: `Bearer ${accessToken}`,
       },
     });
 
@@ -58,7 +86,7 @@ serve(async (req) => {
       `https://api.mercadolibre.com/users/${userId}/items/search?status=active`,
       {
         headers: {
-          Authorization: `Bearer ${tokenData.access_token}`,
+          Authorization: `Bearer ${accessToken}`,
         },
       }
     );
@@ -82,7 +110,7 @@ serve(async (req) => {
           `https://api.mercadolibre.com/items/${itemId}`,
           {
             headers: {
-              Authorization: `Bearer ${tokenData.access_token}`,
+              Authorization: `Bearer ${accessToken}`,
             },
           }
         );

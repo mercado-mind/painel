@@ -1,0 +1,100 @@
+import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+};
+
+serve(async (req) => {
+  if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+
+  try {
+    const supabase = createClient(
+      Deno.env.get("SUPABASE_URL") ?? "",
+      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
+    );
+
+    // Get the most recent token from database
+    const { data: tokenData, error: dbError } = await supabase
+      .from("ml_tokens")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (dbError) {
+      console.error("Database error:", dbError);
+      throw new Error(`Database error: ${dbError.message}`);
+    }
+
+    if (!tokenData) {
+      throw new Error("No authentication token found");
+    }
+
+    console.log("Refreshing token for user:", tokenData.user_id);
+
+    const clientId = "7078539183895729";
+    const clientSecret = "NnvV3w0ihK1GfWLHVI9a4GkYWrpCw1ry";
+
+    // Refresh the access token
+    const tokenResponse = await fetch("https://api.mercadolibre.com/oauth/token", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        client_id: clientId,
+        client_secret: clientSecret,
+        refresh_token: tokenData.refresh_token,
+      }),
+    });
+
+    if (!tokenResponse.ok) {
+      const errorText = await tokenResponse.text();
+      console.error("Token refresh failed:", errorText);
+      throw new Error("Failed to refresh token");
+    }
+
+    const newTokenData = await tokenResponse.json();
+    console.log("Token refreshed successfully");
+
+    // Calculate new expiration time
+    const expiresAt = new Date(Date.now() + newTokenData.expires_in * 1000);
+
+    // Update tokens in database
+    const { error: updateError } = await supabase
+      .from("ml_tokens")
+      .update({
+        access_token: newTokenData.access_token,
+        refresh_token: newTokenData.refresh_token,
+        expires_at: expiresAt.toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("user_id", tokenData.user_id);
+
+    if (updateError) {
+      console.error("Failed to update tokens:", updateError);
+      throw new Error("Failed to update tokens in database");
+    }
+
+    console.log("Tokens updated in database");
+
+    return new Response(
+      JSON.stringify({ 
+        access_token: newTokenData.access_token,
+        success: true 
+      }),
+      { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+    );
+  } catch (error: any) {
+    console.error("Error in ml-refresh-token:", error);
+    return new Response(
+      JSON.stringify({ error: error.message }),
+      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+    );
+  }
+});

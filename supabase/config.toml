@@ -11,3 +11,6 @@ verify_jwt = false
 
 [functions.ml-get-listings]
 verify_jwt = false
+
+[functions.ml-refresh-token]
+verify_jwt = false
