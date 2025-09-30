@@ -48,6 +48,7 @@ const Index = () => {
   const [loadingCampaigns, setLoadingCampaigns] = useState(false);
   const [itemPromotions, setItemPromotions] = useState<Map<string, ItemPromotion[]>>(new Map());
   const [loadingItemPromotions, setLoadingItemPromotions] = useState(false);
+  const [dataLoaded, setDataLoaded] = useState(false); // Track if data has been loaded
   const { toast } = useToast();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -80,6 +81,9 @@ const Index = () => {
   useEffect(() => {
     if (!user) return;
 
+    // Only check session if we haven't loaded data yet
+    if (dataLoaded) return;
+
     // Check if we're returning from OAuth callback
     const authResult = searchParams.get("auth");
     if (authResult === "success") {
@@ -95,10 +99,10 @@ const Index = () => {
       // Check for existing session on page load
       checkExistingSession();
     }
-  }, [user, searchParams, setSearchParams]);
+  }, [user, searchParams, setSearchParams, dataLoaded]);
 
   const checkExistingSession = async () => {
-    if (!user) return;
+    if (!user || dataLoaded) return;
     
     console.log("checkExistingSession: Starting session check");
     setIsLoading(true);
@@ -118,6 +122,7 @@ const Index = () => {
         console.log("checkExistingSession: Session valid, items found:", data.items.length);
         setAuthStatus("success");
         setListings(data.items);
+        setDataLoaded(true); // Mark data as loaded
         // Fetch promotions for each item
         fetchItemPromotions(data.items);
       }
@@ -142,6 +147,7 @@ const Index = () => {
       
       if (data.items) {
         setListings(data.items);
+        setDataLoaded(true); // Mark data as loaded
         // Fetch promotions for each item
         fetchItemPromotions(data.items);
       }
@@ -230,6 +236,9 @@ const Index = () => {
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
+    setDataLoaded(false); // Reset data loaded flag
+    setListings([]);
+    setItemPromotions(new Map());
     toast({
       title: "Logged out",
       description: "You have been logged out successfully",
