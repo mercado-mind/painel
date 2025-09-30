@@ -1,0 +1,126 @@
+import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+};
+
+serve(async (req) => {
+  if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+
+  try {
+    const { owner_id, item_id } = await req.json();
+
+    if (!owner_id || !item_id) {
+      throw new Error("owner_id and item_id are required");
+    }
+
+    const supabase = createClient(
+      Deno.env.get("SUPABASE_URL") ?? "",
+      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
+    );
+
+    console.log("Fetching promotions for item:", item_id);
+
+    // Get the most recent token from database for this owner
+    const { data: tokenData, error: dbError } = await supabase
+      .from("ml_tokens")
+      .select("*")
+      .eq("owner_id", owner_id)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (dbError) {
+      console.error("Database error:", dbError);
+      throw new Error(`Database error: ${dbError.message}`);
+    }
+
+    if (!tokenData) {
+      throw new Error("No authentication token found");
+    }
+
+    // Check if token is expired
+    const now = new Date();
+    const expiresAt = new Date(tokenData.expires_at);
+    
+    let accessToken = tokenData.access_token;
+    
+    if (now >= expiresAt) {
+      console.log("Access token expired, refreshing...");
+      
+      // Call refresh token function
+      const refreshResponse = await fetch(
+        `${Deno.env.get("SUPABASE_URL")}/functions/v1/ml-refresh-token`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ owner_id }),
+        }
+      );
+
+      if (!refreshResponse.ok) {
+        throw new Error("Failed to refresh access token");
+      }
+
+      const refreshData = await refreshResponse.json();
+      accessToken = refreshData.access_token;
+      console.log("Token refreshed successfully");
+    }
+
+    // Get item promotions from Mercado Livre API
+    const promotionsResponse = await fetch(
+      `https://api.mercadolibre.com/seller-promotions/items/${item_id}?app_version=v2`,
+      {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      }
+    );
+
+    if (!promotionsResponse.ok) {
+      const errorText = await promotionsResponse.text();
+      console.error("Failed to fetch item promotions:", errorText);
+      
+      // If the item has no promotions, return empty array instead of error
+      if (promotionsResponse.status === 404) {
+        return new Response(
+          JSON.stringify({ promotions: [] }),
+          { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+      
+      throw new Error("Failed to fetch item promotions");
+    }
+
+    const promotionsData = await promotionsResponse.json();
+    console.log("Item promotions fetched:", promotionsData);
+
+    // Transform the response
+    const promotions = (promotionsData.campaigns || []).map((campaign: any) => ({
+      id: campaign.id,
+      name: campaign.name,
+      type: campaign.type,
+      status: campaign.status,
+      start_date: campaign.start_date,
+      end_date: campaign.end_date,
+    }));
+
+    return new Response(
+      JSON.stringify({ promotions }),
+      { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+    );
+  } catch (error: any) {
+    console.error("Error in ml-get-item-promotions:", error);
+    return new Response(
+      JSON.stringify({ error: error.message }),
+      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+    );
+  }
+});

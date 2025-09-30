@@ -47,6 +47,15 @@ interface PromotionItem {
   thumbnail?: string;
 }
 
+interface ItemPromotion {
+  id: string;
+  name: string;
+  type: string;
+  status: string;
+  start_date: string;
+  end_date: string;
+}
+
 const Index = () => {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -61,6 +70,8 @@ const Index = () => {
   const [eligibleItems, setEligibleItems] = useState<PromotionItem[]>([]);
   const [participatingItems, setParticipatingItems] = useState<PromotionItem[]>([]);
   const [loadingPromotionDetails, setLoadingPromotionDetails] = useState(false);
+  const [itemPromotions, setItemPromotions] = useState<Map<string, ItemPromotion[]>>(new Map());
+  const [loadingItemPromotions, setLoadingItemPromotions] = useState(false);
   const { toast } = useToast();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -153,6 +164,8 @@ const Index = () => {
       
       if (data.items) {
         setListings(data.items);
+        // Fetch promotions for each item
+        fetchItemPromotions(data.items);
       }
     } catch (error: any) {
       console.error("Error fetching listings:", error);
@@ -163,6 +176,38 @@ const Index = () => {
       });
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const fetchItemPromotions = async (items: ListingItem[]) => {
+    if (!user || items.length === 0) return;
+    
+    setLoadingItemPromotions(true);
+    const promotionsMap = new Map<string, ItemPromotion[]>();
+    
+    try {
+      // Fetch promotions for all items in parallel
+      const promotionPromises = items.map(item =>
+        supabase.functions.invoke("ml-get-item-promotions", {
+          body: { owner_id: user.id, item_id: item.id }
+        }).then(response => ({ itemId: item.id, response }))
+      );
+
+      const results = await Promise.all(promotionPromises);
+
+      results.forEach(({ itemId, response }) => {
+        if (!response.error && response.data?.promotions) {
+          promotionsMap.set(itemId, response.data.promotions);
+        } else {
+          promotionsMap.set(itemId, []);
+        }
+      });
+
+      setItemPromotions(promotionsMap);
+    } catch (error: any) {
+      console.error("Error fetching item promotions:", error);
+    } finally {
+      setLoadingItemPromotions(false);
     }
   };
 
@@ -362,27 +407,71 @@ const Index = () => {
                   </div>
                 ) : listings.length > 0 ? (
                   <div className="space-y-3">
-                    {listings.map((item) => (
-                      <div
-                        key={item.id}
-                        className="flex items-center justify-between p-4 border rounded-lg hover:bg-muted/50 transition-colors"
-                      >
-                        <div className="space-y-1 flex-1">
-                          <p className="font-medium">{item.title}</p>
-                          <div className="flex items-center gap-2">
-                            <Badge variant="secondary">{item.id}</Badge>
+                    {listings.map((item) => {
+                      const promotions = itemPromotions.get(item.id) || [];
+                      
+                      return (
+                        <div
+                          key={item.id}
+                          className="p-4 border rounded-lg hover:bg-muted/50 transition-colors space-y-3"
+                        >
+                          <div className="flex items-center justify-between">
+                            <div className="space-y-1 flex-1">
+                              <p className="font-medium">{item.title}</p>
+                              <div className="flex items-center gap-2">
+                                <Badge variant="secondary">{item.id}</Badge>
+                              </div>
+                            </div>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => handleViewCampaigns(item.id)}
+                            >
+                              <TrendingUp className="mr-2 h-4 w-4" />
+                              Ver campanhas
+                            </Button>
+                          </div>
+
+                          {/* Item Promotions Section */}
+                          <div className="border-t pt-3">
+                            <h4 className="text-sm font-semibold mb-2 flex items-center gap-2">
+                              <Gift className="h-4 w-4 text-primary" />
+                              Campanhas ativas
+                            </h4>
+                            {loadingItemPromotions ? (
+                              <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                                Carregando...
+                              </div>
+                            ) : promotions.length > 0 ? (
+                              <div className="space-y-2">
+                                {promotions.map((promotion) => (
+                                  <div
+                                    key={promotion.id}
+                                    className="text-sm p-2 bg-muted/30 rounded"
+                                  >
+                                    <div className="flex items-center justify-between mb-1">
+                                      <span className="font-medium">{promotion.name}</span>
+                                      <Badge variant="outline" className="text-xs">
+                                        {promotion.status}
+                                      </Badge>
+                                    </div>
+                                    <div className="text-xs text-muted-foreground space-y-0.5">
+                                      <p>Tipo: {promotion.type}</p>
+                                      <p>Período: {promotion.start_date} - {promotion.end_date}</p>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <p className="text-sm text-muted-foreground">
+                                Nenhuma promoção disponível para este item
+                              </p>
+                            )}
                           </div>
                         </div>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => handleViewCampaigns(item.id)}
-                        >
-                          <TrendingUp className="mr-2 h-4 w-4" />
-                          Ver campanhas
-                        </Button>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 ) : (
                   <p className="text-center py-12 text-muted-foreground">No active listings found</p>

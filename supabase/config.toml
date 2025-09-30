@@ -26,3 +26,6 @@ verify_jwt = false
 
 [functions.ml-get-campaign-participating]
 verify_jwt = false
+
+[functions.ml-get-item-promotions]
+verify_jwt = false
