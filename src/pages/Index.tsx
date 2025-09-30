@@ -100,6 +100,7 @@ const Index = () => {
   const checkExistingSession = async () => {
     if (!user) return;
     
+    console.log("checkExistingSession: Starting session check");
     setIsLoading(true);
     try {
       const { data, error } = await supabase.functions.invoke("ml-get-listings", {
@@ -108,13 +109,17 @@ const Index = () => {
       
       if (error) {
         // No valid session found
+        console.log("checkExistingSession: No valid session", error);
         setAuthStatus("not_connected");
         return;
       }
       
       if (data.items) {
+        console.log("checkExistingSession: Session valid, items found:", data.items.length);
         setAuthStatus("success");
         setListings(data.items);
+        // Fetch promotions for each item
+        fetchItemPromotions(data.items);
       }
     } catch (error: any) {
       console.error("Session check error:", error);
