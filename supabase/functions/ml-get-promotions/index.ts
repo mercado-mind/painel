@@ -62,7 +62,7 @@ Deno.serve(async (req) => {
     // Fetch promotions from Mercado Livre API using seller ID
     console.info('Fetching seller promotions for seller:', sellerId);
     const response = await fetch(
-      `https://api.mercadolibre.com/seller-promotions/users/${sellerId}/promotions`,
+      `https://api.mercadolibre.com/seller-promotions/users/${sellerId}/promotions?app_version=v2`,
       {
         headers: {
           'Authorization': `Bearer ${accessToken}`,
