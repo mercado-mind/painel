@@ -11,9 +11,9 @@ serve(async (req) => {
   }
 
   try {
-    const clientId = "731688841947902";
-    const redirectUri = encodeURIComponent("https://n8n.srv1017607.hstgr.cloud/rest/oauth2-credential/callback");
-    const authUrl = `https://auth.mercadolivre.com.br/authorization?response_type=code&client_id=${clientId}&redirect_uri=${redirectUri}`;
+    const clientId = "7078539183895729";
+    const redirectUri = encodeURIComponent("https://cesatohbarlbsfohtedh.supabase.co/functions/v1/ml-oauth-callback");
+    const authUrl = `https://auth.mercadolivre.com.br/authorization?response_type=code&client_id=${clientId}&redirect_uri=${redirectUri}&prompt=login&state=secure123`;
     
     return new Response(
       JSON.stringify({ callback_url: authUrl }),

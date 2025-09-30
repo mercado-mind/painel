@@ -23,9 +23,9 @@ serve(async (req) => {
     console.log("Exchanging code for tokens...");
 
     // Exchange code for access token
-    const clientId = "731688841947902";
-    const clientSecret = "dstYKJLcuyvEo3766T6kgLQyqSYdqpOa";
-    const redirectUri = "https://n8n.srv1017607.hstgr.cloud/rest/oauth2-credential/callback";
+    const clientId = "7078539183895729";
+    const clientSecret = "NnvV3w0ihK1GfWLHVI9a4GkYWrpCw1ry";
+    const redirectUri = "https://cesatohbarlbsfohtedh.supabase.co/functions/v1/ml-oauth-callback";
 
     const tokenResponse = await fetch("https://api.mercadolibre.com/oauth/token", {
       method: "POST",
