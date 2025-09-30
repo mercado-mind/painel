@@ -18,9 +18,6 @@ verify_jwt = false
 [functions.ml-get-campaigns]
 verify_jwt = false
 
-[functions.ml-get-promotions]
-verify_jwt = false
-
 [functions.ml-get-campaign-eligible]
 verify_jwt = false
 

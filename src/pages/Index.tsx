@@ -29,24 +29,6 @@ interface CampaignsData {
   promotion_campaigns: Campaign[];
 }
 
-interface Promotion {
-  id: string;
-  name: string;
-  status: string;
-  start_date: string;
-  end_date: string;
-  eligible_items_count: number;
-  participating_items_count: number;
-}
-
-interface PromotionItem {
-  id: string;
-  title: string;
-  price: number;
-  available_quantity: number;
-  thumbnail?: string;
-}
-
 interface ItemPromotion {
   id: string;
   name: string;
@@ -64,12 +46,6 @@ const Index = () => {
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [campaignsData, setCampaignsData] = useState<CampaignsData | null>(null);
   const [loadingCampaigns, setLoadingCampaigns] = useState(false);
-  const [promotions, setPromotions] = useState<Promotion[]>([]);
-  const [loadingPromotions, setLoadingPromotions] = useState(false);
-  const [selectedPromotion, setSelectedPromotion] = useState<Promotion | null>(null);
-  const [eligibleItems, setEligibleItems] = useState<PromotionItem[]>([]);
-  const [participatingItems, setParticipatingItems] = useState<PromotionItem[]>([]);
-  const [loadingPromotionDetails, setLoadingPromotionDetails] = useState(false);
   const [itemPromotions, setItemPromotions] = useState<Map<string, ItemPromotion[]>>(new Map());
   const [loadingItemPromotions, setLoadingItemPromotions] = useState(false);
   const { toast } = useToast();
@@ -108,9 +84,8 @@ const Index = () => {
     const authResult = searchParams.get("auth");
     if (authResult === "success") {
       setAuthStatus("success");
-      // Automatically fetch listings and promotions after successful auth
+      // Automatically fetch listings after successful auth
       fetchListings();
-      fetchPromotions();
       // Clean up URL
       setSearchParams({});
     } else if (authResult === "failed") {
@@ -140,8 +115,6 @@ const Index = () => {
       if (data.items) {
         setAuthStatus("success");
         setListings(data.items);
-        // Also fetch promotions if we have a valid session
-        fetchPromotions();
       }
     } catch (error: any) {
       console.error("Session check error:", error);
@@ -272,69 +245,6 @@ const Index = () => {
       setSelectedItemId(null);
     } finally {
       setLoadingCampaigns(false);
-    }
-  };
-
-  const fetchPromotions = async () => {
-    if (!user) return;
-    
-    setLoadingPromotions(true);
-    try {
-      const { data, error } = await supabase.functions.invoke("ml-get-promotions", {
-        body: { owner_id: user.id }
-      });
-      
-      if (error) throw error;
-      
-      if (data.campaigns) {
-        setPromotions(data.campaigns);
-      }
-    } catch (error: any) {
-      console.error("Error fetching promotions:", error);
-      toast({
-        title: "Erro",
-        description: error.message || "Falha ao buscar promoções",
-        variant: "destructive",
-      });
-    } finally {
-      setLoadingPromotions(false);
-    }
-  };
-
-  const handleViewPromotionDetails = async (promotion: Promotion) => {
-    if (!user) return;
-    
-    setSelectedPromotion(promotion);
-    setLoadingPromotionDetails(true);
-    setEligibleItems([]);
-    setParticipatingItems([]);
-
-    try {
-      // Fetch eligible and participating items in parallel
-      const [eligibleResponse, participatingResponse] = await Promise.all([
-        supabase.functions.invoke("ml-get-campaign-eligible", {
-          body: { campaign_id: promotion.id, owner_id: user.id }
-        }),
-        supabase.functions.invoke("ml-get-campaign-participating", {
-          body: { campaign_id: promotion.id, owner_id: user.id }
-        })
-      ]);
-
-      if (eligibleResponse.error) throw eligibleResponse.error;
-      if (participatingResponse.error) throw participatingResponse.error;
-
-      setEligibleItems(eligibleResponse.data?.items || []);
-      setParticipatingItems(participatingResponse.data?.items || []);
-    } catch (error: any) {
-      console.error("Error fetching promotion details:", error);
-      toast({
-        title: "Erro",
-        description: error.message || "Falha ao buscar detalhes da promoção",
-        variant: "destructive",
-      });
-      setSelectedPromotion(null);
-    } finally {
-      setLoadingPromotionDetails(false);
     }
   };
 
@@ -478,53 +388,6 @@ const Index = () => {
                 )}
               </CardContent>
             </Card>
-
-            <Card>
-              <CardHeader>
-                <CardTitle>Promoções</CardTitle>
-                <CardDescription>Campanhas disponíveis na sua conta</CardDescription>
-              </CardHeader>
-              <CardContent>
-                {loadingPromotions ? (
-                  <div className="flex items-center justify-center py-12">
-                    <Loader2 className="h-8 w-8 animate-spin text-primary" />
-                  </div>
-                ) : promotions.length > 0 ? (
-                  <div className="space-y-3">
-                    {promotions.map((promotion) => (
-                      <div
-                        key={promotion.id}
-                        className="flex items-center justify-between p-4 border rounded-lg hover:bg-muted/50 transition-colors"
-                      >
-                        <div className="space-y-2 flex-1">
-                          <div className="flex items-center gap-2">
-                            <p className="font-medium">{promotion.name}</p>
-                            <Badge variant={promotion.status === "active" ? "default" : "secondary"}>
-                              {promotion.status}
-                            </Badge>
-                          </div>
-                          <div className="flex items-center gap-4 text-sm text-muted-foreground">
-                            <span>{promotion.start_date} - {promotion.end_date}</span>
-                            <span>Elegíveis: {promotion.eligible_items_count}</span>
-                            <span>Participantes: {promotion.participating_items_count}</span>
-                          </div>
-                        </div>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => handleViewPromotionDetails(promotion)}
-                        >
-                          <Gift className="mr-2 h-4 w-4" />
-                          Ver detalhes
-                        </Button>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-center py-12 text-muted-foreground">Nenhuma promoção encontrada</p>
-                )}
-              </CardContent>
-            </Card>
           </>
         )}
 
@@ -611,101 +474,6 @@ const Index = () => {
                 </div>
               </div>
             ) : null}
-          </DialogContent>
-        </Dialog>
-
-        <Dialog open={selectedPromotion !== null} onOpenChange={() => setSelectedPromotion(null)}>
-          <DialogContent className="max-w-4xl max-h-[80vh] overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle>{selectedPromotion?.name}</DialogTitle>
-              <DialogDescription>
-                Detalhes da campanha - {selectedPromotion?.start_date} até {selectedPromotion?.end_date}
-              </DialogDescription>
-            </DialogHeader>
-
-            {loadingPromotionDetails ? (
-              <div className="flex items-center justify-center py-12">
-                <Loader2 className="h-8 w-8 animate-spin text-primary" />
-              </div>
-            ) : (
-              <div className="space-y-6">
-                {/* Participating Items */}
-                <div>
-                  <h3 className="text-lg font-semibold mb-3 flex items-center gap-2">
-                    <CheckCircle className="h-5 w-5 text-green-600" />
-                    Anúncios Participantes ({participatingItems.length})
-                  </h3>
-                  {participatingItems.length > 0 ? (
-                    <div className="grid gap-3">
-                      {participatingItems.map((item) => (
-                        <div
-                          key={item.id}
-                          className="flex items-center gap-3 p-3 border rounded-lg bg-muted/30"
-                        >
-                          {item.thumbnail && (
-                            <img 
-                              src={item.thumbnail} 
-                              alt={item.title}
-                              className="w-16 h-16 object-cover rounded"
-                            />
-                          )}
-                          <div className="flex-1">
-                            <p className="font-medium">{item.title}</p>
-                            <div className="flex items-center gap-3 text-sm text-muted-foreground mt-1">
-                              <span>R$ {item.price.toFixed(2)}</span>
-                              <span>Qtd: {item.available_quantity}</span>
-                              <Badge variant="outline">{item.id}</Badge>
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-sm text-muted-foreground py-4">
-                      Nenhum anúncio participante
-                    </p>
-                  )}
-                </div>
-
-                {/* Eligible Items */}
-                <div>
-                  <h3 className="text-lg font-semibold mb-3 flex items-center gap-2">
-                    <AlertCircle className="h-5 w-5 text-blue-600" />
-                    Anúncios Elegíveis ({eligibleItems.length})
-                  </h3>
-                  {eligibleItems.length > 0 ? (
-                    <div className="grid gap-3">
-                      {eligibleItems.map((item) => (
-                        <div
-                          key={item.id}
-                          className="flex items-center gap-3 p-3 border rounded-lg bg-muted/30"
-                        >
-                          {item.thumbnail && (
-                            <img 
-                              src={item.thumbnail} 
-                              alt={item.title}
-                              className="w-16 h-16 object-cover rounded"
-                            />
-                          )}
-                          <div className="flex-1">
-                            <p className="font-medium">{item.title}</p>
-                            <div className="flex items-center gap-3 text-sm text-muted-foreground mt-1">
-                              <span>R$ {item.price.toFixed(2)}</span>
-                              <span>Qtd: {item.available_quantity}</span>
-                              <Badge variant="outline">{item.id}</Badge>
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-sm text-muted-foreground py-4">
-                      Nenhum anúncio elegível
-                    </p>
-                  )}
-                </div>
-              </div>
-            )}
           </DialogContent>
         </Dialog>
       </div>
