@@ -11,7 +11,7 @@ serve(async (req) => {
   }
 
   try {
-    const clientId = "5362514263882913";
+    const clientId = "731688841947902";
     const redirectUri = encodeURIComponent("https://n8n.srv1017607.hstgr.cloud/rest/oauth2-credential/callback");
     const authUrl = `https://auth.mercadolivre.com.br/authorization?response_type=code&client_id=${clientId}&redirect_uri=${redirectUri}`;
     
