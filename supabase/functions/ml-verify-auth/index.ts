@@ -11,13 +11,8 @@ serve(async (req) => {
   }
 
   try {
-    const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-    
-    // Construct the callback URL for the edge function
-    const callbackUrl = `${supabaseUrl}/functions/v1/ml-oauth-callback`;
-    
     const clientId = "5362514263882913";
-    const redirectUri = encodeURIComponent(callbackUrl);
+    const redirectUri = encodeURIComponent("https://n8n.srv1017607.hstgr.cloud/rest/oauth2-credential/callback");
     const authUrl = `https://auth.mercadolivre.com.br/authorization?response_type=code&client_id=${clientId}&redirect_uri=${redirectUri}`;
     
     return new Response(

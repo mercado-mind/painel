@@ -25,7 +25,7 @@ serve(async (req) => {
     // Exchange code for access token
     const clientId = "5362514263882913";
     const clientSecret = "fw5NU1kaH6VJ9JpjyAbyzh3qe2xQOUPo";
-    const redirectUri = `${url.origin}/ml-oauth-callback`;
+    const redirectUri = "https://n8n.srv1017607.hstgr.cloud/rest/oauth2-credential/callback";
 
     const tokenResponse = await fetch("https://api.mercadolibre.com/oauth/token", {
       method: "POST",
