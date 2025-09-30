@@ -102,15 +102,17 @@ serve(async (req) => {
     const promotionsData = await promotionsResponse.json();
     console.log("Item promotions fetched:", promotionsData);
 
-    // Transform the response
-    const promotions = (promotionsData.campaigns || []).map((campaign: any) => ({
-      id: campaign.id,
-      name: campaign.name,
+    // Transform the response - API returns array directly
+    const promotions = (Array.isArray(promotionsData) ? promotionsData : []).map((campaign: any) => ({
+      id: campaign.id || `${campaign.type}-${Date.now()}`,
+      name: campaign.name || campaign.type || 'Sem nome',
       type: campaign.type,
       status: campaign.status,
-      start_date: campaign.start_date,
-      end_date: campaign.end_date,
+      start_date: campaign.start_date || '',
+      end_date: campaign.finish_date || campaign.end_date || '',
     }));
+
+    console.log("Transformed promotions:", promotions);
 
     return new Response(
       JSON.stringify({ promotions }),
