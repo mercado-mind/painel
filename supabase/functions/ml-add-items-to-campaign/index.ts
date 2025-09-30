@@ -107,10 +107,11 @@ Deno.serve(async (req) => {
     let participatingItemIds: string[] = [];
     if (campaignItemsResponse.ok) {
       const campaignItemsData = await campaignItemsResponse.json();
+      // Only consider items that are already started or pending, not candidates
       participatingItemIds = campaignItemsData.results
-        ?.filter((item: any) => item.status !== 'finished')
+        ?.filter((item: any) => item.status === 'started' || item.status === 'pending')
         .map((item: any) => item.id) || [];
-      console.log(`Found ${participatingItemIds.length} items already in campaign`);
+      console.log(`Found ${participatingItemIds.length} items already active/pending in campaign`);
     }
 
     // Process each item to get promotion details
@@ -152,6 +153,8 @@ Deno.serve(async (req) => {
           continue;
         }
 
+        console.log(`Found campaign promo for item ${itemId}:`, JSON.stringify(campaignPromo));
+
         // Prepare payload based on campaign subtype
         const payload: any = {
           promotion_id: campaign_id,
@@ -163,6 +166,8 @@ Deno.serve(async (req) => {
           payload.deal_price = campaignPromo.suggested_discounted_price || campaignPromo.price;
           payload.top_deal_price = campaignPromo.min_discounted_price || (payload.deal_price * 0.9);
         }
+
+        console.log(`Adding item ${itemId} with payload:`, JSON.stringify(payload));
 
         // Add item to campaign
         const addResponse = await fetch(
