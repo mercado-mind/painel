@@ -49,6 +49,7 @@ const Index = () => {
   const [itemPromotions, setItemPromotions] = useState<Map<string, ItemPromotion[]>>(new Map());
   const [loadingItemPromotions, setLoadingItemPromotions] = useState(false);
   const [dataLoaded, setDataLoaded] = useState(false); // Track if data has been loaded
+  const [addingToCampaign, setAddingToCampaign] = useState<string | null>(null);
   const { toast } = useToast();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -190,7 +191,11 @@ const Index = () => {
       results.forEach(({ itemId, response }) => {
         if (!response.error && response.data?.promotions) {
           console.log("Setting promotions for", itemId, ":", response.data.promotions);
-          promotionsMap.set(itemId, response.data.promotions);
+          // Filter out PRICE_DISCOUNT promotions
+          const filteredPromotions = response.data.promotions.filter(
+            (promo: ItemPromotion) => promo.type !== 'PRICE_DISCOUNT'
+          );
+          promotionsMap.set(itemId, filteredPromotions);
         } else {
           console.log("No promotions or error for", itemId, response.error);
           promotionsMap.set(itemId, []);
@@ -270,6 +275,37 @@ const Index = () => {
       setSelectedItemId(null);
     } finally {
       setLoadingCampaigns(false);
+    }
+  };
+
+  const handleAddToCampaign = async (campaignId: string) => {
+    if (!user) return;
+
+    setAddingToCampaign(campaignId);
+    try {
+      const { data, error } = await supabase.functions.invoke("ml-add-items-to-campaign", {
+        body: { campaign_id: campaignId, owner_id: user.id }
+      });
+
+      if (error) throw error;
+
+      toast({
+        title: "Sucesso",
+        description: `${data.added_count} itens adicionados à campanha com preço sugerido`,
+      });
+
+      // Refresh data
+      setDataLoaded(false);
+      await fetchListings();
+    } catch (error: any) {
+      console.error("Error adding items to campaign:", error);
+      toast({
+        title: "Erro",
+        description: error.message || "Falha ao adicionar itens à campanha",
+        variant: "destructive",
+      });
+    } finally {
+      setAddingToCampaign(null);
     }
   };
 
@@ -378,7 +414,7 @@ const Index = () => {
                                 <Loader2 className="h-3 w-3 animate-spin" />
                                 Carregando...
                               </div>
-                            ) : promotions.length > 0 ? (
+                           ) : promotions.length > 0 ? (
                               <div className="space-y-2">
                                 {promotions.map((promotion) => (
                                   <div
@@ -387,9 +423,25 @@ const Index = () => {
                                   >
                                     <div className="flex items-center justify-between mb-1">
                                       <span className="font-medium">{promotion.name}</span>
-                                      <Badge variant="outline" className="text-xs">
-                                        {promotion.status}
-                                      </Badge>
+                                      <div className="flex items-center gap-2">
+                                        <Badge variant="outline" className="text-xs">
+                                          {promotion.status}
+                                        </Badge>
+                                        {promotion.status === 'candidate' && promotion.type === 'SELLER_CAMPAIGN' && (
+                                          <Button
+                                            size="sm"
+                                            variant="outline"
+                                            onClick={() => handleAddToCampaign(promotion.id)}
+                                            disabled={addingToCampaign === promotion.id}
+                                          >
+                                            {addingToCampaign === promotion.id ? (
+                                              <Loader2 className="h-3 w-3 animate-spin" />
+                                            ) : (
+                                              "Adicionar na campanha"
+                                            )}
+                                          </Button>
+                                        )}
+                                      </div>
                                     </div>
                                     <div className="text-xs text-muted-foreground space-y-0.5">
                                       <p>Tipo: {promotion.type}</p>
