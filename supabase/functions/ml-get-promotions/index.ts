@@ -15,7 +15,17 @@ Deno.serve(async (req) => {
     const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
     const supabase = createClient(supabaseUrl, supabaseKey);
 
-    const { owner_id } = await req.json();
+    // Parse request body
+    let body;
+    try {
+      const text = await req.text();
+      body = text ? JSON.parse(text) : {};
+    } catch (e) {
+      console.error('Failed to parse request body:', e);
+      throw new Error('Invalid request body');
+    }
+
+    const { owner_id } = body;
 
     if (!owner_id) {
       throw new Error('owner_id is required');
@@ -28,7 +38,9 @@ Deno.serve(async (req) => {
       .from('ml_tokens')
       .select('access_token, expires_at, refresh_token, ml_user_id')
       .eq('owner_id', owner_id)
-      .single();
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
 
     if (tokenError || !tokenData) {
       console.error('No tokens found for owner:', owner_id);
