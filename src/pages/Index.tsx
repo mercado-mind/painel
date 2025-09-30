@@ -153,29 +153,40 @@ const Index = () => {
   };
 
   const fetchItemPromotions = async (items: ListingItem[]) => {
-    if (!user || items.length === 0) return;
+    if (!user || items.length === 0) {
+      console.log("fetchItemPromotions: No user or items", { user: !!user, itemsCount: items.length });
+      return;
+    }
     
+    console.log("fetchItemPromotions: Starting fetch for", items.length, "items");
     setLoadingItemPromotions(true);
     const promotionsMap = new Map<string, ItemPromotion[]>();
     
     try {
       // Fetch promotions for all items in parallel
-      const promotionPromises = items.map(item =>
-        supabase.functions.invoke("ml-get-item-promotions", {
+      const promotionPromises = items.map(item => {
+        console.log("Fetching promotions for item:", item.id);
+        return supabase.functions.invoke("ml-get-item-promotions", {
           body: { owner_id: user.id, item_id: item.id }
-        }).then(response => ({ itemId: item.id, response }))
-      );
+        }).then(response => {
+          console.log("Promotion response for", item.id, ":", response);
+          return { itemId: item.id, response };
+        });
+      });
 
       const results = await Promise.all(promotionPromises);
 
       results.forEach(({ itemId, response }) => {
         if (!response.error && response.data?.promotions) {
+          console.log("Setting promotions for", itemId, ":", response.data.promotions);
           promotionsMap.set(itemId, response.data.promotions);
         } else {
+          console.log("No promotions or error for", itemId, response.error);
           promotionsMap.set(itemId, []);
         }
       });
 
+      console.log("Final promotions map:", promotionsMap);
       setItemPromotions(promotionsMap);
     } catch (error: any) {
       console.error("Error fetching item promotions:", error);
