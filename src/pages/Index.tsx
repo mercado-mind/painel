@@ -24,6 +24,7 @@ const Index = () => {
     const authResult = searchParams.get("auth");
     if (authResult === "success") {
       setAuthStatus("success");
+      // Automatically fetch listings after successful auth
       fetchListings();
       // Clean up URL
       setSearchParams({});
@@ -57,7 +58,7 @@ const Index = () => {
 
   const handleLogin = () => {
     const clientId = "5362514263882913";
-    const redirectUri = encodeURIComponent("https://n8n.srv1017607.hstgr.cloud/rest/oauth2-credential/callback");
+    const redirectUri = encodeURIComponent(`${window.location.origin}/callback`);
     const authUrl = `https://auth.mercadolivre.com.br/authorization?response_type=code&client_id=${clientId}&redirect_uri=${redirectUri}`;
     
     window.location.href = authUrl;
