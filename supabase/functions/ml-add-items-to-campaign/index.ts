@@ -29,7 +29,7 @@ Deno.serve(async (req) => {
     // Get ML access token
     const { data: tokenData, error: tokenError } = await supabase
       .from('ml_tokens')
-      .select('access_token, expires_at')
+      .select('access_token, expires_at, ml_user_id')
       .eq('owner_id', owner_id)
       .single();
 
@@ -62,107 +62,146 @@ Deno.serve(async (req) => {
       accessToken = refreshData.access_token;
     }
 
-    // Get eligible items for the campaign
-    console.log('Fetching eligible items...');
-    const eligibleResponse = await fetch(
-      `https://api.mercadolibre.com/seller-promotions/campaigns/${campaign_id}/eligible_items`,
+    // Get user's active listings
+    console.log('Fetching active listings...');
+    const listingsResponse = await fetch(
+      `https://api.mercadolibre.com/users/${tokenData.ml_user_id}/items/search?status=active&limit=50`,
       {
         headers: {
           'Authorization': `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
         },
       }
     );
 
-    if (!eligibleResponse.ok) {
-      const errorText = await eligibleResponse.text();
-      console.error('Error fetching eligible items:', errorText);
+    if (!listingsResponse.ok) {
+      const errorText = await listingsResponse.text();
+      console.error('Error fetching listings:', errorText);
       return new Response(
-        JSON.stringify({ error: 'Failed to fetch eligible items', details: errorText }),
-        { status: eligibleResponse.status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        JSON.stringify({ error: 'Failed to fetch listings', details: errorText }),
+        { status: listingsResponse.status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
-    const eligibleData = await eligibleResponse.json();
-    console.log(`Found ${eligibleData.results?.length || 0} eligible items`);
+    const listingsData = await listingsResponse.json();
+    const itemIds = listingsData.results || [];
+    console.log(`Found ${itemIds.length} active items`);
 
-    if (!eligibleData.results || eligibleData.results.length === 0) {
+    if (itemIds.length === 0) {
       return new Response(
-        JSON.stringify({ message: 'No eligible items found', added_count: 0 }),
+        JSON.stringify({ message: 'No active items found', added_count: 0 }),
         { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
     // Get items already participating in the campaign
-    console.log('Fetching participating items...');
-    const participatingResponse = await fetch(
-      `https://api.mercadolibre.com/seller-promotions/campaigns/${campaign_id}/items`,
+    console.log('Fetching campaign items...');
+    const campaignItemsResponse = await fetch(
+      `https://api.mercadolibre.com/seller-promotions/promotions/${campaign_id}/items?promotion_type=SELLER_CAMPAIGN&app_version=v2`,
       {
         headers: {
           'Authorization': `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
         },
       }
     );
 
     let participatingItemIds: string[] = [];
-    if (participatingResponse.ok) {
-      const participatingData = await participatingResponse.json();
-      participatingItemIds = participatingData.results?.map((item: any) => item.id) || [];
+    if (campaignItemsResponse.ok) {
+      const campaignItemsData = await campaignItemsResponse.json();
+      participatingItemIds = campaignItemsData.results
+        ?.filter((item: any) => item.status !== 'finished')
+        .map((item: any) => item.id) || [];
       console.log(`Found ${participatingItemIds.length} items already in campaign`);
     }
 
-    // Filter out items already in the campaign
-    const itemsToAdd = eligibleData.results.filter(
-      (item: any) => !participatingItemIds.includes(item.id)
-    );
+    // Process each item to get promotion details
+    let addedCount = 0;
+    const errors: any[] = [];
 
-    console.log(`Will add ${itemsToAdd.length} new items to campaign`);
+    for (const itemId of itemIds) {
+      try {
+        // Skip if already in campaign
+        if (participatingItemIds.includes(itemId)) {
+          console.log(`Item ${itemId} already in campaign, skipping`);
+          continue;
+        }
 
-    if (itemsToAdd.length === 0) {
-      return new Response(
-        JSON.stringify({ message: 'All eligible items are already in the campaign', added_count: 0 }),
-        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
-    }
+        // Get item promotions to find candidate status and suggested price
+        const promotionsResponse = await fetch(
+          `https://api.mercadolibre.com/seller-promotions/items/${itemId}?app_version=v2`,
+          {
+            headers: {
+              'Authorization': `Bearer ${accessToken}`,
+            },
+          }
+        );
 
-    // Prepare items to add with suggested price
-    const itemsPayload = itemsToAdd.map((item: any) => ({
-      item_id: item.id,
-      price: item.suggested_discounted_price || item.price,
-    }));
+        if (!promotionsResponse.ok) {
+          console.error(`Failed to get promotions for item ${itemId}`);
+          continue;
+        }
 
-    // Add items to campaign
-    console.log('Adding items to campaign...');
-    const addResponse = await fetch(
-      `https://api.mercadolibre.com/seller-promotions/campaigns/${campaign_id}/items`,
-      {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ items: itemsPayload }),
+        const promotions = await promotionsResponse.json();
+        
+        // Find the campaign in the promotions
+        const campaignPromo = promotions.find((p: any) => 
+          p.id === campaign_id && p.status === 'candidate'
+        );
+
+        if (!campaignPromo) {
+          console.log(`Item ${itemId} is not a candidate for campaign ${campaign_id}`);
+          continue;
+        }
+
+        // Prepare payload based on campaign subtype
+        const payload: any = {
+          promotion_id: campaign_id,
+          promotion_type: 'SELLER_CAMPAIGN',
+        };
+
+        // For FLEXIBLE_PERCENTAGE campaigns, we need to include prices
+        if (campaignPromo.sub_type === 'FLEXIBLE_PERCENTAGE') {
+          payload.deal_price = campaignPromo.suggested_discounted_price || campaignPromo.price;
+          payload.top_deal_price = campaignPromo.min_discounted_price || (payload.deal_price * 0.9);
+        }
+
+        // Add item to campaign
+        const addResponse = await fetch(
+          `https://api.mercadolibre.com/seller-promotions/items/${itemId}?app_version=v2`,
+          {
+            method: 'POST',
+            headers: {
+              'Authorization': `Bearer ${accessToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(payload),
+          }
+        );
+
+        if (addResponse.ok) {
+          addedCount++;
+          console.log(`Successfully added item ${itemId} to campaign`);
+        } else {
+          const errorText = await addResponse.text();
+          console.error(`Failed to add item ${itemId}:`, errorText);
+          errors.push({ item_id: itemId, error: errorText });
+        }
+
+        // Small delay to avoid rate limiting
+        await new Promise(resolve => setTimeout(resolve, 200));
+
+      } catch (error: any) {
+        console.error(`Error processing item ${itemId}:`, error);
+        errors.push({ item_id: itemId, error: error.message });
       }
-    );
-
-    if (!addResponse.ok) {
-      const errorText = await addResponse.text();
-      console.error('Error adding items to campaign:', errorText);
-      return new Response(
-        JSON.stringify({ error: 'Failed to add items to campaign', details: errorText }),
-        { status: addResponse.status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
     }
 
-    const addResult = await addResponse.json();
-    console.log(`Successfully added ${itemsToAdd.length} items to campaign`);
+    console.log(`Successfully added ${addedCount} items to campaign`);
 
     return new Response(
       JSON.stringify({
-        message: 'Items added successfully',
-        added_count: itemsToAdd.length,
-        details: addResult,
+        message: `Added ${addedCount} items to campaign`,
+        added_count: addedCount,
+        errors: errors.length > 0 ? errors : undefined,
       }),
       { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );

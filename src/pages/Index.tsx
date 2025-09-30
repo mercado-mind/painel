@@ -294,9 +294,8 @@ const Index = () => {
         description: `${data.added_count} itens adicionados à campanha com preço sugerido`,
       });
 
-      // Refresh data
-      setDataLoaded(false);
-      await fetchListings();
+      // Refresh promotions data
+      await fetchItemPromotions(listings);
     } catch (error: any) {
       console.error("Error adding items to campaign:", error);
       toast({
