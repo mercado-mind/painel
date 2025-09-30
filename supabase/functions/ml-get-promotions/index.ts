@@ -71,39 +71,14 @@ Deno.serve(async (req) => {
       console.info('Token refreshed successfully');
     }
 
-    // Fetch promotions from Mercado Livre API using seller ID
-    console.info('Fetching seller promotions for seller:', sellerId);
-    const response = await fetch(
-      `https://api.mercadolibre.com/seller-promotions/users/${sellerId}/promotions?app_version=v2`,
-      {
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
-          'Accept': 'application/json'
-        }
-      }
-    );
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.error('Failed to fetch promotions:', response.status, errorText);
-      throw new Error(`Failed to fetch promotions: ${response.status} - ${errorText}`);
-    }
-
-    const promotionsData = await response.json();
-    console.info('Promotions fetched:', promotionsData);
-
-    // Transform the response to a standardized format
-    const campaigns = (promotionsData.results || []).map((p: any) => ({
-      id: p.id,
-      name: p.name,
-      status: p.status,
-      type: p.type,
-      start_date: p.start_date,
-      end_date: p.end_date,
-      items_count: p.items?.length || 0
-    }));
-
-    console.info(`Processed ${campaigns.length} promotions`);
+    // Note: Mercado Livre API does not provide a general endpoint to list all seller promotions
+    // The only way to check promotions is per item using: /seller-promotions/items/{ITEM_ID}
+    // This is handled by the ml-get-item-promotions function
+    // Returning empty array here as this endpoint doesn't exist in the ML API
+    console.info('Note: ML API does not support listing all seller promotions directly');
+    console.info('Use ml-get-item-promotions to check promotions for specific items');
+    
+    const campaigns: any[] = [];
 
     return new Response(
       JSON.stringify({ campaigns }),
