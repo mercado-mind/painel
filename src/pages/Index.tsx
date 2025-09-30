@@ -1,12 +1,13 @@
 import { useState, useEffect } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { supabase } from "@/integrations/supabase/client";
-import { Loader2, ShoppingBag, CheckCircle, XCircle, AlertCircle, TrendingUp } from "lucide-react";
+import { Loader2, ShoppingBag, CheckCircle, XCircle, AlertCircle, TrendingUp, LogOut } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import { useSearchParams } from "react-router-dom";
+import type { User } from "@supabase/supabase-js";
 
 interface ListingItem {
   id: string;
@@ -29,6 +30,7 @@ interface CampaignsData {
 }
 
 const Index = () => {
+  const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [authStatus, setAuthStatus] = useState<"not_connected" | "success" | "failed">("not_connected");
   const [listings, setListings] = useState<ListingItem[]>([]);
@@ -36,9 +38,37 @@ const Index = () => {
   const [campaignsData, setCampaignsData] = useState<CampaignsData | null>(null);
   const [loadingCampaigns, setLoadingCampaigns] = useState(false);
   const { toast } = useToast();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
   useEffect(() => {
+    // Set up auth state listener
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(
+      (_event, session) => {
+        setUser(session?.user ?? null);
+        
+        if (!session?.user) {
+          // User logged out
+          navigate("/auth");
+        }
+      }
+    );
+
+    // Check for existing session
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setUser(session?.user ?? null);
+      
+      if (!session?.user) {
+        navigate("/auth");
+      }
+    });
+
+    return () => subscription.unsubscribe();
+  }, [navigate]);
+
+  useEffect(() => {
+    if (!user) return;
+
     // Check if we're returning from OAuth callback
     const authResult = searchParams.get("auth");
     if (authResult === "success") {
@@ -54,12 +84,16 @@ const Index = () => {
       // Check for existing session on page load
       checkExistingSession();
     }
-  }, [searchParams, setSearchParams]);
+  }, [user, searchParams, setSearchParams]);
 
   const checkExistingSession = async () => {
+    if (!user) return;
+    
     setIsLoading(true);
     try {
-      const { data, error } = await supabase.functions.invoke("ml-get-listings");
+      const { data, error } = await supabase.functions.invoke("ml-get-listings", {
+        body: { owner_id: user.id }
+      });
       
       if (error) {
         // No valid session found
@@ -80,9 +114,13 @@ const Index = () => {
   };
 
   const fetchListings = async () => {
+    if (!user) return;
+    
     setIsLoading(true);
     try {
-      const { data, error } = await supabase.functions.invoke("ml-get-listings");
+      const { data, error } = await supabase.functions.invoke("ml-get-listings", {
+        body: { owner_id: user.id }
+      });
       
       if (error) throw error;
       
@@ -102,8 +140,12 @@ const Index = () => {
   };
 
   const handleLogin = async () => {
+    if (!user) return;
+    
     try {
-      const { data } = await supabase.functions.invoke("ml-verify-auth");
+      const { data } = await supabase.functions.invoke("ml-verify-auth", {
+        body: { owner_id: user.id }
+      });
       const callbackUrl = data?.callback_url;
       
       if (callbackUrl) {
@@ -125,14 +167,24 @@ const Index = () => {
     }
   };
 
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+    toast({
+      title: "Logged out",
+      description: "You have been logged out successfully",
+    });
+  };
+
   const handleViewCampaigns = async (itemId: string) => {
+    if (!user) return;
+    
     setSelectedItemId(itemId);
     setLoadingCampaigns(true);
     setCampaignsData(null);
 
     try {
       const { data, error } = await supabase.functions.invoke("ml-get-campaigns", {
-        body: { item_id: itemId }
+        body: { item_id: itemId, owner_id: user.id }
       });
 
       if (error) throw error;
@@ -154,9 +206,15 @@ const Index = () => {
   return (
     <div className="min-h-screen bg-background p-6">
       <div className="max-w-4xl mx-auto space-y-8">
-        <div className="text-center space-y-4">
-          <h1 className="text-4xl font-bold text-foreground">Mercado Livre Integration</h1>
-          <p className="text-muted-foreground">Manage your active listings</p>
+        <div className="flex items-center justify-between">
+          <div className="text-center flex-1 space-y-4">
+            <h1 className="text-4xl font-bold text-foreground">Mercado Livre Integration</h1>
+            <p className="text-muted-foreground">Manage your active listings</p>
+          </div>
+          <Button variant="outline" size="sm" onClick={handleLogout}>
+            <LogOut className="mr-2 h-4 w-4" />
+            Logout
+          </Button>
         </div>
 
         <Card>

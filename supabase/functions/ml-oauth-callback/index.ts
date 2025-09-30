@@ -6,6 +6,7 @@ serve(async (req) => {
     const url = new URL(req.url);
     const code = url.searchParams.get("code");
     const error = url.searchParams.get("error");
+    const state = url.searchParams.get("state"); // owner_id
 
     // Get the frontend origin from environment or default
     const frontendUrl = Deno.env.get("FRONTEND_URL") || url.origin;
@@ -19,6 +20,13 @@ serve(async (req) => {
       console.error("No authorization code received");
       return Response.redirect(`${frontendUrl}/?auth=failed`, 302);
     }
+
+    if (!state) {
+      console.error("No owner_id (state) received");
+      return Response.redirect(`${frontendUrl}/?auth=failed`, 302);
+    }
+
+    const ownerId = state;
 
     console.log("Exchanging code for tokens...");
 
@@ -76,10 +84,14 @@ serve(async (req) => {
     const { error: dbError } = await supabase
       .from("ml_tokens")
       .upsert({
-        user_id: userData.id.toString(),
+        owner_id: ownerId,
+        ml_user_id: userData.id.toString(),
         access_token: tokenData.access_token,
         refresh_token: tokenData.refresh_token,
         expires_at: expiresAt.toISOString(),
+        ml_user_data: userData,
+      }, {
+        onConflict: 'owner_id,ml_user_id'
       });
 
     if (dbError) {

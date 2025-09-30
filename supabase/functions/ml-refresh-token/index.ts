@@ -12,15 +12,22 @@ serve(async (req) => {
   }
 
   try {
+    const { owner_id } = await req.json();
+
+    if (!owner_id) {
+      throw new Error("owner_id is required");
+    }
+
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
     );
 
-    // Get the most recent token from database
+    // Get the most recent token from database for this owner
     const { data: tokenData, error: dbError } = await supabase
       .from("ml_tokens")
       .select("*")
+      .eq("owner_id", owner_id)
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle();
@@ -34,7 +41,7 @@ serve(async (req) => {
       throw new Error("No authentication token found");
     }
 
-    console.log("Refreshing token for user:", tokenData.user_id);
+    console.log("Refreshing token for ML user:", tokenData.ml_user_id);
 
     const clientId = "7078539183895729";
     const clientSecret = "NnvV3w0ihK1GfWLHVI9a4GkYWrpCw1ry";
@@ -74,7 +81,7 @@ serve(async (req) => {
         expires_at: expiresAt.toISOString(),
         updated_at: new Date().toISOString(),
       })
-      .eq("user_id", tokenData.user_id);
+      .eq("id", tokenData.id);
 
     if (updateError) {
       console.error("Failed to update tokens:", updateError);

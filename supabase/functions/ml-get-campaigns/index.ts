@@ -12,10 +12,14 @@ serve(async (req) => {
   }
 
   try {
-    const { item_id } = await req.json();
+    const { item_id, owner_id } = await req.json();
 
     if (!item_id) {
       throw new Error("item_id is required");
+    }
+
+    if (!owner_id) {
+      throw new Error("owner_id is required");
     }
 
     console.log("Fetching campaigns for item:", item_id);
@@ -25,10 +29,11 @@ serve(async (req) => {
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
     );
 
-    // Get the most recent token from database
+    // Get the most recent token from database for this owner
     const { data: tokenData, error: dbError } = await supabase
       .from("ml_tokens")
       .select("*")
+      .eq("owner_id", owner_id)
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle();
@@ -55,9 +60,12 @@ serve(async (req) => {
       const refreshResponse = await fetch(
         `${Deno.env.get("SUPABASE_URL")}/functions/v1/ml-refresh-token`,
         {
+          method: "POST",
           headers: {
             Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`,
+            "Content-Type": "application/json",
           },
+          body: JSON.stringify({ owner_id }),
         }
       );
 
