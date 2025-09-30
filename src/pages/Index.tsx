@@ -3,8 +3,9 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { supabase } from "@/integrations/supabase/client";
-import { Loader2, ShoppingBag, CheckCircle, XCircle } from "lucide-react";
+import { Loader2, ShoppingBag, CheckCircle, XCircle, AlertCircle } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { useSearchParams } from "react-router-dom";
 
 interface ListingItem {
   id: string;
@@ -13,31 +14,24 @@ interface ListingItem {
 
 const Index = () => {
   const [isLoading, setIsLoading] = useState(false);
-  const [authStatus, setAuthStatus] = useState<"idle" | "success" | "failed">("idle");
+  const [authStatus, setAuthStatus] = useState<"not_connected" | "success" | "failed">("not_connected");
   const [listings, setListings] = useState<ListingItem[]>([]);
   const { toast } = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   useEffect(() => {
-    checkAuthStatus();
-  }, []);
-
-  const checkAuthStatus = async () => {
-    try {
-      const { data, error } = await supabase.functions.invoke("ml-verify-auth");
-      
-      if (error) throw error;
-      
-      if (data.authenticated) {
-        setAuthStatus("success");
-        fetchListings();
-      } else {
-        setAuthStatus("failed");
-      }
-    } catch (error) {
-      console.error("Error checking auth:", error);
-      setAuthStatus("idle");
+    // Check if we're returning from OAuth callback
+    const authResult = searchParams.get("auth");
+    if (authResult === "success") {
+      setAuthStatus("success");
+      fetchListings();
+      // Clean up URL
+      setSearchParams({});
+    } else if (authResult === "failed") {
+      setAuthStatus("failed");
+      setSearchParams({});
     }
-  };
+  }, [searchParams, setSearchParams]);
 
   const fetchListings = async () => {
     setIsLoading(true);
@@ -63,7 +57,7 @@ const Index = () => {
 
   const handleLogin = () => {
     const clientId = "5362514263882913";
-    const redirectUri = encodeURIComponent("https://n8n.srv1017607.hstgr.cloud/rest/oauth2-credential/callback");
+    const redirectUri = encodeURIComponent(`${window.location.origin}/callback`);
     const authUrl = `https://auth.mercadolivre.com.br/authorization?response_type=code&client_id=${clientId}&redirect_uri=${redirectUri}`;
     
     window.location.href = authUrl;
@@ -83,28 +77,38 @@ const Index = () => {
             <CardDescription>Connect your Mercado Livre account</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="flex items-center gap-3">
-              {authStatus === "idle" && (
+            {authStatus === "not_connected" && (
+              <div className="space-y-4">
+                <div className="flex items-center gap-2 text-muted-foreground">
+                  <AlertCircle className="h-5 w-5" />
+                  <span className="font-medium">Not connected yet</span>
+                </div>
                 <Button onClick={handleLogin} className="w-full" size="lg">
                   <ShoppingBag className="mr-2 h-5 w-5" />
                   Login with Mercado Livre
                 </Button>
-              )}
-              
-              {authStatus === "success" && (
-                <div className="flex items-center gap-2 text-green-600">
-                  <CheckCircle className="h-5 w-5" />
-                  <span className="font-medium">Authentication successful</span>
-                </div>
-              )}
-              
-              {authStatus === "failed" && (
+              </div>
+            )}
+            
+            {authStatus === "success" && (
+              <div className="flex items-center gap-2 text-green-600">
+                <CheckCircle className="h-5 w-5" />
+                <span className="font-medium">Authentication successful</span>
+              </div>
+            )}
+            
+            {authStatus === "failed" && (
+              <div className="space-y-4">
                 <div className="flex items-center gap-2 text-destructive">
                   <XCircle className="h-5 w-5" />
                   <span className="font-medium">Authentication failed</span>
                 </div>
-              )}
-            </div>
+                <Button onClick={handleLogin} className="w-full" size="lg" variant="outline">
+                  <ShoppingBag className="mr-2 h-5 w-5" />
+                  Try Again
+                </Button>
+              </div>
+            )}
           </CardContent>
         </Card>
 
