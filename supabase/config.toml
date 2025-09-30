@@ -1,5 +1,8 @@
 project_id = "cesatohbarlbsfohtedh"
 
+[functions.ml-oauth-callback]
+verify_jwt = false
+
 [functions.ml-callback]
 verify_jwt = false
 

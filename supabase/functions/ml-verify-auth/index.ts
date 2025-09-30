@@ -1,5 +1,4 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -12,52 +11,23 @@ serve(async (req) => {
   }
 
   try {
-    const supabase = createClient(
-      Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
-    );
-
-    // Get the most recent token from database
-    const { data: tokenData, error: dbError } = await supabase
-      .from("ml_tokens")
-      .select("*")
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-
-    if (dbError) {
-      console.error("Database error:", dbError);
-      throw new Error(`Database error: ${dbError.message}`);
-    }
-
-    if (!tokenData) {
-      console.log("No tokens found in database");
-      return new Response(
-        JSON.stringify({ authenticated: false }),
-        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-    }
-
-    console.log("Found token, verifying with Mercado Livre...");
-
-    // Verify token with Mercado Livre API
-    const response = await fetch("https://api.mercadolibre.com/users/me", {
-      headers: {
-        Authorization: `Bearer ${tokenData.access_token}`,
-      },
-    });
-
-    const authenticated = response.ok;
-    console.log("Authentication status:", authenticated);
-
+    const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+    
+    // Construct the callback URL for the edge function
+    const callbackUrl = `${supabaseUrl}/functions/v1/ml-oauth-callback`;
+    
+    const clientId = "5362514263882913";
+    const redirectUri = encodeURIComponent(callbackUrl);
+    const authUrl = `https://auth.mercadolivre.com.br/authorization?response_type=code&client_id=${clientId}&redirect_uri=${redirectUri}`;
+    
     return new Response(
-      JSON.stringify({ authenticated }),
+      JSON.stringify({ callback_url: authUrl }),
       { headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   } catch (error: any) {
     console.error("Error in ml-verify-auth:", error);
     return new Response(
-      JSON.stringify({ error: error.message, authenticated: false }),
+      JSON.stringify({ error: error.message }),
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
