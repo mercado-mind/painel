@@ -2,8 +2,9 @@ import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { supabase } from "@/integrations/supabase/client";
-import { Loader2, ShoppingBag, CheckCircle, XCircle, AlertCircle } from "lucide-react";
+import { Loader2, ShoppingBag, CheckCircle, XCircle, AlertCircle, TrendingUp } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useSearchParams } from "react-router-dom";
 
@@ -12,10 +13,28 @@ interface ListingItem {
   title: string;
 }
 
+interface Campaign {
+  id: string;
+  name?: string;
+  description?: string;
+  status: string;
+  budget?: string | null;
+  type: "ads" | "promotion";
+}
+
+interface CampaignsData {
+  item_id: string;
+  ads_campaigns: Campaign[];
+  promotion_campaigns: Campaign[];
+}
+
 const Index = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [authStatus, setAuthStatus] = useState<"not_connected" | "success" | "failed">("not_connected");
   const [listings, setListings] = useState<ListingItem[]>([]);
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const [campaignsData, setCampaignsData] = useState<CampaignsData | null>(null);
+  const [loadingCampaigns, setLoadingCampaigns] = useState(false);
   const { toast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -106,6 +125,32 @@ const Index = () => {
     }
   };
 
+  const handleViewCampaigns = async (itemId: string) => {
+    setSelectedItemId(itemId);
+    setLoadingCampaigns(true);
+    setCampaignsData(null);
+
+    try {
+      const { data, error } = await supabase.functions.invoke("ml-get-campaigns", {
+        body: { item_id: itemId }
+      });
+
+      if (error) throw error;
+
+      setCampaignsData(data);
+    } catch (error: any) {
+      console.error("Error fetching campaigns:", error);
+      toast({
+        title: "Erro",
+        description: error.message || "Falha ao buscar campanhas",
+        variant: "destructive",
+      });
+      setSelectedItemId(null);
+    } finally {
+      setLoadingCampaigns(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-background p-6">
       <div className="max-w-4xl mx-auto space-y-8">
@@ -173,12 +218,20 @@ const Index = () => {
                       key={item.id}
                       className="flex items-center justify-between p-4 border rounded-lg hover:bg-muted/50 transition-colors"
                     >
-                      <div className="space-y-1">
+                      <div className="space-y-1 flex-1">
                         <p className="font-medium">{item.title}</p>
                         <div className="flex items-center gap-2">
                           <Badge variant="secondary">{item.id}</Badge>
                         </div>
                       </div>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => handleViewCampaigns(item.id)}
+                      >
+                        <TrendingUp className="mr-2 h-4 w-4" />
+                        Ver campanhas
+                      </Button>
                     </div>
                   ))}
                 </div>
@@ -188,6 +241,92 @@ const Index = () => {
             </CardContent>
           </Card>
         )}
+
+        <Dialog open={selectedItemId !== null} onOpenChange={() => setSelectedItemId(null)}>
+          <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle>Campanhas do Anúncio</DialogTitle>
+              <DialogDescription>
+                Campanhas de Ads e Promoções associadas ao anúncio {selectedItemId}
+              </DialogDescription>
+            </DialogHeader>
+
+            {loadingCampaigns ? (
+              <div className="flex items-center justify-center py-12">
+                <Loader2 className="h-8 w-8 animate-spin text-primary" />
+              </div>
+            ) : campaignsData ? (
+              <div className="space-y-6">
+                {/* Ads Campaigns */}
+                <div>
+                  <h3 className="text-lg font-semibold mb-3">Campanhas de Ads</h3>
+                  {campaignsData.ads_campaigns.length > 0 ? (
+                    <div className="space-y-2">
+                      {campaignsData.ads_campaigns.map((campaign) => (
+                        <div
+                          key={campaign.id}
+                          className="p-3 border rounded-lg bg-muted/30"
+                        >
+                          <div className="flex items-start justify-between">
+                            <div className="space-y-1">
+                              <p className="font-medium">{campaign.name}</p>
+                              <div className="flex items-center gap-2">
+                                <Badge variant="outline">{campaign.id}</Badge>
+                                <Badge variant={campaign.status === "active" ? "default" : "secondary"}>
+                                  {campaign.status}
+                                </Badge>
+                              </div>
+                              {campaign.budget && (
+                                <p className="text-sm text-muted-foreground">
+                                  Budget: {campaign.budget}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-sm text-muted-foreground py-4">
+                      Nenhuma campanha de Ads encontrada
+                    </p>
+                  )}
+                </div>
+
+                {/* Promotion Campaigns */}
+                <div>
+                  <h3 className="text-lg font-semibold mb-3">Promoções</h3>
+                  {campaignsData.promotion_campaigns.length > 0 ? (
+                    <div className="space-y-2">
+                      {campaignsData.promotion_campaigns.map((campaign) => (
+                        <div
+                          key={campaign.id}
+                          className="p-3 border rounded-lg bg-muted/30"
+                        >
+                          <div className="flex items-start justify-between">
+                            <div className="space-y-1">
+                              <p className="font-medium">{campaign.description}</p>
+                              <div className="flex items-center gap-2">
+                                <Badge variant="outline">{campaign.id}</Badge>
+                                <Badge variant={campaign.status === "active" ? "default" : "secondary"}>
+                                  {campaign.status}
+                                </Badge>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-sm text-muted-foreground py-4">
+                      Nenhuma promoção encontrada
+                    </p>
+                  )}
+                </div>
+              </div>
+            ) : null}
+          </DialogContent>
+        </Dialog>
       </div>
     </div>
   );
