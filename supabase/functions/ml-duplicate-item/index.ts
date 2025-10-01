@@ -80,6 +80,25 @@ serve(async (req) => {
     const itemData = await itemResponse.json();
     console.log("Item data fetched successfully");
 
+    // 1.5. Get category required attributes
+    console.log(`Fetching required attributes for category ${itemData.category_id}...`);
+    const categoryResponse = await fetch(`https://api.mercadolibre.com/categories/${itemData.category_id}/attributes`, {
+      headers: {
+        'Authorization': `Bearer ${accessToken}`
+      }
+    });
+
+    let requiredAttributes: string[] = [];
+    if (categoryResponse.ok) {
+      const categoryData = await categoryResponse.json();
+      requiredAttributes = categoryData
+        .filter((attr: any) => attr.tags?.required === true)
+        .map((attr: any) => attr.id);
+      console.log(`Required attributes for category: ${requiredAttributes.join(', ')}`);
+    } else {
+      console.log("Could not fetch category attributes, will proceed with available data");
+    }
+
     // 2. Get item description
     console.log(`Fetching item description for ${item_id}...`);
     const descResponse = await fetch(`https://api.mercadolibre.com/items/${item_id}/description`, {
@@ -125,7 +144,6 @@ serve(async (req) => {
         'IS_EMERGING_BRAND',
         'IS_HIGHLIGHT_BRAND',
         'FILTRABLE_GENDER',
-        'AGE_GROUP',
         'SIZE',  // SIZE vai nas variations, não no item principal
         'SIZE_GRID_ROW_ID'  // SIZE_GRID_ROW_ID vai nas variations
       ];
@@ -151,6 +169,28 @@ serve(async (req) => {
           value_name: attr.value_name
         }));
 
+      // Check for missing required attributes and add defaults
+      const defaultValues: Record<string, string> = {
+        'AGE_GROUP': 'Adultos',
+        'GENDER': 'Sem gênero',
+        'ITEM_CONDITION': 'Novo'
+      };
+
+      for (const reqAttr of requiredAttributes) {
+        // Skip if already in filtered attributes or in variations
+        if (filtered.some((a: any) => a.id === reqAttr)) continue;
+        if (nonModifiableAttributes.includes(reqAttr)) continue;
+        if (reqAttr === 'SIZE' || reqAttr === 'SIZE_GRID_ROW_ID') continue; // These go in variations
+
+        // Add default value if available
+        if (defaultValues[reqAttr]) {
+          filtered.push({ id: reqAttr, value_name: defaultValues[reqAttr] });
+          console.log(`Added missing required attribute ${reqAttr} with default value: ${defaultValues[reqAttr]}`);
+        } else {
+          console.log(`Warning: Required attribute ${reqAttr} is missing and has no default value`);
+        }
+      }
+
       // Inject GTIN if provided and not present
       const hasGtin = filtered.some((a: any) => a.id === 'GTIN');
       if (!hasGtin && typeof gtin === 'string' && gtin.trim().length > 0) {
@@ -159,29 +199,42 @@ serve(async (req) => {
       }
 
       payload.attributes = filtered;
-      console.log(`Filtered attributes: ${payload.attributes.length} out of ${itemData.attributes.length}`);
+      console.log(`Final attributes: ${payload.attributes.length} (original: ${itemData.attributes.length})`);
     }
 
     // Add variations if the item has them (important for items with SIZE_GRID)
     if (itemData.variations && itemData.variations.length > 0) {
       console.log(`Item has ${itemData.variations.length} variations, copying them...`);
+      
       payload.variations = itemData.variations.map((variation: any) => {
         const varPayload: any = {
           price: variation.price,
           available_quantity: variation.available_quantity,
-          attribute_combinations: variation.attribute_combinations?.map((attr: any) => ({
+          attribute_combinations: []
+        };
+
+        // Copy all attribute combinations from the original variation
+        if (variation.attribute_combinations && variation.attribute_combinations.length > 0) {
+          varPayload.attribute_combinations = variation.attribute_combinations.map((attr: any) => ({
             id: attr.id,
             value_name: attr.value_name
-          })) || []
-        };
+          }));
+          console.log(`Variation with combinations: ${varPayload.attribute_combinations.map((a: any) => `${a.id}=${a.value_name}`).join(', ')}`);
+        }
 
         // Add picture IDs if they exist
         if (variation.picture_ids && variation.picture_ids.length > 0) {
           varPayload.picture_ids = variation.picture_ids;
         }
 
+        // Add seller_custom_field if exists in variation
+        if (variation.seller_custom_field) {
+          varPayload.seller_custom_field = variation.seller_custom_field;
+        }
+
         return varPayload;
       });
+      
       console.log(`Variations configured: ${payload.variations.length}`);
     }
 
@@ -239,29 +292,33 @@ serve(async (req) => {
 
       // Try to extract missing attributes list
       const missingAttrs = errors
-        .filter((e: any) => e.code === 'item.attribute.missing_conditional_required')
+        .filter((e: any) => 
+          e.code === 'item.attribute.missing_conditional_required' || 
+          e.code === 'missing.fashion_grid.grid_row_id.values' ||
+          e.code === 'missing.fashion_grid.size.values'
+        )
         .map((e: any) => e.message)
         .join("\n");
       
       if (errors.length > 0) {
-        let errorMessage = "Falha na validação do anúncio:\n\n";
+        let errorMessage = "❌ Falha na validação do anúncio:\n\n";
         
         errors.forEach((err: any) => {
-          if (err.code === 'item.attribute.missing_conditional_required') {
-            errorMessage += `⚠️ Atributos obrigatórios faltando para esta categoria.\n`;
-            errorMessage += `   ${err.message}\n\n`;
+          if (err.code.includes('missing')) {
+            errorMessage += `⚠️ Atributo obrigatório faltando: ${err.message}\n`;
           } else {
-            errorMessage += `❌ ${err.message}\n\n`;
+            errorMessage += `❌ ${err.message}\n`;
           }
         });
         
-        errorMessage += "💡 Dica: Se GTIN for obrigatório, informe-o no formulário de duplicação.";
+        errorMessage += "\n💡 Dica: Este anúncio possui atributos obrigatórios específicos da categoria que não puderam ser copiados automaticamente.";
         
         return new Response(
           JSON.stringify({ 
             error: errorMessage,
             missing_attributes_hint: missingAttrs,
             category_id: itemData.category_id,
+            required_attributes: requiredAttributes,
             validation_details: validationError 
           }),
           { 
