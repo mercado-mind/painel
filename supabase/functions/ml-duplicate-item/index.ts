@@ -12,7 +12,7 @@ serve(async (req) => {
   }
 
   try {
-    const { owner_id, item_id, new_title } = await req.json();
+    const { owner_id, item_id, new_title, gtin } = await req.json();
 
     if (!owner_id || !item_id || !new_title) {
       throw new Error("owner_id, item_id, and new_title are required");
@@ -123,7 +123,7 @@ serve(async (req) => {
         'IS_DANGEROUS_GOOD'
       ];
       
-      payload.attributes = itemData.attributes
+      const filtered = itemData.attributes
         .filter((attr: any) => {
           // Skip if attribute is in non-modifiable list
           if (nonModifiableAttributes.includes(attr.id)) {
@@ -143,7 +143,15 @@ serve(async (req) => {
           id: attr.id,
           value_name: attr.value_name
         }));
-      
+
+      // Inject GTIN if provided and not present
+      const hasGtin = filtered.some((a: any) => a.id === 'GTIN');
+      if (!hasGtin && typeof gtin === 'string' && gtin.trim().length > 0) {
+        filtered.push({ id: 'GTIN', value_name: gtin.trim() });
+        console.log('Injected GTIN from request body');
+      }
+
+      payload.attributes = filtered;
       console.log(`Filtered attributes: ${payload.attributes.length} out of ${itemData.attributes.length}`);
     }
 
@@ -198,6 +206,12 @@ serve(async (req) => {
       
       // Extract only ERROR type causes (ignore warnings)
       const errors = validationError.cause?.filter((c: any) => c.type === 'error') || [];
+
+      // Try to extract missing attributes list
+      const missingAttrs = errors
+        .filter((e: any) => e.code === 'item.attribute.missing_conditional_required')
+        .map((e: any) => e.message)
+        .join("\n");
       
       if (errors.length > 0) {
         let errorMessage = "Falha na validação do anúncio:\n\n";
@@ -211,11 +225,13 @@ serve(async (req) => {
           }
         });
         
-        errorMessage += "💡 Dica: Alguns atributos obrigatórios podem estar vazios no anúncio original. Verifique o anúncio no Mercado Livre.";
+        errorMessage += "💡 Dica: Se GTIN for obrigatório, informe-o no formulário de duplicação.";
         
         return new Response(
           JSON.stringify({ 
             error: errorMessage,
+            missing_attributes_hint: missingAttrs,
+            category_id: itemData.category_id,
             validation_details: validationError 
           }),
           { 

@@ -57,6 +57,7 @@ const Index = () => {
   const [duplicateItemId, setDuplicateItemId] = useState<string | null>(null);
   const [duplicateItemTitle, setDuplicateItemTitle] = useState("");
   const [newTitle, setNewTitle] = useState("");
+  const [newGtin, setNewGtin] = useState("");
   const { toast } = useToast();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -319,6 +320,7 @@ const Index = () => {
     setDuplicateItemId(itemId);
     setDuplicateItemTitle(itemTitle);
     setNewTitle(itemTitle);
+    setNewGtin("");
     setDuplicateDialogOpen(true);
   };
 
@@ -334,12 +336,15 @@ const Index = () => {
 
     setDuplicatingItem(duplicateItemId);
     try {
+      const body: any = { 
+        owner_id: user.id,
+        item_id: duplicateItemId,
+        new_title: newTitle.trim(),
+      };
+      if (newGtin.trim()) body.gtin = newGtin.trim();
+
       const { data, error } = await supabase.functions.invoke("ml-duplicate-item", {
-        body: { 
-          owner_id: user.id,
-          item_id: duplicateItemId,
-          new_title: newTitle.trim()
-        }
+        body
       });
 
       if (error) throw error;
@@ -353,6 +358,7 @@ const Index = () => {
       setDuplicateDialogOpen(false);
       setDuplicateItemId(null);
       setNewTitle("");
+      setNewGtin("");
       await fetchListings();
     } catch (error: any) {
       console.error("Error duplicating item:", error);
@@ -642,6 +648,18 @@ const Index = () => {
                 />
                 <p className="text-xs text-muted-foreground">
                   {newTitle.length}/60 caracteres
+                </p>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="gtin">GTIN (opcional)</Label>
+                <Input
+                  id="gtin"
+                  value={newGtin}
+                  onChange={(e) => setNewGtin(e.target.value)}
+                  placeholder="Informe o GTIN, se necessário para a categoria"
+                />
+                <p className="text-xs text-muted-foreground">
+                  Obrigatório para algumas categorias (ex.: MLB268502)
                 </p>
               </div>
             </div>
