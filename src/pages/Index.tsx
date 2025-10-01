@@ -4,8 +4,10 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
-import { Loader2, ShoppingBag, CheckCircle, XCircle, AlertCircle, TrendingUp, LogOut, Gift } from "lucide-react";
+import { Loader2, ShoppingBag, CheckCircle, XCircle, AlertCircle, TrendingUp, LogOut, Gift, Copy } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import type { User } from "@supabase/supabase-js";
 
@@ -50,6 +52,11 @@ const Index = () => {
   const [loadingItemPromotions, setLoadingItemPromotions] = useState(false);
   const [dataLoaded, setDataLoaded] = useState(false); // Track if data has been loaded
   const [addingToCampaign, setAddingToCampaign] = useState<string | null>(null);
+  const [duplicatingItem, setDuplicatingItem] = useState<string | null>(null);
+  const [duplicateDialogOpen, setDuplicateDialogOpen] = useState(false);
+  const [duplicateItemId, setDuplicateItemId] = useState<string | null>(null);
+  const [duplicateItemTitle, setDuplicateItemTitle] = useState("");
+  const [newTitle, setNewTitle] = useState("");
   const { toast } = useToast();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -308,6 +315,57 @@ const Index = () => {
     }
   };
 
+  const handleOpenDuplicateDialog = (itemId: string, itemTitle: string) => {
+    setDuplicateItemId(itemId);
+    setDuplicateItemTitle(itemTitle);
+    setNewTitle(itemTitle);
+    setDuplicateDialogOpen(true);
+  };
+
+  const handleDuplicateItem = async () => {
+    if (!user || !duplicateItemId || !newTitle.trim()) {
+      toast({
+        title: "Erro",
+        description: "Título não pode estar vazio",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setDuplicatingItem(duplicateItemId);
+    try {
+      const { data, error } = await supabase.functions.invoke("ml-duplicate-item", {
+        body: { 
+          owner_id: user.id,
+          item_id: duplicateItemId,
+          new_title: newTitle.trim()
+        }
+      });
+
+      if (error) throw error;
+
+      toast({
+        title: "Sucesso",
+        description: `Anúncio duplicado com sucesso! ID: ${data.new_item_id}`,
+      });
+
+      // Close dialog and refresh listings
+      setDuplicateDialogOpen(false);
+      setDuplicateItemId(null);
+      setNewTitle("");
+      await fetchListings();
+    } catch (error: any) {
+      console.error("Error duplicating item:", error);
+      toast({
+        title: "Erro",
+        description: error.message || "Falha ao duplicar anúncio",
+        variant: "destructive",
+      });
+    } finally {
+      setDuplicatingItem(null);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-background p-6">
       <div className="max-w-4xl mx-auto space-y-8">
@@ -392,14 +450,24 @@ const Index = () => {
                                 <Badge variant="secondary">{item.id}</Badge>
                               </div>
                             </div>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => handleViewCampaigns(item.id)}
-                            >
-                              <TrendingUp className="mr-2 h-4 w-4" />
-                              Ver campanhas
-                            </Button>
+                            <div className="flex items-center gap-2">
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => handleOpenDuplicateDialog(item.id, item.title)}
+                              >
+                                <Copy className="mr-2 h-4 w-4" />
+                                Duplicar
+                              </Button>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => handleViewCampaigns(item.id)}
+                              >
+                                <TrendingUp className="mr-2 h-4 w-4" />
+                                Ver campanhas
+                              </Button>
+                            </div>
                           </div>
 
                           {/* Item Promotions Section */}
@@ -490,66 +558,118 @@ const Index = () => {
                       {campaignsData.ads_campaigns.map((campaign) => (
                         <div
                           key={campaign.id}
-                          className="p-3 border rounded-lg bg-muted/30"
+                          className="p-3 border rounded-lg"
                         >
-                          <div className="flex items-start justify-between">
-                            <div className="space-y-1">
-                              <p className="font-medium">{campaign.name}</p>
-                              <div className="flex items-center gap-2">
-                                <Badge variant="outline">{campaign.id}</Badge>
-                                <Badge variant={campaign.status === "active" ? "default" : "secondary"}>
-                                  {campaign.status}
-                                </Badge>
-                              </div>
-                              {campaign.budget && (
-                                <p className="text-sm text-muted-foreground">
-                                  Budget: {campaign.budget}
-                                </p>
+                          <div className="flex items-center justify-between">
+                            <div>
+                              <p className="font-medium">{campaign.name || campaign.id}</p>
+                              {campaign.description && (
+                                <p className="text-sm text-muted-foreground">{campaign.description}</p>
                               )}
                             </div>
+                            <Badge>{campaign.status}</Badge>
                           </div>
+                          {campaign.budget && (
+                            <p className="text-sm text-muted-foreground mt-2">
+                              Budget: {campaign.budget}
+                            </p>
+                          )}
                         </div>
                       ))}
                     </div>
                   ) : (
-                    <p className="text-sm text-muted-foreground py-4">
-                      Nenhuma campanha de Ads encontrada
-                    </p>
+                    <p className="text-sm text-muted-foreground">Nenhuma campanha de Ads encontrada</p>
                   )}
                 </div>
 
                 {/* Promotion Campaigns */}
                 <div>
-                  <h3 className="text-lg font-semibold mb-3">Promoções</h3>
+                  <h3 className="text-lg font-semibold mb-3">Campanhas de Promoção</h3>
                   {campaignsData.promotion_campaigns.length > 0 ? (
                     <div className="space-y-2">
                       {campaignsData.promotion_campaigns.map((campaign) => (
                         <div
                           key={campaign.id}
-                          className="p-3 border rounded-lg bg-muted/30"
+                          className="p-3 border rounded-lg"
                         >
-                          <div className="flex items-start justify-between">
-                            <div className="space-y-1">
-                              <p className="font-medium">{campaign.description}</p>
-                              <div className="flex items-center gap-2">
-                                <Badge variant="outline">{campaign.id}</Badge>
-                                <Badge variant={campaign.status === "active" ? "default" : "secondary"}>
-                                  {campaign.status}
-                                </Badge>
-                              </div>
+                          <div className="flex items-center justify-between">
+                            <div>
+                              <p className="font-medium">{campaign.name || campaign.id}</p>
+                              {campaign.description && (
+                                <p className="text-sm text-muted-foreground">{campaign.description}</p>
+                              )}
                             </div>
+                            <Badge>{campaign.status}</Badge>
                           </div>
                         </div>
                       ))}
                     </div>
                   ) : (
-                    <p className="text-sm text-muted-foreground py-4">
-                      Nenhuma promoção encontrada
-                    </p>
+                    <p className="text-sm text-muted-foreground">Nenhuma campanha de promoção encontrada</p>
                   )}
                 </div>
               </div>
             ) : null}
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={duplicateDialogOpen} onOpenChange={setDuplicateDialogOpen}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Duplicar Anúncio</DialogTitle>
+              <DialogDescription>
+                Altere o título do anúncio duplicado
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-4 py-4">
+              <div className="space-y-2">
+                <Label htmlFor="original-title">Título Original</Label>
+                <Input
+                  id="original-title"
+                  value={duplicateItemTitle}
+                  disabled
+                  className="bg-muted"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="new-title">Novo Título</Label>
+                <Input
+                  id="new-title"
+                  value={newTitle}
+                  onChange={(e) => setNewTitle(e.target.value)}
+                  placeholder="Digite o novo título"
+                  maxLength={60}
+                />
+                <p className="text-xs text-muted-foreground">
+                  {newTitle.length}/60 caracteres
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="outline"
+                onClick={() => setDuplicateDialogOpen(false)}
+                disabled={duplicatingItem !== null}
+              >
+                Cancelar
+              </Button>
+              <Button
+                onClick={handleDuplicateItem}
+                disabled={duplicatingItem !== null || !newTitle.trim()}
+              >
+                {duplicatingItem ? (
+                  <>
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    Duplicando...
+                  </>
+                ) : (
+                  <>
+                    <Copy className="mr-2 h-4 w-4" />
+                    Duplicar
+                  </>
+                )}
+              </Button>
+            </div>
           </DialogContent>
         </Dialog>
       </div>
