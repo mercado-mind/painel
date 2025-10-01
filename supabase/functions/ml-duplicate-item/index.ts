@@ -120,7 +120,14 @@ serve(async (req) => {
     if (itemData.attributes && itemData.attributes.length > 0) {
       const nonModifiableAttributes = [
         'HAZMAT_TRANSPORTABILITY',
-        'IS_DANGEROUS_GOOD'
+        'IS_DANGEROUS_GOOD',
+        'IS_TOM_BRAND',
+        'IS_EMERGING_BRAND',
+        'IS_HIGHLIGHT_BRAND',
+        'FILTRABLE_GENDER',
+        'AGE_GROUP',
+        'SIZE',  // SIZE vai nas variations, não no item principal
+        'SIZE_GRID_ROW_ID'  // SIZE_GRID_ROW_ID vai nas variations
       ];
       
       const filtered = itemData.attributes
@@ -153,6 +160,29 @@ serve(async (req) => {
 
       payload.attributes = filtered;
       console.log(`Filtered attributes: ${payload.attributes.length} out of ${itemData.attributes.length}`);
+    }
+
+    // Add variations if the item has them (important for items with SIZE_GRID)
+    if (itemData.variations && itemData.variations.length > 0) {
+      console.log(`Item has ${itemData.variations.length} variations, copying them...`);
+      payload.variations = itemData.variations.map((variation: any) => {
+        const varPayload: any = {
+          price: variation.price,
+          available_quantity: variation.available_quantity,
+          attribute_combinations: variation.attribute_combinations?.map((attr: any) => ({
+            id: attr.id,
+            value_name: attr.value_name
+          })) || []
+        };
+
+        // Add picture IDs if they exist
+        if (variation.picture_ids && variation.picture_ids.length > 0) {
+          varPayload.picture_ids = variation.picture_ids;
+        }
+
+        return varPayload;
+      });
+      console.log(`Variations configured: ${payload.variations.length}`);
     }
 
     // Add shipping
