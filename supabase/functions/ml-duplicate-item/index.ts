@@ -116,14 +116,35 @@ serve(async (req) => {
       }));
     }
 
-    // Add attributes
+    // Add attributes - filter empty values and non-modifiable attributes
     if (itemData.attributes && itemData.attributes.length > 0) {
+      const nonModifiableAttributes = [
+        'HAZMAT_TRANSPORTABILITY',
+        'IS_DANGEROUS_GOOD'
+      ];
+      
       payload.attributes = itemData.attributes
-        .filter((attr: any) => !attr.value_name || attr.value_name.trim() !== "")
+        .filter((attr: any) => {
+          // Skip if attribute is in non-modifiable list
+          if (nonModifiableAttributes.includes(attr.id)) {
+            console.log(`Skipping non-modifiable attribute: ${attr.id}`);
+            return false;
+          }
+          
+          // Skip if value is empty or null
+          if (!attr.value_name || attr.value_name.trim() === "" || attr.value_name === null) {
+            console.log(`Skipping empty attribute: ${attr.id}`);
+            return false;
+          }
+          
+          return true;
+        })
         .map((attr: any) => ({
           id: attr.id,
           value_name: attr.value_name
         }));
+      
+      console.log(`Filtered attributes: ${payload.attributes.length} out of ${itemData.attributes.length}`);
     }
 
     // Add shipping
@@ -175,27 +196,37 @@ serve(async (req) => {
       const validationError = await validateResponse.json();
       console.error("Validation failed:", JSON.stringify(validationError, null, 2));
       
-      // Extract detailed error messages
-      let errorMessage = "Validation failed: ";
-      if (validationError.message) {
-        errorMessage += validationError.message;
-      }
-      if (validationError.cause && validationError.cause.length > 0) {
-        errorMessage += "\n" + validationError.cause.map((c: any) => 
-          `${c.code}: ${c.message}`
-        ).join("\n");
+      // Extract only ERROR type causes (ignore warnings)
+      const errors = validationError.cause?.filter((c: any) => c.type === 'error') || [];
+      
+      if (errors.length > 0) {
+        let errorMessage = "Falha na validação do anúncio:\n\n";
+        
+        errors.forEach((err: any) => {
+          if (err.code === 'item.attribute.missing_conditional_required') {
+            errorMessage += `⚠️ Atributos obrigatórios faltando para esta categoria.\n`;
+            errorMessage += `   ${err.message}\n\n`;
+          } else {
+            errorMessage += `❌ ${err.message}\n\n`;
+          }
+        });
+        
+        errorMessage += "💡 Dica: Alguns atributos obrigatórios podem estar vazios no anúncio original. Verifique o anúncio no Mercado Livre.";
+        
+        return new Response(
+          JSON.stringify({ 
+            error: errorMessage,
+            validation_details: validationError 
+          }),
+          { 
+            status: 400, 
+            headers: { ...corsHeaders, "Content-Type": "application/json" } 
+          }
+        );
       }
       
-      return new Response(
-        JSON.stringify({ 
-          error: errorMessage,
-          validation_details: validationError 
-        }),
-        { 
-          status: 400, 
-          headers: { ...corsHeaders, "Content-Type": "application/json" } 
-        }
-      );
+      // If only warnings, log them but continue
+      console.log("Validation warnings (continuing):", validationError.cause);
     }
 
     console.log("Validation successful");
