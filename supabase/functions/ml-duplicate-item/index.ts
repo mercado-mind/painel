@@ -12,13 +12,13 @@ serve(async (req) => {
   }
 
   try {
-    const { owner_id, item_id, new_title, gtin } = await req.json();
+    const { owner_id, item_id, new_title, gtin, manual_attributes } = await req.json();
 
     if (!owner_id || !item_id || !new_title) {
       throw new Error("owner_id, item_id, and new_title are required");
     }
 
-    console.log(`Duplicating item ${item_id} with new title: ${new_title}`);
+    console.log(`Duplicating item ${item_id} with new title: ${new_title}`, manual_attributes ? 'with manual attributes' : '');
 
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
@@ -80,7 +80,7 @@ serve(async (req) => {
     const itemData = await itemResponse.json();
     console.log("Item data fetched successfully");
 
-    // 1.5. Get category required attributes
+    // 1.5. Get category required attributes with detailed info
     console.log(`Fetching required attributes for category ${itemData.category_id}...`);
     const categoryResponse = await fetch(`https://api.mercadolibre.com/categories/${itemData.category_id}/attributes`, {
       headers: {
@@ -88,13 +88,20 @@ serve(async (req) => {
       }
     });
 
-    let requiredAttributes: string[] = [];
+    let requiredAttributesMap: Map<string, any> = new Map();
     if (categoryResponse.ok) {
       const categoryData = await categoryResponse.json();
-      requiredAttributes = categoryData
+      categoryData
         .filter((attr: any) => attr.tags?.required === true)
-        .map((attr: any) => attr.id);
-      console.log(`Required attributes for category: ${requiredAttributes.join(', ')}`);
+        .forEach((attr: any) => {
+          requiredAttributesMap.set(attr.id, {
+            name: attr.name,
+            value_type: attr.value_type,
+            values: attr.values || [],
+            allows_custom_value: attr.tags?.allows_custom_value || false
+          });
+        });
+      console.log(`Required attributes for category: ${Array.from(requiredAttributesMap.keys()).join(', ')}`);
     } else {
       console.log("Could not fetch category attributes, will proceed with available data");
     }
@@ -144,8 +151,10 @@ serve(async (req) => {
         'IS_EMERGING_BRAND',
         'IS_HIGHLIGHT_BRAND',
         'FILTRABLE_GENDER',
+        'AGE_GROUP', // ML returns "not modifiable" error for this
         'SIZE',  // SIZE vai nas variations, não no item principal
-        'SIZE_GRID_ROW_ID'  // SIZE_GRID_ROW_ID vai nas variations
+        'SIZE_GRID_ROW_ID',  // SIZE_GRID_ROW_ID vai nas variations
+        'COLOR' // COLOR vai nas variations
       ];
       
       const filtered = itemData.attributes
@@ -169,25 +178,19 @@ serve(async (req) => {
           value_name: attr.value_name
         }));
 
-      // Check for missing required attributes and add defaults
-      const defaultValues: Record<string, string> = {
-        'AGE_GROUP': 'Adultos',
-        'GENDER': 'Sem gênero',
-        'ITEM_CONDITION': 'Novo'
-      };
-
-      for (const reqAttr of requiredAttributes) {
-        // Skip if already in filtered attributes or in variations
-        if (filtered.some((a: any) => a.id === reqAttr)) continue;
-        if (nonModifiableAttributes.includes(reqAttr)) continue;
-        if (reqAttr === 'SIZE' || reqAttr === 'SIZE_GRID_ROW_ID') continue; // These go in variations
-
-        // Add default value if available
-        if (defaultValues[reqAttr]) {
-          filtered.push({ id: reqAttr, value_name: defaultValues[reqAttr] });
-          console.log(`Added missing required attribute ${reqAttr} with default value: ${defaultValues[reqAttr]}`);
-        } else {
-          console.log(`Warning: Required attribute ${reqAttr} is missing and has no default value`);
+      // Apply manual attributes if provided
+      if (manual_attributes && typeof manual_attributes === 'object') {
+        for (const [attrId, attrValue] of Object.entries(manual_attributes)) {
+          if (attrValue && typeof attrValue === 'string') {
+            // Remove existing if present
+            const existingIndex = filtered.findIndex((a: any) => a.id === attrId);
+            if (existingIndex >= 0) {
+              filtered.splice(existingIndex, 1);
+            }
+            // Add manual value
+            filtered.push({ id: attrId, value_name: attrValue });
+            console.log(`Applied manual attribute ${attrId}: ${attrValue}`);
+          }
         }
       }
 
@@ -289,36 +292,63 @@ serve(async (req) => {
       
       // Extract only ERROR type causes (ignore warnings)
       const errors = validationError.cause?.filter((c: any) => c.type === 'error') || [];
-
-      // Try to extract missing attributes list
-      const missingAttrs = errors
-        .filter((e: any) => 
-          e.code === 'item.attribute.missing_conditional_required' || 
-          e.code === 'missing.fashion_grid.grid_row_id.values' ||
-          e.code === 'missing.fashion_grid.size.values'
-        )
-        .map((e: any) => e.message)
-        .join("\n");
       
       if (errors.length > 0) {
-        let errorMessage = "❌ Falha na validação do anúncio:\n\n";
+        // Extract missing attributes that need manual input
+        const missingRequiredAttrs: any[] = [];
         
         errors.forEach((err: any) => {
-          if (err.code.includes('missing')) {
-            errorMessage += `⚠️ Atributo obrigatório faltando: ${err.message}\n`;
-          } else {
-            errorMessage += `❌ ${err.message}\n`;
+          if (err.code === 'item.attribute.missing_conditional_required' || 
+              err.code.includes('missing.fashion_grid') ||
+              err.code.includes('missing')) {
+            
+            // Try to extract attribute ID from error message
+            const attrMatch = err.message.match(/Attribute \[([^\]]+)\]/);
+            if (attrMatch) {
+              const attrId = attrMatch[1];
+              const attrInfo = requiredAttributesMap.get(attrId);
+              
+              if (attrInfo) {
+                missingRequiredAttrs.push({
+                  id: attrId,
+                  name: attrInfo.name,
+                  value_type: attrInfo.value_type,
+                  values: attrInfo.values,
+                  allows_custom_value: attrInfo.allows_custom_value,
+                  error_message: err.message
+                });
+              }
+            }
           }
         });
         
-        errorMessage += "\n💡 Dica: Este anúncio possui atributos obrigatórios específicos da categoria que não puderam ser copiados automaticamente.";
+        // If we found missing required attributes, return them for manual input
+        if (missingRequiredAttrs.length > 0) {
+          console.log(`Returning ${missingRequiredAttrs.length} missing attributes for manual input`);
+          return new Response(
+            JSON.stringify({ 
+              needs_manual_input: true,
+              missing_attributes: missingRequiredAttrs,
+              category_id: itemData.category_id,
+              item_id: item_id,
+              new_title: new_title
+            }),
+            { 
+              status: 400, 
+              headers: { ...corsHeaders, "Content-Type": "application/json" } 
+            }
+          );
+        }
+        
+        // Generic error if we couldn't extract attribute info
+        let errorMessage = "❌ Falha na validação do anúncio:\n\n";
+        errors.forEach((err: any) => {
+          errorMessage += `❌ ${err.message}\n`;
+        });
         
         return new Response(
           JSON.stringify({ 
             error: errorMessage,
-            missing_attributes_hint: missingAttrs,
-            category_id: itemData.category_id,
-            required_attributes: requiredAttributes,
             validation_details: validationError 
           }),
           { 

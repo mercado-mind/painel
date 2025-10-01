@@ -3,10 +3,17 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
 import { Loader2, ShoppingBag, CheckCircle, XCircle, AlertCircle, LogOut, Copy, Package, Target, TrendingUp as TrendingUpIcon, Palette, Sparkles } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
@@ -60,6 +67,14 @@ const Index = () => {
   const [duplicateItemTitle, setDuplicateItemTitle] = useState("");
   const [newTitle, setNewTitle] = useState("");
   const [newGtin, setNewGtin] = useState("");
+  const [missingAttributesDialog, setMissingAttributesDialog] = useState<{
+    open: boolean;
+    attributes: any[];
+    itemId: string;
+    newTitle: string;
+    newGtin: string;
+  }>({ open: false, attributes: [], itemId: "", newTitle: "", newGtin: "" });
+  const [manualAttributeValues, setManualAttributeValues] = useState<Record<string, string>>({});
   const { toast } = useToast();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -268,8 +283,12 @@ const Index = () => {
     setDuplicateDialogOpen(true);
   };
 
-  const handleDuplicateItem = async () => {
-    if (!user || !duplicateItemId || !newTitle.trim()) {
+  const handleDuplicateItem = async (manualAttributes?: Record<string, string>) => {
+    const itemId = manualAttributes ? missingAttributesDialog.itemId : duplicateItemId;
+    const titleToUse = manualAttributes ? missingAttributesDialog.newTitle : newTitle.trim();
+    const gtinToUse = manualAttributes ? missingAttributesDialog.newGtin : newGtin.trim();
+
+    if (!user || !itemId || !titleToUse) {
       toast({
         title: "Erro",
         description: "Título não pode estar vazio",
@@ -278,20 +297,44 @@ const Index = () => {
       return;
     }
 
-    setDuplicatingItem(duplicateItemId);
+    setDuplicatingItem(itemId);
     try {
       const body: any = { 
         owner_id: user.id,
-        item_id: duplicateItemId,
-        new_title: newTitle.trim(),
+        item_id: itemId,
+        new_title: titleToUse,
       };
-      if (newGtin.trim()) body.gtin = newGtin.trim();
+      if (gtinToUse) body.gtin = gtinToUse;
+      if (manualAttributes) body.manual_attributes = manualAttributes;
 
       const { data, error } = await supabase.functions.invoke("ml-duplicate-item", {
         body
       });
 
       if (error) throw error;
+
+      // Check if manual input is needed
+      if (data.needs_manual_input && data.missing_attributes) {
+        setMissingAttributesDialog({
+          open: true,
+          attributes: data.missing_attributes,
+          itemId: itemId,
+          newTitle: titleToUse,
+          newGtin: gtinToUse
+        });
+        setManualAttributeValues({});
+        setDuplicateDialogOpen(false);
+        return;
+      }
+
+      if (data.error) {
+        toast({
+          title: "Erro",
+          description: data.error,
+          variant: "destructive",
+        });
+        return;
+      }
 
       toast({
         title: "Sucesso",
@@ -302,6 +345,7 @@ const Index = () => {
       setDuplicateItemId(null);
       setNewTitle("");
       setNewGtin("");
+      setMissingAttributesDialog({ open: false, attributes: [], itemId: "", newTitle: "", newGtin: "" });
       await fetchListings();
     } catch (error: any) {
       console.error("Error duplicating item:", error);
@@ -313,6 +357,24 @@ const Index = () => {
     } finally {
       setDuplicatingItem(null);
     }
+  };
+
+  const handleSubmitManualAttributes = () => {
+    // Validate all required fields are filled
+    const missingFields = missingAttributesDialog.attributes.filter(
+      attr => !manualAttributeValues[attr.id]
+    );
+
+    if (missingFields.length > 0) {
+      toast({
+        title: "Erro",
+        description: "Por favor, preencha todos os campos obrigatórios",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    handleDuplicateItem(manualAttributeValues);
   };
 
   return (
@@ -565,7 +627,7 @@ const Index = () => {
                 Cancelar
               </Button>
               <Button
-                onClick={handleDuplicateItem}
+                onClick={() => handleDuplicateItem()}
                 disabled={duplicatingItem !== null || !newTitle.trim()}
               >
                 {duplicatingItem ? (
@@ -581,6 +643,101 @@ const Index = () => {
                 )}
               </Button>
             </div>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={missingAttributesDialog.open} onOpenChange={(open) => {
+          if (!open) {
+            setMissingAttributesDialog({ open: false, attributes: [], itemId: "", newTitle: "", newGtin: "" });
+            setManualAttributeValues({});
+          }
+        }}>
+          <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle>Atributos Obrigatórios Faltando</DialogTitle>
+              <DialogDescription>
+                Este anúncio requer atributos adicionais que não puderam ser copiados automaticamente. 
+                Por favor, preencha os campos abaixo:
+              </DialogDescription>
+            </DialogHeader>
+            
+            <div className="space-y-4 py-4">
+              {missingAttributesDialog.attributes.map((attr) => (
+                <div key={attr.id} className="space-y-2">
+                  <Label htmlFor={attr.id}>
+                    {attr.name} <span className="text-red-500">*</span>
+                  </Label>
+                  
+                  {attr.values && attr.values.length > 0 ? (
+                    <Select
+                      value={manualAttributeValues[attr.id] || ""}
+                      onValueChange={(value) => {
+                        setManualAttributeValues(prev => ({
+                          ...prev,
+                          [attr.id]: value
+                        }));
+                      }}
+                    >
+                      <SelectTrigger id={attr.id}>
+                        <SelectValue placeholder="Selecione uma opção" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {attr.values.map((val: any) => (
+                          <SelectItem key={val.id} value={val.name}>
+                            {val.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <Input
+                      id={attr.id}
+                      value={manualAttributeValues[attr.id] || ""}
+                      onChange={(e) => {
+                        setManualAttributeValues(prev => ({
+                          ...prev,
+                          [attr.id]: e.target.value
+                        }));
+                      }}
+                      placeholder={`Digite ${attr.name.toLowerCase()}`}
+                    />
+                  )}
+                  
+                  {attr.error_message && (
+                    <p className="text-sm text-muted-foreground">{attr.error_message}</p>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <DialogFooter>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setMissingAttributesDialog({ open: false, attributes: [], itemId: "", newTitle: "", newGtin: "" });
+                  setManualAttributeValues({});
+                }}
+                disabled={duplicatingItem !== null}
+              >
+                Cancelar
+              </Button>
+              <Button 
+                onClick={handleSubmitManualAttributes}
+                disabled={duplicatingItem !== null}
+              >
+                {duplicatingItem ? (
+                  <>
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    Duplicando...
+                  </>
+                ) : (
+                  <>
+                    <Copy className="mr-2 h-4 w-4" />
+                    Duplicar Anúncio
+                  </>
+                )}
+              </Button>
+            </DialogFooter>
           </DialogContent>
         </Dialog>
       </div>
