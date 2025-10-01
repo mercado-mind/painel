@@ -163,8 +163,19 @@ Deno.serve(async (req) => {
 
         // For FLEXIBLE_PERCENTAGE campaigns, we need to include prices
         if (campaignPromo.sub_type === 'FLEXIBLE_PERCENTAGE') {
-          payload.deal_price = campaignPromo.suggested_discounted_price || campaignPromo.price;
-          payload.top_deal_price = campaignPromo.min_discounted_price || (payload.deal_price * 0.9);
+          // Use suggested price, fallback to min price if suggested is 0 or undefined
+          let dealPrice = campaignPromo.suggested_discounted_price || campaignPromo.min_discounted_price;
+          
+          // Ensure price is within allowed range
+          if (dealPrice < campaignPromo.min_discounted_price) {
+            dealPrice = campaignPromo.min_discounted_price;
+          }
+          if (dealPrice > campaignPromo.max_discounted_price) {
+            dealPrice = campaignPromo.max_discounted_price;
+          }
+          
+          // Round to 2 decimal places
+          payload.deal_price = Math.round(dealPrice * 100) / 100;
         }
 
         console.log(`Adding item ${itemId} with payload:`, JSON.stringify(payload));
