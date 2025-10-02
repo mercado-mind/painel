@@ -131,8 +131,9 @@ serve(async (req) => {
 
     // Fashion Size Grid mapping (if applicable)
     const normalize = (s: any) => (typeof s === 'string' || typeof s === 'number') ? s.toString().trim().toUpperCase() : '';
-    let sizeGridMapping: Map<string, string> = new Map();
-    let sizeGridOptions: Array<{ id: string; name: string }> = [];
+    let sizeGridMapping: Map<string, { grid_id: string; row_id: string }> = new Map();
+    let sizeGridOptions: Array<{ id: string; name: string; grid_id: string }> = [];
+    let detectedSizeGridId: string | null = null;
     const missingPreValidation: any[] = [];
 
     // Check if item has variations with SIZE attribute
@@ -141,83 +142,72 @@ serve(async (req) => {
     );
 
     if (hasSizeVariations) {
-      console.log('Item has SIZE variations, fetching size grid...');
+      console.log('Item has SIZE variations, fetching catalog charts...');
       try {
-        const sizeGridAttr = itemData.attributes?.find((a: any) => a.id === 'SIZE_GRID_ID');
-        const sizeGridId = sizeGridAttr?.value_id || sizeGridAttr?.value_name;
+        // Use the catalog/charts endpoint to get size grid mapping
+        const categoryId = itemData.category_id;
+        let chartsData: any | null = null;
+        const cachedCharts = categoryAttributesCache.get(`charts_${categoryId}`);
         
-        if (sizeGridId) {
-          let gridData: any | null = null;
-          const cachedGrid = sizeGridCache.get(sizeGridId);
+        if (cachedCharts && (Date.now() - cachedCharts.timestamp) < CACHE_TTL_MS) {
+          console.log('Using cached catalog charts');
+          chartsData = cachedCharts.data;
+        } else {
+          console.log(`Fetching catalog charts for category: ${categoryId}`);
+          const chartsResp = await fetch(`https://api.mercadolibre.com/catalog/charts/${categoryId}`, {
+            headers: { 'Authorization': `Bearer ${accessToken}` }
+          });
           
-          if (cachedGrid && (Date.now() - cachedGrid.timestamp) < CACHE_TTL_MS) {
-            console.log('Using cached size grid');
-            gridData = cachedGrid.data;
+          if (chartsResp.ok) {
+            chartsData = await chartsResp.json();
+            categoryAttributesCache.set(`charts_${categoryId}`, { data: chartsData, timestamp: Date.now() });
+            console.log('Catalog charts fetched and cached');
           } else {
-            console.log(`Fetching size grid: ${sizeGridId}`);
-            const gridResp = await fetch(`https://api.mercadolibre.com/catalog/size_grids/${sizeGridId}`, {
-              headers: { 'Authorization': `Bearer ${accessToken}` }
+            console.warn(`Failed to fetch catalog charts: ${chartsResp.status}`);
+          }
+        }
+
+        if (chartsData && Array.isArray(chartsData)) {
+          console.log('Catalog charts data:', JSON.stringify(chartsData, null, 2));
+          
+          // Find SIZE chart
+          const sizeChart = chartsData.find((chart: any) => chart.attribute_id === 'SIZE');
+          
+          if (sizeChart && sizeChart.values) {
+            detectedSizeGridId = sizeChart.chart_id || sizeChart.id;
+            console.log(`Found SIZE chart with grid_id: ${detectedSizeGridId}`);
+            
+            // Map each size value to its row_id
+            sizeChart.values.forEach((value: any) => {
+              const label = value.name || value.label || value.value_name;
+              const rowId = value.row_id || value.id;
+              
+              if (label && rowId) {
+                const norm = normalize(label);
+                const gridId = detectedSizeGridId || sizeChart.chart_id || '';
+                sizeGridMapping.set(norm, { grid_id: gridId, row_id: String(rowId) });
+                sizeGridOptions.push({ 
+                  id: `${gridId}:${rowId}`, 
+                  name: String(label),
+                  grid_id: gridId
+                });
+                console.log(`Mapped size "${label}" (${norm}) to ${gridId}:${rowId}`);
+              }
             });
             
-            if (gridResp.ok) {
-              gridData = await gridResp.json();
-              sizeGridCache.set(sizeGridId, { data: gridData, timestamp: Date.now() });
-              console.log('Size grid fetched and cached');
-            } else {
-              console.error(`Failed to fetch size grid: ${gridResp.status}`);
-            }
-          }
-
-          if (gridData) {
-            console.log('Size grid data:', JSON.stringify(gridData, null, 2));
-            
-            // Try multiple possible response structures
-            const candidateArrays = ['rows', 'main_attribute', 'sizes', 'values', 'items', 'data'];
-            let found = false;
-            
-            for (const key of candidateArrays) {
-              let arr = gridData[key];
-              
-              // Special handling for main_attribute structure
-              if (key === 'main_attribute' && arr && arr.values) {
-                arr = arr.values;
-              }
-              
-              if (Array.isArray(arr)) {
-                arr.forEach((el: any) => {
-                  // Try multiple field names for label and row_id
-                  const label = el?.size_label || el?.label || el?.name || el?.value_name || el?.value || el?.size || el?.description;
-                  const rowId = el?.row_id || el?.rowId || el?.id || el?.value_id || el?.valueId;
-                  
-                  if (label && rowId) {
-                    const norm = normalize(label);
-                    sizeGridMapping.set(norm, String(rowId));
-                    sizeGridOptions.push({ id: String(rowId), name: String(label) });
-                    console.log(`Mapped size "${label}" (${norm}) to row_id: ${rowId}`);
-                  }
-                });
-                
-                found = sizeGridOptions.length > 0;
-                if (found) {
-                  console.log(`Successfully mapped ${sizeGridOptions.length} sizes from field: ${key}`);
-                  break;
-                }
-              }
-            }
-            
-            if (!found) {
-              console.warn('Could not parse size grid structure, will need manual input');
-            }
+            console.log(`Successfully mapped ${sizeGridOptions.length} sizes from catalog charts`);
+          } else {
+            console.log('No SIZE chart found in catalog/charts response');
           }
         } else {
-          console.warn('SIZE variations found but no SIZE_GRID_ID in item attributes');
+          console.log('No charts data available for this category, will proceed without SIZE_GRID_ROW_ID');
         }
       } catch (e) {
         const msg = (e && typeof e === 'object' && 'message' in (e as any)) ? (e as any).message : String(e);
-        console.error('Size grid mapping failed:', msg);
+        console.error('Catalog charts mapping failed:', msg);
       }
     } else {
-      console.log('No SIZE variations detected, skipping size grid mapping');
+      console.log('No SIZE variations detected, skipping catalog charts lookup');
     }
 
     // 2. Get item description
@@ -304,10 +294,11 @@ serve(async (req) => {
             // Add manual value - use value_id for SIZE_GRID_ROW_ID
             if (attrId === 'SIZE_GRID_ROW_ID') {
               filtered.push({ id: attrId, value_id: attrValue });
+              console.log(`Applied manual attribute ${attrId} with value_id: ${attrValue}`);
             } else {
               filtered.push({ id: attrId, value_name: attrValue });
+              console.log(`Applied manual attribute ${attrId} with value_name: ${attrValue}`);
             }
-            console.log(`Applied manual attribute ${attrId}: ${attrValue}`);
           }
         }
       }
@@ -347,17 +338,19 @@ serve(async (req) => {
         const hasSizeGridRowId = varPayload.attribute_combinations?.some((a: any) => a.id === 'SIZE_GRID_ROW_ID');
         
         // If has SIZE but missing SIZE_GRID_ROW_ID, try to map it
-        if (sizeAttr && !hasSizeGridRowId) {
+        if (sizeAttr && !hasSizeGridRowId && sizeGridMapping.size > 0) {
           const sizeLabel = sizeAttr.value_name;
           const normalizedSize = normalize(sizeLabel);
-          const mappedRowId = sizeGridMapping.get(normalizedSize);
+          const mappedInfo = sizeGridMapping.get(normalizedSize);
           
-          if (mappedRowId) {
+          if (mappedInfo) {
+            // Use the full format: grid_id:row_id
+            const fullValueId = `${mappedInfo.grid_id}:${mappedInfo.row_id}`;
             varPayload.attribute_combinations.push({ 
               id: 'SIZE_GRID_ROW_ID', 
-              value_id: mappedRowId 
+              value_id: fullValueId 
             });
-            console.log(`Variation ${varIndex}: Mapped SIZE "${sizeLabel}" to SIZE_GRID_ROW_ID: ${mappedRowId}`);
+            console.log(`Variation ${varIndex}: Mapped SIZE "${sizeLabel}" to SIZE_GRID_ROW_ID: ${fullValueId}`);
           } else {
             // Cannot map automatically - need manual input
             console.warn(`Variation ${varIndex}: Cannot map SIZE "${sizeLabel}" (${normalizedSize}) to SIZE_GRID_ROW_ID`);
