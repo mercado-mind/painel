@@ -360,6 +360,8 @@ serve(async (req) => {
 
       // Inject GTIN only if provided and either (a) required OR (b) user explicitly provided it
       const hasGtin = filtered.some((a: any) => a.id === 'GTIN');
+      console.log(`GTIN check: hasGtin=${hasGtin}, gtinInfo?.required=${gtinInfo?.required}, gtin provided=${typeof gtin === 'string' && gtin.trim().length > 0}`);
+      
       if (!hasGtin && typeof gtin === 'string' && gtin.trim().length > 0) {
         // Only add GTIN if it's required for the category or if user provided it
         if (gtinInfo?.required || gtin.trim().length > 0) {
@@ -377,6 +379,8 @@ serve(async (req) => {
           allows_custom_value: true,
           error_message: `GTIN é obrigatório para esta categoria. Formatos aceitos: ${gtinInfo.formats.join(', ')}`
         });
+      } else if (hasGtin) {
+        console.log('GTIN already present in item attributes, no need to add or request');
       }
 
       // Inject SIZE_GRID_ID at item level if detected and not already present

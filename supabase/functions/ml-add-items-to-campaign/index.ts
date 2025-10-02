@@ -164,14 +164,24 @@ Deno.serve(async (req) => {
 
         console.log(`Found campaign promo for item ${itemId}:`, JSON.stringify(campaignPromo));
 
-        // Prepare payload based on campaign subtype
+        // Determine the correct promotion_type
+        let promotionType = 'SELLER_CAMPAIGN'; // Default
+        if (campaignPromo.type === 'DEAL') {
+          promotionType = 'DEAL';
+        } else if (campaignPromo.type === 'SELLER_CAMPAIGN') {
+          promotionType = 'SELLER_CAMPAIGN';
+        }
+
+        // Prepare payload based on campaign type and subtype
         const payload: any = {
           promotion_id: campaign_id,
-          promotion_type: 'SELLER_CAMPAIGN',
+          promotion_type: promotionType,
         };
 
+        console.log(`Using promotion_type: ${promotionType} for campaign ${campaign_id}`);
+
         // For FLEXIBLE_PERCENTAGE campaigns, we need to include prices
-        if (campaignPromo.sub_type === 'FLEXIBLE_PERCENTAGE') {
+        if (campaignPromo.sub_type === 'FLEXIBLE_PERCENTAGE' || campaignPromo.type === 'DEAL') {
           // Use suggested price, fallback to min price if suggested is 0 or undefined
           let dealPrice = campaignPromo.suggested_discounted_price || campaignPromo.min_discounted_price;
           

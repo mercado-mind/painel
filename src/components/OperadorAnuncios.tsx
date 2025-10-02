@@ -174,7 +174,7 @@ export const OperadorAnuncios = ({
                                 <p className="text-sm">
                                   {formatDate(row.promotion.start_date)} a {formatDate(row.promotion.end_date)}
                                 </p>
-                                {row.promotion.status === 'active' && (
+                                {(row.promotion.status === 'active' || row.promotion.status === 'started') && (
                                   <Badge variant="default" className="bg-green-500 text-xs">
                                     ATIVA
                                   </Badge>
@@ -200,21 +200,27 @@ export const OperadorAnuncios = ({
                               )}
                             </TableCell>
                             <TableCell className="align-middle">
-                              <Button 
-                                size="sm" 
-                                className="w-full"
-                                disabled={joiningCampaigns.has(`${row.item.id}-${row.promotion.id}`)}
-                                onClick={() => onJoinCampaign(row.item.id, row.promotion.id)}
-                              >
-                                {joiningCampaigns.has(`${row.item.id}-${row.promotion.id}`) ? (
-                                  <>
-                                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                                    Participando...
-                                  </>
-                                ) : (
-                                  'Participar'
-                                )}
-                              </Button>
+                              {row.promotion.status === 'started' || row.promotion.status === 'pending' ? (
+                                <Badge variant="secondary" className="w-full justify-center">
+                                  Já participando
+                                </Badge>
+                              ) : (
+                                <Button 
+                                  size="sm" 
+                                  className="w-full"
+                                  disabled={joiningCampaigns.has(`${row.item.id}-${row.promotion.id}`)}
+                                  onClick={() => onJoinCampaign(row.item.id, row.promotion.id)}
+                                >
+                                  {joiningCampaigns.has(`${row.item.id}-${row.promotion.id}`) ? (
+                                    <>
+                                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                                      Participando...
+                                    </>
+                                  ) : (
+                                    'Participar'
+                                  )}
+                                </Button>
+                              )}
                             </TableCell>
                           </>
                         ) : (
