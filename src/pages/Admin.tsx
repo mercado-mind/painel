@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
@@ -18,10 +18,11 @@ export default function Admin() {
   const [loading, setLoading] = useState(false);
 
   // Redirect if not admin
-  if (!authLoading && role !== "admin") {
-    navigate("/");
-    return null;
-  }
+  useEffect(() => {
+    if (!authLoading && role !== "admin") {
+      navigate("/");
+    }
+  }, [authLoading, role, navigate]);
 
   const handleCreateEmployee = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -47,27 +48,13 @@ export default function Admin() {
     setLoading(true);
 
     try {
-      // Create user in Supabase Auth
-      const { data: authData, error: authError } = await supabase.auth.signUp({
-        email,
-        password,
-        options: {
-          emailRedirectTo: `${window.location.origin}/login`,
-        },
+      // Call edge function to create employee (uses service role to bypass RLS)
+      const { data, error } = await supabase.functions.invoke('create-employee', {
+        body: { email, password }
       });
 
-      if (authError) throw authError;
-      if (!authData.user) throw new Error("Erro ao criar usuário");
-
-      // Insert role in user_roles table
-      const { error: roleError } = await supabase
-        .from("user_roles")
-        .insert({
-          user_id: authData.user.id,
-          role: "funcionario",
-        });
-
-      if (roleError) throw roleError;
+      if (error) throw error;
+      if (data.error) throw new Error(data.error);
 
       toast({
         title: "Sucesso",

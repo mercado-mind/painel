@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { CheckCircle, XCircle } from "lucide-react";
+import { CheckCircle, XCircle, Loader2 } from "lucide-react";
 
 export default function Obrigado() {
   const [searchParams] = useSearchParams();
-  const [authStatus, setAuthStatus] = useState<"success" | "failed" | null>(null);
+  const [authStatus, setAuthStatus] = useState<"success" | "failed" | "processing">("processing");
 
   useEffect(() => {
     const status = searchParams.get("auth");
@@ -13,8 +13,16 @@ export default function Obrigado() {
       setAuthStatus("success");
     } else if (status === "failed") {
       setAuthStatus("failed");
+    } else {
+      // If no status after 5 seconds, assume processing
+      const timeout = setTimeout(() => {
+        if (authStatus === "processing" && !searchParams.get("auth")) {
+          setAuthStatus("processing");
+        }
+      }, 5000);
+      return () => clearTimeout(timeout);
     }
-  }, [searchParams]);
+  }, [searchParams, authStatus]);
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-background to-muted p-4">
@@ -42,9 +50,12 @@ export default function Obrigado() {
             </>
           ) : (
             <>
-              <CardTitle className="text-2xl">Obrigado!</CardTitle>
+              <div className="flex justify-center mb-4">
+                <Loader2 className="w-16 h-16 text-primary animate-spin" />
+              </div>
+              <CardTitle className="text-2xl">Processando Autorização</CardTitle>
               <CardDescription>
-                Processando sua autorização...
+                Aguarde enquanto validamos seus dados do Mercado Livre...
               </CardDescription>
             </>
           )}

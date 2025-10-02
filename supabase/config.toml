@@ -32,3 +32,6 @@ verify_jwt = false
 
 [functions.ml-add-items-to-campaign]
 verify_jwt = false
+
+[functions.create-employee]
+verify_jwt = false
