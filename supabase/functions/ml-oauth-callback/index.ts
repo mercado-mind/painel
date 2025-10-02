@@ -13,17 +13,17 @@ serve(async (req) => {
 
     if (error) {
       console.error("OAuth error:", error);
-      return Response.redirect(`${frontendUrl}/?auth=failed`, 302);
+      return Response.redirect(`${frontendUrl}/obrigado?auth=failed`, 302);
     }
 
     if (!code) {
       console.error("No authorization code received");
-      return Response.redirect(`${frontendUrl}/?auth=failed`, 302);
+      return Response.redirect(`${frontendUrl}/obrigado?auth=failed`, 302);
     }
 
     if (!state) {
       console.error("No owner_id (state) received");
-      return Response.redirect(`${frontendUrl}/?auth=failed`, 302);
+      return Response.redirect(`${frontendUrl}/obrigado?auth=failed`, 302);
     }
 
     const ownerId = state;
@@ -52,7 +52,7 @@ serve(async (req) => {
     if (!tokenResponse.ok) {
       const errorText = await tokenResponse.text();
       console.error("Token exchange failed:", errorText);
-      return Response.redirect(`${frontendUrl}/?auth=failed`, 302);
+      return Response.redirect(`${frontendUrl}/obrigado?auth=failed`, 302);
     }
 
     const tokenData = await tokenResponse.json();
@@ -67,7 +67,7 @@ serve(async (req) => {
 
     if (!userResponse.ok) {
       console.error("Failed to fetch user info");
-      return Response.redirect(`${frontendUrl}/?auth=failed`, 302);
+      return Response.redirect(`${frontendUrl}/obrigado?auth=failed`, 302);
     }
 
     const userData = await userResponse.json();
@@ -96,17 +96,17 @@ serve(async (req) => {
 
     if (dbError) {
       console.error("Database error:", dbError);
-      return Response.redirect(`${frontendUrl}/?auth=failed`, 302);
+      return Response.redirect(`${frontendUrl}/obrigado?auth=failed`, 302);
     }
 
     console.log("Tokens stored successfully");
 
     // Redirect to frontend with success
-    return Response.redirect(`${frontendUrl}/?auth=success`, 302);
+    return Response.redirect(`${frontendUrl}/obrigado?auth=success`, 302);
   } catch (error: any) {
     console.error("Error in ml-oauth-callback:", error);
     const url = new URL(req.url);
     const frontendUrl = Deno.env.get("FRONTEND_URL") || url.origin;
-    return Response.redirect(`${frontendUrl}/?auth=failed`, 302);
+    return Response.redirect(`${frontendUrl}/obrigado?auth=failed`, 302);
   }
 });

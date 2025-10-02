@@ -17,7 +17,7 @@ import {
 import { supabase } from "@/integrations/supabase/client";
 import { Loader2, ShoppingBag, CheckCircle, XCircle, AlertCircle, LogOut, Copy, Package, Target, TrendingUp as TrendingUpIcon, Palette } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import type { User } from "@supabase/supabase-js";
+import { useAuth } from "@/hooks/useAuth";
 import { OperadorAnuncios } from "@/components/OperadorAnuncios";
 import { PlaceholderSection } from "@/components/PlaceholderSection";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
@@ -53,7 +53,7 @@ interface ItemPromotion {
 }
 
 const Index = () => {
-  const [user, setUser] = useState<User | null>(null);
+  const { user, role, loading: authLoading, signOut, hasAccess } = useAuth();
   const [isLoading, setIsLoading] = useState(false);
   const [authStatus, setAuthStatus] = useState<"not_connected" | "success" | "failed">("not_connected");
   const [listings, setListings] = useState<ListingItem[]>([]);
@@ -81,26 +81,17 @@ const Index = () => {
   const [searchParams, setSearchParams] = useSearchParams();
 
   useEffect(() => {
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (_event, session) => {
-        setUser(session?.user ?? null);
-        
-        if (!session?.user) {
-          navigate("/auth");
-        }
-      }
-    );
-
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setUser(session?.user ?? null);
-      
-      if (!session?.user) {
-        navigate("/auth");
-      }
-    });
-
-    return () => subscription.unsubscribe();
-  }, [navigate]);
+    if (!authLoading && !user) {
+      navigate("/login");
+    } else if (!authLoading && user && !hasAccess(["admin", "funcionario"])) {
+      toast({
+        title: "Acesso negado",
+        description: "Este painel é apenas para funcionários.",
+        variant: "destructive",
+      });
+      signOut();
+    }
+  }, [user, role, authLoading, navigate, hasAccess, signOut, toast]);
 
   useEffect(() => {
     if (!user) return;
@@ -238,10 +229,10 @@ const Index = () => {
   };
 
   const handleLogout = async () => {
-    await supabase.auth.signOut();
     setDataLoaded(false);
     setListings([]);
     setItemPromotions(new Map());
+    await signOut();
     toast({
       title: "Desconectado",
       description: "Você foi desconectado com sucesso",
