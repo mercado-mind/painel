@@ -10,7 +10,14 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { MoreVertical, Copy, Edit, Trash2, Pause } from "lucide-react";
+import { MoreVertical, Copy, Edit, Trash2, Pause, Play, Search } from "lucide-react";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   Dialog,
   DialogContent,
@@ -46,6 +53,20 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const [duplicatePromotionOpen, setDuplicatePromotionOpen] = useState(false);
   const [sourceItemId, setSourceItemId] = useState("");
   const [targetCampaignId, setTargetCampaignId] = useState("");
+  
+  const [createCampaignOpen, setCreateCampaignOpen] = useState(false);
+  const [campaignName, setCampaignName] = useState("");
+  const [campaignStartDate, setCampaignStartDate] = useState("");
+  const [campaignEndDate, setCampaignEndDate] = useState("");
+  
+  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [searchQuery, setSearchQuery] = useState("");
+
+  const filteredListings = listings.filter((item) => {
+    const matchesStatus = statusFilter === "all" || item.status === statusFilter;
+    const matchesSearch = searchQuery === "" || item.id.toLowerCase().includes(searchQuery.toLowerCase());
+    return matchesStatus && matchesSearch;
+  });
 
   const handleEdit = async () => {
     if (!selectedItem) return;
@@ -138,6 +159,33 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     }
   };
 
+  const handleActivate = async (itemId: string) => {
+    setLoading(true);
+    try {
+      const { error } = await supabase.functions.invoke("ml-activate-item", {
+        body: {
+          item_id: itemId,
+          owner_id: selectedOwnerId,
+        },
+      });
+
+      if (error) throw error;
+
+      toast({
+        title: "Anúncio ativado com sucesso",
+      });
+      onRefresh();
+    } catch (error: any) {
+      toast({
+        title: "Erro ao ativar anúncio",
+        description: error.message,
+        variant: "destructive",
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleDuplicatePromotion = async () => {
     setLoading(true);
     try {
@@ -173,6 +221,40 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     }
   };
 
+  const handleCreateCampaign = async () => {
+    setLoading(true);
+    try {
+      const { data, error } = await supabase.functions.invoke("ml-create-campaign", {
+        body: {
+          owner_id: selectedOwnerId,
+          name: campaignName,
+          start_date: campaignStartDate,
+          finish_date: campaignEndDate,
+        },
+      });
+
+      if (error) throw error;
+
+      toast({
+        title: "Campanha criada com sucesso",
+        description: `ID: ${data.campaign.id}`,
+      });
+      
+      setCreateCampaignOpen(false);
+      setCampaignName("");
+      setCampaignStartDate("");
+      setCampaignEndDate("");
+    } catch (error: any) {
+      toast({
+        title: "Erro ao criar campanha",
+        description: error.message,
+        variant: "destructive",
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const openEditDialog = (item: ListingItem) => {
     setSelectedItem(item);
     setEditTitle(item.title);
@@ -189,8 +271,29 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
         </TabsList>
 
         <TabsContent value="anuncios" className="space-y-4">
+          <div className="flex gap-2 mb-4">
+            <Select value={statusFilter} onValueChange={setStatusFilter}>
+              <SelectTrigger className="w-[180px]">
+                <SelectValue placeholder="Filtrar por status" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Todos</SelectItem>
+                <SelectItem value="active">Ativos</SelectItem>
+                <SelectItem value="paused">Inativos</SelectItem>
+              </SelectContent>
+            </Select>
+            <div className="relative flex-1">
+              <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
+              <Input
+                placeholder="Pesquisar por MLB..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="pl-8"
+              />
+            </div>
+          </div>
           <div className="grid gap-4">
-            {listings.map((item) => (
+            {filteredListings.map((item) => (
               <Card key={item.id} className="p-4">
                 <div className="flex items-center gap-4">
                   {item.thumbnail && (
@@ -224,10 +327,17 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                         <Edit className="mr-2 h-4 w-4" />
                         Editar
                       </DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => handlePause(item.id)}>
-                        <Pause className="mr-2 h-4 w-4" />
-                        Pausar
-                      </DropdownMenuItem>
+                      {item.status === "paused" ? (
+                        <DropdownMenuItem onClick={() => handleActivate(item.id)}>
+                          <Play className="mr-2 h-4 w-4" />
+                          Ativar
+                        </DropdownMenuItem>
+                      ) : (
+                        <DropdownMenuItem onClick={() => handlePause(item.id)}>
+                          <Pause className="mr-2 h-4 w-4" />
+                          Pausar
+                        </DropdownMenuItem>
+                      )}
                       <DropdownMenuItem
                         onClick={() => handleDelete(item.id)}
                         className="text-destructive"
@@ -244,10 +354,15 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
         </TabsContent>
 
         <TabsContent value="promocoes" className="space-y-4">
-          <Button onClick={() => setDuplicatePromotionOpen(true)}>
-            <Copy className="mr-2 h-4 w-4" />
-            Duplicar Promoção
-          </Button>
+          <div className="flex gap-2">
+            <Button onClick={() => setCreateCampaignOpen(true)}>
+              Criar Campanha
+            </Button>
+            <Button onClick={() => setDuplicatePromotionOpen(true)} variant="outline">
+              <Copy className="mr-2 h-4 w-4" />
+              Duplicar Promoção
+            </Button>
+          </div>
         </TabsContent>
       </Tabs>
 
@@ -318,6 +433,53 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
               className="w-full"
             >
               {loading ? "Duplicando..." : "Duplicar"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={createCampaignOpen} onOpenChange={setCreateCampaignOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Criar Campanha</DialogTitle>
+            <DialogDescription>
+              Crie uma nova campanha de promoção
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div>
+              <Label htmlFor="campaignName">Nome da Campanha</Label>
+              <Input
+                id="campaignName"
+                placeholder="Nome da campanha"
+                value={campaignName}
+                onChange={(e) => setCampaignName(e.target.value)}
+              />
+            </div>
+            <div>
+              <Label htmlFor="startDate">Data Início (YYYY-MM-DDTHH:MM:SS)</Label>
+              <Input
+                id="startDate"
+                placeholder="2025-10-02T00:00:00"
+                value={campaignStartDate}
+                onChange={(e) => setCampaignStartDate(e.target.value)}
+              />
+            </div>
+            <div>
+              <Label htmlFor="endDate">Data Fim (YYYY-MM-DDTHH:MM:SS)</Label>
+              <Input
+                id="endDate"
+                placeholder="2025-10-31T23:59:59"
+                value={campaignEndDate}
+                onChange={(e) => setCampaignEndDate(e.target.value)}
+              />
+            </div>
+            <Button 
+              onClick={handleCreateCampaign} 
+              disabled={loading || !campaignName || !campaignStartDate || !campaignEndDate}
+              className="w-full"
+            >
+              {loading ? "Criando..." : "Criar Campanha"}
             </Button>
           </div>
         </DialogContent>

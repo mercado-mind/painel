@@ -45,6 +45,12 @@ verify_jwt = false
 [functions.ml-pause-item]
 verify_jwt = false
 
+[functions.ml-activate-item]
+verify_jwt = false
+
+[functions.ml-create-campaign]
+verify_jwt = false
+
 [functions.ml-create-promotion]
 verify_jwt = false
 

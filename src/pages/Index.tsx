@@ -469,16 +469,23 @@ const Index = () => {
             {selectedOwnerId && authStatus === "success" && (
               <>
                 {currentTab === "operador" && (
-                  <OperadorAnuncios
-                    isLoading={isLoading}
-                    listings={listings}
-                    itemPromotions={itemPromotions}
-                    loadingItemPromotions={loadingItemPromotions}
-                    joiningCampaigns={joiningCampaigns}
-                    onOpenDuplicateDialog={handleOpenDuplicateDialog}
-                    onViewCampaigns={handleViewCampaigns}
-                    onJoinCampaign={handleJoinCampaign}
-                  />
+                  <>
+                    <OperadorAnuncios
+                      isLoading={isLoading}
+                      listings={listings}
+                      itemPromotions={itemPromotions}
+                      loadingItemPromotions={loadingItemPromotions}
+                      joiningCampaigns={joiningCampaigns}
+                      onOpenDuplicateDialog={handleOpenDuplicateDialog}
+                      onViewCampaigns={handleViewCampaigns}
+                      onJoinCampaign={handleJoinCampaign}
+                    />
+                    <AnunciosPromocoes
+                      listings={listings}
+                      selectedOwnerId={selectedOwnerId}
+                      onRefresh={fetchListings}
+                    />
+                  </>
                 )}
 
                 {currentTab === "estrategico" && (
@@ -494,14 +501,6 @@ const Index = () => {
                     title="Pesquisa de Mercado"
                     description="Análise de concorrência, tendências e oportunidades de mercado"
                     icon={TrendingUpIcon}
-                  />
-                )}
-
-                {currentTab === "gerenciar" && (
-                  <AnunciosPromocoes
-                    listings={listings}
-                    selectedOwnerId={selectedOwnerId}
-                    onRefresh={fetchListings}
                   />
                 )}
 
