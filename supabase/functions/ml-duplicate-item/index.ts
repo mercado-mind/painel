@@ -141,14 +141,14 @@ serve(async (req) => {
       v.attribute_combinations?.some((a: any) => a.id === 'SIZE')
     );
 
-    if (hasSizeVariations) {
+  if (hasSizeVariations) {
       console.log('Item has SIZE variations, fetching catalog charts...');
       try {
-        // Use the catalog/charts endpoint to get size grid mapping
+        // Use the catalog/charts endpoint to get size grid mapping based on category
         const categoryId = itemData.category_id;
         let chartsData: any | null = null;
         const cachedCharts = categoryAttributesCache.get(`charts_${categoryId}`);
-        
+
         if (cachedCharts && (Date.now() - cachedCharts.timestamp) < CACHE_TTL_MS) {
           console.log('Using cached catalog charts');
           chartsData = cachedCharts.data;
@@ -157,7 +157,7 @@ serve(async (req) => {
           const chartsResp = await fetch(`https://api.mercadolibre.com/catalog/charts/${categoryId}`, {
             headers: { 'Authorization': `Bearer ${accessToken}` }
           });
-          
+
           if (chartsResp.ok) {
             chartsData = await chartsResp.json();
             categoryAttributesCache.set(`charts_${categoryId}`, { data: chartsData, timestamp: Date.now() });
@@ -168,37 +168,42 @@ serve(async (req) => {
         }
 
         if (chartsData && Array.isArray(chartsData)) {
-          console.log('Catalog charts data:', JSON.stringify(chartsData, null, 2));
-          
-          // Find SIZE chart
-          const sizeChart = chartsData.find((chart: any) => chart.attribute_id === 'SIZE');
-          
-          if (sizeChart && sizeChart.values) {
-            detectedSizeGridId = sizeChart.chart_id || sizeChart.id;
-            console.log(`Found SIZE chart with grid_id: ${detectedSizeGridId}`);
-            
-            // Map each size value to its row_id
-            sizeChart.values.forEach((value: any) => {
-              const label = value.name || value.label || value.value_name;
-              const rowId = value.row_id || value.id;
-              
-              if (label && rowId) {
+          // Find charts where the main attribute is SIZE or rows contain SIZE attribute
+          const sizeCharts = chartsData.filter((chart: any) =>
+            chart?.main_attribute_id === 'SIZE' || chart?.rows?.some((r: any) => r?.attributes?.some((a: any) => a?.id === 'SIZE'))
+          );
+
+          if (sizeCharts.length === 0) {
+            console.log('No SIZE charts found in catalog/charts response');
+          }
+
+          sizeCharts.forEach((chart: any) => {
+            const gridId = String(chart.id || chart.chart_id || '');
+            if (!Array.isArray(chart.rows)) return;
+
+            chart.rows.forEach((row: any) => {
+              const fullRowId = String(row.id || ''); // Often in format "<gridId>:<rowId>"
+              // Extract the SIZE label from row.attributes
+              const sizeAttr = row.attributes?.find((a: any) => a?.id === 'SIZE');
+              const label = sizeAttr?.values?.[0]?.name || sizeAttr?.name || sizeAttr?.label;
+
+              if (label && fullRowId) {
                 const norm = normalize(label);
-                const gridId = detectedSizeGridId || sizeChart.chart_id || '';
-                sizeGridMapping.set(norm, { grid_id: gridId, row_id: String(rowId) });
-                sizeGridOptions.push({ 
-                  id: `${gridId}:${rowId}`, 
-                  name: String(label),
-                  grid_id: gridId
-                });
-                console.log(`Mapped size "${label}" (${norm}) to ${gridId}:${rowId}`);
+                // Derive row_id (part after colon) when possible
+                const parts = fullRowId.split(':');
+                const derivedGridId = parts.length > 1 ? parts[0] : (gridId || '');
+                const derivedRowId = parts.length > 1 ? parts[1] : fullRowId;
+
+                detectedSizeGridId = detectedSizeGridId || derivedGridId;
+                sizeGridMapping.set(norm, { grid_id: derivedGridId, row_id: String(derivedRowId) });
+                sizeGridOptions.push({ id: fullRowId, name: String(label), grid_id: derivedGridId });
+
+                console.log(`Mapped size "${label}" (${norm}) to ${derivedGridId}:${derivedRowId}`);
               }
             });
-            
-            console.log(`Successfully mapped ${sizeGridOptions.length} sizes from catalog charts`);
-          } else {
-            console.log('No SIZE chart found in catalog/charts response');
-          }
+          });
+
+          console.log(`Successfully mapped ${sizeGridOptions.length} sizes from catalog charts`);
         } else {
           console.log('No charts data available for this category, will proceed without SIZE_GRID_ROW_ID');
         }
