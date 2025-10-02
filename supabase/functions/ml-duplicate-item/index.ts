@@ -391,9 +391,32 @@ serve(async (req) => {
         // Copy attributes exactly from original (SIZE_GRID_ROW_ID, etc.)
         if (variation.attributes && variation.attributes.length > 0) {
           varPayload.attributes = variation.attributes.map((attr: any) => {
-            // Copy using value_name for SIZE_GRID_ROW_ID
-            return { id: attr.id, value_name: attr.value_name || attr.value_id };
+            // Ensure SIZE_GRID_ROW_ID uses value_name in the payload
+            if (attr.id === 'SIZE_GRID_ROW_ID') {
+              return { id: 'SIZE_GRID_ROW_ID', value_name: attr.value_name || attr.value_id };
+            }
+            return { id: attr.id, value_name: attr.value_name ?? attr.value_id };
           });
+        }
+
+        // Ensure SIZE_GRID_ROW_ID exists for SIZE variations by mapping from catalog charts
+        const sizeCombo = variation.attribute_combinations?.find((a: any) => a.id === 'SIZE');
+        const hasSizeGridRowId = (varPayload.attributes || []).some((a: any) => a.id === 'SIZE_GRID_ROW_ID');
+        if (sizeCombo && !hasSizeGridRowId) {
+          const sizeLabelNorm = normalize(sizeCombo.value_name || sizeCombo.value_id);
+          const mapped = sizeGridMapping.get(sizeLabelNorm);
+
+          if (mapped) {
+            varPayload.attributes = varPayload.attributes || [];
+            varPayload.attributes.push({ id: 'SIZE_GRID_ROW_ID', value_name: `${mapped.grid_id}:${mapped.row_id}` });
+          } else if (detectedSizeGridId && (sizeCombo.value_name || sizeCombo.value_id)) {
+            // Fallback: try options list when mapping couldn't resolve directly
+            const opt = sizeGridOptions.find(o => normalize(o.name) === sizeLabelNorm && o.grid_id === detectedSizeGridId);
+            if (opt) {
+              varPayload.attributes = varPayload.attributes || [];
+              varPayload.attributes.push({ id: 'SIZE_GRID_ROW_ID', value_name: opt.id });
+            }
+          }
         }
 
         // Add picture IDs if they exist
