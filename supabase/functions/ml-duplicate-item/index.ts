@@ -262,7 +262,7 @@ serve(async (req) => {
         'FILTRABLE_GENDER',
         'AGE_GROUP', // ML returns "not modifiable" error for this
         'SIZE',  // SIZE goes in variations, not at item level
-        // SIZE_GRID_ROW_ID may be required at item level for Fashion Grid
+        'SIZE_GRID_ROW_ID', // SIZE_GRID_ROW_ID goes in variations, not at item level
         'COLOR' // COLOR goes in variations
       ];
       
@@ -313,6 +313,13 @@ serve(async (req) => {
       if (!hasGtin && typeof gtin === 'string' && gtin.trim().length > 0) {
         filtered.push({ id: 'GTIN', value_name: gtin.trim() });
         console.log('Injected GTIN from request body');
+      }
+
+      // Inject SIZE_GRID_ID at item level if detected and not already present
+      const hasSizeGridId = filtered.some((a: any) => a.id === 'SIZE_GRID_ID');
+      if (!hasSizeGridId && detectedSizeGridId) {
+        filtered.push({ id: 'SIZE_GRID_ID', value_id: detectedSizeGridId });
+        console.log(`Injected SIZE_GRID_ID at item level: ${detectedSizeGridId}`);
       }
 
       payload.attributes = filtered;
