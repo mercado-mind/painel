@@ -135,6 +135,17 @@ serve(async (req) => {
     let sizeGridOptions: Array<{ id: string; name: string; grid_id: string }> = [];
     let detectedSizeGridId: string | null = null;
     const missingPreValidation: any[] = [];
+    
+    // Check if GTIN is required for this category
+    let gtinInfo: { required: boolean; formats: string[] } | null = null;
+    const gtinAttr = Array.isArray(categoryData) ? categoryData.find((attr: any) => attr.id === 'GTIN') : null;
+    if (gtinAttr) {
+      gtinInfo = {
+        required: gtinAttr.tags?.required === true,
+        formats: gtinAttr.hint ? [gtinAttr.hint] : ['EAN-13 (13 dígitos)', 'UPC (12 dígitos)', 'GTIN-14 (14 dígitos)']
+      };
+      console.log(`GTIN info for category: required=${gtinInfo.required}, formats=${gtinInfo.formats.join(', ')}`);
+    }
 
     // Check if item has variations with SIZE attribute
     const hasSizeVariations = itemData.variations?.some((v: any) => 
@@ -347,11 +358,25 @@ serve(async (req) => {
         }
       }
 
-      // Inject GTIN if provided and not present
+      // Inject GTIN only if provided and either (a) required OR (b) user explicitly provided it
       const hasGtin = filtered.some((a: any) => a.id === 'GTIN');
       if (!hasGtin && typeof gtin === 'string' && gtin.trim().length > 0) {
-        filtered.push({ id: 'GTIN', value_name: gtin.trim() });
-        console.log('Injected GTIN from request body');
+        // Only add GTIN if it's required for the category or if user provided it
+        if (gtinInfo?.required || gtin.trim().length > 0) {
+          filtered.push({ id: 'GTIN', value_name: gtin.trim() });
+          console.log('Injected GTIN from request body');
+        }
+      } else if (!hasGtin && gtinInfo?.required) {
+        // GTIN is required but not provided - add to missing attributes
+        console.log('GTIN is required for this category but not provided');
+        missingPreValidation.push({
+          id: 'GTIN',
+          name: 'Código GTIN',
+          value_type: 'string',
+          values: [],
+          allows_custom_value: true,
+          error_message: `GTIN é obrigatório para esta categoria. Formatos aceitos: ${gtinInfo.formats.join(', ')}`
+        });
       }
 
       // Inject SIZE_GRID_ID at item level if detected and not already present
@@ -419,9 +444,13 @@ serve(async (req) => {
           }
         }
 
-        // Add picture IDs if they exist
+        // Copy only the original pictures from this specific variation (no inheritance from other variations)
         if (variation.picture_ids && variation.picture_ids.length > 0) {
-          varPayload.picture_ids = variation.picture_ids;
+          // Copy the exact picture_ids from the original variation
+          varPayload.picture_ids = [...variation.picture_ids];
+          console.log(`Variation ${varIndex}: Copied ${varPayload.picture_ids.length} picture(s) from original`);
+        } else {
+          console.log(`Variation ${varIndex}: No pictures in original variation`);
         }
 
         // Add seller_custom_field if exists in variation
