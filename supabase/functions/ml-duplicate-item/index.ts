@@ -89,17 +89,23 @@ serve(async (req) => {
     });
 
     let requiredAttributesMap: Map<string, any> = new Map();
+    let allAttributesMap: Map<string, any> = new Map();
     if (categoryResponse.ok) {
       const categoryData = await categoryResponse.json();
+      // Map ALL attributes for richer prompts on manual input
+      categoryData.forEach((attr: any) => {
+        allAttributesMap.set(attr.id, {
+          name: attr.name,
+          value_type: attr.value_type,
+          values: attr.values || [],
+          allows_custom_value: attr.tags?.allows_custom_value || false,
+        });
+      });
+      // Keep track of strictly required ones
       categoryData
         .filter((attr: any) => attr.tags?.required === true)
         .forEach((attr: any) => {
-          requiredAttributesMap.set(attr.id, {
-            name: attr.name,
-            value_type: attr.value_type,
-            values: attr.values || [],
-            allows_custom_value: attr.tags?.allows_custom_value || false
-          });
+          requiredAttributesMap.set(attr.id, allAttributesMap.get(attr.id));
         });
       console.log(`Required attributes for category: ${Array.from(requiredAttributesMap.keys()).join(', ')}`);
     } else {
@@ -152,9 +158,9 @@ serve(async (req) => {
         'IS_HIGHLIGHT_BRAND',
         'FILTRABLE_GENDER',
         'AGE_GROUP', // ML returns "not modifiable" error for this
-        'SIZE',  // SIZE vai nas variations, não no item principal
-        'SIZE_GRID_ROW_ID',  // SIZE_GRID_ROW_ID vai nas variations
-        'COLOR' // COLOR vai nas variations
+        'SIZE',  // SIZE goes in variations, not at item level
+        // SIZE_GRID_ROW_ID may be required at item level for Fashion Grid
+        'COLOR' // COLOR goes in variations
       ];
       
       const filtered = itemData.attributes
@@ -297,30 +303,38 @@ serve(async (req) => {
         // Extract missing attributes that need manual input
         const missingRequiredAttrs: any[] = [];
         
-        errors.forEach((err: any) => {
-          if (err.code === 'item.attribute.missing_conditional_required' || 
-              err.code.includes('missing.fashion_grid') ||
-              err.code.includes('missing')) {
-            
-            // Try to extract attribute ID from error message
-            const attrMatch = err.message.match(/Attribute \[([^\]]+)\]/);
-            if (attrMatch) {
-              const attrId = attrMatch[1];
-              const attrInfo = requiredAttributesMap.get(attrId);
-              
-              if (attrInfo) {
-                missingRequiredAttrs.push({
-                  id: attrId,
-                  name: attrInfo.name,
-                  value_type: attrInfo.value_type,
-                  values: attrInfo.values,
-                  allows_custom_value: attrInfo.allows_custom_value,
-                  error_message: err.message
-                });
+          errors.forEach((err: any) => {
+            if (err.code === 'item.attribute.missing_conditional_required' || 
+                err.code.includes('missing.fashion_grid') ||
+                err.code.includes('missing')) {
+              // Try to extract attribute ID from error message
+              const attrMatch = err.message.match(/Attribute \[([^\]]+)\]/);
+              if (attrMatch) {
+                const attrId = attrMatch[1];
+                const attrInfo = (requiredAttributesMap?.get?.(attrId)) || (typeof allAttributesMap !== 'undefined' ? allAttributesMap.get(attrId) : undefined);
+                if (attrInfo) {
+                  missingRequiredAttrs.push({
+                    id: attrId,
+                    name: attrInfo.name,
+                    value_type: attrInfo.value_type,
+                    values: attrInfo.values,
+                    allows_custom_value: attrInfo.allows_custom_value,
+                    error_message: err.message
+                  });
+                } else {
+                  // Fallback when attribute not present in required map
+                  missingRequiredAttrs.push({
+                    id: attrId,
+                    name: attrId,
+                    value_type: 'string',
+                    values: [],
+                    allows_custom_value: true,
+                    error_message: err.message
+                  });
+                }
               }
             }
-          }
-        });
+          });
         
         // If we found missing required attributes, return them for manual input
         if (missingRequiredAttrs.length > 0) {
