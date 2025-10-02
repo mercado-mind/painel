@@ -357,7 +357,7 @@ serve(async (req) => {
       // Inject SIZE_GRID_ID at item level if detected and not already present
       const hasSizeGridId = filtered.some((a: any) => a.id === 'SIZE_GRID_ID');
       if (!hasSizeGridId && detectedSizeGridId) {
-        filtered.push({ id: 'SIZE_GRID_ID', value_id: detectedSizeGridId });
+        filtered.push({ id: 'SIZE_GRID_ID', value_name: detectedSizeGridId });
         console.log(`Injected SIZE_GRID_ID at item level: ${detectedSizeGridId}`);
       }
 
@@ -373,71 +373,28 @@ serve(async (req) => {
         const varPayload: any = {
           price: variation.price,
           available_quantity: variation.available_quantity,
-          attribute_combinations: []
+          attribute_combinations: [],
+          attributes: []
         };
 
-        // Copy all attribute combinations from the original variation
+        // Copy attribute_combinations exactly from original (SIZE, etc.)
         if (variation.attribute_combinations && variation.attribute_combinations.length > 0) {
           varPayload.attribute_combinations = variation.attribute_combinations.map((attr: any) => {
-            // SIZE_GRID_ROW_ID must use value_id, others use value_name
-            if (attr.id === 'SIZE_GRID_ROW_ID') {
-              return { id: attr.id, value_id: attr.value_id || attr.value_name };
-            }
-            return { id: attr.id, value_name: attr.value_name };
+            // Copy with both value_id and value_name if they exist
+            const combo: any = { id: attr.id };
+            if (attr.value_id) combo.value_id = attr.value_id;
+            if (attr.value_name) combo.value_name = attr.value_name;
+            return combo;
           });
         }
 
-        // Check if this variation has SIZE attribute
-        const sizeAttr = varPayload.attribute_combinations?.find((a: any) => a.id === 'SIZE');
-        const hasSizeGridRowId = varPayload.attribute_combinations?.some((a: any) => a.id === 'SIZE_GRID_ROW_ID');
-        
-        console.log(`Variation ${varIndex}: SIZE="${sizeAttr?.value_name}", has SIZE_GRID_ROW_ID: ${hasSizeGridRowId}`);
-        
-        // If has SIZE but missing SIZE_GRID_ROW_ID, MUST add it
-        if (sizeAttr && !hasSizeGridRowId) {
-          const sizeLabel = sizeAttr.value_name;
-          const normalizedSize = normalize(sizeLabel);
-          
-          console.log(`Variation ${varIndex}: Looking up SIZE "${sizeLabel}" (normalized: "${normalizedSize}")`);
-          console.log(`Available mappings: ${Array.from(sizeGridMapping.keys()).join(', ')}`);
-          
-          const mappedInfo = sizeGridMapping.get(normalizedSize);
-          
-          if (mappedInfo) {
-            // Use the full format: grid_id:row_id
-            const fullValueId = `${mappedInfo.grid_id}:${mappedInfo.row_id}`;
-            varPayload.attribute_combinations.push({ 
-              id: 'SIZE_GRID_ROW_ID', 
-              value_id: fullValueId 
-            });
-            console.log(`✅ Variation ${varIndex}: Mapped SIZE "${sizeLabel}" -> SIZE_GRID_ROW_ID: ${fullValueId}`);
-          } else {
-            // Cannot map automatically - CRITICAL ERROR
-            console.error(`❌ CRITICAL: Variation ${varIndex} - Cannot map SIZE "${sizeLabel}" (normalized: "${normalizedSize}")`);
-            console.error(`Available mappings:`, Array.from(sizeGridMapping.entries()));
-            
-            if (sizeGridOptions.length > 0) {
-              missingPreValidation.push({
-                id: 'SIZE_GRID_ROW_ID',
-                name: allAttributesMap?.get?.('SIZE_GRID_ROW_ID')?.name || 'Linha da grade de tamanho',
-                value_type: 'list',
-                values: sizeGridOptions,
-                allows_custom_value: false,
-                error_message: `❌ Tamanho "${sizeLabel}" não foi mapeado para SIZE_GRID_ROW_ID (variação ${varIndex + 1})`
-              });
-            } else {
-              console.error('⚠️ No size grid options available - cannot provide manual input options');
-            }
-          }
-        } else if (!sizeAttr) {
-          console.log(`Variation ${varIndex}: No SIZE attribute found`);
-        } else {
-          console.log(`Variation ${varIndex}: SIZE_GRID_ROW_ID already present`);
+        // Copy attributes exactly from original (SIZE_GRID_ROW_ID, etc.)
+        if (variation.attributes && variation.attributes.length > 0) {
+          varPayload.attributes = variation.attributes.map((attr: any) => {
+            // Copy using value_name for SIZE_GRID_ROW_ID
+            return { id: attr.id, value_name: attr.value_name || attr.value_id };
+          });
         }
-
-        console.log(`Variation ${varIndex} final attributes:`, varPayload.attribute_combinations.map((a: any) => 
-          `${a.id}=${a.value_id || a.value_name}`
-        ).join(', '));
 
         // Add picture IDs if they exist
         if (variation.picture_ids && variation.picture_ids.length > 0) {
