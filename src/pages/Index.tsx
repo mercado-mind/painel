@@ -430,10 +430,17 @@ const Index = () => {
                   </div>
                 )}
               </div>
-              <Button variant="outline" size="sm" onClick={handleLogout} className="hover:bg-destructive hover:text-destructive-foreground transition-colors">
-                <LogOut className="mr-2 h-4 w-4" />
-                Sair
-              </Button>
+              <div className="flex items-center gap-2">
+                {role === "admin" && (
+                  <Button variant="outline" size="sm" onClick={() => navigate("/admin")}>
+                    Painel Admin
+                  </Button>
+                )}
+                <Button variant="outline" size="sm" onClick={handleLogout} className="hover:bg-destructive hover:text-destructive-foreground transition-colors">
+                  <LogOut className="mr-2 h-4 w-4" />
+                  Sair
+                </Button>
+              </div>
             </div>
           </div>
 
