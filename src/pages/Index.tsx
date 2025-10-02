@@ -18,7 +18,6 @@ import { supabase } from "@/integrations/supabase/client";
 import { Loader2, ShoppingBag, CheckCircle, XCircle, AlertCircle, LogOut, Copy, Package, Target, TrendingUp as TrendingUpIcon, Palette, User } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
-import { OperadorAnuncios } from "@/components/OperadorAnuncios";
 import { PlaceholderSection } from "@/components/PlaceholderSection";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/AppSidebar";
@@ -469,23 +468,11 @@ const Index = () => {
             {selectedOwnerId && authStatus === "success" && (
               <>
                 {currentTab === "operador" && (
-                  <>
-                    <OperadorAnuncios
-                      isLoading={isLoading}
-                      listings={listings}
-                      itemPromotions={itemPromotions}
-                      loadingItemPromotions={loadingItemPromotions}
-                      joiningCampaigns={joiningCampaigns}
-                      onOpenDuplicateDialog={handleOpenDuplicateDialog}
-                      onViewCampaigns={handleViewCampaigns}
-                      onJoinCampaign={handleJoinCampaign}
-                    />
-                    <AnunciosPromocoes
-                      listings={listings}
-                      selectedOwnerId={selectedOwnerId}
-                      onRefresh={fetchListings}
-                    />
-                  </>
+                  <AnunciosPromocoes
+                    listings={listings}
+                    selectedOwnerId={selectedOwnerId}
+                    onRefresh={fetchListings}
+                  />
                 )}
 
                 {currentTab === "estrategico" && (

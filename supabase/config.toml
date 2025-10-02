@@ -51,9 +51,6 @@ verify_jwt = false
 [functions.ml-create-campaign]
 verify_jwt = false
 
-[functions.ml-create-promotion]
-verify_jwt = false
-
 [functions.ml-duplicate-promotion]
 verify_jwt = false
 
