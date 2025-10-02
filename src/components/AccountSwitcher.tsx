@@ -34,17 +34,15 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId }: AccountSwit
 
   const fetchAccounts = async () => {
     try {
-      const { data, error } = await supabase
-        .from("ml_tokens")
-        .select("owner_id, ml_user_id, ml_user_data");
+      const { data, error } = await supabase.functions.invoke("ml-get-all-accounts");
 
       if (error) throw error;
 
-      setAccounts(data || []);
+      setAccounts(data?.accounts || []);
       
       // Se houver contas e nenhuma selecionada, seleciona a primeira
-      if (data && data.length > 0 && !currentOwnerId) {
-        onAccountChange(data[0].owner_id);
+      if (data?.accounts && data.accounts.length > 0 && !currentOwnerId) {
+        onAccountChange(data.accounts[0].owner_id);
       }
     } catch (error: any) {
       console.error("Erro ao buscar contas:", error);
