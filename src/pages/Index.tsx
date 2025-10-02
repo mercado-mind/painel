@@ -23,6 +23,7 @@ import { PlaceholderSection } from "@/components/PlaceholderSection";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/AppSidebar";
 import { AccountSwitcher } from "@/components/AccountSwitcher";
+import { AnunciosPromocoes } from "@/components/AnunciosPromocoes";
 
 interface ListingItem {
   id: string;
@@ -493,6 +494,14 @@ const Index = () => {
                     title="Pesquisa de Mercado"
                     description="Análise de concorrência, tendências e oportunidades de mercado"
                     icon={TrendingUpIcon}
+                  />
+                )}
+
+                {currentTab === "gerenciar" && (
+                  <AnunciosPromocoes
+                    listings={listings}
+                    selectedOwnerId={selectedOwnerId}
+                    onRefresh={fetchListings}
                   />
                 )}
 
