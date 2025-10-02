@@ -266,8 +266,12 @@ serve(async (req) => {
             if (existingIndex >= 0) {
               filtered.splice(existingIndex, 1);
             }
-            // Add manual value
-            filtered.push({ id: attrId, value_name: attrValue });
+            // Add manual value - use value_id for SIZE_GRID_ROW_ID
+            if (attrId === 'SIZE_GRID_ROW_ID') {
+              filtered.push({ id: attrId, value_id: attrValue });
+            } else {
+              filtered.push({ id: attrId, value_name: attrValue });
+            }
             console.log(`Applied manual attribute ${attrId}: ${attrValue}`);
           }
         }
@@ -313,15 +317,15 @@ serve(async (req) => {
             const sizeLabel = sizeAttr?.value_name;
             const mappedRowId = sizeLabel ? sizeGridMapping.get(normalize(sizeLabel)) : undefined;
             if (mappedRowId) {
-              varPayload.attribute_combinations.push({ id: 'SIZE_GRID_ROW_ID', value_name: mappedRowId });
+              varPayload.attribute_combinations.push({ id: 'SIZE_GRID_ROW_ID', value_id: mappedRowId });
             } else {
               // Collect for manual input if we can't map automatically
               missingPreValidation.push({
                 id: 'SIZE_GRID_ROW_ID',
                 name: allAttributesMap?.get?.('SIZE_GRID_ROW_ID')?.name || 'SIZE_GRID_ROW_ID',
-                value_type: 'string',
+                value_type: 'list',
                 values: sizeGridOptions,
-                allows_custom_value: true,
+                allows_custom_value: false,
                 error_message: `Missing SIZE_GRID_ROW_ID for variation size ${sizeLabel ?? ''}`
               });
             }
