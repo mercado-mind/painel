@@ -135,54 +135,89 @@ serve(async (req) => {
     let sizeGridOptions: Array<{ id: string; name: string }> = [];
     const missingPreValidation: any[] = [];
 
-    try {
-      const sizeGridAttr = itemData.attributes?.find((a: any) => a.id === 'SIZE_GRID_ID');
-      const sizeGridId = sizeGridAttr?.value_id || sizeGridAttr?.value_name;
-      if (sizeGridId) {
-        let gridData: any | null = null;
-        const cachedGrid = sizeGridCache.get(sizeGridId);
-        if (cachedGrid && (Date.now() - cachedGrid.timestamp) < CACHE_TTL_MS) {
-          console.log('Using cached size grid');
-          gridData = cachedGrid.data;
-        } else {
-          const gridResp = await fetch(`https://api.mercadolibre.com/catalog/size_grids/${sizeGridId}`, {
-            headers: { 'Authorization': `Bearer ${accessToken}` }
-          });
-          if (gridResp.ok) {
-            gridData = await gridResp.json();
-            sizeGridCache.set(sizeGridId, { data: gridData, timestamp: Date.now() });
-          } else {
-            console.log('Could not fetch size grid, will rely on validation for missing SIZE_GRID_ROW_ID');
-          }
-        }
+    // Check if item has variations with SIZE attribute
+    const hasSizeVariations = itemData.variations?.some((v: any) => 
+      v.attribute_combinations?.some((a: any) => a.id === 'SIZE')
+    );
 
-        if (gridData) {
-          const candidateArrays = ['rows', 'sizes', 'values', 'items', 'data'];
-          let found = false;
-          for (const key of candidateArrays) {
-            const arr = gridData[key];
-            if (Array.isArray(arr)) {
-              arr.forEach((el: any) => {
-                const label = el?.size_label || el?.label || el?.name || el?.value_name || el?.value || el?.size || el?.description;
-                const rowId = el?.row_id || el?.rowId || el?.id || el?.value_id || el?.valueId;
-                if (label && rowId) {
-                  const norm = normalize(label);
-                  sizeGridMapping.set(norm, String(rowId));
-                  sizeGridOptions.push({ id: String(rowId), name: String(label) });
-                }
-              });
-              found = sizeGridOptions.length > 0;
+    if (hasSizeVariations) {
+      console.log('Item has SIZE variations, fetching size grid...');
+      try {
+        const sizeGridAttr = itemData.attributes?.find((a: any) => a.id === 'SIZE_GRID_ID');
+        const sizeGridId = sizeGridAttr?.value_id || sizeGridAttr?.value_name;
+        
+        if (sizeGridId) {
+          let gridData: any | null = null;
+          const cachedGrid = sizeGridCache.get(sizeGridId);
+          
+          if (cachedGrid && (Date.now() - cachedGrid.timestamp) < CACHE_TTL_MS) {
+            console.log('Using cached size grid');
+            gridData = cachedGrid.data;
+          } else {
+            console.log(`Fetching size grid: ${sizeGridId}`);
+            const gridResp = await fetch(`https://api.mercadolibre.com/catalog/size_grids/${sizeGridId}`, {
+              headers: { 'Authorization': `Bearer ${accessToken}` }
+            });
+            
+            if (gridResp.ok) {
+              gridData = await gridResp.json();
+              sizeGridCache.set(sizeGridId, { data: gridData, timestamp: Date.now() });
+              console.log('Size grid fetched and cached');
+            } else {
+              console.error(`Failed to fetch size grid: ${gridResp.status}`);
             }
-            if (found) break;
           }
-          if (sizeGridOptions.length > 0) {
-            console.log(`Mapped ${sizeGridOptions.length} size grid rows`);
+
+          if (gridData) {
+            console.log('Size grid data:', JSON.stringify(gridData, null, 2));
+            
+            // Try multiple possible response structures
+            const candidateArrays = ['rows', 'main_attribute', 'sizes', 'values', 'items', 'data'];
+            let found = false;
+            
+            for (const key of candidateArrays) {
+              let arr = gridData[key];
+              
+              // Special handling for main_attribute structure
+              if (key === 'main_attribute' && arr && arr.values) {
+                arr = arr.values;
+              }
+              
+              if (Array.isArray(arr)) {
+                arr.forEach((el: any) => {
+                  // Try multiple field names for label and row_id
+                  const label = el?.size_label || el?.label || el?.name || el?.value_name || el?.value || el?.size || el?.description;
+                  const rowId = el?.row_id || el?.rowId || el?.id || el?.value_id || el?.valueId;
+                  
+                  if (label && rowId) {
+                    const norm = normalize(label);
+                    sizeGridMapping.set(norm, String(rowId));
+                    sizeGridOptions.push({ id: String(rowId), name: String(label) });
+                    console.log(`Mapped size "${label}" (${norm}) to row_id: ${rowId}`);
+                  }
+                });
+                
+                found = sizeGridOptions.length > 0;
+                if (found) {
+                  console.log(`Successfully mapped ${sizeGridOptions.length} sizes from field: ${key}`);
+                  break;
+                }
+              }
+            }
+            
+            if (!found) {
+              console.warn('Could not parse size grid structure, will need manual input');
+            }
           }
+        } else {
+          console.warn('SIZE variations found but no SIZE_GRID_ID in item attributes');
         }
+      } catch (e) {
+        const msg = (e && typeof e === 'object' && 'message' in (e as any)) ? (e as any).message : String(e);
+        console.error('Size grid mapping failed:', msg);
       }
-    } catch (e) {
-      const msg = (e && typeof e === 'object' && 'message' in (e as any)) ? (e as any).message : String(e);
-      console.log('Size grid mapping step failed (non-blocking):', msg);
+    } else {
+      console.log('No SIZE variations detected, skipping size grid mapping');
     }
 
     // 2. Get item description
@@ -292,7 +327,7 @@ serve(async (req) => {
     if (itemData.variations && itemData.variations.length > 0) {
       console.log(`Item has ${itemData.variations.length} variations, copying them...`);
       
-      payload.variations = itemData.variations.map((variation: any) => {
+      payload.variations = itemData.variations.map((variation: any, varIndex: number) => {
         const varPayload: any = {
           price: variation.price,
           available_quantity: variation.available_quantity,
@@ -305,32 +340,43 @@ serve(async (req) => {
             id: attr.id,
             value_name: attr.value_name
           }));
-          console.log(`Variation with combinations: ${varPayload.attribute_combinations.map((a: any) => `${a.id}=${a.value_name}`).join(', ')}`);
         }
 
-        // Ensure SIZE_GRID_ROW_ID mapping for fashion grid when required
-        try {
-          const requiresSizeGrid = requiredAttributesMap?.has?.('SIZE_GRID_ROW_ID');
-          const hasSizeGrid = varPayload.attribute_combinations?.some?.((a: any) => a.id === 'SIZE_GRID_ROW_ID');
-          if (requiresSizeGrid && !hasSizeGrid) {
-            const sizeAttr = (variation.attribute_combinations || []).find((a: any) => a.id === 'SIZE');
-            const sizeLabel = sizeAttr?.value_name;
-            const mappedRowId = sizeLabel ? sizeGridMapping.get(normalize(sizeLabel)) : undefined;
-            if (mappedRowId) {
-              varPayload.attribute_combinations.push({ id: 'SIZE_GRID_ROW_ID', value_id: mappedRowId });
-            } else {
-              // Collect for manual input if we can't map automatically
-              missingPreValidation.push({
-                id: 'SIZE_GRID_ROW_ID',
-                name: allAttributesMap?.get?.('SIZE_GRID_ROW_ID')?.name || 'SIZE_GRID_ROW_ID',
-                value_type: 'list',
-                values: sizeGridOptions,
-                allows_custom_value: false,
-                error_message: `Missing SIZE_GRID_ROW_ID for variation size ${sizeLabel ?? ''}`
-              });
-            }
+        // Check if this variation has SIZE attribute
+        const sizeAttr = varPayload.attribute_combinations?.find((a: any) => a.id === 'SIZE');
+        const hasSizeGridRowId = varPayload.attribute_combinations?.some((a: any) => a.id === 'SIZE_GRID_ROW_ID');
+        
+        // If has SIZE but missing SIZE_GRID_ROW_ID, try to map it
+        if (sizeAttr && !hasSizeGridRowId) {
+          const sizeLabel = sizeAttr.value_name;
+          const normalizedSize = normalize(sizeLabel);
+          const mappedRowId = sizeGridMapping.get(normalizedSize);
+          
+          if (mappedRowId) {
+            varPayload.attribute_combinations.push({ 
+              id: 'SIZE_GRID_ROW_ID', 
+              value_id: mappedRowId 
+            });
+            console.log(`Variation ${varIndex}: Mapped SIZE "${sizeLabel}" to SIZE_GRID_ROW_ID: ${mappedRowId}`);
+          } else {
+            // Cannot map automatically - need manual input
+            console.warn(`Variation ${varIndex}: Cannot map SIZE "${sizeLabel}" (${normalizedSize}) to SIZE_GRID_ROW_ID`);
+            console.warn(`Available mappings:`, Array.from(sizeGridMapping.entries()));
+            
+            missingPreValidation.push({
+              id: 'SIZE_GRID_ROW_ID',
+              name: allAttributesMap?.get?.('SIZE_GRID_ROW_ID')?.name || 'Linha da grade de tamanho',
+              value_type: 'list',
+              values: sizeGridOptions,
+              allows_custom_value: false,
+              error_message: `Tamanho "${sizeLabel}" precisa de SIZE_GRID_ROW_ID (variação ${varIndex + 1})`
+            });
           }
-        } catch {}
+        }
+
+        console.log(`Variation ${varIndex} attributes:`, varPayload.attribute_combinations.map((a: any) => 
+          `${a.id}=${a.value_id || a.value_name}`
+        ).join(', '));
 
         // Add picture IDs if they exist
         if (variation.picture_ids && variation.picture_ids.length > 0) {
@@ -385,12 +431,21 @@ serve(async (req) => {
     // 4. Validate payload
     // If we already know some required attributes are missing and we can provide options, short-circuit to manual input
     if (missingPreValidation.length > 0) {
+      // Deduplicate missing attributes by ID
       const uniqueById: Record<string, any> = {};
       for (const m of missingPreValidation) {
-        uniqueById[m.id] = uniqueById[m.id] || m;
+        if (!uniqueById[m.id]) {
+          uniqueById[m.id] = m;
+        }
       }
       const uniqueMissing = Object.values(uniqueById);
-      console.log(`Pre-validation: returning ${uniqueMissing.length} missing attributes for manual input`);
+      
+      console.log(`Pre-validation: ${uniqueMissing.length} missing attributes detected:`);
+      uniqueMissing.forEach(attr => {
+        console.log(`  - ${attr.id}: ${attr.error_message}`);
+        console.log(`    Available options: ${attr.values?.length || 0}`);
+      });
+      
       return new Response(
         JSON.stringify({
           needs_manual_input: true,
