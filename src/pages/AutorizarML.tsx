@@ -1,23 +1,16 @@
-import { useState } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, Shield } from "lucide-react";
 
 export default function AutorizarML() {
-  const [ownerId, setOwnerId] = useState("");
-
-  const generateAuthUrl = () => {
-    if (!ownerId) {
-      alert("Por favor, insira um Owner ID");
-      return;
-    }
-
+  const handleAuthorize = () => {
     const clientId = "7078539183895729";
     const redirectUri = "https://cesatohbarlbsfohtedh.supabase.co/functions/v1/ml-oauth-callback";
     
-    const authUrl = `https://auth.mercadolivre.com.br/authorization?response_type=code&client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&state=${ownerId}`;
+    // Generate random state for security
+    const state = crypto.randomUUID();
+    
+    const authUrl = `https://auth.mercadolivre.com.br/authorization?response_type=code&client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&state=${state}`;
     
     // Redirect to ML authorization
     window.location.href = authUrl;
@@ -27,41 +20,37 @@ export default function AutorizarML() {
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-background to-muted p-4">
       <Card className="w-full max-w-md">
         <CardHeader className="text-center">
-          <CardTitle className="text-2xl">Autorizar Mercado Livre</CardTitle>
+          <div className="flex justify-center mb-4">
+            <Shield className="w-16 h-16 text-primary" />
+          </div>
+          <CardTitle className="text-2xl">Conectar Mercado Livre</CardTitle>
           <CardDescription>
-            Conecte sua conta do Mercado Livre para continuar
+            Autorize o acesso à sua conta do Mercado Livre de forma segura
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="ownerId">Owner ID</Label>
-            <Input
-              id="ownerId"
-              type="text"
-              placeholder="Digite seu Owner ID"
-              value={ownerId}
-              onChange={(e) => setOwnerId(e.target.value)}
-            />
-            <p className="text-sm text-muted-foreground">
-              Este ID será usado para identificar sua conta
-            </p>
+          <div className="bg-muted/50 p-4 rounded-lg space-y-2">
+            <h3 className="font-semibold text-sm">O que acontecerá:</h3>
+            <ul className="text-sm text-muted-foreground space-y-1">
+              <li>✓ Você será redirecionado para o Mercado Livre</li>
+              <li>✓ Faça login na sua conta</li>
+              <li>✓ Autorize o acesso aos seus dados</li>
+              <li>✓ Retorne automaticamente para nossa plataforma</li>
+            </ul>
           </div>
 
           <Button 
-            onClick={generateAuthUrl} 
+            onClick={handleAuthorize} 
             className="w-full"
-            disabled={!ownerId}
+            size="lg"
           >
             <ExternalLink className="mr-2 h-4 w-4" />
-            Autorizar no Mercado Livre
+            Conectar com Mercado Livre
           </Button>
 
-          <div className="pt-4 border-t">
-            <p className="text-xs text-muted-foreground text-center">
-              Você será redirecionado para o Mercado Livre para autorizar o acesso.
-              Após autorizar, retornará automaticamente para nossa plataforma.
-            </p>
-          </div>
+          <p className="text-xs text-muted-foreground text-center">
+            Seus dados estão seguros. Utilizamos OAuth 2.0 para garantir a segurança da conexão.
+          </p>
         </CardContent>
       </Card>
     </div>
