@@ -6,6 +6,11 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
+// Simple in-memory caches (best-effort) to reduce external API calls between warm invocations
+const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const categoryAttributesCache = new Map<string, { data: any; timestamp: number }>();
+const sizeGridCache = new Map<string, { data: any; timestamp: number }>();
+
 serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
@@ -80,18 +85,30 @@ serve(async (req) => {
     const itemData = await itemResponse.json();
     console.log("Item data fetched successfully");
 
-    // 1.5. Get category required attributes with detailed info
+    // 1.5. Get category required attributes with detailed info (with basic caching)
     console.log(`Fetching required attributes for category ${itemData.category_id}...`);
-    const categoryResponse = await fetch(`https://api.mercadolibre.com/categories/${itemData.category_id}/attributes`, {
-      headers: {
-        'Authorization': `Bearer ${accessToken}`
-      }
-    });
 
     let requiredAttributesMap: Map<string, any> = new Map();
     let allAttributesMap: Map<string, any> = new Map();
-    if (categoryResponse.ok) {
-      const categoryData = await categoryResponse.json();
+
+    let categoryData: any[] | null = null;
+    const cachedCat = categoryAttributesCache.get(itemData.category_id);
+    if (cachedCat && (Date.now() - cachedCat.timestamp) < CACHE_TTL_MS) {
+      console.log('Using cached category attributes');
+      categoryData = cachedCat.data;
+    } else {
+      const categoryResponse = await fetch(`https://api.mercadolibre.com/categories/${itemData.category_id}/attributes`, {
+        headers: {
+          'Authorization': `Bearer ${accessToken}`
+        }
+      });
+      if (categoryResponse.ok) {
+        categoryData = await categoryResponse.json();
+        categoryAttributesCache.set(itemData.category_id, { data: categoryData, timestamp: Date.now() });
+      }
+    }
+
+    if (Array.isArray(categoryData)) {
       // Map ALL attributes for richer prompts on manual input
       categoryData.forEach((attr: any) => {
         allAttributesMap.set(attr.id, {
@@ -110,6 +127,62 @@ serve(async (req) => {
       console.log(`Required attributes for category: ${Array.from(requiredAttributesMap.keys()).join(', ')}`);
     } else {
       console.log("Could not fetch category attributes, will proceed with available data");
+    }
+
+    // Fashion Size Grid mapping (if applicable)
+    const normalize = (s: any) => (typeof s === 'string' || typeof s === 'number') ? s.toString().trim().toUpperCase() : '';
+    let sizeGridMapping: Map<string, string> = new Map();
+    let sizeGridOptions: Array<{ id: string; name: string }> = [];
+    const missingPreValidation: any[] = [];
+
+    try {
+      const sizeGridAttr = itemData.attributes?.find((a: any) => a.id === 'SIZE_GRID_ID');
+      const sizeGridId = sizeGridAttr?.value_id || sizeGridAttr?.value_name;
+      if (sizeGridId) {
+        let gridData: any | null = null;
+        const cachedGrid = sizeGridCache.get(sizeGridId);
+        if (cachedGrid && (Date.now() - cachedGrid.timestamp) < CACHE_TTL_MS) {
+          console.log('Using cached size grid');
+          gridData = cachedGrid.data;
+        } else {
+          const gridResp = await fetch(`https://api.mercadolibre.com/catalog/size_grids/${sizeGridId}`, {
+            headers: { 'Authorization': `Bearer ${accessToken}` }
+          });
+          if (gridResp.ok) {
+            gridData = await gridResp.json();
+            sizeGridCache.set(sizeGridId, { data: gridData, timestamp: Date.now() });
+          } else {
+            console.log('Could not fetch size grid, will rely on validation for missing SIZE_GRID_ROW_ID');
+          }
+        }
+
+        if (gridData) {
+          const candidateArrays = ['rows', 'sizes', 'values', 'items', 'data'];
+          let found = false;
+          for (const key of candidateArrays) {
+            const arr = gridData[key];
+            if (Array.isArray(arr)) {
+              arr.forEach((el: any) => {
+                const label = el?.size_label || el?.label || el?.name || el?.value_name || el?.value || el?.size || el?.description;
+                const rowId = el?.row_id || el?.rowId || el?.id || el?.value_id || el?.valueId;
+                if (label && rowId) {
+                  const norm = normalize(label);
+                  sizeGridMapping.set(norm, String(rowId));
+                  sizeGridOptions.push({ id: String(rowId), name: String(label) });
+                }
+              });
+              found = sizeGridOptions.length > 0;
+            }
+            if (found) break;
+          }
+          if (sizeGridOptions.length > 0) {
+            console.log(`Mapped ${sizeGridOptions.length} size grid rows`);
+          }
+        }
+      }
+    } catch (e) {
+      const msg = (e && typeof e === 'object' && 'message' in (e as any)) ? (e as any).message : String(e);
+      console.log('Size grid mapping step failed (non-blocking):', msg);
     }
 
     // 2. Get item description
@@ -231,6 +304,30 @@ serve(async (req) => {
           console.log(`Variation with combinations: ${varPayload.attribute_combinations.map((a: any) => `${a.id}=${a.value_name}`).join(', ')}`);
         }
 
+        // Ensure SIZE_GRID_ROW_ID mapping for fashion grid when required
+        try {
+          const requiresSizeGrid = requiredAttributesMap?.has?.('SIZE_GRID_ROW_ID');
+          const hasSizeGrid = varPayload.attribute_combinations?.some?.((a: any) => a.id === 'SIZE_GRID_ROW_ID');
+          if (requiresSizeGrid && !hasSizeGrid) {
+            const sizeAttr = (variation.attribute_combinations || []).find((a: any) => a.id === 'SIZE');
+            const sizeLabel = sizeAttr?.value_name;
+            const mappedRowId = sizeLabel ? sizeGridMapping.get(normalize(sizeLabel)) : undefined;
+            if (mappedRowId) {
+              varPayload.attribute_combinations.push({ id: 'SIZE_GRID_ROW_ID', value_name: mappedRowId });
+            } else {
+              // Collect for manual input if we can't map automatically
+              missingPreValidation.push({
+                id: 'SIZE_GRID_ROW_ID',
+                name: allAttributesMap?.get?.('SIZE_GRID_ROW_ID')?.name || 'SIZE_GRID_ROW_ID',
+                value_type: 'string',
+                values: sizeGridOptions,
+                allows_custom_value: true,
+                error_message: `Missing SIZE_GRID_ROW_ID for variation size ${sizeLabel ?? ''}`
+              });
+            }
+          }
+        } catch {}
+
         // Add picture IDs if they exist
         if (variation.picture_ids && variation.picture_ids.length > 0) {
           varPayload.picture_ids = variation.picture_ids;
@@ -282,6 +379,26 @@ serve(async (req) => {
     console.log("Payload built:", JSON.stringify(payload, null, 2));
 
     // 4. Validate payload
+    // If we already know some required attributes are missing and we can provide options, short-circuit to manual input
+    if (missingPreValidation.length > 0) {
+      const uniqueById: Record<string, any> = {};
+      for (const m of missingPreValidation) {
+        uniqueById[m.id] = uniqueById[m.id] || m;
+      }
+      const uniqueMissing = Object.values(uniqueById);
+      console.log(`Pre-validation: returning ${uniqueMissing.length} missing attributes for manual input`);
+      return new Response(
+        JSON.stringify({
+          needs_manual_input: true,
+          missing_attributes: uniqueMissing,
+          category_id: itemData.category_id,
+          item_id: item_id,
+          new_title: new_title
+        }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
     console.log("Validating payload...");
     const validateResponse = await fetch("https://api.mercadolibre.com/items/validate", {
       method: "POST",
