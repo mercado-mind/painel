@@ -378,10 +378,13 @@ serve(async (req) => {
 
         // Copy all attribute combinations from the original variation
         if (variation.attribute_combinations && variation.attribute_combinations.length > 0) {
-          varPayload.attribute_combinations = variation.attribute_combinations.map((attr: any) => ({
-            id: attr.id,
-            value_name: attr.value_name
-          }));
+          varPayload.attribute_combinations = variation.attribute_combinations.map((attr: any) => {
+            // SIZE_GRID_ROW_ID must use value_id, others use value_name
+            if (attr.id === 'SIZE_GRID_ROW_ID') {
+              return { id: attr.id, value_id: attr.value_id || attr.value_name };
+            }
+            return { id: attr.id, value_name: attr.value_name };
+          });
         }
 
         // Check if this variation has SIZE attribute
