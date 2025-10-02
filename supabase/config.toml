@@ -26,3 +26,12 @@ verify_jwt = false
 
 [functions.ml-get-item-promotions]
 verify_jwt = false
+
+[functions.ml-duplicate-item]
+verify_jwt = false
+
+[functions.ml-add-items-to-campaign]
+verify_jwt = false
+
+[functions.ml-add-single-item-to-campaign]
+verify_jwt = false

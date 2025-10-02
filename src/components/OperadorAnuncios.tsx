@@ -32,6 +32,7 @@ interface OperadorAnunciosProps {
   loadingItemPromotions: boolean;
   onOpenDuplicateDialog: (itemId: string, itemTitle: string) => void;
   onViewCampaigns: (itemId: string) => void;
+  onJoinCampaign: (itemId: string, campaignId: string) => void;
 }
 
 export const OperadorAnuncios = ({
@@ -41,6 +42,7 @@ export const OperadorAnuncios = ({
   loadingItemPromotions,
   onOpenDuplicateDialog,
   onViewCampaigns,
+  onJoinCampaign,
 }: OperadorAnunciosProps) => {
   const formatDate = (dateStr: string) => {
     const date = new Date(dateStr);
@@ -170,7 +172,11 @@ export const OperadorAnuncios = ({
                               <p className="text-sm font-semibold">-</p>
                             </TableCell>
                             <TableCell className="align-middle">
-                              <Button size="sm" className="w-full">
+                              <Button 
+                                size="sm" 
+                                className="w-full"
+                                onClick={() => onJoinCampaign(row.item.id, row.promotion.id)}
+                              >
                                 Participar
                               </Button>
                             </TableCell>

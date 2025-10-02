@@ -15,11 +15,13 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
-import { Loader2, ShoppingBag, CheckCircle, XCircle, AlertCircle, LogOut, Copy, Package, Target, TrendingUp as TrendingUpIcon, Palette, Sparkles } from "lucide-react";
+import { Loader2, ShoppingBag, CheckCircle, XCircle, AlertCircle, LogOut, Copy, Package, Target, TrendingUp as TrendingUpIcon, Palette } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import type { User } from "@supabase/supabase-js";
 import { OperadorAnuncios } from "@/components/OperadorAnuncios";
 import { PlaceholderSection } from "@/components/PlaceholderSection";
+import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
+import { AppSidebar } from "@/components/AppSidebar";
 
 interface ListingItem {
   id: string;
@@ -66,14 +68,12 @@ const Index = () => {
   const [duplicateItemId, setDuplicateItemId] = useState<string | null>(null);
   const [duplicateItemTitle, setDuplicateItemTitle] = useState("");
   const [newTitle, setNewTitle] = useState("");
-  const [newGtin, setNewGtin] = useState("");
   const [missingAttributesDialog, setMissingAttributesDialog] = useState<{
     open: boolean;
     attributes: any[];
     itemId: string;
     newTitle: string;
-    newGtin: string;
-  }>({ open: false, attributes: [], itemId: "", newTitle: "", newGtin: "" });
+  }>({ open: false, attributes: [], itemId: "", newTitle: "" });
   const [manualAttributeValues, setManualAttributeValues] = useState<Record<string, string>>({});
   const { toast } = useToast();
   const navigate = useNavigate();
@@ -279,14 +279,12 @@ const Index = () => {
     setDuplicateItemId(itemId);
     setDuplicateItemTitle(itemTitle);
     setNewTitle(itemTitle);
-    setNewGtin("");
     setDuplicateDialogOpen(true);
   };
 
   const handleDuplicateItem = async (manualAttributes?: Record<string, string>) => {
     const itemId = manualAttributes ? missingAttributesDialog.itemId : duplicateItemId;
     const titleToUse = manualAttributes ? missingAttributesDialog.newTitle : newTitle.trim();
-    const gtinToUse = manualAttributes ? missingAttributesDialog.newGtin : newGtin.trim();
 
     if (!user || !itemId || !titleToUse) {
       toast({
@@ -304,7 +302,6 @@ const Index = () => {
         item_id: itemId,
         new_title: titleToUse,
       };
-      if (gtinToUse) body.gtin = gtinToUse;
       if (manualAttributes) body.manual_attributes = manualAttributes;
 
       const { data, error } = await supabase.functions.invoke("ml-duplicate-item", {
@@ -320,7 +317,6 @@ const Index = () => {
           attributes: data.missing_attributes,
           itemId: itemId,
           newTitle: titleToUse,
-          newGtin: gtinToUse
         });
         setManualAttributeValues({});
         setDuplicateDialogOpen(false);
@@ -344,8 +340,7 @@ const Index = () => {
       setDuplicateDialogOpen(false);
       setDuplicateItemId(null);
       setNewTitle("");
-      setNewGtin("");
-      setMissingAttributesDialog({ open: false, attributes: [], itemId: "", newTitle: "", newGtin: "" });
+      setMissingAttributesDialog({ open: false, attributes: [], itemId: "", newTitle: "" });
       await fetchListings();
     } catch (error: any) {
       console.error("Error duplicating item:", error);
@@ -377,132 +372,156 @@ const Index = () => {
     handleDuplicateItem(manualAttributeValues);
   };
 
+  const handleJoinCampaign = async (itemId: string, campaignId: string) => {
+    if (!user) return;
+
+    try {
+      const { data, error } = await supabase.functions.invoke("ml-add-single-item-to-campaign", {
+        body: { item_id: itemId, campaign_id: campaignId, owner_id: user.id }
+      });
+
+      if (error) throw error;
+
+      if (data.error) {
+        toast({
+          title: "Erro",
+          description: data.error,
+          variant: "destructive",
+        });
+        return;
+      }
+
+      toast({
+        title: "Sucesso",
+        description: "Item adicionado à campanha com sucesso!",
+      });
+
+      // Refresh promotions
+      await fetchItemPromotions(listings);
+    } catch (error: any) {
+      console.error("Error joining campaign:", error);
+      toast({
+        title: "Erro",
+        description: error.message || "Falha ao participar da campanha",
+        variant: "destructive",
+      });
+    }
+  };
+
+  const currentTab = searchParams.get("tab") || "operador";
+
   return (
-    <div className="min-h-screen bg-background">
-      <div className="border-b bg-card/50 backdrop-blur-sm sticky top-0 z-50 shadow-soft">
-        <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="h-10 w-10 rounded-lg bg-primary flex items-center justify-center">
-              <Sparkles className="h-6 w-6 text-primary-foreground" />
-            </div>
-            <div>
-              <h1 className="text-xl font-bold">Mercado Livre Manager</h1>
-              <p className="text-xs text-muted-foreground">Gerencie seus anúncios com inteligência</p>
+    <SidebarProvider>
+      <div className="min-h-screen flex w-full bg-background">
+        <AppSidebar />
+        
+        <div className="flex-1 flex flex-col">
+          <div className="border-b bg-card/50 backdrop-blur-sm sticky top-0 z-50 shadow-soft">
+            <div className="px-6 py-4 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <SidebarTrigger />
+                {authStatus === "success" && (
+                  <div className="flex items-center gap-2 text-green-600">
+                    <CheckCircle className="h-5 w-5" />
+                    <span className="font-medium">Conectado com sucesso</span>
+                  </div>
+                )}
+              </div>
+              <Button variant="outline" size="sm" onClick={handleLogout} className="hover:bg-destructive hover:text-destructive-foreground transition-colors">
+                <LogOut className="mr-2 h-4 w-4" />
+                Sair
+              </Button>
             </div>
           </div>
-          <Button variant="outline" size="sm" onClick={handleLogout} className="hover:bg-destructive hover:text-destructive-foreground transition-colors">
-            <LogOut className="mr-2 h-4 w-4" />
-            Sair
-          </Button>
-        </div>
-      </div>
 
-      <div className="max-w-7xl mx-auto px-6 py-8 space-y-8">
-        <Card className="overflow-hidden shadow-medium">
-          <CardHeader className="bg-gradient-to-r from-primary/5 to-primary/10 border-b">
-            <CardTitle className="flex items-center gap-2">
-              <ShoppingBag className="h-5 w-5 text-primary" />
-              Status de Conexão
-            </CardTitle>
-            <CardDescription>Conecte sua conta do Mercado Livre para começar</CardDescription>
-          </CardHeader>
-          <CardContent className="p-6">
+          <div className="flex-1 px-6 py-8 space-y-8">
             {authStatus === "not_connected" && (
-              <div className="space-y-4 animate-fade-in">
-                <div className="flex items-center gap-3 text-muted-foreground">
-                  <AlertCircle className="h-5 w-5" />
-                  <span className="font-medium">Ainda não conectado</span>
-                </div>
-                <Button onClick={handleLogin} className="w-full" size="lg">
-                  <ShoppingBag className="mr-2 h-5 w-5" />
-                  Conectar com Mercado Livre
-                </Button>
-              </div>
-            )}
-            
-            {authStatus === "success" && (
-              <div className="flex items-center gap-3 text-green-600 animate-scale-in">
-                <CheckCircle className="h-5 w-5" />
-                <span className="font-medium">Conectado com sucesso</span>
-              </div>
+              <Card className="overflow-hidden shadow-medium">
+                <CardHeader className="bg-gradient-to-r from-primary/5 to-primary/10 border-b">
+                  <CardTitle className="flex items-center gap-2">
+                    <ShoppingBag className="h-5 w-5 text-primary" />
+                    Status de Conexão
+                  </CardTitle>
+                  <CardDescription>Conecte sua conta do Mercado Livre para começar</CardDescription>
+                </CardHeader>
+                <CardContent className="p-6">
+                  <div className="space-y-4 animate-fade-in">
+                    <div className="flex items-center gap-3 text-muted-foreground">
+                      <AlertCircle className="h-5 w-5" />
+                      <span className="font-medium">Ainda não conectado</span>
+                    </div>
+                    <Button onClick={handleLogin} className="w-full" size="lg">
+                      <ShoppingBag className="mr-2 h-5 w-5" />
+                      Conectar com Mercado Livre
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
             )}
             
             {authStatus === "failed" && (
-              <div className="space-y-4 animate-fade-in">
-                <div className="flex items-center gap-3 text-destructive">
-                  <XCircle className="h-5 w-5" />
-                  <span className="font-medium">Falha na autenticação</span>
-                </div>
-                <Button onClick={handleLogin} className="w-full" size="lg" variant="outline">
-                  <ShoppingBag className="mr-2 h-5 w-5" />
-                  Tentar Novamente
-                </Button>
-              </div>
+              <Card className="overflow-hidden shadow-medium">
+                <CardHeader className="bg-gradient-to-r from-primary/5 to-primary/10 border-b">
+                  <CardTitle className="flex items-center gap-2">
+                    <ShoppingBag className="h-5 w-5 text-primary" />
+                    Status de Conexão
+                  </CardTitle>
+                  <CardDescription>Conecte sua conta do Mercado Livre para começar</CardDescription>
+                </CardHeader>
+                <CardContent className="p-6">
+                  <div className="space-y-4 animate-fade-in">
+                    <div className="flex items-center gap-3 text-destructive">
+                      <XCircle className="h-5 w-5" />
+                      <span className="font-medium">Falha na autenticação</span>
+                    </div>
+                    <Button onClick={handleLogin} className="w-full" size="lg" variant="outline">
+                      <ShoppingBag className="mr-2 h-5 w-5" />
+                      Tentar Novamente
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
             )}
-          </CardContent>
-        </Card>
 
-        {authStatus === "success" && (
-          <Tabs defaultValue="operador" className="space-y-6">
-            <TabsList className="grid w-full grid-cols-4 h-auto p-1 bg-muted/50">
-              <TabsTrigger value="operador" className="flex items-center gap-2 py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
-                <Package className="h-4 w-4" />
-                <span className="hidden sm:inline">Operador de Anúncios</span>
-                <span className="sm:hidden">Operador</span>
-              </TabsTrigger>
-              <TabsTrigger value="estrategico" className="flex items-center gap-2 py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
-                <Target className="h-4 w-4" />
-                <span className="hidden sm:inline">Estratégico</span>
-                <span className="sm:hidden">Estratégia</span>
-              </TabsTrigger>
-              <TabsTrigger value="pesquisa" className="flex items-center gap-2 py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
-                <TrendingUpIcon className="h-4 w-4" />
-                <span className="hidden sm:inline">Pesquisa de Mercado</span>
-                <span className="sm:hidden">Pesquisa</span>
-              </TabsTrigger>
-              <TabsTrigger value="designer" className="flex items-center gap-2 py-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
-                <Palette className="h-4 w-4" />
-                <span className="hidden sm:inline">Designer</span>
-                <span className="sm:hidden">Design</span>
-              </TabsTrigger>
-            </TabsList>
+            {authStatus === "success" && (
+              <>
+                {currentTab === "operador" && (
+                  <OperadorAnuncios
+                    isLoading={isLoading}
+                    listings={listings}
+                    itemPromotions={itemPromotions}
+                    loadingItemPromotions={loadingItemPromotions}
+                    onOpenDuplicateDialog={handleOpenDuplicateDialog}
+                    onViewCampaigns={handleViewCampaigns}
+                    onJoinCampaign={handleJoinCampaign}
+                  />
+                )}
 
-            <TabsContent value="operador" className="mt-6">
-              <OperadorAnuncios
-                isLoading={isLoading}
-                listings={listings}
-                itemPromotions={itemPromotions}
-                loadingItemPromotions={loadingItemPromotions}
-                onOpenDuplicateDialog={handleOpenDuplicateDialog}
-                onViewCampaigns={handleViewCampaigns}
-              />
-            </TabsContent>
+                {currentTab === "estrategico" && (
+                  <PlaceholderSection
+                    title="Estratégico"
+                    description="Ferramentas estratégicas para otimizar suas vendas e campanhas no Mercado Livre"
+                    icon={Target}
+                  />
+                )}
 
-            <TabsContent value="estrategico">
-              <PlaceholderSection
-                title="Estratégico"
-                description="Ferramentas estratégicas para otimizar suas vendas e campanhas no Mercado Livre"
-                icon={Target}
-              />
-            </TabsContent>
+                {currentTab === "pesquisa" && (
+                  <PlaceholderSection
+                    title="Pesquisa de Mercado"
+                    description="Análise de concorrência, tendências e oportunidades de mercado"
+                    icon={TrendingUpIcon}
+                  />
+                )}
 
-            <TabsContent value="pesquisa">
-              <PlaceholderSection
-                title="Pesquisa de Mercado"
-                description="Análise de concorrência, tendências e oportunidades de mercado"
-                icon={TrendingUpIcon}
-              />
-            </TabsContent>
-
-            <TabsContent value="designer">
-              <PlaceholderSection
-                title="Designer"
-                description="Crie e edite imagens profissionais para seus anúncios"
-                icon={Palette}
-              />
-            </TabsContent>
-          </Tabs>
-        )}
+                {currentTab === "designer" && (
+                  <PlaceholderSection
+                    title="Designer"
+                    description="Crie e edite imagens profissionais para seus anúncios"
+                    icon={Palette}
+                  />
+                )}
+              </>
+            )}
 
         <Dialog open={selectedItemId !== null} onOpenChange={() => setSelectedItemId(null)}>
           <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto">
@@ -605,18 +624,6 @@ const Index = () => {
                   {newTitle.length}/60 caracteres
                 </p>
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="gtin">GTIN (opcional)</Label>
-                <Input
-                  id="gtin"
-                  value={newGtin}
-                  onChange={(e) => setNewGtin(e.target.value)}
-                  placeholder="Informe o GTIN, se necessário para a categoria"
-                />
-                <p className="text-xs text-muted-foreground">
-                  Obrigatório para algumas categorias (ex.: MLB268502)
-                </p>
-              </div>
             </div>
             <div className="flex justify-end gap-2">
               <Button
@@ -648,7 +655,7 @@ const Index = () => {
 
         <Dialog open={missingAttributesDialog.open} onOpenChange={(open) => {
           if (!open) {
-            setMissingAttributesDialog({ open: false, attributes: [], itemId: "", newTitle: "", newGtin: "" });
+            setMissingAttributesDialog({ open: false, attributes: [], itemId: "", newTitle: "" });
             setManualAttributeValues({});
           }
         }}>
@@ -714,7 +721,7 @@ const Index = () => {
               <Button
                 variant="outline"
                 onClick={() => {
-                  setMissingAttributesDialog({ open: false, attributes: [], itemId: "", newTitle: "", newGtin: "" });
+                  setMissingAttributesDialog({ open: false, attributes: [], itemId: "", newTitle: "" });
                   setManualAttributeValues({});
                 }}
                 disabled={duplicatingItem !== null}
@@ -740,8 +747,10 @@ const Index = () => {
             </DialogFooter>
           </DialogContent>
         </Dialog>
+          </div>
+        </div>
       </div>
-    </div>
+    </SidebarProvider>
   );
 };
 
