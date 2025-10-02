@@ -8,6 +8,7 @@ import Login from "./pages/Login";
 import Admin from "./pages/Admin";
 import Obrigado from "./pages/Obrigado";
 import MlbCallback from "./pages/MlbCallback";
+import AutorizarML from "./pages/AutorizarML";
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -22,6 +23,7 @@ const App = () => (
           <Route path="/" element={<Index />} />
           <Route path="/login" element={<Login />} />
           <Route path="/admin" element={<Admin />} />
+          <Route path="/autorizar-ml" element={<AutorizarML />} />
           <Route path="/obrigado" element={<Obrigado />} />
           <Route path="/mlb/callback" element={<MlbCallback />} />
           {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
