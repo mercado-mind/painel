@@ -363,6 +363,7 @@ serve(async (req) => {
 
       payload.attributes = filtered;
       console.log(`Final attributes: ${payload.attributes.length} (original: ${itemData.attributes.length})`);
+      console.log("📋 ITEM ATTRIBUTES:", JSON.stringify(payload.attributes, null, 2));
     }
 
     // Add variations if the item has them (important for items with SIZE_GRID)
@@ -449,6 +450,8 @@ serve(async (req) => {
           varPayload.seller_custom_field = variation.seller_custom_field;
         }
 
+        console.log(`📦 VARIATION ${varIndex} COMPLETE:`, JSON.stringify(varPayload, null, 2));
+
         return varPayload;
       });
       
@@ -487,7 +490,9 @@ serve(async (req) => {
       payload.seller_custom_field = itemData.seller_custom_field;
     }
 
-    console.log("Payload built:", JSON.stringify(payload, null, 2));
+    console.log("✅ PAYLOAD FINAL COMPLETO:");
+    console.log(JSON.stringify(payload, null, 2));
+    console.log("==========================================");
 
     // 4. Validate payload
     // If we already know some required attributes are missing and we can provide options, short-circuit to manual input
