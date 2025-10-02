@@ -179,20 +179,26 @@ serve(async (req) => {
             }
           }
 
-          if (chartsData && Array.isArray(chartsData)) {
-            console.log(`Processing ${chartsData.length} charts from API response`);
-            
-            // Find charts where the main attribute is SIZE or rows contain SIZE attribute
-            const sizeCharts = chartsData.filter((chart: any) =>
-              chart?.main_attribute_id === 'SIZE' || chart?.rows?.some((r: any) => r?.attributes?.some((a: any) => a?.id === 'SIZE'))
-            );
+          if (chartsData) {
+            // Normalize response: some categories return a single chart object, others an array
+            const chartsArray = Array.isArray(chartsData) ? chartsData : [chartsData];
+            console.log(`Processing ${chartsArray.length} chart(s) from API response`);
 
-            console.log(`Found ${sizeCharts.length} SIZE charts`);
+            // Find charts where the main attribute is SIZE or rows contain something that looks like SIZE
+            const sizeCharts = chartsArray.filter((chart: any) => {
+              const mainId = chart?.main_attribute_id?.toString?.().toUpperCase?.();
+              const rowsHaveSize = chart?.rows?.some((r: any) =>
+                r?.attributes?.some((a: any) => a?.id?.toString?.().toUpperCase?.() === 'SIZE' || a?.name?.toString?.().toUpperCase?.() === 'SIZE')
+              );
+              return mainId === 'SIZE' || rowsHaveSize;
+            });
+
+            console.log(`Found ${sizeCharts.length} SIZE-related chart(s)`);
 
             sizeCharts.forEach((chart: any) => {
               const chartId = String(chart.id || '');
               console.log(`Processing chart ID: ${chartId}`);
-              
+
               if (!Array.isArray(chart.rows)) {
                 console.log('Chart has no rows array, skipping');
                 return;
@@ -200,14 +206,26 @@ serve(async (req) => {
 
               chart.rows.forEach((row: any) => {
                 const fullRowId = String(row.id || ''); // Format: "grid_id:row_id"
-                const sizeAttr = row.attributes?.find((a: any) => a?.id === 'SIZE');
-                const sizeValue = sizeAttr?.values?.[0]?.name;
+                // Try multiple ways to read the SIZE label from the row
+                const sizeAttr = row.attributes?.find((a: any) => {
+                  const aid = a?.id?.toString?.().toUpperCase?.();
+                  const aname = a?.name?.toString?.().toUpperCase?.();
+                  return aid === 'SIZE' || aname === 'SIZE' || (aid?.includes?.('SIZE'));
+                });
+                const sizeValue = (
+                  sizeAttr?.value_name ||
+                  sizeAttr?.values?.[0]?.name ||
+                  row?.name ||
+                  row?.label ||
+                  row?.value_name ||
+                  row?.value
+                );
 
-                console.log(`Row: ${fullRowId}, SIZE attribute:`, sizeValue);
+                console.log(`Row: ${fullRowId}, resolved SIZE label:`, sizeValue);
 
                 if (sizeValue && fullRowId) {
                   const norm = normalize(sizeValue);
-                  
+
                   // fullRowId is already in format "grid_id:row_id"
                   const parts = fullRowId.split(':');
                   const gridId = parts[0] || chartId;
@@ -215,7 +233,7 @@ serve(async (req) => {
 
                   detectedSizeGridId = detectedSizeGridId || gridId;
                   sizeGridMapping.set(norm, { grid_id: gridId, row_id: rowId });
-                  sizeGridOptions.push({ id: fullRowId, name: sizeValue, grid_id: gridId });
+                  sizeGridOptions.push({ id: fullRowId, name: String(sizeValue), grid_id: gridId });
 
                   console.log(`✅ Mapped SIZE "${sizeValue}" (normalized: ${norm}) -> SIZE_GRID_ROW_ID: ${fullRowId}`);
                 }
