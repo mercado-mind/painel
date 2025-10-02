@@ -11,7 +11,7 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const { campaign_id, owner_id } = await req.json();
+    const { campaign_id, owner_id, item_ids } = await req.json();
 
     if (!campaign_id || !owner_id) {
       return new Response(
@@ -62,29 +62,38 @@ Deno.serve(async (req) => {
       accessToken = refreshData.access_token;
     }
 
-    // Get user's active listings
-    console.log('Fetching active listings...');
-    const listingsResponse = await fetch(
-      `https://api.mercadolibre.com/users/${tokenData.ml_user_id}/items/search?status=active&limit=50`,
-      {
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
-        },
-      }
-    );
-
-    if (!listingsResponse.ok) {
-      const errorText = await listingsResponse.text();
-      console.error('Error fetching listings:', errorText);
-      return new Response(
-        JSON.stringify({ error: 'Failed to fetch listings', details: errorText }),
-        { status: listingsResponse.status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    // Get items to process - either specific items or all active listings
+    let itemIds: string[] = [];
+    
+    if (item_ids && Array.isArray(item_ids) && item_ids.length > 0) {
+      // Use specific item IDs provided
+      itemIds = item_ids;
+      console.log(`Processing ${itemIds.length} specific items`);
+    } else {
+      // Get all user's active listings
+      console.log('Fetching active listings...');
+      const listingsResponse = await fetch(
+        `https://api.mercadolibre.com/users/${tokenData.ml_user_id}/items/search?status=active&limit=50`,
+        {
+          headers: {
+            'Authorization': `Bearer ${accessToken}`,
+          },
+        }
       );
-    }
 
-    const listingsData = await listingsResponse.json();
-    const itemIds = listingsData.results || [];
-    console.log(`Found ${itemIds.length} active items`);
+      if (!listingsResponse.ok) {
+        const errorText = await listingsResponse.text();
+        console.error('Error fetching listings:', errorText);
+        return new Response(
+          JSON.stringify({ error: 'Failed to fetch listings', details: errorText }),
+          { status: listingsResponse.status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+
+      const listingsData = await listingsResponse.json();
+      itemIds = listingsData.results || [];
+      console.log(`Found ${itemIds.length} active items`);
+    }
 
     if (itemIds.length === 0) {
       return new Response(

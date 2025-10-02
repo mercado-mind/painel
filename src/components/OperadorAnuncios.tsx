@@ -23,6 +23,8 @@ interface ItemPromotion {
   status: string;
   start_date: string;
   end_date: string;
+  price?: number;
+  original_price?: number;
 }
 
 interface OperadorAnunciosProps {
@@ -30,6 +32,7 @@ interface OperadorAnunciosProps {
   listings: ListingItem[];
   itemPromotions: Map<string, ItemPromotion[]>;
   loadingItemPromotions: boolean;
+  joiningCampaigns: Set<string>;
   onOpenDuplicateDialog: (itemId: string, itemTitle: string) => void;
   onViewCampaigns: (itemId: string) => void;
   onJoinCampaign: (itemId: string, campaignId: string) => void;
@@ -40,6 +43,7 @@ export const OperadorAnuncios = ({
   listings,
   itemPromotions,
   loadingItemPromotions,
+  joiningCampaigns,
   onOpenDuplicateDialog,
   onViewCampaigns,
   onJoinCampaign,
@@ -47,6 +51,18 @@ export const OperadorAnuncios = ({
   const formatDate = (dateStr: string) => {
     const date = new Date(dateStr);
     return date.toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' });
+  };
+
+  const formatCurrency = (value: number) => {
+    return new Intl.NumberFormat('pt-BR', {
+      style: 'currency',
+      currency: 'BRL'
+    }).format(value);
+  };
+
+  const calculateDiscount = (originalPrice: number, finalPrice: number) => {
+    const discount = ((originalPrice - finalPrice) / originalPrice) * 100;
+    return Math.round(discount);
   };
 
   const getPromotionRows = () => {
@@ -166,18 +182,38 @@ export const OperadorAnuncios = ({
                               </div>
                             </TableCell>
                             <TableCell className="align-middle">
-                              <p className="text-sm text-muted-foreground">-</p>
+                              {row.promotion.price && row.promotion.original_price ? (
+                                <p className="text-sm font-medium text-green-600">
+                                  -{calculateDiscount(row.promotion.original_price, row.promotion.price)}%
+                                </p>
+                              ) : (
+                                <p className="text-sm text-muted-foreground">-</p>
+                              )}
                             </TableCell>
                             <TableCell className="align-middle">
-                              <p className="text-sm font-semibold">-</p>
+                              {row.promotion.price ? (
+                                <p className="text-sm font-semibold">
+                                  {formatCurrency(row.promotion.price)}
+                                </p>
+                              ) : (
+                                <p className="text-sm text-muted-foreground">-</p>
+                              )}
                             </TableCell>
                             <TableCell className="align-middle">
                               <Button 
                                 size="sm" 
                                 className="w-full"
+                                disabled={joiningCampaigns.has(`${row.item.id}-${row.promotion.id}`)}
                                 onClick={() => onJoinCampaign(row.item.id, row.promotion.id)}
                               >
-                                Participar
+                                {joiningCampaigns.has(`${row.item.id}-${row.promotion.id}`) ? (
+                                  <>
+                                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                                    Participando...
+                                  </>
+                                ) : (
+                                  'Participar'
+                                )}
                               </Button>
                             </TableCell>
                           </>

@@ -32,6 +32,3 @@ verify_jwt = false
 
 [functions.ml-add-items-to-campaign]
 verify_jwt = false
-
-[functions.ml-add-single-item-to-campaign]
-verify_jwt = false

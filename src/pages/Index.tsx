@@ -63,6 +63,7 @@ const Index = () => {
   const [itemPromotions, setItemPromotions] = useState<Map<string, ItemPromotion[]>>(new Map());
   const [loadingItemPromotions, setLoadingItemPromotions] = useState(false);
   const [dataLoaded, setDataLoaded] = useState(false);
+  const [joiningCampaigns, setJoiningCampaigns] = useState<Set<string>>(new Set());
   const [duplicatingItem, setDuplicatingItem] = useState<string | null>(null);
   const [duplicateDialogOpen, setDuplicateDialogOpen] = useState(false);
   const [duplicateItemId, setDuplicateItemId] = useState<string | null>(null);
@@ -374,29 +375,34 @@ const Index = () => {
 
   const handleJoinCampaign = async (itemId: string, campaignId: string) => {
     if (!user) return;
-
+    
+    const joinKey = `${itemId}-${campaignId}`;
+    
+    // Prevent joining if already in progress
+    if (joiningCampaigns.has(joinKey)) return;
+    
+    setJoiningCampaigns(prev => new Set(prev).add(joinKey));
+    
     try {
-      const { data, error } = await supabase.functions.invoke("ml-add-single-item-to-campaign", {
-        body: { item_id: itemId, campaign_id: campaignId, owner_id: user.id }
+      const { data, error } = await supabase.functions.invoke("ml-add-items-to-campaign", {
+        body: { 
+          campaign_id: campaignId, 
+          owner_id: user.id,
+          item_ids: [itemId]  // Pass single item as array
+        }
       });
-
+      
       if (error) throw error;
-
-      if (data.error) {
-        toast({
-          title: "Erro",
-          description: data.error,
-          variant: "destructive",
-        });
-        return;
-      }
-
+      
       toast({
         title: "Sucesso",
-        description: "Item adicionado à campanha com sucesso!",
+        description: data.added_count > 0 
+          ? "Item adicionado à campanha com sucesso" 
+          : "Item já está na campanha ou não é elegível",
+        variant: data.added_count > 0 ? "default" : "destructive"
       });
-
-      // Refresh promotions
+      
+      // Refresh promotions to show updated status
       await fetchItemPromotions(listings);
     } catch (error: any) {
       console.error("Error joining campaign:", error);
@@ -404,6 +410,12 @@ const Index = () => {
         title: "Erro",
         description: error.message || "Falha ao participar da campanha",
         variant: "destructive",
+      });
+    } finally {
+      setJoiningCampaigns(prev => {
+        const newSet = new Set(prev);
+        newSet.delete(joinKey);
+        return newSet;
       });
     }
   };
@@ -491,6 +503,7 @@ const Index = () => {
                     listings={listings}
                     itemPromotions={itemPromotions}
                     loadingItemPromotions={loadingItemPromotions}
+                    joiningCampaigns={joiningCampaigns}
                     onOpenDuplicateDialog={handleOpenDuplicateDialog}
                     onViewCampaigns={handleViewCampaigns}
                     onJoinCampaign={handleJoinCampaign}
