@@ -85,31 +85,28 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId }: AccountSwit
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm" className="gap-2">
+        <Button variant="ghost" size="sm" className="gap-2 h-9">
           <User className="h-4 w-4" />
-          <span className="max-w-[150px] truncate">
-            {currentAccount ? getAccountName(currentAccount) : "Selecionar conta"}
+          <span className="max-w-[120px] truncate text-sm">
+            {currentAccount ? getAccountName(currentAccount) : "Conta"}
           </span>
-          <ChevronDown className="h-4 w-4 opacity-50" />
+          <ChevronDown className="h-3 w-3 opacity-50" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-[250px]">
-        <DropdownMenuLabel>Contas Disponíveis</DropdownMenuLabel>
+      <DropdownMenuContent align="end" className="w-[220px]">
+        <DropdownMenuLabel className="text-xs">Contas</DropdownMenuLabel>
         <DropdownMenuSeparator />
         {accounts.map((account) => (
           <DropdownMenuItem
             key={account.owner_id}
             onClick={() => onAccountChange(account.owner_id)}
-            className="flex items-center justify-between cursor-pointer"
+            className="flex items-center justify-between cursor-pointer py-2"
           >
-            <div className="flex flex-col">
-              <span className="font-medium">{getAccountName(account)}</span>
-              <span className="text-xs text-muted-foreground">
-                ID: {account.ml_user_id}
-              </span>
-            </div>
+            <span className="font-medium text-sm truncate max-w-[150px]">
+              {getAccountName(account)}
+            </span>
             {currentOwnerId === account.owner_id && (
-              <Check className="h-4 w-4 text-primary" />
+              <Check className="h-3 w-3 text-primary flex-shrink-0" />
             )}
           </DropdownMenuItem>
         ))}
