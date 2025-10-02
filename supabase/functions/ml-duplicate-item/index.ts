@@ -457,10 +457,7 @@ serve(async (req) => {
       payload.warranty = itemData.warranty;
     }
 
-    // Add description
-    if (description) {
-      payload.description = description;
-    }
+    // Note: Description will be added after item creation via separate endpoint
 
     // Add seller_custom_field if applicable
     if (itemData.seller_custom_field) {
@@ -633,6 +630,29 @@ serve(async (req) => {
 
     const newItem = await createResponse.json();
     console.log("Item created successfully:", newItem.id);
+
+    // 6. Add description if available
+    if (description && description.trim().length > 0) {
+      console.log(`Adding description to new item ${newItem.id}...`);
+      const descriptionResponse = await fetch(
+        `https://api.mercadolibre.com/items/${newItem.id}/description?access_token=${accessToken}`,
+        {
+          method: "PUT",
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ plain_text: description })
+        }
+      );
+
+      if (!descriptionResponse.ok) {
+        const descError = await descriptionResponse.text();
+        console.error("Failed to add description:", descError);
+        // Don't fail the entire operation if description fails
+      } else {
+        console.log("Description added successfully");
+      }
+    }
 
     return new Response(
       JSON.stringify({ 
