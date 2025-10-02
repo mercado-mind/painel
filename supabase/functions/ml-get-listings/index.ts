@@ -130,12 +130,18 @@ serve(async (req) => {
 
         if (itemResponse.ok) {
           const itemData = await itemResponse.json();
+          
+          // Extract SKU from seller_custom_field if available
+          const sku = itemData.seller_custom_field || "";
+          
           items.push({
             id: itemData.id,
             title: itemData.title,
             price: itemData.price,
             thumbnail: itemData.thumbnail,
             status: itemData.status,
+            sku: sku,
+            date_created: itemData.date_created,
           });
         }
       } catch (error) {
