@@ -59,11 +59,12 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
   const [sourceItems, setSourceItems] = useState<CampaignItem[]>([]);
   const [targetItems, setTargetItems] = useState<CampaignItem[]>([]);
   const [itemsToAdd, setItemsToAdd] = useState<ItemToAdd[]>([]);
+  const [roundValues, setRoundValues] = useState(false);
 
   const loadCampaigns = async () => {
     setLoading(true);
     try {
-      const { data, error } = await supabase.functions.invoke("ml-get-all-campaigns", {
+      const { data, error } = await supabase.functions.invoke("ml-get-campaigns", {
         body: { owner_id: selectedOwnerId },
       });
 
@@ -125,7 +126,6 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
       }
       const selected = campaigns.find(c => c.id === sourceCampaignId);
       setSourceCampaign(selected || null);
-      await loadCampaignItems(sourceCampaignId, true);
       setStep(3);
     } else if (step === 3) {
       if (!targetCampaignId) {
@@ -137,19 +137,18 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
       }
       const selected = campaigns.find(c => c.id === targetCampaignId);
       setTargetCampaign(selected || null);
-      await loadCampaignItems(targetCampaignId, false);
       
-      // Initialize items to add
-      const targetItemIds = new Set(targetItems.map(item => item.id));
-      const items = sourceItems
-        .filter(item => !targetItemIds.has(item.id))
-        .map(item => ({
-          id: item.id,
-          price: item.campaign_price,
-          selected: true,
-        }));
+      // Load both campaign items
+      setLoading(true);
+      try {
+        await Promise.all([
+          loadCampaignItems(sourceCampaignId, true),
+          loadCampaignItems(targetCampaignId, false)
+        ]);
+      } finally {
+        setLoading(false);
+      }
       
-      setItemsToAdd(items);
       setStep(4);
     }
   };
@@ -173,10 +172,18 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
 
     setLoading(true);
     try {
-      const items = selectedItems.map(item => ({
+      let items = selectedItems.map(item => ({
         item_id: item.id,
         price: item.price,
       }));
+
+      // Apply rounding if enabled
+      if (roundValues) {
+        items = items.map(item => ({
+          ...item,
+          price: Math.round(item.price)
+        }));
+      }
 
       const { error } = await supabase.functions.invoke("ml-add-items-to-campaign", {
         body: {
@@ -246,13 +253,13 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
           1. Conta
         </div>
         <div className={step >= 2 ? "text-primary font-medium" : "text-muted-foreground"}>
-          2. Método
+          2. Campanha (origem)
         </div>
         <div className={step >= 3 ? "text-primary font-medium" : "text-muted-foreground"}>
-          3. Campanha (origem)
+          3. Campanha (destino)
         </div>
         <div className={step >= 4 ? "text-primary font-medium" : "text-muted-foreground"}>
-          4. Campanha (destino)
+          4. Comparativo
         </div>
       </div>
 
@@ -282,29 +289,8 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
         </div>
       )}
 
-      {step === 3 && sourceCampaign && (
+      {step === 3 && (
         <div className="space-y-4">
-          <Card className="p-6">
-            <h3 className="font-semibold text-lg mb-4">{sourceCampaign.name}</h3>
-            <p className="text-sm text-muted-foreground mb-2">
-              {sourceCampaign.type === 'SELLER_CAMPAIGN' ? 'Campanha do vendedor' : 'Tradicional'}
-            </p>
-            <div className="space-y-2 text-sm">
-              <div className="flex justify-between">
-                <span>Início:</span>
-                <span>{new Date(sourceCampaign.start_date).toLocaleDateString('pt-BR')}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Término:</span>
-                <span>{new Date(sourceCampaign.finish_date).toLocaleDateString('pt-BR')}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Itens:</span>
-                <span>{sourceItems.length}</span>
-              </div>
-            </div>
-          </Card>
-
           <Card className="p-6">
             <Label>Campanha de Destino</Label>
             <Select value={targetCampaignId} onValueChange={setTargetCampaignId}>
@@ -327,79 +313,145 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
 
       {step === 4 && sourceCampaign && targetCampaign && (
         <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-4">
+          {/* Campaign Summary */}
+          <div className="grid grid-cols-[1fr_auto_1fr] gap-4 items-center">
             <Card className="p-6">
-              <h3 className="font-semibold text-lg mb-4">{sourceCampaign.name}</h3>
+              <p className="text-sm text-muted-foreground mb-2">Campanha a ser duplicada</p>
+              <h3 className="font-bold text-2xl mb-2">{sourceCampaign.name}</h3>
               <p className="text-sm text-muted-foreground">
-                {sourceCampaign.type === 'SELLER_CAMPAIGN' ? 'Campanha do vendedor' : 'Tradicional'}
+                Os itens dessa campanha modificarão os preços
               </p>
             </Card>
+            
+            <div className="flex justify-center">
+              <svg width="48" height="48" viewBox="0 0 48 48" fill="none" className="text-primary">
+                <path d="M20 14L28 24L20 34" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/>
+                <path d="M26 14L34 24L26 34" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/>
+              </svg>
+            </div>
+            
             <Card className="p-6">
-              <h3 className="font-semibold text-lg mb-4">{targetCampaign.name}</h3>
+              <p className="text-sm text-muted-foreground mb-2">Campanha selecionada</p>
+              <h3 className="font-bold text-2xl mb-2">{targetCampaign.name}</h3>
               <p className="text-sm text-muted-foreground">
-                {targetCampaign.type === 'SELLER_CAMPAIGN' ? 'Campanha do vendedor' : 'Tradicional'}
+                Os preços dos itens dessa campanha serão modificados
               </p>
             </Card>
           </div>
 
-          <div className="space-y-3 max-h-[400px] overflow-y-auto">
-            {sourceItems
-              .filter(sourceItem => itemsToAdd.some(i => i.id === sourceItem.id))
-              .map((sourceItem) => {
-                const itemToAdd = itemsToAdd.find(i => i.id === sourceItem.id)!;
-                return (
-                  <Card key={sourceItem.id} className="p-4">
-                    <div className="flex items-center gap-4">
-                      <Checkbox
-                        checked={itemToAdd.selected}
-                        onCheckedChange={() => toggleItemSelection(sourceItem.id)}
-                      />
+          {/* Round Values Button */}
+          <div className="flex justify-end">
+            <Button
+              variant={roundValues ? "default" : "outline"}
+              onClick={() => setRoundValues(!roundValues)}
+              className="gap-2"
+            >
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                <circle cx="8" cy="8" r="7" stroke="currentColor" strokeWidth="2"/>
+              </svg>
+              Arredondar valores
+            </Button>
+          </div>
+
+          {/* Comparison Tables */}
+          <div className="grid grid-cols-2 gap-4">
+            {/* Source Campaign Items */}
+            <Card className="p-6">
+              <div className="bg-primary text-primary-foreground p-3 -m-6 mb-4 rounded-t-lg">
+                <h4 className="font-semibold">Campanha a ser duplicada</h4>
+              </div>
+              <div className="space-y-3 max-h-[400px] overflow-y-auto">
+                <div className="grid grid-cols-[2fr_1fr_1fr] gap-2 text-xs font-medium text-muted-foreground pb-2 border-b">
+                  <span>ANÚNCIO</span>
+                  <span className="text-right">PREÇO ORIGINAL</span>
+                  <span className="text-right">PREÇO ATUAL</span>
+                </div>
+                {sourceItems.map((item) => (
+                  <div key={item.id} className="grid grid-cols-[2fr_1fr_1fr] gap-2 items-center py-2 border-b">
+                    <div className="flex items-center gap-2">
                       <img
-                        src={sourceItem.thumbnail}
-                        alt={sourceItem.title}
-                        className="w-16 h-16 object-cover rounded"
+                        src={item.thumbnail}
+                        alt={item.title}
+                        className="w-12 h-12 object-cover rounded"
                       />
-                      <div className="flex-1 min-w-0">
-                        <p className="font-medium text-sm truncate">{sourceItem.title}</p>
-                        <p className="text-xs text-muted-foreground">MLB: {sourceItem.id}</p>
-                        {sourceItem.sku && (
-                          <p className="text-xs text-muted-foreground">SKU: {sourceItem.sku}</p>
-                        )}
-                      </div>
-                      <div className="grid grid-cols-3 gap-4 text-sm">
-                        <div>
-                          <p className="text-xs text-muted-foreground">Original</p>
-                          <p className="font-medium">R$ {sourceItem.price.toFixed(2)}</p>
-                        </div>
-                        <div>
-                          <p className="text-xs text-muted-foreground">Campanha X</p>
-                          <p className="font-medium">R$ {sourceItem.campaign_price.toFixed(2)}</p>
-                        </div>
-                        <div>
-                          <p className="text-xs text-muted-foreground">Campanha Y</p>
-                          <Input
-                            type="number"
-                            step="0.01"
-                            value={itemToAdd.price}
-                            onChange={(e) => updateItemPrice(sourceItem.id, e.target.value)}
-                            className="h-8"
-                            disabled={!itemToAdd.selected}
-                          />
-                        </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-primary truncate">{item.title}</p>
+                        <p className="text-xs text-muted-foreground">#{item.id}</p>
                       </div>
                     </div>
-                  </Card>
-                );
-              })}
-          </div>
-          
-          {itemsToAdd.length === 0 && (
-            <Card className="p-6 text-center">
-              <p className="text-muted-foreground">
-                Todos os itens da campanha de origem já estão na campanha de destino.
-              </p>
+                    <p className="text-sm text-right">R$ {item.price.toFixed(2)}</p>
+                    <p className="text-sm text-right font-medium text-green-600">
+                      R$ {item.campaign_price.toFixed(2)}
+                    </p>
+                  </div>
+                ))}
+              </div>
             </Card>
-          )}
+
+            {/* Target Campaign Items */}
+            <Card className="p-6">
+              <div className="bg-primary text-primary-foreground p-3 -m-6 mb-4 rounded-t-lg">
+                <h4 className="font-semibold">Campanha selecionada</h4>
+              </div>
+              <div className="space-y-3 max-h-[400px] overflow-y-auto">
+                <div className="grid grid-cols-[auto_2fr_1fr] gap-2 text-xs font-medium text-muted-foreground pb-2 border-b">
+                  <span></span>
+                  <span>ANÚNCIO</span>
+                  <span className="text-right">PREÇO</span>
+                </div>
+                {sourceItems.map((item) => {
+                  const sourceItem = sourceItems.find(s => s.id === item.id);
+                  if (!sourceItem) return null;
+                  
+                  const targetPrice = roundValues 
+                    ? Math.round(sourceItem.campaign_price)
+                    : sourceItem.campaign_price;
+                  
+                  const discount = ((sourceItem.price - targetPrice) / sourceItem.price * 100).toFixed(2);
+                  const profit = (targetPrice - (sourceItem.price * 0.7)).toFixed(2);
+                  const profitPercent = ((parseFloat(profit) / sourceItem.price) * 100).toFixed(2);
+                  
+                  return (
+                    <div key={item.id} className="border-b pb-3">
+                      <div className="grid grid-cols-[auto_2fr_1fr] gap-2 items-center">
+                        <Checkbox defaultChecked />
+                        <div className="flex items-center gap-2">
+                          <img
+                            src={item.thumbnail}
+                            alt={item.title}
+                            className="w-12 h-12 object-cover rounded"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-primary truncate">{item.title}</p>
+                            <p className="text-xs text-muted-foreground">#{item.id}</p>
+                          </div>
+                        </div>
+                        <Input
+                          type="number"
+                          step="0.01"
+                          value={targetPrice.toFixed(2)}
+                          onChange={(e) => updateItemPrice(item.id, e.target.value)}
+                          className="h-8 text-right"
+                        />
+                      </div>
+                      <div className="mt-2 ml-6 text-xs space-y-1">
+                        <p className="text-green-600">Desconto: {discount}%</p>
+                        <p className="text-green-600">
+                          Lucro: R$ {profit} ({profitPercent}%)
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </Card>
+          </div>
+
+          <div className="flex justify-between items-center pt-4 border-t">
+            <p className="text-sm text-muted-foreground">
+              <span className="font-semibold">{sourceItems.length}</span> anúncios selecionados
+            </p>
+          </div>
         </div>
       )}
 
