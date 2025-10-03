@@ -32,3 +32,33 @@ verify_jwt = false
 
 [functions.ml-add-items-to-campaign]
 verify_jwt = false
+
+[functions.ml-get-all-accounts]
+verify_jwt = false
+
+[functions.ml-get-all-campaigns]
+verify_jwt = false
+
+[functions.ml-get-campaign-items]
+verify_jwt = false
+
+[functions.ml-edit-item]
+verify_jwt = false
+
+[functions.ml-delete-item]
+verify_jwt = false
+
+[functions.ml-pause-item]
+verify_jwt = false
+
+[functions.ml-activate-item]
+verify_jwt = false
+
+[functions.ml-create-campaign]
+verify_jwt = false
+
+[functions.ml-duplicate-promotion]
+verify_jwt = false
+
+[functions.create-employee]
+verify_jwt = false

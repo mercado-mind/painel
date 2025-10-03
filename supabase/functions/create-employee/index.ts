@@ -1,0 +1,118 @@
+import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+};
+
+serve(async (req) => {
+  // Handle CORS preflight requests
+  if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+
+  try {
+    console.log("=== CREATE EMPLOYEE REQUEST ===");
+    const { email, password } = await req.json();
+    console.log("Email received:", email);
+
+    if (!email || !password) {
+      console.error("Missing email or password");
+      return new Response(
+        JSON.stringify({ error: "Email e senha são obrigatórios" }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (password.length < 6) {
+      console.error("Password too short");
+      return new Response(
+        JSON.stringify({ error: "A senha deve ter pelo menos 6 caracteres" }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Create Supabase client with service role key (bypasses RLS)
+    const supabaseUrl = Deno.env.get("SUPABASE_URL");
+    const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    
+    console.log("Supabase URL configured:", !!supabaseUrl);
+    console.log("Service Role Key configured:", !!supabaseKey);
+    
+    const supabase = createClient(supabaseUrl ?? "", supabaseKey ?? "");
+
+    console.log("Creating employee user:", email);
+
+    // Create user in Supabase Auth
+    const { data: authData, error: authError } = await supabase.auth.admin.createUser({
+      email,
+      password,
+      email_confirm: true,
+    });
+
+    if (authError) {
+      console.error("Auth error:", authError);
+      return new Response(
+        JSON.stringify({ error: authError.message }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (!authData.user) {
+      console.error("No user data returned");
+      return new Response(
+        JSON.stringify({ error: "Erro ao criar usuário" }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    console.log("User created successfully:", authData.user.id);
+    console.log("Now inserting role into user_roles table...");
+
+    // Insert role in user_roles table (using service role, bypasses RLS)
+    const { data: roleData, error: roleError } = await supabase
+      .from("user_roles")
+      .insert({
+        user_id: authData.user.id,
+        role: "funcionario",
+      })
+      .select();
+
+    if (roleError) {
+      console.error("Role insertion error:", JSON.stringify(roleError));
+      console.log("Attempting to clean up user...");
+      await supabase.auth.admin.deleteUser(authData.user.id);
+      return new Response(
+        JSON.stringify({ 
+          error: "Erro ao atribuir função ao usuário",
+          details: roleError.message 
+        }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    console.log("Role inserted successfully:", roleData);
+    console.log("Employee created successfully with role");
+
+    return new Response(
+      JSON.stringify({ 
+        success: true, 
+        message: "Funcionário cadastrado com sucesso",
+        user_id: authData.user.id,
+        role_assigned: true
+      }),
+      { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+
+  } catch (error: any) {
+    console.error("=== ERROR IN CREATE-EMPLOYEE ===");
+    console.error("Error details:", error);
+    console.error("Error message:", error.message);
+    console.error("Error stack:", error.stack);
+    return new Response(
+      JSON.stringify({ error: error.message || "Erro interno do servidor" }),
+      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
+});
