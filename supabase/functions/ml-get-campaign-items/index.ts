@@ -78,23 +78,30 @@ Deno.serve(async (req) => {
 
     const items = participatingData.items || [];
 
-    // Get user_id (client_id) from token data
+    // Get ml_user_id (client_id) from token data
     const { data: userData, error: userError } = await supabase
       .from('ml_tokens')
-      .select('user_id')
+      .select('ml_user_id')
       .eq('owner_id', owner_id)
       .order('created_at', { ascending: false })
       .limit(1)
       .single();
 
     if (userError || !userData) {
-      console.error('Error fetching user_id:', userError);
+      console.error('Error fetching ml_user_id:', userError);
       throw new Error('User ID não encontrado');
     }
 
+    console.log('Payload Final:', {
+      ml_user_id: userData.ml_user_id,
+      campaign_id: campaign_id,
+      owner_id: owner_id,
+      api_url: `https://api.mercadolibre.com/seller-promotions/users/${userData.ml_user_id}?app_version=v2`
+    });
+
     // Get all promotions for this user in one call
     const userPromosResponse = await fetch(
-      `https://api.mercadolibre.com/seller-promotions/users/${userData.user_id}?app_version=v2`,
+      `https://api.mercadolibre.com/seller-promotions/users/${userData.ml_user_id}?app_version=v2`,
       {
         headers: {
           'Authorization': `Bearer ${accessToken}`,
