@@ -147,32 +147,37 @@ Deno.serve(async (req) => {
       }
     );
 
-    if (!addResponse.ok) {
-      const errorText = await addResponse.text();
-      console.error('ML API Error Response:', errorText);
-      
-      let errorMessage = errorText;
-      try {
-        const errorData = JSON.parse(errorText);
-        errorMessage = errorData.message || errorData.error || errorText;
-      } catch (e) {
-        // Keep original text if not JSON
-      }
+    // Parse response - API can return empty body even with 200 OK
+    const responseText = await addResponse.text();
+    console.log('ML API Response text:', responseText);
 
-      const translatedError = translateError(errorMessage);
-
+    // Check for empty response
+    if (!responseText || responseText.trim() === '') {
+      console.error('Empty response from ML API');
       return new Response(
-        JSON.stringify({ error: translatedError }),
+        JSON.stringify({ error: 'API do ML retornou resposta vazia' }),
         { 
-          status: 400,
+          status: 500,
           headers: { ...corsHeaders, 'Content-Type': 'application/json' }
         }
       );
     }
 
-    // Parse the response to validate if item was actually added
-    const addResponseData = await addResponse.json();
-    console.log('ML API Response:', JSON.stringify(addResponseData, null, 2));
+    // Try to parse JSON
+    let addResponseData;
+    try {
+      addResponseData = JSON.parse(responseText);
+      console.log('ML API Response parsed:', JSON.stringify(addResponseData, null, 2));
+    } catch (e) {
+      console.error('Failed to parse ML API response:', e);
+      return new Response(
+        JSON.stringify({ error: 'Resposta inválida da API do ML' }),
+        { 
+          status: 500,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+        }
+      );
+    }
 
     // Validate results from API
     if (!addResponseData.results || addResponseData.results.length === 0) {
