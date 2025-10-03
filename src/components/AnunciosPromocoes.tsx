@@ -304,58 +304,42 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     
     setLoading(true);
     try {
-      // First, check if item is already in the campaign
+      // Get campaign details for promotion_type
       const campaign = campaigns.find(c => c.id === selectedCampaign);
-      if (!campaign) throw new Error("Campaign not found");
+      if (!campaign) throw new Error("Campanha não encontrada");
 
-      const { data: itemsData, error: itemsError } = await supabase.functions.invoke("ml-get-campaign-items", {
-        body: {
-          owner_id: selectedOwnerId,
-          campaign_id: selectedCampaign,
-        },
-      });
-
-      if (itemsError) throw itemsError;
-
-      const itemAlreadyInCampaign = itemsData?.items?.some((i: any) => i.id === itemToAddToCampaign.id);
-      
-      if (itemAlreadyInCampaign) {
-        toast({
-          title: "Item já está na campanha",
-          description: "Este item já foi adicionado à campanha selecionada.",
-          variant: "destructive",
-        });
-        setLoading(false);
-        return;
-      }
+      const promotion_type = campaign.type || 'SELLER_CAMPAIGN';
 
       // Add item to campaign
-      const { error } = await supabase.functions.invoke("ml-add-items-to-campaign", {
+      const { data, error } = await supabase.functions.invoke("ml-add-items-to-campaign", {
         body: {
           owner_id: selectedOwnerId,
           campaign_id: selectedCampaign,
-          items: [
-            {
-              id: itemToAddToCampaign.id,
-              price: parseFloat(campaignPrice),
-            },
-          ],
+          promotion_type: promotion_type,
+          item_id: itemToAddToCampaign.id,
+          price: parseFloat(campaignPrice),
         },
       });
 
       if (error) throw error;
 
+      // Check if backend returned error
+      if (data?.error) {
+        throw new Error(data.error);
+      }
+
+      // Success
       toast({
-        title: "Item adicionado à campanha com sucesso",
+        title: "Sucesso!",
+        description: data?.message || "Item adicionado à campanha com sucesso",
       });
       
       setAddToCampaignDialogOpen(false);
       onRefresh();
     } catch (error: any) {
-      const translatedMessage = translateErrorMessage(error.message);
       toast({
         title: "Erro ao adicionar item à campanha",
-        description: translatedMessage,
+        description: error.message,
         variant: "destructive",
       });
     } finally {

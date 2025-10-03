@@ -11,11 +11,11 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const { campaign_id, owner_id, promotion_type, items } = await req.json();
+    const { campaign_id, owner_id, promotion_type, item_id, price } = await req.json();
 
-    if (!campaign_id || !owner_id || !promotion_type || !items || !Array.isArray(items)) {
+    if (!campaign_id || !owner_id || !promotion_type || !item_id || !price) {
       return new Response(
-        JSON.stringify({ error: 'Missing required fields: campaign_id, owner_id, promotion_type, items' }),
+        JSON.stringify({ error: 'Missing required fields: campaign_id, owner_id, promotion_type, item_id, price' }),
         { 
           status: 400,
           headers: { ...corsHeaders, 'Content-Type': 'application/json' }
@@ -23,7 +23,7 @@ Deno.serve(async (req) => {
       );
     }
 
-    console.log(`Adding ${items.length} items to campaign ${campaign_id} (${promotion_type})`);
+    console.log(`Adding item ${item_id} to campaign ${campaign_id} (${promotion_type}) with price ${price}`);
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
     const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -84,10 +84,10 @@ Deno.serve(async (req) => {
       accessToken = tokenData.access_token;
     }
 
-    // Get current campaign items to check which are already started
-    console.log('Fetching current campaign items...');
+    // Check if item already participates in campaign
+    console.log('Checking if item already exists in campaign...');
     const campaignItemsResponse = await fetch(
-      `https://api.mercadolibre.com/seller-promotions/promotions/${campaign_id}/items`,
+      `https://api.mercadolibre.com/seller-promotions/promotions/${campaign_id}/items?promotion_type=${promotion_type}&app_version=v2`,
       {
         headers: {
           'Authorization': `Bearer ${accessToken}`,
@@ -101,47 +101,32 @@ Deno.serve(async (req) => {
 
     const campaignItemsData = await campaignItemsResponse.json();
     
-    // Create a Set of items that are already started
-    const startedItemIds = new Set(
-      campaignItemsData.results
-        ?.filter((item: any) => item.status === 'started')
-        ?.map((item: any) => item.id) || []
-    );
-
-    console.log(`Found ${startedItemIds.size} items already started in campaign`);
-
-    // Filter out items that are already started
-    const itemsToAdd = items.filter(item => {
-      if (startedItemIds.has(item.id)) {
-        console.log(`Item ${item.id} is already started in campaign, skipping`);
-        return false;
-      }
-      return true;
-    });
-
-    if (itemsToAdd.length === 0) {
+    // Check if item is already started in campaign
+    const existingItem = campaignItemsData.results?.find((item: any) => item.id === item_id);
+    
+    if (existingItem && existingItem.status === 'started') {
+      console.log(`Item ${item_id} is already started in campaign`);
       return new Response(
-        JSON.stringify({
-          success: 0,
-          errors: items.map(item => ({
-            item_id: item.id,
-            message: 'Item já está na campanha'
-          }))
-        }),
-        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        JSON.stringify({ error: 'Esse produto já participa desta campanha' }),
+        { 
+          status: 400,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+        }
       );
     }
 
-    // Prepare items payload based on promotion type
+    console.log(`Item ${item_id} can be added to campaign`);
+
+    // Prepare item payload based on promotion type
     const priceField = promotion_type === 'DEAL' ? 'deal_price' : 'price';
-    const itemsPayload = itemsToAdd.map(item => ({
-      id: item.id,
-      [priceField]: item.price
-    }));
+    const itemPayload = {
+      id: item_id,
+      [priceField]: price
+    };
 
-    console.log(`Adding ${itemsPayload.length} items with ${priceField}:`, itemsPayload);
+    console.log(`Adding item with ${priceField}:`, itemPayload);
 
-    // Add items to campaign using official endpoint
+    // Add item to campaign using official endpoint
     const addResponse = await fetch(
       `https://api.mercadolibre.com/seller-promotions/promotions/${campaign_id}/items?promotion_type=${promotion_type}&app_version=v2`,
       {
@@ -150,7 +135,7 @@ Deno.serve(async (req) => {
           'Authorization': `Bearer ${accessToken}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ items: itemsPayload }),
+        body: JSON.stringify({ items: [itemPayload] }),
       }
     );
 
@@ -169,44 +154,21 @@ Deno.serve(async (req) => {
       const translatedError = translateError(errorMessage);
 
       return new Response(
-        JSON.stringify({
-          success: 0,
-          errors: itemsToAdd.map(item => ({
-            item_id: item.id,
-            message: translatedError
-          }))
-        }),
-        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        JSON.stringify({ error: translatedError }),
+        { 
+          status: 400,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+        }
       );
     }
 
-    // Parse successful response
-    let successCount = itemsToAdd.length;
-    const errors: Array<{ item_id: string; message: string }> = [];
-
-    try {
-      const responseData = JSON.parse(responseText);
-      
-      // Check if response contains partial failures
-      if (responseData.results) {
-        responseData.results.forEach((result: any) => {
-          if (result.status === 'error' || result.error) {
-            successCount--;
-            errors.push({
-              item_id: result.id || result.item_id,
-              message: translateError(result.error || result.message || 'Erro desconhecido')
-            });
-          }
-        });
-      }
-    } catch (e) {
-      console.log('Response parsed as success');
-    }
+    // Format price for display
+    const formattedPrice = price.toFixed(2).replace('.', ',');
 
     return new Response(
       JSON.stringify({
-        success: successCount,
-        errors: errors
+        success: true,
+        message: `Produto adicionado à campanha com preço ${formattedPrice}`
       }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
@@ -214,10 +176,7 @@ Deno.serve(async (req) => {
     console.error('Error in ml-add-items-to-campaign:', error);
     const errorMessage = error instanceof Error ? error.message : 'Erro desconhecido';
     return new Response(
-      JSON.stringify({ 
-        success: 0,
-        errors: [{ message: translateError(errorMessage) }]
-      }),
+      JSON.stringify({ error: translateError(errorMessage) }),
       { 
         status: 500,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' }
@@ -231,15 +190,17 @@ function translateError(error: string): string {
   const translations: Record<string, string> = {
     'Is not possible to activate an item without stock': 'Não é possível ativar um item sem estoque',
     'Item is not eligible for this campaign': 'Item não é elegível para esta campanha',
-    'Item already exists in campaign': 'Item já está na campanha',
+    'Item already exists in campaign': 'Esse item já está na campanha',
     'Invalid price': 'Preço inválido',
     'Price out of range': 'Preço fora do intervalo permitido',
     'Campaign not found': 'Campanha não encontrada',
     'Unauthorized': 'Não autorizado',
     'Token expired': 'Token expirado',
+    'Failed to fetch campaign items': 'Falha ao buscar itens da campanha',
+    'Failed to refresh token': 'Falha ao renovar token',
     'without stock': 'sem estoque',
     'not eligible': 'não elegível',
-    'already exists': 'já existe',
+    'already exists': 'já está na campanha',
   };
 
   // Check for exact matches
