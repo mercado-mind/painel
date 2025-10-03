@@ -11,11 +11,11 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const { owner_id, campaign_id, promotion_type } = await req.json();
+    const { owner_id, campaign_id } = await req.json();
 
-    if (!owner_id || !campaign_id || !promotion_type) {
+    if (!owner_id || !campaign_id) {
       return new Response(
-        JSON.stringify({ error: 'owner_id, campaign_id e promotion_type são obrigatórios' }),
+        JSON.stringify({ error: 'owner_id e campaign_id são obrigatórios' }),
         { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
@@ -65,6 +65,56 @@ Deno.serve(async (req) => {
 
       accessToken = refreshData.access_token;
     }
+
+    // Get ml_user_id from token data
+    const { data: mlUser, error: mlUserError } = await supabase
+      .from('ml_tokens')
+      .select('ml_user_id')
+      .eq('owner_id', owner_id)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .single();
+
+    if (mlUserError || !mlUser) {
+      console.error('Error fetching ml_user_id:', mlUserError);
+      return new Response(
+        JSON.stringify({ error: 'ml_user_id não encontrado' }),
+        { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Get campaigns to find the correct promotion_type
+    const campaignsResponse = await fetch(
+      `https://api.mercadolibre.com/seller-promotions/users/${mlUser.ml_user_id}?app_version=v2`,
+      {
+        headers: {
+          'Authorization': `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+      }
+    );
+
+    if (!campaignsResponse.ok) {
+      const errorText = await campaignsResponse.text();
+      console.error('ML API Error fetching campaigns:', errorText);
+      throw new Error(`Erro ao buscar campanhas: ${campaignsResponse.status}`);
+    }
+
+    const campaignsData = await campaignsResponse.json();
+    console.log('Campaigns data:', JSON.stringify(campaignsData, null, 2));
+
+    // Find the campaign by id
+    const campaign = campaignsData.results?.find((c: any) => c.id === campaign_id);
+    
+    if (!campaign) {
+      return new Response(
+        JSON.stringify({ error: 'Campanha não encontrada' }),
+        { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    const promotion_type = campaign.type;
+    console.log('Found campaign type:', promotion_type);
 
     // Get items from the new endpoint
     const itemsResponse = await fetch(

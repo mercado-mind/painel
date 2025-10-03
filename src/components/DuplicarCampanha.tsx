@@ -105,26 +105,10 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
   const loadCampaignItems = async (campaignId: string, isSource: boolean) => {
     setLoading(true);
     try {
-      const campaign = campaigns.find(c => c.id === campaignId);
-      const type = campaign?.type;
-
-      // Apenas tipos suportados pelo endpoint /promotions/{id}/items
-      if (!type || (type !== 'DEAL' && type !== 'SELLER_CAMPAIGN')) {
-        if (isSource) {
-          setSourceItems([]);
-        } else {
-          setTargetItems([]);
-        }
-        return;
-      }
-
-      const promotionType = type === 'DEAL' ? 'deal' : 'promotion';
-
       const { data, error } = await supabase.functions.invoke("ml-get-campaign-items", {
         body: {
           owner_id: selectedOwnerId,
-          campaign_id: campaignId,
-          promotion_type: promotionType
+          campaign_id: campaignId
         },
       });
 
