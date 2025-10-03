@@ -63,17 +63,19 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
 
   // Initialize itemsToAdd when source and target items are loaded
   useEffect(() => {
-    if (sourceItems.length > 0 && targetItems.length > 0) {
+    if (sourceItems.length > 0) {
       const availableItems = sourceItems.filter(item => {
         const targetItem = targetItems.find(t => t.id === item.id);
         return !targetItem || targetItem.status !== 'started';
       });
-      
+
       setItemsToAdd(availableItems.map(item => ({
         id: item.id,
         price: item.price,
         selected: true
       })));
+    } else {
+      setItemsToAdd([]);
     }
   }, [sourceItems, targetItems]);
 
@@ -104,11 +106,23 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
     setLoading(true);
     try {
       const campaign = campaigns.find(c => c.id === campaignId);
-      const promotionType = campaign?.type === 'DEAL' ? 'deal' : 'promotion';
-      
+      const type = campaign?.type;
+
+      // Apenas tipos suportados pelo endpoint /promotions/{id}/items
+      if (!type || (type !== 'DEAL' && type !== 'SELLER_CAMPAIGN')) {
+        if (isSource) {
+          setSourceItems([]);
+        } else {
+          setTargetItems([]);
+        }
+        return;
+      }
+
+      const promotionType = type === 'DEAL' ? 'deal' : 'promotion';
+
       const { data, error } = await supabase.functions.invoke("ml-get-campaign-items", {
-        body: { 
-          owner_id: selectedOwnerId, 
+        body: {
+          owner_id: selectedOwnerId,
           campaign_id: campaignId,
           promotion_type: promotionType
         },
@@ -119,13 +133,13 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
       console.log(`Itens da campanha ${campaignId} (${isSource ? 'origem' : 'destino'}):`, data);
 
       const items = data.items || [];
-      
+
       if (isSource) {
         // Para origem, filtrar apenas itens "started"
         setSourceItems(items.filter((item: CampaignItem) => item.status === 'started'));
       } else {
         // Para destino, considerar "started" e "candidate"
-        setTargetItems(items.filter((item: CampaignItem) => 
+        setTargetItems(items.filter((item: CampaignItem) =>
           item.status === 'started' || item.status === 'candidate'
         ));
       }
@@ -307,9 +321,7 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
                 <SelectValue placeholder="Selecione a campanha de origem" />
               </SelectTrigger>
               <SelectContent>
-                {campaigns
-                  .filter(c => c.type === 'SELLER_CAMPAIGN')
-                  .map((campaign) => (
+                {campaigns.map((campaign) => (
                     <SelectItem key={campaign.id} value={campaign.id}>
                       {campaign.name} - {campaign.type}
                     </SelectItem>

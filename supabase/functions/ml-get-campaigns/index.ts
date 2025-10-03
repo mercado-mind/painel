@@ -109,16 +109,14 @@ Deno.serve(async (req) => {
     // A API retorna um objeto com a propriedade `results`
     const results = campaignsData?.results || [];
     
-    // Filtrar apenas campanhas DEAL ou SELLER_CAMPAIGN
-    const allCampaigns = results.filter((campaign: any) => 
-      campaign.type === 'DEAL' || campaign.type === 'SELLER_CAMPAIGN'
-    );
-    
+    // Incluir todas as campanhas sem filtro por tipo
+    const allCampaigns = results;
+
     console.log('Parsed campaigns:', {
       isObject: typeof campaignsData === 'object' && !Array.isArray(campaignsData),
       total_results: results.length,
-      filtered_campaigns: allCampaigns.length,
-      types: allCampaigns.map((c: any) => c.type),
+      total_campaigns: allCampaigns.length,
+      types: Array.from(new Set(allCampaigns.map((c: any) => c.type))),
     });
 
     return new Response(
