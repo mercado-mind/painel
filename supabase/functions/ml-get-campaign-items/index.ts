@@ -11,11 +11,11 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const { owner_id, campaign_id } = await req.json();
+    const { owner_id, campaign_id, promotion_type } = await req.json();
 
-    if (!owner_id || !campaign_id) {
+    if (!owner_id || !campaign_id || !promotion_type) {
       return new Response(
-        JSON.stringify({ error: 'owner_id e campaign_id são obrigatórios' }),
+        JSON.stringify({ error: 'owner_id, campaign_id e promotion_type são obrigatórios' }),
         { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
@@ -66,78 +66,33 @@ Deno.serve(async (req) => {
       accessToken = refreshData.access_token;
     }
 
-    // Get items participating in campaign
-    const { data: participatingData, error: participatingError } = await supabase.functions.invoke(
-      'ml-get-campaign-participating',
-      { body: { owner_id, campaign_id } }
-    );
-
-    if (participatingError) {
-      throw new Error('Erro ao buscar itens da campanha');
-    }
-
-    const items = participatingData.items || [];
-
-    // Get ml_user_id (client_id) from token data
-    const { data: userData, error: userError } = await supabase
-      .from('ml_tokens')
-      .select('ml_user_id')
-      .eq('owner_id', owner_id)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .single();
-
-    if (userError || !userData) {
-      console.error('Error fetching ml_user_id:', userError);
-      throw new Error('User ID não encontrado');
-    }
-
-    console.log('Payload Final:', {
-      ml_user_id: userData.ml_user_id,
-      campaign_id: campaign_id,
-      owner_id: owner_id,
-      api_url: `https://api.mercadolibre.com/seller-promotions/users/${userData.ml_user_id}?app_version=v2`
-    });
-
-    // Get all promotions for this user in one call
-    const userPromosResponse = await fetch(
-      `https://api.mercadolibre.com/seller-promotions/users/${userData.ml_user_id}?app_version=v2`,
+    // Get items from the new endpoint
+    const itemsResponse = await fetch(
+      `https://api.mercadolibre.com/seller-promotions/promotions/${campaign_id}/items?promotion_type=${promotion_type}&app_version=v2`,
       {
         headers: {
           'Authorization': `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
         },
       }
     );
 
-    let promotionsMap: Record<string, any> = {};
-    if (userPromosResponse.ok) {
-      const userPromosData = await userPromosResponse.json();
-      
-      console.log('All Promotions:', {
-        total_promotions: userPromosData.promotions?.length || 0,
-        promotions: userPromosData.promotions || []
-      });
-      
-      // Create a map of item_id -> promotions for quick lookup
-      const allPromotions = userPromosData.promotions || [];
-      allPromotions.forEach((promo: any) => {
-        promo.items?.forEach((item: any) => {
-          if (!promotionsMap[item.id]) {
-            promotionsMap[item.id] = [];
-          }
-          promotionsMap[item.id].push({
-            id: promo.id,
-            applied_price: item.price,
-          });
-        });
-      });
+    if (!itemsResponse.ok) {
+      const errorText = await itemsResponse.text();
+      console.error('ML API Error:', errorText);
+      throw new Error(`Erro ao buscar itens da campanha: ${itemsResponse.status}`);
     }
+
+    const itemsData = await itemsResponse.json();
+    console.log('Raw API response for items:', JSON.stringify(itemsData, null, 2));
+
+    const items = itemsData.results || [];
 
     // Get detailed info for each item including prices
     const itemsWithDetails = await Promise.all(
       items.map(async (item: any) => {
         try {
-          // Get item details
+          // Get item details from ML API
           const itemResponse = await fetch(
             `https://api.mercadolibre.com/items/${item.id}`,
             {
@@ -154,21 +109,13 @@ Deno.serve(async (req) => {
 
           const itemData = await itemResponse.json();
 
-          // Get campaign price from promotions map
-          let campaignPrice = item.price;
-          const itemPromotions = promotionsMap[item.id] || [];
-          const activeCampaign = itemPromotions.find((p: any) => p.id === campaign_id);
-          if (activeCampaign && activeCampaign.applied_price) {
-            campaignPrice = activeCampaign.applied_price;
-          }
-
           return {
             id: item.id,
             title: itemData.title,
             thumbnail: itemData.thumbnail,
-            price: itemData.price,
-            campaign_price: campaignPrice,
-            sku: itemData.seller_custom_field || null,
+            original_price: itemData.price,
+            price: item.price || itemData.price,
+            status: item.status || 'unknown',
           };
         } catch (error) {
           console.error(`Error processing item ${item.id}:`, error);

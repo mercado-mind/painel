@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
@@ -28,9 +28,9 @@ interface CampaignItem {
   id: string;
   title: string;
   thumbnail: string;
+  original_price: number;
   price: number;
-  campaign_price: number;
-  sku?: string;
+  status: string;
 }
 
 interface ItemToAdd {
@@ -61,6 +61,22 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
   const [itemsToAdd, setItemsToAdd] = useState<ItemToAdd[]>([]);
   const [roundValues, setRoundValues] = useState(false);
 
+  // Initialize itemsToAdd when source and target items are loaded
+  useEffect(() => {
+    if (sourceItems.length > 0 && targetItems.length > 0) {
+      const availableItems = sourceItems.filter(item => {
+        const targetItem = targetItems.find(t => t.id === item.id);
+        return !targetItem || targetItem.status !== 'started';
+      });
+      
+      setItemsToAdd(availableItems.map(item => ({
+        id: item.id,
+        price: item.price,
+        selected: true
+      })));
+    }
+  }, [sourceItems, targetItems]);
+
   const loadCampaigns = async () => {
     setLoading(true);
     try {
@@ -87,18 +103,31 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
   const loadCampaignItems = async (campaignId: string, isSource: boolean) => {
     setLoading(true);
     try {
+      const campaign = campaigns.find(c => c.id === campaignId);
+      const promotionType = campaign?.type === 'DEAL' ? 'deal' : 'promotion';
+      
       const { data, error } = await supabase.functions.invoke("ml-get-campaign-items", {
-        body: { owner_id: selectedOwnerId, campaign_id: campaignId },
+        body: { 
+          owner_id: selectedOwnerId, 
+          campaign_id: campaignId,
+          promotion_type: promotionType
+        },
       });
 
       if (error) throw error;
 
       console.log(`Itens da campanha ${campaignId} (${isSource ? 'origem' : 'destino'}):`, data);
 
+      const items = data.items || [];
+      
       if (isSource) {
-        setSourceItems(data.items || []);
+        // Para origem, filtrar apenas itens "started"
+        setSourceItems(items.filter((item: CampaignItem) => item.status === 'started'));
       } else {
-        setTargetItems(data.items || []);
+        // Para destino, considerar "started" e "candidate"
+        setTargetItems(items.filter((item: CampaignItem) => 
+          item.status === 'started' || item.status === 'candidate'
+        ));
       }
     } catch (error: any) {
       console.error('Erro ao carregar itens:', error);
@@ -278,11 +307,13 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
                 <SelectValue placeholder="Selecione a campanha de origem" />
               </SelectTrigger>
               <SelectContent>
-                {campaigns.map((campaign) => (
-                  <SelectItem key={campaign.id} value={campaign.id}>
-                    {campaign.name} - {campaign.type}
-                  </SelectItem>
-                ))}
+                {campaigns
+                  .filter(c => c.type === 'SELLER_CAMPAIGN')
+                  .map((campaign) => (
+                    <SelectItem key={campaign.id} value={campaign.id}>
+                      {campaign.name} - {campaign.type}
+                    </SelectItem>
+                  ))}
               </SelectContent>
             </Select>
           </Card>
@@ -379,9 +410,9 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
                         <p className="text-xs text-muted-foreground">#{item.id}</p>
                       </div>
                     </div>
-                    <p className="text-sm text-right">R$ {item.price.toFixed(2)}</p>
+                    <p className="text-sm text-right">R$ {item.original_price.toFixed(2)}</p>
                     <p className="text-sm text-right font-medium text-green-600">
-                      R$ {item.campaign_price.toFixed(2)}
+                      R$ {item.price.toFixed(2)}
                     </p>
                   </div>
                 ))}
@@ -399,22 +430,32 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
                   <span>ANÚNCIO</span>
                   <span className="text-right">PREÇO</span>
                 </div>
-                {sourceItems.map((item) => {
+{sourceItems
+                  .filter((item) => {
+                    // Excluir itens que já estão "started" no destino
+                    const targetItem = targetItems.find(t => t.id === item.id);
+                    return !targetItem || targetItem.status !== 'started';
+                  })
+                  .map((item) => {
                   const sourceItem = sourceItems.find(s => s.id === item.id);
                   if (!sourceItem) return null;
                   
+                  const currentItem = itemsToAdd.find(i => i.id === item.id);
                   const targetPrice = roundValues 
-                    ? Math.round(sourceItem.campaign_price)
-                    : sourceItem.campaign_price;
+                    ? Math.round(currentItem?.price || sourceItem.price)
+                    : (currentItem?.price || sourceItem.price);
                   
-                  const discount = ((sourceItem.price - targetPrice) / sourceItem.price * 100).toFixed(2);
-                  const profit = (targetPrice - (sourceItem.price * 0.7)).toFixed(2);
-                  const profitPercent = ((parseFloat(profit) / sourceItem.price) * 100).toFixed(2);
+                  const discount = ((sourceItem.original_price - targetPrice) / sourceItem.original_price * 100).toFixed(2);
+                  const profit = (targetPrice - (sourceItem.original_price * 0.7)).toFixed(2);
+                  const profitPercent = ((parseFloat(profit) / sourceItem.original_price) * 100).toFixed(2);
                   
                   return (
                     <div key={item.id} className="border-b pb-3">
                       <div className="grid grid-cols-[auto_2fr_1fr] gap-2 items-center">
-                        <Checkbox defaultChecked />
+                        <Checkbox 
+                          checked={currentItem?.selected ?? true}
+                          onCheckedChange={() => toggleItemSelection(item.id)}
+                        />
                         <div className="flex items-center gap-2">
                           <img
                             src={item.thumbnail}
@@ -449,7 +490,10 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
 
           <div className="flex justify-between items-center pt-4 border-t">
             <p className="text-sm text-muted-foreground">
-              <span className="font-semibold">{sourceItems.length}</span> anúncios selecionados
+              <span className="font-semibold">{itemsToAdd.filter(i => i.selected).length}</span> de <span className="font-semibold">{sourceItems.filter(item => {
+                const targetItem = targetItems.find(t => t.id === item.id);
+                return !targetItem || targetItem.status !== 'started';
+              }).length}</span> anúncios selecionados
             </p>
           </div>
         </div>
