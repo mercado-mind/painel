@@ -114,7 +114,7 @@ Deno.serve(async (req) => {
       const userPromosData = await userPromosResponse.json();
       // Filter only DEAL and SELLER_CAMPAIGN promotions
       const validPromotions = userPromosData.promotions?.filter((p: any) => 
-        p.promotion_type === 'DEAL' || p.promotion_type === 'SELLER_CAMPAIGN'
+        p.type === 'DEAL' || p.type === 'SELLER_CAMPAIGN'
       ) || [];
       
       // Create a map of item_id -> promotions for quick lookup

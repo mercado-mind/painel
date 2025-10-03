@@ -110,7 +110,7 @@ Deno.serve(async (req) => {
     
     // Filter campaigns by type (DEAL or SELLER_CAMPAIGN)
     const filteredCampaigns = campaignsData.promotions?.filter((campaign: any) => 
-      campaign.promotion_type === 'DEAL' || campaign.promotion_type === 'SELLER_CAMPAIGN'
+      campaign.type === 'DEAL' || campaign.type === 'SELLER_CAMPAIGN'
     ) || [];
 
     return new Response(
