@@ -121,7 +121,7 @@ Deno.serve(async (req) => {
     // Prepare item payload based on promotion type
     const priceField = promotion_type === 'DEAL' ? 'deal_price' : 'price';
     const itemPayload = {
-      id: item_id,
+      item_id: item_id,
       [priceField]: price
     };
 
