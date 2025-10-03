@@ -66,9 +66,26 @@ Deno.serve(async (req) => {
       accessToken = refreshData.access_token;
     }
 
-    // Get all campaigns
+    // Get user_id (client_id) from token data
+    const { data: userData, error: userError } = await supabase
+      .from('ml_tokens')
+      .select('user_id')
+      .eq('owner_id', owner_id)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .single();
+
+    if (userError || !userData) {
+      console.error('Error fetching user_id:', userError);
+      return new Response(
+        JSON.stringify({ error: 'User ID não encontrado' }),
+        { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Get all campaigns for the user
     const campaignsResponse = await fetch(
-      'https://api.mercadolibre.com/seller-promotions/campaigns',
+      `https://api.mercadolibre.com/seller-promotions/users/${userData.user_id}?app_version=v2`,
       {
         headers: {
           'Authorization': `Bearer ${accessToken}`,
@@ -86,7 +103,7 @@ Deno.serve(async (req) => {
     const campaignsData = await campaignsResponse.json();
     
     // Filter campaigns by type (DEAL or SELLER_CAMPAIGN)
-    const filteredCampaigns = campaignsData.results?.filter((campaign: any) => 
+    const filteredCampaigns = campaignsData.promotions?.filter((campaign: any) => 
       campaign.promotion_type === 'DEAL' || campaign.promotion_type === 'SELLER_CAMPAIGN'
     ) || [];
 

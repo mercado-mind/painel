@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -53,6 +53,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const [editTitle, setEditTitle] = useState("");
   const [editPrice, setEditPrice] = useState("");
   
+  const [activeTab, setActiveTab] = useState<"anuncios" | "promocoes">("anuncios");
   const [duplicateCampaignOpen, setDuplicateCampaignOpen] = useState(false);
   
   const [statusFilter, setStatusFilter] = useState<string>("all");
@@ -63,6 +64,13 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const [duplicateNewTitle, setDuplicateNewTitle] = useState("");
   const [duplicateGtin, setDuplicateGtin] = useState("");
   const [itemToDuplicate, setItemToDuplicate] = useState<ListingItem | null>(null);
+
+  // Auto-open dialog when switching to Promoções tab
+  useEffect(() => {
+    if (activeTab === "promocoes") {
+      setDuplicateCampaignOpen(true);
+    }
+  }, [activeTab]);
 
   const filteredListings = listings
     .filter((item) => {
@@ -248,7 +256,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
   return (
     <>
-      <Tabs defaultValue="anuncios" className="w-full">
+      <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as "anuncios" | "promocoes")} className="w-full">
         <TabsList className="grid w-full grid-cols-2">
           <TabsTrigger value="anuncios">Anúncios</TabsTrigger>
           <TabsTrigger value="promocoes">Promoções</TabsTrigger>
