@@ -78,6 +78,52 @@ Deno.serve(async (req) => {
 
     const items = participatingData.items || [];
 
+    // Get user_id (client_id) from token data
+    const { data: userData, error: userError } = await supabase
+      .from('ml_tokens')
+      .select('user_id')
+      .eq('owner_id', owner_id)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .single();
+
+    if (userError || !userData) {
+      console.error('Error fetching user_id:', userError);
+      throw new Error('User ID não encontrado');
+    }
+
+    // Get all promotions for this user in one call
+    const userPromosResponse = await fetch(
+      `https://api.mercadolibre.com/seller-promotions/users/${userData.user_id}?app_version=v2`,
+      {
+        headers: {
+          'Authorization': `Bearer ${accessToken}`,
+        },
+      }
+    );
+
+    let promotionsMap: Record<string, any> = {};
+    if (userPromosResponse.ok) {
+      const userPromosData = await userPromosResponse.json();
+      // Filter only DEAL and SELLER_CAMPAIGN promotions
+      const validPromotions = userPromosData.promotions?.filter((p: any) => 
+        p.promotion_type === 'DEAL' || p.promotion_type === 'SELLER_CAMPAIGN'
+      ) || [];
+      
+      // Create a map of item_id -> promotions for quick lookup
+      validPromotions.forEach((promo: any) => {
+        promo.items?.forEach((item: any) => {
+          if (!promotionsMap[item.id]) {
+            promotionsMap[item.id] = [];
+          }
+          promotionsMap[item.id].push({
+            id: promo.id,
+            applied_price: item.price,
+          });
+        });
+      });
+    }
+
     // Get detailed info for each item including prices
     const itemsWithDetails = await Promise.all(
       items.map(async (item: any) => {
@@ -99,23 +145,12 @@ Deno.serve(async (req) => {
 
           const itemData = await itemResponse.json();
 
-          // Get promotion details for this item
-          const promoResponse = await fetch(
-            `https://api.mercadolibre.com/seller-promotions/items/${item.id}?app_version=v2`,
-            {
-              headers: {
-                'Authorization': `Bearer ${accessToken}`,
-              },
-            }
-          );
-
+          // Get campaign price from promotions map
           let campaignPrice = item.price;
-          if (promoResponse.ok) {
-            const promoData = await promoResponse.json();
-            const activeCampaign = promoData.promotions?.find((p: any) => p.id === campaign_id);
-            if (activeCampaign && activeCampaign.applied_price) {
-              campaignPrice = activeCampaign.applied_price;
-            }
+          const itemPromotions = promotionsMap[item.id] || [];
+          const activeCampaign = itemPromotions.find((p: any) => p.id === campaign_id);
+          if (activeCampaign && activeCampaign.applied_price) {
+            campaignPrice = activeCampaign.applied_price;
           }
 
           return {
