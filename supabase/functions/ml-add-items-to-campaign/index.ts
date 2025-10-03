@@ -140,14 +140,14 @@ Deno.serve(async (req) => {
       }
     );
 
-    const responseText = await addResponse.text();
-    console.log('ML API Response:', responseText);
-
     if (!addResponse.ok) {
-      let errorMessage = responseText;
+      const errorText = await addResponse.text();
+      console.error('ML API Error Response:', errorText);
+      
+      let errorMessage = errorText;
       try {
-        const errorData = JSON.parse(responseText);
-        errorMessage = errorData.message || errorData.error || responseText;
+        const errorData = JSON.parse(errorText);
+        errorMessage = errorData.message || errorData.error || errorText;
       } catch (e) {
         // Keep original text if not JSON
       }
@@ -163,13 +163,48 @@ Deno.serve(async (req) => {
       );
     }
 
+    // Parse the response to validate if item was actually added
+    const addResponseData = await addResponse.json();
+    console.log('ML API Response:', JSON.stringify(addResponseData, null, 2));
+
+    // Validate results from API
+    if (!addResponseData.results || addResponseData.results.length === 0) {
+      console.error('Invalid API response: no results');
+      return new Response(
+        JSON.stringify({ error: 'Resposta inválida da API do ML' }),
+        { 
+          status: 500,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+        }
+      );
+    }
+
+    const itemResult = addResponseData.results[0];
+    console.log('Item result:', JSON.stringify(itemResult, null, 2));
+
+    // Check if item was actually added (status = started)
+    if (itemResult.status !== 'started') {
+      const errorReason = itemResult.reason || itemResult.status || 'Erro desconhecido';
+      console.error(`Item not added. Status: ${itemResult.status}, Reason: ${errorReason}`);
+      
+      const translatedError = translateError(errorReason);
+      
+      return new Response(
+        JSON.stringify({ error: translatedError }),
+        { 
+          status: 400,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+        }
+      );
+    }
+
     // Format price for display
     const formattedPrice = price.toFixed(2).replace('.', ',');
 
     return new Response(
       JSON.stringify({
         success: true,
-        message: `Produto adicionado à campanha com preço ${formattedPrice}`
+        message: `Produto adicionado à campanha com preço R$ ${formattedPrice}`
       }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
