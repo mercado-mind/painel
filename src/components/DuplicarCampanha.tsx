@@ -239,10 +239,10 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
     }
   };
 
-  const updateItemPrice = (itemId: string, newPrice: string) => {
+  const updateItemPrice = (itemId: string, newPrice: number) => {
     setItemsToAdd(items =>
       items.map(item =>
-        item.id === itemId ? { ...item, price: parseFloat(newPrice) || 0 } : item
+        item.id === itemId ? { ...item, price: newPrice } : item
       )
     );
   };
@@ -463,12 +463,13 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
                             <p className="text-xs text-muted-foreground">#{item.id}</p>
                           </div>
                         </div>
-                        <Input
+                         <Input
                           type="number"
                           step="0.01"
                           value={targetPrice.toFixed(2)}
-                          onChange={(e) => updateItemPrice(item.id, e.target.value)}
+                          onChange={(e) => updateItemPrice(item.id, parseFloat(e.target.value) || 0)}
                           className="h-8 text-right"
+                          disabled={!currentItem?.selected}
                         />
                       </div>
                       <div className="mt-2 ml-6 text-xs space-y-1">
