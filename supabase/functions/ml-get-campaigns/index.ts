@@ -106,15 +106,19 @@ Deno.serve(async (req) => {
     
     console.log('Raw API response:', JSON.stringify(campaignsData, null, 2));
     
-    // A API retorna um array de objetos, cada um com a propriedade `results`
-    const allCampaigns = Array.isArray(campaignsData)
-      ? campaignsData.flatMap((obj: any) => obj?.results || [])
-      : [];
+    // A API retorna um objeto com a propriedade `results`
+    const results = campaignsData?.results || [];
+    
+    // Filtrar apenas campanhas DEAL ou SELLER_CAMPAIGN
+    const allCampaigns = results.filter((campaign: any) => 
+      campaign.type === 'DEAL' || campaign.type === 'SELLER_CAMPAIGN'
+    );
     
     console.log('Parsed campaigns:', {
-      isArray: Array.isArray(campaignsData),
-      blocks: Array.isArray(campaignsData) ? campaignsData.length : 0,
-      total_campaigns: allCampaigns.length,
+      isObject: typeof campaignsData === 'object' && !Array.isArray(campaignsData),
+      total_results: results.length,
+      filtered_campaigns: allCampaigns.length,
+      types: allCampaigns.map((c: any) => c.type),
     });
 
     return new Response(
