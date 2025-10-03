@@ -141,9 +141,22 @@ Deno.serve(async (req) => {
       ? itemsData[0].results || []
       : itemsData.results || [];
 
+    // Deduplicate items by ID, prioritizing 'started' over 'candidate'
+    const itemsMap = new Map();
+    items.forEach((item: any) => {
+      const existingItem = itemsMap.get(item.id);
+      // If item doesn't exist or current item is 'started' and existing is not
+      if (!existingItem || (item.status === 'started' && existingItem.status !== 'started')) {
+        itemsMap.set(item.id, item);
+      }
+    });
+
+    const deduplicatedItems = Array.from(itemsMap.values());
+    console.log('Deduplicated items:', deduplicatedItems.length);
+
     // Get detailed info for each item including prices
     const itemsWithDetails = await Promise.all(
-      items.map(async (item: any) => {
+      deduplicatedItems.map(async (item: any) => {
         try {
           // Get item details from ML API
           const itemResponse = await fetch(
