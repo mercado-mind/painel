@@ -25,6 +25,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { DuplicarCampanha } from "@/components/DuplicarCampanha";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
@@ -52,14 +53,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const [editTitle, setEditTitle] = useState("");
   const [editPrice, setEditPrice] = useState("");
   
-  const [duplicatePromotionOpen, setDuplicatePromotionOpen] = useState(false);
-  const [sourceItemId, setSourceItemId] = useState("");
-  const [targetCampaignId, setTargetCampaignId] = useState("");
-  
-  const [createCampaignOpen, setCreateCampaignOpen] = useState(false);
-  const [campaignName, setCampaignName] = useState("");
-  const [campaignStartDate, setCampaignStartDate] = useState("");
-  const [campaignEndDate, setCampaignEndDate] = useState("");
+  const [duplicateCampaignOpen, setDuplicateCampaignOpen] = useState(false);
   
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [sortOrder, setSortOrder] = useState<string>("all");
@@ -203,82 +197,6 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     }
   };
 
-  const handleDuplicatePromotion = async () => {
-    setLoading(true);
-    try {
-      const { data, error } = await supabase.functions.invoke("ml-duplicate-promotion", {
-        body: {
-          owner_id: selectedOwnerId,
-          source_item_id: sourceItemId,
-          target_campaign_id: targetCampaignId,
-        },
-      });
-
-      if (error) throw error;
-
-      toast({
-        title: data.success ? "Promoção duplicada com sucesso" : "Atenção",
-        description: data.message,
-        variant: data.success ? "default" : "destructive",
-      });
-      
-      if (data.success) {
-        setDuplicatePromotionOpen(false);
-        setSourceItemId("");
-        setTargetCampaignId("");
-      }
-    } catch (error: any) {
-      toast({
-        title: "Erro ao duplicar promoção",
-        description: error.message,
-        variant: "destructive",
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleCreateCampaign = async () => {
-    setLoading(true);
-    try {
-      // Get current time
-      const now = new Date();
-      const currentTime = now.toTimeString().split(' ')[0]; // HH:MM:SS format
-      
-      // Combine dates with current time
-      const startDateTime = `${campaignStartDate}T${currentTime}`;
-      const endDateTime = `${campaignEndDate}T${currentTime}`;
-      
-      const { data, error } = await supabase.functions.invoke("ml-create-campaign", {
-        body: {
-          owner_id: selectedOwnerId,
-          name: campaignName,
-          start_date: startDateTime,
-          finish_date: endDateTime,
-        },
-      });
-
-      if (error) throw error;
-
-      toast({
-        title: "Campanha criada com sucesso",
-        description: `ID: ${data.campaign.id}`,
-      });
-      
-      setCreateCampaignOpen(false);
-      setCampaignName("");
-      setCampaignStartDate("");
-      setCampaignEndDate("");
-    } catch (error: any) {
-      toast({
-        title: "Erro ao criar campanha",
-        description: error.message,
-        variant: "destructive",
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const openEditDialog = (item: ListingItem) => {
     setSelectedItem(item);
@@ -439,14 +357,9 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
         </TabsContent>
 
         <TabsContent value="promocoes" className="space-y-4">
-          <div className="flex gap-2">
-            <Button onClick={() => setCreateCampaignOpen(true)}>
-              Criar Campanha
-            </Button>
-            <Button onClick={() => setDuplicatePromotionOpen(true)} variant="outline">
-              Duplicar Promoção
-            </Button>
-          </div>
+          <Button onClick={() => setDuplicateCampaignOpen(true)}>
+            Duplicar Campanha
+          </Button>
         </TabsContent>
       </Tabs>
 
@@ -484,88 +397,12 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
         </DialogContent>
       </Dialog>
 
-      <Dialog open={duplicatePromotionOpen} onOpenChange={setDuplicatePromotionOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Duplicar Promoção</DialogTitle>
-            <DialogDescription>
-              Informe o ID do item origem e o ID da campanha destino
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4">
-            <div>
-              <Label htmlFor="sourceItem">ID do Item Origem</Label>
-              <Input
-                id="sourceItem"
-                placeholder="MLB123456789"
-                value={sourceItemId}
-                onChange={(e) => setSourceItemId(e.target.value)}
-              />
-            </div>
-            <div>
-              <Label htmlFor="targetCampaign">ID da Campanha Destino</Label>
-              <Input
-                id="targetCampaign"
-                placeholder="C-MLB123456"
-                value={targetCampaignId}
-                onChange={(e) => setTargetCampaignId(e.target.value)}
-              />
-            </div>
-            <Button 
-              onClick={handleDuplicatePromotion} 
-              disabled={loading || !sourceItemId || !targetCampaignId}
-              className="w-full"
-            >
-              {loading ? "Duplicando..." : "Duplicar"}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={createCampaignOpen} onOpenChange={setCreateCampaignOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Criar Campanha</DialogTitle>
-            <DialogDescription>
-              Selecione as datas de início e fim. O horário será o atual.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4">
-            <div>
-              <Label htmlFor="campaignName">Nome da Campanha</Label>
-              <Input
-                id="campaignName"
-                placeholder="Nome da campanha"
-                value={campaignName}
-                onChange={(e) => setCampaignName(e.target.value)}
-              />
-            </div>
-            <div>
-              <Label htmlFor="startDate">Data Início</Label>
-              <Input
-                id="startDate"
-                type="date"
-                value={campaignStartDate}
-                onChange={(e) => setCampaignStartDate(e.target.value)}
-              />
-            </div>
-            <div>
-              <Label htmlFor="endDate">Data Fim</Label>
-              <Input
-                id="endDate"
-                type="date"
-                value={campaignEndDate}
-                onChange={(e) => setCampaignEndDate(e.target.value)}
-              />
-            </div>
-            <Button 
-              onClick={handleCreateCampaign} 
-              disabled={loading || !campaignName || !campaignStartDate || !campaignEndDate}
-              className="w-full"
-            >
-              {loading ? "Criando..." : "Criar Campanha"}
-            </Button>
-          </div>
+      <Dialog open={duplicateCampaignOpen} onOpenChange={setDuplicateCampaignOpen}>
+        <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
+          <DuplicarCampanha
+            selectedOwnerId={selectedOwnerId}
+            onClose={() => setDuplicateCampaignOpen(false)}
+          />
         </DialogContent>
       </Dialog>
 

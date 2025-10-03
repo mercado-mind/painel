@@ -1,0 +1,151 @@
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.38.4';
+
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+};
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+
+  try {
+    const { owner_id, campaign_id } = await req.json();
+
+    if (!owner_id || !campaign_id) {
+      return new Response(
+        JSON.stringify({ error: 'owner_id e campaign_id são obrigatórios' }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL')!,
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
+    );
+
+    // Get the most recent token for this owner
+    const { data: tokenData, error: tokenError } = await supabase
+      .from('ml_tokens')
+      .select('access_token, refresh_token, expires_at')
+      .eq('owner_id', owner_id)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .single();
+
+    if (tokenError || !tokenData) {
+      console.error('Error fetching token:', tokenError);
+      return new Response(
+        JSON.stringify({ error: 'Token não encontrado' }),
+        { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    let accessToken = tokenData.access_token;
+
+    // Check if token is expired
+    const expiresAt = new Date(tokenData.expires_at);
+    const now = new Date();
+    
+    if (expiresAt <= now) {
+      console.log('Token expired, refreshing...');
+      
+      const { data: refreshData, error: refreshError } = await supabase.functions.invoke('ml-refresh-token', {
+        body: { owner_id, refresh_token: tokenData.refresh_token }
+      });
+
+      if (refreshError) {
+        console.error('Error refreshing token:', refreshError);
+        return new Response(
+          JSON.stringify({ error: 'Erro ao atualizar token' }),
+          { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+
+      accessToken = refreshData.access_token;
+    }
+
+    // Get items participating in campaign
+    const { data: participatingData, error: participatingError } = await supabase.functions.invoke(
+      'ml-get-campaign-participating',
+      { body: { owner_id, campaign_id } }
+    );
+
+    if (participatingError) {
+      throw new Error('Erro ao buscar itens da campanha');
+    }
+
+    const items = participatingData.items || [];
+
+    // Get detailed info for each item including prices
+    const itemsWithDetails = await Promise.all(
+      items.map(async (item: any) => {
+        try {
+          // Get item details
+          const itemResponse = await fetch(
+            `https://api.mercadolibre.com/items/${item.id}`,
+            {
+              headers: {
+                'Authorization': `Bearer ${accessToken}`,
+              },
+            }
+          );
+
+          if (!itemResponse.ok) {
+            console.error(`Error fetching item ${item.id}`);
+            return null;
+          }
+
+          const itemData = await itemResponse.json();
+
+          // Get promotion details for this item
+          const promoResponse = await fetch(
+            `https://api.mercadolibre.com/seller-promotions/items/${item.id}?app_version=v2`,
+            {
+              headers: {
+                'Authorization': `Bearer ${accessToken}`,
+              },
+            }
+          );
+
+          let campaignPrice = item.price;
+          if (promoResponse.ok) {
+            const promoData = await promoResponse.json();
+            const activeCampaign = promoData.promotions?.find((p: any) => p.id === campaign_id);
+            if (activeCampaign && activeCampaign.applied_price) {
+              campaignPrice = activeCampaign.applied_price;
+            }
+          }
+
+          return {
+            id: item.id,
+            title: itemData.title,
+            thumbnail: itemData.thumbnail,
+            price: itemData.price,
+            campaign_price: campaignPrice,
+            sku: itemData.seller_custom_field || null,
+          };
+        } catch (error) {
+          console.error(`Error processing item ${item.id}:`, error);
+          return null;
+        }
+      })
+    );
+
+    // Filter out null items
+    const validItems = itemsWithDetails.filter(item => item !== null);
+
+    return new Response(
+      JSON.stringify({ items: validItems }),
+      { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+
+  } catch (error: any) {
+    console.error('Error in ml-get-campaign-items:', error);
+    return new Response(
+      JSON.stringify({ error: error.message }),
+      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
+});

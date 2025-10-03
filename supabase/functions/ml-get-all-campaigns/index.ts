@@ -1,0 +1,105 @@
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.38.4';
+
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+};
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+
+  try {
+    const { owner_id } = await req.json();
+
+    if (!owner_id) {
+      return new Response(
+        JSON.stringify({ error: 'owner_id é obrigatório' }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL')!,
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
+    );
+
+    // Get the most recent token for this owner
+    const { data: tokenData, error: tokenError } = await supabase
+      .from('ml_tokens')
+      .select('access_token, refresh_token, expires_at')
+      .eq('owner_id', owner_id)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .single();
+
+    if (tokenError || !tokenData) {
+      console.error('Error fetching token:', tokenError);
+      return new Response(
+        JSON.stringify({ error: 'Token não encontrado' }),
+        { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    let accessToken = tokenData.access_token;
+
+    // Check if token is expired
+    const expiresAt = new Date(tokenData.expires_at);
+    const now = new Date();
+    
+    if (expiresAt <= now) {
+      console.log('Token expired, refreshing...');
+      
+      const { data: refreshData, error: refreshError } = await supabase.functions.invoke('ml-refresh-token', {
+        body: { owner_id, refresh_token: tokenData.refresh_token }
+      });
+
+      if (refreshError) {
+        console.error('Error refreshing token:', refreshError);
+        return new Response(
+          JSON.stringify({ error: 'Erro ao atualizar token' }),
+          { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+
+      accessToken = refreshData.access_token;
+    }
+
+    // Get all campaigns
+    const campaignsResponse = await fetch(
+      'https://api.mercadolibre.com/seller-promotions/campaigns',
+      {
+        headers: {
+          'Authorization': `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+      }
+    );
+
+    if (!campaignsResponse.ok) {
+      const errorText = await campaignsResponse.text();
+      console.error('ML API Error:', errorText);
+      throw new Error(`Erro ao buscar campanhas: ${campaignsResponse.status}`);
+    }
+
+    const campaignsData = await campaignsResponse.json();
+    
+    // Filter campaigns by type (DEAL or SELLER_CAMPAIGN)
+    const filteredCampaigns = campaignsData.results?.filter((campaign: any) => 
+      campaign.promotion_type === 'DEAL' || campaign.promotion_type === 'SELLER_CAMPAIGN'
+    ) || [];
+
+    return new Response(
+      JSON.stringify({ campaigns: filteredCampaigns }),
+      { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+
+  } catch (error: any) {
+    console.error('Error in ml-get-all-campaigns:', error);
+    return new Response(
+      JSON.stringify({ error: error.message }),
+      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
+});

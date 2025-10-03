@@ -36,6 +36,12 @@ verify_jwt = false
 [functions.ml-get-all-accounts]
 verify_jwt = false
 
+[functions.ml-get-all-campaigns]
+verify_jwt = false
+
+[functions.ml-get-campaign-items]
+verify_jwt = false
+
 [functions.ml-edit-item]
 verify_jwt = false
 
