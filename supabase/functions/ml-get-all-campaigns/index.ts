@@ -108,9 +108,9 @@ Deno.serve(async (req) => {
 
     const campaignsData = await campaignsResponse.json();
     
-    console.log('Return:', {
+    console.log('Return (Before Filter):', {
       total_promotions: campaignsData.promotions?.length || 0,
-      promotions_sample: campaignsData.promotions?.slice(0, 3) || []
+      all_promotions: campaignsData.promotions || []
     });
     
     // Filter campaigns by type (DEAL or SELLER_CAMPAIGN)

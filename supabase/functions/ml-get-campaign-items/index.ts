@@ -112,6 +112,12 @@ Deno.serve(async (req) => {
     let promotionsMap: Record<string, any> = {};
     if (userPromosResponse.ok) {
       const userPromosData = await userPromosResponse.json();
+      
+      console.log('Before Filter:', {
+        total_promotions: userPromosData.promotions?.length || 0,
+        promotions_sample: userPromosData.promotions?.slice(0, 3) || []
+      });
+      
       // Filter only DEAL and SELLER_CAMPAIGN promotions
       const validPromotions = userPromosData.promotions?.filter((p: any) => 
         p.type === 'DEAL' || p.type === 'SELLER_CAMPAIGN'
