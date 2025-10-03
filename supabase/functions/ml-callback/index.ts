@@ -21,9 +21,9 @@ serve(async (req) => {
     console.log("Exchanging code for tokens...");
 
     // Exchange code for access token
-    const clientId = "7078539183895729";
-    const clientSecret = "NnvV3w0ihK1GfWLHVI9a4GkYWrpCw1ry";
-    const redirectUri = "https://cesatohbarlbsfohtedh.supabase.co/functions/v1/ml-oauth-callback";
+    const clientId = "5362514263882913";
+    const clientSecret = "fw5NU1kaH6VJ9JpjyAbyzh3qe2xQOUPo";
+    const redirectUri = "https://n8n.srv1017607.hstgr.cloud/rest/oauth2-credential/callback";
 
     const tokenResponse = await fetch("https://api.mercadolibre.com/oauth/token", {
       method: "POST",
@@ -73,14 +73,10 @@ serve(async (req) => {
     const { error: dbError } = await supabase
       .from("ml_tokens")
       .upsert({
-        ml_user_id: userData.id.toString(),
-        owner_id: userData.id.toString(), // Using ML user ID as owner ID
+        user_id: userData.id.toString(),
         access_token: tokenData.access_token,
         refresh_token: tokenData.refresh_token,
         expires_at: expiresAt.toISOString(),
-        ml_user_data: userData,
-      }, {
-        onConflict: 'owner_id,ml_user_id'
       });
 
     if (dbError) {

@@ -1,4 +1,4 @@
-import { Package, Target, TrendingUp, Palette, Settings } from "lucide-react";
+import { Package, Target, TrendingUp, Palette } from "lucide-react";
 import { NavLink, useLocation } from "react-router-dom";
 import {
   Sidebar,

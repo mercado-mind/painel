@@ -89,32 +89,29 @@ serve(async (req) => {
     const userId = userData.id;
     
     console.log("User ID:", userId);
-    console.log("Fetching listings...");
+    console.log("Fetching active listings...");
 
-    // Get all listings (active and paused)
-    const statusesToFetch = ['active', 'paused'];
-    let allItemIds: string[] = [];
-    
-    for (const status of statusesToFetch) {
-      const listingsResponse = await fetch(
-        `https://api.mercadolibre.com/users/${userId}/items/search?status=${status}`,
-        {
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-          },
-        }
-      );
-
-      if (listingsResponse.ok) {
-        const listingsData = await listingsResponse.json();
-        allItemIds = [...allItemIds, ...(listingsData.results || [])];
+    // Get active listings
+    const listingsResponse = await fetch(
+      `https://api.mercadolibre.com/users/${userId}/items/search?status=active`,
+      {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
       }
+    );
+
+    if (!listingsResponse.ok) {
+      const errorText = await listingsResponse.text();
+      console.error("Failed to fetch listings:", errorText);
+      throw new Error("Failed to fetch listings");
     }
 
-    console.log("Found listings:", allItemIds.length);
+    const listingsData = await listingsResponse.json();
+    console.log("Found listings:", listingsData.results?.length || 0);
 
     // Fetch details for each listing
-    const itemIds = allItemIds;
+    const itemIds = listingsData.results || [];
     const items = [];
 
     for (const itemId of itemIds) {
@@ -130,18 +127,9 @@ serve(async (req) => {
 
         if (itemResponse.ok) {
           const itemData = await itemResponse.json();
-          
-          // Extract SKU from seller_custom_field if available
-          const sku = itemData.seller_custom_field || "";
-          
           items.push({
             id: itemData.id,
             title: itemData.title,
-            price: itemData.price,
-            thumbnail: itemData.thumbnail,
-            status: itemData.status,
-            sku: sku,
-            date_created: itemData.date_created,
           });
         }
       } catch (error) {

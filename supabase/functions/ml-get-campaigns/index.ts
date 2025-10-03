@@ -1,134 +1,164 @@
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.38.4';
+import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-Deno.serve(async (req) => {
+serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
 
   try {
-    const { owner_id } = await req.json();
+    const { item_id, owner_id } = await req.json();
+
+    if (!item_id) {
+      throw new Error("item_id is required");
+    }
 
     if (!owner_id) {
-      return new Response(
-        JSON.stringify({ error: 'owner_id é obrigatório' }),
-        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
+      throw new Error("owner_id is required");
     }
+
+    console.log("Fetching campaigns for item:", item_id);
 
     const supabase = createClient(
-      Deno.env.get('SUPABASE_URL')!,
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
+      Deno.env.get("SUPABASE_URL") ?? "",
+      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
     );
 
-    // Get the most recent token for this owner
-    const { data: tokenData, error: tokenError } = await supabase
-      .from('ml_tokens')
-      .select('access_token, refresh_token, expires_at')
-      .eq('owner_id', owner_id)
-      .order('created_at', { ascending: false })
+    // Get the most recent token from database for this owner
+    const { data: tokenData, error: dbError } = await supabase
+      .from("ml_tokens")
+      .select("*")
+      .eq("owner_id", owner_id)
+      .order("created_at", { ascending: false })
       .limit(1)
-      .single();
+      .maybeSingle();
 
-    if (tokenError || !tokenData) {
-      console.error('Error fetching token:', tokenError);
-      return new Response(
-        JSON.stringify({ error: 'Token não encontrado' }),
-        { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
+    if (dbError) {
+      console.error("Database error:", dbError);
+      throw new Error(`Database error: ${dbError.message}`);
     }
 
-    let accessToken = tokenData.access_token;
+    if (!tokenData) {
+      throw new Error("No authentication token found");
+    }
 
     // Check if token is expired
-    const expiresAt = new Date(tokenData.expires_at);
     const now = new Date();
+    const expiresAt = new Date(tokenData.expires_at);
     
-    if (expiresAt <= now) {
-      console.log('Token expired, refreshing...');
+    let accessToken = tokenData.access_token;
+    
+    if (now >= expiresAt) {
+      console.log("Access token expired, refreshing...");
       
-      const { data: refreshData, error: refreshError } = await supabase.functions.invoke('ml-refresh-token', {
-        body: { owner_id, refresh_token: tokenData.refresh_token }
-      });
-
-      if (refreshError) {
-        console.error('Error refreshing token:', refreshError);
-        return new Response(
-          JSON.stringify({ error: 'Erro ao atualizar token' }),
-          { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        );
-      }
-
-      accessToken = refreshData.access_token;
-    }
-
-    // Get ml_user_id (client_id) from token data
-    const { data: userData, error: userError } = await supabase
-      .from('ml_tokens')
-      .select('ml_user_id')
-      .eq('owner_id', owner_id)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .single();
-
-    if (userError || !userData) {
-      console.error('Error fetching ml_user_id:', userError);
-      return new Response(
-        JSON.stringify({ error: 'User ID não encontrado' }),
-        { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      // Call refresh token function
+      const refreshResponse = await fetch(
+        `${Deno.env.get("SUPABASE_URL")}/functions/v1/ml-refresh-token`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ owner_id }),
+        }
       );
-    }
 
-    console.log('Fetching campaigns for seller:', userData.ml_user_id);
-
-    // Get all campaigns for the user
-    const campaignsResponse = await fetch(
-      `https://api.mercadolibre.com/seller-promotions/users/${userData.ml_user_id}?app_version=v2`,
-      {
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
-        },
+      if (!refreshResponse.ok) {
+        throw new Error("Failed to refresh access token");
       }
-    );
 
-    if (!campaignsResponse.ok) {
-      const errorText = await campaignsResponse.text();
-      console.error('ML API Error:', errorText);
-      throw new Error(`Erro ao buscar campanhas: ${campaignsResponse.status}`);
+      const refreshData = await refreshResponse.json();
+      accessToken = refreshData.access_token;
+      console.log("Token refreshed successfully");
     }
 
-    const campaignsData = await campaignsResponse.json();
-    
-    console.log('Raw API response:', JSON.stringify(campaignsData, null, 2));
-    
-    // A API retorna um objeto com a propriedade `results`
-    const results = campaignsData?.results || [];
-    
-    // Incluir todas as campanhas sem filtro por tipo
-    const allCampaigns = results;
+    // Fetch ads campaigns
+    console.log("Fetching ads campaigns...");
+    let adsCampaigns: any[] = [];
+    try {
+      const adsResponse = await fetch(
+        `https://api.mercadolibre.com/items/${item_id}/ads`,
+        {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        }
+      );
 
-    console.log('Parsed campaigns:', {
-      isObject: typeof campaignsData === 'object' && !Array.isArray(campaignsData),
-      total_results: results.length,
-      total_campaigns: allCampaigns.length,
-      types: Array.from(new Set(allCampaigns.map((c: any) => c.type))),
-    });
+      if (adsResponse.ok) {
+        const adsData = await adsResponse.json();
+        adsCampaigns = Array.isArray(adsData) ? adsData.map((ad: any) => ({
+          id: ad.id,
+          name: ad.name || ad.campaign_name || "Campanha sem nome",
+          status: ad.status || "unknown",
+          budget: ad.budget || null,
+          type: "ads"
+        })) : [];
+        console.log("Ads campaigns found:", adsCampaigns.length);
+      } else {
+        console.log("No ads campaigns or error fetching:", adsResponse.status);
+      }
+    } catch (error) {
+      console.error("Error fetching ads:", error);
+    }
+
+    // Fetch promotion campaigns
+    console.log("Fetching promotion campaigns...");
+    let promotionCampaigns: any[] = [];
+    try {
+      const promotionResponse = await fetch(
+        `https://api.mercadolibre.com/items/${item_id}/promotion`,
+        {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        }
+      );
+
+      if (promotionResponse.ok) {
+        const promotionData = await promotionResponse.json();
+        promotionCampaigns = Array.isArray(promotionData) ? promotionData.map((promo: any) => ({
+          id: promo.id,
+          description: promo.name || promo.description || "Promoção",
+          status: promo.status || "unknown",
+          type: "promotion"
+        })) : (promotionData && promotionData.id ? [{
+          id: promotionData.id,
+          description: promotionData.name || promotionData.description || "Promoção",
+          status: promotionData.status || "unknown",
+          type: "promotion"
+        }] : []);
+        console.log("Promotion campaigns found:", promotionCampaigns.length);
+      } else {
+        console.log("No promotion campaigns or error fetching:", promotionResponse.status);
+      }
+    } catch (error) {
+      console.error("Error fetching promotions:", error);
+    }
+
+    const response = {
+      item_id,
+      ads_campaigns: adsCampaigns,
+      promotion_campaigns: promotionCampaigns
+    };
+
+    console.log("Campaigns fetched successfully");
 
     return new Response(
-      JSON.stringify({ campaigns: allCampaigns }),
-      { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      JSON.stringify(response),
+      { headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
-
   } catch (error: any) {
-    console.error('Error in ml-get-campaigns:', error);
+    console.error("Error in ml-get-campaigns:", error);
     return new Response(
       JSON.stringify({ error: error.message }),
-      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
 });

@@ -15,14 +15,13 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
-import { Loader2, ShoppingBag, CheckCircle, XCircle, AlertCircle, LogOut, Copy, Package, Target, TrendingUp as TrendingUpIcon, Palette, User } from "lucide-react";
+import { Loader2, ShoppingBag, CheckCircle, XCircle, AlertCircle, LogOut, Copy, Package, Target, TrendingUp as TrendingUpIcon, Palette } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import { useAuth } from "@/hooks/useAuth";
+import type { User } from "@supabase/supabase-js";
+import { OperadorAnuncios } from "@/components/OperadorAnuncios";
 import { PlaceholderSection } from "@/components/PlaceholderSection";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/AppSidebar";
-import { AccountSwitcher } from "@/components/AccountSwitcher";
-import { AnunciosPromocoes } from "@/components/AnunciosPromocoes";
 
 interface ListingItem {
   id: string;
@@ -54,7 +53,7 @@ interface ItemPromotion {
 }
 
 const Index = () => {
-  const { user, role, loading: authLoading, signOut, hasAccess } = useAuth();
+  const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [authStatus, setAuthStatus] = useState<"not_connected" | "success" | "failed">("not_connected");
   const [listings, setListings] = useState<ListingItem[]>([]);
@@ -77,29 +76,34 @@ const Index = () => {
     newTitle: string;
   }>({ open: false, attributes: [], itemId: "", newTitle: "" });
   const [manualAttributeValues, setManualAttributeValues] = useState<Record<string, string>>({});
-  const [selectedOwnerId, setSelectedOwnerId] = useState<string | null>(
-    localStorage.getItem("selectedOwnerId")
-  );
   const { toast } = useToast();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
   useEffect(() => {
-    if (!authLoading && !user) {
-      navigate("/login");
-    } else if (!authLoading && user && !hasAccess(["admin", "funcionario"])) {
-      toast({
-        title: "Acesso negado",
-        description: "Este painel é apenas para funcionários.",
-        variant: "destructive",
-      });
-      signOut();
-    }
-  }, [user, role, authLoading, navigate, hasAccess, signOut, toast]);
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(
+      (_event, session) => {
+        setUser(session?.user ?? null);
+        
+        if (!session?.user) {
+          navigate("/auth");
+        }
+      }
+    );
+
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setUser(session?.user ?? null);
+      
+      if (!session?.user) {
+        navigate("/auth");
+      }
+    });
+
+    return () => subscription.unsubscribe();
+  }, [navigate]);
 
   useEffect(() => {
     if (!user) return;
-    if (!selectedOwnerId) return;
     if (dataLoaded) return;
 
     const authResult = searchParams.get("auth");
@@ -113,15 +117,15 @@ const Index = () => {
     } else {
       checkExistingSession();
     }
-  }, [user, selectedOwnerId, searchParams, setSearchParams, dataLoaded]);
+  }, [user, searchParams, setSearchParams, dataLoaded]);
 
   const checkExistingSession = async () => {
-    if (!user || !selectedOwnerId || dataLoaded) return;
+    if (!user || dataLoaded) return;
     
     setIsLoading(true);
     try {
       const { data, error } = await supabase.functions.invoke("ml-get-listings", {
-        body: { owner_id: selectedOwnerId }
+        body: { owner_id: user.id }
       });
       
       if (error) {
@@ -144,12 +148,12 @@ const Index = () => {
   };
 
   const fetchListings = async () => {
-    if (!user || !selectedOwnerId) return;
+    if (!user) return;
     
     setIsLoading(true);
     try {
       const { data, error } = await supabase.functions.invoke("ml-get-listings", {
-        body: { owner_id: selectedOwnerId }
+        body: { owner_id: user.id }
       });
       
       if (error) throw error;
@@ -172,7 +176,7 @@ const Index = () => {
   };
 
   const fetchItemPromotions = async (items: ListingItem[]) => {
-    if (!user || !selectedOwnerId || items.length === 0) return;
+    if (!user || items.length === 0) return;
     
     setLoadingItemPromotions(true);
     const promotionsMap = new Map<string, ItemPromotion[]>();
@@ -180,7 +184,7 @@ const Index = () => {
     try {
       const promotionPromises = items.map(item =>
         supabase.functions.invoke("ml-get-item-promotions", {
-          body: { owner_id: selectedOwnerId, item_id: item.id }
+          body: { owner_id: user.id, item_id: item.id }
         }).then(response => ({ itemId: item.id, response }))
       );
 
@@ -205,27 +209,39 @@ const Index = () => {
     }
   };
 
-  const handleAccountChange = (ownerId: string) => {
-    setSelectedOwnerId(ownerId);
-    localStorage.setItem("selectedOwnerId", ownerId);
+  const handleLogin = async () => {
+    if (!user) return;
     
-    // Reset data and reload for new account
-    setDataLoaded(false);
-    setListings([]);
-    setItemPromotions(new Map());
-    setAuthStatus("not_connected");
-    
-    // Trigger data fetch
-    setTimeout(() => {
-      checkExistingSession();
-    }, 100);
+    try {
+      const { data } = await supabase.functions.invoke("ml-verify-auth", {
+        body: { owner_id: user.id }
+      });
+      const callbackUrl = data?.callback_url;
+      
+      if (callbackUrl) {
+        window.location.href = callbackUrl;
+      } else {
+        toast({
+          title: "Erro",
+          description: "Falha ao iniciar login",
+          variant: "destructive",
+        });
+      }
+    } catch (error: any) {
+      console.error("Login error:", error);
+      toast({
+        title: "Erro",
+        description: "Falha ao iniciar login",
+        variant: "destructive",
+      });
+    }
   };
 
   const handleLogout = async () => {
+    await supabase.auth.signOut();
     setDataLoaded(false);
     setListings([]);
     setItemPromotions(new Map());
-    await signOut();
     toast({
       title: "Desconectado",
       description: "Você foi desconectado com sucesso",
@@ -233,7 +249,7 @@ const Index = () => {
   };
 
   const handleViewCampaigns = async (itemId: string) => {
-    if (!user || !selectedOwnerId) return;
+    if (!user) return;
     
     setSelectedItemId(itemId);
     setLoadingCampaigns(true);
@@ -241,7 +257,7 @@ const Index = () => {
 
     try {
       const { data, error } = await supabase.functions.invoke("ml-get-campaigns", {
-        body: { item_id: itemId, owner_id: selectedOwnerId }
+        body: { item_id: itemId, owner_id: user.id }
       });
 
       if (error) throw error;
@@ -271,7 +287,7 @@ const Index = () => {
     const itemId = manualAttributes ? missingAttributesDialog.itemId : duplicateItemId;
     const titleToUse = manualAttributes ? missingAttributesDialog.newTitle : newTitle.trim();
 
-    if (!user || !selectedOwnerId || !itemId || !titleToUse) {
+    if (!user || !itemId || !titleToUse) {
       toast({
         title: "Erro",
         description: "Título não pode estar vazio",
@@ -283,7 +299,7 @@ const Index = () => {
     setDuplicatingItem(itemId);
     try {
       const body: any = { 
-        owner_id: selectedOwnerId,
+        owner_id: user.id,
         item_id: itemId,
         new_title: titleToUse,
       };
@@ -358,7 +374,7 @@ const Index = () => {
   };
 
   const handleJoinCampaign = async (itemId: string, campaignId: string) => {
-    if (!user || !selectedOwnerId) return;
+    if (!user) return;
     
     const joinKey = `${itemId}-${campaignId}`;
     
@@ -371,7 +387,7 @@ const Index = () => {
       const { data, error } = await supabase.functions.invoke("ml-add-items-to-campaign", {
         body: { 
           campaign_id: campaignId, 
-          owner_id: selectedOwnerId,
+          owner_id: user.id,
           item_ids: [itemId]  // Pass single item as array
         }
       });
@@ -423,55 +439,74 @@ const Index = () => {
                   </div>
                 )}
               </div>
-              <div className="flex items-center gap-2">
-                <AccountSwitcher 
-                  onAccountChange={handleAccountChange}
-                  currentOwnerId={selectedOwnerId}
-                />
-                {role === "admin" && (
-                  <Button variant="outline" size="sm" onClick={() => navigate("/admin")}>
-                    Painel Admin
-                  </Button>
-                )}
-                <Button variant="outline" size="sm" onClick={handleLogout} className="hover:bg-destructive hover:text-destructive-foreground transition-colors">
-                  <LogOut className="mr-2 h-4 w-4" />
-                  Sair
-                </Button>
-              </div>
+              <Button variant="outline" size="sm" onClick={handleLogout} className="hover:bg-destructive hover:text-destructive-foreground transition-colors">
+                <LogOut className="mr-2 h-4 w-4" />
+                Sair
+              </Button>
             </div>
           </div>
 
           <div className="flex-1 px-6 py-8 space-y-8">
-            {!selectedOwnerId && (
+            {authStatus === "not_connected" && (
               <Card className="overflow-hidden shadow-medium">
                 <CardHeader className="bg-gradient-to-r from-primary/5 to-primary/10 border-b">
                   <CardTitle className="flex items-center gap-2">
-                    <User className="h-5 w-5 text-primary" />
-                    Selecione uma Conta
+                    <ShoppingBag className="h-5 w-5 text-primary" />
+                    Status de Conexão
                   </CardTitle>
-                  <CardDescription>Selecione uma conta de cliente para gerenciar</CardDescription>
+                  <CardDescription>Conecte sua conta do Mercado Livre para começar</CardDescription>
                 </CardHeader>
                 <CardContent className="p-6">
                   <div className="space-y-4 animate-fade-in">
                     <div className="flex items-center gap-3 text-muted-foreground">
                       <AlertCircle className="h-5 w-5" />
-                      <span className="font-medium">Nenhuma conta selecionada</span>
+                      <span className="font-medium">Ainda não conectado</span>
                     </div>
-                    <p className="text-sm text-muted-foreground">
-                      Use o seletor de contas no topo para escolher qual cliente gerenciar.
-                    </p>
+                    <Button onClick={handleLogin} className="w-full" size="lg">
+                      <ShoppingBag className="mr-2 h-5 w-5" />
+                      Conectar com Mercado Livre
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+            
+            {authStatus === "failed" && (
+              <Card className="overflow-hidden shadow-medium">
+                <CardHeader className="bg-gradient-to-r from-primary/5 to-primary/10 border-b">
+                  <CardTitle className="flex items-center gap-2">
+                    <ShoppingBag className="h-5 w-5 text-primary" />
+                    Status de Conexão
+                  </CardTitle>
+                  <CardDescription>Conecte sua conta do Mercado Livre para começar</CardDescription>
+                </CardHeader>
+                <CardContent className="p-6">
+                  <div className="space-y-4 animate-fade-in">
+                    <div className="flex items-center gap-3 text-destructive">
+                      <XCircle className="h-5 w-5" />
+                      <span className="font-medium">Falha na autenticação</span>
+                    </div>
+                    <Button onClick={handleLogin} className="w-full" size="lg" variant="outline">
+                      <ShoppingBag className="mr-2 h-5 w-5" />
+                      Tentar Novamente
+                    </Button>
                   </div>
                 </CardContent>
               </Card>
             )}
 
-            {selectedOwnerId && authStatus === "success" && (
+            {authStatus === "success" && (
               <>
                 {currentTab === "operador" && (
-                  <AnunciosPromocoes
+                  <OperadorAnuncios
+                    isLoading={isLoading}
                     listings={listings}
-                    selectedOwnerId={selectedOwnerId}
-                    onRefresh={fetchListings}
+                    itemPromotions={itemPromotions}
+                    loadingItemPromotions={loadingItemPromotions}
+                    joiningCampaigns={joiningCampaigns}
+                    onOpenDuplicateDialog={handleOpenDuplicateDialog}
+                    onViewCampaigns={handleViewCampaigns}
+                    onJoinCampaign={handleJoinCampaign}
                   />
                 )}
 
