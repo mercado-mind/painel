@@ -86,7 +86,10 @@ Deno.serve(async (req) => {
     const itemsData = await itemsResponse.json();
     console.log('Raw API response for items:', JSON.stringify(itemsData, null, 2));
 
-    const items = itemsData.results || [];
+    // O endpoint pode retornar array com objeto ou objeto direto
+    const items = Array.isArray(itemsData) && itemsData.length > 0
+      ? itemsData[0].results || []
+      : itemsData.results || [];
 
     // Get detailed info for each item including prices
     const itemsWithDetails = await Promise.all(
@@ -113,8 +116,8 @@ Deno.serve(async (req) => {
             id: item.id,
             title: itemData.title,
             thumbnail: itemData.thumbnail,
-            original_price: itemData.price,
-            price: item.price || itemData.price,
+            original_price: item.original_price ?? itemData.original_price ?? itemData.price,
+            price: item.price ?? itemData.price,
             status: item.status || 'unknown',
           };
         } catch (error) {
