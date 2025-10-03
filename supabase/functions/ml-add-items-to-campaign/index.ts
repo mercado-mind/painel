@@ -101,13 +101,14 @@ Deno.serve(async (req) => {
 
     const campaignItemsData = await campaignItemsResponse.json();
     
-    // Check if item is already started in campaign
-    const existingItem = campaignItemsData.results?.find((item: any) => item.id === item_id);
+    // Check if item is already in campaign with started or pending status
+    const campaignItems = campaignItemsData.items || campaignItemsData.results || [];
+    const existingItem = campaignItems.find((item: any) => item.item_id === item_id);
     
-    if (existingItem && existingItem.status === 'started') {
-      console.log(`Item ${item_id} is already started in campaign`);
+    if (existingItem && (existingItem.status === 'started' || existingItem.status === 'pending')) {
+      console.log(`Item ${item_id} is already in campaign with status ${existingItem.status}`);
       return new Response(
-        JSON.stringify({ error: 'Esse produto já participa desta campanha' }),
+        JSON.stringify({ error: `Esse produto já está na campanha (status: ${existingItem.status})` }),
         { 
           status: 400,
           headers: { ...corsHeaders, 'Content-Type': 'application/json' }
