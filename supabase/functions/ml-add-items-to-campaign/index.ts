@@ -127,6 +127,13 @@ Deno.serve(async (req) => {
 
     console.log(`Adding item with ${priceField}:`, itemPayload);
 
+    const fullPayload = { items: [itemPayload] };
+    console.log('Adicionando na campanha - Payload completo:', JSON.stringify({
+      url: `https://api.mercadolibre.com/seller-promotions/promotions/${campaign_id}/items?promotion_type=${promotion_type}&app_version=v2`,
+      method: 'POST',
+      payload: fullPayload
+    }, null, 2));
+
     // Add item to campaign using official endpoint
     const addResponse = await fetch(
       `https://api.mercadolibre.com/seller-promotions/promotions/${campaign_id}/items?promotion_type=${promotion_type}&app_version=v2`,
