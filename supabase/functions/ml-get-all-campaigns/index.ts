@@ -108,23 +108,15 @@ Deno.serve(async (req) => {
 
     const campaignsData = await campaignsResponse.json();
     
-    console.log('Return (Before Filter):', {
-      total_promotions: campaignsData.promotions?.length || 0,
-      all_promotions: campaignsData.promotions || []
-    });
+    const allCampaigns = campaignsData.promotions || [];
     
-    // Filter campaigns by type (DEAL or SELLER_CAMPAIGN)
-    const filteredCampaigns = campaignsData.promotions?.filter((campaign: any) => 
-      campaign.type === 'DEAL' || campaign.type === 'SELLER_CAMPAIGN'
-    ) || [];
-
-    console.log('Return Filtered:', {
-      filtered_count: filteredCampaigns.length,
-      filtered_campaigns: filteredCampaigns
+    console.log('Return:', {
+      total_campaigns: allCampaigns.length,
+      campaigns: allCampaigns
     });
 
     return new Response(
-      JSON.stringify({ campaigns: filteredCampaigns }),
+      JSON.stringify({ campaigns: allCampaigns }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
 

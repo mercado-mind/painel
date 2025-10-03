@@ -113,18 +113,14 @@ Deno.serve(async (req) => {
     if (userPromosResponse.ok) {
       const userPromosData = await userPromosResponse.json();
       
-      console.log('Before Filter:', {
+      console.log('All Promotions:', {
         total_promotions: userPromosData.promotions?.length || 0,
-        promotions_sample: userPromosData.promotions?.slice(0, 3) || []
+        promotions: userPromosData.promotions || []
       });
       
-      // Filter only DEAL and SELLER_CAMPAIGN promotions
-      const validPromotions = userPromosData.promotions?.filter((p: any) => 
-        p.type === 'DEAL' || p.type === 'SELLER_CAMPAIGN'
-      ) || [];
-      
       // Create a map of item_id -> promotions for quick lookup
-      validPromotions.forEach((promo: any) => {
+      const allPromotions = userPromosData.promotions || [];
+      allPromotions.forEach((promo: any) => {
         promo.items?.forEach((item: any) => {
           if (!promotionsMap[item.id]) {
             promotionsMap[item.id] = [];
