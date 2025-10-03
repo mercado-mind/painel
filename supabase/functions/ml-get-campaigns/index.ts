@@ -104,9 +104,14 @@ Deno.serve(async (req) => {
 
     const campaignsData = await campaignsResponse.json();
     
-    const allCampaigns = campaignsData.promotions || [];
+    console.log('Raw API response:', JSON.stringify(campaignsData, null, 2));
     
-    console.log('Return:', {
+    // A API retorna um array com um objeto que contém results
+    const allCampaigns = Array.isArray(campaignsData) && campaignsData.length > 0 
+      ? (campaignsData[0].results || [])
+      : [];
+    
+    console.log('Parsed campaigns:', {
       total_campaigns: allCampaigns.length,
       campaigns: allCampaigns
     });
