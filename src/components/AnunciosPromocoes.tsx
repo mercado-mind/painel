@@ -407,6 +407,12 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
       <Dialog open={duplicateCampaignOpen} onOpenChange={setDuplicateCampaignOpen}>
         <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader className="sr-only">
+            <DialogTitle>Duplicar Campanha</DialogTitle>
+            <DialogDescription>
+              Copie produtos de uma campanha para outra
+            </DialogDescription>
+          </DialogHeader>
           <DuplicarCampanha
             selectedOwnerId={selectedOwnerId}
             onClose={() => setDuplicateCampaignOpen(false)}

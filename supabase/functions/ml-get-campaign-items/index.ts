@@ -178,6 +178,12 @@ Deno.serve(async (req) => {
     // Filter out null items
     const validItems = itemsWithDetails.filter(item => item !== null);
 
+    console.log('Return:', {
+      campaign_id: campaign_id,
+      total_items: validItems.length,
+      items_sample: validItems.slice(0, 3)
+    });
+
     return new Response(
       JSON.stringify({ items: validItems }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }

@@ -18,7 +18,7 @@ import { Loader2 } from "lucide-react";
 interface Campaign {
   id: string;
   name: string;
-  promotion_type: string;
+  type: string;
   start_date: string;
   finish_date: string;
   status: string;
@@ -69,8 +69,10 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
 
       if (error) throw error;
 
+      console.log('Campanhas carregadas:', data);
       setCampaigns(data.campaigns || []);
     } catch (error: any) {
+      console.error('Erro ao carregar campanhas:', error);
       toast({
         title: "Erro ao carregar campanhas",
         description: error.message,
@@ -90,12 +92,15 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
 
       if (error) throw error;
 
+      console.log(`Itens da campanha ${campaignId} (${isSource ? 'origem' : 'destino'}):`, data);
+
       if (isSource) {
         setSourceItems(data.items || []);
       } else {
         setTargetItems(data.items || []);
       }
     } catch (error: any) {
+      console.error('Erro ao carregar itens:', error);
       toast({
         title: "Erro ao carregar itens da campanha",
         description: error.message,
@@ -268,7 +273,7 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
               <SelectContent>
                 {campaigns.map((campaign) => (
                   <SelectItem key={campaign.id} value={campaign.id}>
-                    {campaign.name} - {campaign.promotion_type}
+                    {campaign.name} - {campaign.type}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -282,7 +287,7 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
           <Card className="p-6">
             <h3 className="font-semibold text-lg mb-4">{sourceCampaign.name}</h3>
             <p className="text-sm text-muted-foreground mb-2">
-              {sourceCampaign.promotion_type === 'SELLER_CAMPAIGN' ? 'Campanha do vendedor' : 'Tradicional'}
+              {sourceCampaign.type === 'SELLER_CAMPAIGN' ? 'Campanha do vendedor' : 'Tradicional'}
             </p>
             <div className="space-y-2 text-sm">
               <div className="flex justify-between">
@@ -311,7 +316,7 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
                   .filter(c => c.id !== sourceCampaignId)
                   .map((campaign) => (
                     <SelectItem key={campaign.id} value={campaign.id}>
-                      {campaign.name} - {campaign.promotion_type}
+                      {campaign.name} - {campaign.type}
                     </SelectItem>
                   ))}
               </SelectContent>
@@ -326,13 +331,13 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
             <Card className="p-6">
               <h3 className="font-semibold text-lg mb-4">{sourceCampaign.name}</h3>
               <p className="text-sm text-muted-foreground">
-                {sourceCampaign.promotion_type === 'SELLER_CAMPAIGN' ? 'Campanha do vendedor' : 'Tradicional'}
+                {sourceCampaign.type === 'SELLER_CAMPAIGN' ? 'Campanha do vendedor' : 'Tradicional'}
               </p>
             </Card>
             <Card className="p-6">
               <h3 className="font-semibold text-lg mb-4">{targetCampaign.name}</h3>
               <p className="text-sm text-muted-foreground">
-                {targetCampaign.promotion_type === 'SELLER_CAMPAIGN' ? 'Campanha do vendedor' : 'Tradicional'}
+                {targetCampaign.type === 'SELLER_CAMPAIGN' ? 'Campanha do vendedor' : 'Tradicional'}
               </p>
             </Card>
           </div>
