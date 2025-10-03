@@ -10,7 +10,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { MoreVertical, Copy, Edit, Trash2, Pause, Play, Search } from "lucide-react";
+import { MoreVertical, Copy, Edit, Trash2, Pause, Play, Search, Plus } from "lucide-react";
 import {
   Select,
   SelectContent,
@@ -64,6 +64,13 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const [duplicateNewTitle, setDuplicateNewTitle] = useState("");
   const [duplicateGtin, setDuplicateGtin] = useState("");
   const [itemToDuplicate, setItemToDuplicate] = useState<ListingItem | null>(null);
+  
+  const [addToCampaignDialogOpen, setAddToCampaignDialogOpen] = useState(false);
+  const [campaigns, setCampaigns] = useState<any[]>([]);
+  const [selectedCampaign, setSelectedCampaign] = useState("");
+  const [campaignPrice, setCampaignPrice] = useState("");
+  const [itemToAddToCampaign, setItemToAddToCampaign] = useState<ListingItem | null>(null);
+  const [loadingCampaigns, setLoadingCampaigns] = useState(false);
 
   // Auto-open dialog when switching to Promoções tab
   useEffect(() => {
@@ -254,6 +261,108 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     }
   };
 
+  const openAddToCampaignDialog = async (item: ListingItem) => {
+    setItemToAddToCampaign(item);
+    setCampaignPrice(item.price?.toString() || "");
+    setSelectedCampaign("");
+    setAddToCampaignDialogOpen(true);
+    
+    // Load campaigns
+    setLoadingCampaigns(true);
+    try {
+      const { data, error } = await supabase.functions.invoke("ml-get-campaigns", {
+        body: { owner_id: selectedOwnerId },
+      });
+
+      if (error) throw error;
+
+      setCampaigns(data?.campaigns || []);
+    } catch (error: any) {
+      toast({
+        title: "Erro ao carregar campanhas",
+        description: error.message,
+        variant: "destructive",
+      });
+    } finally {
+      setLoadingCampaigns(false);
+    }
+  };
+
+  const translateErrorMessage = (message: string): string => {
+    const translations: { [key: string]: string } = {
+      "Is not possible to activate an item without stock.": "Não é possível ativar um item sem estoque.",
+      "Item already in campaign": "Item já está na campanha selecionada.",
+      "Invalid campaign": "Campanha inválida.",
+      "Campaign not found": "Campanha não encontrada.",
+    };
+    
+    return translations[message] || message;
+  };
+
+  const handleAddToCampaign = async () => {
+    if (!itemToAddToCampaign || !selectedCampaign || !campaignPrice) return;
+    
+    setLoading(true);
+    try {
+      // First, check if item is already in the campaign
+      const campaign = campaigns.find(c => c.id === selectedCampaign);
+      if (!campaign) throw new Error("Campaign not found");
+
+      const { data: itemsData, error: itemsError } = await supabase.functions.invoke("ml-get-campaign-items", {
+        body: {
+          owner_id: selectedOwnerId,
+          campaign_id: selectedCampaign,
+        },
+      });
+
+      if (itemsError) throw itemsError;
+
+      const itemAlreadyInCampaign = itemsData?.items?.some((i: any) => i.id === itemToAddToCampaign.id);
+      
+      if (itemAlreadyInCampaign) {
+        toast({
+          title: "Item já está na campanha",
+          description: "Este item já foi adicionado à campanha selecionada.",
+          variant: "destructive",
+        });
+        setLoading(false);
+        return;
+      }
+
+      // Add item to campaign
+      const { error } = await supabase.functions.invoke("ml-add-items-to-campaign", {
+        body: {
+          owner_id: selectedOwnerId,
+          campaign_id: selectedCampaign,
+          items: [
+            {
+              id: itemToAddToCampaign.id,
+              price: parseFloat(campaignPrice),
+            },
+          ],
+        },
+      });
+
+      if (error) throw error;
+
+      toast({
+        title: "Item adicionado à campanha com sucesso",
+      });
+      
+      setAddToCampaignDialogOpen(false);
+      onRefresh();
+    } catch (error: any) {
+      const translatedMessage = translateErrorMessage(error.message);
+      toast({
+        title: "Erro ao adicionar item à campanha",
+        description: translatedMessage,
+        variant: "destructive",
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
     <>
       <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as "anuncios" | "promocoes")} className="w-full">
@@ -330,6 +439,10 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
+                      <DropdownMenuItem onClick={() => openAddToCampaignDialog(item)}>
+                        <Plus className="mr-2 h-4 w-4" />
+                        Adicionar à campanha
+                      </DropdownMenuItem>
                       <DropdownMenuItem onClick={() => openDuplicateDialog(item)}>
                         <Copy className="mr-2 h-4 w-4" />
                         Duplicar
@@ -452,6 +565,58 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
               className="w-full"
             >
               {loading ? "Duplicando..." : "Duplicar"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={addToCampaignDialogOpen} onOpenChange={setAddToCampaignDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Adicionar à Campanha</DialogTitle>
+            <DialogDescription>
+              Escolha a campanha e defina o preço promocional
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            {itemToAddToCampaign && (
+              <div className="p-3 bg-muted rounded-lg">
+                <p className="text-sm font-medium">{itemToAddToCampaign.title}</p>
+                <p className="text-xs text-muted-foreground mt-1">MLB: {itemToAddToCampaign.id}</p>
+              </div>
+            )}
+            <div>
+              <Label htmlFor="campaign">Campanha</Label>
+              <Select value={selectedCampaign} onValueChange={setSelectedCampaign}>
+                <SelectTrigger id="campaign">
+                  <SelectValue placeholder={loadingCampaigns ? "Carregando..." : "Selecione a campanha"} />
+                </SelectTrigger>
+                <SelectContent>
+                  {campaigns.map((campaign) => (
+                    <SelectItem key={campaign.id} value={campaign.id}>
+                      {campaign.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <Label htmlFor="campaignPrice">Preço Promocional</Label>
+              <Input
+                id="campaignPrice"
+                type="number"
+                step="0.01"
+                placeholder="0.00"
+                value={campaignPrice}
+                onChange={(e) => setCampaignPrice(e.target.value)}
+              />
+            </div>
+            <Button 
+              onClick={handleAddToCampaign} 
+              disabled={loading || !selectedCampaign || !campaignPrice || parseFloat(campaignPrice) <= 0}
+              className="w-full"
+            >
+              {loading ? "Adicionando..." : "Adicionar à Campanha"}
             </Button>
           </div>
         </DialogContent>
