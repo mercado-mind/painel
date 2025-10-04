@@ -102,13 +102,21 @@ Deno.serve(async (req) => {
     const campaignItemsData = await campaignItemsResponse.json();
     
     // Check if item is already in campaign with started or pending status
+    // Handle duplicate MLB items: ignore "candidate" if "started" exists
     const campaignItems = campaignItemsData.items || campaignItemsData.results || [];
-    const existingItem = campaignItems.find((item: any) => item.item_id === item_id);
+    const matchingItems = campaignItems.filter((item: any) => item.item_id === item_id);
     
-    if (existingItem && (existingItem.status === 'started' || existingItem.status === 'pending')) {
-      console.log(`Item ${item_id} is already in campaign with status ${existingItem.status}`);
+    console.log(`Found ${matchingItems.length} matching items for ${item_id}:`, matchingItems.map((i: any) => i.status));
+    
+    // If there are multiple items with same MLB, check if any has "started" status
+    const hasStarted = matchingItems.some((item: any) => item.status === 'started');
+    const hasPending = matchingItems.some((item: any) => item.status === 'pending');
+    
+    if (hasStarted || hasPending) {
+      const blockedStatus = hasStarted ? 'started' : 'pending';
+      console.log(`Item ${item_id} is already in campaign with status ${blockedStatus}`);
       return new Response(
-        JSON.stringify({ error: `Esse produto já está na campanha (status: ${existingItem.status})` }),
+        JSON.stringify({ error: `Esse produto já está na campanha (status: ${blockedStatus})` }),
         { 
           status: 400,
           headers: { ...corsHeaders, 'Content-Type': 'application/json' }
@@ -170,9 +178,37 @@ Deno.serve(async (req) => {
       );
     }
 
-    // Parse the response to validate if item was actually added
-    const addResponseData = await addResponse.json();
-    console.log('ML API Response:', JSON.stringify(addResponseData, null, 2));
+    // Handle response - ML API may return empty body on 200 OK
+    const responseText = await addResponse.text();
+    console.log('ML API Response (raw text):', responseText);
+
+    // Check if response is empty
+    if (!responseText || responseText.trim() === '') {
+      console.error('Empty response from ML API');
+      return new Response(
+        JSON.stringify({ error: 'API do ML retornou resposta vazia' }),
+        { 
+          status: 500,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+        }
+      );
+    }
+
+    // Try to parse response as JSON
+    let addResponseData;
+    try {
+      addResponseData = JSON.parse(responseText);
+      console.log('ML API Response (parsed):', JSON.stringify(addResponseData, null, 2));
+    } catch (e) {
+      console.error('Failed to parse ML API response as JSON:', e);
+      return new Response(
+        JSON.stringify({ error: 'Resposta inválida da API do ML' }),
+        { 
+          status: 500,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+        }
+      );
+    }
 
     // Validate results from API
     if (!addResponseData.results || addResponseData.results.length === 0) {
@@ -241,6 +277,8 @@ function translateError(error: string): string {
     'Token expired': 'Token expirado',
     'Failed to fetch campaign items': 'Falha ao buscar itens da campanha',
     'Failed to refresh token': 'Falha ao renovar token',
+    'API do ML retornou resposta vazia': 'API do ML retornou resposta vazia',
+    'Resposta inválida da API do ML': 'Resposta inválida da API do ML',
     'without stock': 'sem estoque',
     'not eligible': 'não elegível',
     'already exists': 'já está na campanha',

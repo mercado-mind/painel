@@ -357,7 +357,7 @@ const Index = () => {
     handleDuplicateItem(manualAttributeValues);
   };
 
-  const handleJoinCampaign = async (itemId: string, campaignId: string) => {
+  const handleJoinCampaign = async (itemId: string, campaignId: string, promotionType: string, price: number) => {
     if (!user || !selectedOwnerId) return;
     
     const joinKey = `${itemId}-${campaignId}`;
@@ -372,18 +372,21 @@ const Index = () => {
         body: { 
           campaign_id: campaignId, 
           owner_id: selectedOwnerId,
-          item_ids: [itemId]  // Pass single item as array
+          promotion_type: promotionType,
+          item_id: itemId,
+          price: price
         }
       });
       
       if (error) throw error;
       
+      if (data?.error) {
+        throw new Error(data.error);
+      }
+      
       toast({
         title: "Sucesso",
-        description: data.added_count > 0 
-          ? "Item adicionado à campanha com sucesso" 
-          : "Item já está na campanha ou não é elegível",
-        variant: data.added_count > 0 ? "default" : "destructive"
+        description: data.message || "Item adicionado à campanha com sucesso"
       });
       
       // Refresh promotions to show updated status

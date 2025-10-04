@@ -197,43 +197,70 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
       return;
     }
 
-    setLoading(true);
-    try {
-      let items = selectedItems.map(item => ({
-        item_id: item.id,
-        price: item.price,
-      }));
-
-      // Apply rounding if enabled
-      if (roundValues) {
-        items = items.map(item => ({
-          ...item,
-          price: Math.round(item.price)
-        }));
-      }
-
-      const { error } = await supabase.functions.invoke("ml-add-items-to-campaign", {
-        body: {
-          owner_id: selectedOwnerId,
-          campaign_id: targetCampaignId,
-          items,
-        },
-      });
-
-      if (error) throw error;
-
+    if (!targetCampaign) {
       toast({
-        title: "Itens adicionados com sucesso",
-        description: `${selectedItems.length} itens foram adicionados à campanha`,
-      });
-      
-      onClose();
-    } catch (error: any) {
-      toast({
-        title: "Erro ao adicionar itens",
-        description: error.message,
+        title: "Erro",
+        description: "Campanha de destino não encontrada",
         variant: "destructive",
       });
+      return;
+    }
+
+    setLoading(true);
+    const results = {
+      success: [] as string[],
+      errors: [] as { id: string; error: string }[]
+    };
+
+    try {
+      // Process each item individually
+      for (const item of selectedItems) {
+        const finalPrice = roundValues ? Math.round(item.price) : item.price;
+        
+        try {
+          const { data, error } = await supabase.functions.invoke("ml-add-items-to-campaign", {
+            body: {
+              owner_id: selectedOwnerId,
+              campaign_id: targetCampaignId,
+              promotion_type: targetCampaign.type,
+              item_id: item.id,
+              price: finalPrice,
+            },
+          });
+
+          if (error) {
+            results.errors.push({ id: item.id, error: error.message });
+          } else if (data?.error) {
+            results.errors.push({ id: item.id, error: data.error });
+          } else {
+            results.success.push(item.id);
+          }
+        } catch (err: any) {
+          results.errors.push({ id: item.id, error: err.message || 'Erro desconhecido' });
+        }
+      }
+
+      // Show summary
+      if (results.success.length > 0) {
+        toast({
+          title: "Itens adicionados",
+          description: `${results.success.length} de ${selectedItems.length} itens foram adicionados com sucesso`,
+        });
+      }
+
+      if (results.errors.length > 0) {
+        console.error('Erros ao adicionar itens:', results.errors);
+        toast({
+          title: "Alguns itens não foram adicionados",
+          description: `${results.errors.length} itens falharam. Verifique o console para detalhes.`,
+          variant: "destructive",
+        });
+      }
+      
+      // Close if at least one item was successful
+      if (results.success.length > 0) {
+        onClose();
+      }
     } finally {
       setLoading(false);
     }
