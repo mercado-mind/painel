@@ -129,29 +129,33 @@ Deno.serve(async (req) => {
     // Prepare item payload based on promotion type
     const priceField = promotion_type === 'DEAL' ? 'deal_price' : 'price';
     const itemPayload = {
-      item_id: item_id,
+      promotion_id: campaign_id,
+      promotion_type: promotion_type,
       [priceField]: price
     };
 
     console.log(`Adding item with ${priceField}:`, itemPayload);
 
-    const fullPayload = { items: [itemPayload] };
+    const fullPayload = itemPayload;
     console.log('Adicionando na campanha - Payload completo:', JSON.stringify({
-      url: `https://api.mercadolibre.com/seller-promotions/promotions/${campaign_id}/items?promotion_type=${promotion_type}&app_version=v2`,
+      url: `https://api.mercadolibre.com/seller-promotions/items/${item_id}?app_version=v2`,
       method: 'POST',
       payload: fullPayload
     }, null, 2));
 
-    // Add item to campaign using official endpoint
+    // Rate limiting protection: add a small delay to avoid exceeding API limits
+    await new Promise(resolve => setTimeout(resolve, 200)); // 200ms delay between requests
+
+    // Add item to campaign using correct endpoint (per item)
     const addResponse = await fetch(
-      `https://api.mercadolibre.com/seller-promotions/promotions/${campaign_id}/items?promotion_type=${promotion_type}&app_version=v2`,
+      `https://api.mercadolibre.com/seller-promotions/items/${item_id}?app_version=v2`,
       {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${accessToken}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ items: [itemPayload] }),
+        body: JSON.stringify(itemPayload),
       }
     );
 
