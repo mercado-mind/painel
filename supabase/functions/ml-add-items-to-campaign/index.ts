@@ -127,15 +127,26 @@ Deno.serve(async (req) => {
     console.log(`Item ${item_id} can be added to campaign`);
 
     // Prepare item payload based on promotion type
-    // DEAL uses 'deal_price', all others (SELLER_CAMPAIGN, PRICE_DISCOUNT, etc) use 'price'
-    const priceField = promotion_type === 'DEAL' ? 'deal_price' : 'price';
+    // Map price field according to campaign type:
+    // - DEAL => deal_price
+    // - SELLER_CAMPAIGN, PRICE_DISCOUNT => discounted_price
+    // - Others => price (fallback)
+    let priceField: string;
+    if (promotion_type === 'DEAL') {
+      priceField = 'deal_price';
+    } else if (promotion_type === 'SELLER_CAMPAIGN' || promotion_type === 'PRICE_DISCOUNT') {
+      priceField = 'discounted_price';
+    } else {
+      priceField = 'price';
+    }
+
     const itemPayload = {
       promotion_id: campaign_id,
       promotion_type: promotion_type,
       [priceField]: price
     };
 
-    console.log(`Adding item to ${promotion_type} campaign with ${priceField}:`, itemPayload);
+    console.log(`Adding item to ${promotion_type} campaign with ${priceField} = ${price}:`, itemPayload);
 
     const fullPayload = itemPayload;
     console.log('Adicionando na campanha - Payload completo:', JSON.stringify({
@@ -193,22 +204,76 @@ Deno.serve(async (req) => {
       console.error('ML API Error Response:', errorText);
       
       let errorMessage = errorText;
+      let shouldRetryWithAlternateField = false;
+      
       try {
         const errorData = JSON.parse(errorText);
         errorMessage = errorData.message || errorData.error || errorText;
+        
+        // Check if it's a price-related error that might benefit from trying alternate field
+        const priceErrorKeywords = [
+          'FINAL_PRICE_LOWER_THAN_ZERO',
+          'Invalid price',
+          'Price out of range',
+          'invalid_price',
+          'price_error'
+        ];
+        
+        shouldRetryWithAlternateField = priceErrorKeywords.some(keyword => 
+          errorMessage.toLowerCase().includes(keyword.toLowerCase())
+        );
       } catch (e) {
         // Keep original text if not JSON
       }
 
-      const translatedError = translateError(errorMessage);
+      // Intelligent fallback: if price error and using non-standard field, try alternate
+      if (shouldRetryWithAlternateField && addResponse.status === 400) {
+        const alternateField = priceField === 'discounted_price' ? 'price' : 
+                              priceField === 'price' ? 'discounted_price' : null;
+        
+        if (alternateField && alternateField !== priceField) {
+          console.log(`Price error detected. Retrying with alternate field: ${alternateField}`);
+          
+          const alternatePayload = {
+            promotion_id: campaign_id,
+            promotion_type: promotion_type,
+            [alternateField]: price
+          };
 
-      return new Response(
-        JSON.stringify({ error: translatedError }),
-        { 
-          status: addResponse.status === 429 ? 429 : 400,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+          const retryResponse = await fetch(
+            `https://api.mercadolibre.com/seller-promotions/items/${item_id}?app_version=v2`,
+            {
+              method: 'POST',
+              headers: {
+                'Authorization': `Bearer ${accessToken}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify(alternatePayload),
+            }
+          );
+
+          if (retryResponse.ok) {
+            console.log(`Success with alternate field ${alternateField}`);
+            // Continue with normal response handling
+            addResponse = retryResponse;
+          } else {
+            console.log(`Alternate field ${alternateField} also failed`);
+          }
         }
-      );
+      }
+
+      // If still not ok after retry attempt
+      if (!addResponse.ok) {
+        const translatedError = translateError(errorMessage);
+
+        return new Response(
+          JSON.stringify({ error: translatedError }),
+          { 
+            status: addResponse.status === 429 ? 429 : 400,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+          }
+        );
+      }
     }
 
     // Handle response - ML API may return empty body or different formats
@@ -371,6 +436,8 @@ function translateError(error: string): string {
     'Item already exists in campaign': 'Esse item já está na campanha',
     'Invalid price': 'Preço inválido',
     'Price out of range': 'Preço fora do intervalo permitido',
+    'FINAL_PRICE_LOWER_THAN_ZERO': 'Preço final inválido (verifique se o valor está dentro do intervalo permitido)',
+    'FINAL PRICE must be greater than': 'O preço final deve ser maior que o valor mínimo',
     'Campaign not found': 'Campanha não encontrada',
     'Unauthorized': 'Não autorizado',
     'Token expired': 'Token expirado',
