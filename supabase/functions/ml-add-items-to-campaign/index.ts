@@ -143,21 +143,49 @@ Deno.serve(async (req) => {
       payload: fullPayload
     }, null, 2));
 
-    // Rate limiting protection: add a small delay to avoid exceeding API limits
-    await new Promise(resolve => setTimeout(resolve, 200)); // 200ms delay between requests
+    // Rate limiting protection with jitter
+    const baseDelay = 200 + Math.random() * 100; // 200-300ms with jitter
+    await new Promise(resolve => setTimeout(resolve, baseDelay));
 
-    // Add item to campaign using correct endpoint (per item)
-    const addResponse = await fetch(
-      `https://api.mercadolibre.com/seller-promotions/items/${item_id}?app_version=v2`,
-      {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(itemPayload),
+    // Add item to campaign with retry logic for rate limiting
+    let addResponse: Response | undefined;
+    let retryCount = 0;
+    const maxRetries = 3;
+
+    while (retryCount <= maxRetries) {
+      addResponse = await fetch(
+        `https://api.mercadolibre.com/seller-promotions/items/${item_id}?app_version=v2`,
+        {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(itemPayload),
+        }
+      );
+
+      // Handle rate limiting with exponential backoff
+      if (addResponse.status === 429 && retryCount < maxRetries) {
+        const backoffDelay = Math.pow(2, retryCount) * 1000; // 1s, 2s, 4s
+        console.log(`Rate limited (429). Retrying after ${backoffDelay}ms... (attempt ${retryCount + 1}/${maxRetries})`);
+        await new Promise(resolve => setTimeout(resolve, backoffDelay));
+        retryCount++;
+        continue;
       }
-    );
+
+      break;
+    }
+
+    if (!addResponse) {
+      return new Response(
+        JSON.stringify({ error: 'Erro ao tentar adicionar item - falha na requisição' }),
+        { 
+          status: 500,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+        }
+      );
+    }
 
     if (!addResponse.ok) {
       const errorText = await addResponse.text();
@@ -176,19 +204,19 @@ Deno.serve(async (req) => {
       return new Response(
         JSON.stringify({ error: translatedError }),
         { 
-          status: 400,
+          status: addResponse.status === 429 ? 429 : 400,
           headers: { ...corsHeaders, 'Content-Type': 'application/json' }
         }
       );
     }
 
-    // Handle response - ML API may return empty body on 200 OK
+    // Handle response - ML API may return empty body or different formats
     const responseText = await addResponse.text();
     console.log('ML API Response (raw text):', responseText);
 
     // Check if response is empty
     if (!responseText || responseText.trim() === '') {
-      console.error('Empty response from ML API');
+      console.error('Empty response from ML API - this should not happen on success');
       return new Response(
         JSON.stringify({ error: 'API do ML retornou resposta vazia' }),
         { 
@@ -214,11 +242,45 @@ Deno.serve(async (req) => {
       );
     }
 
-    // Validate results from API
-    if (!addResponseData.results || addResponseData.results.length === 0) {
-      console.error('Invalid API response: no results');
+    // Handle two possible response formats:
+    // Format 1: { results: [{ status: "started", ... }] } - older format
+    // Format 2: { price: X, original_price: Y, currency_id: "BRL" } - newer format
+    
+    let postSuccess = false;
+    let needsVerification = false;
+
+    if (addResponseData.results && addResponseData.results.length > 0) {
+      // Format 1: results array
+      const itemResult = addResponseData.results[0];
+      console.log('Item result (format 1):', JSON.stringify(itemResult, null, 2));
+
+      if (itemResult.status === 'started') {
+        console.log('Item successfully added (confirmed via results[0].status)');
+        postSuccess = true;
+      } else {
+        const errorReason = itemResult.reason || itemResult.status || 'Erro desconhecido';
+        console.error(`Item not added. Status: ${itemResult.status}, Reason: ${errorReason}`);
+        
+        const translatedError = translateError(errorReason);
+        
+        return new Response(
+          JSON.stringify({ error: translatedError }),
+          { 
+            status: 400,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+          }
+        );
+      }
+    } else if (addResponseData.price !== undefined || addResponseData.original_price !== undefined) {
+      // Format 2: price/original_price object (newer API response)
+      console.log('Item response (format 2 - price object):', JSON.stringify(addResponseData, null, 2));
+      console.log('POST returned price info - will verify item was actually added');
+      postSuccess = true;
+      needsVerification = true;
+    } else {
+      console.error('Invalid API response: unexpected format', addResponseData);
       return new Response(
-        JSON.stringify({ error: 'Resposta inválida da API do ML' }),
+        JSON.stringify({ error: 'Resposta inválida da API do ML (formato desconhecido)' }),
         { 
           status: 500,
           headers: { ...corsHeaders, 'Content-Type': 'application/json' }
@@ -226,23 +288,55 @@ Deno.serve(async (req) => {
       );
     }
 
-    const itemResult = addResponseData.results[0];
-    console.log('Item result:', JSON.stringify(itemResult, null, 2));
+    // Post-POST verification: confirm item is in campaign with started/pending status
+    if (needsVerification) {
+      console.log('Verifying item was added to campaign...');
+      
+      let verifyResponse: Response | undefined;
+      let verifyRetryCount = 0;
 
-    // Check if item was actually added (status = started)
-    if (itemResult.status !== 'started') {
-      const errorReason = itemResult.reason || itemResult.status || 'Erro desconhecido';
-      console.error(`Item not added. Status: ${itemResult.status}, Reason: ${errorReason}`);
-      
-      const translatedError = translateError(errorReason);
-      
-      return new Response(
-        JSON.stringify({ error: translatedError }),
-        { 
-          status: 400,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+      while (verifyRetryCount <= maxRetries) {
+        verifyResponse = await fetch(
+          `https://api.mercadolibre.com/seller-promotions/promotions/${campaign_id}/items?promotion_type=${promotion_type}&app_version=v2`,
+          {
+            headers: {
+              'Authorization': `Bearer ${accessToken}`,
+            },
+          }
+        );
+
+        if (verifyResponse.status === 429 && verifyRetryCount < maxRetries) {
+          const backoffDelay = Math.pow(2, verifyRetryCount) * 1000;
+          console.log(`Verification rate limited (429). Retrying after ${backoffDelay}ms...`);
+          await new Promise(resolve => setTimeout(resolve, backoffDelay));
+          verifyRetryCount++;
+          continue;
         }
-      );
+
+        break;
+      }
+
+      if (verifyResponse && verifyResponse.ok) {
+        const verifyData = await verifyResponse.json();
+        const verifyItems = verifyData.items || verifyData.results || [];
+        const foundItem = verifyItems.find((item: any) => item.item_id === item_id);
+
+        if (foundItem) {
+          console.log(`Verification: item found with status "${foundItem.status}"`);
+          if (foundItem.status === 'started' || foundItem.status === 'pending') {
+            console.log('Verification successful: item confirmed in campaign');
+            postSuccess = true;
+          } else {
+            console.warn(`Warning: item found but status is "${foundItem.status}" (expected started/pending)`);
+            // Still consider success since POST succeeded
+          }
+        } else {
+          console.warn('Warning: item not found in verification GET - may need time to propagate');
+          // Still consider success since POST succeeded and returned valid price info
+        }
+      } else {
+        console.warn('Warning: verification GET failed, but POST succeeded - considering success');
+      }
     }
 
     // Format price for display
