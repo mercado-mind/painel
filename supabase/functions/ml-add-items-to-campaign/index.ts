@@ -126,27 +126,14 @@ Deno.serve(async (req) => {
 
     console.log(`Item ${item_id} can be added to campaign`);
 
-    // Prepare item payload based on promotion type
-    // Map price field according to campaign type:
-    // - DEAL => deal_price
-    // - SELLER_CAMPAIGN, PRICE_DISCOUNT => discounted_price
-    // - Others => price (fallback)
-    let priceField: string;
-    if (promotion_type === 'DEAL') {
-      priceField = 'deal_price';
-    } else if (promotion_type === 'SELLER_CAMPAIGN' || promotion_type === 'PRICE_DISCOUNT') {
-      priceField = 'discounted_price';
-    } else {
-      priceField = 'price';
-    }
-
+    // All campaign types now use deal_price consistently
     const itemPayload = {
       promotion_id: campaign_id,
       promotion_type: promotion_type,
-      [priceField]: price
+      deal_price: price
     };
 
-    console.log(`Adding item to ${promotion_type} campaign with ${priceField} = ${price}:`, itemPayload);
+    console.log(`Adding item to ${promotion_type} campaign with deal_price = ${price}:`, itemPayload);
 
     const fullPayload = itemPayload;
     console.log('Adicionando na campanha - Payload completo:', JSON.stringify({
@@ -204,76 +191,23 @@ Deno.serve(async (req) => {
       console.error('ML API Error Response:', errorText);
       
       let errorMessage = errorText;
-      let shouldRetryWithAlternateField = false;
       
       try {
         const errorData = JSON.parse(errorText);
         errorMessage = errorData.message || errorData.error || errorText;
-        
-        // Check if it's a price-related error that might benefit from trying alternate field
-        const priceErrorKeywords = [
-          'FINAL_PRICE_LOWER_THAN_ZERO',
-          'Invalid price',
-          'Price out of range',
-          'invalid_price',
-          'price_error'
-        ];
-        
-        shouldRetryWithAlternateField = priceErrorKeywords.some(keyword => 
-          errorMessage.toLowerCase().includes(keyword.toLowerCase())
-        );
       } catch (e) {
         // Keep original text if not JSON
       }
 
-      // Intelligent fallback: if price error and using non-standard field, try alternate
-      if (shouldRetryWithAlternateField && addResponse.status === 400) {
-        const alternateField = priceField === 'discounted_price' ? 'price' : 
-                              priceField === 'price' ? 'discounted_price' : null;
-        
-        if (alternateField && alternateField !== priceField) {
-          console.log(`Price error detected. Retrying with alternate field: ${alternateField}`);
-          
-          const alternatePayload = {
-            promotion_id: campaign_id,
-            promotion_type: promotion_type,
-            [alternateField]: price
-          };
+      const translatedError = translateError(errorMessage);
 
-          const retryResponse = await fetch(
-            `https://api.mercadolibre.com/seller-promotions/items/${item_id}?app_version=v2`,
-            {
-              method: 'POST',
-              headers: {
-                'Authorization': `Bearer ${accessToken}`,
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify(alternatePayload),
-            }
-          );
-
-          if (retryResponse.ok) {
-            console.log(`Success with alternate field ${alternateField}`);
-            // Continue with normal response handling
-            addResponse = retryResponse;
-          } else {
-            console.log(`Alternate field ${alternateField} also failed`);
-          }
+      return new Response(
+        JSON.stringify({ error: translatedError }),
+        { 
+          status: addResponse.status === 429 ? 429 : 400,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
         }
-      }
-
-      // If still not ok after retry attempt
-      if (!addResponse.ok) {
-        const translatedError = translateError(errorMessage);
-
-        return new Response(
-          JSON.stringify({ error: translatedError }),
-          { 
-            status: addResponse.status === 429 ? 429 : 400,
-            headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-          }
-        );
-      }
+      );
     }
 
     // Handle response - ML API may return empty body or different formats
@@ -405,14 +339,59 @@ Deno.serve(async (req) => {
       }
     }
 
+    // Get campaign details to return min/max price info
+    let minPrice = null;
+    let maxPrice = null;
+    
+    try {
+      const campaignDetailsResponse = await fetch(
+        `https://api.mercadolibre.com/seller-promotions/promotions/${campaign_id}?app_version=v2`,
+        {
+          headers: {
+            'Authorization': `Bearer ${accessToken}`,
+          },
+        }
+      );
+
+      if (campaignDetailsResponse.ok) {
+        const campaignDetails = await campaignDetailsResponse.json();
+        
+        // Extract min/max price from campaign constraints
+        if (campaignDetails.constraints) {
+          const priceConstraint = campaignDetails.constraints.find(
+            (c: any) => c.type === 'FINAL_PRICE' || c.type === 'PRICE_RANGE'
+          );
+          
+          if (priceConstraint && priceConstraint.values) {
+            minPrice = priceConstraint.values.min || priceConstraint.values.from;
+            maxPrice = priceConstraint.values.max || priceConstraint.values.to;
+          }
+        }
+      }
+    } catch (e) {
+      console.warn('Could not fetch campaign price limits:', e);
+      // Continue without price limits - not critical
+    }
+
     // Format price for display
     const formattedPrice = price.toFixed(2).replace('.', ',');
 
+    const response: any = {
+      success: true,
+      message: `Produto adicionado à campanha com preço R$ ${formattedPrice}`
+    };
+
+    // Add price limits as advisory info if available
+    if (minPrice !== null || maxPrice !== null) {
+      response.price_limits = {
+        min: minPrice,
+        max: maxPrice,
+        message: `Faixa de preço sugerida: R$ ${minPrice?.toFixed(2).replace('.', ',')} - R$ ${maxPrice?.toFixed(2).replace('.', ',')}`
+      };
+    }
+
     return new Response(
-      JSON.stringify({
-        success: true,
-        message: `Produto adicionado à campanha com preço R$ ${formattedPrice}`
-      }),
+      JSON.stringify(response),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   } catch (error) {
