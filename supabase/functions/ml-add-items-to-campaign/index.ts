@@ -127,6 +127,7 @@ Deno.serve(async (req) => {
     console.log(`Item ${item_id} can be added to campaign`);
 
     // Prepare item payload based on promotion type
+    // DEAL uses 'deal_price', all others (SELLER_CAMPAIGN, PRICE_DISCOUNT, etc) use 'price'
     const priceField = promotion_type === 'DEAL' ? 'deal_price' : 'price';
     const itemPayload = {
       promotion_id: campaign_id,
@@ -134,7 +135,7 @@ Deno.serve(async (req) => {
       [priceField]: price
     };
 
-    console.log(`Adding item with ${priceField}:`, itemPayload);
+    console.log(`Adding item to ${promotion_type} campaign with ${priceField}:`, itemPayload);
 
     const fullPayload = itemPayload;
     console.log('Adicionando na campanha - Payload completo:', JSON.stringify({
