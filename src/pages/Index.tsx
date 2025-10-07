@@ -293,9 +293,24 @@ const Index = () => {
         body
       });
 
-      if (error) throw error;
+      if (error) {
+        // Check if error contains needs_manual_input in the response
+        const errorData = (error as any).context?.body;
+        if (errorData?.needs_manual_input && errorData?.missing_attributes) {
+          setMissingAttributesDialog({
+            open: true,
+            attributes: errorData.missing_attributes,
+            itemId: itemId,
+            newTitle: titleToUse,
+          });
+          setManualAttributeValues({});
+          setDuplicateDialogOpen(false);
+          return;
+        }
+        throw error;
+      }
 
-      // Check if manual input is needed
+      // Check if manual input is needed in successful response
       if (data.needs_manual_input && data.missing_attributes) {
         setMissingAttributesDialog({
           open: true,

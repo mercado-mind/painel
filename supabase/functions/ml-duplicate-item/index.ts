@@ -11,6 +11,25 @@ const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const categoryAttributesCache = new Map<string, { data: any; timestamp: number }>();
 const sizeGridCache = new Map<string, { data: any; timestamp: number }>();
 
+// Helper to check if a conditional attribute is active
+function isConditionalActive(attrId: string, payload: any): boolean {
+  // Handle EMPTY_{X}_REASON pattern - these are only required when X is missing
+  const emptyReasonMatch = attrId.match(/^EMPTY_(.+)_REASON$/);
+  if (emptyReasonMatch) {
+    const baseAttrId = emptyReasonMatch[1];
+    // Check if base attribute exists and has value
+    const baseAttr = payload.attributes?.find((a: any) => a.id === baseAttrId);
+    const hasBaseValue = baseAttr && (baseAttr.value_name || baseAttr.value_id);
+    // EMPTY_X_REASON is only active (required) when X is missing
+    const isActive = !hasBaseValue;
+    console.log(`  Conditional check for ${attrId}: base ${baseAttrId} present=${!!hasBaseValue}, active=${isActive}`);
+    return isActive;
+  }
+  
+  // Default: treat as active if we can't determine the condition
+  return true;
+}
+
 serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
@@ -116,6 +135,7 @@ serve(async (req) => {
           value_type: attr.value_type,
           values: attr.values || [],
           allows_custom_value: attr.tags?.allows_custom_value || false,
+          tags: attr.tags || {}
         });
       });
       // Keep track of strictly required ones
@@ -134,7 +154,6 @@ serve(async (req) => {
     let sizeGridMapping: Map<string, { grid_id: string; row_id: string }> = new Map();
     let sizeGridOptions: Array<{ id: string; name: string; grid_id: string }> = [];
     let detectedSizeGridId: string | null = null;
-    const missingPreValidation: any[] = [];
     
     // Check if GTIN is required for this category
     let gtinInfo: { required: boolean; formats: string[] } | null = null;
@@ -183,7 +202,6 @@ serve(async (req) => {
               chartsData = await chartsResp.json();
               sizeGridCache.set(`charts_${sizeGridIdValue}`, { data: chartsData, timestamp: Date.now() });
               console.log('Catalog charts fetched successfully');
-              console.log('Charts data structure:', JSON.stringify(chartsData, null, 2));
             } else {
               const errorText = await chartsResp.text();
               console.error(`Failed to fetch catalog charts: ${chartsResp.status} - ${errorText}`);
@@ -232,8 +250,6 @@ serve(async (req) => {
                   row?.value
                 );
 
-                console.log(`Row: ${fullRowId}, resolved SIZE label:`, sizeValue);
-
                 if (sizeValue && fullRowId) {
                   const norm = normalize(sizeValue);
 
@@ -252,7 +268,6 @@ serve(async (req) => {
             });
 
             console.log(`✅ Successfully mapped ${sizeGridMapping.size} sizes from catalog charts`);
-            console.log('Complete mapping:', Array.from(sizeGridMapping.entries()));
           } else {
             console.error('⚠️ No charts data available or invalid format');
           }
@@ -294,6 +309,25 @@ serve(async (req) => {
       condition: itemData.condition,
     };
 
+    // Copy body-level fields if they exist in original item
+    const bodyLevelFields = ['family_name', 'subfamily_name', 'sale_price', 'health_sale_price'];
+    bodyLevelFields.forEach(field => {
+      if (itemData[field] !== undefined && itemData[field] !== null && itemData[field] !== '') {
+        payload[field] = itemData[field];
+        console.log(`Copied body-level field ${field}: ${itemData[field]}`);
+      }
+    });
+
+    // Apply manual body-level fields from manual_attributes
+    if (manual_attributes && typeof manual_attributes === 'object') {
+      bodyLevelFields.forEach(field => {
+        if (manual_attributes[field]) {
+          payload[field] = manual_attributes[field];
+          console.log(`Applied manual body-level field ${field}: ${manual_attributes[field]}`);
+        }
+      });
+    }
+
     // Add pictures
     if (itemData.pictures && itemData.pictures.length > 0) {
       payload.pictures = itemData.pictures.map((pic: any) => ({
@@ -301,7 +335,7 @@ serve(async (req) => {
       }));
     }
 
-    // Add attributes - filter empty values and non-modifiable attributes
+    // Add attributes - preserve BOTH value_id and value_name
     if (itemData.attributes && itemData.attributes.length > 0) {
       const nonModifiableAttributes = [
         'HAZMAT_TRANSPORTABILITY',
@@ -310,77 +344,76 @@ serve(async (req) => {
         'IS_EMERGING_BRAND',
         'IS_HIGHLIGHT_BRAND',
         'FILTRABLE_GENDER',
-        'AGE_GROUP', // ML returns "not modifiable" error for this
-        'SIZE',  // SIZE goes in variations, not at item level
-        'SIZE_GRID_ROW_ID', // SIZE_GRID_ROW_ID goes in variations, not at item level
-        'COLOR' // COLOR goes in variations
+        'AGE_GROUP',
+        'SIZE',
+        'SIZE_GRID_ROW_ID',
+        'COLOR'
       ];
       
       const filtered = itemData.attributes
         .filter((attr: any) => {
-          // Skip if attribute is in non-modifiable list
           if (nonModifiableAttributes.includes(attr.id)) {
             console.log(`Skipping non-modifiable attribute: ${attr.id}`);
             return false;
           }
           
-          // Skip if value is empty or null
-          if (!attr.value_name || attr.value_name.trim() === "" || attr.value_name === null) {
-            console.log(`Skipping empty attribute: ${attr.id}`);
+          // Keep attributes even if value_name is empty, as long as value_id exists
+          const hasValue = attr.value_name || attr.value_id;
+          if (!hasValue) {
+            console.log(`Skipping attribute with no value: ${attr.id}`);
             return false;
           }
           
           return true;
         })
-        .map((attr: any) => ({
-          id: attr.id,
-          value_name: attr.value_name
-        }));
+        .map((attr: any) => {
+          const result: any = { id: attr.id };
+          
+          // Preserve both value_id and value_name
+          if (attr.value_id) result.value_id = attr.value_id;
+          if (attr.value_name) result.value_name = attr.value_name;
+          
+          console.log(`Mapped attribute ${attr.id}: value_id=${attr.value_id}, value_name=${attr.value_name}`);
+          return result;
+        });
 
       // Apply manual attributes if provided
       if (manual_attributes && typeof manual_attributes === 'object') {
         for (const [attrId, attrValue] of Object.entries(manual_attributes)) {
+          // Skip body-level fields (already handled above)
+          if (bodyLevelFields.includes(attrId)) continue;
+          
           if (attrValue && typeof attrValue === 'string') {
             // Remove existing if present
             const existingIndex = filtered.findIndex((a: any) => a.id === attrId);
             if (existingIndex >= 0) {
               filtered.splice(existingIndex, 1);
             }
-            // Add manual value - use value_id for SIZE_GRID_ROW_ID
+            // Add manual value
             if (attrId === 'SIZE_GRID_ROW_ID') {
               filtered.push({ id: attrId, value_id: attrValue });
               console.log(`Applied manual attribute ${attrId} with value_id: ${attrValue}`);
             } else {
-              filtered.push({ id: attrId, value_name: attrValue });
-              console.log(`Applied manual attribute ${attrId} with value_name: ${attrValue}`);
+              // Check if we have the attribute definition to get value_id
+              const attrDef = allAttributesMap.get(attrId);
+              const matchingValue = attrDef?.values?.find((v: any) => v.name === attrValue);
+              if (matchingValue?.id) {
+                filtered.push({ id: attrId, value_id: matchingValue.id, value_name: attrValue });
+                console.log(`Applied manual attribute ${attrId} with value_id=${matchingValue.id} and value_name: ${attrValue}`);
+              } else {
+                filtered.push({ id: attrId, value_name: attrValue });
+                console.log(`Applied manual attribute ${attrId} with value_name: ${attrValue}`);
+              }
             }
           }
         }
       }
 
-      // Inject GTIN only if provided and either (a) required OR (b) user explicitly provided it
+      // Inject GTIN only if provided
       const hasGtin = filtered.some((a: any) => a.id === 'GTIN');
-      console.log(`GTIN check: hasGtin=${hasGtin}, gtinInfo?.required=${gtinInfo?.required}, gtin provided=${typeof gtin === 'string' && gtin.trim().length > 0}`);
-      
       if (!hasGtin && typeof gtin === 'string' && gtin.trim().length > 0) {
-        // Only add GTIN if it's required for the category or if user provided it
-        if (gtinInfo?.required || gtin.trim().length > 0) {
-          filtered.push({ id: 'GTIN', value_name: gtin.trim() });
-          console.log('Injected GTIN from request body');
-        }
-      } else if (!hasGtin && gtinInfo?.required) {
-        // GTIN is required but not provided - add to missing attributes
-        console.log('GTIN is required for this category but not provided');
-        missingPreValidation.push({
-          id: 'GTIN',
-          name: 'Código GTIN',
-          value_type: 'string',
-          values: [],
-          allows_custom_value: true,
-          error_message: `GTIN é obrigatório para esta categoria. Formatos aceitos: ${gtinInfo.formats.join(', ')}`
-        });
-      } else if (hasGtin) {
-        console.log('GTIN already present in item attributes, no need to add or request');
+        filtered.push({ id: 'GTIN', value_name: gtin.trim() });
+        console.log('Injected GTIN from request body');
       }
 
       // Inject SIZE_GRID_ID at item level if detected and not already present
@@ -394,7 +427,7 @@ serve(async (req) => {
       console.log(`Final attributes: ${payload.attributes.length} (original: ${itemData.attributes.length})`);
     }
 
-    // Add variations if the item has them (important for items with SIZE_GRID)
+    // Add variations if the item has them
     if (itemData.variations && itemData.variations.length > 0) {
       console.log(`Item has ${itemData.variations.length} variations, copying them...`);
       
@@ -406,10 +439,9 @@ serve(async (req) => {
           attributes: []
         };
 
-        // Copy attribute_combinations exactly from original (SIZE, etc.)
+        // Copy attribute_combinations with both value_id and value_name
         if (variation.attribute_combinations && variation.attribute_combinations.length > 0) {
           varPayload.attribute_combinations = variation.attribute_combinations.map((attr: any) => {
-            // Copy with both value_id and value_name if they exist
             const combo: any = { id: attr.id };
             if (attr.value_id) combo.value_id = attr.value_id;
             if (attr.value_name) combo.value_name = attr.value_name;
@@ -417,18 +449,22 @@ serve(async (req) => {
           });
         }
 
-        // Copy attributes exactly from original (SIZE_GRID_ROW_ID, etc.)
+        // Copy attributes with both value_id and value_name
         if (variation.attributes && variation.attributes.length > 0) {
           varPayload.attributes = variation.attributes.map((attr: any) => {
-            // Ensure SIZE_GRID_ROW_ID uses value_name in the payload
-            if (attr.id === 'SIZE_GRID_ROW_ID') {
-              return { id: 'SIZE_GRID_ROW_ID', value_name: attr.value_name || attr.value_id };
+            const result: any = { id: attr.id };
+            if (attr.value_id) result.value_id = attr.value_id;
+            if (attr.value_name) result.value_name = attr.value_name;
+            
+            // Fallback for SIZE_GRID_ROW_ID
+            if (attr.id === 'SIZE_GRID_ROW_ID' && !result.value_name && !result.value_id) {
+              result.value_name = attr.value_name || attr.value_id;
             }
-            return { id: attr.id, value_name: attr.value_name ?? attr.value_id };
+            return result;
           });
         }
 
-        // Ensure SIZE_GRID_ROW_ID exists for SIZE variations by mapping from catalog charts
+        // Ensure SIZE_GRID_ROW_ID exists for SIZE variations
         const sizeCombo = variation.attribute_combinations?.find((a: any) => a.id === 'SIZE');
         const hasSizeGridRowId = (varPayload.attributes || []).some((a: any) => a.id === 'SIZE_GRID_ROW_ID');
         if (sizeCombo && !hasSizeGridRowId) {
@@ -439,7 +475,6 @@ serve(async (req) => {
             varPayload.attributes = varPayload.attributes || [];
             varPayload.attributes.push({ id: 'SIZE_GRID_ROW_ID', value_name: `${mapped.grid_id}:${mapped.row_id}` });
           } else if (detectedSizeGridId && (sizeCombo.value_name || sizeCombo.value_id)) {
-            // Fallback: try options list when mapping couldn't resolve directly
             const opt = sizeGridOptions.find(o => normalize(o.name) === sizeLabelNorm && o.grid_id === detectedSizeGridId);
             if (opt) {
               varPayload.attributes = varPayload.attributes || [];
@@ -448,16 +483,11 @@ serve(async (req) => {
           }
         }
 
-        // Copy only the original pictures from this specific variation (no inheritance from other variations)
+        // Copy pictures
         if (variation.picture_ids && variation.picture_ids.length > 0) {
-          // Copy the exact picture_ids from the original variation
           varPayload.picture_ids = [...variation.picture_ids];
-          console.log(`Variation ${varIndex}: Copied ${varPayload.picture_ids.length} picture(s) from original`);
-        } else {
-          console.log(`Variation ${varIndex}: No pictures in original variation`);
         }
 
-        // Add seller_custom_field if exists in variation
         if (variation.seller_custom_field) {
           varPayload.seller_custom_field = variation.seller_custom_field;
         }
@@ -490,315 +520,229 @@ serve(async (req) => {
       payload.warranty = itemData.warranty;
     }
 
-    // Note: Description will be added after item creation via separate endpoint
-
-    // Add seller_custom_field if applicable
     if (itemData.seller_custom_field) {
       payload.seller_custom_field = itemData.seller_custom_field;
     }
 
-    console.log("Payload Final:", JSON.stringify(payload, null, 2));
-
-    // ========== UNIVERSAL REQUIRED ATTRIBUTES CHECK AND INJECTION ==========
-    console.log("🔍 Starting universal required attributes verification...");
+    // ========== AUTO-CORRECTION LOOP WITH VALIDATION ==========
+    console.log("🔄 Starting auto-correction loop with validation...");
     
-    // Build a set of attributes already in payload for quick lookup
-    const existingAttrIds = new Set((payload.attributes || []).map((a: any) => a.id));
-    console.log(`Existing attributes in payload: ${Array.from(existingAttrIds).join(', ')}`);
+    const MAX_ITERATIONS = 3;
+    let validationSuccess = false;
+    let finalMissingAttributes: any[] = [];
     
-    // Analyze all category attributes
-    if (Array.isArray(categoryData)) {
-      for (const attr of categoryData) {
-        const attrId = attr.id;
-        const isRequired = attr.tags?.required === true;
-        const isConditionalRequired = attr.tags?.conditional_required === true;
-        const hierarchy = attr.hierarchy || 'ITEM'; // ITEM, CHILD_PK, PARENT_PK, etc.
-        
-        // Skip if attribute already exists in payload
-        if (existingAttrIds.has(attrId)) {
-          console.log(`✅ ${attrId}: already in payload`);
-          continue;
-        }
-        
-        // Check if this is a body-level required field (not an attribute)
-        const isBodyLevelField = ['family_name', 'subfamily_name', 'sale_price', 'health_sale_price'].includes(attrId.toLowerCase());
-        
-        // Only process required or conditional_required attributes at ITEM level or body-level
-        if (!isRequired && !isConditionalRequired && !isBodyLevelField) {
-          continue;
-        }
-        
-        console.log(`🔍 Checking ${attrId}: required=${isRequired}, conditional=${isConditionalRequired}, hierarchy=${hierarchy}, body-level=${isBodyLevelField}`);
-        
-        // Try to find value in original item
-        let valueToInject: any = null;
-        
-        // For body-level fields, check if they exist in itemData root
-        if (isBodyLevelField) {
-          const fieldName = attrId.toLowerCase();
-          if (itemData[fieldName] !== undefined && itemData[fieldName] !== null && itemData[fieldName] !== '') {
-            if (fieldName === 'family_name' || fieldName === 'subfamily_name') {
-              payload[fieldName] = itemData[fieldName];
-              console.log(`✅ Injected body-level field ${fieldName}: ${itemData[fieldName]}`);
-            } else {
-              payload[fieldName] = itemData[fieldName];
-              console.log(`✅ Injected body-level field ${fieldName}: ${itemData[fieldName]}`);
-            }
-            continue;
-          } else {
-            console.log(`⚠️ Body-level field ${fieldName} missing in original item`);
-            // Add to missing for manual input
-            missingPreValidation.push({
-              id: attrId,
-              name: attr.name || attrId,
-              value_type: attr.value_type || 'string',
-              values: attr.values || [],
-              allows_custom_value: attr.tags?.allows_custom_value || false,
-              error_message: `Campo obrigatório ${attr.name || attrId} não encontrado no anúncio original`
-            });
-            continue;
-          }
-        }
-        
-        // For regular attributes, check original item attributes
-        const originalAttr = itemData.attributes?.find((a: any) => a.id === attrId);
-        if (originalAttr) {
-          // Check if value is valid (not null, empty, or placeholder)
-          const hasValidValue = (
-            originalAttr.value_name && 
-            originalAttr.value_name !== '' && 
-            originalAttr.value_name !== null &&
-            originalAttr.value_name.toString().toLowerCase() !== 'n/a' &&
-            originalAttr.value_name.toString().toLowerCase() !== 'null'
-          );
-          
-          if (hasValidValue) {
-            valueToInject = {
-              id: attrId,
-              value_name: originalAttr.value_name
-            };
-            
-            // If value_id exists, add it too
-            if (originalAttr.value_id) {
-              valueToInject.value_id = originalAttr.value_id;
-            }
-            
-            payload.attributes = payload.attributes || [];
-            payload.attributes.push(valueToInject);
-            existingAttrIds.add(attrId);
-            console.log(`✅ Injected ${attrId} from original item: ${originalAttr.value_name}`);
-            continue;
-          } else {
-            console.log(`⚠️ ${attrId} exists in original but has invalid value: "${originalAttr.value_name}"`);
-          }
-        }
-        
-        // Try to use default value from category definition
-        if (attr.default_value !== undefined && attr.default_value !== null) {
-          valueToInject = {
-            id: attrId,
-            value_name: attr.default_value
-          };
-          payload.attributes = payload.attributes || [];
-          payload.attributes.push(valueToInject);
-          existingAttrIds.add(attrId);
-          console.log(`✅ Injected ${attrId} with default value: ${attr.default_value}`);
-          continue;
-        }
-        
-        // For conditional required with single allowed value, auto-inject it
-        if (isConditionalRequired && attr.values && attr.values.length === 1) {
-          valueToInject = {
-            id: attrId,
-            value_name: attr.values[0].name
-          };
-          if (attr.values[0].id) {
-            valueToInject.value_id = attr.values[0].id;
-          }
-          payload.attributes = payload.attributes || [];
-          payload.attributes.push(valueToInject);
-          existingAttrIds.add(attrId);
-          console.log(`✅ Injected ${attrId} with only available value: ${attr.values[0].name}`);
-          continue;
-        }
-        
-        // For boolean attributes, default to false if required
-        if (attr.value_type === 'boolean' && isRequired) {
-          valueToInject = {
-            id: attrId,
-            value_name: 'false'
-          };
-          payload.attributes = payload.attributes || [];
-          payload.attributes.push(valueToInject);
-          existingAttrIds.add(attrId);
-          console.log(`✅ Injected ${attrId} with boolean default: false`);
-          continue;
-        }
-        
-        // For number_unit attributes with hint, try to use first allowed value
-        if (attr.value_type === 'number_unit' && attr.values && attr.values.length > 0) {
-          // Check if original item has this measurement
-          const originalValue = originalAttr?.value_name;
-          if (originalValue) {
-            const numMatch = originalValue.match(/[\d.]+/);
-            if (numMatch) {
-              valueToInject = {
-                id: attrId,
-                value_name: `${numMatch[0]} ${attr.values[0].name}`
-              };
-              payload.attributes = payload.attributes || [];
-              payload.attributes.push(valueToInject);
-              existingAttrIds.add(attrId);
-              console.log(`✅ Injected ${attrId} with parsed measurement: ${valueToInject.value_name}`);
-              continue;
-            }
-          }
-        }
-        
-        // If we couldn't auto-inject and it's required, add to missing list
-        if (isRequired || isConditionalRequired) {
-          console.log(`❌ Cannot auto-inject ${attrId}, adding to manual input list`);
-          missingPreValidation.push({
-            id: attrId,
-            name: attr.name || attrId,
-            value_type: attr.value_type || 'string',
-            values: attr.values || [],
-            allows_custom_value: attr.tags?.allows_custom_value || false,
-            error_message: `Atributo obrigatório ${attr.name || attrId} não pôde ser preenchido automaticamente`,
-            hint: attr.hint || ''
-          });
-        }
-      }
-    }
-    
-    console.log(`✅ Universal verification complete. Injected attributes, ${missingPreValidation.length} require manual input`);
-    console.log("Updated Payload:", JSON.stringify(payload, null, 2));
-
-    // 4. Validate payload
-    // If we already know some required attributes are missing and we can provide options, short-circuit to manual input
-    if (missingPreValidation.length > 0) {
-      // Deduplicate missing attributes by ID
-      const uniqueById: Record<string, any> = {};
-      for (const m of missingPreValidation) {
-        if (!uniqueById[m.id]) {
-          uniqueById[m.id] = m;
-        }
-      }
-      const uniqueMissing = Object.values(uniqueById);
+    for (let iteration = 1; iteration <= MAX_ITERATIONS; iteration++) {
+      console.log(`\n📍 Validation iteration ${iteration}/${MAX_ITERATIONS}`);
+      console.log("Current payload attributes:", (payload.attributes || []).map((a: any) => `${a.id}=${a.value_name || a.value_id}`).join(', '));
       
-      console.log(`Pre-validation: ${uniqueMissing.length} missing attributes detected:`);
-      uniqueMissing.forEach(attr => {
-        console.log(`  - ${attr.id}: ${attr.error_message}`);
-        console.log(`    Available options: ${attr.values?.length || 0}`);
+      // Validate payload
+      const validateResponse = await fetch("https://api.mercadolibre.com/items/validate", {
+        method: "POST",
+        headers: {
+          'Authorization': `Bearer ${accessToken}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(payload)
       });
-      
-      return new Response(
-        JSON.stringify({
-          needs_manual_input: true,
-          missing_attributes: uniqueMissing,
-          category_id: itemData.category_id,
-          item_id: item_id,
-          new_title: new_title
-        }),
-        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
-    }
 
-    console.log("Validating payload...");
-    const validateResponse = await fetch("https://api.mercadolibre.com/items/validate", {
-      method: "POST",
-      headers: {
-        'Authorization': `Bearer ${accessToken}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(payload)
-    });
+      if (validateResponse.ok) {
+        console.log(`✅ Validation successful on iteration ${iteration}`);
+        validationSuccess = true;
+        break;
+      }
 
-    if (!validateResponse.ok) {
       const validationError = await validateResponse.json();
-      console.error("Validation failed:", JSON.stringify(validationError, null, 2));
+      console.log(`⚠️ Validation failed on iteration ${iteration}:`, JSON.stringify(validationError, null, 2));
       
-      // Extract only ERROR type causes (ignore warnings)
+      // Extract ERROR type causes
       const errors = validationError.cause?.filter((c: any) => c.type === 'error') || [];
       
-      if (errors.length > 0) {
-        // Extract missing attributes that need manual input
-        const missingRequiredAttrs: any[] = [];
+      if (errors.length === 0) {
+        console.log("No errors found (only warnings), considering validation successful");
+        validationSuccess = true;
+        break;
+      }
+
+      // Try to auto-correct errors
+      let correctionsMade = false;
+      const missingAttrsThisIteration: any[] = [];
+
+      for (const err of errors) {
+        console.log(`  Processing error: ${err.code} - ${err.message}`);
         
-          errors.forEach((err: any) => {
-            if (err.code === 'item.attribute.missing_conditional_required' || 
-                err.code.includes('missing.fashion_grid') ||
-                err.code.includes('missing')) {
-              // Try to extract attribute ID from error message
-              const attrMatch = err.message.match(/Attribute \[([^\]]+)\]/);
-              if (attrMatch) {
-                const attrId = attrMatch[1];
-                const attrInfo = (requiredAttributesMap?.get?.(attrId)) || (typeof allAttributesMap !== 'undefined' ? allAttributesMap.get(attrId) : undefined);
-                if (attrInfo) {
-                  missingRequiredAttrs.push({
-                    id: attrId,
-                    name: attrInfo.name,
-                    value_type: attrInfo.value_type,
-                    values: attrInfo.values,
-                    allows_custom_value: attrInfo.allows_custom_value,
-                    error_message: err.message
-                  });
-                } else {
-                  // Fallback when attribute not present in required map
-                  missingRequiredAttrs.push({
-                    id: attrId,
-                    name: attrId,
-                    value_type: 'string',
-                    values: [],
-                    allows_custom_value: true,
-                    error_message: err.message
-                  });
-                }
-              }
-            }
-          });
+        // Extract attribute ID from error message
+        const attrMatch = err.message.match(/Attribute \[([^\]]+)\]/) || 
+                         err.message.match(/attribute: ([A-Z_]+)/) ||
+                         err.message.match(/\[([A-Z_]+)\]/);
         
-        // If we found missing required attributes, return them for manual input
-        if (missingRequiredAttrs.length > 0) {
-          console.log(`Returning ${missingRequiredAttrs.length} missing attributes for manual input`);
-          return new Response(
-            JSON.stringify({ 
-              needs_manual_input: true,
-              missing_attributes: missingRequiredAttrs,
-              category_id: itemData.category_id,
-              item_id: item_id,
-              new_title: new_title
-            }),
-            { 
-              status: 400, 
-              headers: { ...corsHeaders, "Content-Type": "application/json" } 
-            }
-          );
+        if (!attrMatch) {
+          console.log(`    Could not extract attribute ID from error message`);
+          continue;
+        }
+
+        const attrId = attrMatch[1];
+        console.log(`    Extracted attribute ID: ${attrId}`);
+        
+        // Check if it's a conditional attribute
+        if (err.code === 'item.attribute.missing_conditional_required') {
+          const isActive = isConditionalActive(attrId, payload);
+          
+          if (!isActive) {
+            console.log(`    ${attrId} is conditional but not active, skipping`);
+            continue;
+          }
+          
+          console.log(`    ${attrId} is conditional AND active, attempting auto-correction`);
         }
         
-        // Generic error if we couldn't extract attribute info
-        let errorMessage = "❌ Falha na validação do anúncio:\n\n";
-        errors.forEach((err: any) => {
-          errorMessage += `❌ ${err.message}\n`;
-        });
+        // Check if attribute already exists
+        const existingAttr = payload.attributes?.find((a: any) => a.id === attrId);
+        if (existingAttr) {
+          console.log(`    ${attrId} already in payload, skipping`);
+          continue;
+        }
         
-        return new Response(
-          JSON.stringify({ 
-            error: errorMessage,
-            validation_details: validationError 
-          }),
-          { 
-            status: 400, 
-            headers: { ...corsHeaders, "Content-Type": "application/json" } 
-          }
-        );
+        // Try to get attribute definition
+        const attrDef = allAttributesMap.get(attrId);
+        
+        if (!attrDef) {
+          console.log(`    No definition found for ${attrId}, adding to missing list`);
+          missingAttrsThisIteration.push({
+            id: attrId,
+            name: attrId,
+            value_type: 'string',
+            values: [],
+            allows_custom_value: true,
+            error_message: err.message
+          });
+          continue;
+        }
+
+        // Try to auto-inject
+        let injected = false;
+
+        // Strategy 1: Single allowed value
+        if (attrDef.values && attrDef.values.length === 1) {
+          const val = attrDef.values[0];
+          payload.attributes = payload.attributes || [];
+          const newAttr: any = { id: attrId };
+          if (val.id) newAttr.value_id = val.id;
+          if (val.name) newAttr.value_name = val.name;
+          payload.attributes.push(newAttr);
+          console.log(`    ✅ Auto-injected ${attrId} with single value: ${val.name}`);
+          correctionsMade = true;
+          injected = true;
+        }
+        
+        // Strategy 2: Default value
+        if (!injected && attrDef.tags?.default_value) {
+          payload.attributes = payload.attributes || [];
+          payload.attributes.push({ id: attrId, value_name: attrDef.tags.default_value });
+          console.log(`    ✅ Auto-injected ${attrId} with default: ${attrDef.tags.default_value}`);
+          correctionsMade = true;
+          injected = true;
+        }
+        
+        // Strategy 3: Boolean default to false
+        if (!injected && attrDef.value_type === 'boolean') {
+          payload.attributes = payload.attributes || [];
+          payload.attributes.push({ id: attrId, value_name: 'false' });
+          console.log(`    ✅ Auto-injected boolean ${attrId} with default: false`);
+          correctionsMade = true;
+          injected = true;
+        }
+        
+        // Strategy 4: Reinforce SIZE_GRID_ROW_ID mapping if missing
+        if (!injected && attrId === 'SIZE_GRID_ROW_ID' && hasSizeVariations && detectedSizeGridId) {
+          console.log(`    Attempting to reinforce SIZE_GRID_ROW_ID mapping...`);
+          // This should have been done in variations, log for debugging
+          console.log(`    SIZE_GRID_ID detected: ${detectedSizeGridId}, mapping size: ${sizeGridMapping.size}`);
+        }
+
+        if (!injected) {
+          console.log(`    ❌ Could not auto-inject ${attrId}, adding to missing list`);
+          missingAttrsThisIteration.push({
+            id: attrId,
+            name: attrDef.name || attrId,
+            value_type: attrDef.value_type || 'string',
+            values: attrDef.values || [],
+            allows_custom_value: attrDef.allows_custom_value || false,
+            error_message: err.message
+          });
+        }
       }
-      
-      // If only warnings, log them but continue
-      console.log("Validation warnings (continuing):", validationError.cause);
+
+      // Check for body-level errors
+      for (const err of errors) {
+        const bodyLevelMatch = err.message.toLowerCase().match(/(family_name|subfamily_name|sale_price|health_sale_price)/);
+        if (bodyLevelMatch) {
+          const fieldName = bodyLevelMatch[1];
+          console.log(`  Found body-level field error: ${fieldName}`);
+          
+          if (!payload[fieldName]) {
+            console.log(`    ${fieldName} not in payload, adding to missing list`);
+            missingAttrsThisIteration.push({
+              id: fieldName,
+              name: fieldName.replace(/_/g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase()),
+              value_type: 'string',
+              values: [],
+              allows_custom_value: true,
+              error_message: err.message
+            });
+          }
+        }
+      }
+
+      if (!correctionsMade && missingAttrsThisIteration.length > 0) {
+        console.log(`\n❌ No auto-corrections possible. ${missingAttrsThisIteration.length} attributes require manual input.`);
+        finalMissingAttributes = missingAttrsThisIteration;
+        break;
+      }
+
+      if (correctionsMade) {
+        console.log(`✅ Made corrections, will retry validation in next iteration`);
+      } else {
+        console.log(`No corrections made this iteration`);
+        break;
+      }
     }
 
-    console.log("Validation successful");
+    // If validation failed after all iterations, return missing attributes
+    if (!validationSuccess) {
+      if (finalMissingAttributes.length > 0) {
+        // Deduplicate by ID
+        const uniqueById: Record<string, any> = {};
+        for (const m of finalMissingAttributes) {
+          if (!uniqueById[m.id]) {
+            uniqueById[m.id] = m;
+          }
+        }
+        const uniqueMissing = Object.values(uniqueById);
+        
+        console.log(`\n⚠️ Validation failed after ${MAX_ITERATIONS} iterations. Returning ${uniqueMissing.length} missing attributes for manual input.`);
+        
+        return new Response(
+          JSON.stringify({
+            needs_manual_input: true,
+            missing_attributes: uniqueMissing,
+            category_id: itemData.category_id,
+            item_id: item_id,
+            new_title: new_title
+          }),
+          { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      } else {
+        // Generic validation error
+        return new Response(
+          JSON.stringify({ 
+            error: "Falha na validação do anúncio após múltiplas tentativas. Por favor, revise os dados do anúncio original."
+          }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+    }
+
+    console.log("✅ Validation successful, proceeding with item creation");
 
     // 5. Create new item
     console.log("Creating new item...");
@@ -824,58 +768,45 @@ serve(async (req) => {
         ).join("\n");
       }
       
-      return new Response(
-        JSON.stringify({ 
-          error: errorMessage,
-          creation_details: createError 
-        }),
-        { 
-          status: 400, 
-          headers: { ...corsHeaders, "Content-Type": "application/json" } 
-        }
-      );
+      throw new Error(errorMessage);
     }
 
     const newItem = await createResponse.json();
-    console.log("Item created successfully:", newItem.id);
+    console.log(`New item created successfully: ${newItem.id}`);
 
     // 6. Add description if available
-    if (description && description.trim().length > 0) {
-      console.log(`Adding description to new item ${newItem.id}...`);
-      const descriptionResponse = await fetch(
-        `https://api.mercadolibre.com/items/${newItem.id}/description?access_token=${accessToken}`,
-        {
-          method: "PUT",
-          headers: {
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({ plain_text: description })
-        }
-      );
+    if (description) {
+      console.log("Adding description to new item...");
+      const descAddResponse = await fetch(`https://api.mercadolibre.com/items/${newItem.id}/description`, {
+        method: "POST",
+        headers: {
+          'Authorization': `Bearer ${accessToken}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ plain_text: description })
+      });
 
-      if (!descriptionResponse.ok) {
-        const descError = await descriptionResponse.text();
-        console.error("Failed to add description:", descError);
-        // Don't fail the entire operation if description fails
-      } else {
+      if (descAddResponse.ok) {
         console.log("Description added successfully");
+      } else {
+        console.log("Failed to add description, but item was created successfully");
       }
     }
 
     return new Response(
-      JSON.stringify({ 
+      JSON.stringify({
+        success: true,
         new_item_id: newItem.id,
-        status: "created",
         permalink: newItem.permalink
       }),
-      { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
 
   } catch (error: any) {
     console.error("Error in ml-duplicate-item:", error);
     return new Response(
       JSON.stringify({ error: error.message }),
-      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }
 });
