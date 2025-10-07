@@ -499,6 +499,181 @@ serve(async (req) => {
 
     console.log("Payload Final:", JSON.stringify(payload, null, 2));
 
+    // ========== UNIVERSAL REQUIRED ATTRIBUTES CHECK AND INJECTION ==========
+    console.log("🔍 Starting universal required attributes verification...");
+    
+    // Build a set of attributes already in payload for quick lookup
+    const existingAttrIds = new Set((payload.attributes || []).map((a: any) => a.id));
+    console.log(`Existing attributes in payload: ${Array.from(existingAttrIds).join(', ')}`);
+    
+    // Analyze all category attributes
+    if (Array.isArray(categoryData)) {
+      for (const attr of categoryData) {
+        const attrId = attr.id;
+        const isRequired = attr.tags?.required === true;
+        const isConditionalRequired = attr.tags?.conditional_required === true;
+        const hierarchy = attr.hierarchy || 'ITEM'; // ITEM, CHILD_PK, PARENT_PK, etc.
+        
+        // Skip if attribute already exists in payload
+        if (existingAttrIds.has(attrId)) {
+          console.log(`✅ ${attrId}: already in payload`);
+          continue;
+        }
+        
+        // Check if this is a body-level required field (not an attribute)
+        const isBodyLevelField = ['family_name', 'subfamily_name', 'sale_price', 'health_sale_price'].includes(attrId.toLowerCase());
+        
+        // Only process required or conditional_required attributes at ITEM level or body-level
+        if (!isRequired && !isConditionalRequired && !isBodyLevelField) {
+          continue;
+        }
+        
+        console.log(`🔍 Checking ${attrId}: required=${isRequired}, conditional=${isConditionalRequired}, hierarchy=${hierarchy}, body-level=${isBodyLevelField}`);
+        
+        // Try to find value in original item
+        let valueToInject: any = null;
+        
+        // For body-level fields, check if they exist in itemData root
+        if (isBodyLevelField) {
+          const fieldName = attrId.toLowerCase();
+          if (itemData[fieldName] !== undefined && itemData[fieldName] !== null && itemData[fieldName] !== '') {
+            if (fieldName === 'family_name' || fieldName === 'subfamily_name') {
+              payload[fieldName] = itemData[fieldName];
+              console.log(`✅ Injected body-level field ${fieldName}: ${itemData[fieldName]}`);
+            } else {
+              payload[fieldName] = itemData[fieldName];
+              console.log(`✅ Injected body-level field ${fieldName}: ${itemData[fieldName]}`);
+            }
+            continue;
+          } else {
+            console.log(`⚠️ Body-level field ${fieldName} missing in original item`);
+            // Add to missing for manual input
+            missingPreValidation.push({
+              id: attrId,
+              name: attr.name || attrId,
+              value_type: attr.value_type || 'string',
+              values: attr.values || [],
+              allows_custom_value: attr.tags?.allows_custom_value || false,
+              error_message: `Campo obrigatório ${attr.name || attrId} não encontrado no anúncio original`
+            });
+            continue;
+          }
+        }
+        
+        // For regular attributes, check original item attributes
+        const originalAttr = itemData.attributes?.find((a: any) => a.id === attrId);
+        if (originalAttr) {
+          // Check if value is valid (not null, empty, or placeholder)
+          const hasValidValue = (
+            originalAttr.value_name && 
+            originalAttr.value_name !== '' && 
+            originalAttr.value_name !== null &&
+            originalAttr.value_name.toString().toLowerCase() !== 'n/a' &&
+            originalAttr.value_name.toString().toLowerCase() !== 'null'
+          );
+          
+          if (hasValidValue) {
+            valueToInject = {
+              id: attrId,
+              value_name: originalAttr.value_name
+            };
+            
+            // If value_id exists, add it too
+            if (originalAttr.value_id) {
+              valueToInject.value_id = originalAttr.value_id;
+            }
+            
+            payload.attributes = payload.attributes || [];
+            payload.attributes.push(valueToInject);
+            existingAttrIds.add(attrId);
+            console.log(`✅ Injected ${attrId} from original item: ${originalAttr.value_name}`);
+            continue;
+          } else {
+            console.log(`⚠️ ${attrId} exists in original but has invalid value: "${originalAttr.value_name}"`);
+          }
+        }
+        
+        // Try to use default value from category definition
+        if (attr.default_value !== undefined && attr.default_value !== null) {
+          valueToInject = {
+            id: attrId,
+            value_name: attr.default_value
+          };
+          payload.attributes = payload.attributes || [];
+          payload.attributes.push(valueToInject);
+          existingAttrIds.add(attrId);
+          console.log(`✅ Injected ${attrId} with default value: ${attr.default_value}`);
+          continue;
+        }
+        
+        // For conditional required with single allowed value, auto-inject it
+        if (isConditionalRequired && attr.values && attr.values.length === 1) {
+          valueToInject = {
+            id: attrId,
+            value_name: attr.values[0].name
+          };
+          if (attr.values[0].id) {
+            valueToInject.value_id = attr.values[0].id;
+          }
+          payload.attributes = payload.attributes || [];
+          payload.attributes.push(valueToInject);
+          existingAttrIds.add(attrId);
+          console.log(`✅ Injected ${attrId} with only available value: ${attr.values[0].name}`);
+          continue;
+        }
+        
+        // For boolean attributes, default to false if required
+        if (attr.value_type === 'boolean' && isRequired) {
+          valueToInject = {
+            id: attrId,
+            value_name: 'false'
+          };
+          payload.attributes = payload.attributes || [];
+          payload.attributes.push(valueToInject);
+          existingAttrIds.add(attrId);
+          console.log(`✅ Injected ${attrId} with boolean default: false`);
+          continue;
+        }
+        
+        // For number_unit attributes with hint, try to use first allowed value
+        if (attr.value_type === 'number_unit' && attr.values && attr.values.length > 0) {
+          // Check if original item has this measurement
+          const originalValue = originalAttr?.value_name;
+          if (originalValue) {
+            const numMatch = originalValue.match(/[\d.]+/);
+            if (numMatch) {
+              valueToInject = {
+                id: attrId,
+                value_name: `${numMatch[0]} ${attr.values[0].name}`
+              };
+              payload.attributes = payload.attributes || [];
+              payload.attributes.push(valueToInject);
+              existingAttrIds.add(attrId);
+              console.log(`✅ Injected ${attrId} with parsed measurement: ${valueToInject.value_name}`);
+              continue;
+            }
+          }
+        }
+        
+        // If we couldn't auto-inject and it's required, add to missing list
+        if (isRequired || isConditionalRequired) {
+          console.log(`❌ Cannot auto-inject ${attrId}, adding to manual input list`);
+          missingPreValidation.push({
+            id: attrId,
+            name: attr.name || attrId,
+            value_type: attr.value_type || 'string',
+            values: attr.values || [],
+            allows_custom_value: attr.tags?.allows_custom_value || false,
+            error_message: `Atributo obrigatório ${attr.name || attrId} não pôde ser preenchido automaticamente`,
+            hint: attr.hint || ''
+          });
+        }
+      }
+    }
+    
+    console.log(`✅ Universal verification complete. Injected attributes, ${missingPreValidation.length} require manual input`);
+    console.log("Updated Payload:", JSON.stringify(payload, null, 2));
+
     // 4. Validate payload
     // If we already know some required attributes are missing and we can provide options, short-circuit to manual input
     if (missingPreValidation.length > 0) {
