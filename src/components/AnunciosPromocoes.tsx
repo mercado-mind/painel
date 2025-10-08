@@ -65,6 +65,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const [duplicateDialogOpen, setDuplicateDialogOpen] = useState(false);
   const [duplicateNewTitle, setDuplicateNewTitle] = useState("");
   const [duplicateGtin, setDuplicateGtin] = useState("");
+  const [duplicateLongTail, setDuplicateLongTail] = useState("");
   const [itemToDuplicate, setItemToDuplicate] = useState<ListingItem | null>(null);
   
   const [addToCampaignDialogOpen, setAddToCampaignDialogOpen] = useState(false);
@@ -226,6 +227,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     setItemToDuplicate(item);
     setDuplicateNewTitle(`Cópia de ${item.title}`);
     setDuplicateGtin("");
+    setDuplicateLongTail("");
     setDuplicateDialogOpen(true);
   };
 
@@ -240,6 +242,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
           item_id: itemToDuplicate.id,
           new_title: duplicateNewTitle,
           gtin: duplicateGtin,
+          long_tail: duplicateLongTail,
         },
       });
 
@@ -581,6 +584,18 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                 value={duplicateGtin}
                 onChange={(e) => setDuplicateGtin(e.target.value)}
               />
+            </div>
+            <div>
+              <Label htmlFor="longTail">Calda Longa</Label>
+              <Input
+                id="longTail"
+                placeholder="Digite a calda longa (MODEL ou LINE)"
+                value={duplicateLongTail}
+                onChange={(e) => setDuplicateLongTail(e.target.value)}
+              />
+              <p className="text-xs text-muted-foreground mt-1">
+                Será usado para preencher MODEL ou LINE (prioridade MODEL)
+              </p>
             </div>
             <Button 
               onClick={handleDuplicate} 

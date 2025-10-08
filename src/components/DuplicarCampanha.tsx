@@ -408,106 +408,116 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
           </div>
 
           {/* Comparison Tables */}
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Source Campaign Items */}
-            <Card className="p-6">
-              <div className="bg-primary text-primary-foreground p-3 -m-6 mb-4 rounded-t-lg">
-                <h4 className="font-semibold">Campanha a ser duplicada</h4>
+            <Card className="p-0 overflow-hidden">
+              <div className="bg-primary text-primary-foreground p-4">
+                <h4 className="font-semibold text-base">Campanha a ser duplicada</h4>
               </div>
-              <div className="space-y-3 max-h-[400px] overflow-y-auto">
-                <div className="grid grid-cols-[2fr_1fr_1fr] gap-2 text-xs font-medium text-muted-foreground pb-2 border-b">
-                  <span>ANÚNCIO</span>
-                  <span className="text-right">PREÇO ORIGINAL</span>
-                  <span className="text-right">PREÇO ATUAL</span>
-                </div>
-                {sourceItems.map((item) => (
-                  <div key={item.id} className="grid grid-cols-[2fr_1fr_1fr] gap-2 items-center py-2 border-b">
-                    <div className="flex items-center gap-2">
-                      <img
-                        src={item.thumbnail}
-                        alt={item.title}
-                        className="w-12 h-12 object-cover rounded"
-                      />
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium text-primary truncate">{item.title}</p>
-                        <p className="text-xs text-muted-foreground">#{item.id}</p>
+              <div className="p-4">
+                <div className="space-y-2 max-h-[500px] overflow-y-auto pr-2">
+                  <div className="grid grid-cols-12 gap-3 text-xs font-semibold text-muted-foreground pb-3 border-b sticky top-0 bg-background">
+                    <span className="col-span-6">ANÚNCIO</span>
+                    <span className="col-span-3 text-right">PREÇO ORIG.</span>
+                    <span className="col-span-3 text-right">PREÇO ATUAL</span>
+                  </div>
+                  {sourceItems.map((item) => (
+                    <div key={item.id} className="grid grid-cols-12 gap-3 items-start py-3 border-b hover:bg-muted/50 transition-colors">
+                      <div className="col-span-6 flex items-start gap-2 min-w-0">
+                        <img
+                          src={item.thumbnail}
+                          alt={item.title}
+                          className="w-10 h-10 object-cover rounded flex-shrink-0"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-medium text-foreground line-clamp-2 leading-tight">{item.title}</p>
+                          <p className="text-[10px] text-muted-foreground mt-0.5">#{item.id}</p>
+                        </div>
+                      </div>
+                      <div className="col-span-3 text-right">
+                        <p className="text-sm font-medium">R$ {item.original_price.toFixed(2)}</p>
+                      </div>
+                      <div className="col-span-3 text-right">
+                        <p className="text-sm font-semibold text-green-600">R$ {item.price.toFixed(2)}</p>
                       </div>
                     </div>
-                    <p className="text-sm text-right">R$ {item.original_price.toFixed(2)}</p>
-                    <p className="text-sm text-right font-medium text-green-600">
-                      R$ {item.price.toFixed(2)}
-                    </p>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
             </Card>
 
             {/* Target Campaign Items */}
-            <Card className="p-6">
-              <div className="bg-primary text-primary-foreground p-3 -m-6 mb-4 rounded-t-lg">
-                <h4 className="font-semibold">Campanha selecionada</h4>
+            <Card className="p-0 overflow-hidden">
+              <div className="bg-primary text-primary-foreground p-4">
+                <h4 className="font-semibold text-base">Campanha selecionada</h4>
               </div>
-              <div className="space-y-3 max-h-[400px] overflow-y-auto">
-                <div className="grid grid-cols-[auto_2fr_1fr] gap-2 text-xs font-medium text-muted-foreground pb-2 border-b">
-                  <span></span>
-                  <span>ANÚNCIO</span>
-                  <span className="text-right">PREÇO</span>
-                </div>
-{sourceItems
-                  .filter((item) => {
-                    // Excluir itens que já estão "started" no destino
-                    const targetItem = targetItems.find(t => t.id === item.id);
-                    return !targetItem || targetItem.status !== 'started';
-                  })
-                  .map((item) => {
-                  const sourceItem = sourceItems.find(s => s.id === item.id);
-                  if (!sourceItem) return null;
-                  
-                  const currentItem = itemsToAdd.find(i => i.id === item.id);
-                  const targetPrice = roundValues 
-                    ? Math.round(currentItem?.price || sourceItem.price)
-                    : (currentItem?.price || sourceItem.price);
-                  
-                  const discount = ((sourceItem.original_price - targetPrice) / sourceItem.original_price * 100).toFixed(2);
-                  const profit = (targetPrice - (sourceItem.original_price * 0.7)).toFixed(2);
-                  const profitPercent = ((parseFloat(profit) / sourceItem.original_price) * 100).toFixed(2);
-                  
-                  return (
-                    <div key={item.id} className="border-b pb-3">
-                      <div className="grid grid-cols-[auto_2fr_1fr] gap-2 items-center">
-                        <Checkbox 
-                          checked={currentItem?.selected ?? true}
-                          onCheckedChange={() => toggleItemSelection(item.id)}
-                        />
-                        <div className="flex items-center gap-2">
-                          <img
-                            src={item.thumbnail}
-                            alt={item.title}
-                            className="w-12 h-12 object-cover rounded"
-                          />
-                          <div className="min-w-0">
-                            <p className="text-sm font-medium text-primary truncate">{item.title}</p>
-                            <p className="text-xs text-muted-foreground">#{item.id}</p>
+              <div className="p-4">
+                <div className="space-y-2 max-h-[500px] overflow-y-auto pr-2">
+                  <div className="grid grid-cols-12 gap-3 text-xs font-semibold text-muted-foreground pb-3 border-b sticky top-0 bg-background">
+                    <span className="col-span-1"></span>
+                    <span className="col-span-5">ANÚNCIO</span>
+                    <span className="col-span-3 text-right">PREÇO</span>
+                    <span className="col-span-3 text-right">DESC./LUCRO</span>
+                  </div>
+                  {sourceItems
+                    .filter((item) => {
+                      const targetItem = targetItems.find(t => t.id === item.id);
+                      return !targetItem || targetItem.status !== 'started';
+                    })
+                    .map((item) => {
+                      const sourceItem = sourceItems.find(s => s.id === item.id);
+                      if (!sourceItem) return null;
+                      
+                      const currentItem = itemsToAdd.find(i => i.id === item.id);
+                      const targetPrice = roundValues 
+                        ? Math.round(currentItem?.price || sourceItem.price)
+                        : (currentItem?.price || sourceItem.price);
+                      
+                      const discount = ((sourceItem.original_price - targetPrice) / sourceItem.original_price * 100).toFixed(2);
+                      const profit = (targetPrice - (sourceItem.original_price * 0.7)).toFixed(2);
+                      const profitPercent = ((parseFloat(profit) / sourceItem.original_price) * 100).toFixed(2);
+                      
+                      return (
+                        <div key={item.id} className="grid grid-cols-12 gap-3 items-start py-3 border-b hover:bg-muted/50 transition-colors">
+                          <div className="col-span-1 flex items-start pt-1">
+                            <Checkbox 
+                              checked={currentItem?.selected ?? true}
+                              onCheckedChange={() => toggleItemSelection(item.id)}
+                            />
+                          </div>
+                          <div className="col-span-5 flex items-start gap-2 min-w-0">
+                            <img
+                              src={item.thumbnail}
+                              alt={item.title}
+                              className="w-10 h-10 object-cover rounded flex-shrink-0"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="text-xs font-medium text-foreground line-clamp-2 leading-tight">{item.title}</p>
+                              <p className="text-[10px] text-muted-foreground mt-0.5">#{item.id}</p>
+                            </div>
+                          </div>
+                          <div className="col-span-3">
+                            <Input
+                              type="number"
+                              step="0.01"
+                              value={targetPrice.toFixed(2)}
+                              onChange={(e) => updateItemPrice(item.id, parseFloat(e.target.value) || 0)}
+                              className="h-9 text-sm text-right font-medium"
+                              disabled={!currentItem?.selected}
+                            />
+                          </div>
+                          <div className="col-span-3 text-right space-y-1">
+                            <p className="text-xs font-medium text-green-600">
+                              {discount}%
+                            </p>
+                            <p className="text-[10px] text-green-600 leading-tight">
+                              R$ {profit}<br />({profitPercent}%)
+                            </p>
                           </div>
                         </div>
-                         <Input
-                          type="number"
-                          step="0.01"
-                          value={targetPrice.toFixed(2)}
-                          onChange={(e) => updateItemPrice(item.id, parseFloat(e.target.value) || 0)}
-                          className="h-8 text-right"
-                          disabled={!currentItem?.selected}
-                        />
-                      </div>
-                      <div className="mt-2 ml-6 text-xs space-y-1">
-                        <p className="text-green-600">Desconto: {discount}%</p>
-                        <p className="text-green-600">
-                          Lucro: R$ {profit} ({profitPercent}%)
-                        </p>
-                      </div>
-                    </div>
-                  );
-                })}
+                      );
+                    })}
+                </div>
               </div>
             </Card>
           </div>
