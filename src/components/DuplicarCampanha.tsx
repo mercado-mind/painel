@@ -13,7 +13,13 @@ import {
 } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
-import { Loader2 } from "lucide-react";
+import { Loader2, AlertTriangle } from "lucide-react";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 
 interface Campaign {
   id: string;
@@ -39,6 +45,18 @@ interface ItemToAdd {
   selected: boolean;
 }
 
+interface PriceValidation {
+  status: string;
+  price?: number;
+  original_price?: number;
+  min_discounted_price?: number;
+  max_discounted_price?: number;
+  suggested_discounted_price?: number;
+  meli_percentage?: number;
+  seller_percentage?: number;
+  offer_id?: string;
+}
+
 interface DuplicarCampanhaProps {
   selectedOwnerId: string;
   onClose: () => void;
@@ -60,6 +78,7 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
   const [targetItems, setTargetItems] = useState<CampaignItem[]>([]);
   const [itemsToAdd, setItemsToAdd] = useState<ItemToAdd[]>([]);
   const [roundValues, setRoundValues] = useState(false);
+  const [priceValidations, setPriceValidations] = useState<Record<string, PriceValidation>>({});
 
   // Initialize itemsToAdd when source and target items are loaded
   useEffect(() => {
@@ -165,13 +184,18 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
       const selected = campaigns.find(c => c.id === targetCampaignId);
       setTargetCampaign(selected || null);
       
-      // Load both campaign items
+      // Load both campaign items and price validations
       setLoading(true);
       try {
         await Promise.all([
           loadCampaignItems(sourceCampaignId, true),
           loadCampaignItems(targetCampaignId, false)
         ]);
+        
+        // Load price validations for target campaign
+        if (selected) {
+          await loadPriceValidations(targetCampaignId, selected.type);
+        }
       } finally {
         setLoading(false);
       }
@@ -280,6 +304,72 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
         item.id === itemId ? { ...item, selected: !item.selected } : item
       )
     );
+  };
+
+  const loadPriceValidations = async (campaignId: string, campaignType: string) => {
+    try {
+      const { data, error } = await supabase.functions.invoke("ml-get-promotion-validation", {
+        body: {
+          owner_id: selectedOwnerId,
+          promotion_id: campaignId,
+          promotion_type: campaignType
+        },
+      });
+
+      if (error) throw error;
+
+      console.log('Price validations:', data);
+      setPriceValidations(data.validations || {});
+    } catch (error: any) {
+      console.error('Erro ao carregar validações de preço:', error);
+      // Don't show error toast, validations are optional
+    }
+  };
+
+  const canChangePriceFreely = (campaignType: string) => {
+    return ['DEAL', 'DOD', 'LIGHTNING', 'SELLER_CAMPAIGN'].includes(campaignType);
+  };
+
+  const isPriceDefinedByML = (campaignType: string) => {
+    return ['MARKETPLACE_CAMPAIGN', 'VOLUME', 'SMART', 'PRICE_MATCHING'].includes(campaignType);
+  };
+
+  const getPriceWarning = (itemId: string, sourcePrice: number, sourceOriginalPrice: number) => {
+    const validation = priceValidations[itemId];
+    if (!validation) return null;
+
+    const warnings: string[] = [];
+
+    // Check min/max range
+    if (validation.min_discounted_price !== undefined && validation.max_discounted_price !== undefined) {
+      if (sourcePrice < validation.min_discounted_price || sourcePrice > validation.max_discounted_price) {
+        const suggested = validation.suggested_discounted_price || validation.min_discounted_price;
+        warnings.push(
+          `Valor fora do intervalo R$ ${validation.min_discounted_price.toFixed(2)} - R$ ${validation.max_discounted_price.toFixed(2)}. Valor sugerido: R$ ${suggested.toFixed(2)}`
+        );
+      }
+    }
+
+    // Check if target campaign has different price and ML defines it
+    if (targetCampaign && isPriceDefinedByML(targetCampaign.type)) {
+      if (validation.price !== undefined && Math.abs(validation.price - sourcePrice) > 0.01) {
+        warnings.push(
+          `Atenção: Esta campanha do tipo ${targetCampaign.type} tem preço definido pelo ML (R$ ${validation.price.toFixed(2)}). Seu preço de origem é R$ ${sourcePrice.toFixed(2)}.`
+        );
+      }
+    }
+
+    return warnings.length > 0 ? warnings.join('\n\n') : null;
+  };
+
+  const getMeliReturn = (itemId: string, originalPrice: number) => {
+    const validation = priceValidations[itemId];
+    if (!validation || !validation.meli_percentage || validation.meli_percentage < 0.1) {
+      return null;
+    }
+
+    const meliReturn = originalPrice * (validation.meli_percentage / 100);
+    return meliReturn;
   };
 
   return (
@@ -477,43 +567,69 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
                       const profit = (targetPrice - (sourceItem.original_price * 0.7)).toFixed(2);
                       const profitPercent = ((parseFloat(profit) / sourceItem.original_price) * 100).toFixed(2);
                       
+                      const priceWarning = getPriceWarning(item.id, targetPrice, sourceItem.original_price);
+                      const meliReturn = getMeliReturn(item.id, sourceItem.original_price);
+                      
                       return (
-                        <div key={item.id} className="grid grid-cols-12 gap-3 items-start py-3 border-b hover:bg-muted/50 transition-colors">
-                          <div className="col-span-1 flex items-start pt-1">
-                            <Checkbox 
-                              checked={currentItem?.selected ?? true}
-                              onCheckedChange={() => toggleItemSelection(item.id)}
-                            />
-                          </div>
-                          <div className="col-span-5 flex items-start gap-2 min-w-0">
-                            <img
-                              src={item.thumbnail}
-                              alt={item.title}
-                              className="w-10 h-10 object-cover rounded flex-shrink-0"
-                            />
-                            <div className="min-w-0 flex-1">
-                              <p className="text-xs font-medium text-foreground line-clamp-2 leading-tight">{item.title}</p>
-                              <p className="text-[10px] text-muted-foreground mt-0.5">#{item.id}</p>
+                        <div key={item.id} className="space-y-2">
+                          <div className="grid grid-cols-12 gap-3 items-start py-3 border-b hover:bg-muted/50 transition-colors">
+                            <div className="col-span-1 flex items-start pt-1">
+                              <Checkbox 
+                                checked={currentItem?.selected ?? true}
+                                onCheckedChange={() => toggleItemSelection(item.id)}
+                              />
+                            </div>
+                            <div className="col-span-5 flex items-start gap-2 min-w-0">
+                              <img
+                                src={item.thumbnail}
+                                alt={item.title}
+                                className="w-10 h-10 object-cover rounded flex-shrink-0"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-start gap-1">
+                                  <p className="text-xs font-medium text-foreground line-clamp-2 leading-tight flex-1">{item.title}</p>
+                                  {priceWarning && (
+                                    <TooltipProvider>
+                                      <Tooltip>
+                                        <TooltipTrigger asChild>
+                                          <AlertTriangle className="w-4 h-4 text-yellow-500 flex-shrink-0 mt-0.5" />
+                                        </TooltipTrigger>
+                                        <TooltipContent className="max-w-xs whitespace-pre-wrap">
+                                          <p>{priceWarning}</p>
+                                        </TooltipContent>
+                                      </Tooltip>
+                                    </TooltipProvider>
+                                  )}
+                                </div>
+                                <p className="text-[10px] text-muted-foreground mt-0.5">#{item.id}</p>
+                              </div>
+                            </div>
+                            <div className="col-span-3">
+                              <Input
+                                type="number"
+                                step="0.01"
+                                value={targetPrice.toFixed(2)}
+                                onChange={(e) => updateItemPrice(item.id, parseFloat(e.target.value) || 0)}
+                                className="h-9 text-sm text-right font-medium"
+                                disabled={!currentItem?.selected}
+                              />
+                            </div>
+                            <div className="col-span-3 text-right space-y-1">
+                              <p className="text-xs font-medium text-green-600">
+                                {discount}%
+                              </p>
+                              <p className="text-[10px] text-green-600 leading-tight">
+                                R$ {profit}<br />({profitPercent}%)
+                              </p>
                             </div>
                           </div>
-                          <div className="col-span-3">
-                            <Input
-                              type="number"
-                              step="0.01"
-                              value={targetPrice.toFixed(2)}
-                              onChange={(e) => updateItemPrice(item.id, parseFloat(e.target.value) || 0)}
-                              className="h-9 text-sm text-right font-medium"
-                              disabled={!currentItem?.selected}
-                            />
-                          </div>
-                          <div className="col-span-3 text-right space-y-1">
-                            <p className="text-xs font-medium text-green-600">
-                              {discount}%
-                            </p>
-                            <p className="text-[10px] text-green-600 leading-tight">
-                              R$ {profit}<br />({profitPercent}%)
-                            </p>
-                          </div>
+                          {meliReturn !== null && (
+                            <div className="ml-12 -mt-2 mb-2">
+                              <p className="text-xs text-green-500 bg-green-50 dark:bg-green-950/30 px-2 py-1 rounded inline-block">
+                                O Mercado Livre retornará R$ {meliReturn.toFixed(2)}
+                              </p>
+                            </div>
+                          )}
                         </div>
                       );
                     })}
