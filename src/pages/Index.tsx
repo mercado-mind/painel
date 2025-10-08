@@ -70,6 +70,9 @@ const Index = () => {
   const [duplicateItemId, setDuplicateItemId] = useState<string | null>(null);
   const [duplicateItemTitle, setDuplicateItemTitle] = useState("");
   const [newTitle, setNewTitle] = useState("");
+  const [longTail, setLongTail] = useState("");
+  const [successDialogOpen, setSuccessDialogOpen] = useState(false);
+  const [successData, setSuccessData] = useState<{ mlb: string; permalink: string } | null>(null);
   const [missingAttributesDialog, setMissingAttributesDialog] = useState<{
     open: boolean;
     attributes: any[];
@@ -264,6 +267,7 @@ const Index = () => {
     setDuplicateItemId(itemId);
     setDuplicateItemTitle(itemTitle);
     setNewTitle(itemTitle);
+    setLongTail("");
     setDuplicateDialogOpen(true);
   };
 
@@ -287,6 +291,7 @@ const Index = () => {
         item_id: itemId,
         new_title: titleToUse,
       };
+      if (longTail.trim()) body.long_tail = longTail.trim();
       if (manualAttributes) body.manual_attributes = manualAttributes;
 
       const { data, error } = await supabase.functions.invoke("ml-duplicate-item", {
@@ -332,14 +337,17 @@ const Index = () => {
         return;
       }
 
-      toast({
-        title: "Sucesso",
-        description: `Anúncio duplicado com sucesso! ID: ${data.new_item_id}`,
+      // Show success dialog with MLB and permalink
+      setSuccessData({
+        mlb: data.new_item_id,
+        permalink: data.permalink || `https://produto.mercadolivre.com.br/${data.new_item_id}`
       });
+      setSuccessDialogOpen(true);
 
       setDuplicateDialogOpen(false);
       setDuplicateItemId(null);
       setNewTitle("");
+      setLongTail("");
       setMissingAttributesDialog({ open: false, attributes: [], itemId: "", newTitle: "" });
       await fetchListings();
     } catch (error: any) {
@@ -620,6 +628,18 @@ const Index = () => {
                   {newTitle.length}/60 caracteres
                 </p>
               </div>
+              <div className="space-y-2">
+                <Label htmlFor="long-tail">Calda Longa</Label>
+                <Input
+                  id="long-tail"
+                  value={longTail}
+                  onChange={(e) => setLongTail(e.target.value)}
+                  placeholder="Digite a calda longa (MODEL ou LINE)"
+                />
+                <p className="text-xs text-muted-foreground">
+                  Será usado para preencher MODEL ou LINE (prioridade MODEL)
+                </p>
+              </div>
             </div>
             <div className="flex justify-end gap-2">
               <Button
@@ -741,6 +761,73 @@ const Index = () => {
                 )}
               </Button>
             </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={successDialogOpen} onOpenChange={setSuccessDialogOpen}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <CheckCircle className="h-5 w-5 text-green-600" />
+                Anúncio Duplicado com Sucesso!
+              </DialogTitle>
+              <DialogDescription>
+                O anúncio foi criado e já está disponível no Mercado Livre
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-4 py-4">
+              <div className="space-y-2">
+                <Label>MLB do Produto</Label>
+                <div className="flex gap-2">
+                  <Input
+                    value={successData?.mlb || ""}
+                    readOnly
+                    className="bg-muted"
+                  />
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    onClick={() => {
+                      navigator.clipboard.writeText(successData?.mlb || "");
+                      toast({ title: "MLB copiado!" });
+                    }}
+                  >
+                    <Copy className="h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
+              <div className="space-y-2">
+                <Label>Link do Anúncio</Label>
+                <div className="flex gap-2">
+                  <Input
+                    value={successData?.permalink || ""}
+                    readOnly
+                    className="bg-muted"
+                  />
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    onClick={() => {
+                      navigator.clipboard.writeText(successData?.permalink || "");
+                      toast({ title: "Link copiado!" });
+                    }}
+                  >
+                    <Copy className="h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="outline"
+                onClick={() => window.open(successData?.permalink || "", "_blank")}
+              >
+                Ver Anúncio
+              </Button>
+              <Button onClick={() => setSuccessDialogOpen(false)}>
+                Fechar
+              </Button>
+            </div>
           </DialogContent>
         </Dialog>
           </div>

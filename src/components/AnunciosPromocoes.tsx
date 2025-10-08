@@ -37,6 +37,7 @@ interface ListingItem {
   status?: string;
   sku?: string;
   date_created?: string;
+  catalog_listing?: boolean;
 }
 
 interface AnunciosPromocoesProps {
@@ -48,6 +49,7 @@ interface AnunciosPromocoesProps {
 export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: AnunciosPromocoesProps) {
   const { toast } = useToast();
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [editDialogOpen, setEditDialogOpen] = useState(false);
   const [selectedItem, setSelectedItem] = useState<ListingItem | null>(null);
   const [editTitle, setEditTitle] = useState("");
@@ -288,6 +290,25 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     }
   };
 
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await onRefresh();
+      toast({
+        title: "Atualizado com sucesso",
+        description: "Os anúncios foram recarregados",
+      });
+    } catch (error: any) {
+      toast({
+        title: "Erro ao atualizar",
+        description: error.message,
+        variant: "destructive",
+      });
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
   const translateErrorMessage = (message: string): string => {
     const translations: { [key: string]: string } = {
       "Is not possible to activate an item without stock.": "Não é possível ativar um item sem estoque.",
@@ -385,6 +406,19 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                 className="pl-8"
               />
             </div>
+            <Button
+              variant="outline"
+              size="icon"
+              onClick={handleRefresh}
+              disabled={refreshing}
+              title="Atualizar anúncios"
+            >
+              {refreshing ? (
+                <span className="animate-spin">⟳</span>
+              ) : (
+                "⟳"
+              )}
+            </Button>
           </div>
           <div className="grid gap-4">
             {filteredListings.map((item) => (
@@ -403,6 +437,11 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                       <span className="text-xs text-muted-foreground">MLB: {item.id}</span>
                       {item.sku && (
                         <span className="text-xs text-muted-foreground">SKU: {item.sku}</span>
+                      )}
+                      {item.catalog_listing !== undefined && (
+                        <span className={`text-xs px-2 py-0.5 rounded ${item.catalog_listing ? 'bg-blue-100 text-blue-700' : 'bg-gray-100 text-gray-700'}`}>
+                          {item.catalog_listing ? 'Catálogo' : 'Não Catálogo'}
+                        </span>
                       )}
                     </div>
                     {item.price && (

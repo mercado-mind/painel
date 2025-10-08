@@ -36,13 +36,13 @@ serve(async (req) => {
   }
 
   try {
-    const { owner_id, item_id, new_title, gtin, manual_attributes } = await req.json();
+    const { owner_id, item_id, new_title, gtin, manual_attributes, long_tail } = await req.json();
 
     if (!owner_id || !item_id || !new_title) {
       throw new Error("owner_id, item_id, and new_title are required");
     }
 
-    console.log(`Duplicating item ${item_id} with new title: ${new_title}`, manual_attributes ? 'with manual attributes' : '');
+    console.log(`Duplicating item ${item_id} with new title: ${new_title}`, manual_attributes ? 'with manual attributes' : '', long_tail ? `with long_tail: ${long_tail}` : '');
 
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
@@ -458,6 +458,27 @@ serve(async (req) => {
 
       payload.attributes = filtered;
       console.log(`Final attributes: ${payload.attributes.length} (original: ${itemData.attributes.length})`);
+      
+      // Apply long_tail to MODEL or LINE (priority MODEL > LINE)
+      if (long_tail && typeof long_tail === 'string' && long_tail.trim().length > 0) {
+        console.log(`Applying long_tail: ${long_tail}`);
+        
+        // First try MODEL
+        const modelIndex = payload.attributes.findIndex((a: any) => a.id === 'MODEL');
+        if (modelIndex >= 0) {
+          payload.attributes[modelIndex].value_name = long_tail.trim();
+          console.log(`✅ Applied long_tail to MODEL: ${long_tail}`);
+        } else {
+          // If MODEL not found, try LINE
+          const lineIndex = payload.attributes.findIndex((a: any) => a.id === 'LINE');
+          if (lineIndex >= 0) {
+            payload.attributes[lineIndex].value_name = long_tail.trim();
+            console.log(`✅ Applied long_tail to LINE: ${long_tail}`);
+          } else {
+            console.log(`⚠️ Neither MODEL nor LINE found in attributes, long_tail not applied`);
+          }
+        }
+      }
     }
 
     // Add variations if the item has them
@@ -851,6 +872,7 @@ serve(async (req) => {
 
     const newItem = await createResponse.json();
     console.log(`New item created successfully: ${newItem.id}`);
+    console.log(`Permalink: ${newItem.permalink || 'Not available'}`);
 
     // 6. Add description if available
     if (description) {

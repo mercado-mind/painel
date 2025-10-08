@@ -142,6 +142,7 @@ serve(async (req) => {
             status: itemData.status,
             sku: sku,
             date_created: itemData.date_created,
+            catalog_listing: itemData.catalog_listing || false,
           });
         }
       } catch (error) {
