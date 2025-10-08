@@ -38,6 +38,7 @@ interface ListingItem {
   sku?: string;
   date_created?: string;
   catalog_listing?: boolean;
+  permalink?: string;
 }
 
 interface AnunciosPromocoesProps {
@@ -399,7 +400,9 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     <>
       <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as "anuncios" | "promocoes")} className="w-full">
         <TabsList className="grid w-full grid-cols-2">
-          <TabsTrigger value="anuncios">Anúncios</TabsTrigger>
+          <TabsTrigger value="anuncios">
+            Anúncios ({filteredListings.length})
+          </TabsTrigger>
           <TabsTrigger value="promocoes">Promoções</TabsTrigger>
         </TabsList>
 
@@ -469,7 +472,14 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                     />
                   )}
                   <div className="flex-1">
-                    <h3 className="font-semibold text-sm">{item.title}</h3>
+                    <a 
+                      href={item.permalink || `https://produto.mercadolivre.com.br/MLB-${item.id}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="hover:underline hover:text-primary transition-colors"
+                    >
+                      <h3 className="font-semibold text-sm">{item.title}</h3>
+                    </a>
                     <div className="flex flex-wrap gap-2 mt-1">
                       <span className="text-xs text-muted-foreground">MLB: {item.id}</span>
                       {item.sku && (

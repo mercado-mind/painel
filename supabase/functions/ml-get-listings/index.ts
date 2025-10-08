@@ -164,6 +164,7 @@ serve(async (req) => {
             sku: sku,
             date_created: itemData.date_created,
             catalog_listing: itemData.catalog_listing || false,
+            permalink: itemData.permalink || `https://produto.mercadolivre.com.br/MLB-${itemData.id}`,
           });
         }
       } catch (error) {

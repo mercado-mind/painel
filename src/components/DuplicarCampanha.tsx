@@ -85,15 +85,23 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
   useEffect(() => {
     if (sourceItems.length > 0) {
       const availableItems = sourceItems.filter(item => {
-        // Check if item is not started in target campaign
         const targetItem = targetItems.find(t => t.id === item.id);
-        const isStartedInTarget = targetItem && targetItem.status === 'started';
         
-        // Check if item is eligible (candidate) in target campaign
-        const isEligible = eligibleItems.includes(item.id);
+        // If item is in target campaign
+        if (targetItem) {
+          // Only include if status is 'candidate' (not 'started')
+          return targetItem.status === 'candidate';
+        }
         
-        // Show only items that are eligible and not already started
-        return !isStartedInTarget && isEligible;
+        // If item is NOT in target campaign, check if it's eligible
+        // For SMART/UNHEALTHY_STOCK campaigns, eligibleItems will be empty
+        // In that case, consider all items as eligible
+        if (eligibleItems.length === 0 && targetCampaign?.type && 
+            (targetCampaign.type === 'SMART' || targetCampaign.type === 'UNHEALTHY_STOCK')) {
+          return true; // All items are eligible for SMART/UNHEALTHY_STOCK
+        }
+        
+        return eligibleItems.includes(item.id);
       });
 
       setItemsToAdd(availableItems.map(item => ({
@@ -104,7 +112,7 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
     } else {
       setItemsToAdd([]);
     }
-  }, [sourceItems, targetItems, eligibleItems]);
+  }, [sourceItems, targetItems, eligibleItems, targetCampaign]);
 
   const loadCampaigns = async () => {
     setLoading(true);
@@ -541,18 +549,8 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Source Campaign Items */}
             <Card className="p-0 overflow-hidden">
-              <div className="bg-primary text-primary-foreground p-4 flex justify-between items-center">
-                <h4 className="font-semibold text-base">
-                  Campanha a ser duplicada
-                  <span className="ml-2 text-sm font-normal opacity-90">
-                    ({sourceItems.filter((item) => {
-                      const targetItem = targetItems.find(t => t.id === item.id);
-                      const isStartedInTarget = targetItem && targetItem.status === 'started';
-                      const isEligible = eligibleItems.includes(item.id);
-                      return !isStartedInTarget && isEligible;
-                    }).length} anúncios)
-                  </span>
-                </h4>
+              <div className="bg-primary text-primary-foreground p-4">
+                <h4 className="font-semibold text-base">Campanha a ser duplicada</h4>
               </div>
               <div className="p-4">
                 <div className="space-y-2 max-h-[500px] overflow-y-auto pr-2">
@@ -601,12 +599,7 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
             {/* Target Campaign Items */}
             <Card className="p-0 overflow-hidden">
               <div className="bg-primary text-primary-foreground p-4 flex justify-between items-center">
-                <h4 className="font-semibold text-base">
-                  Campanha selecionada
-                  <span className="ml-2 text-sm font-normal opacity-90">
-                    ({itemsToAdd.length} anúncios)
-                  </span>
-                </h4>
+                <h4 className="font-semibold text-base">Campanha selecionada</h4>
                 <Button
                   variant="secondary"
                   size="sm"

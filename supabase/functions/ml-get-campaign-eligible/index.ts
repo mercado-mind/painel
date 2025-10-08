@@ -69,25 +69,35 @@ Deno.serve(async (req) => {
       }
     );
 
+    let items = [];
+
     if (!response.ok) {
       const errorText = await response.text();
       console.error('Failed to fetch eligible items:', response.status, errorText);
-      throw new Error(`Failed to fetch eligible items: ${response.status}`);
+      
+      // If 404, this campaign type (SMART/UNHEALTHY_STOCK) doesn't support eligible_items endpoint
+      // Return empty array - frontend will handle using campaign items instead
+      if (response.status === 404) {
+        console.info('Eligible items endpoint not available for this campaign type (likely SMART/UNHEALTHY_STOCK), returning empty array');
+        items = [];
+      } else {
+        throw new Error(`Failed to fetch eligible items: ${response.status}`);
+      }
+    } else {
+      const data = await response.json();
+      console.info('Eligible items fetched:', data);
+
+      // Transform to simpler format
+      items = (data.results || []).map((item: any) => ({
+        id: item.id,
+        title: item.title,
+        price: item.price,
+        available_quantity: item.available_quantity,
+        thumbnail: item.thumbnail
+      }));
+
+      console.info(`Processed ${items.length} eligible items`);
     }
-
-    const data = await response.json();
-    console.info('Eligible items fetched:', data);
-
-    // Transform to simpler format
-    const items = (data.results || []).map((item: any) => ({
-      id: item.id,
-      title: item.title,
-      price: item.price,
-      available_quantity: item.available_quantity,
-      thumbnail: item.thumbnail
-    }));
-
-    console.info(`Processed ${items.length} eligible items`);
 
     return new Response(
       JSON.stringify({ campaign_id, items }),
