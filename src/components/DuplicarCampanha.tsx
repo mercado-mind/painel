@@ -76,6 +76,7 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
   
   const [sourceItems, setSourceItems] = useState<CampaignItem[]>([]);
   const [targetItems, setTargetItems] = useState<CampaignItem[]>([]);
+  const [eligibleItems, setEligibleItems] = useState<string[]>([]);
   const [itemsToAdd, setItemsToAdd] = useState<ItemToAdd[]>([]);
   const [roundValues, setRoundValues] = useState(false);
   const [priceValidations, setPriceValidations] = useState<Record<string, PriceValidation>>({});
@@ -84,8 +85,15 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
   useEffect(() => {
     if (sourceItems.length > 0) {
       const availableItems = sourceItems.filter(item => {
+        // Check if item is not started in target campaign
         const targetItem = targetItems.find(t => t.id === item.id);
-        return !targetItem || targetItem.status !== 'started';
+        const isStartedInTarget = targetItem && targetItem.status === 'started';
+        
+        // Check if item is eligible (candidate) in target campaign
+        const isEligible = eligibleItems.includes(item.id);
+        
+        // Show only items that are eligible and not already started
+        return !isStartedInTarget && isEligible;
       });
 
       setItemsToAdd(availableItems.map(item => ({
@@ -96,7 +104,7 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
     } else {
       setItemsToAdd([]);
     }
-  }, [sourceItems, targetItems]);
+  }, [sourceItems, targetItems, eligibleItems]);
 
   const loadCampaigns = async () => {
     setLoading(true);
@@ -158,6 +166,30 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
     }
   };
 
+  const loadEligibleItems = async (campaignId: string) => {
+    try {
+      const { data, error } = await supabase.functions.invoke("ml-get-campaign-eligible", {
+        body: {
+          owner_id: selectedOwnerId,
+          campaign_id: campaignId
+        },
+      });
+
+      if (error) throw error;
+
+      console.log('Itens elegíveis:', data);
+      const itemIds = (data.items || []).map((item: any) => item.id);
+      setEligibleItems(itemIds);
+    } catch (error: any) {
+      console.error('Erro ao carregar itens elegíveis:', error);
+      toast({
+        title: "Erro ao carregar itens elegíveis",
+        description: error.message,
+        variant: "destructive",
+      });
+    }
+  };
+
   const handleNextStep = async () => {
     if (step === 1) {
       await loadCampaigns();
@@ -184,12 +216,13 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
       const selected = campaigns.find(c => c.id === targetCampaignId);
       setTargetCampaign(selected || null);
       
-      // Load both campaign items and price validations
+      // Load campaign items, eligible items and price validations
       setLoading(true);
       try {
         await Promise.all([
           loadCampaignItems(sourceCampaignId, true),
-          loadCampaignItems(targetCampaignId, false)
+          loadCampaignItems(targetCampaignId, false),
+          loadEligibleItems(targetCampaignId)
         ]);
         
         // Load price validations for target campaign
@@ -511,7 +544,19 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
                     <span className="col-span-3 text-right">PREÇO ORIG.</span>
                     <span className="col-span-3 text-right">PREÇO ATUAL</span>
                   </div>
-                  {sourceItems.map((item) => (
+                  {sourceItems
+                    .filter((item) => {
+                      // Check if item is not started in target campaign
+                      const targetItem = targetItems.find(t => t.id === item.id);
+                      const isStartedInTarget = targetItem && targetItem.status === 'started';
+                      
+                      // Check if item is eligible (candidate) in target campaign
+                      const isEligible = eligibleItems.includes(item.id);
+                      
+                      // Show only items that are eligible and not already started
+                      return !isStartedInTarget && isEligible;
+                    })
+                    .map((item) => (
                     <div key={item.id} className="grid grid-cols-12 gap-3 items-start py-3 border-b hover:bg-muted/50 transition-colors">
                       <div className="col-span-6 flex items-start gap-2 min-w-0">
                         <img
@@ -551,8 +596,15 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
                   </div>
                   {sourceItems
                     .filter((item) => {
+                      // Check if item is not started in target campaign
                       const targetItem = targetItems.find(t => t.id === item.id);
-                      return !targetItem || targetItem.status !== 'started';
+                      const isStartedInTarget = targetItem && targetItem.status === 'started';
+                      
+                      // Check if item is eligible (candidate) in target campaign
+                      const isEligible = eligibleItems.includes(item.id);
+                      
+                      // Show only items that are eligible and not already started
+                      return !isStartedInTarget && isEligible;
                     })
                     .map((item) => {
                       const sourceItem = sourceItems.find(s => s.id === item.id);
@@ -642,7 +694,9 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
             <p className="text-sm text-muted-foreground">
               <span className="font-semibold">{itemsToAdd.filter(i => i.selected).length}</span> de <span className="font-semibold">{sourceItems.filter(item => {
                 const targetItem = targetItems.find(t => t.id === item.id);
-                return !targetItem || targetItem.status !== 'started';
+                const isStartedInTarget = targetItem && targetItem.status === 'started';
+                const isEligible = eligibleItems.includes(item.id);
+                return !isStartedInTarget && isEligible;
               }).length}</span> anúncios selecionados
             </p>
           </div>
