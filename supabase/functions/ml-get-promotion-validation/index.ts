@@ -17,11 +17,11 @@ Deno.serve(async (req) => {
 
     const { owner_id, promotion_id, promotion_type } = await req.json();
 
-    if (!owner_id || !promotion_id || !promotion_type) {
-      throw new Error('owner_id, promotion_id and promotion_type are required');
+    if (!owner_id || !promotion_id) {
+      throw new Error('owner_id and promotion_id are required');
     }
 
-    console.info('Fetching promotion validation for:', promotion_id, 'type:', promotion_type);
+    console.info('Fetching promotion validation for:', promotion_id, 'type:', promotion_type || 'not specified');
 
     // Get access token for this owner
     const { data: tokenData, error: tokenError } = await supabase
@@ -59,8 +59,9 @@ Deno.serve(async (req) => {
 
     // Fetch promotion validation from Mercado Livre API
     console.info('Calling promotion validation endpoint...');
+    const typeParam = promotion_type ? `&promotion_type=${promotion_type}` : '';
     const response = await fetch(
-      `https://api.mercadolibre.com/seller-promotions/promotions/${promotion_id}/items?promotion_type=${promotion_type}&app_version=v2`,
+      `https://api.mercadolibre.com/seller-promotions/promotions/${promotion_id}/items?app_version=v2${typeParam}`,
       {
         headers: {
           'Authorization': `Bearer ${accessToken}`,
@@ -72,6 +73,19 @@ Deno.serve(async (req) => {
     if (!response.ok) {
       const errorText = await response.text();
       console.error('Failed to fetch promotion validation:', response.status, errorText);
+      
+      // If it's a 400 or 404, return empty validations instead of throwing error
+      if (response.status === 400 || response.status === 404) {
+        console.info('Validation not available for this campaign, returning empty validations');
+        return new Response(
+          JSON.stringify({ promotion_id, validations: {} }),
+          { 
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+            status: 200 
+          }
+        );
+      }
+      
       throw new Error(`Failed to fetch promotion validation: ${response.status}`);
     }
 

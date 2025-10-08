@@ -339,6 +339,13 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
     );
   };
 
+  const toggleSelectAll = () => {
+    const allSelected = itemsToAdd.every(item => item.selected);
+    setItemsToAdd(items =>
+      items.map(item => ({ ...item, selected: !allSelected }))
+    );
+  };
+
   const loadPriceValidations = async (campaignId: string, campaignType: string) => {
     try {
       const { data, error } = await supabase.functions.invoke("ml-get-promotion-validation", {
@@ -534,8 +541,18 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Source Campaign Items */}
             <Card className="p-0 overflow-hidden">
-              <div className="bg-primary text-primary-foreground p-4">
-                <h4 className="font-semibold text-base">Campanha a ser duplicada</h4>
+              <div className="bg-primary text-primary-foreground p-4 flex justify-between items-center">
+                <h4 className="font-semibold text-base">
+                  Campanha a ser duplicada
+                  <span className="ml-2 text-sm font-normal opacity-90">
+                    ({sourceItems.filter((item) => {
+                      const targetItem = targetItems.find(t => t.id === item.id);
+                      const isStartedInTarget = targetItem && targetItem.status === 'started';
+                      const isEligible = eligibleItems.includes(item.id);
+                      return !isStartedInTarget && isEligible;
+                    }).length} anúncios)
+                  </span>
+                </h4>
               </div>
               <div className="p-4">
                 <div className="space-y-2 max-h-[500px] overflow-y-auto pr-2">
@@ -583,8 +600,21 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
 
             {/* Target Campaign Items */}
             <Card className="p-0 overflow-hidden">
-              <div className="bg-primary text-primary-foreground p-4">
-                <h4 className="font-semibold text-base">Campanha selecionada</h4>
+              <div className="bg-primary text-primary-foreground p-4 flex justify-between items-center">
+                <h4 className="font-semibold text-base">
+                  Campanha selecionada
+                  <span className="ml-2 text-sm font-normal opacity-90">
+                    ({itemsToAdd.length} anúncios)
+                  </span>
+                </h4>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={toggleSelectAll}
+                  className="text-xs h-7"
+                >
+                  {itemsToAdd.every(item => item.selected) ? 'Desmarcar todos' : 'Selecionar todos'}
+                </Button>
               </div>
               <div className="p-4">
                 <div className="space-y-2 max-h-[500px] overflow-y-auto pr-2">
