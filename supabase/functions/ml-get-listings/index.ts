@@ -91,23 +91,44 @@ serve(async (req) => {
     console.log("User ID:", userId);
     console.log("Fetching listings...");
 
-    // Get all listings (active and paused)
+    // Get all listings (active and paused) with pagination
     const statusesToFetch = ['active', 'paused'];
     let allItemIds: string[] = [];
     
     for (const status of statusesToFetch) {
-      const listingsResponse = await fetch(
-        `https://api.mercadolibre.com/users/${userId}/items/search?status=${status}`,
-        {
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-          },
-        }
-      );
+      let offset = 0;
+      const limit = 50;
+      let hasMoreResults = true;
+      
+      while (hasMoreResults) {
+        console.log(`Fetching ${status} items: offset=${offset}, limit=${limit}`);
+        
+        const listingsResponse = await fetch(
+          `https://api.mercadolibre.com/users/${userId}/items/search?status=${status}&limit=${limit}&offset=${offset}`,
+          {
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+            },
+          }
+        );
 
-      if (listingsResponse.ok) {
-        const listingsData = await listingsResponse.json();
-        allItemIds = [...allItemIds, ...(listingsData.results || [])];
+        if (listingsResponse.ok) {
+          const listingsData = await listingsResponse.json();
+          const results = listingsData.results || [];
+          
+          if (results.length === 0) {
+            // No more results, stop pagination
+            hasMoreResults = false;
+            console.log(`No more ${status} items found at offset ${offset}`);
+          } else {
+            allItemIds = [...allItemIds, ...results];
+            offset += limit;
+            console.log(`Found ${results.length} ${status} items, total so far: ${allItemIds.length}`);
+          }
+        } else {
+          console.error(`Error fetching ${status} items at offset ${offset}`);
+          hasMoreResults = false;
+        }
       }
     }
 

@@ -68,6 +68,19 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const [duplicateLongTail, setDuplicateLongTail] = useState("");
   const [itemToDuplicate, setItemToDuplicate] = useState<ListingItem | null>(null);
   
+  // Function to generate Brazilian GTIN (13 digits starting with 789)
+  const generateGTIN = () => {
+    // Generate 10 random digits
+    const randomDigits = Math.floor(Math.random() * 10000000000).toString().padStart(10, '0');
+    // Start with 789 (Brazil prefix) + 10 random digits = 13 digits total
+    const gtin = '789' + randomDigits;
+    setDuplicateGtin(gtin);
+    toast({
+      title: "GTIN gerado",
+      description: `Código GTIN: ${gtin}`,
+    });
+  };
+  
   const [addToCampaignDialogOpen, setAddToCampaignDialogOpen] = useState(false);
   const [campaigns, setCampaigns] = useState<any[]>([]);
   const [selectedCampaign, setSelectedCampaign] = useState("");
@@ -599,12 +612,24 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
             </div>
             <div>
               <Label htmlFor="gtin">GTIN (Opcional)</Label>
-              <Input
-                id="gtin"
-                placeholder="Código de barras"
-                value={duplicateGtin}
-                onChange={(e) => setDuplicateGtin(e.target.value)}
-              />
+              <div className="flex gap-2">
+                <Input
+                  id="gtin"
+                  placeholder="Código de barras (13 dígitos)"
+                  value={duplicateGtin}
+                  onChange={(e) => setDuplicateGtin(e.target.value)}
+                  maxLength={13}
+                  className="flex-1"
+                />
+                <Button 
+                  type="button"
+                  variant="outline"
+                  onClick={generateGTIN}
+                  className="shrink-0"
+                >
+                  Gerar GTIN
+                </Button>
+              </div>
             </div>
             <div>
               <Label htmlFor="longTail">Calda Longa</Label>
