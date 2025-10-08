@@ -74,6 +74,10 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const [campaignPrice, setCampaignPrice] = useState("");
   const [itemToAddToCampaign, setItemToAddToCampaign] = useState<ListingItem | null>(null);
   const [loadingCampaigns, setLoadingCampaigns] = useState(false);
+  
+  const [successDialogOpen, setSuccessDialogOpen] = useState(false);
+  const [successData, setSuccessData] = useState<{ mlb: string; permalink: string } | null>(null);
+  const [catalogFilter, setCatalogFilter] = useState<string>("all");
 
   // Auto-open dialog when switching to Promoções tab
   useEffect(() => {
@@ -85,10 +89,14 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const filteredListings = listings
     .filter((item) => {
       const matchesStatus = statusFilter === "all" || item.status === statusFilter;
+      const matchesCatalog = 
+        catalogFilter === "all" || 
+        (catalogFilter === "catalog" && item.catalog_listing === true) ||
+        (catalogFilter === "non-catalog" && item.catalog_listing === false);
       const matchesSearch = searchQuery === "" || 
         item.id.toLowerCase().includes(searchQuery.toLowerCase()) ||
         (item.sku && item.sku.toLowerCase().includes(searchQuery.toLowerCase()));
-      return matchesStatus && matchesSearch;
+      return matchesStatus && matchesCatalog && matchesSearch;
     })
     .sort((a, b) => {
       if (sortOrder === "recent" && a.date_created && b.date_created) {
@@ -248,12 +256,15 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
       if (error) throw error;
 
-      toast({
-        title: "Anúncio duplicado com sucesso",
-        description: `ID: ${data.item_id}`,
-      });
-      
       setDuplicateDialogOpen(false);
+      
+      // Show success dialog with MLB and permalink
+      setSuccessData({
+        mlb: data.item_id,
+        permalink: data.permalink || `https://www.mercadolivre.com.br/p/${data.item_id}`
+      });
+      setSuccessDialogOpen(true);
+      
       onRefresh();
     } catch (error: any) {
       toast({
@@ -389,6 +400,16 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                 <SelectItem value="all">Todos</SelectItem>
                 <SelectItem value="active">Ativos</SelectItem>
                 <SelectItem value="paused">Inativos</SelectItem>
+              </SelectContent>
+            </Select>
+            <Select value={catalogFilter} onValueChange={setCatalogFilter}>
+              <SelectTrigger className="w-[180px]">
+                <SelectValue placeholder="Catálogo" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Todos</SelectItem>
+                <SelectItem value="catalog">Catálogo</SelectItem>
+                <SelectItem value="non-catalog">Não Catálogo</SelectItem>
               </SelectContent>
             </Select>
             <Select value={sortOrder} onValueChange={setSortOrder}>
@@ -644,17 +665,80 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                 id="campaignPrice"
                 type="number"
                 step="0.01"
-                placeholder="0.00"
                 value={campaignPrice}
                 onChange={(e) => setCampaignPrice(e.target.value)}
               />
             </div>
             <Button 
               onClick={handleAddToCampaign} 
-              disabled={loading || !selectedCampaign || !campaignPrice || parseFloat(campaignPrice) <= 0}
+              disabled={loading || !selectedCampaign || !campaignPrice}
               className="w-full"
             >
               {loading ? "Adicionando..." : "Adicionar à Campanha"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={successDialogOpen} onOpenChange={setSuccessDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="text-center text-2xl text-green-600">✓ SUCESSO</DialogTitle>
+            <DialogDescription className="text-center">
+              Anúncio duplicado com sucesso!
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            {successData && (
+              <>
+                <div className="p-4 bg-muted rounded-lg space-y-2">
+                  <div>
+                    <p className="text-sm font-semibold text-muted-foreground">MLB do novo produto:</p>
+                    <p className="text-lg font-bold">{successData.mlb}</p>
+                  </div>
+                  <div>
+                    <p className="text-sm font-semibold text-muted-foreground">Link do anúncio:</p>
+                    <a 
+                      href={successData.permalink} 
+                      target="_blank" 
+                      rel="noopener noreferrer"
+                      className="text-sm text-primary hover:underline break-all"
+                    >
+                      {successData.permalink}
+                    </a>
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <Button 
+                    variant="outline"
+                    onClick={() => {
+                      navigator.clipboard.writeText(successData.permalink);
+                      toast({
+                        title: "Link copiado!",
+                        description: "O link foi copiado para a área de transferência",
+                      });
+                    }}
+                    className="flex-1"
+                  >
+                    Copiar Link
+                  </Button>
+                  <Button 
+                    onClick={() => {
+                      window.open(successData.permalink, '_blank');
+                    }}
+                    className="flex-1"
+                  >
+                    Abrir Anúncio
+                  </Button>
+                </div>
+              </>
+            )}
+            <Button 
+              variant="outline"
+              onClick={() => setSuccessDialogOpen(false)}
+              className="w-full"
+            >
+              Fechar
             </Button>
           </div>
         </DialogContent>
