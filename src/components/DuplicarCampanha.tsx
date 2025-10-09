@@ -303,9 +303,11 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
       for (const item of selectedItems) {
         const finalPrice = roundValues ? Math.round(item.price) : item.price;
         
-        // Get offer_id from source item if available
-        const sourceItem = sourceItems.find(s => s.id === item.id);
-        const offer_id = sourceItem?.offer_id;
+        // Determine offer_id from multiple sources (validation, target, source)
+        const validationOfferId = priceValidations[item.id]?.offer_id;
+        const targetOfferId = targetItems.find(t => t.id === item.id)?.offer_id;
+        const sourceOfferId = sourceItems.find(s => s.id === item.id)?.offer_id;
+        const offer_id = validationOfferId || targetOfferId || sourceOfferId;
         
         try {
           const body: any = {
@@ -316,7 +318,6 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
             price: finalPrice,
           };
           
-          // Add offer_id if available
           if (offer_id) {
             body.offer_id = offer_id;
           }

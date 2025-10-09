@@ -453,14 +453,33 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       const promotion_type = campaign.type || 'SELLER_CAMPAIGN';
 
       // Add item to campaign
+      // Try to fetch offer_id for this item in the target campaign (when required)
+      let offerId: string | undefined;
+      try {
+        const { data: validationData } = await supabase.functions.invoke("ml-get-promotion-validation", {
+          body: { owner_id: selectedOwnerId, promotion_id: selectedCampaign, promotion_type }
+        });
+        const v = (validationData as any);
+        // Support both map and array shapes
+        if (v?.validations && v.validations[itemToAddToCampaign.id]?.offer_id) {
+          offerId = v.validations[itemToAddToCampaign.id].offer_id;
+        } else if (Array.isArray(v?.results)) {
+          const found = v.results.find((r: any) => r.id === itemToAddToCampaign.id);
+          offerId = found?.offer_id;
+        }
+      } catch {}
+
+      const body: any = {
+        owner_id: selectedOwnerId,
+        campaign_id: selectedCampaign,
+        promotion_type,
+        item_id: itemToAddToCampaign.id,
+        price: parseFloat(campaignPrice),
+      };
+      if (offerId) body.offer_id = offerId;
+
       const { data, error } = await supabase.functions.invoke("ml-add-items-to-campaign", {
-        body: {
-          owner_id: selectedOwnerId,
-          campaign_id: selectedCampaign,
-          promotion_type: promotion_type,
-          item_id: itemToAddToCampaign.id,
-          price: parseFloat(campaignPrice),
-        },
+        body,
       });
 
       if (error) throw error;
@@ -680,7 +699,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                           <Calendar className="h-4 w-4" />
                           Término:
                         </span>
-                        <span className="font-medium">{formatDate(campaign.end_date)}</span>
+                        <span className="font-medium">{formatDate(campaign.finish_date || campaign.deadline_date || campaign.end_date)}</span>
                       </div>
                       <div className="flex items-center justify-between">
                         <span className="text-muted-foreground flex items-center gap-2">
