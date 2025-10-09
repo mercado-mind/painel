@@ -43,6 +43,26 @@ serve(async (req) => {
 
     console.log("Refreshing token for ML user:", tokenData.ml_user_id);
 
+    // Get encryption key
+    const encryptionKey = Deno.env.get('ML_TOKEN_ENCRYPTION_KEY');
+    if (!encryptionKey) {
+      throw new Error('ML_TOKEN_ENCRYPTION_KEY not configured');
+    }
+
+    // Decrypt the refresh token
+    const { data: decryptedRefreshToken, error: decryptError } = await supabase
+      .rpc('decrypt_token', {
+        encrypted_token: tokenData.refresh_token,
+        encryption_key: encryptionKey
+      });
+
+    if (decryptError || !decryptedRefreshToken) {
+      console.error('Failed to decrypt refresh token:', decryptError);
+      throw new Error('Failed to decrypt refresh token');
+    }
+
+    console.log("Refresh token decrypted successfully, length:", decryptedRefreshToken.length);
+
     const clientId = "7078539183895729";
     const clientSecret = "NnvV3w0ihK1GfWLHVI9a4GkYWrpCw1ry";
 
@@ -56,13 +76,24 @@ serve(async (req) => {
         grant_type: "refresh_token",
         client_id: clientId,
         client_secret: clientSecret,
-        refresh_token: tokenData.refresh_token,
+        refresh_token: decryptedRefreshToken,
       }),
     });
 
     if (!tokenResponse.ok) {
       const errorText = await tokenResponse.text();
       console.error("Token refresh failed:", errorText);
+      
+      // Check if it's an invalid_grant error (token expired or revoked)
+      try {
+        const errorJson = JSON.parse(errorText);
+        if (errorJson.error === 'invalid_grant') {
+          throw new Error('REAUTH_REQUIRED: Refresh token is invalid or expired. User needs to reauthorize the application.');
+        }
+      } catch (e) {
+        // If parsing fails, continue with generic error
+      }
+      
       throw new Error("Failed to refresh token");
     }
 
@@ -71,12 +102,6 @@ serve(async (req) => {
 
     // Calculate new expiration time
     const expiresAt = new Date(Date.now() + newTokenData.expires_in * 1000);
-
-    // Get encryption key
-    const encryptionKey = Deno.env.get('ML_TOKEN_ENCRYPTION_KEY');
-    if (!encryptionKey) {
-      throw new Error('ML_TOKEN_ENCRYPTION_KEY not configured');
-    }
 
     // Encrypt tokens before storing
     const { data: encryptedAccessToken, error: encryptAccessError } = await supabase
