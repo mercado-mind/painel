@@ -86,14 +86,23 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
     if (sourceItems.length > 0) {
       const availableItems = sourceItems.filter(item => {
         const targetItem = targetItems.find(t => t.id === item.id);
+        const validation = priceValidations[item.id];
         
-        // If item is in target campaign
-        if (targetItem) {
-          // Only include if status is 'candidate' (not 'started')
-          return targetItem.status === 'candidate';
+        // Priority 1: Check priceValidations for status (most reliable source)
+        if (validation && validation.status) {
+          const status = validation.status.toLowerCase();
+          // Include items with 'candidate' status or not yet started
+          return status === 'candidate' || status === 'pending';
         }
         
-        // If item is NOT in target campaign, check if it's eligible
+        // Priority 2: If item is in target campaign
+        if (targetItem) {
+          const status = targetItem.status.toLowerCase();
+          // Only include if status is 'candidate' (not 'started')
+          return status === 'candidate';
+        }
+        
+        // Priority 3: If item is NOT in target campaign, check if it's eligible
         // For SMART/UNHEALTHY_STOCK campaigns, eligibleItems will be empty
         // In that case, consider all items as eligible
         if (eligibleItems.length === 0 && targetCampaign?.type && 
@@ -109,10 +118,12 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
         price: item.price,
         selected: true
       })));
+      
+      console.log('Itens disponíveis após filtro:', availableItems.length, 'de', sourceItems.length);
     } else {
       setItemsToAdd([]);
     }
-  }, [sourceItems, targetItems, eligibleItems, targetCampaign]);
+  }, [sourceItems, targetItems, eligibleItems, targetCampaign, priceValidations]);
 
   const loadCampaigns = async () => {
     setLoading(true);
@@ -366,7 +377,8 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
 
       if (error) throw error;
 
-      console.log('Price validations:', data);
+      console.log('Price validations received:', data);
+      console.log('Validations object keys:', Object.keys(data.validations || {}));
       setPriceValidations(data.validations || {});
     } catch (error: any) {
       console.error('Erro ao carregar validações de preço:', error);
