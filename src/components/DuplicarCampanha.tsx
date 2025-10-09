@@ -37,6 +37,7 @@ interface CampaignItem {
   original_price: number;
   price: number;
   status: string;
+  offer_id?: string;
 }
 
 interface ItemToAdd {
@@ -302,15 +303,26 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
       for (const item of selectedItems) {
         const finalPrice = roundValues ? Math.round(item.price) : item.price;
         
+        // Get offer_id from source item if available
+        const sourceItem = sourceItems.find(s => s.id === item.id);
+        const offer_id = sourceItem?.offer_id;
+        
         try {
+          const body: any = {
+            owner_id: selectedOwnerId,
+            campaign_id: targetCampaignId,
+            promotion_type: targetCampaign.type,
+            item_id: item.id,
+            price: finalPrice,
+          };
+          
+          // Add offer_id if available
+          if (offer_id) {
+            body.offer_id = offer_id;
+          }
+          
           const { data, error } = await supabase.functions.invoke("ml-add-items-to-campaign", {
-            body: {
-              owner_id: selectedOwnerId,
-              campaign_id: targetCampaignId,
-              promotion_type: targetCampaign.type,
-              item_id: item.id,
-              price: finalPrice,
-            },
+            body,
           });
 
           if (error) {

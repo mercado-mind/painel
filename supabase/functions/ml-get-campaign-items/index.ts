@@ -182,6 +182,7 @@ Deno.serve(async (req) => {
             original_price: item.original_price ?? itemData.original_price ?? itemData.price,
             price: item.price ?? itemData.price,
             status: item.status || 'unknown',
+            offer_id: item.offer_id,
           };
         } catch (error) {
           console.error(`Error processing item ${item.id}:`, error);

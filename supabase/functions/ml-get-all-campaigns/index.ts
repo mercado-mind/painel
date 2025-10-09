@@ -108,7 +108,7 @@ Deno.serve(async (req) => {
 
     const campaignsData = await campaignsResponse.json();
     
-    const allCampaigns = campaignsData.promotions || [];
+    const allCampaigns = campaignsData.results || [];
     
     console.log('Return:', {
       total_campaigns: allCampaigns.length,

@@ -11,7 +11,7 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const { campaign_id, owner_id, promotion_type, item_id, price } = await req.json();
+    const { campaign_id, owner_id, promotion_type, item_id, price, offer_id } = await req.json();
 
     if (!campaign_id || !owner_id || !promotion_type || !item_id || !price) {
       return new Response(
@@ -23,7 +23,7 @@ Deno.serve(async (req) => {
       );
     }
 
-    console.log(`Adding item ${item_id} to campaign ${campaign_id} (${promotion_type}) with price ${price}`);
+    console.log(`Adding item ${item_id} to campaign ${campaign_id} (${promotion_type}) with price ${price}${offer_id ? ` and offer_id ${offer_id}` : ''}`);
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
     const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -127,11 +127,17 @@ Deno.serve(async (req) => {
     console.log(`Item ${item_id} can be added to campaign`);
 
     // All campaign types now use deal_price consistently
-    const itemPayload = {
+    const itemPayload: any = {
       promotion_id: campaign_id,
       promotion_type: promotion_type,
       deal_price: price
     };
+
+    // Add offer_id if provided
+    if (offer_id) {
+      itemPayload.offer_id = offer_id;
+      console.log(`Including offer_id: ${offer_id}`);
+    }
 
     console.log(`Adding item to ${promotion_type} campaign with deal_price = ${price}:`, itemPayload);
 
