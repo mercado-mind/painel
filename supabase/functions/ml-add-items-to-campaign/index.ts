@@ -30,7 +30,6 @@ Deno.serve(async (req) => {
     const supabase = createClient(supabaseUrl, supabaseKey);
 
     // Get or refresh access token
-    let accessToken = '';
     const { data: tokenData, error: tokenError } = await supabase
       .from('ml_tokens')
       .select('access_token, refresh_token, expires_at')
@@ -47,6 +46,38 @@ Deno.serve(async (req) => {
         }
       );
     }
+
+    // Get encryption key
+    const encryptionKey = Deno.env.get('ML_TOKEN_ENCRYPTION_KEY');
+    if (!encryptionKey) {
+      return new Response(
+        JSON.stringify({ error: 'Encryption key not configured' }),
+        { 
+          status: 500,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+        }
+      );
+    }
+
+    // Decrypt access token
+    const { data: decryptedAccessToken, error: decryptAccessError } = await supabase
+      .rpc('decrypt_token', {
+        encrypted_token: tokenData.access_token,
+        encryption_key: encryptionKey
+      });
+
+    if (decryptAccessError || !decryptedAccessToken) {
+      console.error('Token decryption failed:', decryptAccessError);
+      return new Response(
+        JSON.stringify({ error: 'Failed to decrypt access token' }),
+        { 
+          status: 500,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+        }
+      );
+    }
+
+    let accessToken = decryptedAccessToken;
 
     // Check if token needs refresh
     const expiresAt = new Date(tokenData.expires_at);

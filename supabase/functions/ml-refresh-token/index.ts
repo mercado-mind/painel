@@ -72,12 +72,36 @@ serve(async (req) => {
     // Calculate new expiration time
     const expiresAt = new Date(Date.now() + newTokenData.expires_in * 1000);
 
+    // Get encryption key
+    const encryptionKey = Deno.env.get('ML_TOKEN_ENCRYPTION_KEY');
+    if (!encryptionKey) {
+      throw new Error('ML_TOKEN_ENCRYPTION_KEY not configured');
+    }
+
+    // Encrypt tokens before storing
+    const { data: encryptedAccessToken, error: encryptAccessError } = await supabase
+      .rpc('encrypt_token', {
+        token: newTokenData.access_token,
+        encryption_key: encryptionKey
+      });
+
+    const { data: encryptedRefreshToken, error: encryptRefreshError } = await supabase
+      .rpc('encrypt_token', {
+        token: newTokenData.refresh_token,
+        encryption_key: encryptionKey
+      });
+
+    if (encryptAccessError || encryptRefreshError || !encryptedAccessToken || !encryptedRefreshToken) {
+      console.error('Token encryption failed:', encryptAccessError || encryptRefreshError);
+      throw new Error('Failed to encrypt tokens');
+    }
+
     // Update tokens in database
     const { error: updateError } = await supabase
       .from("ml_tokens")
       .update({
-        access_token: newTokenData.access_token,
-        refresh_token: newTokenData.refresh_token,
+        access_token: encryptedAccessToken,
+        refresh_token: encryptedRefreshToken,
         expires_at: expiresAt.toISOString(),
         updated_at: new Date().toISOString(),
       })
@@ -90,6 +114,7 @@ serve(async (req) => {
 
     console.log("Tokens updated in database");
 
+    // Return decrypted token for immediate use
     return new Response(
       JSON.stringify({ 
         access_token: newTokenData.access_token,

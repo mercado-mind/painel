@@ -42,7 +42,31 @@ Deno.serve(async (req) => {
       );
     }
 
-    let accessToken = tokenData.access_token;
+    // Get encryption key
+    const encryptionKey = Deno.env.get('ML_TOKEN_ENCRYPTION_KEY');
+    if (!encryptionKey) {
+      return new Response(
+        JSON.stringify({ error: 'Encryption key not configured' }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Decrypt access token
+    const { data: decryptedAccessToken, error: decryptError } = await supabase
+      .rpc('decrypt_token', {
+        encrypted_token: tokenData.access_token,
+        encryption_key: encryptionKey
+      });
+
+    if (decryptError || !decryptedAccessToken) {
+      console.error('Token decryption failed:', decryptError);
+      return new Response(
+        JSON.stringify({ error: 'Failed to decrypt access token' }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    let accessToken = decryptedAccessToken;
 
     // Check if token is expired
     const expiresAt = new Date(tokenData.expires_at);

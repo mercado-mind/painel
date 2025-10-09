@@ -39,7 +39,25 @@ serve(async (req) => {
       throw new Error('Token não encontrado');
     }
 
-    let accessToken = tokenData.access_token;
+    // Get encryption key
+    const encryptionKey = Deno.env.get('ML_TOKEN_ENCRYPTION_KEY');
+    if (!encryptionKey) {
+      throw new Error('ML_TOKEN_ENCRYPTION_KEY not configured');
+    }
+
+    // Decrypt access token
+    const { data: decryptedAccessToken, error: decryptError } = await supabaseAdmin
+      .rpc('decrypt_token', {
+        encrypted_token: tokenData.access_token,
+        encryption_key: encryptionKey
+      });
+
+    if (decryptError || !decryptedAccessToken) {
+      console.error('Token decryption failed:', decryptError);
+      throw new Error('Failed to decrypt access token');
+    }
+
+    let accessToken = decryptedAccessToken;
 
     // Check if token is expired
     if (new Date(tokenData.expires_at) <= new Date()) {

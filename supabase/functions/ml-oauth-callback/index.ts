@@ -81,13 +81,38 @@ serve(async (req) => {
 
     const expiresAt = new Date(Date.now() + tokenData.expires_in * 1000);
 
+    // Get encryption key
+    const encryptionKey = Deno.env.get('ML_TOKEN_ENCRYPTION_KEY');
+    if (!encryptionKey) {
+      console.error('ML_TOKEN_ENCRYPTION_KEY not configured');
+      return Response.redirect(`${frontendUrl}/obrigado?auth=failed`, 302);
+    }
+
+    // Encrypt tokens before storing
+    const { data: encryptedAccessToken, error: encryptAccessError } = await supabase
+      .rpc('encrypt_token', {
+        token: tokenData.access_token,
+        encryption_key: encryptionKey
+      });
+
+    const { data: encryptedRefreshToken, error: encryptRefreshError } = await supabase
+      .rpc('encrypt_token', {
+        token: tokenData.refresh_token,
+        encryption_key: encryptionKey
+      });
+
+    if (encryptAccessError || encryptRefreshError || !encryptedAccessToken || !encryptedRefreshToken) {
+      console.error('Token encryption failed:', encryptAccessError || encryptRefreshError);
+      return Response.redirect(`${frontendUrl}/obrigado?auth=failed`, 302);
+    }
+
     const { error: dbError } = await supabase
       .from("ml_tokens")
       .upsert({
         owner_id: ownerId,
         ml_user_id: userData.id.toString(),
-        access_token: tokenData.access_token,
-        refresh_token: tokenData.refresh_token,
+        access_token: encryptedAccessToken,
+        refresh_token: encryptedRefreshToken,
         expires_at: expiresAt.toISOString(),
         ml_user_data: userData,
       }, {

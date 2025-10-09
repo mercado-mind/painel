@@ -76,6 +76,14 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      decrypt_token: {
+        Args: { encrypted_token: string; encryption_key: string }
+        Returns: string
+      }
+      encrypt_token: {
+        Args: { encryption_key: string; token: string }
+        Returns: string
+      }
       get_user_role: {
         Args: { _user_id: string }
         Returns: Database["public"]["Enums"]["app_role"]
