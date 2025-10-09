@@ -83,47 +83,53 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
 
   // Initialize itemsToAdd when source and target items are loaded
   useEffect(() => {
-    if (sourceItems.length > 0) {
+    if (sourceItems.length > 0 && targetItems.length > 0) {
+      console.log('Validando elegibilidade:', sourceItems.length, 'itens de origem');
+      
       const availableItems = sourceItems.filter(item => {
-        const targetItem = targetItems.find(t => t.id === item.id);
-        const validation = priceValidations[item.id];
+        // PASSO 1: Item precisa existir no destino
+        const targetMatches = targetItems.filter(t => t.id === item.id);
         
-        // Priority 1: Check priceValidations for status (most reliable source)
-        if (validation && validation.status) {
-          const status = validation.status.toLowerCase();
-          // Include items with 'candidate' status or not yet started
-          return status === 'candidate' || status === 'pending';
+        if (targetMatches.length === 0) {
+          return false;
         }
         
-        // Priority 2: If item is in target campaign
-        if (targetItem) {
-          const status = targetItem.status.toLowerCase();
-          // Only include if status is 'candidate' (not 'started')
-          return status === 'candidate';
+        // PASSO 2: Verificar se há duplicação com status 'started'
+        if (targetMatches.length > 1) {
+          const hasStarted = targetMatches.some(t => t.status.toLowerCase() === 'started');
+          if (hasStarted) {
+            return false;
+          }
         }
         
-        // Priority 3: If item is NOT in target campaign, check if it's eligible
-        // For SMART/UNHEALTHY_STOCK campaigns, eligibleItems will be empty
-        // In that case, consider all items as eligible
-        if (eligibleItems.length === 0 && targetCampaign?.type && 
-            (targetCampaign.type === 'SMART' || targetCampaign.type === 'UNHEALTHY_STOCK')) {
-          return true; // All items are eligible for SMART/UNHEALTHY_STOCK
+        // PASSO 3: Verificar status no destino (usar primeiro match)
+        const targetItem = targetMatches[0];
+        const targetStatus = targetItem.status.toLowerCase();
+        
+        // Ocultar se já está 'started' no destino
+        if (targetStatus === 'started') {
+          return false;
         }
         
-        return eligibleItems.includes(item.id);
+        // Mostrar apenas se é 'candidate' ou 'pending' no destino
+        if (targetStatus === 'candidate' || targetStatus === 'pending') {
+          return true;
+        }
+        
+        return false;
       });
 
+      console.log('Itens elegíveis:', availableItems.length);
+      
       setItemsToAdd(availableItems.map(item => ({
         id: item.id,
         price: item.price,
         selected: true
       })));
-      
-      console.log('Itens disponíveis após filtro:', availableItems.length, 'de', sourceItems.length);
     } else {
       setItemsToAdd([]);
     }
-  }, [sourceItems, targetItems, eligibleItems, targetCampaign, priceValidations]);
+  }, [sourceItems, targetItems]);
 
   const loadCampaigns = async () => {
     setLoading(true);
@@ -166,12 +172,15 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
 
       if (isSource) {
         // Para origem, filtrar apenas itens "started"
-        setSourceItems(items.filter((item: CampaignItem) => item.status === 'started'));
+        setSourceItems(items.filter((item: CampaignItem) => 
+          item.status === 'started' || item.status === 'pending'
+        ));
       } else {
         // Para destino, considerar "started" e "candidate"
-        setTargetItems(items.filter((item: CampaignItem) =>
-          item.status === 'started' || item.status === 'candidate'
-        ));
+        setTargetItems(items.filter((item: CampaignItem) => {
+          const status = item.status.toLowerCase();
+          return status === 'started' || status === 'candidate' || status === 'pending';
+        }));
       }
     } catch (error: any) {
       console.error('Erro ao carregar itens:', error);
