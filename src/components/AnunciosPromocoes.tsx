@@ -11,7 +11,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { MoreVertical, Copy, Edit, Trash2, Pause, Play, Search, Plus, Calendar, Package, TrendingUp, Users, Loader2 } from "lucide-react";
+import { MoreVertical, Copy, Edit, Trash2, Pause, Play, Search, Plus, Calendar, Package, TrendingUp, Users, Loader2, AlertTriangle } from "lucide-react";
 import {
   Select,
   SelectContent,
@@ -29,6 +29,12 @@ import {
 import { DuplicarCampanha } from "@/components/DuplicarCampanha";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 
 interface ListingItem {
   id: string;
@@ -106,6 +112,10 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const [candidateItems, setCandidateItems] = useState<any[]>([]);
   const [loadingCandidates, setLoadingCandidates] = useState(false);
   const [candidatePrices, setCandidatePrices] = useState<Record<string, string>>({});
+  
+  // Price validation states
+  const [addToCampaignPriceValidation, setAddToCampaignPriceValidation] = useState<any>(null);
+  const [candidatePriceValidations, setCandidatePriceValidations] = useState<Record<string, any>>({});
 
   // Load campaigns when switching to Promoções tab
   useEffect(() => {
@@ -225,6 +235,30 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
           initialPrices[item.id] = item.price?.toString() || '';
         });
         setCandidatePrices(initialPrices);
+        
+        // Load price validations for all candidates
+        try {
+          const { data: validationData } = await supabase.functions.invoke("ml-get-promotion-validation", {
+            body: { 
+              owner_id: selectedOwnerId, 
+              promotion_id: campaign.id, 
+              promotion_type: campaign.type || 'SELLER_CAMPAIGN'
+            }
+          });
+
+          const v = (validationData as any);
+          if (v?.validations) {
+            setCandidatePriceValidations(v.validations);
+          } else if (Array.isArray(v?.results)) {
+            const validationsMap: Record<string, any> = {};
+            v.results.forEach((r: any) => {
+              if (r.id) validationsMap[r.id] = r;
+            });
+            setCandidatePriceValidations(validationsMap);
+          }
+        } catch (error) {
+          console.error('Erro ao carregar validações de preço:', error);
+        }
       }
     } catch (error: any) {
       console.error("Error loading candidate items:", error);
@@ -501,6 +535,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     setItemToAddToCampaign(item);
     setCampaignPrice(item.price?.toString() || "");
     setSelectedCampaign("");
+    setAddToCampaignPriceValidation(null);
     setAddToCampaignDialogOpen(true);
     
     // Load campaigns
@@ -522,6 +557,68 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     } finally {
       setLoadingCampaigns(false);
     }
+  };
+
+  // Load price validation when campaign is selected
+  useEffect(() => {
+    if (selectedCampaign && itemToAddToCampaign) {
+      const loadPriceValidation = async () => {
+        try {
+          const campaign = campaigns.find(c => c.id === selectedCampaign);
+          if (!campaign) return;
+
+          const { data } = await supabase.functions.invoke("ml-get-promotion-validation", {
+            body: { 
+              owner_id: selectedOwnerId, 
+              promotion_id: selectedCampaign, 
+              promotion_type: campaign.type || 'SELLER_CAMPAIGN'
+            }
+          });
+
+          const v = (data as any);
+          if (v?.validations && v.validations[itemToAddToCampaign.id]) {
+            setAddToCampaignPriceValidation(v.validations[itemToAddToCampaign.id]);
+          } else if (Array.isArray(v?.results)) {
+            const found = v.results.find((r: any) => r.id === itemToAddToCampaign.id);
+            if (found) setAddToCampaignPriceValidation(found);
+          }
+        } catch (error) {
+          console.error('Erro ao carregar validação de preço:', error);
+        }
+      };
+      loadPriceValidation();
+    }
+  }, [selectedCampaign, itemToAddToCampaign, campaigns, selectedOwnerId]);
+
+  const isPriceDefinedByML = (campaignType: string) => {
+    return ['MARKETPLACE_CAMPAIGN', 'VOLUME', 'SMART', 'PRICE_MATCHING'].includes(campaignType);
+  };
+
+  const getPriceWarningForDialog = (validation: any, price: number, campaignType: string) => {
+    if (!validation) return null;
+
+    const warnings: string[] = [];
+
+    // Check min/max range
+    if (validation.min_discounted_price !== undefined && validation.max_discounted_price !== undefined) {
+      if (price < validation.min_discounted_price || price > validation.max_discounted_price) {
+        const suggested = validation.suggested_discounted_price || validation.min_discounted_price;
+        warnings.push(
+          `Valor fora do intervalo R$ ${validation.min_discounted_price.toFixed(2)} - R$ ${validation.max_discounted_price.toFixed(2)}. Valor sugerido: R$ ${suggested.toFixed(2)}`
+        );
+      }
+    }
+
+    // Check if campaign has different price and ML defines it
+    if (isPriceDefinedByML(campaignType)) {
+      if (validation.price !== undefined && Math.abs(validation.price - price) > 0.01) {
+        warnings.push(
+          `Atenção: Esta campanha do tipo ${campaignType} tem preço definido pelo ML (R$ ${validation.price.toFixed(2)}). Seu preço é R$ ${price.toFixed(2)}.`
+        );
+      }
+    }
+
+    return warnings.length > 0 ? warnings.join('\n\n') : null;
   };
 
   const handleRefresh = async () => {
@@ -919,14 +1016,38 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                           className="w-20 h-20 object-cover rounded"
                         />
                       )}
-                      <div className="flex-1 space-y-2">
+                       <div className="flex-1 space-y-2">
                         <div>
                           <p className="font-medium">{item.id}</p>
                           <p className="text-sm text-muted-foreground">{item.title}</p>
                         </div>
                         <div className="flex items-center gap-4">
                           <div className="flex-1">
-                            <Label htmlFor={`price-${item.id}`}>Preço na Campanha</Label>
+                            <div className="flex items-center gap-2 mb-2">
+                              <Label htmlFor={`price-${item.id}`}>Preço na Campanha</Label>
+                              {candidatePriceValidations[item.id] && candidatePrices[item.id] && (() => {
+                                const warning = getPriceWarningForDialog(
+                                  candidatePriceValidations[item.id], 
+                                  parseFloat(candidatePrices[item.id]),
+                                  selectedCampaignForCandidates?.type || ''
+                                );
+                                if (warning) {
+                                  return (
+                                    <TooltipProvider>
+                                      <Tooltip>
+                                        <TooltipTrigger asChild>
+                                          <AlertTriangle className="w-4 h-4 text-yellow-500 flex-shrink-0" />
+                                        </TooltipTrigger>
+                                        <TooltipContent className="max-w-xs whitespace-pre-wrap">
+                                          <p>{warning}</p>
+                                        </TooltipContent>
+                                      </Tooltip>
+                                    </TooltipProvider>
+                                  );
+                                }
+                                return null;
+                              })()}
+                            </div>
                             <Input
                               id={`price-${item.id}`}
                               type="number"
@@ -1065,7 +1186,32 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
               </Select>
             </div>
             <div>
-              <Label htmlFor="campaignPrice">Preço Promocional</Label>
+              <div className="flex items-center gap-2 mb-2">
+                <Label htmlFor="campaignPrice">Preço Promocional</Label>
+                {addToCampaignPriceValidation && campaignPrice && (() => {
+                  const campaign = campaigns.find(c => c.id === selectedCampaign);
+                  const warning = getPriceWarningForDialog(
+                    addToCampaignPriceValidation, 
+                    parseFloat(campaignPrice),
+                    campaign?.type || ''
+                  );
+                  if (warning) {
+                    return (
+                      <TooltipProvider>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <AlertTriangle className="w-4 h-4 text-yellow-500 flex-shrink-0" />
+                          </TooltipTrigger>
+                          <TooltipContent className="max-w-xs whitespace-pre-wrap">
+                            <p>{warning}</p>
+                          </TooltipContent>
+                        </Tooltip>
+                      </TooltipProvider>
+                    );
+                  }
+                  return null;
+                })()}
+              </div>
               <Input
                 id="campaignPrice"
                 type="number"
