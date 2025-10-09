@@ -581,17 +581,7 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
                     <span className="col-span-3 text-right">PREÇO ATUAL</span>
                   </div>
                   {sourceItems
-                    .filter((item) => {
-                      // Check if item is not started in target campaign
-                      const targetItem = targetItems.find(t => t.id === item.id);
-                      const isStartedInTarget = targetItem && targetItem.status === 'started';
-                      
-                      // Check if item is eligible (candidate) in target campaign
-                      const isEligible = eligibleItems.includes(item.id);
-                      
-                      // Show only items that are eligible and not already started
-                      return !isStartedInTarget && isEligible;
-                    })
+                    .filter((item) => itemsToAdd.some(i => i.id === item.id))
                     .map((item) => (
                     <div key={item.id} className="grid grid-cols-12 gap-3 items-start py-3 border-b hover:bg-muted/50 transition-colors">
                       <div className="col-span-6 flex items-start gap-2 min-w-0">
@@ -639,17 +629,7 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
                     <span className="col-span-3 text-right">DESC./LUCRO</span>
                   </div>
                   {sourceItems
-                    .filter((item) => {
-                      // Check if item is not started in target campaign
-                      const targetItem = targetItems.find(t => t.id === item.id);
-                      const isStartedInTarget = targetItem && targetItem.status === 'started';
-                      
-                      // Check if item is eligible (candidate) in target campaign
-                      const isEligible = eligibleItems.includes(item.id);
-                      
-                      // Show only items that are eligible and not already started
-                      return !isStartedInTarget && isEligible;
-                    })
+                    .filter((item) => itemsToAdd.some(i => i.id === item.id))
                     .map((item) => {
                       const sourceItem = sourceItems.find(s => s.id === item.id);
                       if (!sourceItem) return null;
@@ -736,12 +716,7 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
 
           <div className="flex justify-between items-center pt-4 border-t">
             <p className="text-sm text-muted-foreground">
-              <span className="font-semibold">{itemsToAdd.filter(i => i.selected).length}</span> de <span className="font-semibold">{sourceItems.filter(item => {
-                const targetItem = targetItems.find(t => t.id === item.id);
-                const isStartedInTarget = targetItem && targetItem.status === 'started';
-                const isEligible = eligibleItems.includes(item.id);
-                return !isStartedInTarget && isEligible;
-              }).length}</span> anúncios selecionados
+              <span className="font-semibold">{itemsToAdd.filter(i => i.selected).length}</span> de <span className="font-semibold">{itemsToAdd.length}</span> anúncios selecionados
             </p>
           </div>
         </div>
