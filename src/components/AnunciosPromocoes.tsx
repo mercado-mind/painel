@@ -99,6 +99,13 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const [campaignsWithStats, setCampaignsWithStats] = useState<any[]>([]);
   const [loadingAllCampaigns, setLoadingAllCampaigns] = useState(false);
   const [selectedCampaignToDuplicate, setSelectedCampaignToDuplicate] = useState<any>(null);
+  
+  // Candidate items dialog
+  const [candidateItemsDialogOpen, setCandidateItemsDialogOpen] = useState(false);
+  const [selectedCampaignForCandidates, setSelectedCampaignForCandidates] = useState<any>(null);
+  const [candidateItems, setCandidateItems] = useState<any[]>([]);
+  const [loadingCandidates, setLoadingCandidates] = useState(false);
+  const [candidatePrices, setCandidatePrices] = useState<Record<string, string>>({});
 
   // Load campaigns when switching to Promoções tab
   useEffect(() => {
@@ -191,6 +198,112 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const handleDuplicateCampaignClick = (campaign: any) => {
     setSelectedCampaignToDuplicate(campaign);
     setDuplicateCampaignOpen(true);
+  };
+
+  const handleViewCandidateItems = async (campaign: any) => {
+    setSelectedCampaignForCandidates(campaign);
+    setCandidateItemsDialogOpen(true);
+    setLoadingCandidates(true);
+    
+    try {
+      const { data, error } = await supabase.functions.invoke("ml-get-campaign-items", {
+        body: { 
+          owner_id: selectedOwnerId,
+          campaign_id: campaign.id 
+        }
+      });
+
+      if (error) throw error;
+
+      if (data?.items) {
+        const candidates = data.items.filter((item: any) => item.status === 'candidate');
+        setCandidateItems(candidates);
+        
+        // Initialize prices with current item prices
+        const initialPrices: Record<string, string> = {};
+        candidates.forEach((item: any) => {
+          initialPrices[item.id] = item.price?.toString() || '';
+        });
+        setCandidatePrices(initialPrices);
+      }
+    } catch (error: any) {
+      console.error("Error loading candidate items:", error);
+      toast({
+        title: "Erro ao carregar itens",
+        description: error.message,
+        variant: "destructive",
+      });
+    } finally {
+      setLoadingCandidates(false);
+    }
+  };
+
+  const handleAddCandidateToCapaign = async (item: any) => {
+    const price = candidatePrices[item.id];
+    if (!price || parseFloat(price) <= 0) {
+      toast({
+        title: "Erro",
+        description: "Por favor, insira um preço válido",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const promotion_type = selectedCampaignForCandidates.type || 'SELLER_CAMPAIGN';
+
+      // Try to fetch offer_id for this item
+      let offerId: string | undefined;
+      try {
+        const { data: validationData } = await supabase.functions.invoke("ml-get-promotion-validation", {
+          body: { owner_id: selectedOwnerId, promotion_id: selectedCampaignForCandidates.id, promotion_type }
+        });
+        const v = (validationData as any);
+        if (v?.validations && v.validations[item.id]?.offer_id) {
+          offerId = v.validations[item.id].offer_id;
+        } else if (Array.isArray(v?.results)) {
+          const found = v.results.find((r: any) => r.id === item.id);
+          offerId = found?.offer_id;
+        }
+      } catch {}
+
+      const body: any = {
+        owner_id: selectedOwnerId,
+        campaign_id: selectedCampaignForCandidates.id,
+        promotion_type,
+        item_id: item.id,
+        price: parseFloat(price),
+      };
+      if (offerId) body.offer_id = offerId;
+
+      const { data, error } = await supabase.functions.invoke("ml-add-items-to-campaign", {
+        body,
+      });
+
+      if (error) throw error;
+
+      toast({
+        title: "Sucesso!",
+        description: `Item ${item.id} adicionado à campanha com sucesso`,
+      });
+
+      // Remove item from candidate list
+      setCandidateItems(prev => prev.filter(i => i.id !== item.id));
+      
+      // Reload campaign stats
+      await loadCampaignsStats(allCampaigns);
+
+    } catch (error: any) {
+      console.error("Error adding item to campaign:", error);
+      toast({
+        title: "Erro ao adicionar item",
+        description: error.message,
+        variant: "destructive",
+      });
+    } finally {
+      setLoading(false);
+    }
   };
 
   const filteredListings = listings
@@ -715,7 +828,10 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                         </span>
                         <span className="font-medium text-green-600">{campaign.activeItems}</span>
                       </div>
-                      <div className="flex items-center justify-between">
+                      <div 
+                        className="flex items-center justify-between hover:bg-muted/50 rounded-md p-2 -m-2 cursor-pointer transition-colors"
+                        onClick={() => campaign.candidateItems > 0 && handleViewCandidateItems(campaign)}
+                      >
                         <span className="text-muted-foreground flex items-center gap-2">
                           <Users className="h-4 w-4" />
                           Itens programados:
@@ -770,6 +886,75 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
               {loading ? "Salvando..." : "Salvar"}
             </Button>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={candidateItemsDialogOpen} onOpenChange={setCandidateItemsDialogOpen}>
+        <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Itens Programados - {selectedCampaignForCandidates?.name}</DialogTitle>
+            <DialogDescription>
+              Adicione itens candidatos à campanha com preços personalizados
+            </DialogDescription>
+          </DialogHeader>
+          
+          {loadingCandidates ? (
+            <div className="flex items-center justify-center py-8">
+              <Loader2 className="h-8 w-8 animate-spin text-primary" />
+            </div>
+          ) : candidateItems.length === 0 ? (
+            <div className="text-center py-8 text-muted-foreground">
+              Nenhum item candidato encontrado
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {candidateItems.map((item) => (
+                <Card key={item.id}>
+                  <CardContent className="p-4">
+                    <div className="flex items-start gap-4">
+                      {item.thumbnail && (
+                        <img 
+                          src={item.thumbnail} 
+                          alt={item.title} 
+                          className="w-20 h-20 object-cover rounded"
+                        />
+                      )}
+                      <div className="flex-1 space-y-2">
+                        <div>
+                          <p className="font-medium">{item.id}</p>
+                          <p className="text-sm text-muted-foreground">{item.title}</p>
+                        </div>
+                        <div className="flex items-center gap-4">
+                          <div className="flex-1">
+                            <Label htmlFor={`price-${item.id}`}>Preço na Campanha</Label>
+                            <Input
+                              id={`price-${item.id}`}
+                              type="number"
+                              step="0.01"
+                              value={candidatePrices[item.id] || ''}
+                              onChange={(e) => setCandidatePrices(prev => ({
+                                ...prev,
+                                [item.id]: e.target.value
+                              }))}
+                              placeholder="Digite o preço"
+                            />
+                          </div>
+                          <Button 
+                            onClick={() => handleAddCandidateToCapaign(item)}
+                            disabled={loading}
+                            className="mt-6"
+                          >
+                            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4 mr-2" />}
+                            Adicionar
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+          )}
         </DialogContent>
       </Dialog>
 
