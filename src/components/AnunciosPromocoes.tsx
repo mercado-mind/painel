@@ -1,16 +1,17 @@
 import { useState, useEffect } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Card } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
+import { Badge } from "@/components/ui/badge";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { MoreVertical, Copy, Edit, Trash2, Pause, Play, Search, Plus } from "lucide-react";
+import { MoreVertical, Copy, Edit, Trash2, Pause, Play, Search, Plus, Calendar, Package, TrendingUp, Users, Loader2 } from "lucide-react";
 import {
   Select,
   SelectContent,
@@ -92,13 +93,105 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const [successDialogOpen, setSuccessDialogOpen] = useState(false);
   const [successData, setSuccessData] = useState<{ mlb: string; permalink: string } | null>(null);
   const [catalogFilter, setCatalogFilter] = useState<string>("all");
+  
+  // Campaigns state
+  const [allCampaigns, setAllCampaigns] = useState<any[]>([]);
+  const [campaignsWithStats, setCampaignsWithStats] = useState<any[]>([]);
+  const [loadingAllCampaigns, setLoadingAllCampaigns] = useState(false);
+  const [selectedCampaignToDuplicate, setSelectedCampaignToDuplicate] = useState<any>(null);
 
-  // Auto-open dialog when switching to Promoções tab
+  // Load campaigns when switching to Promoções tab
   useEffect(() => {
-    if (activeTab === "promocoes") {
-      setDuplicateCampaignOpen(true);
+    if (activeTab === "promocoes" && allCampaigns.length === 0) {
+      loadAllCampaigns();
     }
   }, [activeTab]);
+
+  const loadAllCampaigns = async () => {
+    setLoadingAllCampaigns(true);
+    try {
+      const { data, error } = await supabase.functions.invoke("ml-get-all-campaigns", {
+        body: { owner_id: selectedOwnerId }
+      });
+
+      if (error) throw error;
+
+      if (data?.campaigns) {
+        setAllCampaigns(data.campaigns);
+        // Load stats for each campaign
+        await loadCampaignsStats(data.campaigns);
+      }
+    } catch (error: any) {
+      console.error("Error loading campaigns:", error);
+      toast({
+        title: "Erro ao carregar campanhas",
+        description: error.message,
+        variant: "destructive",
+      });
+    } finally {
+      setLoadingAllCampaigns(false);
+    }
+  };
+
+  const loadCampaignsStats = async (campaigns: any[]) => {
+    const statsPromises = campaigns.map(async (campaign) => {
+      try {
+        const { data, error } = await supabase.functions.invoke("ml-get-campaign-items", {
+          body: { 
+            owner_id: selectedOwnerId,
+            campaign_id: campaign.id 
+          }
+        });
+
+        if (error || !data?.items) {
+          return {
+            ...campaign,
+            totalItems: 0,
+            activeItems: 0,
+            candidateItems: 0
+          };
+        }
+
+        const items = data.items;
+        const totalItems = items.length;
+        const activeItems = items.filter((item: any) => 
+          item.status === 'started' || item.status === 'pending'
+        ).length;
+        const candidateItems = items.filter((item: any) => 
+          item.status === 'candidate'
+        ).length;
+
+        return {
+          ...campaign,
+          totalItems,
+          activeItems,
+          candidateItems
+        };
+      } catch (error) {
+        console.error(`Error loading stats for campaign ${campaign.id}:`, error);
+        return {
+          ...campaign,
+          totalItems: 0,
+          activeItems: 0,
+          candidateItems: 0
+        };
+      }
+    });
+
+    const campaignsWithData = await Promise.all(statsPromises);
+    setCampaignsWithStats(campaignsWithData);
+  };
+
+  const formatDate = (dateString: string) => {
+    if (!dateString) return "N/A";
+    const date = new Date(dateString);
+    return date.toLocaleDateString("pt-BR");
+  };
+
+  const handleDuplicateCampaignClick = (campaign: any) => {
+    setSelectedCampaignToDuplicate(campaign);
+    setDuplicateCampaignOpen(true);
+  };
 
   const filteredListings = listings
     .filter((item) => {
@@ -548,9 +641,82 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
         </TabsContent>
 
         <TabsContent value="promocoes" className="space-y-4">
-          <Button onClick={() => setDuplicateCampaignOpen(true)}>
-            Duplicar Campanha
-          </Button>
+          {loadingAllCampaigns ? (
+            <div className="flex items-center justify-center py-12">
+              <Loader2 className="h-8 w-8 animate-spin text-primary" />
+            </div>
+          ) : campaignsWithStats.length === 0 ? (
+            <Card className="p-8">
+              <div className="text-center text-muted-foreground">
+                <Package className="h-12 w-12 mx-auto mb-4 opacity-50" />
+                <p>Nenhuma campanha encontrada</p>
+              </div>
+            </Card>
+          ) : (
+            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {campaignsWithStats.map((campaign) => (
+                <Card key={campaign.id} className="overflow-hidden hover:shadow-lg transition-shadow">
+                  <CardHeader className="pb-3">
+                    <div className="flex items-start justify-between">
+                      <div className="flex-1">
+                        <CardTitle className="text-lg mb-1">{campaign.name}</CardTitle>
+                        <Badge variant="secondary" className="text-xs">
+                          {campaign.promotion_type || "Tradicional"}
+                        </Badge>
+                      </div>
+                    </div>
+                  </CardHeader>
+                  <CardContent className="space-y-3">
+                    <div className="space-y-2 text-sm">
+                      <div className="flex items-center justify-between">
+                        <span className="text-muted-foreground flex items-center gap-2">
+                          <Calendar className="h-4 w-4" />
+                          Início:
+                        </span>
+                        <span className="font-medium">{formatDate(campaign.start_date)}</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-muted-foreground flex items-center gap-2">
+                          <Calendar className="h-4 w-4" />
+                          Término:
+                        </span>
+                        <span className="font-medium">{formatDate(campaign.end_date)}</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-muted-foreground flex items-center gap-2">
+                          <Package className="h-4 w-4" />
+                          Itens:
+                        </span>
+                        <span className="font-semibold text-lg">{campaign.totalItems}</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-muted-foreground flex items-center gap-2">
+                          <TrendingUp className="h-4 w-4" />
+                          Itens ativados:
+                        </span>
+                        <span className="font-medium text-green-600">{campaign.activeItems}</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-muted-foreground flex items-center gap-2">
+                          <Users className="h-4 w-4" />
+                          Itens programados:
+                        </span>
+                        <span className="font-medium text-amber-600">{campaign.candidateItems}</span>
+                      </div>
+                    </div>
+                    <Button 
+                      onClick={() => handleDuplicateCampaignClick(campaign)}
+                      className="w-full mt-4"
+                      variant="outline"
+                    >
+                      <Copy className="h-4 w-4 mr-2" />
+                      Duplicar Campanha
+                    </Button>
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+          )}
         </TabsContent>
       </Tabs>
 
