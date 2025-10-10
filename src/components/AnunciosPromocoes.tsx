@@ -523,14 +523,14 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     
     setLoading(true);
     try {
+      // Always generate GTIN automatically - don't send ignore_gtin flag
       const { data, error } = await supabase.functions.invoke("ml-duplicate-item", {
         body: {
           owner_id: selectedOwnerId,
           item_id: itemToDuplicate.id,
           new_title: duplicateNewTitle,
-          gtin: retryWithoutGtin ? undefined : duplicateGtin,
           long_tail: duplicateLongTail,
-          ignore_gtin: retryWithoutGtin,
+          ignore_gtin: retryWithoutGtin, // Only ignore GTIN on retry
         },
       });
 

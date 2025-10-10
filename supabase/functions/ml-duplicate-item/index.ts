@@ -142,6 +142,86 @@ serve(async (req) => {
 
     const itemData = await itemResponse.json();
     console.log("Item data fetched successfully");
+    
+    // Helper to generate GTIN-13 (EAN) with valid check digit
+    const generateGTIN13 = (): string => {
+      const prefix = '789'; // Brazil prefix
+      const randomDigits = Math.floor(Math.random() * 1000000000).toString().padStart(9, '0');
+      const first12 = prefix + randomDigits;
+      
+      // Calculate check digit using EAN-13 algorithm
+      let sum = 0;
+      for (let i = 0; i < 12; i++) {
+        const digit = parseInt(first12[i]);
+        sum += (i % 2 === 0) ? digit : digit * 3;
+      }
+      const checkDigit = (10 - (sum % 10)) % 10;
+      
+      return first12 + checkDigit;
+    };
+
+    // Validate GTIN-13 format
+    const validateGTIN13 = (gtin: string): boolean => {
+      if (gtin.length !== 13 || !/^\d+$/.test(gtin)) return false;
+      
+      let sum = 0;
+      for (let i = 0; i < 12; i++) {
+        const digit = parseInt(gtin[i]);
+        sum += (i % 2 === 0) ? digit : digit * 3;
+      }
+      const checkDigit = (10 - (sum % 10)) % 10;
+      return parseInt(gtin[12]) === checkDigit;
+    };
+
+    // Detect product type
+    const detectProductType = (item: any): { 
+      hasVariations: boolean; 
+      variationCount: number; 
+      variationTypes: string[] 
+    } => {
+      const hasVariations = !!(item.variations && item.variations.length > 0);
+      
+      if (!hasVariations) {
+        return { hasVariations: false, variationCount: 0, variationTypes: [] };
+      }
+      
+      const variationTypes = new Set<string>();
+      item.variations.forEach((v: any) => {
+        v.attribute_combinations?.forEach((attr: any) => {
+          variationTypes.add(attr.id);
+        });
+      });
+      
+      return {
+        hasVariations: true,
+        variationCount: item.variations.length,
+        variationTypes: Array.from(variationTypes)
+      };
+    };
+    
+    // Detect and log product type
+    const productInfo = detectProductType(itemData);
+    console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+    console.log(`📦 Tipo de produto: ${productInfo.hasVariations ? 'COM VARIAÇÕES' : 'SIMPLES'}`);
+    if (productInfo.hasVariations) {
+      console.log(`   ${productInfo.variationCount} variações com: ${productInfo.variationTypes.join(', ')}`);
+      console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+      
+      itemData.variations.forEach((v: any, idx: number) => {
+        console.log(`\n📍 Variação ${idx + 1}:`);
+        console.log(`   Combinações:`, v.attribute_combinations?.map((a: any) => 
+          `${a.id}=${a.value_name || a.value_id}`
+        ).join(', '));
+        console.log(`   Quantidade: ${v.available_quantity}`);
+        console.log(`   Preço: ${v.price}`);
+        const hasGtin = v.attributes?.some((a: any) => a.id === 'GTIN');
+        console.log(`   Tem GTIN: ${hasGtin ? 'Sim' : 'Não (será gerado automaticamente)'}`);
+      });
+      console.log('\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
+    } else {
+      console.log('   EAN será gerado automaticamente se necessário');
+      console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
+    }
 
     // 1.5. Get category required attributes with detailed info (with basic caching)
     console.log(`Fetching required attributes for category ${itemData.category_id}...`);
@@ -508,13 +588,6 @@ serve(async (req) => {
     if (itemData.variations && itemData.variations.length > 0) {
       console.log(`Item has ${itemData.variations.length} variations, copying them...`);
       
-      // Function to generate Brazilian GTIN-13 (starts with 789)
-      const generateGTIN13 = (): string => {
-        const prefix = '789'; // Brazil prefix
-        const randomDigits = Math.floor(Math.random() * 10000000000).toString().padStart(10, '0');
-        return prefix + randomDigits;
-      };
-      
       payload.variations = itemData.variations.map((variation: any, varIndex: number) => {
         const varPayload: any = {
           price: variation.price,
@@ -629,10 +702,17 @@ serve(async (req) => {
     // ========== AUTO-CORRECTION LOOP WITH VALIDATION ==========
     console.log("🔄 Starting auto-correction loop with validation...");
     
+    // Log final payload before validation
+    console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+    console.log('📦 PAYLOAD FINAL PARA VALIDAÇÃO MERCADO LIVRE:');
+    console.log(JSON.stringify(payload, null, 2));
+    console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+    
     const MAX_ITERATIONS = 3;
     let validationSuccess = false;
     let finalMissingAttributes: any[] = [];
     let lastValidationErrors: any[] = [];
+    let gtinErrorDetected = false;
     
     for (let iteration = 1; iteration <= MAX_ITERATIONS; iteration++) {
       console.log(`\n📍 Validation iteration ${iteration}/${MAX_ITERATIONS}`);
@@ -674,11 +754,21 @@ serve(async (req) => {
       for (const err of errors) {
         console.log(`  Processing error: ${err.code} - ${err.message}`);
         
-        // Handle GTIN invalid format errors
+        // Check for GTIN format errors (including in variations)
         if (err.code === 'item.attribute.product_identifier.invalid_format' || 
-            err.message.includes('GTIN') || 
+            err.path?.includes('variation') && err.message?.toLowerCase().includes('gtin') ||
+            err.message?.toLowerCase().includes('gtin') ||
             err.message.includes('product_identifier')) {
           console.log(`    Detected GTIN invalid format error`);
+          gtinErrorDetected = true;
+          
+          // Extract variation index if present in error
+          let variationIndex = -1;
+          const variationMatch = err.path?.match(/variations\[(\d+)\]/);
+          if (variationMatch) {
+            variationIndex = parseInt(variationMatch[1]);
+            console.log(`    Error in variation ${variationIndex + 1}`);
+          }
           
           // Remove GTIN from main attributes
           const beforeCount = payload.attributes.length;
@@ -899,31 +989,51 @@ serve(async (req) => {
           let suggestedAction = '';
           let userFriendlyMessage = err.message;
           
+          // Extract variation index if present
+          let variationIndex = undefined;
+          const variationMatch = err.path?.match(/variations\[(\d+)\]/);
+          if (variationMatch) {
+            variationIndex = parseInt(variationMatch[1]);
+          }
+          
           if (err.code === 'item.attribute.product_identifier.invalid_format' || 
               err.message.includes('GTIN')) {
-            suggestedAction = 'Remova o GTIN ou forneça um código válido (EAN-13, UPC, etc.)';
-            userFriendlyMessage = 'O código de barras (GTIN) fornecido é inválido para esta categoria';
+            suggestedAction = 'Os GTINs serão removidos automaticamente. Clique em "Tentar sem GTIN"';
+            userFriendlyMessage = variationIndex !== undefined 
+              ? `O código GTIN da variação ${variationIndex + 1} é inválido`
+              : 'O código de barras (GTIN) fornecido é inválido para esta categoria';
           } else if (err.code === 'item.pictures.max') {
             suggestedAction = 'Reduza o número de imagens do anúncio original';
             userFriendlyMessage = 'Esta categoria não permite tantas imagens';
           } else if (err.code?.includes('attribute')) {
             suggestedAction = 'Verifique o atributo no anúncio original';
-            userFriendlyMessage = `Atributo inválido ou obrigatório: ${err.message}`;
+            userFriendlyMessage = variationIndex !== undefined
+              ? `Erro no atributo da variação ${variationIndex + 1}: ${err.message}`
+              : `Atributo inválido ou obrigatório: ${err.message}`;
           }
           
           return {
             code: err.code,
+            variation_index: variationIndex,
             user_friendly_message: userFriendlyMessage,
             suggested_action: suggestedAction
           };
         });
         
+        // Check if errors are related to variations
+        const hasVariationErrors = lastValidationErrors.some(err => 
+          err.path?.includes('variation') || err.path?.includes('GTIN')
+        );
+        
         return new Response(
           JSON.stringify({ 
-            error: 'Não foi possível duplicar o anúncio',
-            user_friendly_message: 'O anúncio não pôde ser duplicado devido a problemas de validação',
+            error: hasVariationErrors ? 'Erro ao processar variações do anúncio' : 'Não foi possível duplicar o anúncio',
+            user_friendly_message: hasVariationErrors 
+              ? 'Algumas variações do produto têm problemas que precisam ser corrigidos'
+              : 'O anúncio não pôde ser duplicado devido a problemas de validação',
             details: errorDetails,
-            can_retry: errorDetails.some((e: any) => e.code?.includes('GTIN') || e.code?.includes('product_identifier'))
+            can_retry: gtinErrorDetected,
+            suggested_action: gtinErrorDetected ? 'Tentar novamente sem GTIN' : 'Revisar dados do anúncio'
           }),
           { 
             status: 400, 

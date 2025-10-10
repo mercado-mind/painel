@@ -12,6 +12,7 @@ import { AlertTriangle } from "lucide-react";
 
 interface ErrorDetail {
   code: string;
+  variation_index?: number;
   user_friendly_message: string;
   suggested_action: string;
 }
@@ -53,9 +54,14 @@ export function ErrorDetailsDialog({
           {details.map((detail, index) => (
             <div key={index} className="p-3 bg-muted rounded-lg space-y-2">
               <div className="flex items-start gap-2">
-                <span className="text-xs font-mono bg-destructive/20 text-destructive px-2 py-1 rounded">
-                  {detail.code}
+              {detail.variation_index !== undefined && (
+                <span className="text-xs font-mono bg-primary/20 text-primary px-2 py-1 rounded mr-2">
+                  Variação {detail.variation_index + 1}
                 </span>
+              )}
+              <span className="text-xs font-mono bg-destructive/20 text-destructive px-2 py-1 rounded">
+                {detail.code}
+              </span>
               </div>
               <p className="text-sm font-medium">{detail.user_friendly_message}</p>
               {detail.suggested_action && (
