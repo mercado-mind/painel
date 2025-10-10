@@ -642,6 +642,29 @@ serve(async (req) => {
       for (const err of errors) {
         console.log(`  Processing error: ${err.code} - ${err.message}`);
         
+        // Handle picture limit errors
+        if (err.code === 'item.pictures.max') {
+          console.log(`    Detected picture limit error`);
+          
+          // Extract max pictures allowed from error message
+          // Message format: "Items in category MLB5095 cannot exceeds 80 pictures."
+          const maxMatch = err.message.match(/(\d+)\s+pictures/i);
+          
+          if (maxMatch && payload.pictures && payload.pictures.length > 0) {
+            const maxAllowed = parseInt(maxMatch[1]);
+            const currentCount = payload.pictures.length;
+            
+            console.log(`    Current pictures: ${currentCount}, Max allowed: ${maxAllowed}`);
+            
+            if (currentCount > maxAllowed) {
+              payload.pictures = payload.pictures.slice(0, maxAllowed);
+              console.log(`    ✅ Reduced pictures from ${currentCount} to ${maxAllowed}`);
+              correctionsMade = true;
+              continue;
+            }
+          }
+        }
+        
         // Extract attribute ID from error message
         const attrMatch = err.message.match(/Attribute \[([^\]]+)\]/) || 
                          err.message.match(/attribute: ([A-Z_]+)/) ||
