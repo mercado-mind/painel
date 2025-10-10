@@ -25,8 +25,20 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  DialogFooter,
 } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { DuplicarCampanha } from "@/components/DuplicarCampanha";
+import { ErrorDetailsDialog } from "./ErrorDetailsDialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -99,6 +111,19 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const [successDialogOpen, setSuccessDialogOpen] = useState(false);
   const [successData, setSuccessData] = useState<{ mlb: string; permalink: string } | null>(null);
   const [catalogFilter, setCatalogFilter] = useState<string>("all");
+  
+  // Error details dialog
+  const [errorDialogOpen, setErrorDialogOpen] = useState(false);
+  const [errorDetails, setErrorDetails] = useState<{
+    title: string;
+    message: string;
+    details: Array<{
+      code: string;
+      user_friendly_message: string;
+      suggested_action: string;
+    }>;
+    canRetry: boolean;
+  } | null>(null);
   
   // Campaigns state
   const [allCampaigns, setAllCampaigns] = useState<any[]>([]);
@@ -493,7 +518,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     setDuplicateDialogOpen(true);
   };
 
-  const handleDuplicate = async () => {
+  const handleDuplicate = async (retryWithoutGtin = false) => {
     if (!itemToDuplicate) return;
     
     setLoading(true);
@@ -503,14 +528,16 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
           owner_id: selectedOwnerId,
           item_id: itemToDuplicate.id,
           new_title: duplicateNewTitle,
-          gtin: duplicateGtin,
+          gtin: retryWithoutGtin ? undefined : duplicateGtin,
           long_tail: duplicateLongTail,
+          ignore_gtin: retryWithoutGtin,
         },
       });
 
       if (error) throw error;
 
       setDuplicateDialogOpen(false);
+      setErrorDialogOpen(false);
       
       // Show success dialog with MLB and permalink
       setSuccessData({
@@ -521,11 +548,25 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       
       onRefresh();
     } catch (error: any) {
-      toast({
-        title: "Erro ao duplicar anúncio",
-        description: error.message,
-        variant: "destructive",
-      });
+      console.error('Duplicate error:', error);
+      
+      // Check if error has structured details
+      if (error.details || error.user_friendly_message) {
+        setErrorDetails({
+          title: error.error || "Erro ao duplicar anúncio",
+          message: error.user_friendly_message || error.message || "Ocorreu um erro ao tentar duplicar o anúncio",
+          details: error.details || [],
+          canRetry: error.can_retry || false
+        });
+        setErrorDialogOpen(true);
+      } else {
+        // Fallback to simple toast for generic errors
+        toast({
+          title: "Erro ao duplicar anúncio",
+          description: error.message || "Ocorreu um erro desconhecido",
+          variant: "destructive",
+        });
+      }
     } finally {
       setLoading(false);
     }
@@ -1145,7 +1186,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
               </p>
             </div>
             <Button 
-              onClick={handleDuplicate} 
+              onClick={() => handleDuplicate(false)} 
               disabled={loading || !duplicateNewTitle}
               className="w-full"
             >
@@ -1294,6 +1335,15 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
           </div>
         </DialogContent>
       </Dialog>
+      <ErrorDetailsDialog
+        open={errorDialogOpen}
+        onOpenChange={setErrorDialogOpen}
+        title={errorDetails?.title || "Erro"}
+        message={errorDetails?.message || ""}
+        details={errorDetails?.details || []}
+        canRetry={errorDetails?.canRetry || false}
+        onRetry={() => handleDuplicate(true)}
+      />
     </>
   );
 }

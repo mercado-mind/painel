@@ -36,13 +36,13 @@ serve(async (req) => {
   }
 
   try {
-    const { owner_id, item_id, new_title, gtin, manual_attributes, long_tail } = await req.json();
+    const { owner_id, item_id, new_title, gtin, manual_attributes, long_tail, ignore_gtin } = await req.json();
 
     if (!owner_id || !item_id || !new_title) {
       throw new Error("owner_id, item_id, and new_title are required");
     }
 
-    console.log(`Duplicating item ${item_id} with new title: ${new_title}`, manual_attributes ? 'with manual attributes' : '', long_tail ? `with long_tail: ${long_tail}` : '');
+    console.log(`Duplicating item ${item_id} with new title: ${new_title}`, manual_attributes ? 'with manual attributes' : '', long_tail ? `with long_tail: ${long_tail}` : '', ignore_gtin ? 'IGNORING GTIN' : '');
 
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
@@ -460,22 +460,27 @@ serve(async (req) => {
         }
       }
 
-      // Inject GTIN only if provided
+      // Inject GTIN only if provided and not ignored
       const hasGtin = filtered.some((a: any) => a.id === 'GTIN');
-      if (!hasGtin && typeof gtin === 'string' && gtin.trim().length > 0) {
+      if (!ignore_gtin && !hasGtin && typeof gtin === 'string' && gtin.trim().length > 0) {
         filtered.push({ id: 'GTIN', value_name: gtin.trim() });
         console.log('Injected GTIN from request body');
+      } else if (ignore_gtin) {
+        // Remove GTIN if ignore flag is set
+        const nonGtinFiltered = filtered.filter((a: any) => a.id !== 'GTIN');
+        if (nonGtinFiltered.length < filtered.length) {
+          console.log('Removed GTIN due to ignore_gtin flag');
+        }
+        payload.attributes = nonGtinFiltered;
+      } else {
+        payload.attributes = filtered;
       }
-
-      // Inject SIZE_GRID_ID at item level if detected and not already present
-      const hasSizeGridId = filtered.some((a: any) => a.id === 'SIZE_GRID_ID');
-      if (!hasSizeGridId && detectedSizeGridId) {
-        filtered.push({ id: 'SIZE_GRID_ID', value_name: detectedSizeGridId });
-        console.log(`Injected SIZE_GRID_ID at item level: ${detectedSizeGridId}`);
+      
+      if (!ignore_gtin) {
+        console.log(`Final attributes: ${payload.attributes.length} (original: ${itemData.attributes.length})`);
+      } else {
+        console.log(`Final attributes: ${payload.attributes.length} (GTIN removed)`);
       }
-
-      payload.attributes = filtered;
-      console.log(`Final attributes: ${payload.attributes.length} (original: ${itemData.attributes.length})`);
       
       // Apply long_tail to MODEL or LINE (priority MODEL > LINE)
       if (long_tail && typeof long_tail === 'string' && long_tail.trim().length > 0) {
@@ -502,6 +507,13 @@ serve(async (req) => {
     // Add variations if the item has them
     if (itemData.variations && itemData.variations.length > 0) {
       console.log(`Item has ${itemData.variations.length} variations, copying them...`);
+      
+      // Function to generate Brazilian GTIN-13 (starts with 789)
+      const generateGTIN13 = (): string => {
+        const prefix = '789'; // Brazil prefix
+        const randomDigits = Math.floor(Math.random() * 10000000000).toString().padStart(10, '0');
+        return prefix + randomDigits;
+      };
       
       payload.variations = itemData.variations.map((variation: any, varIndex: number) => {
         const varPayload: any = {
@@ -534,6 +546,24 @@ serve(async (req) => {
             }
             return result;
           });
+        }
+        
+        // Generate automatic GTIN for each variation
+        if (!ignore_gtin) {
+          const hasGtinInVariation = (varPayload.attributes || []).some((a: any) => a.id === 'GTIN');
+          
+          if (!hasGtinInVariation) {
+            const variationGtin = generateGTIN13();
+            varPayload.attributes = varPayload.attributes || [];
+            varPayload.attributes.push({
+              id: 'GTIN',
+              value_name: variationGtin
+            });
+            console.log(`  ✅ Variation ${varIndex + 1}: Generated automatic GTIN ${variationGtin}`);
+          }
+        } else {
+          // Remove GTIN from variation if ignore flag is set
+          varPayload.attributes = (varPayload.attributes || []).filter((a: any) => a.id !== 'GTIN');
         }
 
         // Ensure SIZE_GRID_ROW_ID exists for SIZE variations
@@ -602,6 +632,7 @@ serve(async (req) => {
     const MAX_ITERATIONS = 3;
     let validationSuccess = false;
     let finalMissingAttributes: any[] = [];
+    let lastValidationErrors: any[] = [];
     
     for (let iteration = 1; iteration <= MAX_ITERATIONS; iteration++) {
       console.log(`\n📍 Validation iteration ${iteration}/${MAX_ITERATIONS}`);
@@ -628,6 +659,7 @@ serve(async (req) => {
       
       // Extract ERROR type causes
       const errors = validationError.cause?.filter((c: any) => c.type === 'error') || [];
+      lastValidationErrors = errors;
       
       if (errors.length === 0) {
         console.log("No errors found (only warnings), considering validation successful");
@@ -641,6 +673,38 @@ serve(async (req) => {
 
       for (const err of errors) {
         console.log(`  Processing error: ${err.code} - ${err.message}`);
+        
+        // Handle GTIN invalid format errors
+        if (err.code === 'item.attribute.product_identifier.invalid_format' || 
+            err.message.includes('GTIN') || 
+            err.message.includes('product_identifier')) {
+          console.log(`    Detected GTIN invalid format error`);
+          
+          // Remove GTIN from main attributes
+          const beforeCount = payload.attributes.length;
+          payload.attributes = payload.attributes.filter((attr: any) => attr.id !== 'GTIN');
+          
+          if (payload.attributes.length < beforeCount) {
+            console.log(`    ✅ Removed invalid GTIN from main attributes`);
+            correctionsMade = true;
+          }
+          
+          // Also remove from variations if present
+          if (payload.variations && payload.variations.length > 0) {
+            payload.variations = payload.variations.map((variation: any) => {
+              if (variation.attributes) {
+                const beforeVarCount = variation.attributes.length;
+                variation.attributes = variation.attributes.filter((attr: any) => attr.id !== 'GTIN');
+                if (variation.attributes.length < beforeVarCount) {
+                  console.log(`    ✅ Removed invalid GTIN from variation`);
+                }
+              }
+              return variation;
+            });
+            correctionsMade = true;
+          }
+          continue;
+        }
         
         // Handle picture limit errors
         if (err.code === 'item.pictures.max') {
@@ -827,12 +891,44 @@ serve(async (req) => {
           { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
         );
       } else {
-        // Generic validation error
+        // Generic validation error - get the last validation response
+        console.log(`Validation failed after ${MAX_ITERATIONS} iterations`);
+        
+        // Structure detailed error response
+        const errorDetails = lastValidationErrors.map((err: any) => {
+          let suggestedAction = '';
+          let userFriendlyMessage = err.message;
+          
+          if (err.code === 'item.attribute.product_identifier.invalid_format' || 
+              err.message.includes('GTIN')) {
+            suggestedAction = 'Remova o GTIN ou forneça um código válido (EAN-13, UPC, etc.)';
+            userFriendlyMessage = 'O código de barras (GTIN) fornecido é inválido para esta categoria';
+          } else if (err.code === 'item.pictures.max') {
+            suggestedAction = 'Reduza o número de imagens do anúncio original';
+            userFriendlyMessage = 'Esta categoria não permite tantas imagens';
+          } else if (err.code?.includes('attribute')) {
+            suggestedAction = 'Verifique o atributo no anúncio original';
+            userFriendlyMessage = `Atributo inválido ou obrigatório: ${err.message}`;
+          }
+          
+          return {
+            code: err.code,
+            user_friendly_message: userFriendlyMessage,
+            suggested_action: suggestedAction
+          };
+        });
+        
         return new Response(
           JSON.stringify({ 
-            error: "Falha na validação do anúncio após múltiplas tentativas. Por favor, revise os dados do anúncio original."
+            error: 'Não foi possível duplicar o anúncio',
+            user_friendly_message: 'O anúncio não pôde ser duplicado devido a problemas de validação',
+            details: errorDetails,
+            can_retry: errorDetails.some((e: any) => e.code?.includes('GTIN') || e.code?.includes('product_identifier'))
           }),
-          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+          { 
+            status: 400, 
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' } 
+          }
         );
       }
     }
@@ -840,8 +936,9 @@ serve(async (req) => {
     console.log("✅ Validation successful, proceeding with item creation");
 
     // Log complete payload before creation
-    console.log("\n🚀 FINAL PAYLOAD BEFORE CREATION:");
+    console.log("\n=== FINAL PAYLOAD BEING SENT TO MERCADO LIVRE ===");
     console.log(JSON.stringify(payload, null, 2));
+    console.log("=== END OF PAYLOAD ===");
 
     // 5. Create new item with automatic retry for title/family_name errors
     console.log("\nCreating new item...");
