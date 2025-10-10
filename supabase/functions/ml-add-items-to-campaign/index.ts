@@ -85,6 +85,25 @@ Deno.serve(async (req) => {
     
     if (expiresAt <= now) {
       console.log('Token expired, refreshing...');
+      
+      // Decrypt refresh token
+      const { data: decryptedRefreshToken, error: decryptRefreshError } = await supabase
+        .rpc('decrypt_token', {
+          encrypted_token: tokenData.refresh_token,
+          encryption_key: encryptionKey
+        });
+
+      if (decryptRefreshError || !decryptedRefreshToken) {
+        console.error('Refresh token decryption failed:', decryptRefreshError);
+        return new Response(
+          JSON.stringify({ error: 'Failed to decrypt refresh token' }),
+          { 
+            status: 500,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+          }
+        );
+      }
+
       const refreshResponse = await fetch('https://api.mercadolibre.com/oauth/token', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -92,7 +111,7 @@ Deno.serve(async (req) => {
           grant_type: 'refresh_token',
           client_id: Deno.env.get('ML_CLIENT_ID')!,
           client_secret: Deno.env.get('ML_CLIENT_SECRET')!,
-          refresh_token: tokenData.refresh_token,
+          refresh_token: decryptedRefreshToken,
         }),
       });
 
@@ -103,17 +122,43 @@ Deno.serve(async (req) => {
       const refreshData = await refreshResponse.json();
       accessToken = refreshData.access_token;
 
+      // Encrypt tokens before storing
+      const { data: encryptedNewAccessToken, error: encryptAccessError } = await supabase
+        .rpc('encrypt_token', {
+          token: refreshData.access_token,
+          encryption_key: encryptionKey
+        });
+
+      const { data: encryptedNewRefreshToken, error: encryptRefreshError } = await supabase
+        .rpc('encrypt_token', {
+          token: refreshData.refresh_token,
+          encryption_key: encryptionKey
+        });
+
+      if (encryptAccessError || encryptRefreshError || !encryptedNewAccessToken || !encryptedNewRefreshToken) {
+        console.error('Token encryption failed:', encryptAccessError || encryptRefreshError);
+        return new Response(
+          JSON.stringify({ error: 'Failed to encrypt tokens' }),
+          { 
+            status: 500,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+          }
+        );
+      }
+
       await supabase
         .from('ml_tokens')
         .update({
-          access_token: refreshData.access_token,
-          refresh_token: refreshData.refresh_token,
+          access_token: encryptedNewAccessToken,
+          refresh_token: encryptedNewRefreshToken,
           expires_at: new Date(Date.now() + refreshData.expires_in * 1000).toISOString(),
         })
         .eq('owner_id', owner_id);
-    } else {
-      accessToken = tokenData.access_token;
+      
+      console.log('Token refreshed and encrypted successfully');
     }
+    
+    console.log('Using decrypted access token for API calls');
 
     // Check if item already participates in campaign
     console.log('Checking if item already exists in campaign...');
