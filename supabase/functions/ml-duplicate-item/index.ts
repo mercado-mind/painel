@@ -801,19 +801,63 @@ serve(async (req) => {
           console.log(`    Detected picture limit error`);
           
           // Extract max pictures allowed from error message
-          // Message format: "Items in category MLB5095 cannot exceeds 80 pictures."
           const maxMatch = err.message.match(/(\d+)\s+pictures/i);
           
           if (maxMatch && payload.pictures && payload.pictures.length > 0) {
             const maxAllowed = parseInt(maxMatch[1]);
-            const currentCount = payload.pictures.length;
             
-            console.log(`    Current pictures: ${currentCount}, Max allowed: ${maxAllowed}`);
+            // Calculate total picture references including variations
+            let totalPictureReferences = payload.pictures.length;
+            const allVariationPictureIds = new Set<string>();
             
-            if (currentCount > maxAllowed) {
-              payload.pictures = payload.pictures.slice(0, maxAllowed);
-              console.log(`    ✅ Reduced pictures from ${currentCount} to ${maxAllowed}`);
-              correctionsMade = true;
+            if (payload.variations && payload.variations.length > 0) {
+              payload.variations.forEach((variation: any) => {
+                if (variation.picture_ids && variation.picture_ids.length > 0) {
+                  variation.picture_ids.forEach((id: string) => allVariationPictureIds.add(id));
+                }
+              });
+            }
+            
+            // ML counts: main pictures array + all picture_id references in variations
+            const variationPictureCount = allVariationPictureIds.size;
+            totalPictureReferences = payload.pictures.length + variationPictureCount;
+            
+            console.log(`    Main pictures: ${payload.pictures.length}`);
+            console.log(`    Unique picture_ids in variations: ${variationPictureCount}`);
+            console.log(`    Total picture references: ${totalPictureReferences}, Max allowed: ${maxAllowed}`);
+            
+            if (totalPictureReferences > maxAllowed) {
+              // Strategy: Reduce variations to have fewer pictures per variation
+              // Keep all main pictures but limit picture_ids per variation
+              
+              const targetPicturesPerVariation = Math.floor((maxAllowed - payload.pictures.length) / (payload.variations?.length || 1));
+              console.log(`    Target pictures per variation: ${targetPicturesPerVariation}`);
+              
+              if (targetPicturesPerVariation > 0 && payload.variations) {
+                payload.variations = payload.variations.map((variation: any, idx: number) => {
+                  if (variation.picture_ids && variation.picture_ids.length > targetPicturesPerVariation) {
+                    const originalCount = variation.picture_ids.length;
+                    variation.picture_ids = variation.picture_ids.slice(0, targetPicturesPerVariation);
+                    console.log(`    ✅ Variation ${idx + 1}: Reduced pictures from ${originalCount} to ${targetPicturesPerVariation}`);
+                  }
+                  return variation;
+                });
+                correctionsMade = true;
+              } else {
+                // If we can't fit variations, reduce main pictures array
+                const reducedMainCount = Math.max(1, Math.floor(maxAllowed / 2));
+                console.log(`    ⚠️ Cannot fit variations, reducing main pictures to ${reducedMainCount}`);
+                payload.pictures = payload.pictures.slice(0, reducedMainCount);
+                
+                // Remove picture_ids from variations since we reduced main array
+                if (payload.variations) {
+                  payload.variations = payload.variations.map((variation: any) => {
+                    delete variation.picture_ids;
+                    return variation;
+                  });
+                }
+                correctionsMade = true;
+              }
               continue;
             }
           }
