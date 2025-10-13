@@ -177,30 +177,65 @@ Deno.serve(async (req) => {
 
     const campaignItemsData = await campaignItemsResponse.json();
     
-    // Check if item is already in campaign with started or pending status
-    // Handle duplicate MLB items: ignore "candidate" if "started" exists
+    // Validate candidate status and prevent duplicates within the same campaign
     const campaignItems = campaignItemsData.items || campaignItemsData.results || [];
-    const matchingItems = campaignItems.filter((item: any) => item.item_id === item_id);
-    
+    const matchingItems = campaignItems.filter((item: any) => (item.item_id || item.id) === item_id);
+
     console.log(`Found ${matchingItems.length} matching items for ${item_id}:`, matchingItems.map((i: any) => i.status));
-    
-    // If there are multiple items with same MLB, check if any has "started" status
+
     const hasStarted = matchingItems.some((item: any) => item.status === 'started');
     const hasPending = matchingItems.some((item: any) => item.status === 'pending');
-    
+
     if (hasStarted || hasPending) {
       const blockedStatus = hasStarted ? 'started' : 'pending';
       console.log(`Item ${item_id} is already in campaign with status ${blockedStatus}`);
       return new Response(
         JSON.stringify({ error: `Esse produto já está na campanha (status: ${blockedStatus})` }),
-        { 
+        {
           status: 400,
           headers: { ...corsHeaders, 'Content-Type': 'application/json' }
         }
       );
     }
 
-    console.log(`Item ${item_id} can be added to campaign`);
+    // Require the item to be a candidate for this campaign at add time
+    let resolvedOfferId = offer_id as string | undefined;
+    const candidateEntry = matchingItems.find((item: any) => item.status === 'candidate');
+
+    if (!candidateEntry) {
+      console.log(`Item ${item_id} is not a candidate for campaign ${campaign_id}. Blocking add to avoid ML 400.`);
+      return new Response(
+        JSON.stringify({ error: translateError('No candidates found for item') }),
+        {
+          status: 400,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+        }
+      );
+    }
+
+    // Prefer offer_id from validation if not provided explicitly
+    if (!resolvedOfferId && candidateEntry.offer_id) {
+      resolvedOfferId = candidateEntry.offer_id;
+      console.log(`Using offer_id from validation: ${resolvedOfferId}`);
+    }
+
+    // Optional: enforce min/max price when available and coherent
+    const min = typeof candidateEntry.min_discounted_price === 'number' ? candidateEntry.min_discounted_price : undefined;
+    const max = typeof candidateEntry.max_discounted_price === 'number' ? candidateEntry.max_discounted_price : undefined;
+    if (min !== undefined && price < min) {
+      return new Response(
+        JSON.stringify({ error: 'Preço abaixo do mínimo permitido para esta campanha' }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+    if (max !== undefined && min !== undefined && max >= min && price > max) {
+      return new Response(
+        JSON.stringify({ error: 'Preço acima do máximo permitido para esta campanha' }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    console.log(`Item ${item_id} can be added to campaign (validated as candidate)`);
 
     // All campaign types now use deal_price consistently
     const itemPayload: any = {
@@ -209,10 +244,10 @@ Deno.serve(async (req) => {
       deal_price: price
     };
 
-    // Add offer_id if provided
-    if (offer_id) {
-      itemPayload.offer_id = offer_id;
-      console.log(`Including offer_id: ${offer_id}`);
+    // Add offer_id if provided (prefer resolvedOfferId from validation)
+    if (resolvedOfferId) {
+      itemPayload.offer_id = resolvedOfferId;
+      console.log(`Including offer_id: ${resolvedOfferId} (${offer_id ? 'from request' : 'from validation'})`);
     }
 
     console.log(`Adding item to ${promotion_type} campaign with deal_price = ${price}:`, itemPayload);
