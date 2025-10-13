@@ -202,111 +202,6 @@ Deno.serve(async (req) => {
 
     console.log(`Item ${item_id} can be added to campaign`);
 
-    // Validate item is eligible (candidate) for this campaign
-    console.log('Checking if item is eligible (candidate) for campaign...');
-    const validationResponse = await fetch(
-      `https://api.mercadolibre.com/seller-promotions/promotions/${campaign_id}/items/validate?promotion_type=${promotion_type}&app_version=v2`,
-      {
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
-        },
-      }
-    );
-
-    if (!validationResponse.ok) {
-      console.error('Failed to fetch campaign validation');
-      return new Response(
-        JSON.stringify({ error: 'Erro ao validar elegibilidade do item na campanha' }),
-        { 
-          status: 400,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-        }
-      );
-    }
-
-    const validationData = await validationResponse.json();
-    const validationResults = validationData.results || [];
-    
-    // Find this specific item in validation results
-    const itemValidation = validationResults.find((v: any) => v.id === item_id);
-    
-    if (!itemValidation) {
-      console.error(`Item ${item_id} not found in campaign eligibility list`);
-      return new Response(
-        JSON.stringify({ 
-          error: 'Este produto não é elegível para esta campanha',
-          details: 'O produto não aparece na lista de itens candidatos desta campanha. Verifique se o produto atende aos critérios da campanha no Mercado Livre.'
-        }),
-        { 
-          status: 400,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-        }
-      );
-    }
-
-    // Check if item has 'candidate' status
-    if (itemValidation.status !== 'candidate') {
-      console.error(`Item ${item_id} is not a candidate. Status: ${itemValidation.status}`);
-      
-      let statusMessage = 'Este produto não está disponível para ser adicionado à campanha';
-      if (itemValidation.status === 'started') {
-        statusMessage = 'Este produto já está participando da campanha';
-      } else if (itemValidation.status === 'paused') {
-        statusMessage = 'Este produto está pausado na campanha';
-      }
-      
-      return new Response(
-        JSON.stringify({ 
-          error: statusMessage,
-          current_status: itemValidation.status
-        }),
-        { 
-          status: 400,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-        }
-      );
-    }
-
-    console.log(`✅ Item ${item_id} is eligible (candidate) for campaign`);
-
-    // Validate price is within allowed range
-    const minPrice = itemValidation.min_discounted_price;
-    const maxPrice = itemValidation.max_discounted_price;
-    
-    if (minPrice !== undefined && price < minPrice) {
-      console.error(`Price ${price} is below minimum ${minPrice}`);
-      return new Response(
-        JSON.stringify({ 
-          error: `Preço abaixo do mínimo permitido. Mínimo: R$ ${minPrice.toFixed(2).replace('.', ',')}`,
-          min_price: minPrice,
-          max_price: maxPrice,
-          provided_price: price
-        }),
-        { 
-          status: 400,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-        }
-      );
-    }
-
-    if (maxPrice !== undefined && price > maxPrice) {
-      console.error(`Price ${price} is above maximum ${maxPrice}`);
-      return new Response(
-        JSON.stringify({ 
-          error: `Preço acima do máximo permitido. Máximo: R$ ${maxPrice.toFixed(2).replace('.', ',')}`,
-          min_price: minPrice,
-          max_price: maxPrice,
-          provided_price: price
-        }),
-        { 
-          status: 400,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-        }
-      );
-    }
-
-    console.log(`✅ Price ${price} is within allowed range [${minPrice}, ${maxPrice}]`);
-
     // All campaign types now use deal_price consistently
     const itemPayload: any = {
       promotion_id: campaign_id,
@@ -600,6 +495,7 @@ function translateError(error: string): string {
     'Is not possible to activate an item without stock': 'Não é possível ativar um item sem estoque',
     'Item is not eligible for this campaign': 'Item não é elegível para esta campanha',
     'Item already exists in campaign': 'Esse item já está na campanha',
+    'No candidates found for item': 'Este produto não é elegível para esta campanha. Verifique se ele atende aos critérios (categoria, preço, estoque) no Mercado Livre.',
     'Invalid price': 'Preço inválido',
     'Price out of range': 'Preço fora do intervalo permitido',
     'FINAL_PRICE_LOWER_THAN_ZERO': 'Preço final inválido (verifique se o valor está dentro do intervalo permitido)',
@@ -612,8 +508,11 @@ function translateError(error: string): string {
     'API do ML retornou resposta vazia': 'API do ML retornou resposta vazia',
     'Resposta inválida da API do ML': 'Resposta inválida da API do ML',
     'without stock': 'sem estoque',
-    'not eligible': 'não elegível',
+    'not eligible': 'não elegível para esta campanha',
     'already exists': 'já está na campanha',
+    'no candidates': 'produto não elegível para esta campanha',
+    'ERROR_CREDIBILITY_DISCOUNTED_PRICE': 'O preço com desconto não é credível. O ML considera que o desconto é muito alto em relação ao histórico de preços.',
+    'The discounted price is not credible': 'O preço com desconto não é credível. Tente um valor mais próximo do preço original.',
   };
 
   // Check for exact matches
