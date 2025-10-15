@@ -104,18 +104,33 @@ serve(async (req) => {
     const feesData = await feesResponse.json();
     console.log('Fees data:', feesData);
 
-    // Extract sale fee
+    // Extract sale fee (Taxa do Mercado Livre)
     const saleFee = feesData[0]?.sale_fee_amount || 0;
+    console.log('ML Fee (sale_fee_amount):', saleFee);
 
-    // Calculate final price
-    // Formula: Cost + ML Fee + Tax
+    // Calculate tax amount based on sale price
     const taxAmount = (promotional_price * taxRate) / 100;
-    const totalCost = (cost_price || 0) + saleFee + taxAmount;
-    const suggestedPrice = totalCost;
+    console.log('Tax calculation:', { promotional_price, taxRate, taxAmount });
 
-    // Calculate profit margin
+    // Calculate total cost: Cost + ML Fee + Tax
+    const totalCost = (cost_price || 0) + saleFee + taxAmount;
+    console.log('Total cost breakdown:', {
+      cost_price: cost_price || 0,
+      saleFee,
+      taxAmount,
+      totalCost
+    });
+
+    // Calculate profit: Sale Price - Total Cost
     const profit = promotional_price - totalCost;
     const profitMargin = promotional_price > 0 ? (profit / promotional_price) * 100 : 0;
+    
+    console.log('Profit calculation:', {
+      promotional_price,
+      totalCost,
+      profit,
+      profitMargin
+    });
 
     return new Response(
       JSON.stringify({
@@ -125,7 +140,6 @@ serve(async (req) => {
         tax_rate: taxRate,
         tax_amount: taxAmount,
         total_cost: totalCost,
-        suggested_price: suggestedPrice,
         profit,
         profit_margin: profitMargin,
         fees_details: feesData[0]
