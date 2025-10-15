@@ -102,13 +102,45 @@ serve(async (req) => {
     }
 
     const feesData = await feesResponse.json();
-    console.log('Fees data:', JSON.stringify(feesData, null, 2));
+    console.log('Fees data structure:', {
+      type: typeof feesData,
+      isArray: Array.isArray(feesData),
+      keys: Object.keys(feesData),
+      data: JSON.stringify(feesData, null, 2)
+    });
 
-    // Extract sale fee (Taxa do Mercado Livre)
-    const saleFee = Number(feesData[0]?.sale_fee_amount) || 0;
+    // Helper function to safely convert to number
+    const num = (value: any): number | undefined => {
+      const n = Number(value);
+      return Number.isFinite(n) ? n : undefined;
+    };
+
+    // Determine if feesData is array or object
+    const feeObj = Array.isArray(feesData) ? feesData[0] : feesData;
+    
+    console.log('Fee object to extract from:', {
+      sale_fee_amount_raw: feeObj?.sale_fee_amount,
+      sale_fee_details_gross_amount_raw: feeObj?.sale_fee_details?.gross_amount,
+      sale_fee_details: feeObj?.sale_fee_details
+    });
+
+    // Extract sale fee with priority: sale_fee_amount first, then gross_amount from details
+    let saleFee = num(feeObj?.sale_fee_amount);
+    let saleFeeSource = 'sale_fee_amount';
+    
+    if (saleFee === undefined) {
+      saleFee = num(feeObj?.sale_fee_details?.gross_amount);
+      saleFeeSource = 'sale_fee_details.gross_amount';
+    }
+    
+    if (saleFee === undefined) {
+      saleFee = 0;
+      saleFeeSource = 'default (0)';
+    }
+
     console.log('ML Fee extracted:', {
-      raw_sale_fee_amount: feesData[0]?.sale_fee_amount,
-      parsed_saleFee: saleFee,
+      value: saleFee,
+      source: saleFeeSource,
       type: typeof saleFee
     });
 
