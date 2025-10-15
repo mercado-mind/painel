@@ -754,12 +754,12 @@ serve(async (req) => {
       for (const err of errors) {
         console.log(`  Processing error: ${err.code} - ${err.message}`);
         
-        // Check for GTIN format errors (including in variations)
+        // Check for GTIN format errors (including in variations) - DO NOT auto-remove, return error
         if (err.code === 'item.attribute.product_identifier.invalid_format' || 
             err.path?.includes('variation') && err.message?.toLowerCase().includes('gtin') ||
             err.message?.toLowerCase().includes('gtin') ||
             err.message.includes('product_identifier')) {
-          console.log(`    Detected GTIN invalid format error`);
+          console.log(`    Detected GTIN invalid format error - returning to front for manual resolution`);
           gtinErrorDetected = true;
           
           // Extract variation index if present in error
@@ -767,100 +767,89 @@ serve(async (req) => {
           const variationMatch = err.path?.match(/variations\[(\d+)\]/);
           if (variationMatch) {
             variationIndex = parseInt(variationMatch[1]);
-            console.log(`    Error in variation ${variationIndex + 1}`);
           }
           
-          // Remove GTIN from main attributes
-          const beforeCount = payload.attributes.length;
-          payload.attributes = payload.attributes.filter((attr: any) => attr.id !== 'GTIN');
+          // Find GTIN values in payload
+          const mainGtin = payload.attributes?.find((a: any) => a.id === 'GTIN');
+          const variationGtins: string[] = [];
           
-          if (payload.attributes.length < beforeCount) {
-            console.log(`    ✅ Removed invalid GTIN from main attributes`);
-            correctionsMade = true;
-          }
-          
-          // Also remove from variations if present
           if (payload.variations && payload.variations.length > 0) {
-            payload.variations = payload.variations.map((variation: any) => {
-              if (variation.attributes) {
-                const beforeVarCount = variation.attributes.length;
-                variation.attributes = variation.attributes.filter((attr: any) => attr.id !== 'GTIN');
-                if (variation.attributes.length < beforeVarCount) {
-                  console.log(`    ✅ Removed invalid GTIN from variation`);
-                }
+            payload.variations.forEach((variation: any, idx: number) => {
+              const varGtin = variation.attributes?.find((a: any) => a.id === 'GTIN');
+              if (varGtin) {
+                variationGtins.push(`Variação ${idx + 1}: ${varGtin.value_name || varGtin.value_id}`);
               }
-              return variation;
             });
-            correctionsMade = true;
           }
-          continue;
+          
+          const gtinInfo = mainGtin ? `Principal: ${mainGtin.value_name || mainGtin.value_id}` : '';
+          const allGtins = [gtinInfo, ...variationGtins].filter(Boolean).join(', ');
+          
+          // Return detailed error to front
+          return new Response(
+            JSON.stringify({
+              error: 'INVALID_GTIN_FORMAT',
+              message: `O GTIN (código de barras) está em formato inválido. O Mercado Livre requer GTIN-13 (EAN) válido com dígito verificador correto. GTINs encontrados: ${allGtins || 'Nenhum'}. ${variationIndex >= 0 ? `Erro na variação ${variationIndex + 1}. ` : ''}Por favor, corrija os GTINs no produto original ou use a opção "Ignorar GTIN" na duplicação.`,
+              details: {
+                main_gtin: mainGtin?.value_name || mainGtin?.value_id || null,
+                variation_gtins: variationGtins,
+                variation_with_error: variationIndex >= 0 ? variationIndex + 1 : null,
+                ml_error: err.message,
+                solution: 'Use GTINs válidos (GTIN-13/EAN com dígito verificador) ou marque a opção "Ignorar GTIN" ao duplicar'
+              }
+            }),
+            {
+              status: 400,
+              headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+            }
+          );
         }
         
-        // Handle picture limit errors
+        // Handle picture limit errors - DO NOT auto-remove, return error to front
         if (err.code === 'item.pictures.max') {
-          console.log(`    Detected picture limit error`);
+          console.log(`    Detected picture limit error - returning to front for manual resolution`);
           
           // Extract max pictures allowed from error message
           const maxMatch = err.message.match(/(\d+)\s+pictures/i);
+          const maxAllowed = maxMatch ? parseInt(maxMatch[1]) : 'desconhecido';
           
-          if (maxMatch && payload.pictures && payload.pictures.length > 0) {
-            const maxAllowed = parseInt(maxMatch[1]);
-            
-            // Calculate total picture references including variations
-            let totalPictureReferences = payload.pictures.length;
-            const allVariationPictureIds = new Set<string>();
-            
-            if (payload.variations && payload.variations.length > 0) {
-              payload.variations.forEach((variation: any) => {
-                if (variation.picture_ids && variation.picture_ids.length > 0) {
-                  variation.picture_ids.forEach((id: string) => allVariationPictureIds.add(id));
-                }
-              });
-            }
-            
-            // ML counts: main pictures array + all picture_id references in variations
-            const variationPictureCount = allVariationPictureIds.size;
-            totalPictureReferences = payload.pictures.length + variationPictureCount;
-            
-            console.log(`    Main pictures: ${payload.pictures.length}`);
-            console.log(`    Unique picture_ids in variations: ${variationPictureCount}`);
-            console.log(`    Total picture references: ${totalPictureReferences}, Max allowed: ${maxAllowed}`);
-            
-            if (totalPictureReferences > maxAllowed) {
-              // Strategy: Reduce variations to have fewer pictures per variation
-              // Keep all main pictures but limit picture_ids per variation
-              
-              const targetPicturesPerVariation = Math.floor((maxAllowed - payload.pictures.length) / (payload.variations?.length || 1));
-              console.log(`    Target pictures per variation: ${targetPicturesPerVariation}`);
-              
-              if (targetPicturesPerVariation > 0 && payload.variations) {
-                payload.variations = payload.variations.map((variation: any, idx: number) => {
-                  if (variation.picture_ids && variation.picture_ids.length > targetPicturesPerVariation) {
-                    const originalCount = variation.picture_ids.length;
-                    variation.picture_ids = variation.picture_ids.slice(0, targetPicturesPerVariation);
-                    console.log(`    ✅ Variation ${idx + 1}: Reduced pictures from ${originalCount} to ${targetPicturesPerVariation}`);
-                  }
-                  return variation;
-                });
-                correctionsMade = true;
-              } else {
-                // If we can't fit variations, reduce main pictures array
-                const reducedMainCount = Math.max(1, Math.floor(maxAllowed / 2));
-                console.log(`    ⚠️ Cannot fit variations, reducing main pictures to ${reducedMainCount}`);
-                payload.pictures = payload.pictures.slice(0, reducedMainCount);
-                
-                // Remove picture_ids from variations since we reduced main array
-                if (payload.variations) {
-                  payload.variations = payload.variations.map((variation: any) => {
-                    delete variation.picture_ids;
-                    return variation;
-                  });
-                }
-                correctionsMade = true;
+          // Calculate current picture usage
+          let totalPictureReferences = payload.pictures ? payload.pictures.length : 0;
+          const allVariationPictureIds = new Set<string>();
+          
+          if (payload.variations && payload.variations.length > 0) {
+            payload.variations.forEach((variation: any) => {
+              if (variation.picture_ids && variation.picture_ids.length > 0) {
+                variation.picture_ids.forEach((id: string) => allVariationPictureIds.add(id));
               }
-              continue;
-            }
+            });
           }
+          
+          const variationPictureCount = allVariationPictureIds.size;
+          totalPictureReferences = (payload.pictures?.length || 0) + variationPictureCount;
+          
+          console.log(`    Total pictures: ${totalPictureReferences}, Max allowed: ${maxAllowed}`);
+          console.log(`    Main pictures: ${payload.pictures?.length || 0}`);
+          console.log(`    Variation picture references: ${variationPictureCount}`);
+          
+          // Return detailed error to front
+          return new Response(
+            JSON.stringify({
+              error: 'PICTURE_LIMIT_EXCEEDED',
+              message: `Este produto excede o limite de imagens permitido pelo Mercado Livre. Limite: ${maxAllowed} imagens, Atual: ${totalPictureReferences} imagens (${payload.pictures?.length || 0} principais + ${variationPictureCount} em variações). Por favor, reduza o número de imagens no produto original antes de duplicar.`,
+              details: {
+                max_allowed: maxAllowed,
+                current_total: totalPictureReferences,
+                main_pictures: payload.pictures?.length || 0,
+                variation_picture_ids: variationPictureCount,
+                ml_error: err.message
+              }
+            }),
+            {
+              status: 400,
+              headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+            }
+          );
         }
         
         // Extract attribute ID from error message
