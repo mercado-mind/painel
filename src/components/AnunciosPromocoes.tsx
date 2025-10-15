@@ -154,6 +154,10 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const [calculatingPricing, setCalculatingPricing] = useState(false);
   const [savingPricing, setSavingPricing] = useState(false);
   
+  // Inline cost editing
+  const [editingCostItemId, setEditingCostItemId] = useState<string | null>(null);
+  const [editingCostValue, setEditingCostValue] = useState("");
+  
   // Saved pricing data from DB
   const [itemPricingData, setItemPricingData] = useState<Record<string, any>>({});
   const [currentAccount, setCurrentAccount] = useState<any>(null);
@@ -801,6 +805,70 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     }
   };
 
+  const handleQuickUpdateCost = async (item: ListingItem, newCost: string) => {
+    if (!newCost || parseFloat(newCost) <= 0) {
+      toast({
+        title: "Erro",
+        description: "Insira um custo válido",
+        variant: "destructive"
+      });
+      return;
+    }
+
+    try {
+      const savedData = itemPricingData[item.id];
+      if (!savedData?.final_price) {
+        toast({
+          title: "Erro",
+          description: "Preço final não encontrado. Use o diálogo de precificação completo.",
+          variant: "destructive"
+        });
+        return;
+      }
+
+      // Recalculate with new cost
+      const { data: calcData, error: calcError } = await supabase.functions.invoke('ml-calculate-pricing', {
+        body: {
+          item_id: item.id,
+          owner_id: selectedOwnerId,
+          promotional_price: savedData.final_price,
+          cost_price: parseFloat(newCost)
+        }
+      });
+
+      if (calcError) throw calcError;
+
+      // Save updated pricing
+      const { error } = await supabase
+        .from('item_pricing')
+        .upsert({
+          item_id: item.id,
+          owner_id: selectedOwnerId,
+          cost_price: parseFloat(newCost),
+          final_price: savedData.final_price
+        }, {
+          onConflict: 'item_id,owner_id'
+        });
+
+      if (error) throw error;
+
+      await loadItemPricingData();
+      setEditingCostItemId(null);
+      
+      toast({
+        title: "Sucesso!",
+        description: "Custo atualizado e margem recalculada"
+      });
+    } catch (error: any) {
+      console.error("Error updating cost:", error);
+      toast({
+        title: "Erro ao atualizar",
+        description: error.message,
+        variant: "destructive"
+      });
+    }
+  };
+
   const handleSavePricing = async () => {
     if (!selectedItemForPricing || !pricingCost || !pricingProductPrice) return;
 
@@ -1023,7 +1091,52 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                         <>
                           <div className="flex items-center gap-2">
                             <span className="text-xs text-muted-foreground">Custo:</span>
-                            <span className="text-sm">R$ {itemPricingData[item.id].cost_price?.toFixed(2)}</span>
+                            {editingCostItemId === item.id ? (
+                              <div className="flex items-center gap-1">
+                                <Input
+                                  type="number"
+                                  step="0.01"
+                                  value={editingCostValue}
+                                  onChange={(e) => setEditingCostValue(e.target.value)}
+                                  className="h-6 w-20 text-xs"
+                                  autoFocus
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      handleQuickUpdateCost(item, editingCostValue);
+                                    } else if (e.key === 'Escape') {
+                                      setEditingCostItemId(null);
+                                    }
+                                  }}
+                                />
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  className="h-6 w-6 p-0"
+                                  onClick={() => handleQuickUpdateCost(item, editingCostValue)}
+                                >
+                                  ✓
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  className="h-6 w-6 p-0"
+                                  onClick={() => setEditingCostItemId(null)}
+                                >
+                                  ✕
+                                </Button>
+                              </div>
+                            ) : (
+                              <span 
+                                className="text-sm cursor-pointer hover:text-primary transition-colors"
+                                onClick={() => {
+                                  setEditingCostItemId(item.id);
+                                  setEditingCostValue(itemPricingData[item.id].cost_price?.toString() || "");
+                                }}
+                                title="Clique para editar"
+                              >
+                                R$ {itemPricingData[item.id].cost_price?.toFixed(2)}
+                              </span>
+                            )}
                           </div>
                           <div className="flex items-center gap-2">
                             <span className="text-xs text-muted-foreground">Preço Final:</span>
@@ -1031,14 +1144,6 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                               R$ {itemPricingData[item.id].final_price?.toFixed(2)}
                             </span>
                           </div>
-                          {itemPricingData[item.id].cost_price && itemPricingData[item.id].final_price && (() => {
-                            const margin = ((itemPricingData[item.id].final_price - itemPricingData[item.id].cost_price) / itemPricingData[item.id].final_price) * 100;
-                            return (
-                              <div className={`text-xs font-medium ${margin > 10 ? 'text-green-600' : 'text-red-600'}`}>
-                                Margem: {margin.toFixed(1)}%
-                              </div>
-                            );
-                          })()}
                         </>
                       )}
                     </div>
@@ -1549,7 +1654,13 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                 type="number"
                 step="0.01"
                 value={pricingCost}
-                onChange={(e) => setPricingCost(e.target.value)}
+                onChange={(e) => {
+                  setPricingCost(e.target.value);
+                  // Auto-recalculate when both fields have values
+                  if (e.target.value && pricingProductPrice) {
+                    // Debounce or trigger on blur instead
+                  }
+                }}
                 placeholder="0.00"
               />
             </div>
