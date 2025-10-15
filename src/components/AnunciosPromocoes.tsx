@@ -11,7 +11,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { MoreVertical, Copy, Edit, Trash2, Pause, Play, Search, Plus, Calendar, Package, TrendingUp, Users, Loader2, AlertTriangle } from "lucide-react";
+import { MoreVertical, Copy, Edit, Trash2, Pause, Play, Search, Plus, Calendar, Package, TrendingUp, Users, Loader2, AlertTriangle, DollarSign } from "lucide-react";
 import {
   Select,
   SelectContent,
@@ -142,10 +142,26 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const [addToCampaignPriceValidation, setAddToCampaignPriceValidation] = useState<any>(null);
   const [candidatePriceValidations, setCandidatePriceValidations] = useState<Record<string, any>>({});
   
-  // Pricing calculation states
-  const [costPrices, setCostPrices] = useState<Record<string, string>>({});
-  const [calculatedPrices, setCalculatedPrices] = useState<Record<string, any>>({});
-  const [loadingPrices, setLoadingPrices] = useState<Record<string, boolean>>({});
+  // Pricing dialog states
+  const [pricingDialogOpen, setPricingDialogOpen] = useState(false);
+  const [selectedItemForPricing, setSelectedItemForPricing] = useState<ListingItem | null>(null);
+  const [pricingCost, setPricingCost] = useState("");
+  const [pricingProductPrice, setPricingProductPrice] = useState("");
+  const [pricingMargin, setPricingMargin] = useState<number | null>(null);
+  const [pricingMlFee, setPricingMlFee] = useState(0);
+  const [pricingTaxAmount, setPricingTaxAmount] = useState(0);
+  const [calculatingPricing, setCalculatingPricing] = useState(false);
+  const [savingPricing, setSavingPricing] = useState(false);
+  
+  // Saved pricing data from DB
+  const [itemPricingData, setItemPricingData] = useState<Record<string, any>>({});
+  const [currentAccount, setCurrentAccount] = useState<any>(null);
+
+  // Load current account and pricing data
+  useEffect(() => {
+    loadCurrentAccount();
+    loadItemPricingData();
+  }, [selectedOwnerId]);
 
   // Load campaigns when switching to Promoções tab
   useEffect(() => {
@@ -153,6 +169,40 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       loadAllCampaigns();
     }
   }, [activeTab]);
+
+  const loadCurrentAccount = async () => {
+    try {
+      const { data, error } = await supabase
+        .from('ml_tokens')
+        .select('owner_id, client_name, tax_rate')
+        .eq('owner_id', selectedOwnerId)
+        .single();
+
+      if (error) throw error;
+      setCurrentAccount(data);
+    } catch (error) {
+      console.error("Error loading account:", error);
+    }
+  };
+
+  const loadItemPricingData = async () => {
+    try {
+      const { data, error } = await supabase
+        .from('item_pricing')
+        .select('*')
+        .eq('owner_id', selectedOwnerId);
+
+      if (error) throw error;
+
+      const pricingMap: Record<string, any> = {};
+      data?.forEach((item) => {
+        pricingMap[item.item_id] = item;
+      });
+      setItemPricingData(pricingMap);
+    } catch (error) {
+      console.error("Error loading pricing data:", error);
+    }
+  };
 
   const loadAllCampaigns = async () => {
     setLoadingAllCampaigns(true);
@@ -686,56 +736,91 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     }
   };
 
-  const calculatePricing = async (itemId: string, costPrice: string) => {
-    if (!costPrice || parseFloat(costPrice) < 0) {
-      setCalculatedPrices(prev => ({ ...prev, [itemId]: null }));
+  const openPricingDialog = (item: ListingItem) => {
+    setSelectedItemForPricing(item);
+    const savedData = itemPricingData[item.id];
+    setPricingCost(savedData?.cost_price?.toString() || "");
+    setPricingProductPrice("");
+    setPricingMargin(null);
+    setPricingMlFee(0);
+    setPricingTaxAmount(0);
+    setPricingDialogOpen(true);
+  };
+
+  const handleCalculatePricing = async () => {
+    if (!selectedItemForPricing || !pricingCost || !pricingProductPrice) {
+      toast({
+        title: "Erro",
+        description: "Por favor, preencha o custo e o preço do produto",
+        variant: "destructive"
+      });
       return;
     }
 
-    setLoadingPrices(prev => ({ ...prev, [itemId]: true }));
+    setCalculatingPricing(true);
     try {
-      // Step 1: Get promotional price
-      const { data: priceData, error: priceError } = await supabase.functions.invoke("ml-get-item-price", {
-        body: { item_id: itemId, owner_id: selectedOwnerId }
-      });
-
-      if (priceError) throw priceError;
-
-      const promotionalPrice = priceData.promotional_price;
-
-      // Step 2: Calculate pricing with fees
-      const { data: pricingData, error: pricingError } = await supabase.functions.invoke("ml-calculate-pricing", {
-        body: { 
-          item_id: itemId, 
+      const { data: calcData, error: calcError } = await supabase.functions.invoke('ml-calculate-pricing', {
+        body: {
+          item_id: selectedItemForPricing.id,
           owner_id: selectedOwnerId,
-          promotional_price: promotionalPrice,
-          cost_price: parseFloat(costPrice)
+          promotional_price: parseFloat(pricingProductPrice),
+          cost_price: parseFloat(pricingCost)
         }
       });
 
-      if (pricingError) throw pricingError;
+      if (calcError) throw calcError;
 
-      setCalculatedPrices(prev => ({ ...prev, [itemId]: pricingData }));
+      setPricingMlFee(calcData.ml_fee);
+      setPricingTaxAmount(calcData.tax_amount);
+      setPricingMargin(calcData.profit_margin);
     } catch (error: any) {
       console.error("Error calculating pricing:", error);
       toast({
-        title: "Erro ao calcular precificação",
+        title: "Erro ao calcular",
         description: error.message,
-        variant: "destructive",
+        variant: "destructive"
       });
-      setCalculatedPrices(prev => ({ ...prev, [itemId]: null }));
     } finally {
-      setLoadingPrices(prev => ({ ...prev, [itemId]: false }));
+      setCalculatingPricing(false);
     }
   };
 
-  const handleCostPriceChange = (itemId: string, value: string) => {
-    setCostPrices(prev => ({ ...prev, [itemId]: value }));
-    // Debounce calculation
-    const timer = setTimeout(() => {
-      calculatePricing(itemId, value);
-    }, 500);
-    return () => clearTimeout(timer);
+  const handleSavePricing = async () => {
+    if (!selectedItemForPricing || !pricingCost || !pricingProductPrice) return;
+
+    setSavingPricing(true);
+    try {
+      const { error } = await supabase
+        .from('item_pricing')
+        .upsert({
+          item_id: selectedItemForPricing.id,
+          owner_id: selectedOwnerId,
+          cost_price: parseFloat(pricingCost),
+          final_price: parseFloat(pricingProductPrice)
+        }, {
+          onConflict: 'item_id,owner_id'
+        });
+
+      if (error) throw error;
+
+      await loadItemPricingData();
+      
+      toast({
+        title: "Sucesso!",
+        description: "Precificação salva com sucesso"
+      });
+
+      setPricingDialogOpen(false);
+    } catch (error: any) {
+      console.error("Error saving pricing:", error);
+      toast({
+        title: "Erro ao salvar",
+        description: error.message,
+        variant: "destructive"
+      });
+    } finally {
+      setSavingPricing(false);
+    }
   };
 
   const translateErrorMessage = (message: string): string => {
@@ -912,36 +997,33 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                       )}
                     </div>
                     <div className="flex items-center gap-4 mt-2">
-                      <div className="flex items-center gap-2">
-                        <Label htmlFor={`cost-${item.id}`} className="text-xs">Custo:</Label>
-                        <Input
-                          id={`cost-${item.id}`}
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          placeholder="0.00"
-                          value={costPrices[item.id] || ''}
-                          onChange={(e) => handleCostPriceChange(item.id, e.target.value)}
-                          className="w-24 h-8 text-xs"
-                        />
-                      </div>
                       {item.price && (
                         <div className="flex items-center gap-2">
-                          <span className="text-xs text-muted-foreground">Preço Base:</span>
+                          <span className="text-xs text-muted-foreground">Preço:</span>
                           <span className="text-sm font-medium">R$ {item.price.toFixed(2)}</span>
                         </div>
                       )}
-                      {calculatedPrices[item.id] && (
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs text-muted-foreground">Preço Final:</span>
-                          {loadingPrices[item.id] ? (
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                          ) : (
+                      {itemPricingData[item.id] && (
+                        <>
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs text-muted-foreground">Custo:</span>
+                            <span className="text-sm">R$ {itemPricingData[item.id].cost_price?.toFixed(2)}</span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs text-muted-foreground">Preço Final:</span>
                             <span className="text-sm font-bold text-green-600">
-                              R$ {calculatedPrices[item.id].promotional_price.toFixed(2)}
+                              R$ {itemPricingData[item.id].final_price?.toFixed(2)}
                             </span>
-                          )}
-                        </div>
+                          </div>
+                          {itemPricingData[item.id].cost_price && itemPricingData[item.id].final_price && (() => {
+                            const margin = ((itemPricingData[item.id].final_price - itemPricingData[item.id].cost_price) / itemPricingData[item.id].final_price) * 100;
+                            return (
+                              <div className={`text-xs font-medium ${margin > 10 ? 'text-green-600' : 'text-red-600'}`}>
+                                Margem: {margin.toFixed(1)}%
+                              </div>
+                            );
+                          })()}
+                        </>
                       )}
                     </div>
                     {item.status && (
@@ -980,6 +1062,10 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                           Pausar
                         </DropdownMenuItem>
                       )}
+                      <DropdownMenuItem onClick={() => openPricingDialog(item)}>
+                        <DollarSign className="mr-2 h-4 w-4" />
+                        Precificação
+                      </DropdownMenuItem>
                       <DropdownMenuItem
                         onClick={() => handleDelete(item.id)}
                         className="text-destructive"
@@ -1429,6 +1515,75 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
         canRetry={errorDetails?.canRetry || false}
         onRetry={() => handleDuplicate(true)}
       />
+
+      <Dialog open={pricingDialogOpen} onOpenChange={setPricingDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Precificação - {selectedItemForPricing?.title}</DialogTitle>
+            <DialogDescription>
+              Cliente: {currentAccount?.client_name || 'Sem nome'} | Imposto: {currentAccount?.tax_rate || 0}%
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            <div>
+              <Label htmlFor="pricingCost">Custo do produto</Label>
+              <Input
+                id="pricingCost"
+                type="number"
+                step="0.01"
+                value={pricingCost}
+                onChange={(e) => setPricingCost(e.target.value)}
+                placeholder="0.00"
+              />
+            </div>
+
+            <div>
+              <Label htmlFor="pricingProductPrice">Preço do produto</Label>
+              <Input
+                id="pricingProductPrice"
+                type="number"
+                step="0.01"
+                value={pricingProductPrice}
+                onChange={(e) => setPricingProductPrice(e.target.value)}
+                placeholder="0.00"
+              />
+            </div>
+
+            <Button 
+              onClick={handleCalculatePricing} 
+              disabled={calculatingPricing || !pricingCost || !pricingProductPrice}
+              className="w-full"
+            >
+              {calculatingPricing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Calcular
+            </Button>
+
+            {pricingMargin !== null && (
+              <div className="p-4 border rounded-md space-y-2">
+                <div className="text-sm">Taxa ML: R$ {pricingMlFee.toFixed(2)}</div>
+                <div className="text-sm">Imposto ({currentAccount?.tax_rate || 0}%): R$ {pricingTaxAmount.toFixed(2)}</div>
+                <div className={`text-lg font-bold ${pricingMargin > 10 ? 'text-green-600' : 'text-red-600'}`}>
+                  Margem: {pricingMargin.toFixed(1)}%
+                </div>
+              </div>
+            )}
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPricingDialogOpen(false)}>
+              Cancelar
+            </Button>
+            <Button 
+              onClick={handleSavePricing} 
+              disabled={savingPricing || !pricingCost || !pricingProductPrice}
+            >
+              {savingPricing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Adicionar preço
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

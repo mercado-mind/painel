@@ -14,6 +14,36 @@ export type Database = {
   }
   public: {
     Tables: {
+      item_pricing: {
+        Row: {
+          cost_price: number | null
+          created_at: string
+          final_price: number | null
+          id: string
+          item_id: string
+          owner_id: string
+          updated_at: string
+        }
+        Insert: {
+          cost_price?: number | null
+          created_at?: string
+          final_price?: number | null
+          id?: string
+          item_id: string
+          owner_id: string
+          updated_at?: string
+        }
+        Update: {
+          cost_price?: number | null
+          created_at?: string
+          final_price?: number | null
+          id?: string
+          item_id?: string
+          owner_id?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       ml_tokens: {
         Row: {
           access_token: string
