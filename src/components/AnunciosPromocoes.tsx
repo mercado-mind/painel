@@ -150,6 +150,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const [pricingMargin, setPricingMargin] = useState<number | null>(null);
   const [pricingMlFee, setPricingMlFee] = useState(0);
   const [pricingTaxAmount, setPricingTaxAmount] = useState(0);
+  const [pricingProfit, setPricingProfit] = useState(0);
   const [calculatingPricing, setCalculatingPricing] = useState(false);
   const [savingPricing, setSavingPricing] = useState(false);
   
@@ -172,16 +173,22 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
   const loadCurrentAccount = async () => {
     try {
-      const { data, error } = await supabase
-        .from('ml_tokens')
-        .select('owner_id, client_name, tax_rate')
-        .eq('owner_id', selectedOwnerId)
-        .maybeSingle();
+      console.log('[pricing] Loading account for owner_id:', selectedOwnerId);
+      const { data, error } = await supabase.functions.invoke('ml-get-all-accounts');
 
       if (error) throw error;
-      setCurrentAccount(data);
+
+      const account = data?.accounts?.find((a: any) => a.owner_id === selectedOwnerId) || null;
+      console.log('[pricing] Total accounts:', data?.accounts?.length, 'Found account:', !!account, 'Tax rate:', account?.tax_rate);
+      
+      setCurrentAccount(account);
     } catch (error) {
       console.error("Error loading account:", error);
+      toast({
+        title: "Erro ao carregar conta",
+        description: "Não foi possível carregar os dados do cliente",
+        variant: "destructive"
+      });
     }
   };
 
@@ -736,7 +743,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     }
   };
 
-  const openPricingDialog = (item: ListingItem) => {
+  const openPricingDialog = async (item: ListingItem) => {
     setSelectedItemForPricing(item);
     const savedData = itemPricingData[item.id];
     setPricingCost(savedData?.cost_price?.toString() || "");
@@ -744,6 +751,13 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     setPricingMargin(null);
     setPricingMlFee(0);
     setPricingTaxAmount(0);
+    setPricingProfit(0);
+    
+    // Load account if not already loaded
+    if (!currentAccount) {
+      await loadCurrentAccount();
+    }
+    
     setPricingDialogOpen(true);
   };
 
@@ -770,8 +784,10 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
       if (calcError) throw calcError;
 
+      console.log('[pricing] Calculation result:', calcData);
       setPricingMlFee(calcData.ml_fee);
       setPricingTaxAmount(calcData.tax_amount);
+      setPricingProfit(calcData.profit);
       setPricingMargin(calcData.profit_margin);
     } catch (error: any) {
       console.error("Error calculating pricing:", error);
@@ -1521,7 +1537,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
           <DialogHeader>
             <DialogTitle>Precificação - {selectedItemForPricing?.title}</DialogTitle>
             <DialogDescription>
-              Cliente: {currentAccount?.client_name || 'Sem nome'} | Imposto: {currentAccount?.tax_rate || 0}%
+              Cliente: {currentAccount?.client_name || currentAccount?.ml_user_data?.nickname || 'Sem nome'} | Imposto: {currentAccount?.tax_rate || 0}%
             </DialogDescription>
           </DialogHeader>
 
@@ -1563,6 +1579,9 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
               <div className="p-4 border rounded-md space-y-2">
                 <div className="text-sm">Taxa ML: R$ {pricingMlFee.toFixed(2)}</div>
                 <div className="text-sm">Imposto ({currentAccount?.tax_rate || 0}%): R$ {pricingTaxAmount.toFixed(2)}</div>
+                <div className={`text-base font-semibold ${pricingProfit > 0 ? 'text-green-600' : 'text-red-600'}`}>
+                  Lucro: R$ {pricingProfit.toFixed(2)}
+                </div>
                 <div className={`text-lg font-bold ${pricingMargin > 10 ? 'text-green-600' : 'text-red-600'}`}>
                   Margem: {pricingMargin.toFixed(1)}%
                 </div>

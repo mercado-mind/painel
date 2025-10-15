@@ -106,6 +106,9 @@ export function Clientes() {
 
       setEditDialogOpen(false);
       await loadClients();
+      
+      // Notify other components that client data was updated
+      window.dispatchEvent(new Event('clients-updated'));
     } catch (error: any) {
       console.error("Error updating client:", error);
       toast({

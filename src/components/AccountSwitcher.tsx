@@ -34,7 +34,7 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId }: AccountSwit
     fetchAccounts();
   }, []);
 
-  // Recarregar contas quando a visibilidade da página mudar
+  // Recarregar contas quando a visibilidade da página mudar ou quando clientes forem atualizados
   useEffect(() => {
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
@@ -42,8 +42,18 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId }: AccountSwit
       }
     };
 
+    const handleClientsUpdated = () => {
+      console.log('[AccountSwitcher] Clients updated event received, refetching accounts...');
+      fetchAccounts();
+    };
+
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('clients-updated', handleClientsUpdated);
+    
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('clients-updated', handleClientsUpdated);
+    };
   }, []);
 
   const fetchAccounts = async () => {
