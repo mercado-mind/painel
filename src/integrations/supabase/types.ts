@@ -21,7 +21,11 @@ export type Database = {
           final_price: number | null
           id: string
           item_id: string
+          ml_fee: number | null
           owner_id: string
+          profit: number | null
+          profit_margin: number | null
+          tax_amount: number | null
           updated_at: string
         }
         Insert: {
@@ -30,7 +34,11 @@ export type Database = {
           final_price?: number | null
           id?: string
           item_id: string
+          ml_fee?: number | null
           owner_id: string
+          profit?: number | null
+          profit_margin?: number | null
+          tax_amount?: number | null
           updated_at?: string
         }
         Update: {
@@ -39,7 +47,11 @@ export type Database = {
           final_price?: number | null
           id?: string
           item_id?: string
+          ml_fee?: number | null
           owner_id?: string
+          profit?: number | null
+          profit_margin?: number | null
+          tax_amount?: number | null
           updated_at?: string
         }
         Relationships: []

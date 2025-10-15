@@ -838,14 +838,18 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
       if (calcError) throw calcError;
 
-      // Save updated pricing
+      // Save updated pricing with calculated values
       const { error } = await supabase
         .from('item_pricing')
         .upsert({
           item_id: item.id,
           owner_id: selectedOwnerId,
           cost_price: parseFloat(newCost),
-          final_price: savedData.final_price
+          final_price: savedData.final_price,
+          ml_fee: calcData.ml_fee,
+          tax_amount: calcData.tax_amount,
+          profit: calcData.profit,
+          profit_margin: calcData.profit_margin
         }, {
           onConflict: 'item_id,owner_id'
         });
@@ -870,7 +874,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   };
 
   const handleSavePricing = async () => {
-    if (!selectedItemForPricing || !pricingCost || !pricingProductPrice) return;
+    if (!selectedItemForPricing || !pricingCost || !pricingProductPrice || pricingMargin === null) return;
 
     setSavingPricing(true);
     try {
@@ -880,7 +884,11 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
           item_id: selectedItemForPricing.id,
           owner_id: selectedOwnerId,
           cost_price: parseFloat(pricingCost),
-          final_price: parseFloat(pricingProductPrice)
+          final_price: parseFloat(pricingProductPrice),
+          ml_fee: pricingMlFee,
+          tax_amount: pricingTaxAmount,
+          profit: pricingProfit,
+          profit_margin: pricingMargin
         }, {
           onConflict: 'item_id,owner_id'
         });
@@ -1144,6 +1152,16 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                               R$ {itemPricingData[item.id].final_price?.toFixed(2)}
                             </span>
                           </div>
+                          {itemPricingData[item.id].profit_margin !== null && itemPricingData[item.id].profit_margin !== undefined && (
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs text-muted-foreground">Margem:</span>
+                              <span className={`text-sm font-semibold ${
+                                itemPricingData[item.id].profit_margin > 10 ? 'text-green-600' : 'text-orange-600'
+                              }`}>
+                                {itemPricingData[item.id].profit_margin.toFixed(1)}%
+                              </span>
+                            </div>
+                          )}
                         </>
                       )}
                     </div>
