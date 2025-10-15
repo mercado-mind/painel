@@ -176,7 +176,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
         .from('ml_tokens')
         .select('owner_id, client_name, tax_rate')
         .eq('owner_id', selectedOwnerId)
-        .single();
+        .maybeSingle();
 
       if (error) throw error;
       setCurrentAccount(data);
