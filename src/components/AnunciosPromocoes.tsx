@@ -1576,14 +1576,49 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
             </Button>
 
             {pricingMargin !== null && (
-              <div className="p-4 border rounded-md space-y-2">
-                <div className="text-sm">Taxa ML: R$ {pricingMlFee.toFixed(2)}</div>
-                <div className="text-sm">Imposto ({currentAccount?.tax_rate || 0}%): R$ {pricingTaxAmount.toFixed(2)}</div>
-                <div className={`text-base font-semibold ${pricingProfit > 0 ? 'text-green-600' : 'text-red-600'}`}>
-                  Lucro: R$ {pricingProfit.toFixed(2)}
+              <div className="space-y-3">
+                <div className="space-y-2 p-4 rounded-lg bg-muted/50">
+                  <div className="flex justify-between items-center text-sm">
+                    <span className="text-muted-foreground">Custo do produto</span>
+                    <span className="font-medium">R$ {parseFloat(pricingCost).toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between items-center text-sm">
+                    <span className="text-muted-foreground">Taxa ML</span>
+                    <span className="font-medium">R$ {pricingMlFee.toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between items-center text-sm">
+                    <span className="text-muted-foreground">Imposto ({currentAccount?.tax_rate || 0}%)</span>
+                    <span className="font-medium">R$ {pricingTaxAmount.toFixed(2)}</span>
+                  </div>
+                  <div className="border-t pt-2 mt-2">
+                    <div className="flex justify-between items-center">
+                      <span className="font-semibold text-destructive">Custos totais</span>
+                      <span className="font-bold text-destructive text-lg">
+                        R$ {(parseFloat(pricingCost) + pricingMlFee + pricingTaxAmount).toFixed(2)}
+                      </span>
+                    </div>
+                  </div>
                 </div>
-                <div className={`text-lg font-bold ${pricingMargin > 10 ? 'text-green-600' : 'text-red-600'}`}>
-                  Margem: {pricingMargin.toFixed(1)}%
+
+                <div className="space-y-2 p-4 rounded-lg bg-muted/50">
+                  <div className="flex justify-between items-center text-sm">
+                    <span className="text-muted-foreground">Preço de venda</span>
+                    <span className="font-medium">R$ {parseFloat(pricingProductPrice).toFixed(2)}</span>
+                  </div>
+                  <div className="border-t pt-2 mt-2">
+                    <div className="flex justify-between items-center mb-2">
+                      <span className="font-semibold text-green-600">Margem de contribuição</span>
+                      <span className="font-bold text-green-600 text-lg">
+                        R$ {pricingProfit.toFixed(2)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-center">
+                      <span className="text-sm text-muted-foreground">Margem %</span>
+                      <span className={`font-semibold ${pricingMargin > 10 ? 'text-green-600' : 'text-orange-600'}`}>
+                        {pricingMargin.toFixed(1)}%
+                      </span>
+                    </div>
+                  </div>
                 </div>
               </div>
             )}

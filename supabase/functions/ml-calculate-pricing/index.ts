@@ -102,11 +102,15 @@ serve(async (req) => {
     }
 
     const feesData = await feesResponse.json();
-    console.log('Fees data:', feesData);
+    console.log('Fees data:', JSON.stringify(feesData, null, 2));
 
     // Extract sale fee (Taxa do Mercado Livre)
-    const saleFee = feesData[0]?.sale_fee_amount || 0;
-    console.log('ML Fee (sale_fee_amount):', saleFee);
+    const saleFee = Number(feesData[0]?.sale_fee_amount) || 0;
+    console.log('ML Fee extracted:', {
+      raw_sale_fee_amount: feesData[0]?.sale_fee_amount,
+      parsed_saleFee: saleFee,
+      type: typeof saleFee
+    });
 
     // Calculate tax amount based on sale price
     const taxAmount = (promotional_price * taxRate) / 100;
