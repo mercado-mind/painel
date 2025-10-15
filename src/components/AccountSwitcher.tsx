@@ -16,6 +16,8 @@ interface MLAccount {
   owner_id: string;
   ml_user_id: string;
   ml_user_data: any;
+  client_name?: string | null;
+  tax_rate?: number | null;
 }
 
 interface AccountSwitcherProps {
@@ -30,6 +32,18 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId }: AccountSwit
 
   useEffect(() => {
     fetchAccounts();
+  }, []);
+
+  // Recarregar contas quando a visibilidade da página mudar
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        fetchAccounts();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
   }, []);
 
   const fetchAccounts = async () => {
@@ -57,6 +71,11 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId }: AccountSwit
   };
 
   const getAccountName = (account: MLAccount) => {
+    // Priorizar client_name definido pelo usuário
+    if (account.client_name) {
+      return account.client_name;
+    }
+    // Fallback para dados do ML
     if (account.ml_user_data?.nickname) {
       return account.ml_user_data.nickname;
     }
