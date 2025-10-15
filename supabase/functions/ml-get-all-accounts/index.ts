@@ -29,7 +29,7 @@ serve(async (req) => {
     // Fetch all accounts from ml_tokens
     const { data: accounts, error } = await supabaseAdmin
       .from('ml_tokens')
-      .select('owner_id, ml_user_id, ml_user_data')
+      .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate')
       .order('created_at', { ascending: false });
 
     if (error) {
