@@ -141,6 +141,11 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   // Price validation states
   const [addToCampaignPriceValidation, setAddToCampaignPriceValidation] = useState<any>(null);
   const [candidatePriceValidations, setCandidatePriceValidations] = useState<Record<string, any>>({});
+  
+  // Pricing calculation states
+  const [costPrices, setCostPrices] = useState<Record<string, string>>({});
+  const [calculatedPrices, setCalculatedPrices] = useState<Record<string, any>>({});
+  const [loadingPrices, setLoadingPrices] = useState<Record<string, boolean>>({});
 
   // Load campaigns when switching to Promoções tab
   useEffect(() => {
@@ -681,6 +686,58 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     }
   };
 
+  const calculatePricing = async (itemId: string, costPrice: string) => {
+    if (!costPrice || parseFloat(costPrice) < 0) {
+      setCalculatedPrices(prev => ({ ...prev, [itemId]: null }));
+      return;
+    }
+
+    setLoadingPrices(prev => ({ ...prev, [itemId]: true }));
+    try {
+      // Step 1: Get promotional price
+      const { data: priceData, error: priceError } = await supabase.functions.invoke("ml-get-item-price", {
+        body: { item_id: itemId, owner_id: selectedOwnerId }
+      });
+
+      if (priceError) throw priceError;
+
+      const promotionalPrice = priceData.promotional_price;
+
+      // Step 2: Calculate pricing with fees
+      const { data: pricingData, error: pricingError } = await supabase.functions.invoke("ml-calculate-pricing", {
+        body: { 
+          item_id: itemId, 
+          owner_id: selectedOwnerId,
+          promotional_price: promotionalPrice,
+          cost_price: parseFloat(costPrice)
+        }
+      });
+
+      if (pricingError) throw pricingError;
+
+      setCalculatedPrices(prev => ({ ...prev, [itemId]: pricingData }));
+    } catch (error: any) {
+      console.error("Error calculating pricing:", error);
+      toast({
+        title: "Erro ao calcular precificação",
+        description: error.message,
+        variant: "destructive",
+      });
+      setCalculatedPrices(prev => ({ ...prev, [itemId]: null }));
+    } finally {
+      setLoadingPrices(prev => ({ ...prev, [itemId]: false }));
+    }
+  };
+
+  const handleCostPriceChange = (itemId: string, value: string) => {
+    setCostPrices(prev => ({ ...prev, [itemId]: value }));
+    // Debounce calculation
+    const timer = setTimeout(() => {
+      calculatePricing(itemId, value);
+    }, 500);
+    return () => clearTimeout(timer);
+  };
+
   const translateErrorMessage = (message: string): string => {
     const translations: { [key: string]: string } = {
       "Is not possible to activate an item without stock.": "Não é possível ativar um item sem estoque.",
@@ -854,11 +911,39 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                         </span>
                       )}
                     </div>
-                    {item.price && (
-                      <p className="text-sm font-medium mt-1">
-                        R$ {item.price.toFixed(2)}
-                      </p>
-                    )}
+                    <div className="flex items-center gap-4 mt-2">
+                      <div className="flex items-center gap-2">
+                        <Label htmlFor={`cost-${item.id}`} className="text-xs">Custo:</Label>
+                        <Input
+                          id={`cost-${item.id}`}
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          placeholder="0.00"
+                          value={costPrices[item.id] || ''}
+                          onChange={(e) => handleCostPriceChange(item.id, e.target.value)}
+                          className="w-24 h-8 text-xs"
+                        />
+                      </div>
+                      {item.price && (
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs text-muted-foreground">Preço Base:</span>
+                          <span className="text-sm font-medium">R$ {item.price.toFixed(2)}</span>
+                        </div>
+                      )}
+                      {calculatedPrices[item.id] && (
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs text-muted-foreground">Preço Final:</span>
+                          {loadingPrices[item.id] ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <span className="text-sm font-bold text-green-600">
+                              R$ {calculatedPrices[item.id].promotional_price.toFixed(2)}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
                     {item.status && (
                       <span className="text-xs px-2 py-1 bg-muted rounded mt-1 inline-block">
                         {item.status}

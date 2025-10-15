@@ -23,6 +23,7 @@ import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/AppSidebar";
 import { AccountSwitcher } from "@/components/AccountSwitcher";
 import { AnunciosPromocoes } from "@/components/AnunciosPromocoes";
+import { Clientes } from "@/components/Clientes";
 
 interface ListingItem {
   id: string;
@@ -500,6 +501,8 @@ const Index = () => {
                     onRefresh={fetchListings}
                   />
                 )}
+
+                {currentTab === "clientes" && <Clientes />}
 
                 {currentTab === "estrategico" && (
                   <PlaceholderSection

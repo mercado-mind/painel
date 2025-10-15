@@ -17,6 +17,7 @@ export type Database = {
       ml_tokens: {
         Row: {
           access_token: string
+          client_name: string | null
           created_at: string
           expires_at: string
           id: string
@@ -24,10 +25,12 @@ export type Database = {
           ml_user_id: string
           owner_id: string
           refresh_token: string
+          tax_rate: number | null
           updated_at: string
         }
         Insert: {
           access_token: string
+          client_name?: string | null
           created_at?: string
           expires_at: string
           id?: string
@@ -35,10 +38,12 @@ export type Database = {
           ml_user_id: string
           owner_id: string
           refresh_token: string
+          tax_rate?: number | null
           updated_at?: string
         }
         Update: {
           access_token?: string
+          client_name?: string | null
           created_at?: string
           expires_at?: string
           id?: string
@@ -46,6 +51,7 @@ export type Database = {
           ml_user_id?: string
           owner_id?: string
           refresh_token?: string
+          tax_rate?: number | null
           updated_at?: string
         }
         Relationships: []

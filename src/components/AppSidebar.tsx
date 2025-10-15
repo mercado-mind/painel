@@ -14,6 +14,7 @@ import {
 
 const items = [
   { title: "Operador", url: "/?tab=operador", icon: Package, value: "operador" },
+  { title: "Clientes", url: "/?tab=clientes", icon: Settings, value: "clientes" },
   { title: "Estratégico", url: "/?tab=estrategico", icon: Target, value: "estrategico" },
   { title: "Pesquisa", url: "/?tab=pesquisa", icon: TrendingUp, value: "pesquisa" },
   { title: "Designer", url: "/?tab=designer", icon: Palette, value: "designer" },
