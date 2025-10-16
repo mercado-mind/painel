@@ -973,6 +973,8 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       console.log('[AddToCampaigns] Mode selected:', mode);
       console.log('[AddToCampaigns] Selected item:', selectedItemForPricing?.id);
 
+      let itemsToAdd: any[] = [];
+
       if (mode === 'sku' && selectedItemForPricing) {
         // Get item details directly to ensure we have SKU
         const { data: itemDetailsData, error: itemDetailsError } = await supabase.functions.invoke('ml-get-item-details', {
@@ -1029,13 +1031,15 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
           return;
         }
 
+        itemsToAdd = activeItems;
         setSelectedItemsForCampaigns(activeItems);
       } else if (selectedItemForPricing) {
+        itemsToAdd = [selectedItemForPricing];
         setSelectedItemsForCampaigns([selectedItemForPricing]);
       }
 
-      // Load campaigns for selection
-      await loadCampaignsForSelection();
+      // Load campaigns for selection com os itens corretos
+      await loadCampaignsForSelection(itemsToAdd);
     } catch (error: any) {
       console.error("[AddToCampaigns] Error:", error);
       toast({
@@ -1050,14 +1054,14 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     }
   };
 
-  const loadCampaignsForSelection = async () => {
+  const loadCampaignsForSelection = async (itemsToCheck: any[]) => {
     try {
       console.log('[LoadCampaigns] ====== STARTING CAMPAIGN LOAD ======');
       console.log('[LoadCampaigns] Mode:', addToCampaignsMode);
-      console.log('[LoadCampaigns] Selected items count:', selectedItemsForCampaigns.length);
-      console.log('[LoadCampaigns] Selected item IDs:', selectedItemsForCampaigns.map(i => i.id));
+      console.log('[LoadCampaigns] Selected items count:', itemsToCheck.length);
+      console.log('[LoadCampaigns] Selected item IDs:', itemsToCheck.map(i => i.id));
 
-      if (selectedItemsForCampaigns.length === 0) {
+      if (itemsToCheck.length === 0) {
         console.error('[LoadCampaigns] No items selected!');
         toast({
           title: "Erro",
@@ -1074,7 +1078,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       const itemPromotionsMap = new Map<string, Set<string>>(); // item_id -> Set of campaign_ids where it's candidate
       const campaignInfoById = new Map<string, any>(); // campaign_id -> campaign info from item endpoint
       
-      for (const item of selectedItemsForCampaigns) {
+      for (const item of itemsToCheck) {
         console.log(`\n[LoadCampaigns] === Fetching promotions for item ${item.id} ===`);
         
         try {
@@ -1146,7 +1150,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       for (const campaignId of allCampaignIds) {
         console.log(`\n[LoadCampaigns] Checking campaign ${campaignId}...`);
         
-        const allItemsAreCandidate = selectedItemsForCampaigns.every(item => {
+        const allItemsAreCandidate = itemsToCheck.every(item => {
           const itemCampaigns = itemPromotionsMap.get(item.id) || new Set();
           const isCandidate = itemCampaigns.has(campaignId);
           console.log(`[LoadCampaigns]   - Item ${item.id}: ${isCandidate ? '✅ IS candidate' : '❌ NOT candidate'}`);
@@ -1193,7 +1197,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
           }
           return {
             ...info,
-            candidateCount: selectedItemsForCampaigns.length,
+            candidateCount: itemsToCheck.length,
           };
         })
         .filter(Boolean) as any[];
