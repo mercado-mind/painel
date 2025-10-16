@@ -26,10 +26,10 @@ serve(async (req) => {
       }
     );
 
-    // Get access token and tax rate
+    // Get access token, tax rate, and ml_user_id
     const { data: tokenData, error: tokenError } = await supabaseAdmin
       .from('ml_tokens')
-      .select('access_token, expires_at, tax_rate')
+      .select('access_token, expires_at, tax_rate, ml_user_id')
       .eq('owner_id', owner_id)
       .order('created_at', { ascending: false })
       .limit(1)
@@ -82,9 +82,9 @@ serve(async (req) => {
     const itemData = await itemResponse.json();
     const categoryId = itemData.category_id;
     const listingTypeId = itemData.listing_type_id;
-    const sellerId = itemData.seller_id;
+    const mlUserId = tokenData.ml_user_id;
 
-    console.log(`Category: ${categoryId}, Listing Type: ${listingTypeId}, Price: ${promotional_price}, Seller: ${sellerId}`);
+    console.log(`Category: ${categoryId}, Listing Type: ${listingTypeId}, Price: ${promotional_price}, ML User: ${mlUserId}`);
 
     // Get ML fees
     const feesResponse = await fetch(
@@ -137,33 +137,61 @@ serve(async (req) => {
       // For prices >= 79, call shipping API
       console.log('Price >= 79, fetching shipping cost from API...');
       try {
-        const shippingResponse = await fetch(
-          `https://api.mercadolibre.com/users/${sellerId}/shipping_options/free?item_id=${item_id}&item_price=${promotional_price}`,
-          {
-            headers: {
-              'Authorization': `Bearer ${accessToken}`
-            }
+        const shippingUrl = `https://api.mercadolibre.com/users/${mlUserId}/shipping_options/free?item_id=${item_id}&item_price=${promotional_price}`;
+        console.log('[shipping] URL:', shippingUrl);
+        
+        const shippingResponse = await fetch(shippingUrl, {
+          headers: {
+            'Authorization': `Bearer ${accessToken}`
           }
-        );
+        });
+
+        console.log('[shipping] Response status:', shippingResponse.status);
 
         if (shippingResponse.ok) {
           const shippingData = await shippingResponse.json();
-          if (shippingData && shippingData[0]?.coverage?.all_country?.list_cost) {
-            shippingCost = num(shippingData[0].coverage.all_country.list_cost) || 0;
-            console.log('Shipping cost from API:', shippingCost);
+          const dataPreview = JSON.stringify(shippingData)?.slice(0, 500);
+          console.log('[shipping] Raw data preview:', dataPreview);
+          
+          // Try to extract list_cost from various possible structures
+          let listCost: number | undefined;
+          
+          // Handle array response
+          if (Array.isArray(shippingData) && shippingData.length > 0) {
+            const first = shippingData[0];
+            listCost = num(first?.coverage?.all_country?.list_cost) 
+                    || num(first?.list_cost)
+                    || num(first?.cost);
+          } 
+          // Handle object response
+          else if (typeof shippingData === 'object') {
+            listCost = num(shippingData?.coverage?.all_country?.list_cost)
+                    || num(shippingData?.list_cost)
+                    || num(shippingData?.cost);
+          }
+          
+          if (listCost !== undefined && listCost > 0) {
+            shippingCost = listCost;
+            console.log('[shipping] Extracted list_cost:', shippingCost);
+          } else {
+            console.warn('[shipping] Could not extract list_cost from response, using 0');
+            console.warn('[shipping] Full response:', JSON.stringify(shippingData));
           }
         } else {
-          console.warn('Failed to fetch shipping cost, using 0');
+          const errorText = await shippingResponse.text();
+          console.warn('[shipping] API returned non-OK status:', shippingResponse.status, errorText);
         }
       } catch (shippingError) {
-        console.error('Error fetching shipping cost:', shippingError);
+        console.error('[shipping] Error fetching shipping cost:', shippingError);
       }
     } else {
       // For prices < 79, use fixed_fee from sale_fee_details
       const fixedFee = num(feeObj?.sale_fee_details?.fixed_fee);
       if (fixedFee !== undefined) {
         shippingCost = fixedFee;
-        console.log('Using fixed_fee as shipping cost:', shippingCost);
+        console.log('[shipping] Using fixed_fee as shipping cost:', shippingCost);
+      } else {
+        console.warn('[shipping] No fixed_fee found for price < 79');
       }
     }
 

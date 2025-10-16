@@ -1074,6 +1074,11 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="pl-8"
               />
+              {skuLoading && (
+                <span className="absolute right-2 top-2.5 text-xs text-muted-foreground">
+                  Buscando SKU...
+                </span>
+              )}
             </div>
             <Button
               variant="outline"
@@ -1091,8 +1096,16 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
           </div>
           <div className="grid gap-4">
             {filteredListings.map((item) => (
-              <Card key={item.id} className="p-4">
-                <div className="flex items-center gap-4">
+              <Card key={item.id} className="p-4 relative overflow-hidden">
+                {/* Status color bar */}
+                <div className={`absolute left-0 top-0 bottom-0 w-1 ${
+                  item.status === 'active' ? 'bg-green-500' :
+                  item.status === 'paused' ? 'bg-yellow-500' :
+                  item.status === 'closed' ? 'bg-red-500' :
+                  'bg-gray-300'
+                }`} />
+                
+                <div className="flex items-center gap-4 pl-2">
                   {item.thumbnail && (
                     <img
                       src={item.thumbnail}
@@ -1197,11 +1210,6 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                         </>
                       )}
                     </div>
-                    {item.status && (
-                      <span className="text-xs px-2 py-1 bg-muted rounded mt-1 inline-block">
-                        {item.status}
-                      </span>
-                    )}
                   </div>
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>

@@ -56,26 +56,51 @@ serve(async (req) => {
     }
 
     const mlUserId = tokenRow.ml_user_id;
-    const query = encodeURIComponent(sku);
-
+    const skuTrimmed = sku.trim();
+    
+    // First attempt: exact match with quotes
+    const quotedSku = `"${skuTrimmed}"`;
+    const query = encodeURIComponent(quotedSku);
     const url = `https://api.mercadolibre.com/users/${mlUserId}/items/search?seller_sku=${query}`;
-    console.log('[sku-search] URL:', url);
+    
+    console.log('[sku-search] URL (quoted):', url);
 
-    const res = await fetch(url, {
+    let res = await fetch(url, {
       headers: { 'Authorization': `Bearer ${accessToken}` }
     });
 
+    console.log('[sku-search] Response status (quoted):', res.status);
+
     if (!res.ok) {
       const txt = await res.text();
-      console.error('[sku-search] ML API error:', res.status, txt);
+      console.error('[sku-search] ML API error (quoted):', res.status, txt);
       return new Response(JSON.stringify({ error: 'Erro ao buscar SKU', status: res.status, details: txt }), { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
     }
 
-    const data = await res.json();
-    console.log('[sku-search] Response keys:', Object.keys(data));
+    let data = await res.json();
+    let item_ids: string[] = Array.isArray(data?.results) ? data.results : [];
+    
+    console.log('[sku-search] Results (quoted):', item_ids.length);
 
-    // Expected shape: { results: ["ITEM_ID", ...], paging: {...} }
-    const item_ids: string[] = Array.isArray(data?.results) ? data.results : [];
+    // If no results with quotes, try without quotes (fallback)
+    if (item_ids.length === 0) {
+      console.log('[sku-search] No results with quotes, trying without quotes...');
+      const queryUnquoted = encodeURIComponent(skuTrimmed);
+      const urlUnquoted = `https://api.mercadolibre.com/users/${mlUserId}/items/search?seller_sku=${queryUnquoted}`;
+      console.log('[sku-search] URL (unquoted):', urlUnquoted);
+
+      res = await fetch(urlUnquoted, {
+        headers: { 'Authorization': `Bearer ${accessToken}` }
+      });
+
+      console.log('[sku-search] Response status (unquoted):', res.status);
+
+      if (res.ok) {
+        data = await res.json();
+        item_ids = Array.isArray(data?.results) ? data.results : [];
+        console.log('[sku-search] Results (unquoted):', item_ids.length);
+      }
+    }
 
     return new Response(JSON.stringify({ item_ids }), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' }
