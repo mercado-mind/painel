@@ -970,38 +970,66 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     setAddingToCampaigns(true);
 
     try {
+      console.log('[AddToCampaigns] Mode selected:', mode);
+      console.log('[AddToCampaigns] Selected item:', selectedItemForPricing?.id);
+
       if (mode === 'sku' && selectedItemForPricing) {
-        // Get SKU from item attributes
-        const { data: itemData, error: itemError } = await supabase.functions.invoke('ml-get-listings', {
-          body: { owner_id: selectedOwnerId }
+        // Get item details directly to ensure we have SKU
+        const { data: itemDetailsData, error: itemDetailsError } = await supabase.functions.invoke('ml-get-item-details', {
+          body: {
+            owner_id: selectedOwnerId,
+            item_id: selectedItemForPricing.id
+          }
         });
 
-        if (itemError) throw itemError;
+        if (itemDetailsError) throw itemDetailsError;
 
-        const items = itemData.items || [];
-        const currentItem = items.find((i: any) => i.id === selectedItemForPricing.id);
-        
-        if (!currentItem?.sku) {
+        const attributes = itemDetailsData?.attributes || [];
+        const skuAttribute = attributes.find((attr: any) => attr.id === 'SELLER_SKU');
+        const sku = skuAttribute?.value_name;
+
+        console.log('[AddToCampaigns] SKU found:', sku);
+
+        if (!sku) {
           toast({
             title: "Erro",
             description: "Item não possui SKU",
             variant: "destructive"
           });
           setAddingToCampaigns(false);
+          setAddToCampaignsDialogOpen(false);
           return;
         }
 
         // Get all items with same SKU
+        console.log('[AddToCampaigns] Fetching items by SKU:', sku);
         const { data: skuData, error: skuError } = await supabase.functions.invoke('ml-get-items-by-sku', {
           body: {
             owner_id: selectedOwnerId,
-            sku: currentItem.sku
+            sku: sku
           }
         });
 
         if (skuError) throw skuError;
 
-        setSelectedItemsForCampaigns(skuData.items || []);
+        console.log('[AddToCampaigns] Items found by SKU:', skuData.items?.length || 0);
+        
+        // Filter only active items
+        const activeItems = (skuData.items || []).filter((item: any) => item.status === 'active');
+        console.log('[AddToCampaigns] Active items:', activeItems.length);
+
+        if (activeItems.length === 0) {
+          toast({
+            title: "Aviso",
+            description: "Nenhum item ativo encontrado com este SKU",
+            variant: "destructive"
+          });
+          setAddingToCampaigns(false);
+          setAddToCampaignsDialogOpen(false);
+          return;
+        }
+
+        setSelectedItemsForCampaigns(activeItems);
       } else if (selectedItemForPricing) {
         setSelectedItemsForCampaigns([selectedItemForPricing]);
       }
@@ -1009,12 +1037,14 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       // Load campaigns for selection
       await loadCampaignsForSelection();
     } catch (error: any) {
-      console.error("Error loading items:", error);
+      console.error("[AddToCampaigns] Error:", error);
       toast({
         title: "Erro",
         description: error.message,
         variant: "destructive"
       });
+      setAddingToCampaigns(false);
+      setAddToCampaignsDialogOpen(false);
     } finally {
       setAddingToCampaigns(false);
     }
@@ -1022,55 +1052,110 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
   const loadCampaignsForSelection = async () => {
     try {
-      const { data, error } = await supabase.functions.invoke('ml-get-campaigns', {
+      console.log('[LoadCampaigns] Starting for', selectedItemsForCampaigns.length, 'items');
+
+      // For each item, get campaigns where it's a candidate
+      const itemCampaignsMap = new Map<string, Set<string>>(); // itemId -> Set of campaignIds
+
+      for (const item of selectedItemsForCampaigns) {
+        console.log('[LoadCampaigns] Checking campaigns for item:', item.id);
+        
+        const { data: itemsData } = await supabase.functions.invoke('ml-get-campaign-items', {
+          body: {
+            owner_id: selectedOwnerId,
+            campaign_id: 'all' // We need to check all campaigns
+          }
+        });
+
+        // Get all campaigns
+        const { data: campaignsData } = await supabase.functions.invoke('ml-get-campaigns', {
+          body: { owner_id: selectedOwnerId }
+        });
+
+        const allCampaigns = campaignsData?.campaigns || [];
+        const campaignIds = new Set<string>();
+
+        // Check each campaign for this item's candidate status
+        for (const campaign of allCampaigns) {
+          const { data: campItemsData } = await supabase.functions.invoke('ml-get-campaign-items', {
+            body: {
+              owner_id: selectedOwnerId,
+              campaign_id: campaign.id
+            }
+          });
+
+          const campaignItems = campItemsData?.items || [];
+          const isCandidate = campaignItems.some((ci: any) => 
+            ci.item_id === item.id && ci.status === 'candidate'
+          );
+
+          if (isCandidate) {
+            campaignIds.add(campaign.id);
+          }
+        }
+
+        console.log(`[LoadCampaigns] Item ${item.id} is candidate in ${campaignIds.size} campaigns:`, Array.from(campaignIds));
+        itemCampaignsMap.set(item.id, campaignIds);
+      }
+
+      // Find intersection: campaigns that ALL items are candidate for
+      if (itemCampaignsMap.size === 0) {
+        console.log('[LoadCampaigns] No campaigns found for any item');
+        setCampaignsForSelection([]);
+        return;
+      }
+
+      // Start with campaigns from first item
+      const firstItemCampaigns = itemCampaignsMap.values().next().value as Set<string>;
+      const commonCampaignIds = new Set<string>(firstItemCampaigns);
+
+      // Intersect with campaigns from other items
+      for (const [itemId, campaignIds] of itemCampaignsMap.entries()) {
+        // Keep only campaigns that are in this item's list
+        const campaignsToRemove: string[] = [];
+        commonCampaignIds.forEach((campaignId: string) => {
+          if (!campaignIds.has(campaignId)) {
+            campaignsToRemove.push(campaignId);
+          }
+        });
+        campaignsToRemove.forEach(id => commonCampaignIds.delete(id));
+      }
+
+      console.log('[LoadCampaigns] Common campaigns:', Array.from(commonCampaignIds));
+
+      if (commonCampaignIds.size === 0) {
+        toast({
+          title: "Aviso",
+          description: "Não há campanhas em comum para todos os itens selecionados",
+        });
+        setCampaignsForSelection([]);
+        return;
+      }
+
+      // Get full campaign details
+      const { data: allCampaignsData } = await supabase.functions.invoke('ml-get-campaigns', {
         body: { owner_id: selectedOwnerId }
       });
 
-      if (error) throw error;
+      const allCampaigns = allCampaignsData?.campaigns || [];
+      const selectedCampaigns = allCampaigns
+        .filter((c: any) => commonCampaignIds.has(c.id))
+        .map((c: any) => ({
+          ...c,
+          candidateCount: selectedItemsForCampaigns.length
+        }));
 
-      // Get item IDs to check candidates
-      const itemIds = selectedItemsForCampaigns.map(i => i.id);
-      
-      // For each campaign, check which items are candidates
-      const campaignsWithCandidates = await Promise.all(
-        (data.campaigns || []).map(async (campaign: any) => {
-          try {
-            const { data: itemsData } = await supabase.functions.invoke('ml-get-campaign-items', {
-              body: {
-                owner_id: selectedOwnerId,
-                campaign_id: campaign.id
-              }
-            });
+      console.log('[LoadCampaigns] Final eligible campaigns:', selectedCampaigns.length);
+      setCampaignsForSelection(selectedCampaigns);
 
-            const campaignItems = itemsData?.items || [];
-            const candidateCount = campaignItems.filter((ci: any) => 
-              itemIds.includes(ci.item_id) && ci.status === 'candidate'
-            ).length;
-
-            return {
-              ...campaign,
-              candidateCount,
-              isEligible: candidateCount > 0
-            };
-          } catch {
-            return {
-              ...campaign,
-              candidateCount: 0,
-              isEligible: false
-            };
-          }
-        })
-      );
-
-      // Filter only eligible campaigns
-      setCampaignsForSelection(campaignsWithCandidates.filter(c => c.isEligible));
     } catch (error: any) {
-      console.error("Error loading campaigns:", error);
+      console.error('[LoadCampaigns] Error:', error);
       toast({
         title: "Erro ao carregar campanhas",
         description: error.message,
         variant: "destructive"
       });
+      setCampaignsForSelection([]);
     }
   };
 

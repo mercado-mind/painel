@@ -207,6 +207,14 @@ serve(async (req) => {
       saleFeeSource = 'default (0)';
     }
     console.log('ML Fee recalculated:', { rawGrossAmount, shippingCost, saleFee, saleFeeSource });
+    
+    console.log('[ML Fee Debug]', {
+      rawGrossAmount,
+      shippingCost,
+      saleFee,
+      calculation: `${rawGrossAmount} - ${shippingCost} = ${saleFee}`,
+      isNegative: saleFee < 0
+    });
 
     // Calculate tax amount based on sale price
     const taxAmount = (promotional_price * taxRate) / 100;

@@ -1,0 +1,81 @@
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+};
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+
+  try {
+    const { owner_id, item_id } = await req.json();
+
+    console.log(`[ml-get-item-details] Getting details for item: ${item_id}`);
+
+    const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
+    const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+    const supabase = createClient(supabaseUrl, supabaseKey);
+
+    // Get and decrypt access token
+    const { data: tokenData, error: tokenError } = await supabase
+      .from('ml_tokens')
+      .select('access_token, refresh_token, expires_at')
+      .eq('owner_id', owner_id)
+      .single();
+
+    if (tokenError || !tokenData) {
+      console.error('[ml-get-item-details] Token not found:', tokenError);
+      return new Response(
+        JSON.stringify({ error: 'ML token not found' }),
+        { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    const encryptionKey = Deno.env.get('ML_TOKEN_ENCRYPTION_KEY');
+    const { data: accessToken } = await supabase.rpc('decrypt_token', {
+      encrypted_token: tokenData.access_token,
+      encryption_key: encryptionKey
+    });
+
+    // Check if token needs refresh
+    let finalAccessToken = accessToken;
+    if (tokenData.expires_at && new Date(tokenData.expires_at) <= new Date()) {
+      console.log('[ml-get-item-details] Token expired, refreshing...');
+      const { data: refreshData } = await supabase.functions.invoke('ml-refresh-token', {
+        body: { owner_id }
+      });
+      finalAccessToken = refreshData?.access_token || accessToken;
+    }
+
+    // Fetch item details from ML API
+    const itemResponse = await fetch(
+      `https://api.mercadolibre.com/items/${item_id}`,
+      { headers: { Authorization: `Bearer ${finalAccessToken}` } }
+    );
+
+    if (!itemResponse.ok) {
+      console.error(`[ml-get-item-details] Failed to fetch item: ${itemResponse.status}`);
+      throw new Error(`Failed to fetch item: ${itemResponse.status}`);
+    }
+
+    const itemData = await itemResponse.json();
+    console.log(`[ml-get-item-details] Item fetched successfully, has ${itemData.attributes?.length || 0} attributes`);
+
+    const skuAttribute = itemData.attributes?.find((attr: any) => attr.id === 'SELLER_SKU');
+    console.log(`[ml-get-item-details] SKU attribute found:`, skuAttribute ? `${skuAttribute.value_name}` : 'none');
+
+    return new Response(
+      JSON.stringify(itemData),
+      { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  } catch (error: any) {
+    console.error('[ml-get-item-details] Error:', error);
+    return new Response(
+      JSON.stringify({ error: error.message }),
+      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
+});

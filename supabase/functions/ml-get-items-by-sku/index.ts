@@ -205,7 +205,7 @@ Deno.serve(async (req) => {
       }
     }
 
-    console.log(`Found ${allItemIds.length} total items, filtering by SKU...`);
+    console.log(`Found ${allItemIds.length} total items (active + paused), filtering by SKU "${sku}"...`);
 
     // Fetch details and filter by SKU
     const matchingItems = [];
@@ -230,6 +230,7 @@ Deno.serve(async (req) => {
           const itemSku = skuAttribute?.value_name || '';
 
           if (itemSku && itemSku.toLowerCase().includes(sku.toLowerCase())) {
+            console.log(`Item ${itemId} SKU="${itemSku}" matches search SKU="${sku}"`);
             matchingItems.push({
               id: itemData.id,
               title: itemData.title,
@@ -246,6 +247,7 @@ Deno.serve(async (req) => {
     }
 
     console.log(`Found ${matchingItems.length} items with SKU matching "${sku}"`);
+    matchingItems.forEach(item => console.log(`  - ${item.id}: ${item.title} (${item.status})`));
 
     return new Response(
       JSON.stringify({ items: matchingItems }),

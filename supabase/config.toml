@@ -71,3 +71,6 @@ verify_jwt = false
 
 [functions.ml-search-sku]
 verify_jwt = false
+
+[functions.ml-get-item-details]
+verify_jwt = false
