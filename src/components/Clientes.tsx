@@ -146,7 +146,7 @@ export function Clientes() {
         return;
       }
 
-      // Criar CSV
+      // Preparar dados no formato de matriz bidimensional para Google Sheets
       const headers = [
         'MLB',
         'Custo do Produto (R$)',
@@ -171,26 +171,27 @@ export function Clientes() {
         new Date(item.created_at).toLocaleDateString('pt-BR')
       ]);
 
-      const csvContent = [
-        headers.join(','),
-        ...rows.map(row => row.join(','))
-      ].join('\n');
+      // Matriz bidimensional com headers + dados
+      const sheetData = [headers, ...rows];
 
-      // Download do arquivo
-      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-      const link = document.createElement('a');
-      const url = URL.createObjectURL(blob);
-      link.setAttribute('href', url);
-      link.setAttribute('download', `precificacao_${getDisplayName(client)}_${new Date().toISOString().split('T')[0]}.csv`);
-      link.style.visibility = 'hidden';
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-
-      toast({
-        title: "Sucesso!",
-        description: "Planilha exportada com sucesso",
+      // Chamar edge function para criar planilha no Google Sheets
+      const { data: result, error: exportError } = await supabase.functions.invoke('export-google-sheets', {
+        body: { data: sheetData }
       });
+
+      if (exportError) throw exportError;
+
+      if (result?.success && result?.spreadsheet_link) {
+        toast({
+          title: "Planilha criada com sucesso!",
+          description: "Abrindo planilha no Google Sheets...",
+        });
+        
+        // Abrir planilha em nova aba
+        window.open(result.spreadsheet_link, '_blank');
+      } else {
+        throw new Error(result?.error || 'Erro ao criar planilha');
+      }
     } catch (error: any) {
       console.error("Error exporting pricing:", error);
       toast({
