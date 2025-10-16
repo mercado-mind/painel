@@ -33,6 +33,12 @@ verify_jwt = false
 [functions.ml-add-items-to-campaign]
 verify_jwt = false
 
+[functions.ml-add-items-to-campaigns]
+verify_jwt = false
+
+[functions.ml-get-items-by-sku]
+verify_jwt = false
+
 [functions.ml-get-all-accounts]
 verify_jwt = false
 

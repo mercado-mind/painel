@@ -39,6 +39,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { DuplicarCampanha } from "@/components/DuplicarCampanha";
 import { ErrorDetailsDialog } from "./ErrorDetailsDialog";
+import { AddToCampaignsDialog } from "./AddToCampaignsDialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -164,6 +165,14 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   // Saved pricing data from DB
   const [itemPricingData, setItemPricingData] = useState<Record<string, any>>({});
   const [currentAccount, setCurrentAccount] = useState<any>(null);
+
+  // Add to campaigns dialog states
+  const [addToCampaignsDialogOpen, setAddToCampaignsDialogOpen] = useState(false);
+  const [addToCampaignsMode, setAddToCampaignsMode] = useState<'individual' | 'sku' | null>(null);
+  const [selectedItemsForCampaigns, setSelectedItemsForCampaigns] = useState<ListingItem[]>([]);
+  const [selectedCampaignsIds, setSelectedCampaignsIds] = useState<string[]>([]);
+  const [addingToCampaigns, setAddingToCampaigns] = useState(false);
+  const [campaignsForSelection, setCampaignsForSelection] = useState<any[]>([]);
 
   // Load current account and pricing data
   useEffect(() => {
@@ -935,6 +944,9 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       });
 
       setPricingDialogOpen(false);
+      
+      // Open add to campaigns dialog
+      openAddToCampaignsDialog();
     } catch (error: any) {
       console.error("Error saving pricing:", error);
       toast({
@@ -944,6 +956,194 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       });
     } finally {
       setSavingPricing(false);
+    }
+  };
+
+  const openAddToCampaignsDialog = () => {
+    setAddToCampaignsDialogOpen(true);
+    setAddToCampaignsMode(null);
+    setSelectedCampaignsIds([]);
+  };
+
+  const handleSelectMode = async (mode: 'individual' | 'sku') => {
+    setAddToCampaignsMode(mode);
+    setAddingToCampaigns(true);
+
+    try {
+      if (mode === 'sku' && selectedItemForPricing) {
+        // Get SKU from item attributes
+        const { data: itemData, error: itemError } = await supabase.functions.invoke('ml-get-listings', {
+          body: { owner_id: selectedOwnerId }
+        });
+
+        if (itemError) throw itemError;
+
+        const items = itemData.items || [];
+        const currentItem = items.find((i: any) => i.id === selectedItemForPricing.id);
+        
+        if (!currentItem?.sku) {
+          toast({
+            title: "Erro",
+            description: "Item não possui SKU",
+            variant: "destructive"
+          });
+          setAddingToCampaigns(false);
+          return;
+        }
+
+        // Get all items with same SKU
+        const { data: skuData, error: skuError } = await supabase.functions.invoke('ml-get-items-by-sku', {
+          body: {
+            owner_id: selectedOwnerId,
+            sku: currentItem.sku
+          }
+        });
+
+        if (skuError) throw skuError;
+
+        setSelectedItemsForCampaigns(skuData.items || []);
+      } else if (selectedItemForPricing) {
+        setSelectedItemsForCampaigns([selectedItemForPricing]);
+      }
+
+      // Load campaigns for selection
+      await loadCampaignsForSelection();
+    } catch (error: any) {
+      console.error("Error loading items:", error);
+      toast({
+        title: "Erro",
+        description: error.message,
+        variant: "destructive"
+      });
+    } finally {
+      setAddingToCampaigns(false);
+    }
+  };
+
+  const loadCampaignsForSelection = async () => {
+    try {
+      const { data, error } = await supabase.functions.invoke('ml-get-campaigns', {
+        body: { owner_id: selectedOwnerId }
+      });
+
+      if (error) throw error;
+
+      // Get item IDs to check candidates
+      const itemIds = selectedItemsForCampaigns.map(i => i.id);
+      
+      // For each campaign, check which items are candidates
+      const campaignsWithCandidates = await Promise.all(
+        (data.campaigns || []).map(async (campaign: any) => {
+          try {
+            const { data: itemsData } = await supabase.functions.invoke('ml-get-campaign-items', {
+              body: {
+                owner_id: selectedOwnerId,
+                campaign_id: campaign.id
+              }
+            });
+
+            const campaignItems = itemsData?.items || [];
+            const candidateCount = campaignItems.filter((ci: any) => 
+              itemIds.includes(ci.item_id) && ci.status === 'candidate'
+            ).length;
+
+            return {
+              ...campaign,
+              candidateCount,
+              isEligible: candidateCount > 0
+            };
+          } catch {
+            return {
+              ...campaign,
+              candidateCount: 0,
+              isEligible: false
+            };
+          }
+        })
+      );
+
+      // Filter only eligible campaigns
+      setCampaignsForSelection(campaignsWithCandidates.filter(c => c.isEligible));
+    } catch (error: any) {
+      console.error("Error loading campaigns:", error);
+      toast({
+        title: "Erro ao carregar campanhas",
+        description: error.message,
+        variant: "destructive"
+      });
+    }
+  };
+
+  const toggleCampaignSelection = (campaignId: string) => {
+    setSelectedCampaignsIds(prev => {
+      if (prev.includes(campaignId)) {
+        return prev.filter(id => id !== campaignId);
+      } else {
+        return [...prev, campaignId];
+      }
+    });
+  };
+
+  const handleAddItemsToCampaigns = async () => {
+    if (selectedCampaignsIds.length === 0 || selectedItemsForCampaigns.length === 0) return;
+
+    setAddingToCampaigns(true);
+    try {
+      const itemIds = selectedItemsForCampaigns.map(i => i.id);
+      const price = parseFloat(pricingProductPrice);
+
+      const { data, error } = await supabase.functions.invoke('ml-add-items-to-campaigns', {
+        body: {
+          owner_id: selectedOwnerId,
+          item_ids: itemIds,
+          campaign_ids: selectedCampaignsIds,
+          price
+        }
+      });
+
+      if (error) throw error;
+
+      // Show notifications for each campaign
+      const results = data.results || [];
+      
+      results.forEach((result: any) => {
+        const successCount = result.items_added?.length || 0;
+        const failCount = result.items_failed?.length || 0;
+
+        if (successCount > 0) {
+          toast({
+            title: `✓ ${result.campaign_name}`,
+            description: `${successCount} item(ns) adicionado(s) com sucesso`,
+          });
+        }
+
+        if (failCount > 0) {
+          toast({
+            title: `✗ ${result.campaign_name}`,
+            description: `${failCount} item(ns) não puderam ser adicionados`,
+            variant: "destructive"
+          });
+        }
+
+        if (result.error) {
+          toast({
+            title: `✗ ${result.campaign_name}`,
+            description: result.error,
+            variant: "destructive"
+          });
+        }
+      });
+
+      setAddToCampaignsDialogOpen(false);
+    } catch (error: any) {
+      console.error("Error adding to campaigns:", error);
+      toast({
+        title: "Erro",
+        description: error.message,
+        variant: "destructive"
+      });
+    } finally {
+      setAddingToCampaigns(false);
     }
   };
 
@@ -1695,6 +1895,24 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
         onRetry={() => handleDuplicate(true)}
       />
 
+      <AddToCampaignsDialog
+        open={addToCampaignsDialogOpen}
+        onOpenChange={setAddToCampaignsDialogOpen}
+        mode={addToCampaignsMode}
+        onSelectMode={handleSelectMode}
+        items={selectedItemsForCampaigns}
+        campaigns={campaignsForSelection}
+        selectedCampaignIds={selectedCampaignsIds}
+        onToggleCampaign={toggleCampaignSelection}
+        onConfirm={handleAddItemsToCampaigns}
+        loading={addingToCampaigns}
+        pricingInfo={pricingCost && pricingProductPrice && pricingMargin !== null ? {
+          cost: pricingCost,
+          price: pricingProductPrice,
+          margin: pricingMargin
+        } : undefined}
+      />
+
       <Dialog open={pricingDialogOpen} onOpenChange={setPricingDialogOpen}>
         <DialogContent>
           <DialogHeader>
@@ -1806,7 +2024,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
               disabled={savingPricing || !pricingCost || !pricingProductPrice}
             >
               {savingPricing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Adicionar preço
+              Adicionar na Campanha
             </Button>
           </DialogFooter>
         </DialogContent>
