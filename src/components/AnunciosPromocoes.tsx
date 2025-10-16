@@ -1069,46 +1069,76 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       console.log('[LoadCampaigns] Total campaigns found:', allCampaigns.length);
       console.log('[LoadCampaigns] Campaign IDs:', allCampaigns.map((c: any) => `${c.id} (${c.name})`));
 
-      // Step 2: For each campaign, check if ALL selected items are candidates
+      // Step 2: For each campaign, check if ALL selected items are eligible
       const eligibleCampaigns: any[] = [];
 
       for (const campaign of allCampaigns) {
         console.log(`\n[LoadCampaigns] === Checking campaign: ${campaign.id} - ${campaign.name} (${campaign.type}) ===`);
 
-        // Get items in this campaign
-        const { data: campaignItemsData, error: itemsError } = await supabase.functions.invoke('ml-get-campaign-items', {
-          body: {
-            owner_id: selectedOwnerId,
-            campaign_id: campaign.id
-          }
-        });
+        // For campaigns that support it, check eligibility using ml-get-campaign-eligible
+        let eligibleForCampaign = false;
 
-        if (itemsError) {
-          console.error(`[LoadCampaigns] Error fetching items for campaign ${campaign.id}:`, itemsError);
-          continue;
+        if (campaign.type === 'SELLER_CAMPAIGN' || campaign.type === 'PRE_CAMPAIGN') {
+          try {
+            const { data: eligibleData, error: eligibleError } = await supabase.functions.invoke('ml-get-campaign-eligible', {
+              body: {
+                owner_id: selectedOwnerId,
+                campaign_id: campaign.id
+              }
+            });
+
+            if (!eligibleError && eligibleData?.items) {
+              const eligibleItemIds = new Set(eligibleData.items.map((item: any) => item.id));
+              console.log(`[LoadCampaigns] Campaign ${campaign.id} has ${eligibleItemIds.size} eligible items from API`);
+              console.log(`[LoadCampaigns] Eligible item IDs:`, Array.from(eligibleItemIds));
+
+              const selectedItemIds = selectedItemsForCampaigns.map(item => item.id);
+              const allItemsEligible = selectedItemIds.every(itemId => {
+                const isEligible = eligibleItemIds.has(itemId);
+                console.log(`[LoadCampaigns]   - Item ${itemId}: ${isEligible ? '✓ IS eligible' : '✗ NOT eligible'}`);
+                return isEligible;
+              });
+
+              eligibleForCampaign = allItemsEligible;
+              console.log(`[LoadCampaigns] Campaign ${campaign.id} - All items eligible via API? ${eligibleForCampaign}`);
+            }
+          } catch (error) {
+            console.error(`[LoadCampaigns] Error checking eligibility for campaign ${campaign.id}:`, error);
+          }
         }
 
-        const campaignItems = campaignItemsData?.items || [];
-        console.log(`[LoadCampaigns] Campaign ${campaign.id} has ${campaignItems.length} total items`);
+        // Fallback: Check candidate status for campaigns that don't support ml-get-campaign-eligible
+        if (!eligibleForCampaign && (campaign.type === 'SMART' || campaign.type === 'UNHEALTHY_STOCK' || campaign.type === 'PROMOTIONAL_CATALOG')) {
+          const { data: campaignItemsData, error: itemsError } = await supabase.functions.invoke('ml-get-campaign-items', {
+            body: {
+              owner_id: selectedOwnerId,
+              campaign_id: campaign.id
+            }
+          });
 
-        // Extract candidate item IDs (using 'id' property, not 'item_id')
-        const candidateItems = campaignItems.filter((item: any) => item.status === 'candidate');
-        const candidateItemIds = new Set(candidateItems.map((item: any) => item.id));
+          if (!itemsError && campaignItemsData?.items) {
+            const campaignItems = campaignItemsData.items;
+            console.log(`[LoadCampaigns] Campaign ${campaign.id} has ${campaignItems.length} total items`);
 
-        console.log(`[LoadCampaigns] Campaign ${campaign.id} has ${candidateItemIds.size} candidate items`);
-        console.log(`[LoadCampaigns] Candidate item IDs:`, Array.from(candidateItemIds));
+            const candidateItems = campaignItems.filter((item: any) => item.status === 'candidate');
+            const candidateItemIds = new Set(candidateItems.map((item: any) => item.id));
 
-        // Check if ALL selected items are in the candidate list
-        const selectedItemIds = selectedItemsForCampaigns.map(item => item.id);
-        const allItemsAreCandidate = selectedItemIds.every(itemId => {
-          const isCandidate = candidateItemIds.has(itemId);
-          console.log(`[LoadCampaigns]   - Item ${itemId}: ${isCandidate ? '✓ IS candidate' : '✗ NOT candidate'}`);
-          return isCandidate;
-        });
+            console.log(`[LoadCampaigns] Campaign ${campaign.id} has ${candidateItemIds.size} candidate items`);
+            console.log(`[LoadCampaigns] Candidate item IDs:`, Array.from(candidateItemIds));
 
-        console.log(`[LoadCampaigns] Campaign ${campaign.id} - All items are candidate? ${allItemsAreCandidate}`);
+            const selectedItemIds = selectedItemsForCampaigns.map(item => item.id);
+            const allItemsAreCandidate = selectedItemIds.every(itemId => {
+              const isCandidate = candidateItemIds.has(itemId);
+              console.log(`[LoadCampaigns]   - Item ${itemId}: ${isCandidate ? '✓ IS candidate' : '✗ NOT candidate'}`);
+              return isCandidate;
+            });
 
-        if (allItemsAreCandidate && candidateItemIds.size > 0) {
+            eligibleForCampaign = allItemsAreCandidate && candidateItemIds.size > 0;
+            console.log(`[LoadCampaigns] Campaign ${campaign.id} - All items candidate? ${eligibleForCampaign}`);
+          }
+        }
+
+        if (eligibleForCampaign) {
           eligibleCampaigns.push({
             ...campaign,
             candidateCount: selectedItemsForCampaigns.length
@@ -1146,20 +1176,55 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const toggleCampaignSelection = (campaignId: string) => {
     setSelectedCampaignsIds(prev => {
       if (prev.includes(campaignId)) {
+        // Remove campaign from selection
         return prev.filter(id => id !== campaignId);
       } else {
+        // Add campaign only if limit not reached
+        if (prev.length >= 3) {
+          toast({
+            title: "Limite atingido",
+            description: "Você pode selecionar no máximo 3 campanhas por vez",
+            variant: "destructive"
+          });
+          return prev;
+        }
         return [...prev, campaignId];
       }
     });
   };
 
   const handleAddItemsToCampaigns = async () => {
-    if (selectedCampaignsIds.length === 0 || selectedItemsForCampaigns.length === 0) return;
+    if (selectedCampaignsIds.length === 0 || selectedItemsForCampaigns.length === 0) {
+      toast({
+        title: "Erro",
+        description: "Selecione pelo menos uma campanha",
+        variant: "destructive"
+      });
+      return;
+    }
+
+    if (selectedCampaignsIds.length > 3) {
+      toast({
+        title: "Erro",
+        description: "Você pode adicionar em no máximo 3 campanhas por vez",
+        variant: "destructive"
+      });
+      return;
+    }
 
     setAddingToCampaigns(true);
+    console.log('[AddItemsToCampaigns] Starting addition...');
+    console.log('[AddItemsToCampaigns] Items:', selectedItemsForCampaigns.map(i => i.id));
+    console.log('[AddItemsToCampaigns] Campaigns:', selectedCampaignsIds);
+    console.log('[AddItemsToCampaigns] Price:', pricingProductPrice);
+
     try {
       const itemIds = selectedItemsForCampaigns.map(i => i.id);
       const price = parseFloat(pricingProductPrice);
+
+      if (!price || price <= 0) {
+        throw new Error("Preço inválido");
+      }
 
       const { data, error } = await supabase.functions.invoke('ml-add-items-to-campaigns', {
         body: {
@@ -1172,12 +1237,21 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
       if (error) throw error;
 
+      console.log('[AddItemsToCampaigns] Response:', data);
+
       // Show notifications for each campaign
-      const results = data.results || [];
+      const results = data?.results || [];
+      let totalSuccess = 0;
+      let totalFail = 0;
       
       results.forEach((result: any) => {
         const successCount = result.items_added?.length || 0;
         const failCount = result.items_failed?.length || 0;
+
+        totalSuccess += successCount;
+        totalFail += failCount;
+
+        console.log(`[AddItemsToCampaigns] Campaign ${result.campaign_id}: ${successCount} success, ${failCount} failed`);
 
         if (successCount > 0) {
           toast({
@@ -1187,9 +1261,11 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
         }
 
         if (failCount > 0) {
+          const failedItems = result.items_failed || [];
+          const errorMessages = failedItems.map((f: any) => f.error).join(', ');
           toast({
             title: `✗ ${result.campaign_name}`,
-            description: `${failCount} item(ns) não puderam ser adicionados`,
+            description: `${failCount} item(ns) falharam: ${errorMessages}`,
             variant: "destructive"
           });
         }
@@ -1203,11 +1279,22 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
         }
       });
 
-      setAddToCampaignsDialogOpen(false);
+      console.log(`[AddItemsToCampaigns] Final: ${totalSuccess} success, ${totalFail} failed`);
+
+      // Close dialog if at least one item was added successfully
+      if (totalSuccess > 0) {
+        setAddToCampaignsDialogOpen(false);
+        setSelectedCampaignsIds([]);
+        
+        // Refresh campaigns if on promocoes tab
+        if (activeTab === "promocoes") {
+          await loadAllCampaigns();
+        }
+      }
     } catch (error: any) {
-      console.error("Error adding to campaigns:", error);
+      console.error("[AddItemsToCampaigns] Error:", error);
       toast({
-        title: "Erro",
+        title: "Erro ao adicionar às campanhas",
         description: error.message,
         variant: "destructive"
       });
