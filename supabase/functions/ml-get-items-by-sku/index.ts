@@ -170,47 +170,38 @@ Deno.serve(async (req) => {
 
     console.log("User ID:", userId);
 
-    // Get all active and paused items
-    const statusesToFetch = ['active', 'paused'];
-    let allItemIds: string[] = [];
+    // Search items by SKU using ML API endpoint
+    console.log(`Searching items with seller_sku="${sku}" for user ${userId}...`);
     
-    for (const status of statusesToFetch) {
-      let offset = 0;
-      const limit = 50;
-      let hasMoreResults = true;
-      
-      while (hasMoreResults) {
-        const listingsResponse = await fetch(
-          `https://api.mercadolibre.com/users/${userId}/items/search?status=${status}&limit=${limit}&offset=${offset}`,
-          {
-            headers: {
-              Authorization: `Bearer ${accessToken}`,
-            },
-          }
-        );
-
-        if (listingsResponse.ok) {
-          const listingsData = await listingsResponse.json();
-          const results = listingsData.results || [];
-          
-          if (results.length === 0) {
-            hasMoreResults = false;
-          } else {
-            allItemIds = [...allItemIds, ...results];
-            offset += limit;
-          }
-        } else {
-          hasMoreResults = false;
-        }
+    const searchResponse = await fetch(
+      `https://api.mercadolibre.com/users/${userId}/items/search?seller_sku=${encodeURIComponent(sku)}`,
+      {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
       }
+    );
+
+    if (!searchResponse.ok) {
+      console.error('Failed to search by SKU:', searchResponse.status);
+      return new Response(
+        JSON.stringify({ items: [] }),
+        { 
+          status: 200,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+        }
+      );
     }
 
-    console.log(`Found ${allItemIds.length} total items (active + paused), filtering by SKU "${sku}"...`);
+    const searchData = await searchResponse.json();
+    const itemIds = searchData.results || [];
+    
+    console.log(`Found ${itemIds.length} items with seller_sku="${sku}"`);
 
-    // Fetch details and filter by SKU
+    // Fetch details for each item
     const matchingItems = [];
 
-    for (const itemId of allItemIds) {
+    for (const itemId of itemIds) {
       try {
         const itemResponse = await fetch(
           `https://api.mercadolibre.com/items/${itemId}`,
@@ -224,29 +215,23 @@ Deno.serve(async (req) => {
         if (itemResponse.ok) {
           const itemData = await itemResponse.json();
           
-          // Check SKU in attributes
-          const attributes = itemData.attributes || [];
-          const skuAttribute = attributes.find((attr: any) => attr.id === 'SELLER_SKU');
-          const itemSku = skuAttribute?.value_name || '';
-
-          if (itemSku && itemSku.toLowerCase().includes(sku.toLowerCase())) {
-            console.log(`Item ${itemId} SKU="${itemSku}" matches search SKU="${sku}"`);
-            matchingItems.push({
-              id: itemData.id,
-              title: itemData.title,
-              price: itemData.price,
-              thumbnail: itemData.thumbnail,
-              status: itemData.status,
-              sku: itemSku,
-            });
-          }
+          console.log(`Item ${itemId}: ${itemData.title} (${itemData.status})`);
+          
+          matchingItems.push({
+            id: itemData.id,
+            title: itemData.title,
+            price: itemData.price,
+            thumbnail: itemData.thumbnail,
+            status: itemData.status,
+            sku: sku,
+          });
         }
       } catch (error) {
         console.error(`Error fetching item ${itemId}:`, error);
       }
     }
 
-    console.log(`Found ${matchingItems.length} items with SKU matching "${sku}"`);
+    console.log(`Successfully fetched ${matchingItems.length} items with SKU "${sku}"`);
     matchingItems.forEach(item => console.log(`  - ${item.id}: ${item.title} (${item.status})`));
 
     return new Response(

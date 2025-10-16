@@ -125,7 +125,8 @@ serve(async (req) => {
       sale_fee_details: feeObj?.sale_fee_details
     });
     
-    // Defer ML fee calculation until after shipping cost is determined
+    // Extract percentage_fee for calculation
+    const percentageFee = num(feeObj?.sale_fee_details?.percentage_fee) ?? 0;
     const rawGrossAmount = num(feeObj?.sale_fee_details?.gross_amount) ?? num(feeObj?.sale_fee_amount) ?? 0;
     let saleFee = 0;
     let saleFeeSource = 'deferred';
@@ -197,22 +198,30 @@ serve(async (req) => {
 
     console.log('Final shipping cost:', shippingCost);
 
-    // Calculate ML percentage-only fee (gross_amount - shipping)
-    if (rawGrossAmount !== undefined && rawGrossAmount !== null) {
+    // Calculate ML fee using percentage when >= 79, otherwise use gross_amount - shipping
+    if (promotional_price >= 79 && percentageFee > 0) {
+      saleFee = (promotional_price * percentageFee) / 100;
+      saleFeeSource = `percentage_fee (${percentageFee}%)`;
+      console.log('[ML Fee] Using percentage_fee:', { percentageFee, promotional_price, saleFee });
+    } else if (rawGrossAmount !== undefined && rawGrossAmount !== null) {
       const candidate = Math.max(0, rawGrossAmount - (shippingCost || 0));
       saleFee = Number.isFinite(candidate) ? candidate : 0;
       saleFeeSource = 'gross_amount - shipping';
+      console.log('[ML Fee] Using gross_amount - shipping:', { rawGrossAmount, shippingCost, saleFee });
     } else {
       saleFee = 0;
       saleFeeSource = 'default (0)';
+      console.log('[ML Fee] No valid calculation method found, using 0');
     }
-    console.log('ML Fee recalculated:', { rawGrossAmount, shippingCost, saleFee, saleFeeSource });
     
     console.log('[ML Fee Debug]', {
+      promotional_price,
+      percentageFee,
       rawGrossAmount,
       shippingCost,
       saleFee,
-      calculation: `${rawGrossAmount} - ${shippingCost} = ${saleFee}`,
+      saleFeeSource,
+      calculation: promotional_price >= 79 ? `${promotional_price} * ${percentageFee}% = ${saleFee}` : `${rawGrossAmount} - ${shippingCost} = ${saleFee}`,
       isNegative: saleFee < 0
     });
 
