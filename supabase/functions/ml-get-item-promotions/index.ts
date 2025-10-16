@@ -118,19 +118,40 @@ serve(async (req) => {
     }
 
     const promotionsData = await promotionsResponse.json();
-    console.log("Item promotions fetched:", promotionsData);
+    console.log("=== RAW API RESPONSE ===");
+    console.log("Type:", typeof promotionsData);
+    console.log("Is Array:", Array.isArray(promotionsData));
+    console.log("Data:", JSON.stringify(promotionsData, null, 2));
 
-    // Transform the response - API returns array directly
-    const promotions = (Array.isArray(promotionsData) ? promotionsData : []).map((campaign: any) => ({
-      id: campaign.id || `${campaign.type}-${Date.now()}`,
-      name: campaign.name || campaign.type || 'Sem nome',
-      type: campaign.type,
-      status: campaign.status,
-      start_date: campaign.start_date || '',
-      end_date: campaign.finish_date || campaign.end_date || '',
-    }));
+    // API returns array directly
+    if (!Array.isArray(promotionsData)) {
+      console.error("API response is not an array:", promotionsData);
+      return new Response(
+        JSON.stringify({ promotions: [] }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
 
-    console.log("Transformed promotions:", promotions);
+    console.log(`Processing ${promotionsData.length} promotions...`);
+
+    // Transform the response
+    const promotions = promotionsData.map((campaign: any) => {
+      const promotion = {
+        id: campaign.id || `${campaign.type}-${Math.random().toString(36).substr(2, 9)}`,
+        name: campaign.name || campaign.type || 'Sem nome',
+        type: campaign.type,
+        status: campaign.status,
+        start_date: campaign.start_date || '',
+        end_date: campaign.finish_date || campaign.end_date || '',
+        ref_id: campaign.ref_id || '',
+        price: campaign.price || 0,
+        original_price: campaign.original_price || 0,
+      };
+      console.log(`Mapped promotion: ${promotion.id} - ${promotion.name} (${promotion.type}) - status: ${promotion.status}`);
+      return promotion;
+    });
+
+    console.log(`=== FINAL RESULT: ${promotions.length} promotions ===`);
 
     return new Response(
       JSON.stringify({ promotions }),
