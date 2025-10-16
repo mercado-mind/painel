@@ -1072,6 +1072,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       console.log('[LoadCampaigns] Fetching promotions for each item...');
       
       const itemPromotionsMap = new Map<string, Set<string>>(); // item_id -> Set of campaign_ids where it's candidate
+      const campaignInfoById = new Map<string, any>(); // campaign_id -> campaign info from item endpoint
       
       for (const item of selectedItemsForCampaigns) {
         console.log(`\n[LoadCampaigns] === Fetching promotions for item ${item.id} ===`);
@@ -1096,12 +1097,25 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
           // Filtrar apenas as que estão com status 'candidate'
           const candidatePromotions = promotions.filter((p: any) => {
             const status = p.status?.toLowerCase();
-            const isCandidate = status === 'candidate';
-            console.log(`[LoadCampaigns]   - Campaign ${p.id} (${p.name}): status=${p.status} ${isCandidate ? '✅ CANDIDATE' : '❌ not candidate'}`);
+            const hasId = !!p.id;
+            const isCandidate = status === 'candidate' && hasId;
+            console.log(`[LoadCampaigns]   - Campaign ${p.id ?? '(no-id)'} (${p.name || p.type || ''}): status=${p.status} ${isCandidate ? '✅ CANDIDATE' : hasId ? '❌ not candidate' : '❌ skipped (no id)'}`);
             return isCandidate;
           });
 
-          console.log(`[LoadCampaigns] Item ${item.id} has ${candidatePromotions.length} CANDIDATE promotions`);
+          // Registrar info da campanha a partir do item endpoint
+          for (const p of candidatePromotions) {
+            if (p.id && !campaignInfoById.has(p.id)) {
+              campaignInfoById.set(p.id, {
+                id: p.id,
+                name: p.name || p.type || 'Sem nome',
+                type: p.type,
+                status: p.status,
+                start_date: p.start_date || '',
+                end_date: p.finish_date || p.end_date || '',
+              });
+            }
+          }
           
           const candidateCampaignIds = new Set<string>(candidatePromotions.map((p: any) => p.id as string));
           itemPromotionsMap.set(item.id, candidateCampaignIds);
@@ -1159,28 +1173,30 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
         return;
       }
 
-      console.log('[LoadCampaigns] Fetching campaign details...');
-      const { data: allCampaignsData, error: campaignsError } = await supabase.functions.invoke('ml-get-campaigns', {
-        body: { owner_id: selectedOwnerId }
-      });
-
-      if (campaignsError) {
-        console.error('[LoadCampaigns] Error fetching campaigns:', campaignsError);
-        throw campaignsError;
+      // Step 3: Montar as campanhas elegíveis diretamente do endpoint de item (sem buscar todas as campanhas)
+      if (eligibleCampaignIds.size === 0) {
+        console.log('[LoadCampaigns] No eligible campaigns found');
+        toast({
+          title: "Aviso",
+          description: "Não há campanhas disponíveis onde todos os itens selecionados sejam candidatos",
+        });
+        setCampaignsForSelection([]);
+        return;
       }
 
-      const allCampaigns = allCampaignsData?.campaigns || [];
-      console.log(`[LoadCampaigns] Total campaigns from API: ${allCampaigns.length}`);
-
-      // Filtrar apenas as campanhas elegíveis
-      const eligibleCampaigns = allCampaigns.filter((campaign: any) => {
-        const isEligible = eligibleCampaignIds.has(campaign.id);
-        console.log(`[LoadCampaigns] Campaign ${campaign.id} (${campaign.name}): ${isEligible ? '✅ INCLUDED' : '❌ filtered out'}`);
-        return isEligible;
-      }).map((campaign: any) => ({
-        ...campaign,
-        candidateCount: selectedItemsForCampaigns.length
-      }));
+      const eligibleCampaigns = Array.from(eligibleCampaignIds)
+        .map((id) => {
+          const info = campaignInfoById.get(id);
+          if (!info) {
+            console.warn('[LoadCampaigns] Missing campaign info for id:', id);
+            return null;
+          }
+          return {
+            ...info,
+            candidateCount: selectedItemsForCampaigns.length,
+          };
+        })
+        .filter(Boolean) as any[];
 
       console.log('\n[LoadCampaigns] ====== FINAL RESULTS ======');
       console.log('[LoadCampaigns] Eligible campaigns:', eligibleCampaigns.length);
