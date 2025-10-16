@@ -1053,6 +1053,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const loadCampaignsForSelection = async () => {
     try {
       console.log('[LoadCampaigns] ====== STARTING CAMPAIGN LOAD ======');
+      console.log('[LoadCampaigns] Mode:', addToCampaignsMode);
       console.log('[LoadCampaigns] Selected items count:', selectedItemsForCampaigns.length);
       console.log('[LoadCampaigns] Selected item IDs:', selectedItemsForCampaigns.map(i => i.id));
 
@@ -1109,39 +1110,33 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
           return isCandidate;
         });
 
-        // Step 2.5: Additional validation for SELLER_CAMPAIGN and PRE_CAMPAIGN
-        let passesEligibilityCheck = true;
-        
-        if ((campaign.type === 'SELLER_CAMPAIGN' || campaign.type === 'PRE_CAMPAIGN') && allItemsAreCandidate) {
-          console.log(`[LoadCampaigns] Running additional eligibility check for ${campaign.type}...`);
-          
-          try {
-            const { data: eligibleData, error: eligibleError } = await supabase.functions.invoke('ml-get-campaign-eligible', {
-              body: {
-                owner_id: selectedOwnerId,
-                campaign_id: campaign.id
-              }
-            });
-
-            if (!eligibleError && eligibleData?.items && eligibleData.items.length > 0) {
-              const eligibleItemIds = new Set(eligibleData.items.map((item: any) => item.id));
-              console.log(`[LoadCampaigns] Eligible items from API:`, Array.from(eligibleItemIds));
-              
-              // Check if all selected items are in eligible list
-              passesEligibilityCheck = selectedItemsForCampaigns.every(item => {
-                const isEligible = eligibleItemIds.has(item.id);
-                console.log(`[LoadCampaigns]   Item ${item.id} eligible check: ${isEligible ? '✅' : '❌'}`);
-                return isEligible;
-              });
-            } else {
-              // If endpoint returns 404 or error, skip this additional check
-              console.log('[LoadCampaigns] Eligibility endpoint not available or returned no items, skipping additional check');
+        // Step 2.5: Eligibility validation for ALL campaign types
+        let passesEligibilityCheck = false;
+        try {
+          console.log('[LoadCampaigns] Running eligibility check for campaign via ml-get-campaign-eligible...');
+          const { data: eligibleData, error: eligibleError } = await supabase.functions.invoke('ml-get-campaign-eligible', {
+            body: {
+              owner_id: selectedOwnerId,
+              campaign_id: campaign.id
             }
-          } catch (error) {
-            console.log('[LoadCampaigns] Eligibility check failed, skipping:', error);
-            // Continue without additional check
+          });
+          if (eligibleError) {
+            console.log('[LoadCampaigns] Eligibility endpoint error:', eligibleError);
           }
+          const eligibleItems = eligibleData?.items || [];
+          const eligibleItemIds = new Set(eligibleItems.map((item: any) => item.id));
+          console.log(`[LoadCampaigns] Eligible items count: ${eligibleItems.length}`);
+          // All selected items must be eligible
+          passesEligibilityCheck = selectedItemsForCampaigns.every(item => {
+            const isEligible = eligibleItemIds.has(item.id);
+            console.log(`[LoadCampaigns]   Item ${item.id} eligible check: ${isEligible ? '✅' : '❌'}`);
+            return isEligible;
+          });
+        } catch (error) {
+          console.log('[LoadCampaigns] Eligibility check failed:', error);
+          passesEligibilityCheck = false;
         }
+
 
         // Step 2.6: Final decision
         const isEligible = allItemsAreCandidate && passesEligibilityCheck;
