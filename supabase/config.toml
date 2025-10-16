@@ -1,5 +1,8 @@
 project_id = "cesatohbarlbsfohtedh"
 
+[functions.export-google-sheets]
+verify_jwt = false
+
 [functions.ml-oauth-callback]
 verify_jwt = false
 
