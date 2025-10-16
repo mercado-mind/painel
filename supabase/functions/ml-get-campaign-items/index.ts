@@ -218,6 +218,21 @@ Deno.serve(async (req) => {
     // Filter out null items
     const validItems = itemsWithDetails.filter(item => item !== null);
 
+    // Log items summary by status
+    console.log('[ml-get-campaign-items] === ITEMS SUMMARY ===');
+    console.log(`Total items returned: ${validItems.length}`);
+    console.log('Items by status:');
+    const statusCounts: Record<string, number> = {};
+    validItems.forEach(item => {
+      const status = item.status?.toLowerCase() || 'unknown';
+      statusCounts[status] = (statusCounts[status] || 0) + 1;
+    });
+    console.log(statusCounts);
+    console.log('Sample items (first 3):');
+    validItems.slice(0, 3).forEach(item => {
+      console.log(`  - ${item.id}: ${item.title} (status: ${item.status})`);
+    });
+
     console.log('Return:', {
       campaign_id: campaign_id,
       total_items: validItems.length,

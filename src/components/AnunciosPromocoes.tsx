@@ -1052,33 +1052,69 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
   const loadCampaignsForSelection = async () => {
     try {
-      console.log('[LoadCampaigns] Starting for', selectedItemsForCampaigns.length, 'items');
-      console.log('[LoadCampaigns] Item IDs:', selectedItemsForCampaigns.map(i => i.id));
+      console.log('[LoadCampaigns] ====== STARTING CAMPAIGN LOAD ======');
+      console.log('[LoadCampaigns] Selected items count:', selectedItemsForCampaigns.length);
+      console.log('[LoadCampaigns] Selected item IDs:', selectedItemsForCampaigns.map(i => i.id));
 
-      // Step 1: Get ALL campaigns (only once)
+      // Step 1: Get ALL campaigns
       const { data: allCampaignsData, error: campaignsError } = await supabase.functions.invoke('ml-get-campaigns', {
         body: { owner_id: selectedOwnerId }
       });
 
-      if (campaignsError) {
-        console.error('[LoadCampaigns] Error fetching campaigns:', campaignsError);
-        throw campaignsError;
-      }
+      if (campaignsError) throw campaignsError;
 
       const allCampaigns = allCampaignsData?.campaigns || [];
-      console.log('[LoadCampaigns] Total campaigns found:', allCampaigns.length);
-      console.log('[LoadCampaigns] Campaign IDs:', allCampaigns.map((c: any) => `${c.id} (${c.name})`));
+      console.log('[LoadCampaigns] Total campaigns available:', allCampaigns.length);
 
-      // Step 2: For each campaign, check if ALL selected items are eligible
       const eligibleCampaigns: any[] = [];
 
+      // Step 2: For EACH campaign, check if ALL selected items are eligible
       for (const campaign of allCampaigns) {
-        console.log(`\n[LoadCampaigns] === Checking campaign: ${campaign.id} - ${campaign.name} (${campaign.type}) ===`);
+        console.log(`\n[LoadCampaigns] ===== Checking Campaign: ${campaign.id} =====`);
+        console.log(`[LoadCampaigns] Name: ${campaign.name}`);
+        console.log(`[LoadCampaigns] Type: ${campaign.type}`);
 
-        // For campaigns that support it, check eligibility using ml-get-campaign-eligible
-        let eligibleForCampaign = false;
+        // Step 2.1: Get all items in this campaign
+        const { data: campaignItemsData, error: itemsError } = await supabase.functions.invoke('ml-get-campaign-items', {
+          body: {
+            owner_id: selectedOwnerId,
+            campaign_id: campaign.id
+          }
+        });
 
-        if (campaign.type === 'SELLER_CAMPAIGN' || campaign.type === 'PRE_CAMPAIGN') {
+        if (itemsError) {
+          console.error(`[LoadCampaigns] Error loading items for campaign ${campaign.id}:`, itemsError);
+          continue;
+        }
+
+        const campaignItems = campaignItemsData?.items || [];
+        console.log(`[LoadCampaigns] Campaign has ${campaignItems.length} total items`);
+
+        // Step 2.2: Filter items that are ONLY 'candidate' (not 'pending')
+        const candidateItems = campaignItems.filter((item: any) => {
+          const status = item.status?.toLowerCase();
+          return status === 'candidate';
+        });
+
+        console.log(`[LoadCampaigns] Campaign has ${candidateItems.length} candidate items`);
+        console.log(`[LoadCampaigns] Candidate IDs:`, candidateItems.map((i: any) => i.id));
+
+        // Step 2.3: Create a Set of candidate item IDs for fast lookup
+        const candidateItemIds = new Set(candidateItems.map((item: any) => item.id));
+
+        // Step 2.4: Check if ALL selected items are candidates in this campaign
+        const allItemsAreCandidate = selectedItemsForCampaigns.every(selectedItem => {
+          const isCandidate = candidateItemIds.has(selectedItem.id);
+          console.log(`[LoadCampaigns]   Item ${selectedItem.id}: ${isCandidate ? '✅ IS candidate' : '❌ NOT candidate'}`);
+          return isCandidate;
+        });
+
+        // Step 2.5: Additional validation for SELLER_CAMPAIGN and PRE_CAMPAIGN
+        let passesEligibilityCheck = true;
+        
+        if ((campaign.type === 'SELLER_CAMPAIGN' || campaign.type === 'PRE_CAMPAIGN') && allItemsAreCandidate) {
+          console.log(`[LoadCampaigns] Running additional eligibility check for ${campaign.type}...`);
+          
           try {
             const { data: eligibleData, error: eligibleError } = await supabase.functions.invoke('ml-get-campaign-eligible', {
               body: {
@@ -1087,83 +1123,57 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
               }
             });
 
-            if (!eligibleError && eligibleData?.items) {
+            if (!eligibleError && eligibleData?.items && eligibleData.items.length > 0) {
               const eligibleItemIds = new Set(eligibleData.items.map((item: any) => item.id));
-              console.log(`[LoadCampaigns] Campaign ${campaign.id} has ${eligibleItemIds.size} eligible items from API`);
-              console.log(`[LoadCampaigns] Eligible item IDs:`, Array.from(eligibleItemIds));
-
-              const selectedItemIds = selectedItemsForCampaigns.map(item => item.id);
-              const allItemsEligible = selectedItemIds.every(itemId => {
-                const isEligible = eligibleItemIds.has(itemId);
-                console.log(`[LoadCampaigns]   - Item ${itemId}: ${isEligible ? '✓ IS eligible' : '✗ NOT eligible'}`);
+              console.log(`[LoadCampaigns] Eligible items from API:`, Array.from(eligibleItemIds));
+              
+              // Check if all selected items are in eligible list
+              passesEligibilityCheck = selectedItemsForCampaigns.every(item => {
+                const isEligible = eligibleItemIds.has(item.id);
+                console.log(`[LoadCampaigns]   Item ${item.id} eligible check: ${isEligible ? '✅' : '❌'}`);
                 return isEligible;
               });
-
-              eligibleForCampaign = allItemsEligible;
-              console.log(`[LoadCampaigns] Campaign ${campaign.id} - All items eligible via API? ${eligibleForCampaign}`);
+            } else {
+              // If endpoint returns 404 or error, skip this additional check
+              console.log('[LoadCampaigns] Eligibility endpoint not available or returned no items, skipping additional check');
             }
           } catch (error) {
-            console.error(`[LoadCampaigns] Error checking eligibility for campaign ${campaign.id}:`, error);
+            console.log('[LoadCampaigns] Eligibility check failed, skipping:', error);
+            // Continue without additional check
           }
         }
 
-        // Fallback: Check candidate status for campaigns that don't support ml-get-campaign-eligible
-        if (!eligibleForCampaign && (campaign.type === 'SMART' || campaign.type === 'UNHEALTHY_STOCK' || campaign.type === 'PROMOTIONAL_CATALOG')) {
-          const { data: campaignItemsData, error: itemsError } = await supabase.functions.invoke('ml-get-campaign-items', {
-            body: {
-              owner_id: selectedOwnerId,
-              campaign_id: campaign.id
-            }
-          });
+        // Step 2.6: Final decision
+        const isEligible = allItemsAreCandidate && passesEligibilityCheck;
+        
+        console.log(`[LoadCampaigns] Final result for ${campaign.id}:`);
+        console.log(`[LoadCampaigns]   - All items candidate: ${allItemsAreCandidate}`);
+        console.log(`[LoadCampaigns]   - Passes eligibility check: ${passesEligibilityCheck}`);
+        console.log(`[LoadCampaigns]   - IS ELIGIBLE: ${isEligible ? '✅✅✅' : '❌❌❌'}`);
 
-          if (!itemsError && campaignItemsData?.items) {
-            const campaignItems = campaignItemsData.items;
-            console.log(`[LoadCampaigns] Campaign ${campaign.id} has ${campaignItems.length} total items`);
-
-            const candidateItems = campaignItems.filter((item: any) => item.status === 'candidate');
-            const candidateItemIds = new Set(candidateItems.map((item: any) => item.id));
-
-            console.log(`[LoadCampaigns] Campaign ${campaign.id} has ${candidateItemIds.size} candidate items`);
-            console.log(`[LoadCampaigns] Candidate item IDs:`, Array.from(candidateItemIds));
-
-            const selectedItemIds = selectedItemsForCampaigns.map(item => item.id);
-            const allItemsAreCandidate = selectedItemIds.every(itemId => {
-              const isCandidate = candidateItemIds.has(itemId);
-              console.log(`[LoadCampaigns]   - Item ${itemId}: ${isCandidate ? '✓ IS candidate' : '✗ NOT candidate'}`);
-              return isCandidate;
-            });
-
-            eligibleForCampaign = allItemsAreCandidate && candidateItemIds.size > 0;
-            console.log(`[LoadCampaigns] Campaign ${campaign.id} - All items candidate? ${eligibleForCampaign}`);
-          }
-        }
-
-        if (eligibleForCampaign) {
+        if (isEligible) {
           eligibleCampaigns.push({
             ...campaign,
             candidateCount: selectedItemsForCampaigns.length
           });
-          console.log(`[LoadCampaigns] ✓✓✓ Campaign ${campaign.id} (${campaign.name}) is ELIGIBLE! ✓✓✓`);
-        } else {
-          console.log(`[LoadCampaigns] ✗✗✗ Campaign ${campaign.id} (${campaign.name}) is NOT eligible`);
         }
       }
 
-      console.log('\n[LoadCampaigns] === FINAL RESULTS ===');
+      console.log('\n[LoadCampaigns] ====== FINAL RESULTS ======');
       console.log('[LoadCampaigns] Eligible campaigns:', eligibleCampaigns.length);
-      console.log('[LoadCampaigns] Eligible campaign details:', eligibleCampaigns.map(c => `${c.id} - ${c.name}`));
+      console.log('[LoadCampaigns] Campaign details:', eligibleCampaigns.map(c => `${c.id} - ${c.name} (${c.type})`));
 
       if (eligibleCampaigns.length === 0) {
         toast({
           title: "Aviso",
-          description: "Não há campanhas disponíveis para todos os itens selecionados",
+          description: "Não há campanhas disponíveis onde todos os itens selecionados sejam candidatos",
         });
       }
 
       setCampaignsForSelection(eligibleCampaigns);
 
     } catch (error: any) {
-      console.error('[LoadCampaigns] FATAL Error:', error);
+      console.error('[LoadCampaigns] FATAL ERROR:', error);
       toast({
         title: "Erro ao carregar campanhas",
         description: error.message,
