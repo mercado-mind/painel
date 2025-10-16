@@ -121,9 +121,22 @@ Deno.serve(async (req) => {
       }),
     });
 
+    if (!createResponse.ok) {
+      const errorData = await createResponse.json();
+      console.error('Failed to create spreadsheet:', createResponse.status, errorData);
+      throw new Error(`Failed to create spreadsheet: ${JSON.stringify(errorData)}`);
+    }
+
     const spreadsheetData = await createResponse.json();
+    console.log('Spreadsheet API response:', spreadsheetData);
+    
     const spreadsheetId = spreadsheetData.spreadsheetId;
-    console.log('Spreadsheet created:', spreadsheetId);
+    if (!spreadsheetId) {
+      console.error('No spreadsheetId in response:', spreadsheetData);
+      throw new Error('Spreadsheet created but no ID returned');
+    }
+    
+    console.log('Spreadsheet created successfully:', spreadsheetId);
 
     // Move spreadsheet to specific folder
     const folderId = '19m4x_VgLFNsij2j3BqLIO74mkqvniMBd';
