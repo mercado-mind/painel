@@ -82,8 +82,9 @@ serve(async (req) => {
     const itemData = await itemResponse.json();
     const categoryId = itemData.category_id;
     const listingTypeId = itemData.listing_type_id;
+    const sellerId = itemData.seller_id;
 
-    console.log(`Category: ${categoryId}, Listing Type: ${listingTypeId}, Price: ${promotional_price}`);
+    console.log(`Category: ${categoryId}, Listing Type: ${listingTypeId}, Price: ${promotional_price}, Seller: ${sellerId}`);
 
     // Get ML fees
     const feesResponse = await fetch(
@@ -144,16 +145,56 @@ serve(async (req) => {
       type: typeof saleFee
     });
 
+    // Calculate shipping cost
+    let shippingCost = 0;
+    
+    if (promotional_price >= 79) {
+      // For prices >= 79, call shipping API
+      console.log('Price >= 79, fetching shipping cost from API...');
+      try {
+        const shippingResponse = await fetch(
+          `https://api.mercadolibre.com/users/${sellerId}/shipping_options/free?item_id=${item_id}&item_price=${promotional_price}`,
+          {
+            headers: {
+              'Authorization': `Bearer ${accessToken}`
+            }
+          }
+        );
+
+        if (shippingResponse.ok) {
+          const shippingData = await shippingResponse.json();
+          if (shippingData && shippingData[0]?.coverage?.all_country?.list_cost) {
+            shippingCost = num(shippingData[0].coverage.all_country.list_cost) || 0;
+            console.log('Shipping cost from API:', shippingCost);
+          }
+        } else {
+          console.warn('Failed to fetch shipping cost, using 0');
+        }
+      } catch (shippingError) {
+        console.error('Error fetching shipping cost:', shippingError);
+      }
+    } else {
+      // For prices < 79, use fixed_fee from sale_fee_details
+      const fixedFee = num(feeObj?.sale_fee_details?.fixed_fee);
+      if (fixedFee !== undefined) {
+        shippingCost = fixedFee;
+        console.log('Using fixed_fee as shipping cost:', shippingCost);
+      }
+    }
+
+    console.log('Final shipping cost:', shippingCost);
+
     // Calculate tax amount based on sale price
     const taxAmount = (promotional_price * taxRate) / 100;
     console.log('Tax calculation:', { promotional_price, taxRate, taxAmount });
 
-    // Calculate total cost: Cost + ML Fee + Tax
-    const totalCost = (cost_price || 0) + saleFee + taxAmount;
+    // Calculate total cost: Cost + ML Fee + Tax + Shipping
+    const totalCost = (cost_price || 0) + saleFee + taxAmount + shippingCost;
     console.log('Total cost breakdown:', {
       cost_price: cost_price || 0,
       saleFee,
       taxAmount,
+      shippingCost,
       totalCost
     });
 
@@ -175,6 +216,7 @@ serve(async (req) => {
         ml_fee: saleFee,
         tax_rate: taxRate,
         tax_amount: taxAmount,
+        shipping_cost: shippingCost,
         total_cost: totalCost,
         profit,
         profit_margin: profitMargin,

@@ -150,6 +150,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const [pricingMargin, setPricingMargin] = useState<number | null>(null);
   const [pricingMlFee, setPricingMlFee] = useState(0);
   const [pricingTaxAmount, setPricingTaxAmount] = useState(0);
+  const [pricingShippingCost, setPricingShippingCost] = useState(0);
   const [pricingProfit, setPricingProfit] = useState(0);
   const [calculatingPricing, setCalculatingPricing] = useState(false);
   const [savingPricing, setSavingPricing] = useState(false);
@@ -440,6 +441,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
         (catalogFilter === "non-catalog" && item.catalog_listing === false);
       const matchesSearch = searchQuery === "" || 
         item.id.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        item.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
         (item.sku && item.sku.toLowerCase().includes(searchQuery.toLowerCase()));
       return matchesStatus && matchesCatalog && matchesSearch;
     })
@@ -755,6 +757,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     setPricingMargin(null);
     setPricingMlFee(0);
     setPricingTaxAmount(0);
+    setPricingShippingCost(0);
     setPricingProfit(0);
     
     // Load account if not already loaded
@@ -791,6 +794,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       console.log('[pricing] Calculation result:', calcData);
       setPricingMlFee(calcData.ml_fee);
       setPricingTaxAmount(calcData.tax_amount);
+      setPricingShippingCost(calcData.shipping_cost);
       setPricingProfit(calcData.profit);
       setPricingMargin(calcData.profit_margin);
     } catch (error: any) {
@@ -848,6 +852,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
           final_price: savedData.final_price,
           ml_fee: calcData.ml_fee,
           tax_amount: calcData.tax_amount,
+          shipping_cost: calcData.shipping_cost,
           profit: calcData.profit,
           profit_margin: calcData.profit_margin
         }, {
@@ -887,6 +892,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
           final_price: parseFloat(pricingProductPrice),
           ml_fee: pricingMlFee,
           tax_amount: pricingTaxAmount,
+          shipping_cost: pricingShippingCost,
           profit: pricingProfit,
           profit_margin: pricingMargin
         }, {
@@ -1719,11 +1725,15 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                     <span className="text-muted-foreground">Imposto ({currentAccount?.tax_rate || 0}%)</span>
                     <span className="font-medium">R$ {pricingTaxAmount.toFixed(2)}</span>
                   </div>
+                  <div className="flex justify-between items-center text-sm">
+                    <span className="text-muted-foreground">Frete</span>
+                    <span className="font-medium">R$ {pricingShippingCost.toFixed(2)}</span>
+                  </div>
                   <div className="border-t pt-2 mt-2">
                     <div className="flex justify-between items-center">
                       <span className="font-semibold text-destructive">Custos totais</span>
                       <span className="font-bold text-destructive text-lg">
-                        R$ {(parseFloat(pricingCost) + pricingMlFee + pricingTaxAmount).toFixed(2)}
+                        R$ {(parseFloat(pricingCost) + pricingMlFee + pricingTaxAmount + pricingShippingCost).toFixed(2)}
                       </span>
                     </div>
                   </div>

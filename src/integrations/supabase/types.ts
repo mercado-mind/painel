@@ -25,6 +25,7 @@ export type Database = {
           owner_id: string
           profit: number | null
           profit_margin: number | null
+          shipping_cost: number | null
           tax_amount: number | null
           updated_at: string
         }
@@ -38,6 +39,7 @@ export type Database = {
           owner_id: string
           profit?: number | null
           profit_margin?: number | null
+          shipping_cost?: number | null
           tax_amount?: number | null
           updated_at?: string
         }
@@ -51,6 +53,7 @@ export type Database = {
           owner_id?: string
           profit?: number | null
           profit_margin?: number | null
+          shipping_cost?: number | null
           tax_amount?: number | null
           updated_at?: string
         }
