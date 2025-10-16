@@ -141,6 +141,12 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const [loadingCandidates, setLoadingCandidates] = useState(false);
   const [candidatePrices, setCandidatePrices] = useState<Record<string, string>>({});
   
+  // Active items dialog
+  const [activeItemsDialogOpen, setActiveItemsDialogOpen] = useState(false);
+  const [selectedCampaignForActive, setSelectedCampaignForActive] = useState<any>(null);
+  const [activeItems, setActiveItems] = useState<any[]>([]);
+  const [loadingActive, setLoadingActive] = useState(false);
+  
   // Price validation states
   const [addToCampaignPriceValidation, setAddToCampaignPriceValidation] = useState<any>(null);
   const [candidatePriceValidations, setCandidatePriceValidations] = useState<Record<string, any>>({});
@@ -342,10 +348,10 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     
     try {
       const { data, error } = await supabase.functions.invoke("ml-get-campaign-items", {
-        body: { 
+        body: {
           owner_id: selectedOwnerId,
-          campaign_id: campaign.id 
-        }
+          campaign_id: campaign.id,
+        },
       });
 
       if (error) throw error;
@@ -361,39 +367,66 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
         });
         setCandidatePrices(initialPrices);
         
-        // Load price validations for all candidates
-        try {
-          const { data: validationData } = await supabase.functions.invoke("ml-get-promotion-validation", {
-            body: { 
-              owner_id: selectedOwnerId, 
-              promotion_id: campaign.id, 
-              promotion_type: campaign.type || 'SELLER_CAMPAIGN'
-            }
-          });
-
-          const v = (validationData as any);
-          if (v?.validations) {
-            setCandidatePriceValidations(v.validations);
-          } else if (Array.isArray(v?.results)) {
-            const validationsMap: Record<string, any> = {};
-            v.results.forEach((r: any) => {
-              if (r.id) validationsMap[r.id] = r;
+        // Fetch validation for each candidate item
+        const validations: Record<string, any> = {};
+        for (const item of candidates) {
+          try {
+            const { data: validationData } = await supabase.functions.invoke("ml-get-promotion-validation", {
+              body: {
+                owner_id: selectedOwnerId,
+                promotion_id: campaign.id,
+                promotion_type: campaign.type || 'SELLER_CAMPAIGN'
+              }
             });
-            setCandidatePriceValidations(validationsMap);
+            if (validationData?.validations?.[item.id]) {
+              validations[item.id] = validationData.validations[item.id];
+            }
+          } catch (err) {
+            console.error(`Error fetching validation for item ${item.id}:`, err);
           }
-        } catch (error) {
-          console.error('Erro ao carregar validações de preço:', error);
         }
+        setCandidatePriceValidations(validations);
       }
     } catch (error: any) {
-      console.error("Error loading candidate items:", error);
       toast({
-        title: "Erro ao carregar itens",
+        title: "Erro ao carregar itens candidatos",
         description: error.message,
         variant: "destructive",
       });
     } finally {
       setLoadingCandidates(false);
+    }
+  };
+
+  const handleViewActiveItems = async (campaign: any) => {
+    setSelectedCampaignForActive(campaign);
+    setActiveItemsDialogOpen(true);
+    setLoadingActive(true);
+    
+    try {
+      const { data, error } = await supabase.functions.invoke("ml-get-campaign-items", {
+        body: {
+          owner_id: selectedOwnerId,
+          campaign_id: campaign.id,
+        },
+      });
+
+      if (error) throw error;
+
+      if (data?.items) {
+        const active = data.items.filter((item: any) => 
+          item.status === 'started' || item.status === 'pending'
+        );
+        setActiveItems(active);
+      }
+    } catch (error: any) {
+      toast({
+        title: "Erro ao carregar itens ativos",
+        description: error.message,
+        variant: "destructive",
+      });
+    } finally {
+      setLoadingActive(false);
     }
   };
 
@@ -1663,6 +1696,38 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
         </TabsContent>
 
         <TabsContent value="promocoes" className="space-y-4">
+          <div className="flex justify-end mb-4">
+            <Button
+              variant="outline"
+              size="icon"
+              onClick={async () => {
+                setRefreshing(true);
+                try {
+                  await loadAllCampaigns();
+                  toast({
+                    title: "Atualizado com sucesso",
+                    description: "As promoções foram recarregadas",
+                  });
+                } catch (error: any) {
+                  toast({
+                    title: "Erro ao atualizar",
+                    description: error.message,
+                    variant: "destructive",
+                  });
+                } finally {
+                  setRefreshing(false);
+                }
+              }}
+              disabled={refreshing}
+              title="Atualizar promoções"
+            >
+              {refreshing ? (
+                <span className="animate-spin">⟳</span>
+              ) : (
+                "⟳"
+              )}
+            </Button>
+          </div>
           {loadingAllCampaigns ? (
             <div className="flex items-center justify-center py-12">
               <Loader2 className="h-8 w-8 animate-spin text-primary" />
@@ -1711,7 +1776,10 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                         </span>
                         <span className="font-semibold text-lg">{campaign.totalItems}</span>
                       </div>
-                      <div className="flex items-center justify-between">
+                      <div 
+                        className="flex items-center justify-between hover:bg-muted/50 rounded-md p-2 -m-2 cursor-pointer transition-colors"
+                        onClick={() => campaign.activeItems > 0 && handleViewActiveItems(campaign)}
+                      >
                         <span className="text-muted-foreground flex items-center gap-2">
                           <TrendingUp className="h-4 w-4" />
                           Itens ativados:
@@ -1776,6 +1844,60 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
               {loading ? "Salvando..." : "Salvar"}
             </Button>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={activeItemsDialogOpen} onOpenChange={setActiveItemsDialogOpen}>
+        <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Itens Ativos - {selectedCampaignForActive?.name}</DialogTitle>
+            <DialogDescription>
+              Visualize todos os itens ativos nesta campanha
+            </DialogDescription>
+          </DialogHeader>
+          
+          {loadingActive ? (
+            <div className="flex items-center justify-center py-8">
+              <Loader2 className="h-8 w-8 animate-spin text-primary" />
+            </div>
+          ) : activeItems.length === 0 ? (
+            <div className="text-center py-8 text-muted-foreground">
+              Nenhum item ativo encontrado
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {activeItems.map((item) => (
+                <Card key={item.id}>
+                  <CardContent className="p-4">
+                    <div className="flex items-start gap-4">
+                      {item.thumbnail && (
+                        <img 
+                          src={item.thumbnail} 
+                          alt={item.title} 
+                          className="w-20 h-20 object-cover rounded"
+                        />
+                      )}
+                      <div className="flex-1 space-y-2">
+                        <div>
+                          <p className="font-medium">{item.id}</p>
+                          <p className="text-sm text-muted-foreground">{item.title}</p>
+                        </div>
+                        <div className="flex items-center gap-4">
+                          <div>
+                            <span className="text-xs text-muted-foreground">Preço: </span>
+                            <span className="text-sm font-medium">R$ {item.price?.toFixed(2) || '0.00'}</span>
+                          </div>
+                          <Badge variant={item.status === 'started' ? 'default' : 'secondary'}>
+                            {item.status === 'started' ? 'Ativo' : item.status === 'pending' ? 'Pendente' : item.status}
+                          </Badge>
+                        </div>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+          )}
         </DialogContent>
       </Dialog>
 
