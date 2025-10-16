@@ -21,7 +21,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Edit, Loader2, Users } from "lucide-react";
+import { Edit, Loader2, Users, Download } from "lucide-react";
 
 interface Client {
   owner_id: string;
@@ -40,6 +40,7 @@ export function Clientes() {
   const [editName, setEditName] = useState("");
   const [editTaxRate, setEditTaxRate] = useState("");
   const [saving, setSaving] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     loadClients();
@@ -125,6 +126,83 @@ export function Clientes() {
     return client.client_name || client.ml_user_data?.nickname || "Sem nome";
   };
 
+  const handleExportPricing = async (client: Client) => {
+    setExporting(true);
+    try {
+      // Buscar dados de precificação do cliente
+      const { data: pricingData, error } = await supabase
+        .from('item_pricing')
+        .select('*')
+        .eq('owner_id', client.owner_id);
+
+      if (error) throw error;
+
+      if (!pricingData || pricingData.length === 0) {
+        toast({
+          title: "Sem dados",
+          description: "Este cliente não possui dados de precificação",
+          variant: "destructive",
+        });
+        return;
+      }
+
+      // Criar CSV
+      const headers = [
+        'MLB',
+        'Custo do Produto (R$)',
+        'Preço Final (R$)',
+        'Taxa ML (R$)',
+        'Frete (R$)',
+        'Imposto (R$)',
+        'Lucro (R$)',
+        'Margem (%)',
+        'Data de Criação'
+      ];
+
+      const rows = pricingData.map(item => [
+        item.item_id,
+        item.cost_price?.toFixed(2) || '0.00',
+        item.final_price?.toFixed(2) || '0.00',
+        item.ml_fee?.toFixed(2) || '0.00',
+        item.shipping_cost?.toFixed(2) || '0.00',
+        item.tax_amount?.toFixed(2) || '0.00',
+        item.profit?.toFixed(2) || '0.00',
+        item.profit_margin?.toFixed(2) || '0.00',
+        new Date(item.created_at).toLocaleDateString('pt-BR')
+      ]);
+
+      const csvContent = [
+        headers.join(','),
+        ...rows.map(row => row.join(','))
+      ].join('\n');
+
+      // Download do arquivo
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const link = document.createElement('a');
+      const url = URL.createObjectURL(blob);
+      link.setAttribute('href', url);
+      link.setAttribute('download', `precificacao_${getDisplayName(client)}_${new Date().toISOString().split('T')[0]}.csv`);
+      link.style.visibility = 'hidden';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+
+      toast({
+        title: "Sucesso!",
+        description: "Planilha exportada com sucesso",
+      });
+    } catch (error: any) {
+      console.error("Error exporting pricing:", error);
+      toast({
+        title: "Erro ao exportar",
+        description: error.message,
+        variant: "destructive",
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="flex items-center justify-center h-64">
@@ -137,10 +215,12 @@ export function Clientes() {
     <div className="space-y-6">
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Users className="h-5 w-5" />
-            Gerenciamento de Clientes
-          </CardTitle>
+          <div className="flex items-center justify-between">
+            <CardTitle className="flex items-center gap-2">
+              <Users className="h-5 w-5" />
+              Gerenciamento de Clientes
+            </CardTitle>
+          </div>
         </CardHeader>
         <CardContent>
           <Table>
@@ -163,13 +243,28 @@ export function Clientes() {
                   <TableCell>{client.ml_user_data?.email || "N/A"}</TableCell>
                   <TableCell>{client.tax_rate?.toFixed(2) || "0.00"}%</TableCell>
                   <TableCell className="text-right">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => handleEdit(client)}
-                    >
-                      <Edit className="h-4 w-4" />
-                    </Button>
+                    <div className="flex items-center justify-end gap-2">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleExportPricing(client)}
+                        disabled={exporting}
+                        title="Exportar Precificação"
+                      >
+                        {exporting ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Download className="h-4 w-4" />
+                        )}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleEdit(client)}
+                      >
+                        <Edit className="h-4 w-4" />
+                      </Button>
+                    </div>
                   </TableCell>
                 </TableRow>
               ))}

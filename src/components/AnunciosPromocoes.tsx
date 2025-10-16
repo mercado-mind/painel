@@ -1305,13 +1305,23 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
         throw new Error("Preço inválido");
       }
 
+      const payload = {
+        owner_id: selectedOwnerId,
+        item_ids: itemIds,
+        campaign_ids: selectedCampaignsIds,
+        price
+      };
+
+      console.log('[Adicionando campanha] ===== PAYLOAD COMPLETO =====');
+      console.log('[Adicionando campanha] Payload JSON:', JSON.stringify(payload, null, 2));
+      console.log('[Adicionando campanha] Owner ID:', payload.owner_id);
+      console.log('[Adicionando campanha] Item IDs:', payload.item_ids);
+      console.log('[Adicionando campanha] Campaign IDs:', payload.campaign_ids);
+      console.log('[Adicionando campanha] Price:', payload.price);
+      console.log('[Adicionando campanha] ===========================');
+
       const { data, error } = await supabase.functions.invoke('ml-add-items-to-campaigns', {
-        body: {
-          owner_id: selectedOwnerId,
-          item_ids: itemIds,
-          campaign_ids: selectedCampaignsIds,
-          price
-        }
+        body: payload
       });
 
       if (error) throw error;
