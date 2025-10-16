@@ -81,6 +81,8 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [sortOrder, setSortOrder] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const [skuMatchIds, setSkuMatchIds] = useState<Set<string>>(new Set());
+  const [skuLoading, setSkuLoading] = useState(false);
   
   const [duplicateDialogOpen, setDuplicateDialogOpen] = useState(false);
   const [duplicateNewTitle, setDuplicateNewTitle] = useState("");
@@ -175,6 +177,28 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       loadAllCampaigns();
     }
   }, [activeTab]);
+
+  // Remote SKU search (debounced)
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!q) { setSkuMatchIds(new Set()); return; }
+    const handler = setTimeout(async () => {
+      try {
+        setSkuLoading(true);
+        const { data, error } = await supabase.functions.invoke('ml-search-sku', {
+          body: { owner_id: selectedOwnerId, sku: q }
+        });
+        if (!error && Array.isArray(data?.item_ids)) {
+          setSkuMatchIds(new Set<string>(data.item_ids));
+        }
+      } catch (e) {
+        console.error('SKU search error:', e);
+      } finally {
+        setSkuLoading(false);
+      }
+    }, 400);
+    return () => clearTimeout(handler);
+  }, [searchQuery, selectedOwnerId]);
 
   const loadCurrentAccount = async () => {
     try {
@@ -439,10 +463,12 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
         catalogFilter === "all" || 
         (catalogFilter === "catalog" && item.catalog_listing === true) ||
         (catalogFilter === "non-catalog" && item.catalog_listing === false);
-      const matchesSearch = searchQuery === "" || 
-        item.id.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        item.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (item.sku && item.sku.toLowerCase().includes(searchQuery.toLowerCase()));
+        const q = searchQuery.toLowerCase();
+        const matchesSearch = searchQuery === "" || 
+          item.id.toLowerCase().includes(q) ||
+          item.title.toLowerCase().includes(q) ||
+          (item.sku && item.sku.toLowerCase().includes(q)) ||
+          skuMatchIds.has(item.id);
       return matchesStatus && matchesCatalog && matchesSearch;
     })
     .sort((a, b) => {

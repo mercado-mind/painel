@@ -1,0 +1,87 @@
+import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.3";
+
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+};
+
+serve(async (req) => {
+  if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+
+  try {
+    const { owner_id, sku } = await req.json();
+    if (!owner_id || !sku) {
+      return new Response(JSON.stringify({ error: 'owner_id e sku são obrigatórios' }), { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    }
+
+    const supabaseAdmin = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+      { auth: { autoRefreshToken: false, persistSession: false } }
+    );
+
+    // Get token row (includes ml_user_id)
+    const { data: tokenRow, error: tokenError } = await supabaseAdmin
+      .from('ml_tokens')
+      .select('access_token, ml_user_id, expires_at')
+      .eq('owner_id', owner_id)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .single();
+
+    if (tokenError || !tokenRow) throw new Error('Token não encontrado');
+
+    // Decrypt token
+    const { data: decryptedToken } = await supabaseAdmin.rpc('decrypt_token', {
+      encrypted_token: tokenRow.access_token,
+      encryption_key: Deno.env.get('ML_TOKEN_ENCRYPTION_KEY') || ''
+    });
+
+    if (!decryptedToken) throw new Error('Falha ao descriptografar o token');
+
+    let accessToken = decryptedToken as string;
+
+    // Refresh if expired (best-effort)
+    const expiresAt = new Date(tokenRow.expires_at);
+    if (expiresAt <= new Date()) {
+      try {
+        const { data: refreshData } = await supabaseAdmin.functions.invoke('ml-refresh-token', { body: { owner_id } });
+        if (refreshData?.access_token) accessToken = refreshData.access_token;
+      } catch (e) {
+        console.warn('Falha ao tentar refresh token, seguindo com token atual');
+      }
+    }
+
+    const mlUserId = tokenRow.ml_user_id;
+    const query = encodeURIComponent(sku);
+
+    const url = `https://api.mercadolibre.com/users/${mlUserId}/items/search?seller_sku=${query}`;
+    console.log('[sku-search] URL:', url);
+
+    const res = await fetch(url, {
+      headers: { 'Authorization': `Bearer ${accessToken}` }
+    });
+
+    if (!res.ok) {
+      const txt = await res.text();
+      console.error('[sku-search] ML API error:', res.status, txt);
+      return new Response(JSON.stringify({ error: 'Erro ao buscar SKU', status: res.status, details: txt }), { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    }
+
+    const data = await res.json();
+    console.log('[sku-search] Response keys:', Object.keys(data));
+
+    // Expected shape: { results: ["ITEM_ID", ...], paging: {...} }
+    const item_ids: string[] = Array.isArray(data?.results) ? data.results : [];
+
+    return new Response(JSON.stringify({ item_ids }), {
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+    });
+  } catch (error: any) {
+    console.error('Error in ml-search-sku:', error);
+    return new Response(JSON.stringify({ error: error.message }), { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+  }
+});

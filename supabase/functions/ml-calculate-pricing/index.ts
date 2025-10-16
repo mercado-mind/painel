@@ -124,26 +124,11 @@ serve(async (req) => {
       sale_fee_details_gross_amount_raw: feeObj?.sale_fee_details?.gross_amount,
       sale_fee_details: feeObj?.sale_fee_details
     });
-
-    // Extract sale fee with priority: sale_fee_amount first, then gross_amount from details
-    let saleFee = num(feeObj?.sale_fee_amount);
-    let saleFeeSource = 'sale_fee_amount';
     
-    if (saleFee === undefined) {
-      saleFee = num(feeObj?.sale_fee_details?.gross_amount);
-      saleFeeSource = 'sale_fee_details.gross_amount';
-    }
-    
-    if (saleFee === undefined) {
-      saleFee = 0;
-      saleFeeSource = 'default (0)';
-    }
-
-    console.log('ML Fee extracted:', {
-      value: saleFee,
-      source: saleFeeSource,
-      type: typeof saleFee
-    });
+    // Defer ML fee calculation until after shipping cost is determined
+    const rawGrossAmount = num(feeObj?.sale_fee_details?.gross_amount) ?? num(feeObj?.sale_fee_amount) ?? 0;
+    let saleFee = 0;
+    let saleFeeSource = 'deferred';
 
     // Calculate shipping cost
     let shippingCost = 0;
@@ -184,6 +169,17 @@ serve(async (req) => {
 
     console.log('Final shipping cost:', shippingCost);
 
+    // Calculate ML percentage-only fee (gross_amount - shipping)
+    if (rawGrossAmount !== undefined && rawGrossAmount !== null) {
+      const candidate = Math.max(0, rawGrossAmount - (shippingCost || 0));
+      saleFee = Number.isFinite(candidate) ? candidate : 0;
+      saleFeeSource = 'gross_amount - shipping';
+    } else {
+      saleFee = 0;
+      saleFeeSource = 'default (0)';
+    }
+    console.log('ML Fee recalculated:', { rawGrossAmount, shippingCost, saleFee, saleFeeSource });
+
     // Calculate tax amount based on sale price
     const taxAmount = (promotional_price * taxRate) / 100;
     console.log('Tax calculation:', { promotional_price, taxRate, taxAmount });
@@ -220,7 +216,8 @@ serve(async (req) => {
         total_cost: totalCost,
         profit,
         profit_margin: profitMargin,
-        fees_details: feesData[0]
+        fees_details: feeObj,
+        sale_fee_source: saleFeeSource
       }),
       { 
         headers: { 

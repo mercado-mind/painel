@@ -62,3 +62,6 @@ verify_jwt = false
 
 [functions.create-employee]
 verify_jwt = false
+
+[functions.ml-search-sku]
+verify_jwt = false
