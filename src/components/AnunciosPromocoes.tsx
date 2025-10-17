@@ -1298,75 +1298,125 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     console.log('[AddItemsToCampaigns] Price:', pricingProductPrice);
 
     try {
-      const itemIds = selectedItemsForCampaigns.map(i => i.id);
       const price = parseFloat(pricingProductPrice);
 
       if (!price || price <= 0) {
         throw new Error("Preço inválido");
       }
 
-      const payload = {
-        owner_id: selectedOwnerId,
-        item_ids: itemIds,
-        campaign_ids: selectedCampaignsIds,
-        price
-      };
+      // Get campaign details for each selected campaign
+      const campaignsWithDetails = campaignsForSelection.filter(c => 
+        selectedCampaignsIds.includes(c.id)
+      );
 
-      console.log('[Adicionando campanha] ===== PAYLOAD COMPLETO =====');
-      console.log('[Adicionando campanha] Payload JSON:', JSON.stringify(payload, null, 2));
-      console.log('[Adicionando campanha] Owner ID:', payload.owner_id);
-      console.log('[Adicionando campanha] Item IDs:', payload.item_ids);
-      console.log('[Adicionando campanha] Campaign IDs:', payload.campaign_ids);
-      console.log('[Adicionando campanha] Price:', payload.price);
-      console.log('[Adicionando campanha] ===========================');
-
-      const { data, error } = await supabase.functions.invoke('ml-add-items-to-campaigns', {
-        body: payload
-      });
-
-      if (error) throw error;
-
-      console.log('[AddItemsToCampaigns] Response:', data);
-
-      // Show notifications for each campaign
-      const results = data?.results || [];
       let totalSuccess = 0;
       let totalFail = 0;
-      
-      results.forEach((result: any) => {
-        const successCount = result.items_added?.length || 0;
-        const failCount = result.items_failed?.length || 0;
+      const results: any[] = [];
 
-        totalSuccess += successCount;
-        totalFail += failCount;
+      // Process each campaign
+      for (const campaign of campaignsWithDetails) {
+        const campaignResult: any = {
+          campaign_id: campaign.id,
+          campaign_name: campaign.name,
+          items_added: [],
+          items_failed: []
+        };
 
-        console.log(`[AddItemsToCampaigns] Campaign ${result.campaign_id}: ${successCount} success, ${failCount} failed`);
+        // Process each item for this campaign
+        for (const item of selectedItemsForCampaigns) {
+          try {
+            // Get item promotions to find offer_id
+            const { data: promotionsData } = await supabase.functions.invoke('ml-get-item-promotions', {
+              body: {
+                owner_id: selectedOwnerId,
+                item_id: item.id
+              }
+            });
+
+            const promotions = promotionsData?.promotions || [];
+            const candidatePromotion = promotions.find((p: any) => 
+              p.id === campaign.id && p.status === 'candidate'
+            );
+
+            if (!candidatePromotion) {
+              campaignResult.items_failed.push({
+                item_id: item.id,
+                error: 'Item não é candidato desta campanha'
+              });
+              totalFail++;
+              continue;
+            }
+
+            const payload: any = {
+              owner_id: selectedOwnerId,
+              campaign_id: campaign.id,
+              promotion_type: campaign.type,
+              item_id: item.id,
+              price: price,
+            };
+
+            if (candidatePromotion.offer_id) {
+              payload.offer_id = candidatePromotion.offer_id;
+            }
+
+            console.log('[Adicionando item] Payload:', JSON.stringify(payload, null, 2));
+
+            const { data, error } = await supabase.functions.invoke('ml-add-items-to-campaign', {
+              body: payload
+            });
+
+            if (error) throw error;
+
+            if (data?.error) {
+              campaignResult.items_failed.push({
+                item_id: item.id,
+                error: data.error
+              });
+              totalFail++;
+            } else {
+              campaignResult.items_added.push({
+                item_id: item.id,
+                price: price
+              });
+              totalSuccess++;
+            }
+
+            // Small delay between requests
+            await new Promise(resolve => setTimeout(resolve, 300));
+
+          } catch (error: any) {
+            console.error(`[AddItemsToCampaigns] Error adding item ${item.id} to campaign ${campaign.id}:`, error);
+            campaignResult.items_failed.push({
+              item_id: item.id,
+              error: error.message || 'Erro desconhecido'
+            });
+            totalFail++;
+          }
+        }
+
+        results.push(campaignResult);
+
+        // Show notification for this campaign
+        const successCount = campaignResult.items_added.length;
+        const failCount = campaignResult.items_failed.length;
 
         if (successCount > 0) {
           toast({
-            title: `✓ ${result.campaign_name}`,
+            title: `✓ ${campaign.name}`,
             description: `${successCount} item(ns) adicionado(s) com sucesso`,
           });
         }
 
         if (failCount > 0) {
-          const failedItems = result.items_failed || [];
+          const failedItems = campaignResult.items_failed || [];
           const errorMessages = failedItems.map((f: any) => f.error).join(', ');
           toast({
-            title: `✗ ${result.campaign_name}`,
+            title: `✗ ${campaign.name}`,
             description: `${failCount} item(ns) falharam: ${errorMessages}`,
             variant: "destructive"
           });
         }
-
-        if (result.error) {
-          toast({
-            title: `✗ ${result.campaign_name}`,
-            description: result.error,
-            variant: "destructive"
-          });
-        }
-      });
+      }
 
       console.log(`[AddItemsToCampaigns] Final: ${totalSuccess} success, ${totalFail} failed`);
 
