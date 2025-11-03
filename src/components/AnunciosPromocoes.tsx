@@ -854,6 +854,8 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
     try {
       if (mode === 'sku' && selectedItemForPricing) {
+        console.log('[BulkPricing] Selected item for SKU search:', selectedItemForPricing.id);
+
         // Get item details to find SKU
         const { data: itemDetailsData, error: itemDetailsError } = await supabase.functions.invoke('ml-get-item-details', {
           body: {
@@ -864,9 +866,13 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
         if (itemDetailsError) throw itemDetailsError;
 
+        console.log('[BulkPricing] Item details response:', itemDetailsData);
+
         const attributes = itemDetailsData?.attributes || [];
         const skuAttribute = attributes.find((attr: any) => attr.id === 'SELLER_SKU');
         const sku = skuAttribute?.value_name;
+
+        console.log('[BulkPricing] Found SKU:', sku);
 
         if (!sku) {
           toast({
@@ -880,6 +886,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
         }
 
         // Get all items with same SKU
+        console.log('[BulkPricing] Searching for items with SKU:', sku);
         const { data: skuData, error: skuError } = await supabase.functions.invoke('ml-get-items-by-sku', {
           body: {
             owner_id: selectedOwnerId,
@@ -889,7 +896,11 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
         if (skuError) throw skuError;
 
+        console.log('[BulkPricing] Items found with SKU:', skuData?.items?.length || 0);
+
         const activeItems = (skuData.items || []).filter((item: any) => item.status === 'active');
+
+        console.log('[BulkPricing] Active items:', activeItems.length);
 
         if (activeItems.length === 0) {
           toast({
@@ -1810,12 +1821,6 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                       {itemPricingData[item.id] && (
                         <>
                           <div className="flex items-center gap-2">
-                            <span className="text-xs text-muted-foreground">Custo:</span>
-                            <span className="text-sm">
-                              R$ {itemPricingData[item.id].cost_price?.toFixed(2)}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-2">
                             <span className="text-xs text-muted-foreground">Preço Final:</span>
                             {editingCostItemId === item.id ? (
                               <div className="flex items-center gap-1">
@@ -1911,20 +1916,11 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                       <DropdownMenuItem 
                         onClick={() => {
                           setSelectedItemForPricing(item);
-                          openPricingDialog(item);
-                        }}
-                      >
-                        <DollarSign className="mr-2 h-4 w-4" />
-                        Precificação
-                      </DropdownMenuItem>
-                      <DropdownMenuItem 
-                        onClick={() => {
-                          setSelectedItemForPricing(item);
                           openBulkPricingDialog();
                         }}
                       >
                         <DollarSign className="mr-2 h-4 w-4" />
-                        Precificação em Massa
+                        Precificação
                       </DropdownMenuItem>
                       <DropdownMenuItem
                         onClick={() => handleDelete(item.id)}
@@ -2603,7 +2599,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       <Dialog open={bulkPricingDialogOpen} onOpenChange={setBulkPricingDialogOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Precificação em Massa</DialogTitle>
+            <DialogTitle>Precificação</DialogTitle>
             <DialogDescription>
               {!bulkPricingMode 
                 ? "Escolha como deseja aplicar a precificação"
