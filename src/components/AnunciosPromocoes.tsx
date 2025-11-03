@@ -180,6 +180,12 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const [addingToCampaigns, setAddingToCampaigns] = useState(false);
   const [campaignsForSelection, setCampaignsForSelection] = useState<any[]>([]);
 
+  // Bulk pricing dialog states
+  const [bulkPricingDialogOpen, setBulkPricingDialogOpen] = useState(false);
+  const [bulkPricingMode, setBulkPricingMode] = useState<'individual' | 'sku' | null>(null);
+  const [selectedItemsForBulkPricing, setSelectedItemsForBulkPricing] = useState<ListingItem[]>([]);
+  const [bulkPricingInProgress, setBulkPricingInProgress] = useState(false);
+
   // Load current account and pricing data
   useEffect(() => {
     loadCurrentAccount();
@@ -821,7 +827,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     setSelectedItemForPricing(item);
     const savedData = itemPricingData[item.id];
     setPricingCost(savedData?.cost_price?.toString() || "");
-    setPricingProductPrice("");
+    setPricingProductPrice(savedData?.final_price?.toString() || "");
     setPricingMargin(null);
     setPricingMlFee(0);
     setPricingTaxAmount(0);
@@ -834,6 +840,172 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     }
     
     setPricingDialogOpen(true);
+  };
+
+  const openBulkPricingDialog = () => {
+    setBulkPricingDialogOpen(true);
+    setBulkPricingMode(null);
+    setSelectedItemsForBulkPricing([]);
+  };
+
+  const handleSelectBulkPricingMode = async (mode: 'individual' | 'sku') => {
+    setBulkPricingMode(mode);
+    setBulkPricingInProgress(true);
+
+    try {
+      if (mode === 'sku' && selectedItemForPricing) {
+        // Get item details to find SKU
+        const { data: itemDetailsData, error: itemDetailsError } = await supabase.functions.invoke('ml-get-item-details', {
+          body: {
+            owner_id: selectedOwnerId,
+            item_id: selectedItemForPricing.id
+          }
+        });
+
+        if (itemDetailsError) throw itemDetailsError;
+
+        const attributes = itemDetailsData?.attributes || [];
+        const skuAttribute = attributes.find((attr: any) => attr.id === 'SELLER_SKU');
+        const sku = skuAttribute?.value_name;
+
+        if (!sku) {
+          toast({
+            title: "Erro",
+            description: "Item não possui SKU",
+            variant: "destructive"
+          });
+          setBulkPricingInProgress(false);
+          setBulkPricingDialogOpen(false);
+          return;
+        }
+
+        // Get all items with same SKU
+        const { data: skuData, error: skuError } = await supabase.functions.invoke('ml-get-items-by-sku', {
+          body: {
+            owner_id: selectedOwnerId,
+            sku: sku
+          }
+        });
+
+        if (skuError) throw skuError;
+
+        const activeItems = (skuData.items || []).filter((item: any) => item.status === 'active');
+
+        if (activeItems.length === 0) {
+          toast({
+            title: "Aviso",
+            description: "Nenhum item ativo encontrado com este SKU",
+            variant: "destructive"
+          });
+          setBulkPricingInProgress(false);
+          setBulkPricingDialogOpen(false);
+          return;
+        }
+
+        setSelectedItemsForBulkPricing(activeItems);
+      } else if (selectedItemForPricing) {
+        setSelectedItemsForBulkPricing([selectedItemForPricing]);
+      }
+    } catch (error: any) {
+      console.error("[BulkPricing] Error:", error);
+      toast({
+        title: "Erro",
+        description: error.message,
+        variant: "destructive"
+      });
+      setBulkPricingInProgress(false);
+      setBulkPricingDialogOpen(false);
+    } finally {
+      setBulkPricingInProgress(false);
+    }
+  };
+
+  const handleApplyBulkPricing = async () => {
+    if (!pricingCost || !pricingProductPrice || pricingMargin === null) {
+      toast({
+        title: "Erro",
+        description: "Por favor, calcule a precificação primeiro",
+        variant: "destructive"
+      });
+      return;
+    }
+
+    setBulkPricingInProgress(true);
+    try {
+      let successCount = 0;
+      let failCount = 0;
+
+      for (const item of selectedItemsForBulkPricing) {
+        try {
+          // Calculate pricing for this item
+          const { data: calcData, error: calcError } = await supabase.functions.invoke('ml-calculate-pricing', {
+            body: {
+              item_id: item.id,
+              owner_id: selectedOwnerId,
+              promotional_price: parseFloat(pricingProductPrice),
+              cost_price: parseFloat(pricingCost)
+            }
+          });
+
+          if (calcError) throw calcError;
+
+          // Save pricing
+          const { error } = await supabase
+            .from('item_pricing')
+            .upsert({
+              item_id: item.id,
+              owner_id: selectedOwnerId,
+              cost_price: parseFloat(pricingCost),
+              final_price: parseFloat(pricingProductPrice),
+              ml_fee: calcData.ml_fee,
+              tax_amount: calcData.tax_amount,
+              shipping_cost: calcData.shipping_cost,
+              profit: calcData.profit,
+              profit_margin: calcData.profit_margin
+            }, {
+              onConflict: 'item_id,owner_id'
+            });
+
+          if (error) throw error;
+
+          successCount++;
+        } catch (error: any) {
+          console.error(`Error pricing item ${item.id}:`, error);
+          failCount++;
+        }
+
+        // Small delay between requests
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+
+      await loadItemPricingData();
+
+      if (successCount > 0) {
+        toast({
+          title: "Sucesso!",
+          description: `${successCount} item(ns) precificado(s) com sucesso`,
+        });
+      }
+
+      if (failCount > 0) {
+        toast({
+          title: "Atenção",
+          description: `${failCount} item(ns) falharam`,
+          variant: "destructive"
+        });
+      }
+
+      setBulkPricingDialogOpen(false);
+    } catch (error: any) {
+      console.error("Error in bulk pricing:", error);
+      toast({
+        title: "Erro ao aplicar precificação",
+        description: error.message,
+        variant: "destructive"
+      });
+    } finally {
+      setBulkPricingInProgress(false);
+    }
   };
 
   const handleCalculatePricing = async () => {
@@ -877,11 +1049,11 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     }
   };
 
-  const handleQuickUpdateCost = async (item: ListingItem, newCost: string) => {
-    if (!newCost || parseFloat(newCost) <= 0) {
+  const handleQuickUpdatePrice = async (item: ListingItem, newPrice: string) => {
+    if (!newPrice || parseFloat(newPrice) <= 0) {
       toast({
         title: "Erro",
-        description: "Insira um custo válido",
+        description: "Insira um preço válido",
         variant: "destructive"
       });
       return;
@@ -889,22 +1061,22 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
     try {
       const savedData = itemPricingData[item.id];
-      if (!savedData?.final_price) {
+      if (!savedData?.cost_price) {
         toast({
           title: "Erro",
-          description: "Preço final não encontrado. Use o diálogo de precificação completo.",
+          description: "Custo não encontrado. Use o diálogo de precificação completo.",
           variant: "destructive"
         });
         return;
       }
 
-      // Recalculate with new cost
+      // Recalculate with new price
       const { data: calcData, error: calcError } = await supabase.functions.invoke('ml-calculate-pricing', {
         body: {
           item_id: item.id,
           owner_id: selectedOwnerId,
-          promotional_price: savedData.final_price,
-          cost_price: parseFloat(newCost)
+          promotional_price: parseFloat(newPrice),
+          cost_price: savedData.cost_price
         }
       });
 
@@ -916,8 +1088,8 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
         .upsert({
           item_id: item.id,
           owner_id: selectedOwnerId,
-          cost_price: parseFloat(newCost),
-          final_price: savedData.final_price,
+          cost_price: savedData.cost_price,
+          final_price: parseFloat(newPrice),
           ml_fee: calcData.ml_fee,
           tax_amount: calcData.tax_amount,
           shipping_cost: calcData.shipping_cost,
@@ -934,10 +1106,10 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       
       toast({
         title: "Sucesso!",
-        description: "Custo atualizado e margem recalculada"
+        description: "Preço atualizado e margem recalculada"
       });
     } catch (error: any) {
-      console.error("Error updating cost:", error);
+      console.error("Error updating price:", error);
       toast({
         title: "Erro ao atualizar",
         description: error.message,
@@ -1639,6 +1811,12 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                         <>
                           <div className="flex items-center gap-2">
                             <span className="text-xs text-muted-foreground">Custo:</span>
+                            <span className="text-sm">
+                              R$ {itemPricingData[item.id].cost_price?.toFixed(2)}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs text-muted-foreground">Preço Final:</span>
                             {editingCostItemId === item.id ? (
                               <div className="flex items-center gap-1">
                                 <Input
@@ -1650,7 +1828,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                                   autoFocus
                                   onKeyDown={(e) => {
                                     if (e.key === 'Enter') {
-                                      handleQuickUpdateCost(item, editingCostValue);
+                                      handleQuickUpdatePrice(item, editingCostValue);
                                     } else if (e.key === 'Escape') {
                                       setEditingCostItemId(null);
                                     }
@@ -1660,7 +1838,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                                   size="sm"
                                   variant="ghost"
                                   className="h-6 w-6 p-0"
-                                  onClick={() => handleQuickUpdateCost(item, editingCostValue)}
+                                  onClick={() => handleQuickUpdatePrice(item, editingCostValue)}
                                 >
                                   ✓
                                 </Button>
@@ -1675,30 +1853,24 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                               </div>
                             ) : (
                               <span 
-                                className="text-sm cursor-pointer hover:text-primary transition-colors"
+                                className="text-sm font-bold text-green-600 cursor-pointer hover:text-primary transition-colors"
                                 onClick={() => {
                                   setEditingCostItemId(item.id);
-                                  setEditingCostValue(itemPricingData[item.id].cost_price?.toString() || "");
+                                  setEditingCostValue(itemPricingData[item.id].final_price?.toString() || "");
                                 }}
                                 title="Clique para editar"
                               >
-                                R$ {itemPricingData[item.id].cost_price?.toFixed(2)}
+                                R$ {itemPricingData[item.id].final_price?.toFixed(2)}
                               </span>
                             )}
                           </div>
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs text-muted-foreground">Preço Final:</span>
-                            <span className="text-sm font-bold text-green-600">
-                              R$ {itemPricingData[item.id].final_price?.toFixed(2)}
-                            </span>
-                          </div>
-                          {itemPricingData[item.id].profit_margin !== null && itemPricingData[item.id].profit_margin !== undefined && (
+                          {itemPricingData[item.id].profit !== null && itemPricingData[item.id].profit !== undefined && (
                             <div className="flex items-center gap-2">
                               <span className="text-xs text-muted-foreground">Margem:</span>
                               <span className={`text-sm font-semibold ${
-                                itemPricingData[item.id].profit_margin > 10 ? 'text-green-600' : 'text-orange-600'
+                                itemPricingData[item.id].profit > 0 ? 'text-green-600' : 'text-orange-600'
                               }`}>
-                                {itemPricingData[item.id].profit_margin.toFixed(1)}%
+                                R$ {itemPricingData[item.id].profit.toFixed(2)}
                               </span>
                             </div>
                           )}
@@ -1736,9 +1908,23 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                           Pausar
                         </DropdownMenuItem>
                       )}
-                      <DropdownMenuItem onClick={() => openPricingDialog(item)}>
+                      <DropdownMenuItem 
+                        onClick={() => {
+                          setSelectedItemForPricing(item);
+                          openPricingDialog(item);
+                        }}
+                      >
                         <DollarSign className="mr-2 h-4 w-4" />
                         Precificação
+                      </DropdownMenuItem>
+                      <DropdownMenuItem 
+                        onClick={() => {
+                          setSelectedItemForPricing(item);
+                          openBulkPricingDialog();
+                        }}
+                      >
+                        <DollarSign className="mr-2 h-4 w-4" />
+                        Precificação em Massa
                       </DropdownMenuItem>
                       <DropdownMenuItem
                         onClick={() => handleDelete(item.id)}
@@ -2411,6 +2597,156 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
               Adicionar na Campanha
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={bulkPricingDialogOpen} onOpenChange={setBulkPricingDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Precificação em Massa</DialogTitle>
+            <DialogDescription>
+              {!bulkPricingMode 
+                ? "Escolha como deseja aplicar a precificação"
+                : `${selectedItemsForBulkPricing.length} item(ns) selecionado(s)`
+              }
+            </DialogDescription>
+          </DialogHeader>
+
+          {!bulkPricingMode ? (
+            <div className="space-y-4">
+              <Button 
+                onClick={() => handleSelectBulkPricingMode('individual')}
+                disabled={bulkPricingInProgress}
+                className="w-full"
+                variant="outline"
+              >
+                {bulkPricingInProgress && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                Individual
+              </Button>
+              <Button 
+                onClick={() => handleSelectBulkPricingMode('sku')}
+                disabled={bulkPricingInProgress}
+                className="w-full"
+                variant="outline"
+              >
+                {bulkPricingInProgress && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                Por SKU
+              </Button>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div className="max-h-[200px] overflow-y-auto space-y-2">
+                {selectedItemsForBulkPricing.map((item) => {
+                  const pricingData = itemPricingData[item.id];
+                  return (
+                    <Card key={item.id} className="p-3">
+                      <div className="flex items-start gap-3">
+                        {item.thumbnail && (
+                          <img 
+                            src={item.thumbnail} 
+                            alt={item.title} 
+                            className="w-12 h-12 object-cover rounded"
+                          />
+                        )}
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-medium truncate">{item.title}</p>
+                          <p className="text-xs text-muted-foreground">MLB: {item.id}</p>
+                          {item.sku && (
+                            <p className="text-xs text-muted-foreground">SKU: {item.sku}</p>
+                          )}
+                          {pricingData && (
+                            <div className="flex gap-3 mt-1">
+                              <span className="text-xs text-muted-foreground">
+                                Atual: R$ {pricingData.final_price?.toFixed(2) || '0.00'}
+                              </span>
+                              <span className="text-xs text-green-600">
+                                Margem: R$ {pricingData.profit?.toFixed(2) || '0.00'}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </Card>
+                  );
+                })}
+              </div>
+
+              <div className="space-y-4 pt-4 border-t">
+                <div>
+                  <Label htmlFor="bulkPricingCost">Custo do produto</Label>
+                  <Input
+                    id="bulkPricingCost"
+                    type="number"
+                    step="0.01"
+                    value={pricingCost}
+                    onChange={(e) => setPricingCost(e.target.value)}
+                    placeholder="0.00"
+                  />
+                </div>
+
+                <div>
+                  <Label htmlFor="bulkPricingPrice">Preço do produto</Label>
+                  <Input
+                    id="bulkPricingPrice"
+                    type="number"
+                    step="0.01"
+                    value={pricingProductPrice}
+                    onChange={(e) => setPricingProductPrice(e.target.value)}
+                    placeholder="0.00"
+                  />
+                </div>
+
+                <Button 
+                  onClick={handleCalculatePricing} 
+                  disabled={calculatingPricing || !pricingCost || !pricingProductPrice}
+                  className="w-full"
+                >
+                  {calculatingPricing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                  Calcular
+                </Button>
+
+                {pricingMargin !== null && (
+                  <div className="space-y-2 p-4 rounded-lg bg-muted/50">
+                    <div className="flex justify-between items-center text-sm">
+                      <span className="text-muted-foreground">Custo Total</span>
+                      <span className="font-medium text-destructive">
+                        R$ {(parseFloat(pricingCost) + pricingMlFee + pricingTaxAmount + pricingShippingCost).toFixed(2)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-center text-sm">
+                      <span className="text-muted-foreground">Preço de Venda</span>
+                      <span className="font-medium">R$ {parseFloat(pricingProductPrice).toFixed(2)}</span>
+                    </div>
+                    <div className="flex justify-between items-center border-t pt-2 mt-2">
+                      <span className="font-semibold text-green-600">Margem</span>
+                      <span className="font-bold text-green-600 text-lg">
+                        R$ {pricingProfit.toFixed(2)}
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <DialogFooter className="flex gap-2">
+                <Button 
+                  variant="outline" 
+                  onClick={() => {
+                    setBulkPricingDialogOpen(false);
+                    setBulkPricingMode(null);
+                  }}
+                >
+                  Cancelar
+                </Button>
+                <Button 
+                  onClick={handleApplyBulkPricing} 
+                  disabled={bulkPricingInProgress || !pricingCost || !pricingProductPrice || pricingMargin === null}
+                >
+                  {bulkPricingInProgress && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                  Aplicar Precificação
+                </Button>
+              </DialogFooter>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
     </>
