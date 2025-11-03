@@ -868,9 +868,11 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
         console.log('[BulkPricing] Item details response:', itemDetailsData);
 
-        const attributes = itemDetailsData?.attributes || [];
-        const skuAttribute = attributes.find((attr: any) => attr.id === 'SELLER_SKU');
-        const sku = skuAttribute?.value_name;
+        const attributes = itemDetailsData?.attributes ?? [];
+        const skuAttr = attributes.find((attr: any) => (
+          attr?.id?.toUpperCase?.() === 'SELLER_SKU' || attr?.name?.toUpperCase?.() === 'SKU'
+        ));
+        const sku = skuAttr?.value_name || (Array.isArray(skuAttr?.values) ? skuAttr.values[0]?.name : undefined) || itemDetailsData?.seller_custom_field || '';
 
         console.log('[BulkPricing] Found SKU:', sku);
 

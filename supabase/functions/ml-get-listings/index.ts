@@ -170,8 +170,10 @@ serve(async (req) => {
         if (itemResponse.ok) {
           const itemData = await itemResponse.json();
           
-          // Extract SKU from seller_custom_field if available
-          const sku = itemData.seller_custom_field || "";
+          // Extract SKU prioritizing attributes SELLER_SKU, fallback to seller_custom_field
+          const attrs = Array.isArray(itemData.attributes) ? itemData.attributes : [];
+          const skuAttr = attrs.find((a: any) => (a?.id?.toUpperCase?.() === 'SELLER_SKU') || (a?.name?.toUpperCase?.() === 'SKU'));
+          const resolvedSku = skuAttr?.value_name || (Array.isArray(skuAttr?.values) ? skuAttr.values[0]?.name : undefined) || itemData.seller_custom_field || '';
           
           items.push({
             id: itemData.id,
@@ -179,7 +181,7 @@ serve(async (req) => {
             price: itemData.price,
             thumbnail: itemData.thumbnail,
             status: itemData.status,
-            sku: sku,
+            sku: resolvedSku || undefined,
             date_created: itemData.date_created,
             catalog_listing: itemData.catalog_listing || false,
             permalink: itemData.permalink || `https://produto.mercadolivre.com.br/MLB-${itemData.id}`,

@@ -170,20 +170,47 @@ Deno.serve(async (req) => {
 
     console.log("User ID:", userId);
 
-    // Search items by SKU using ML API endpoint
-    console.log(`Searching items with seller_sku="${sku}" for user ${userId}...`);
-    
-    const searchResponse = await fetch(
-      `https://api.mercadolibre.com/users/${userId}/items/search?seller_sku=${encodeURIComponent(sku)}`,
+    // Search items by SKU using ML API endpoint (try quoted first for exact match)
+    const quotedSku = `"${sku}"`;
+    console.log(`Searching items with seller_sku quoted=${quotedSku} for user ${userId}...`);
+
+    let itemIds: string[] = [];
+
+    const quotedResp = await fetch(
+      `https://api.mercadolibre.com/users/${userId}/items/search?seller_sku=${encodeURIComponent(quotedSku)}`,
       {
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
+        headers: { Authorization: `Bearer ${accessToken}` },
       }
     );
 
-    if (!searchResponse.ok) {
-      console.error('Failed to search by SKU:', searchResponse.status);
+    if (quotedResp.ok) {
+      const quotedData = await quotedResp.json();
+      itemIds = quotedData.results || [];
+      console.log(`Found ${itemIds.length} items with quoted seller_sku=${quotedSku}`);
+    } else {
+      console.error('Failed quoted search by SKU:', quotedResp.status);
+    }
+
+    // Fallback: unquoted search if none found
+    if (!itemIds.length) {
+      console.log(`No results with quotes, trying unquoted seller_sku=${sku}...`);
+      const unquotedResp = await fetch(
+        `https://api.mercadolibre.com/users/${userId}/items/search?seller_sku=${encodeURIComponent(sku)}`,
+        {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        }
+      );
+
+      if (unquotedResp.ok) {
+        const unquotedData = await unquotedResp.json();
+        itemIds = unquotedData.results || [];
+        console.log(`Found ${itemIds.length} items with unquoted seller_sku=${sku}`);
+      } else {
+        console.error('Failed unquoted search by SKU:', unquotedResp.status);
+      }
+    }
+
+    if (!itemIds.length) {
       return new Response(
         JSON.stringify({ items: [] }),
         { 
@@ -192,11 +219,6 @@ Deno.serve(async (req) => {
         }
       );
     }
-
-    const searchData = await searchResponse.json();
-    const itemIds = searchData.results || [];
-    
-    console.log(`Found ${itemIds.length} items with seller_sku="${sku}"`);
 
     // Fetch details for each item
     const matchingItems = [];
@@ -217,13 +239,17 @@ Deno.serve(async (req) => {
           
           console.log(`Item ${itemId}: ${itemData.title} (${itemData.status})`);
           
+          const attrs = Array.isArray(itemData.attributes) ? itemData.attributes : [];
+          const skuAttr = attrs.find((a: any) => (a?.id?.toUpperCase?.() === 'SELLER_SKU') || (a?.name?.toUpperCase?.() === 'SKU'));
+          const resolvedSku = skuAttr?.value_name || (Array.isArray(skuAttr?.values) ? skuAttr.values[0]?.name : undefined) || itemData.seller_custom_field || sku;
+
           matchingItems.push({
             id: itemData.id,
             title: itemData.title,
             price: itemData.price,
             thumbnail: itemData.thumbnail,
             status: itemData.status,
-            sku: sku,
+            sku: resolvedSku || null,
           });
         }
       } catch (error) {
