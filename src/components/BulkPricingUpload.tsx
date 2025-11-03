@@ -68,11 +68,11 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
         const wsname = wb.SheetNames[0];
         const ws = wb.Sheets[wsname];
         
-        // Parse with raw values to preserve numbers
+      // Parse with raw values to preserve numbers
         const data = XLSX.utils.sheet_to_json(ws, { 
           header: 1,
-          raw: true,
-          defval: null 
+          raw: false,  // Changed to false to get string values
+          defval: '' 
         });
 
         if (data.length > 0) {
@@ -137,17 +137,31 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
         })
         .map((row) => {
           const id = String(row[idIndex]).trim();
-          const finalPrice = parseFloat(String(row[finalPriceIndex]).replace(',', '.'));
-          const costPrice = parseFloat(String(row[costPriceIndex]).replace(',', '.'));
           
-          console.log("Item processado:", { id, finalPrice, costPrice });
+          // Clean and parse price values - handle both comma and dot as decimal separator
+          const finalPriceStr = String(row[finalPriceIndex]).trim().replace(/\s/g, '').replace(',', '.');
+          const costPriceStr = String(row[costPriceIndex]).trim().replace(/\s/g, '').replace(',', '.');
+          
+          const finalPrice = parseFloat(finalPriceStr);
+          const costPrice = parseFloat(costPriceStr);
+          
+          console.log("Item processado:", { 
+            id, 
+            finalPriceStr, 
+            costPriceStr,
+            finalPrice, 
+            costPrice,
+            isValidFinalPrice: !isNaN(finalPrice),
+            isValidCostPrice: !isNaN(costPrice)
+          });
           
           return {
             id,
             final_price: finalPrice,
             cost_price: costPrice,
           };
-        });
+        })
+        .filter(item => !isNaN(item.final_price) && !isNaN(item.cost_price)); // Remove items with invalid prices
 
       if (items.length === 0) {
         toast({
