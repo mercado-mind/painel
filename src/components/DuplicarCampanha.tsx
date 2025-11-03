@@ -708,7 +708,7 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
                                 {discount}%
                               </p>
                               <p className="text-[10px] text-green-600 leading-tight">
-                                R$ {profit}<br />({profitPercent}%)
+                                R$ {profit}
                               </p>
                             </div>
                           </div>

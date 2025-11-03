@@ -21,7 +21,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Edit, Loader2, Users, Download } from "lucide-react";
+import { Edit, Loader2, Users, Download, Upload } from "lucide-react";
+import { BulkPricingUpload } from "./BulkPricingUpload";
 
 interface Client {
   owner_id: string;
@@ -41,6 +42,8 @@ export function Clientes() {
   const [editTaxRate, setEditTaxRate] = useState("");
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
+  const [selectedClientForUpload, setSelectedClientForUpload] = useState<string | null>(null);
 
   useEffect(() => {
     loadClients();
@@ -221,6 +224,19 @@ export function Clientes() {
               <Users className="h-5 w-5" />
               Gerenciamento de Clientes
             </CardTitle>
+            <Button
+              onClick={() => {
+                if (clients.length > 0) {
+                  setSelectedClientForUpload(clients[0].owner_id);
+                  setUploadDialogOpen(true);
+                }
+              }}
+              disabled={clients.length === 0}
+              className="gap-2"
+            >
+              <Upload className="h-4 w-4" />
+              Upload de Planilha
+            </Button>
           </div>
         </CardHeader>
         <CardContent>
@@ -245,6 +261,17 @@ export function Clientes() {
                   <TableCell>{client.tax_rate?.toFixed(2) || "0.00"}%</TableCell>
                   <TableCell className="text-right">
                     <div className="flex items-center justify-end gap-2">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setSelectedClientForUpload(client.owner_id);
+                          setUploadDialogOpen(true);
+                        }}
+                        title="Upload de Planilha"
+                      >
+                        <Upload className="h-4 w-4" />
+                      </Button>
                       <Button
                         variant="ghost"
                         size="sm"
@@ -327,6 +354,14 @@ export function Clientes() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {selectedClientForUpload && (
+        <BulkPricingUpload
+          open={uploadDialogOpen}
+          onOpenChange={setUploadDialogOpen}
+          clientOwnerId={selectedClientForUpload}
+        />
+      )}
     </div>
   );
 }

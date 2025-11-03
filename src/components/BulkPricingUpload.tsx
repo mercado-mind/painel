@@ -1,0 +1,333 @@
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { supabase } from "@/integrations/supabase/client";
+import { useToast } from "@/hooks/use-toast";
+import { Loader2, Upload } from "lucide-react";
+import * as XLSX from "xlsx";
+
+interface BulkPricingUploadProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  clientOwnerId: string;
+}
+
+interface ColumnMapping {
+  id: string;
+  final_price: string;
+  cost_price: string;
+}
+
+interface IdType {
+  type: "SKU" | "ITEM_ID";
+}
+
+export function BulkPricingUpload({ open, onOpenChange, clientOwnerId }: BulkPricingUploadProps) {
+  const { toast } = useToast();
+  const [step, setStep] = useState(1);
+  const [file, setFile] = useState<File | null>(null);
+  const [columns, setColumns] = useState<string[]>([]);
+  const [mapping, setMapping] = useState<ColumnMapping>({
+    id: "",
+    final_price: "",
+    cost_price: "",
+  });
+  const [idType, setIdType] = useState<IdType["type"]>("SKU");
+  const [processing, setProcessing] = useState(false);
+  const [sheetData, setSheetData] = useState<any[]>([]);
+
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const selectedFile = e.target.files?.[0];
+    if (!selectedFile) return;
+
+    setFile(selectedFile);
+    const reader = new FileReader();
+
+    reader.onload = (evt) => {
+      try {
+        const bstr = evt.target?.result;
+        const wb = XLSX.read(bstr, { type: "binary" });
+        const wsname = wb.SheetNames[0];
+        const ws = wb.Sheets[wsname];
+        const data = XLSX.utils.sheet_to_json(ws, { header: 1 });
+
+        if (data.length > 0) {
+          const headers = data[0] as string[];
+          setColumns(headers);
+          setSheetData(data.slice(1)); // Store data without headers
+        }
+      } catch (error: any) {
+        toast({
+          title: "Erro ao ler planilha",
+          description: error.message,
+          variant: "destructive",
+        });
+      }
+    };
+
+    reader.readAsBinaryString(selectedFile);
+  };
+
+  const handleNext = () => {
+    if (step === 1 && !file) {
+      toast({
+        title: "Selecione uma planilha",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    if (step === 2) {
+      if (!mapping.id || !mapping.final_price || !mapping.cost_price) {
+        toast({
+          title: "Preencha todos os campos obrigatórios",
+          description: "ID, Preço de venda e Preço de custo são obrigatórios",
+          variant: "destructive",
+        });
+        return;
+      }
+    }
+
+    setStep(step + 1);
+  };
+
+  const handleProcess = async () => {
+    setProcessing(true);
+    try {
+      const idIndex = columns.indexOf(mapping.id);
+      const finalPriceIndex = columns.indexOf(mapping.final_price);
+      const costPriceIndex = columns.indexOf(mapping.cost_price);
+
+      const items = sheetData
+        .filter((row) => row[idIndex] && row[finalPriceIndex] && row[costPriceIndex])
+        .map((row) => ({
+          id: String(row[idIndex]),
+          final_price: parseFloat(row[finalPriceIndex]),
+          cost_price: parseFloat(row[costPriceIndex]),
+        }));
+
+      if (items.length === 0) {
+        toast({
+          title: "Nenhum item válido encontrado",
+          description: "Verifique se a planilha contém dados válidos",
+          variant: "destructive",
+        });
+        return;
+      }
+
+      const { data, error } = await supabase.functions.invoke("ml-process-bulk-pricing", {
+        body: {
+          owner_id: clientOwnerId,
+          items,
+          id_type: idType,
+        },
+      });
+
+      if (error) throw error;
+
+      const successCount = data?.results?.filter((r: any) => r.success).length || 0;
+      const failCount = data?.results?.filter((r: any) => !r.success).length || 0;
+
+      toast({
+        title: "Processamento concluído",
+        description: `${successCount} itens processados com sucesso, ${failCount} falharam`,
+      });
+
+      if (successCount > 0) {
+        onOpenChange(false);
+        resetState();
+      }
+    } catch (error: any) {
+      console.error("Error processing bulk pricing:", error);
+      toast({
+        title: "Erro ao processar precificação",
+        description: error.message,
+        variant: "destructive",
+      });
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  const resetState = () => {
+    setStep(1);
+    setFile(null);
+    setColumns([]);
+    setMapping({ id: "", final_price: "", cost_price: "" });
+    setIdType("SKU");
+    setSheetData([]);
+  };
+
+  const handleClose = () => {
+    onOpenChange(false);
+    resetState();
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={handleClose}>
+      <DialogContent className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>Upload de Planilha para Precificação</DialogTitle>
+          <DialogDescription>
+            Faça upload de uma planilha com os preços dos produtos
+          </DialogDescription>
+        </DialogHeader>
+
+        {step === 1 && (
+          <div className="space-y-4 py-4">
+            <div className="space-y-2">
+              <Label htmlFor="file">Selecione a planilha (Excel ou CSV)</Label>
+              <Input
+                id="file"
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                onChange={handleFileSelect}
+              />
+              {file && (
+                <p className="text-sm text-muted-foreground">
+                  Arquivo selecionado: {file.name}
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+
+        {step === 2 && (
+          <div className="space-y-4 py-4">
+            <div className="space-y-2">
+              <Label>Tipo de Identificador</Label>
+              <Select value={idType} onValueChange={(value) => setIdType(value as IdType["type"])}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="SKU">SKU</SelectItem>
+                  <SelectItem value="ITEM_ID">MLB (Item ID)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-2">
+              <Label>Coluna do Identificador *</Label>
+              <Select value={mapping.id} onValueChange={(value) => setMapping({ ...mapping, id: value })}>
+                <SelectTrigger>
+                  <SelectValue placeholder="Selecione a coluna" />
+                </SelectTrigger>
+                <SelectContent>
+                  {columns.map((col) => (
+                    <SelectItem key={col} value={col}>
+                      {col}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-2">
+              <Label>Coluna do Preço de Venda *</Label>
+              <Select
+                value={mapping.final_price}
+                onValueChange={(value) => setMapping({ ...mapping, final_price: value })}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="Selecione a coluna" />
+                </SelectTrigger>
+                <SelectContent>
+                  {columns.map((col) => (
+                    <SelectItem key={col} value={col}>
+                      {col}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-2">
+              <Label>Coluna do Preço de Custo *</Label>
+              <Select
+                value={mapping.cost_price}
+                onValueChange={(value) => setMapping({ ...mapping, cost_price: value })}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="Selecione a coluna" />
+                </SelectTrigger>
+                <SelectContent>
+                  {columns.map((col) => (
+                    <SelectItem key={col} value={col}>
+                      {col}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <p className="text-sm text-muted-foreground">
+              * Campos obrigatórios
+            </p>
+          </div>
+        )}
+
+        {step === 3 && (
+          <div className="space-y-4 py-4">
+            <div className="rounded-lg border p-4 space-y-2">
+              <h4 className="font-semibold">Resumo da Importação</h4>
+              <div className="space-y-1 text-sm">
+                <p>
+                  <span className="font-medium">Arquivo:</span> {file?.name}
+                </p>
+                <p>
+                  <span className="font-medium">Tipo de ID:</span> {idType}
+                </p>
+                <p>
+                  <span className="font-medium">Identificador:</span> {mapping.id}
+                </p>
+                <p>
+                  <span className="font-medium">Preço de Venda:</span> {mapping.final_price}
+                </p>
+                <p>
+                  <span className="font-medium">Preço de Custo:</span> {mapping.cost_price}
+                </p>
+                <p>
+                  <span className="font-medium">Total de linhas:</span> {sheetData.length}
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <DialogFooter>
+          <Button variant="outline" onClick={handleClose} disabled={processing}>
+            Cancelar
+          </Button>
+          {step < 3 && (
+            <Button onClick={handleNext}>
+              Avançar
+            </Button>
+          )}
+          {step === 3 && (
+            <Button onClick={handleProcess} disabled={processing}>
+              {processing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Processar
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
