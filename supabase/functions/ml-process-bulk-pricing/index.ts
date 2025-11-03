@@ -145,22 +145,6 @@ Deno.serve(async (req) => {
 
         const itemData = await itemResponse.json();
 
-        // Calculate pricing using ml-calculate-pricing function
-        const pricingResult = await supabase.functions.invoke('ml-calculate-pricing', {
-          body: {
-            item_id: itemId,
-            owner_id: owner_id,
-            promotional_price: item.final_price,
-            cost_price: item.cost_price,
-          },
-        });
-
-        if (pricingResult.error) {
-          throw new Error(`Pricing calculation failed: ${pricingResult.error.message}`);
-        }
-
-        const pricingData = pricingResult.data;
-
         // Check if item already exists in database
         const { data: existingPricing } = await supabase
           .from('item_pricing')
@@ -170,17 +154,12 @@ Deno.serve(async (req) => {
           .single();
 
         if (existingPricing) {
-          // Update existing record
+          // Update existing record with raw values only
           const { error: updateError } = await supabase
             .from('item_pricing')
             .update({
               cost_price: item.cost_price,
               final_price: item.final_price,
-              ml_fee: pricingData.ml_fee,
-              tax_amount: pricingData.tax_amount,
-              shipping_cost: pricingData.shipping_cost,
-              profit: pricingData.profit,
-              profit_margin: pricingData.profit_margin,
               updated_at: new Date().toISOString(),
             })
             .eq('id', existingPricing.id);
@@ -189,7 +168,7 @@ Deno.serve(async (req) => {
             throw new Error(`Database update failed: ${updateError.message}`);
           }
         } else {
-          // Insert new record
+          // Insert new record with raw values only
           const { error: insertError } = await supabase
             .from('item_pricing')
             .insert({
@@ -197,11 +176,6 @@ Deno.serve(async (req) => {
               item_id: itemId,
               cost_price: item.cost_price,
               final_price: item.final_price,
-              ml_fee: pricingData.ml_fee,
-              tax_amount: pricingData.tax_amount,
-              shipping_cost: pricingData.shipping_cost,
-              profit: pricingData.profit,
-              profit_margin: pricingData.profit_margin,
             });
 
           if (insertError) {

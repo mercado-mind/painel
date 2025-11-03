@@ -26,6 +26,7 @@ interface BulkPricingUploadProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   clientOwnerId: string;
+  clientName: string;
 }
 
 interface ColumnMapping {
@@ -38,7 +39,7 @@ interface IdType {
   type: "SKU" | "ITEM_ID";
 }
 
-export function BulkPricingUpload({ open, onOpenChange, clientOwnerId }: BulkPricingUploadProps) {
+export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientName }: BulkPricingUploadProps) {
   const { toast } = useToast();
   const [step, setStep] = useState(1);
   const [file, setFile] = useState<File | null>(null);
@@ -51,6 +52,7 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId }: BulkPri
   const [idType, setIdType] = useState<IdType["type"]>("SKU");
   const [processing, setProcessing] = useState(false);
   const [sheetData, setSheetData] = useState<any[]>([]);
+  const [skusNotFound, setSkusNotFound] = useState<string[]>([]);
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const selectedFile = e.target.files?.[0];
@@ -143,10 +145,13 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId }: BulkPri
 
       const successCount = data?.results?.filter((r: any) => r.success).length || 0;
       const failCount = data?.results?.filter((r: any) => !r.success).length || 0;
+      const notFoundSkus = data?.results?.filter((r: any) => !r.success && r.error?.includes("not found")).map((r: any) => r.id) || [];
+
+      setSkusNotFound(notFoundSkus);
 
       toast({
         title: "Processamento concluído",
-        description: `${successCount} itens processados com sucesso, ${failCount} falharam`,
+        description: `${successCount} itens processados com sucesso${failCount > 0 ? `, ${failCount} falharam` : ''}${notFoundSkus.length > 0 ? `. SKUs não encontrados: ${notFoundSkus.join(', ')}` : ''}`,
       });
 
       if (successCount > 0) {
@@ -172,6 +177,7 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId }: BulkPri
     setMapping({ id: "", final_price: "", cost_price: "" });
     setIdType("SKU");
     setSheetData([]);
+    setSkusNotFound([]);
   };
 
   const handleClose = () => {
@@ -185,7 +191,7 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId }: BulkPri
         <DialogHeader>
           <DialogTitle>Upload de Planilha para Precificação</DialogTitle>
           <DialogDescription>
-            Faça upload de uma planilha com os preços dos produtos
+            Cliente: {clientName} - Faça upload de uma planilha com os preços dos produtos
           </DialogDescription>
         </DialogHeader>
 

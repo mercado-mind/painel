@@ -43,7 +43,8 @@ export function Clientes() {
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
-  const [selectedClientForUpload, setSelectedClientForUpload] = useState<string | null>(null);
+  const [selectedClientOwnerId, setSelectedClientOwnerId] = useState<string | null>(null);
+  const [selectedClientName, setSelectedClientName] = useState<string | null>(null);
 
   useEffect(() => {
     loadClients();
@@ -220,18 +221,29 @@ export function Clientes() {
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between">
-            <CardTitle className="flex items-center gap-2">
-              <Users className="h-5 w-5" />
-              Gerenciamento de Clientes
-            </CardTitle>
+            <div className="flex flex-col gap-1">
+              <CardTitle className="flex items-center gap-2">
+                <Users className="h-5 w-5" />
+                Gerenciamento de Clientes
+              </CardTitle>
+              {selectedClientName && (
+                <p className="text-sm text-muted-foreground">
+                  Cliente selecionado: {selectedClientName}
+                </p>
+              )}
+            </div>
             <Button
               onClick={() => {
-                if (clients.length > 0) {
-                  setSelectedClientForUpload(clients[0].owner_id);
-                  setUploadDialogOpen(true);
+                if (!selectedClientOwnerId) {
+                  toast({
+                    title: "Selecione um cliente",
+                    description: "Clique em uma linha da tabela para selecionar o cliente",
+                    variant: "destructive",
+                  });
+                  return;
                 }
+                setUploadDialogOpen(true);
               }}
-              disabled={clients.length === 0}
               className="gap-2"
             >
               <Upload className="h-4 w-4" />
@@ -252,9 +264,19 @@ export function Clientes() {
             </TableHeader>
             <TableBody>
               {clients.map((client) => (
-                <TableRow key={client.owner_id}>
+                <TableRow 
+                  key={client.owner_id}
+                  className="cursor-pointer hover:bg-muted/50"
+                  onClick={() => {
+                    setSelectedClientOwnerId(client.owner_id);
+                    setSelectedClientName(getDisplayName(client));
+                  }}
+                >
                   <TableCell className="font-medium">
                     {getDisplayName(client)}
+                    {selectedClientOwnerId === client.owner_id && (
+                      <span className="ml-2 text-xs text-primary">(Selecionado)</span>
+                    )}
                   </TableCell>
                   <TableCell>{client.ml_user_id}</TableCell>
                   <TableCell>{client.ml_user_data?.email || "N/A"}</TableCell>
@@ -264,18 +286,10 @@ export function Clientes() {
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={() => {
-                          setSelectedClientForUpload(client.owner_id);
-                          setUploadDialogOpen(true);
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleExportPricing(client);
                         }}
-                        title="Upload de Planilha"
-                      >
-                        <Upload className="h-4 w-4" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleExportPricing(client)}
                         disabled={exporting}
                         title="Exportar Precificação"
                       >
@@ -288,7 +302,10 @@ export function Clientes() {
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={() => handleEdit(client)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleEdit(client);
+                        }}
                       >
                         <Edit className="h-4 w-4" />
                       </Button>
@@ -355,11 +372,12 @@ export function Clientes() {
         </DialogContent>
       </Dialog>
 
-      {selectedClientForUpload && (
+      {selectedClientOwnerId && (
         <BulkPricingUpload
           open={uploadDialogOpen}
           onOpenChange={setUploadDialogOpen}
-          clientOwnerId={selectedClientForUpload}
+          clientOwnerId={selectedClientOwnerId}
+          clientName={selectedClientName || ""}
         />
       )}
     </div>
