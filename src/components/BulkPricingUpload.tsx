@@ -64,15 +64,27 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
     reader.onload = (evt) => {
       try {
         const bstr = evt.target?.result;
-        const wb = XLSX.read(bstr, { type: "binary" });
+        const wb = XLSX.read(bstr, { type: "binary", raw: true });
         const wsname = wb.SheetNames[0];
         const ws = wb.Sheets[wsname];
-        const data = XLSX.utils.sheet_to_json(ws, { header: 1 });
+        
+        // Parse with raw values to preserve numbers
+        const data = XLSX.utils.sheet_to_json(ws, { 
+          header: 1,
+          raw: true,
+          defval: null 
+        });
 
         if (data.length > 0) {
           const headers = data[0] as string[];
           setColumns(headers);
           setSheetData(data.slice(1)); // Store data without headers
+          
+          console.log("Planilha carregada:", {
+            headers,
+            totalRows: data.length - 1,
+            firstRow: data[1]
+          });
         }
       } catch (error: any) {
         toast({
@@ -117,12 +129,25 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
       const costPriceIndex = columns.indexOf(mapping.cost_price);
 
       const items = sheetData
-        .filter((row) => row[idIndex] && row[finalPriceIndex] && row[costPriceIndex])
-        .map((row) => ({
-          id: String(row[idIndex]),
-          final_price: parseFloat(row[finalPriceIndex]),
-          cost_price: parseFloat(row[costPriceIndex]),
-        }));
+        .filter((row) => {
+          const hasId = row[idIndex] != null && row[idIndex] !== '';
+          const hasFinalPrice = row[finalPriceIndex] != null && row[finalPriceIndex] !== '';
+          const hasCostPrice = row[costPriceIndex] != null && row[costPriceIndex] !== '';
+          return hasId && hasFinalPrice && hasCostPrice;
+        })
+        .map((row) => {
+          const id = String(row[idIndex]).trim();
+          const finalPrice = parseFloat(String(row[finalPriceIndex]).replace(',', '.'));
+          const costPrice = parseFloat(String(row[costPriceIndex]).replace(',', '.'));
+          
+          console.log("Item processado:", { id, finalPrice, costPrice });
+          
+          return {
+            id,
+            final_price: finalPrice,
+            cost_price: costPrice,
+          };
+        });
 
       if (items.length === 0) {
         toast({
@@ -132,6 +157,8 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
         });
         return;
       }
+
+      console.log("Total de itens a processar:", items.length);
 
       const { data, error } = await supabase.functions.invoke("ml-process-bulk-pricing", {
         body: {
@@ -146,12 +173,18 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
       const successCount = data?.results?.filter((r: any) => r.success).length || 0;
       const failCount = data?.results?.filter((r: any) => !r.success).length || 0;
       const notFoundSkus = data?.results?.filter((r: any) => !r.success && r.error?.includes("not found")).map((r: any) => r.id) || [];
+      
+      // Count total items processed across all SKUs
+      const totalItemsProcessed = data?.results?.reduce((sum: number, r: any) => 
+        sum + (r.processed_count || 0), 0) || 0;
 
       setSkusNotFound(notFoundSkus);
 
+      console.log("Resultado do processamento:", { successCount, failCount, notFoundSkus, totalItemsProcessed });
+
       toast({
         title: "Processamento concluído",
-        description: `${successCount} itens processados com sucesso${failCount > 0 ? `, ${failCount} falharam` : ''}${notFoundSkus.length > 0 ? `. SKUs não encontrados: ${notFoundSkus.join(', ')}` : ''}`,
+        description: `${successCount} SKUs processados (${totalItemsProcessed} itens no total)${failCount > 0 ? `, ${failCount} falharam` : ''}${notFoundSkus.length > 0 ? `. SKUs não encontrados: ${notFoundSkus.join(', ')}` : ''}`,
       });
 
       if (successCount > 0) {

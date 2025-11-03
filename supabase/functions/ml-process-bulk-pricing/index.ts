@@ -89,9 +89,9 @@ Deno.serve(async (req) => {
     // Process each item
     for (const item of items as BulkPricingItem[]) {
       try {
-        let itemId = item.id;
+        const itemIds: string[] = [];
 
-        // If ID type is SKU, we need to find the item ID first
+        // If ID type is SKU, we need to find all item IDs first
         if (id_type === 'SKU') {
           console.log(`Searching for SKU: ${item.id}`);
           
@@ -127,69 +127,77 @@ Deno.serve(async (req) => {
             continue;
           }
 
-          // Use the first item found
-          itemId = searchData.results[0];
-          console.log(`Found item ${itemId} for SKU ${item.id}`);
-        }
-
-        // Fetch item details to get current price
-        const itemResponse = await fetch(`https://api.mercadolibre.com/items/${itemId}`, {
-          headers: {
-            'Authorization': `Bearer ${accessToken}`,
-          },
-        });
-
-        if (!itemResponse.ok) {
-          throw new Error(`Failed to fetch item details: ${itemResponse.statusText}`);
-        }
-
-        const itemData = await itemResponse.json();
-
-        // Check if item already exists in database
-        const { data: existingPricing } = await supabase
-          .from('item_pricing')
-          .select('id')
-          .eq('owner_id', owner_id)
-          .eq('item_id', itemId)
-          .single();
-
-        if (existingPricing) {
-          // Update existing record with raw values only
-          const { error: updateError } = await supabase
-            .from('item_pricing')
-            .update({
-              cost_price: item.cost_price,
-              final_price: item.final_price,
-              updated_at: new Date().toISOString(),
-            })
-            .eq('id', existingPricing.id);
-
-          if (updateError) {
-            throw new Error(`Database update failed: ${updateError.message}`);
-          }
+          // Use ALL items found for this SKU
+          itemIds.push(...searchData.results);
+          console.log(`Found ${itemIds.length} items for SKU ${item.id}: ${itemIds.join(', ')}`);
         } else {
-          // Insert new record with raw values only
-          const { error: insertError } = await supabase
-            .from('item_pricing')
-            .insert({
-              owner_id: owner_id,
-              item_id: itemId,
-              cost_price: item.cost_price,
-              final_price: item.final_price,
-            });
+          // If ID type is ITEM_ID, use it directly
+          itemIds.push(item.id);
+        }
 
-          if (insertError) {
-            throw new Error(`Database insert failed: ${insertError.message}`);
+        // Process each item ID found
+        let processedCount = 0;
+        for (const itemId of itemIds) {
+          try {
+            console.log(`Processing item ${itemId} with cost_price: ${item.cost_price}, final_price: ${item.final_price}`);
+
+            // Check if item already exists in database
+            const { data: existingPricing } = await supabase
+              .from('item_pricing')
+              .select('id')
+              .eq('owner_id', owner_id)
+              .eq('item_id', itemId)
+              .maybeSingle();
+
+            if (existingPricing) {
+              // Update existing record with raw values only
+              const { error: updateError } = await supabase
+                .from('item_pricing')
+                .update({
+                  cost_price: item.cost_price,
+                  final_price: item.final_price,
+                  updated_at: new Date().toISOString(),
+                })
+                .eq('id', existingPricing.id);
+
+              if (updateError) {
+                console.error(`Database update failed for ${itemId}:`, updateError);
+                throw new Error(`Database update failed: ${updateError.message}`);
+              }
+              console.log(`Updated existing record for item ${itemId}`);
+            } else {
+              // Insert new record with raw values only
+              const { error: insertError } = await supabase
+                .from('item_pricing')
+                .insert({
+                  owner_id: owner_id,
+                  item_id: itemId,
+                  cost_price: item.cost_price,
+                  final_price: item.final_price,
+                });
+
+              if (insertError) {
+                console.error(`Database insert failed for ${itemId}:`, insertError);
+                throw new Error(`Database insert failed: ${insertError.message}`);
+              }
+              console.log(`Inserted new record for item ${itemId}`);
+            }
+
+            processedCount++;
+          } catch (error: any) {
+            console.error(`Error processing item ID ${itemId}:`, error);
+            // Continue with other items even if one fails
           }
         }
 
         results.push({
           id: item.id,
-          item_id: itemId,
+          item_ids: itemIds,
           success: true,
+          processed_count: processedCount,
         });
 
-        console.log(`Successfully processed ${item.id} (${itemId})`);
+        console.log(`Successfully processed SKU ${item.id} - ${processedCount}/${itemIds.length} items`);
       } catch (error: any) {
         console.error(`Error processing item ${item.id}:`, error);
         results.push({
