@@ -201,24 +201,56 @@ serve(async (req) => {
     
     // Detect and log product type
     const productInfo = detectProductType(itemData);
-    console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
-    console.log(`📦 Tipo de produto: ${productInfo.hasVariations ? 'COM VARIAÇÕES' : 'SIMPLES'}`);
+    console.log('\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+    console.log(`📦 TIPO DE PRODUTO: ${productInfo.hasVariations ? 'COM VARIAÇÕES' : 'SIMPLES'}`);
     if (productInfo.hasVariations) {
-      console.log(`   ${productInfo.variationCount} variações com: ${productInfo.variationTypes.join(', ')}`);
+      console.log(`   ${productInfo.variationCount} variações com atributos: ${productInfo.variationTypes.join(', ')}`);
       console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
       
+      // Log detailed info for each variation
       itemData.variations.forEach((v: any, idx: number) => {
-        console.log(`\n📍 Variação ${idx + 1}:`);
-        console.log(`   Combinações:`, v.attribute_combinations?.map((a: any) => 
-          `${a.id}=${a.value_name || a.value_id}`
-        ).join(', '));
+        console.log(`\n📍 Variação Original ${idx + 1}/${productInfo.variationCount}:`);
+        
+        // Log combinations
+        if (v.attribute_combinations && v.attribute_combinations.length > 0) {
+          console.log(`   Combinações (${v.attribute_combinations.length}):`);
+          v.attribute_combinations.forEach((a: any) => {
+            console.log(`     ${a.id} = ${a.value_name || a.value_id} (value_id: ${a.value_id || 'N/A'})`);
+          });
+        } else {
+          console.log(`   ⚠️  Sem attribute_combinations!`);
+        }
+        
+        // Log attributes
+        if (v.attributes && v.attributes.length > 0) {
+          console.log(`   Atributos (${v.attributes.length}):`);
+          v.attributes.forEach((a: any) => {
+            console.log(`     ${a.id} = ${a.value_name || a.value_id}`);
+          });
+        } else {
+          console.log(`   Atributos: nenhum`);
+        }
+        
         console.log(`   Quantidade: ${v.available_quantity}`);
         console.log(`   Preço: ${v.price}`);
+        
         const hasGtin = v.attributes?.some((a: any) => a.id === 'GTIN');
-        console.log(`   Tem GTIN: ${hasGtin ? 'Sim' : 'Não (será gerado automaticamente)'}`);
+        if (hasGtin) {
+          const gtinAttr = v.attributes.find((a: any) => a.id === 'GTIN');
+          console.log(`   GTIN: ${gtinAttr.value_name || gtinAttr.value_id}`);
+        } else {
+          console.log(`   GTIN: Não encontrado (será gerado automaticamente)`);
+        }
+        
+        if (v.picture_ids && v.picture_ids.length > 0) {
+          console.log(`   Picture IDs: ${v.picture_ids.length} fotos`);
+        } else {
+          console.log(`   Picture IDs: nenhuma foto específica`);
+        }
       });
       console.log('\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
     } else {
+      console.log('   Produto simples sem variações');
       console.log('   EAN será gerado automaticamente se necessário');
       console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
     }
@@ -586,9 +618,22 @@ serve(async (req) => {
 
     // Add variations if the item has them
     if (itemData.variations && itemData.variations.length > 0) {
-      console.log(`Item has ${itemData.variations.length} variations, copying them...`);
+      console.log(`\n🔄 Processando ${itemData.variations.length} variações...`);
+      console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
       
       payload.variations = itemData.variations.map((variation: any, varIndex: number) => {
+        console.log(`\n📦 Variação ${varIndex + 1}/${itemData.variations.length}:`);
+        
+        // Validate required fields
+        if (!variation.price) {
+          console.error(`  ❌ ERRO: Variação ${varIndex + 1} não tem preço definido!`);
+          throw new Error(`Variation ${varIndex + 1} is missing price`);
+        }
+        if (variation.available_quantity === undefined) {
+          console.error(`  ❌ ERRO: Variação ${varIndex + 1} não tem quantidade definida!`);
+          throw new Error(`Variation ${varIndex + 1} is missing available_quantity`);
+        }
+        
         const varPayload: any = {
           price: variation.price,
           available_quantity: variation.available_quantity,
@@ -596,17 +641,32 @@ serve(async (req) => {
           attributes: []
         };
 
+        console.log(`  💰 Preço: ${variation.price}`);
+        console.log(`  📊 Quantidade: ${variation.available_quantity}`);
+
         // Copy attribute_combinations with both value_id and value_name
         if (variation.attribute_combinations && variation.attribute_combinations.length > 0) {
+          console.log(`  🔗 Attribute Combinations (${variation.attribute_combinations.length}):`);
           varPayload.attribute_combinations = variation.attribute_combinations.map((attr: any) => {
             const combo: any = { id: attr.id };
             if (attr.value_id) combo.value_id = attr.value_id;
             if (attr.value_name) combo.value_name = attr.value_name;
+            console.log(`     ${attr.id}: ${attr.value_name || attr.value_id}`);
             return combo;
           });
+          
+          // Validate that we have at least one combination
+          if (varPayload.attribute_combinations.length === 0) {
+            console.error(`  ❌ ERRO: Variação ${varIndex + 1} não tem attribute_combinations válidos!`);
+            throw new Error(`Variation ${varIndex + 1} has no valid attribute_combinations`);
+          }
+        } else {
+          console.error(`  ❌ ERRO: Variação ${varIndex + 1} não tem attribute_combinations!`);
+          throw new Error(`Variation ${varIndex + 1} is missing attribute_combinations`);
         }
 
         // Copy attributes with both value_id and value_name
+        console.log(`  📝 Attributes (${variation.attributes?.length || 0}):`);
         if (variation.attributes && variation.attributes.length > 0) {
           varPayload.attributes = variation.attributes.map((attr: any) => {
             const result: any = { id: attr.id };
@@ -617,6 +677,8 @@ serve(async (req) => {
             if (attr.id === 'SIZE_GRID_ROW_ID' && !result.value_name && !result.value_id) {
               result.value_name = attr.value_name || attr.value_id;
             }
+            
+            console.log(`     ${attr.id}: ${attr.value_name || attr.value_id}`);
             return result;
           });
         }
@@ -627,50 +689,101 @@ serve(async (req) => {
           
           if (!hasGtinInVariation) {
             const variationGtin = generateGTIN13();
+            
+            // Validate the generated GTIN
+            if (!validateGTIN13(variationGtin)) {
+              console.error(`  ❌ ERRO: GTIN gerado inválido: ${variationGtin}`);
+              throw new Error(`Failed to generate valid GTIN for variation ${varIndex + 1}`);
+            }
+            
             varPayload.attributes = varPayload.attributes || [];
             varPayload.attributes.push({
               id: 'GTIN',
               value_name: variationGtin
             });
-            console.log(`  ✅ Variation ${varIndex + 1}: Generated automatic GTIN ${variationGtin}`);
+            console.log(`  ✅ GTIN gerado e validado: ${variationGtin}`);
+          } else {
+            const existingGtin = varPayload.attributes.find((a: any) => a.id === 'GTIN');
+            console.log(`  ℹ️  GTIN já existe: ${existingGtin?.value_name || existingGtin?.value_id}`);
+            
+            // Validate existing GTIN
+            const gtinValue = existingGtin?.value_name || existingGtin?.value_id;
+            if (gtinValue && !validateGTIN13(gtinValue)) {
+              console.warn(`  ⚠️  AVISO: GTIN existente pode ser inválido: ${gtinValue}`);
+            }
           }
         } else {
           // Remove GTIN from variation if ignore flag is set
+          const beforeCount = varPayload.attributes.length;
           varPayload.attributes = (varPayload.attributes || []).filter((a: any) => a.id !== 'GTIN');
+          if (beforeCount > varPayload.attributes.length) {
+            console.log(`  🚫 GTIN removido (ignore_gtin=true)`);
+          }
         }
 
         // Ensure SIZE_GRID_ROW_ID exists for SIZE variations
         const sizeCombo = variation.attribute_combinations?.find((a: any) => a.id === 'SIZE');
-        const hasSizeGridRowId = (varPayload.attributes || []).some((a: any) => a.id === 'SIZE_GRID_ROW_ID');
-        if (sizeCombo && !hasSizeGridRowId) {
-          const sizeLabelNorm = normalize(sizeCombo.value_name || sizeCombo.value_id);
-          const mapped = sizeGridMapping.get(sizeLabelNorm);
-
-          if (mapped) {
-            varPayload.attributes = varPayload.attributes || [];
-            varPayload.attributes.push({ id: 'SIZE_GRID_ROW_ID', value_name: `${mapped.grid_id}:${mapped.row_id}` });
-          } else if (detectedSizeGridId && (sizeCombo.value_name || sizeCombo.value_id)) {
-            const opt = sizeGridOptions.find(o => normalize(o.name) === sizeLabelNorm && o.grid_id === detectedSizeGridId);
-            if (opt) {
+        if (sizeCombo) {
+          console.log(`  📏 Variação tem SIZE: ${sizeCombo.value_name || sizeCombo.value_id}`);
+          
+          const hasSizeGridRowId = (varPayload.attributes || []).some((a: any) => a.id === 'SIZE_GRID_ROW_ID');
+          if (!hasSizeGridRowId) {
+            console.log(`  🔍 SIZE_GRID_ROW_ID não encontrado, tentando mapear...`);
+            const sizeLabelNorm = normalize(sizeCombo.value_name || sizeCombo.value_id);
+            console.log(`     Size normalizado: "${sizeLabelNorm}"`);
+            
+            const mapped = sizeGridMapping.get(sizeLabelNorm);
+            
+            if (mapped) {
+              const rowIdValue = `${mapped.grid_id}:${mapped.row_id}`;
               varPayload.attributes = varPayload.attributes || [];
-              varPayload.attributes.push({ id: 'SIZE_GRID_ROW_ID', value_name: opt.id });
+              varPayload.attributes.push({ id: 'SIZE_GRID_ROW_ID', value_name: rowIdValue });
+              console.log(`  ✅ SIZE_GRID_ROW_ID mapeado: ${rowIdValue}`);
+            } else if (detectedSizeGridId && (sizeCombo.value_name || sizeCombo.value_id)) {
+              console.log(`     Tentando buscar em sizeGridOptions com grid_id: ${detectedSizeGridId}`);
+              const opt = sizeGridOptions.find(o => normalize(o.name) === sizeLabelNorm && o.grid_id === detectedSizeGridId);
+              if (opt) {
+                varPayload.attributes = varPayload.attributes || [];
+                varPayload.attributes.push({ id: 'SIZE_GRID_ROW_ID', value_name: opt.id });
+                console.log(`  ✅ SIZE_GRID_ROW_ID encontrado em options: ${opt.id}`);
+              } else {
+                console.error(`  ❌ ERRO CRÍTICO: SIZE_GRID_ROW_ID não encontrado para SIZE="${sizeCombo.value_name || sizeCombo.value_id}"`);
+                console.log(`     Mapeamento disponível (${sizeGridMapping.size} itens):`, Array.from(sizeGridMapping.keys()).join(', '));
+              }
+            } else {
+              console.error(`  ❌ ERRO CRÍTICO: Não foi possível mapear SIZE_GRID_ROW_ID (detectedSizeGridId=${detectedSizeGridId})`);
             }
+          } else {
+            const existingSizeGridRowId = varPayload.attributes.find((a: any) => a.id === 'SIZE_GRID_ROW_ID');
+            console.log(`  ✅ SIZE_GRID_ROW_ID já existe: ${existingSizeGridRowId?.value_name || existingSizeGridRowId?.value_id}`);
           }
         }
 
         // Copy pictures
         if (variation.picture_ids && variation.picture_ids.length > 0) {
+          console.log(`  🖼️  Picture IDs (${variation.picture_ids.length}): ${variation.picture_ids.join(', ')}`);
           varPayload.picture_ids = [...variation.picture_ids];
+        } else {
+          console.log(`  ℹ️  Sem picture_ids específicas`);
         }
 
         if (variation.seller_custom_field) {
           varPayload.seller_custom_field = variation.seller_custom_field;
+          console.log(`  🏷️  Seller custom field: ${variation.seller_custom_field}`);
         }
+
+        // Log final variation payload
+        console.log(`  ✅ Variação ${varIndex + 1} processada:`);
+        console.log(`     - ${varPayload.attribute_combinations.length} attribute_combinations`);
+        console.log(`     - ${varPayload.attributes.length} attributes`);
+        console.log(`     - ${varPayload.picture_ids?.length || 0} picture_ids`);
 
         return varPayload;
       });
       
-      console.log(`Variations configured: ${payload.variations.length}`);
+      console.log('\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+      console.log(`✅ TOTAL: ${payload.variations.length} variações configuradas`);
+      console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
     }
 
     // Add shipping
@@ -702,11 +815,30 @@ serve(async (req) => {
     // ========== AUTO-CORRECTION LOOP WITH VALIDATION ==========
     console.log("🔄 Starting auto-correction loop with validation...");
     
-    // Log final payload before validation
-    console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+    // Log final payload before validation - with variations details
+    console.log('\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
     console.log('📦 PAYLOAD FINAL PARA VALIDAÇÃO MERCADO LIVRE:');
-    console.log(JSON.stringify(payload, null, 2));
     console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+    console.log(`Título/Nome: ${payload.title || payload.family_name}`);
+    console.log(`Categoria: ${payload.category_id}`);
+    console.log(`Preço base: ${payload.price}`);
+    console.log(`Quantidade base: ${payload.available_quantity}`);
+    console.log(`Atributos: ${payload.attributes?.length || 0}`);
+    console.log(`Variações: ${payload.variations?.length || 0}`);
+    
+    if (payload.variations && payload.variations.length > 0) {
+      console.log('\n🔍 Resumo das Variações:');
+      payload.variations.forEach((v: any, idx: number) => {
+        console.log(`  Variação ${idx + 1}:`);
+        console.log(`    - Combinations: ${v.attribute_combinations?.map((a: any) => `${a.id}=${a.value_name || a.value_id}`).join(', ')}`);
+        console.log(`    - Attributes: ${v.attributes?.map((a: any) => a.id).join(', ')}`);
+        console.log(`    - Price: ${v.price}, Quantity: ${v.available_quantity}`);
+      });
+    }
+    
+    console.log('\n📄 JSON COMPLETO:');
+    console.log(JSON.stringify(payload, null, 2));
+    console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
     
     const MAX_ITERATIONS = 3;
     let validationSuccess = false;
@@ -735,7 +867,38 @@ serve(async (req) => {
       }
 
       const validationError = await validateResponse.json();
-      console.log(`⚠️ Validation failed on iteration ${iteration}:`, JSON.stringify(validationError, null, 2));
+      console.log(`⚠️ Validation failed on iteration ${iteration}:`);
+      console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+      console.log(JSON.stringify(validationError, null, 2));
+      console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+      
+      // Check for variation-specific errors
+      const variationErrors = validationError.cause?.filter((c: any) => 
+        c.path?.includes('variation') || c.path?.includes('variations')
+      ) || [];
+      
+      if (variationErrors.length > 0) {
+        console.log('\n⚠️ ERROS ESPECÍFICOS EM VARIAÇÕES:');
+        variationErrors.forEach((err: any) => {
+          const varMatch = err.path?.match(/variations\[(\d+)\]/);
+          const varIndex = varMatch ? parseInt(varMatch[1]) : -1;
+          console.log(`  ❌ Variação ${varIndex >= 0 ? varIndex + 1 : 'desconhecida'}:`);
+          console.log(`     Path: ${err.path}`);
+          console.log(`     Code: ${err.code}`);
+          console.log(`     Message: ${err.message}`);
+          
+          // Log the specific variation data if we can identify it
+          if (varIndex >= 0 && payload.variations && payload.variations[varIndex]) {
+            const problematicVar = payload.variations[varIndex];
+            console.log(`     Variation data:`);
+            console.log(`       - Combinations: ${JSON.stringify(problematicVar.attribute_combinations)}`);
+            console.log(`       - Attributes: ${JSON.stringify(problematicVar.attributes)}`);
+            console.log(`       - Price: ${problematicVar.price}`);
+            console.log(`       - Quantity: ${problematicVar.available_quantity}`);
+          }
+        });
+        console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
+      }
       
       // Extract ERROR type causes
       const errors = validationError.cause?.filter((c: any) => c.type === 'error') || [];
@@ -1076,15 +1239,18 @@ serve(async (req) => {
       }
     }
 
-    console.log("✅ Validation successful, proceeding with item creation");
+    console.log("\n✅✅✅ VALIDAÇÃO BEM SUCEDIDA! ✅✅✅");
+    console.log("Prosseguindo com a criação do item...\n");
 
     // Log complete payload before creation
-    console.log("\n=== FINAL PAYLOAD BEING SENT TO MERCADO LIVRE ===");
+    console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
+    console.log("📤 PAYLOAD FINAL SENDO ENVIADO PARA MERCADO LIVRE");
+    console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
     console.log(JSON.stringify(payload, null, 2));
-    console.log("=== END OF PAYLOAD ===");
+    console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n");
 
     // 5. Create new item with automatic retry for title/family_name errors
-    console.log("\nCreating new item...");
+    console.log("🚀 Iniciando criação do item no Mercado Livre...");
     let createResponse = await fetch(`https://api.mercadolibre.com/items?access_token=${accessToken}`, {
       method: "POST",
       headers: {
@@ -1136,7 +1302,30 @@ serve(async (req) => {
 
     if (!createResponse.ok) {
       const createError = await createResponse.json();
-      console.error("Item creation failed:", JSON.stringify(createError, null, 2));
+      console.error('\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+      console.error('❌ FALHA NA CRIAÇÃO DO ITEM');
+      console.error('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+      console.error(JSON.stringify(createError, null, 2));
+      console.error('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
+      
+      // Check for variation-specific errors in creation
+      const causes = createError.cause || [];
+      const variationCreationErrors = causes.filter((c: any) => 
+        c.path?.includes('variation') || c.path?.includes('variations')
+      );
+      
+      if (variationCreationErrors.length > 0) {
+        console.error('🔍 ERROS ESPECÍFICOS EM VARIAÇÕES NA CRIAÇÃO:');
+        variationCreationErrors.forEach((err: any) => {
+          const varMatch = err.path?.match(/variations\[(\d+)\]/);
+          const varIndex = varMatch ? parseInt(varMatch[1]) : -1;
+          console.error(`  ❌ Variação ${varIndex >= 0 ? varIndex + 1 : 'desconhecida'}:`);
+          console.error(`     Path: ${err.path}`);
+          console.error(`     Code: ${err.code}`);
+          console.error(`     Message: ${err.message}`);
+        });
+        console.error('\n');
+      }
       
       let errorMessage = "Failed to create item: ";
       if (createError.message) {
@@ -1152,8 +1341,15 @@ serve(async (req) => {
     }
 
     const newItem = await createResponse.json();
-    console.log(`New item created successfully: ${newItem.id}`);
-    console.log(`Permalink: ${newItem.permalink || 'Not available'}`);
+    console.log('\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+    console.log('🎉 ITEM CRIADO COM SUCESSO! 🎉');
+    console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+    console.log(`📦 ID do novo item: ${newItem.id}`);
+    console.log(`🔗 Permalink: ${newItem.permalink || 'Não disponível'}`);
+    if (newItem.variations && newItem.variations.length > 0) {
+      console.log(`✅ Variações criadas: ${newItem.variations.length}`);
+    }
+    console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
 
     // 6. Add description if available
     if (description) {
