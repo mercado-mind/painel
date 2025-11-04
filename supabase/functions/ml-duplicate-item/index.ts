@@ -211,6 +211,13 @@ serve(async (req) => {
       itemData.variations.forEach((v: any, idx: number) => {
         console.log(`\n📍 Variação Original ${idx + 1}/${productInfo.variationCount}:`);
         
+        // Log SKU FIRST (most important)
+        if (v.seller_custom_field) {
+          console.log(`   🏷️  SKU: ${v.seller_custom_field}`);
+        } else {
+          console.log(`   ⚠️  SKU: Não encontrado na variação original`);
+        }
+        
         // Log combinations
         if (v.attribute_combinations && v.attribute_combinations.length > 0) {
           console.log(`   Combinações (${v.attribute_combinations.length}):`);
@@ -248,6 +255,15 @@ serve(async (req) => {
           console.log(`   Picture IDs: nenhuma foto específica`);
         }
       });
+      
+      // Summary check for SKUs
+      const variationsWithSKU = itemData.variations.filter((v: any) => v.seller_custom_field);
+      const variationsWithoutSKU = itemData.variations.length - variationsWithSKU.length;
+      if (variationsWithoutSKU > 0) {
+        console.log(`\n⚠️  AVISO: ${variationsWithoutSKU} de ${itemData.variations.length} variações não possuem SKU no item original`);
+      } else {
+        console.log(`\n✅ Todas as ${itemData.variations.length} variações possuem SKU`);
+      }
       console.log('\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
     } else {
       console.log('   Produto simples sem variações');
@@ -767,9 +783,12 @@ serve(async (req) => {
           console.log(`  ℹ️  Sem picture_ids específicas`);
         }
 
+        // Copy SKU (seller_custom_field) - CRÍTICO!
         if (variation.seller_custom_field) {
           varPayload.seller_custom_field = variation.seller_custom_field;
-          console.log(`  🏷️  Seller custom field: ${variation.seller_custom_field}`);
+          console.log(`  ✅ SKU copiado: ${variation.seller_custom_field}`);
+        } else {
+          console.log(`  ⚠️  AVISO: Variação original não possui SKU (seller_custom_field)`);
         }
 
         // Log final variation payload
@@ -777,6 +796,7 @@ serve(async (req) => {
         console.log(`     - ${varPayload.attribute_combinations.length} attribute_combinations`);
         console.log(`     - ${varPayload.attributes.length} attributes`);
         console.log(`     - ${varPayload.picture_ids?.length || 0} picture_ids`);
+        console.log(`     - SKU: ${varPayload.seller_custom_field || 'Não definido'}`);
 
         return varPayload;
       });
@@ -813,7 +833,8 @@ serve(async (req) => {
     }
 
     // ========== AUTO-CORRECTION LOOP WITH VALIDATION ==========
-    console.log("🔄 Starting auto-correction loop with validation...");
+    console.log("🔄 Starting validation...");
+    console.log(`⏱️  Processing ${payload.variations?.length || 0} variations - this may take a moment...`);
     
     // Log final payload before validation - with variations details
     console.log('\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
@@ -833,22 +854,26 @@ serve(async (req) => {
         console.log(`    - Combinations: ${v.attribute_combinations?.map((a: any) => `${a.id}=${a.value_name || a.value_id}`).join(', ')}`);
         console.log(`    - Attributes: ${v.attributes?.map((a: any) => a.id).join(', ')}`);
         console.log(`    - Price: ${v.price}, Quantity: ${v.available_quantity}`);
+        console.log(`    - SKU: ${v.seller_custom_field || '❌ NÃO DEFINIDO'}`);
+        console.log(`    - Pictures: ${v.picture_ids?.length || 0}`);
       });
     }
     
-    console.log('\n📄 JSON COMPLETO:');
-    console.log(JSON.stringify(payload, null, 2));
+    // Reduce JSON logging to avoid timeouts with many variations
+    console.log('\n📄 Payload summary logged above. Skipping full JSON to optimize performance.');
     console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
     
-    const MAX_ITERATIONS = 3;
+    const MAX_ITERATIONS = 2; // Reduced from 3 to avoid timeouts
     let validationSuccess = false;
     let finalMissingAttributes: any[] = [];
     let lastValidationErrors: any[] = [];
     let gtinErrorDetected = false;
     
     for (let iteration = 1; iteration <= MAX_ITERATIONS; iteration++) {
-      console.log(`\n📍 Validation iteration ${iteration}/${MAX_ITERATIONS}`);
-      console.log("Current payload attributes:", (payload.attributes || []).map((a: any) => `${a.id}=${a.value_name || a.value_id}`).join(', '));
+      console.log(`\n📍 Validation attempt ${iteration}/${MAX_ITERATIONS}`);
+      if (iteration === 1) {
+        console.log("Base attributes:", (payload.attributes || []).map((a: any) => a.id).join(', '));
+      }
       
       // Validate payload
       const validateResponse = await fetch("https://api.mercadolibre.com/items/validate", {
@@ -867,10 +892,8 @@ serve(async (req) => {
       }
 
       const validationError = await validateResponse.json();
-      console.log(`⚠️ Validation failed on iteration ${iteration}:`);
-      console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
-      console.log(JSON.stringify(validationError, null, 2));
-      console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+      console.log(`⚠️ Validation failed on attempt ${iteration}`);
+      console.log(`Error: ${validationError.message || 'Unknown error'}`);
       
       // Check for variation-specific errors
       const variationErrors = validationError.cause?.filter((c: any) => 
@@ -1242,11 +1265,10 @@ serve(async (req) => {
     console.log("\n✅✅✅ VALIDAÇÃO BEM SUCEDIDA! ✅✅✅");
     console.log("Prosseguindo com a criação do item...\n");
 
-    // Log complete payload before creation
+    // Log summary before creation (avoid full JSON to prevent timeout)
     console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-    console.log("📤 PAYLOAD FINAL SENDO ENVIADO PARA MERCADO LIVRE");
-    console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-    console.log(JSON.stringify(payload, null, 2));
+    console.log("📤 ENVIANDO PARA MERCADO LIVRE");
+    console.log(`Variações: ${payload.variations?.length || 0}`);
     console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n");
 
     // 5. Create new item with automatic retry for title/family_name errors
