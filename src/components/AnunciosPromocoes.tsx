@@ -180,11 +180,20 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const [addingToCampaigns, setAddingToCampaigns] = useState(false);
   const [campaignsForSelection, setCampaignsForSelection] = useState<any[]>([]);
 
-  // Bulk pricing dialog states
-  const [bulkPricingDialogOpen, setBulkPricingDialogOpen] = useState(false);
-  const [bulkPricingMode, setBulkPricingMode] = useState<'individual' | 'sku' | null>(null);
-  const [selectedItemsForBulkPricing, setSelectedItemsForBulkPricing] = useState<ListingItem[]>([]);
-  const [bulkPricingInProgress, setBulkPricingInProgress] = useState(false);
+  // Bulk pricing by SKU dialog states
+  const [skuPricingDialogOpen, setSkuPricingDialogOpen] = useState(false);
+  const [skuPricingInput, setSkuPricingInput] = useState("");
+  const [skuPricingItems, setSkuPricingItems] = useState<ListingItem[]>([]);
+  const [skuPricingSelectedItems, setSkuPricingSelectedItems] = useState<Set<string>>(new Set());
+  const [skuPricingMainItem, setSkuPricingMainItem] = useState<string | null>(null);
+  const [skuPricingStep, setSkuPricingStep] = useState<'input' | 'select' | 'pricing'>('input');
+  const [skuPricingLoading, setSkuPricingLoading] = useState(false);
+  
+  // SKU pricing calculation states
+  const [skuPricingCost, setSkuPricingCost] = useState("");
+  const [skuPricingFinalPrice, setSkuPricingFinalPrice] = useState("");
+  const [skuPricingResult, setSkuPricingResult] = useState<any>(null);
+  const [skuPricingCalculating, setSkuPricingCalculating] = useState(false);
 
   // Load current account and pricing data
   useEffect(() => {
@@ -842,99 +851,144 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     setPricingDialogOpen(true);
   };
 
-  const openBulkPricingDialog = () => {
-    setBulkPricingDialogOpen(true);
-    setBulkPricingMode(null);
-    setSelectedItemsForBulkPricing([]);
+  // SKU Pricing handlers
+  const openSkuPricingDialog = () => {
+    setSkuPricingDialogOpen(true);
+    setSkuPricingStep('input');
+    setSkuPricingInput("");
+    setSkuPricingItems([]);
+    setSkuPricingSelectedItems(new Set());
+    setSkuPricingMainItem(null);
+    setSkuPricingCost("");
+    setSkuPricingFinalPrice("");
+    setSkuPricingResult(null);
   };
 
-  const handleSelectBulkPricingMode = async (mode: 'individual' | 'sku') => {
-    setBulkPricingMode(mode);
-    setBulkPricingInProgress(true);
-
-    try {
-      if (mode === 'sku' && selectedItemForPricing) {
-        console.log('[BulkPricing] Selected item for SKU search:', selectedItemForPricing.id);
-
-        // Get item details to find SKU
-        const { data: itemDetailsData, error: itemDetailsError } = await supabase.functions.invoke('ml-get-item-details', {
-          body: {
-            owner_id: selectedOwnerId,
-            item_id: selectedItemForPricing.id
-          }
-        });
-
-        if (itemDetailsError) throw itemDetailsError;
-
-        console.log('[BulkPricing] Item details response:', itemDetailsData);
-
-        const attributes = itemDetailsData?.attributes ?? [];
-        const skuAttr = attributes.find((attr: any) => (
-          attr?.id?.toUpperCase?.() === 'SELLER_SKU' || attr?.name?.toUpperCase?.() === 'SKU'
-        ));
-        const sku = skuAttr?.value_name || (Array.isArray(skuAttr?.values) ? skuAttr.values[0]?.name : undefined) || itemDetailsData?.seller_custom_field || '';
-
-        console.log('[BulkPricing] Found SKU:', sku);
-
-        if (!sku) {
-          toast({
-            title: "Erro",
-            description: "Item não possui SKU",
-            variant: "destructive"
-          });
-          setBulkPricingInProgress(false);
-          setBulkPricingDialogOpen(false);
-          return;
-        }
-
-        // Get all items with same SKU
-        console.log('[BulkPricing] Searching for items with SKU:', sku);
-        const { data: skuData, error: skuError } = await supabase.functions.invoke('ml-get-items-by-sku', {
-          body: {
-            owner_id: selectedOwnerId,
-            sku: sku
-          }
-        });
-
-        if (skuError) throw skuError;
-
-        console.log('[BulkPricing] Items found with SKU:', skuData?.items?.length || 0);
-
-        const activeItems = (skuData.items || []).filter((item: any) => item.status === 'active');
-
-        console.log('[BulkPricing] Active items:', activeItems.length);
-
-        if (activeItems.length === 0) {
-          toast({
-            title: "Aviso",
-            description: "Nenhum item ativo encontrado com este SKU",
-            variant: "destructive"
-          });
-          setBulkPricingInProgress(false);
-          setBulkPricingDialogOpen(false);
-          return;
-        }
-
-        setSelectedItemsForBulkPricing(activeItems);
-      } else if (selectedItemForPricing) {
-        setSelectedItemsForBulkPricing([selectedItemForPricing]);
-      }
-    } catch (error: any) {
-      console.error("[BulkPricing] Error:", error);
+  const handleSearchSkuForPricing = async () => {
+    if (!skuPricingInput.trim()) {
       toast({
         title: "Erro",
+        description: "Por favor, insira um SKU",
+        variant: "destructive"
+      });
+      return;
+    }
+
+    setSkuPricingLoading(true);
+    try {
+      const { data, error } = await supabase.functions.invoke('ml-get-items-by-sku', {
+        body: {
+          owner_id: selectedOwnerId,
+          sku: skuPricingInput.trim()
+        }
+      });
+
+      if (error) throw error;
+
+      const activeItems = (data.items || []).filter((item: any) => item.status === 'active');
+
+      if (activeItems.length === 0) {
+        toast({
+          title: "Nenhum item encontrado",
+          description: "Não foram encontrados itens ativos com este SKU",
+          variant: "destructive"
+        });
+        return;
+      }
+
+      setSkuPricingItems(activeItems);
+      // Select all items by default
+      setSkuPricingSelectedItems(new Set(activeItems.map((item: any) => item.id)));
+      setSkuPricingStep('select');
+    } catch (error: any) {
+      console.error("Error searching SKU:", error);
+      toast({
+        title: "Erro ao buscar SKU",
         description: error.message,
         variant: "destructive"
       });
-      setBulkPricingInProgress(false);
-      setBulkPricingDialogOpen(false);
     } finally {
-      setBulkPricingInProgress(false);
+      setSkuPricingLoading(false);
     }
   };
 
-  const handleApplyBulkPricing = async () => {
-    if (!pricingCost || !pricingProductPrice || pricingMargin === null) {
+  const handleToggleSkuPricingItem = (itemId: string) => {
+    setSkuPricingSelectedItems(prev => {
+      const newSet = new Set(prev);
+      if (newSet.has(itemId)) {
+        newSet.delete(itemId);
+      } else {
+        newSet.add(itemId);
+      }
+      return newSet;
+    });
+  };
+
+  const handleContinueToSkuPricing = () => {
+    if (skuPricingSelectedItems.size === 0) {
+      toast({
+        title: "Erro",
+        description: "Selecione pelo menos um item",
+        variant: "destructive"
+      });
+      return;
+    }
+
+    if (!skuPricingMainItem) {
+      toast({
+        title: "Erro",
+        description: "Selecione o item principal",
+        variant: "destructive"
+      });
+      return;
+    }
+
+    setSkuPricingStep('pricing');
+  };
+
+  const handleCalculateSkuPricing = async () => {
+    if (!skuPricingMainItem || !skuPricingCost || !skuPricingFinalPrice) {
+      toast({
+        title: "Erro",
+        description: "Por favor, preencha o custo e o preço de venda",
+        variant: "destructive"
+      });
+      return;
+    }
+
+    setSkuPricingCalculating(true);
+    try {
+      const { data: calcData, error: calcError } = await supabase.functions.invoke('ml-calculate-pricing', {
+        body: {
+          item_id: skuPricingMainItem,
+          owner_id: selectedOwnerId,
+          promotional_price: parseFloat(skuPricingFinalPrice),
+          cost_price: parseFloat(skuPricingCost)
+        }
+      });
+
+      if (calcError) throw calcError;
+
+      setSkuPricingResult(calcData);
+
+      toast({
+        title: "Cálculo realizado",
+        description: "Precificação calculada com sucesso"
+      });
+    } catch (error: any) {
+      console.error("Error calculating pricing:", error);
+      toast({
+        title: "Erro ao calcular",
+        description: error.message,
+        variant: "destructive"
+      });
+    } finally {
+      setSkuPricingCalculating(false);
+    }
+  };
+
+  const handleApplySkuPricing = async () => {
+    if (!skuPricingResult) {
       toast({
         title: "Erro",
         description: "Por favor, calcule a precificação primeiro",
@@ -943,38 +997,29 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       return;
     }
 
-    setBulkPricingInProgress(true);
+    setSkuPricingLoading(true);
     try {
       let successCount = 0;
       let failCount = 0;
 
-      for (const item of selectedItemsForBulkPricing) {
+      const selectedItemsList = skuPricingItems.filter(item => 
+        skuPricingSelectedItems.has(item.id)
+      );
+
+      for (const item of selectedItemsList) {
         try {
-          // Calculate pricing for this item
-          const { data: calcData, error: calcError } = await supabase.functions.invoke('ml-calculate-pricing', {
-            body: {
-              item_id: item.id,
-              owner_id: selectedOwnerId,
-              promotional_price: parseFloat(pricingProductPrice),
-              cost_price: parseFloat(pricingCost)
-            }
-          });
-
-          if (calcError) throw calcError;
-
-          // Save pricing
           const { error } = await supabase
             .from('item_pricing')
             .upsert({
               item_id: item.id,
               owner_id: selectedOwnerId,
-              cost_price: parseFloat(pricingCost),
-              final_price: parseFloat(pricingProductPrice),
-              ml_fee: calcData.ml_fee,
-              tax_amount: calcData.tax_amount,
-              shipping_cost: calcData.shipping_cost,
-              profit: calcData.profit,
-              profit_margin: calcData.profit_margin
+              cost_price: parseFloat(skuPricingCost),
+              final_price: parseFloat(skuPricingFinalPrice),
+              ml_fee: skuPricingResult.ml_fee,
+              tax_amount: skuPricingResult.tax_amount,
+              shipping_cost: skuPricingResult.shipping_cost,
+              profit: skuPricingResult.profit,
+              profit_margin: skuPricingResult.profit_margin
             }, {
               onConflict: 'item_id,owner_id'
             });
@@ -987,7 +1032,6 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
           failCount++;
         }
 
-        // Small delay between requests
         await new Promise(resolve => setTimeout(resolve, 100));
       }
 
@@ -1008,16 +1052,16 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
         });
       }
 
-      setBulkPricingDialogOpen(false);
+      setSkuPricingDialogOpen(false);
     } catch (error: any) {
-      console.error("Error in bulk pricing:", error);
+      console.error("Error applying SKU pricing:", error);
       toast({
         title: "Erro ao aplicar precificação",
         description: error.message,
         variant: "destructive"
       });
     } finally {
-      setBulkPricingInProgress(false);
+      setSkuPricingLoading(false);
     }
   };
 
@@ -1716,36 +1760,34 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
         </TabsList>
 
         <TabsContent value="anuncios" className="space-y-4">
-          <div className="flex gap-2 mb-4">
-            <Select value={statusFilter} onValueChange={setStatusFilter}>
-              <SelectTrigger className="w-[180px]">
-                <SelectValue placeholder="Status" />
+          <div className="flex gap-2 mb-4 items-center">
+            {/* Unified Filter */}
+            <Select 
+              value={`${statusFilter}-${catalogFilter}-${sortOrder}`}
+              onValueChange={(value) => {
+                const [status, catalog, sort] = value.split('-');
+                setStatusFilter(status);
+                setCatalogFilter(catalog);
+                setSortOrder(sort);
+              }}
+            >
+              <SelectTrigger className="w-[200px]">
+                <SelectValue placeholder="Filtros" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">Todos</SelectItem>
-                <SelectItem value="active">Ativos</SelectItem>
-                <SelectItem value="paused">Inativos</SelectItem>
+                <SelectItem value="all-all-all">Todos</SelectItem>
+                <SelectItem value="active-all-all">Ativos</SelectItem>
+                <SelectItem value="paused-all-all">Inativos</SelectItem>
+                <SelectItem value="all-catalog-all">Catálogo</SelectItem>
+                <SelectItem value="all-non-catalog-all">Não Catálogo</SelectItem>
+                <SelectItem value="active-catalog-all">Ativos + Catálogo</SelectItem>
+                <SelectItem value="active-non-catalog-all">Ativos + Não Catálogo</SelectItem>
+                <SelectItem value="all-all-recent">Mais Recentes</SelectItem>
+                <SelectItem value="active-all-recent">Ativos + Mais Recentes</SelectItem>
               </SelectContent>
             </Select>
-            <Select value={catalogFilter} onValueChange={setCatalogFilter}>
-              <SelectTrigger className="w-[180px]">
-                <SelectValue placeholder="Catálogo" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">Todos</SelectItem>
-                <SelectItem value="catalog">Catálogo</SelectItem>
-                <SelectItem value="non-catalog">Não Catálogo</SelectItem>
-              </SelectContent>
-            </Select>
-            <Select value={sortOrder} onValueChange={setSortOrder}>
-              <SelectTrigger className="w-[180px]">
-                <SelectValue placeholder="Ordenar" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">Todos</SelectItem>
-                <SelectItem value="recent">Mais Recentes</SelectItem>
-              </SelectContent>
-            </Select>
+
+            {/* Search */}
             <div className="relative flex-1">
               <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
               <Input
@@ -1760,6 +1802,18 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                 </span>
               )}
             </div>
+
+            {/* SKU Pricing Button */}
+            <Button
+              variant="default"
+              onClick={openSkuPricingDialog}
+              className="whitespace-nowrap"
+            >
+              <DollarSign className="mr-2 h-4 w-4" />
+              Precificar por SKU
+            </Button>
+
+            {/* Refresh Button */}
             <Button
               variant="outline"
               size="icon"
@@ -1915,12 +1969,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                           Pausar
                         </DropdownMenuItem>
                       )}
-                      <DropdownMenuItem 
-                        onClick={() => {
-                          setSelectedItemForPricing(item);
-                          openBulkPricingDialog();
-                        }}
-                      >
+                      <DropdownMenuItem onClick={() => openPricingDialog(item)}>
                         <DollarSign className="mr-2 h-4 w-4" />
                         Precificação
                       </DropdownMenuItem>
@@ -2601,184 +2650,224 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
         </DialogContent>
       </Dialog>
 
-      <Dialog open={bulkPricingDialogOpen} onOpenChange={setBulkPricingDialogOpen}>
-        <DialogContent className="max-w-[95vw] sm:max-w-md md:max-w-lg max-h-[90vh] overflow-y-auto">
+      {/* SKU Pricing Dialog */}
+      <Dialog open={skuPricingDialogOpen} onOpenChange={setSkuPricingDialogOpen}>
+        <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle className="text-base sm:text-lg">Precificação</DialogTitle>
-            <DialogDescription className="text-xs sm:text-sm">
-              {!bulkPricingMode 
-                ? "Escolha como deseja aplicar a precificação"
-                : `${selectedItemsForBulkPricing.length} item(ns) selecionado(s)`
-              }
+            <DialogTitle>Precificar por SKU</DialogTitle>
+            <DialogDescription>
+              {skuPricingStep === 'input' && "Insira o SKU para buscar todos os itens relacionados"}
+              {skuPricingStep === 'select' && "Selecione os itens e escolha o item principal"}
+              {skuPricingStep === 'pricing' && "Configure a precificação"}
             </DialogDescription>
           </DialogHeader>
 
-          {!bulkPricingMode ? (
+          {skuPricingStep === 'input' && (
             <div className="space-y-4">
+              <div>
+                <Label htmlFor="skuInput">SKU</Label>
+                <Input
+                  id="skuInput"
+                  value={skuPricingInput}
+                  onChange={(e) => setSkuPricingInput(e.target.value)}
+                  placeholder="Digite o SKU"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      handleSearchSkuForPricing();
+                    }
+                  }}
+                />
+              </div>
               <Button 
-                onClick={() => handleSelectBulkPricingMode('individual')}
-                disabled={bulkPricingInProgress}
+                onClick={handleSearchSkuForPricing}
+                disabled={skuPricingLoading}
                 className="w-full"
-                variant="outline"
               >
-                {bulkPricingInProgress && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                Individual
-              </Button>
-              <Button 
-                onClick={() => handleSelectBulkPricingMode('sku')}
-                disabled={bulkPricingInProgress}
-                className="w-full"
-                variant="outline"
-              >
-                {bulkPricingInProgress && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                Por SKU
+                {skuPricingLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                Buscar Itens
               </Button>
             </div>
-          ) : (
+          )}
+
+          {skuPricingStep === 'select' && (
             <div className="space-y-4">
-              <div className="max-h-[200px] overflow-y-auto space-y-2">
-                {selectedItemsForBulkPricing.map((item) => {
-                  const pricingData = itemPricingData[item.id];
-                  return (
-                    <Card key={item.id} className="p-3">
-                      <div className="flex items-start gap-3">
-                        {item.thumbnail && (
-                          <img 
-                            src={item.thumbnail} 
-                            alt={item.title} 
-                            className="w-12 h-12 object-cover rounded"
-                          />
-                        )}
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium truncate">{item.title}</p>
-                          <p className="text-xs text-muted-foreground">MLB: {item.id}</p>
-                          {item.sku && (
-                            <p className="text-xs text-muted-foreground">SKU: {item.sku}</p>
-                          )}
-                          {pricingData && (
-                            <div className="flex gap-3 mt-1">
-                              <span className="text-xs text-muted-foreground">
-                                Atual: R$ {pricingData.final_price?.toFixed(2) || '0.00'}
-                              </span>
-                              <span className="text-xs text-green-600">
-                                Margem: R$ {pricingData.profit?.toFixed(2) || '0.00'}
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </Card>
-                  );
-                })}
+              <div className="p-3 bg-muted rounded-lg">
+                <p className="text-sm font-medium">
+                  {skuPricingItems.length} item(ns) encontrado(s) com o SKU: {skuPricingInput}
+                </p>
+                <p className="text-xs text-muted-foreground mt-1">
+                  Selecione os itens que deseja precificar e escolha qual será o item principal
+                </p>
               </div>
 
-              <div className="space-y-4 pt-4 border-t">
-                <div>
-                  <Label htmlFor="bulkPricingCost">Custo do produto</Label>
-                  <Input
-                    id="bulkPricingCost"
-                    type="number"
-                    step="0.01"
-                    value={pricingCost}
-                    onChange={(e) => setPricingCost(e.target.value)}
-                    placeholder="0.00"
-                  />
-                </div>
-
-                <div>
-                  <Label htmlFor="bulkPricingPrice">Preço do produto</Label>
-                  <Input
-                    id="bulkPricingPrice"
-                    type="number"
-                    step="0.01"
-                    value={pricingProductPrice}
-                    onChange={(e) => setPricingProductPrice(e.target.value)}
-                    placeholder="0.00"
-                  />
-                </div>
-
-                <Button 
-                  onClick={handleCalculatePricing} 
-                  disabled={calculatingPricing || !pricingCost || !pricingProductPrice}
-                  className="w-full"
-                >
-                  {calculatingPricing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                  Calcular
-                </Button>
-
-                {pricingMargin !== null && (
-                  <div className="space-y-3">
-                    <div className="space-y-2 p-3 sm:p-4 rounded-lg bg-muted/50">
-                      <div className="flex justify-between items-center text-xs sm:text-sm">
-                        <span className="text-muted-foreground">Custo do produto</span>
-                        <span className="font-medium">R$ {parseFloat(pricingCost).toFixed(2)}</span>
+              <div className="space-y-2 max-h-[400px] overflow-y-auto">
+                {skuPricingItems.map((item) => (
+                  <Card key={item.id} className="p-3">
+                    <div className="flex items-start gap-3">
+                      <input
+                        type="checkbox"
+                        checked={skuPricingSelectedItems.has(item.id)}
+                        onChange={() => handleToggleSkuPricingItem(item.id)}
+                        className="mt-1"
+                      />
+                      {item.thumbnail && (
+                        <img 
+                          src={item.thumbnail} 
+                          alt={item.title} 
+                          className="w-16 h-16 object-cover rounded"
+                        />
+                      )}
+                      <div className="flex-1">
+                        <p className="text-sm font-medium">{item.title}</p>
+                        <p className="text-xs text-muted-foreground">MLB: {item.id}</p>
+                        {item.price && (
+                          <p className="text-xs text-muted-foreground">Preço: R$ {item.price.toFixed(2)}</p>
+                        )}
                       </div>
-                      <div className="flex justify-between items-center text-xs sm:text-sm">
-                        <span className="text-muted-foreground">Taxa ML</span>
-                        <span className="font-medium">R$ {pricingMlFee.toFixed(2)}</span>
-                      </div>
-                      <div className="flex justify-between items-center text-xs sm:text-sm">
-                        <span className="text-muted-foreground">Imposto ({currentAccount?.tax_rate || 0}%)</span>
-                        <span className="font-medium">R$ {pricingTaxAmount.toFixed(2)}</span>
-                      </div>
-                      <div className="flex justify-between items-center text-xs sm:text-sm">
-                        <span className="text-muted-foreground">Frete</span>
-                        <span className="font-medium">R$ {pricingShippingCost.toFixed(2)}</span>
-                      </div>
-                      <div className="border-t pt-2 mt-2">
-                        <div className="flex justify-between items-center">
-                          <span className="text-sm sm:text-base font-semibold text-destructive">Custos totais</span>
-                          <span className="font-bold text-destructive text-base sm:text-lg">
-                            R$ {(parseFloat(pricingCost) + pricingMlFee + pricingTaxAmount + pricingShippingCost).toFixed(2)}
-                          </span>
-                        </div>
-                      </div>
+                      <Button
+                        size="sm"
+                        variant={skuPricingMainItem === item.id ? "default" : "outline"}
+                        onClick={() => setSkuPricingMainItem(item.id)}
+                      >
+                        {skuPricingMainItem === item.id ? "Item Principal" : "Definir como Principal"}
+                      </Button>
                     </div>
+                  </Card>
+                ))}
+              </div>
 
-                    <div className="space-y-2 p-3 sm:p-4 rounded-lg bg-muted/50">
-                      <div className="flex justify-between items-center text-xs sm:text-sm">
-                        <span className="text-muted-foreground">Preço de venda</span>
-                        <span className="font-medium">R$ {parseFloat(pricingProductPrice).toFixed(2)}</span>
-                      </div>
-                      <div className="border-t pt-2 mt-2">
-                        <div className="flex justify-between items-center mb-2">
-                          <span className="text-sm sm:text-base font-semibold text-green-600">Margem de contribuição</span>
-                          <span className="font-bold text-green-600 text-base sm:text-lg">
-                            R$ {pricingProfit.toFixed(2)}
-                          </span>
-                        </div>
-                        <div className="flex justify-between items-center">
-                          <span className="text-xs sm:text-sm text-muted-foreground">Margem %</span>
-                          <span className={`text-sm sm:text-base font-semibold ${pricingMargin > 10 ? 'text-green-600' : 'text-orange-600'}`}>
-                            {pricingMargin.toFixed(1)}%
-                          </span>
-                        </div>
+              <div className="flex gap-2">
+                <Button 
+                  variant="outline"
+                  onClick={() => setSkuPricingStep('input')}
+                  className="flex-1"
+                >
+                  Voltar
+                </Button>
+                <Button 
+                  onClick={handleContinueToSkuPricing}
+                  disabled={skuPricingSelectedItems.size === 0 || !skuPricingMainItem}
+                  className="flex-1"
+                >
+                  Continuar
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {skuPricingStep === 'pricing' && (
+            <div className="space-y-4">
+              <div className="p-3 bg-muted rounded-lg">
+                <p className="text-sm font-medium">
+                  {skuPricingSelectedItems.size} item(ns) selecionado(s)
+                </p>
+                <p className="text-xs text-muted-foreground mt-1">
+                  A precificação será baseada no item principal
+                </p>
+              </div>
+
+              <div>
+                <Label htmlFor="skuCost">Custo do produto</Label>
+                <Input
+                  id="skuCost"
+                  type="number"
+                  step="0.01"
+                  value={skuPricingCost}
+                  onChange={(e) => setSkuPricingCost(e.target.value)}
+                  placeholder="0.00"
+                />
+              </div>
+
+              <div>
+                <Label htmlFor="skuPrice">Preço de venda</Label>
+                <Input
+                  id="skuPrice"
+                  type="number"
+                  step="0.01"
+                  value={skuPricingFinalPrice}
+                  onChange={(e) => setSkuPricingFinalPrice(e.target.value)}
+                  placeholder="0.00"
+                />
+              </div>
+
+              <Button 
+                onClick={handleCalculateSkuPricing}
+                disabled={skuPricingCalculating || !skuPricingCost || !skuPricingFinalPrice}
+                className="w-full"
+              >
+                {skuPricingCalculating && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                Calcular Precificação
+              </Button>
+
+              {skuPricingResult && (
+                <div className="space-y-3">
+                  <div className="space-y-2 p-4 rounded-lg bg-muted/50">
+                    <div className="flex justify-between items-center text-sm">
+                      <span className="text-muted-foreground">Custo do produto</span>
+                      <span className="font-medium">R$ {parseFloat(skuPricingCost).toFixed(2)}</span>
+                    </div>
+                    <div className="flex justify-between items-center text-sm">
+                      <span className="text-muted-foreground">Taxa ML</span>
+                      <span className="font-medium">R$ {skuPricingResult.ml_fee.toFixed(2)}</span>
+                    </div>
+                    <div className="flex justify-between items-center text-sm">
+                      <span className="text-muted-foreground">Imposto ({currentAccount?.tax_rate || 0}%)</span>
+                      <span className="font-medium">R$ {skuPricingResult.tax_amount.toFixed(2)}</span>
+                    </div>
+                    <div className="flex justify-between items-center text-sm">
+                      <span className="text-muted-foreground">Frete</span>
+                      <span className="font-medium">R$ {skuPricingResult.shipping_cost.toFixed(2)}</span>
+                    </div>
+                    <div className="border-t pt-2 mt-2">
+                      <div className="flex justify-between items-center">
+                        <span className="font-semibold text-destructive">Custos totais</span>
+                        <span className="font-bold text-destructive text-lg">
+                          R$ {(parseFloat(skuPricingCost) + skuPricingResult.ml_fee + skuPricingResult.tax_amount + skuPricingResult.shipping_cost).toFixed(2)}
+                        </span>
                       </div>
                     </div>
                   </div>
-                )}
-              </div>
 
-              <DialogFooter className="flex-col sm:flex-row gap-2">
+                  <div className="space-y-2 p-4 rounded-lg bg-muted/50">
+                    <div className="flex justify-between items-center text-sm">
+                      <span className="text-muted-foreground">Preço de venda</span>
+                      <span className="font-medium">R$ {parseFloat(skuPricingFinalPrice).toFixed(2)}</span>
+                    </div>
+                    <div className="border-t pt-2 mt-2">
+                      <div className="flex justify-between items-center mb-2">
+                        <span className="font-semibold text-green-600">Margem de contribuição</span>
+                        <span className="font-bold text-green-600 text-lg">
+                          R$ {skuPricingResult.profit.toFixed(2)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between items-center">
+                        <span className="text-sm text-muted-foreground">Margem %</span>
+                        <span className={`text-base font-semibold ${skuPricingResult.profit_margin > 10 ? 'text-green-600' : 'text-orange-600'}`}>
+                          {skuPricingResult.profit_margin.toFixed(1)}%
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex gap-2">
                 <Button 
-                  variant="outline" 
-                  onClick={() => {
-                    setBulkPricingDialogOpen(false);
-                    setBulkPricingMode(null);
-                  }}
-                  className="w-full sm:w-auto"
+                  variant="outline"
+                  onClick={() => setSkuPricingStep('select')}
+                  className="flex-1"
                 >
-                  Cancelar
+                  Voltar
                 </Button>
                 <Button 
-                  onClick={handleApplyBulkPricing} 
-                  disabled={bulkPricingInProgress || !pricingCost || !pricingProductPrice || pricingMargin === null}
-                  className="w-full sm:w-auto"
+                  onClick={handleApplySkuPricing}
+                  disabled={skuPricingLoading || !skuPricingResult}
+                  className="flex-1"
                 >
-                  {bulkPricingInProgress && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                  {skuPricingLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                   Aplicar Precificação
                 </Button>
-              </DialogFooter>
+              </div>
             </div>
           )}
         </DialogContent>
