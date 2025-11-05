@@ -1544,34 +1544,37 @@ serve(async (req) => {
         console.error('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
       }
       
-      // Build a detailed error message
-      let errorMessage = `❌ Falha ao criar item no Mercado Livre\n\n`;
-      errorMessage += `📌 Motivo principal: ${createError.message || 'Erro desconhecido'}\n\n`;
+      // Build detailed error response for frontend
+      const errorDetails = causes.map((err: any, idx: number) => {
+        const varMatch = err.path?.match(/variations\[(\d+)\]/);
+        const varIndex = varMatch ? parseInt(varMatch[1]) : -1;
+        
+        return {
+          index: idx + 1,
+          variation_index: varIndex >= 0 ? varIndex + 1 : null,
+          path: err.path || 'N/A',
+          code: err.code || 'N/A',
+          message: err.message || 'N/A',
+          validation_errors: err.validation_field_errors || null
+        };
+      });
       
-      if (variationCreationErrors.length > 0) {
-        errorMessage += `⚠️  Foram encontrados ${variationCreationErrors.length} erro(s) relacionado(s) a variações:\n\n`;
-        variationCreationErrors.forEach((err: any, idx: number) => {
-          const varMatch = err.path?.match(/variations\[(\d+)\]/);
-          const varIndex = varMatch ? parseInt(varMatch[1]) : -1;
-          errorMessage += `  ${idx + 1}. Variação ${varIndex >= 0 ? '#' + (varIndex + 1) : 'desconhecida'}: ${err.message}\n`;
-          errorMessage += `     Código: ${err.code}\n`;
-          errorMessage += `     Caminho: ${err.path}\n\n`;
-        });
-      }
-      
-      if (causes.length > 0 && variationCreationErrors.length === 0) {
-        errorMessage += `📋 Detalhes dos erros:\n\n`;
-        causes.forEach((err: any, idx: number) => {
-          errorMessage += `  ${idx + 1}. ${err.message || 'Sem mensagem'}\n`;
-          errorMessage += `     Código: ${err.code || 'N/A'}\n`;
-          if (err.path) errorMessage += `     Caminho: ${err.path}\n`;
-          errorMessage += `\n`;
-        });
-      }
-      
-      errorMessage += `\n💡 Verifique os logs acima para mais detalhes técnicos.`;
-      
-      throw new Error(errorMessage);
+      // Return structured error to frontend
+      return new Response(
+        JSON.stringify({
+          error: 'Falha ao duplicar anúncio',
+          mercadolivre_error: createError.message || 'Erro desconhecido',
+          status: createResponse.status,
+          total_errors: causes.length,
+          variation_errors: variationCreationErrors.length,
+          details: errorDetails,
+          raw_error: createError // Include full error for debugging
+        }),
+        { 
+          status: 400, 
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' } 
+        }
+      );
     }
 
     const newItem = await createResponse.json();
@@ -1614,9 +1617,19 @@ serve(async (req) => {
     );
 
   } catch (error: any) {
-    console.error("Error in ml-duplicate-item:", error);
+    console.error('\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+    console.error('❌ ERRO CRÍTICO NA EDGE FUNCTION');
+    console.error('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+    console.error("Stack trace:", error.stack);
+    console.error("Error completo:", JSON.stringify(error, null, 2));
+    console.error('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
+    
     return new Response(
-      JSON.stringify({ error: error.message }),
+      JSON.stringify({ 
+        error: error.message,
+        error_type: 'internal_error',
+        stack: error.stack
+      }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }

@@ -788,20 +788,72 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     } catch (error: any) {
       console.error('Duplicate error:', error);
       
-      // Check if error has structured details
-      if (error.details || error.user_friendly_message) {
+      // Parse the error from the edge function
+      let errorData = error;
+      
+      // If error has a message that's JSON, try to parse it
+      if (typeof error.message === 'string') {
+        try {
+          errorData = JSON.parse(error.message);
+        } catch {
+          // Not JSON, use as is
+        }
+      }
+      
+      // Check if we have structured error data from Mercado Livre
+      if (errorData.details && Array.isArray(errorData.details)) {
+        // Build user-friendly error message
+        let errorMessage = `❌ ${errorData.mercadolivre_error || 'Erro ao duplicar anúncio'}\n\n`;
+        
+        if (errorData.variation_errors > 0) {
+          errorMessage += `⚠️  Foram encontrados ${errorData.variation_errors} erro(s) relacionado(s) a variações:\n\n`;
+        }
+        
+        const errorList = errorData.details.map((detail: any) => {
+          let msg = '';
+          if (detail.variation_index) {
+            msg = `• Variação #${detail.variation_index}: ${detail.message}`;
+          } else {
+            msg = `• ${detail.message}`;
+          }
+          if (detail.code && detail.code !== 'N/A') {
+            msg += ` (${detail.code})`;
+          }
+          return msg;
+        }).join('\n');
+        
+        errorMessage += errorList;
+        
+        if (errorData.total_errors > errorData.details.length) {
+          errorMessage += `\n\n... e mais ${errorData.total_errors - errorData.details.length} erro(s)`;
+        }
+        
+        // Show detailed error dialog
         setErrorDetails({
-          title: error.error || "Erro ao duplicar anúncio",
-          message: error.user_friendly_message || error.message || "Ocorreu um erro ao tentar duplicar o anúncio",
-          details: error.details || [],
-          canRetry: error.can_retry || false
+          title: "Erro ao duplicar anúncio",
+          message: errorMessage,
+          details: errorData.details.map((detail: any) => ({
+            code: detail.code,
+            user_friendly_message: detail.message,
+            suggested_action: detail.path || ''
+          })),
+          canRetry: false
+        });
+        setErrorDialogOpen(true);
+      } else if (errorData.details || errorData.user_friendly_message) {
+        // Old format (still supported for backward compatibility)
+        setErrorDetails({
+          title: errorData.error || "Erro ao duplicar anúncio",
+          message: errorData.user_friendly_message || errorData.message || "Ocorreu um erro ao tentar duplicar o anúncio",
+          details: errorData.details || [],
+          canRetry: errorData.can_retry || false
         });
         setErrorDialogOpen(true);
       } else {
         // Fallback to simple toast for generic errors
         toast({
           title: "Erro ao duplicar anúncio",
-          description: error.message || "Ocorreu um erro desconhecido",
+          description: errorData.mercadolivre_error || errorData.message || error.message || "Ocorreu um erro desconhecido",
           variant: "destructive",
         });
       }
