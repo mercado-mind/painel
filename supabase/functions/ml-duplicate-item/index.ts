@@ -34,7 +34,8 @@ function isConditionalActive(attrId: string, payload: any): boolean {
 function classifyAttribute(
   attrId: string, 
   attrDef: any, 
-  hasVariations: boolean
+  hasVariations: boolean,
+  isRequired: boolean = false
 ): 'GLOBAL' | 'VARIATION_COMBINATION' | 'VARIATION_SPECIFIC' | 'FORBIDDEN' {
   // 1. Atributos proibidos (nunca enviar)
   const forbiddenAttributes = [
@@ -53,7 +54,14 @@ function classifyAttribute(
     return 'FORBIDDEN';
   }
   
-  // 3. Se o anúncio TEM variações:
+  // 3. CRITICAL: Atributos obrigatórios SEMPRE devem estar no nível global
+  // Mesmo que sejam usados em variações, o ML exige que estejam na lista base
+  if (isRequired) {
+    console.log(`  ✅ ${attrId} é OBRIGATÓRIO - mantendo como GLOBAL`);
+    return 'GLOBAL';
+  }
+  
+  // 4. Se o anúncio TEM variações:
   if (hasVariations) {
     // Atributos de variação específica (vão em variations[].attributes)
     const variationSpecific = ['GTIN', 'SELLER_SKU', 'SIZE_GRID_ROW_ID'];
@@ -73,7 +81,7 @@ function classifyAttribute(
     }
   }
   
-  // 4. Atributos globais (safe para o nível attributes)
+  // 5. Atributos globais (safe para o nível attributes)
   return 'GLOBAL';
 }
 
@@ -580,7 +588,8 @@ serve(async (req) => {
       // Classificar e filtrar atributos
       const classifiedAttrs = itemData.attributes.map((attr: any) => {
         const attrDef = attrDefsMap.get(attr.id);
-        const classification = classifyAttribute(attr.id, attrDef, hasVariations);
+        const isRequired = requiredAttributesMap.has(attr.id);
+        const classification = classifyAttribute(attr.id, attrDef, hasVariations, isRequired);
         return { ...attr, classification };
       });
 
