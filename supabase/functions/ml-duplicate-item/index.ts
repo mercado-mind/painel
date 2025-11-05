@@ -1327,8 +1327,12 @@ serve(async (req) => {
       console.error('\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
       console.error('❌ FALHA NA CRIAÇÃO DO ITEM');
       console.error('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+      console.error(`📌 Mensagem principal: ${createError.message || 'Sem mensagem'}`);
+      console.error(`📌 Status HTTP: ${createResponse.status}`);
+      
+      // Log the full error object for debugging
+      console.error('\n🔍 DETALHES COMPLETOS DO ERRO:');
       console.error(JSON.stringify(createError, null, 2));
-      console.error('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
       
       // Check for variation-specific errors in creation
       const causes = createError.cause || [];
@@ -1337,27 +1341,76 @@ serve(async (req) => {
       );
       
       if (variationCreationErrors.length > 0) {
-        console.error('🔍 ERROS ESPECÍFICOS EM VARIAÇÕES NA CRIAÇÃO:');
-        variationCreationErrors.forEach((err: any) => {
+        console.error('\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+        console.error('⚠️  ERROS ESPECÍFICOS EM VARIAÇÕES NA CRIAÇÃO:');
+        console.error('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+        variationCreationErrors.forEach((err: any, idx: number) => {
           const varMatch = err.path?.match(/variations\[(\d+)\]/);
           const varIndex = varMatch ? parseInt(varMatch[1]) : -1;
-          console.error(`  ❌ Variação ${varIndex >= 0 ? varIndex + 1 : 'desconhecida'}:`);
-          console.error(`     Path: ${err.path}`);
-          console.error(`     Code: ${err.code}`);
-          console.error(`     Message: ${err.message}`);
+          console.error(`\n❌ ERRO ${idx + 1}/${variationCreationErrors.length}:`);
+          console.error(`   📍 Variação: ${varIndex >= 0 ? `#${varIndex + 1}` : 'desconhecida'}`);
+          console.error(`   📍 Caminho: ${err.path || 'não especificado'}`);
+          console.error(`   📍 Código: ${err.code || 'não especificado'}`);
+          console.error(`   📍 Mensagem: ${err.message || 'não especificado'}`);
+          
+          // Log the specific variation data if we can identify it
+          if (varIndex >= 0 && payload.variations && payload.variations[varIndex]) {
+            const problematicVar = payload.variations[varIndex];
+            console.error(`   📦 Dados da variação problemática:`);
+            console.error(`      - Combinations: ${JSON.stringify(problematicVar.attribute_combinations)}`);
+            console.error(`      - Attributes: ${JSON.stringify(problematicVar.attributes)}`);
+            console.error(`      - Price: ${problematicVar.price}`);
+            console.error(`      - Quantity: ${problematicVar.available_quantity}`);
+            console.error(`      - SKU: ${problematicVar.seller_custom_field || '❌ NÃO DEFINIDO'}`);
+            console.error(`      - Pictures: ${problematicVar.picture_ids?.length || 0} imagens`);
+          }
         });
-        console.error('\n');
+        console.error('\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
       }
       
-      let errorMessage = "Failed to create item: ";
-      if (createError.message) {
-        errorMessage += createError.message;
+      // Log ALL errors, not just variation-specific ones
+      if (causes.length > 0) {
+        console.error('\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+        console.error('📋 TODOS OS ERROS RETORNADOS PELO MERCADO LIVRE:');
+        console.error('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+        causes.forEach((err: any, idx: number) => {
+          console.error(`\n[${idx + 1}/${causes.length}]`);
+          console.error(`  Path: ${err.path || 'N/A'}`);
+          console.error(`  Code: ${err.code || 'N/A'}`);
+          console.error(`  Message: ${err.message || 'N/A'}`);
+          if (err.validation_field_errors) {
+            console.error(`  Validation errors: ${JSON.stringify(err.validation_field_errors)}`);
+          }
+        });
+        console.error('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n');
       }
-      if (createError.cause && createError.cause.length > 0) {
-        errorMessage += "\n" + createError.cause.map((c: any) => 
-          `${c.code}: ${c.message}`
-        ).join("\n");
+      
+      // Build a detailed error message
+      let errorMessage = `❌ Falha ao criar item no Mercado Livre\n\n`;
+      errorMessage += `📌 Motivo principal: ${createError.message || 'Erro desconhecido'}\n\n`;
+      
+      if (variationCreationErrors.length > 0) {
+        errorMessage += `⚠️  Foram encontrados ${variationCreationErrors.length} erro(s) relacionado(s) a variações:\n\n`;
+        variationCreationErrors.forEach((err: any, idx: number) => {
+          const varMatch = err.path?.match(/variations\[(\d+)\]/);
+          const varIndex = varMatch ? parseInt(varMatch[1]) : -1;
+          errorMessage += `  ${idx + 1}. Variação ${varIndex >= 0 ? '#' + (varIndex + 1) : 'desconhecida'}: ${err.message}\n`;
+          errorMessage += `     Código: ${err.code}\n`;
+          errorMessage += `     Caminho: ${err.path}\n\n`;
+        });
       }
+      
+      if (causes.length > 0 && variationCreationErrors.length === 0) {
+        errorMessage += `📋 Detalhes dos erros:\n\n`;
+        causes.forEach((err: any, idx: number) => {
+          errorMessage += `  ${idx + 1}. ${err.message || 'Sem mensagem'}\n`;
+          errorMessage += `     Código: ${err.code || 'N/A'}\n`;
+          if (err.path) errorMessage += `     Caminho: ${err.path}\n`;
+          errorMessage += `\n`;
+        });
+      }
+      
+      errorMessage += `\n💡 Verifique os logs acima para mais detalhes técnicos.`;
       
       throw new Error(errorMessage);
     }

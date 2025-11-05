@@ -134,6 +134,18 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const [loadingAllCampaigns, setLoadingAllCampaigns] = useState(false);
   const [selectedCampaignToDuplicate, setSelectedCampaignToDuplicate] = useState<any>(null);
   
+  // Create campaign dialog states
+  const [createCampaignDialogOpen, setCreateCampaignDialogOpen] = useState(false);
+  const [newCampaignName, setNewCampaignName] = useState("");
+  const [newCampaignStartDate, setNewCampaignStartDate] = useState("");
+  const [newCampaignEndDate, setNewCampaignEndDate] = useState("");
+  const [creatingCampaign, setCreatingCampaign] = useState(false);
+  
+  // Delete campaign states
+  const [deletingCampaignId, setDeletingCampaignId] = useState<string | null>(null);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [campaignToDelete, setCampaignToDelete] = useState<any>(null);
+  
   // Candidate items dialog
   const [candidateItemsDialogOpen, setCandidateItemsDialogOpen] = useState(false);
   const [selectedCampaignForCandidates, setSelectedCampaignForCandidates] = useState<any>(null);
@@ -354,6 +366,94 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const handleDuplicateCampaignClick = (campaign: any) => {
     setSelectedCampaignToDuplicate(campaign);
     setDuplicateCampaignOpen(true);
+  };
+
+  const handleCreateCampaign = async () => {
+    if (!newCampaignName || !newCampaignStartDate || !newCampaignEndDate) {
+      toast({
+        title: "Campos obrigatórios",
+        description: "Por favor, preencha todos os campos",
+        variant: "destructive"
+      });
+      return;
+    }
+
+    setCreatingCampaign(true);
+    try {
+      const { data, error } = await supabase.functions.invoke('ml-create-campaign', {
+        body: {
+          owner_id: selectedOwnerId,
+          name: newCampaignName,
+          start_date: newCampaignStartDate,
+          finish_date: newCampaignEndDate
+        }
+      });
+
+      if (error) throw error;
+
+      toast({
+        title: "Campanha criada!",
+        description: `Campanha "${newCampaignName}" criada com sucesso`
+      });
+
+      setCreateCampaignDialogOpen(false);
+      setNewCampaignName("");
+      setNewCampaignStartDate("");
+      setNewCampaignEndDate("");
+      
+      // Reload campaigns
+      await loadAllCampaigns();
+    } catch (error: any) {
+      console.error("Error creating campaign:", error);
+      toast({
+        title: "Erro ao criar campanha",
+        description: error.message,
+        variant: "destructive"
+      });
+    } finally {
+      setCreatingCampaign(false);
+    }
+  };
+
+  const handleDeleteCampaignClick = (campaign: any) => {
+    setCampaignToDelete(campaign);
+    setDeleteConfirmOpen(true);
+  };
+
+  const handleDeleteCampaign = async () => {
+    if (!campaignToDelete) return;
+
+    setDeletingCampaignId(campaignToDelete.id);
+    try {
+      const { data, error } = await supabase.functions.invoke('ml-delete-campaign', {
+        body: {
+          owner_id: selectedOwnerId,
+          campaign_id: campaignToDelete.id
+        }
+      });
+
+      if (error) throw error;
+
+      toast({
+        title: "Campanha excluída!",
+        description: `Campanha "${campaignToDelete.name}" foi excluída com sucesso`
+      });
+
+      setDeleteConfirmOpen(false);
+      setCampaignToDelete(null);
+      
+      // Reload campaigns
+      await loadAllCampaigns();
+    } catch (error: any) {
+      console.error("Error deleting campaign:", error);
+      toast({
+        title: "Erro ao excluir campanha",
+        description: error.message,
+        variant: "destructive"
+      });
+    } finally {
+      setDeletingCampaignId(null);
+    }
   };
 
   const handleViewCandidateItems = async (campaign: any) => {
@@ -1989,7 +2089,15 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
         </TabsContent>
 
         <TabsContent value="promocoes" className="space-y-4">
-          <div className="flex justify-end mb-4">
+          <div className="flex justify-between items-center mb-4">
+            <Button
+              onClick={() => setCreateCampaignDialogOpen(true)}
+              className="gap-2"
+            >
+              <Plus className="h-4 w-4" />
+              Criar Campanha
+            </Button>
+            
             <Button
               variant="outline"
               size="icon"
@@ -2044,6 +2152,19 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                           {campaign.promotion_type || "Tradicional"}
                         </Badge>
                       </div>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => handleDeleteCampaignClick(campaign)}
+                        disabled={deletingCampaignId === campaign.id}
+                        className="h-8 w-8"
+                      >
+                        {deletingCampaignId === campaign.id ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Trash2 className="h-4 w-4 text-destructive" />
+                        )}
+                      </Button>
                     </div>
                   </CardHeader>
                   <CardContent className="space-y-3">
@@ -2872,6 +2993,82 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
           )}
         </DialogContent>
       </Dialog>
+
+      <Dialog open={createCampaignDialogOpen} onOpenChange={setCreateCampaignDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Criar Nova Campanha</DialogTitle>
+            <DialogDescription>
+              Preencha os dados da nova campanha de promoção
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div>
+              <Label htmlFor="campaignName">Nome da Campanha</Label>
+              <Input
+                id="campaignName"
+                value={newCampaignName}
+                onChange={(e) => setNewCampaignName(e.target.value)}
+                placeholder="Ex: Black Friday 2024"
+              />
+            </div>
+            <div>
+              <Label htmlFor="startDate">Data de Início</Label>
+              <Input
+                id="startDate"
+                type="datetime-local"
+                value={newCampaignStartDate}
+                onChange={(e) => setNewCampaignStartDate(e.target.value)}
+              />
+            </div>
+            <div>
+              <Label htmlFor="endDate">Data de Término</Label>
+              <Input
+                id="endDate"
+                type="datetime-local"
+                value={newCampaignEndDate}
+                onChange={(e) => setNewCampaignEndDate(e.target.value)}
+              />
+            </div>
+            <DialogFooter>
+              <Button 
+                variant="outline"
+                onClick={() => setCreateCampaignDialogOpen(false)}
+                disabled={creatingCampaign}
+              >
+                Cancelar
+              </Button>
+              <Button 
+                onClick={handleCreateCampaign}
+                disabled={creatingCampaign || !newCampaignName || !newCampaignStartDate || !newCampaignEndDate}
+              >
+                {creatingCampaign && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                Criar Campanha
+              </Button>
+            </DialogFooter>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={deleteConfirmOpen} onOpenChange={setDeleteConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Confirmar Exclusão</AlertDialogTitle>
+            <AlertDialogDescription>
+              Tem certeza que deseja excluir a campanha "{campaignToDelete?.name}"? Esta ação não pode ser desfeita.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleDeleteCampaign}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              Excluir
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   );
 }

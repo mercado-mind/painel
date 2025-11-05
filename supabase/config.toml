@@ -77,3 +77,21 @@ verify_jwt = false
 
 [functions.ml-get-item-details]
 verify_jwt = false
+
+[functions.ml-delete-campaign]
+verify_jwt = false
+
+[functions.ml-calculate-pricing]
+verify_jwt = false
+
+[functions.ml-process-bulk-pricing]
+verify_jwt = false
+
+[functions.ml-get-item-price]
+verify_jwt = false
+
+[functions.ml-update-client]
+verify_jwt = false
+
+[functions.ml-get-promotion-validation]
+verify_jwt = false
