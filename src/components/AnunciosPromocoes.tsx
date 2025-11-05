@@ -87,22 +87,9 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   
   const [duplicateDialogOpen, setDuplicateDialogOpen] = useState(false);
   const [duplicateNewTitle, setDuplicateNewTitle] = useState("");
-  const [duplicateGtin, setDuplicateGtin] = useState("");
+  const [duplicateSku, setDuplicateSku] = useState("");
   const [duplicateLongTail, setDuplicateLongTail] = useState("");
   const [itemToDuplicate, setItemToDuplicate] = useState<ListingItem | null>(null);
-  
-  // Function to generate Brazilian GTIN (13 digits starting with 789)
-  const generateGTIN = () => {
-    // Generate 10 random digits
-    const randomDigits = Math.floor(Math.random() * 10000000000).toString().padStart(10, '0');
-    // Start with 789 (Brazil prefix) + 10 random digits = 13 digits total
-    const gtin = '789' + randomDigits;
-    setDuplicateGtin(gtin);
-    toast({
-      title: "GTIN gerado",
-      description: `Código GTIN: ${gtin}`,
-    });
-  };
   
   const [addToCampaignDialogOpen, setAddToCampaignDialogOpen] = useState(false);
   const [campaigns, setCampaigns] = useState<any[]>([]);
@@ -764,24 +751,24 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const openDuplicateDialog = (item: ListingItem) => {
     setItemToDuplicate(item);
     setDuplicateNewTitle(`Cópia de ${item.title}`);
-    setDuplicateGtin("");
+    setDuplicateSku("");
     setDuplicateLongTail("");
     setDuplicateDialogOpen(true);
   };
 
   const handleDuplicate = async (retryWithoutGtin = false) => {
-    if (!itemToDuplicate) return;
+    if (!itemToDuplicate || !duplicateNewTitle) return;
     
     setLoading(true);
     try {
-      // Always generate GTIN automatically - don't send ignore_gtin flag
       const { data, error } = await supabase.functions.invoke("ml-duplicate-item", {
         body: {
           owner_id: selectedOwnerId,
           item_id: itemToDuplicate.id,
           new_title: duplicateNewTitle,
+          custom_sku: duplicateSku,
           long_tail: duplicateLongTail,
-          ignore_gtin: retryWithoutGtin, // Only ignore GTIN on retry
+          ignore_gtin: retryWithoutGtin,
         },
       });
 
@@ -2441,25 +2428,16 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
               />
             </div>
             <div>
-              <Label htmlFor="gtin">GTIN (Opcional)</Label>
-              <div className="flex gap-2">
-                <Input
-                  id="gtin"
-                  placeholder="Código de barras (13 dígitos)"
-                  value={duplicateGtin}
-                  onChange={(e) => setDuplicateGtin(e.target.value)}
-                  maxLength={13}
-                  className="flex-1"
-                />
-                <Button 
-                  type="button"
-                  variant="outline"
-                  onClick={generateGTIN}
-                  className="shrink-0"
-                >
-                  Gerar GTIN
-                </Button>
-              </div>
+              <Label htmlFor="sku">SKU</Label>
+              <Input
+                id="sku"
+                placeholder="Digite o SKU do produto"
+                value={duplicateSku}
+                onChange={(e) => setDuplicateSku(e.target.value)}
+              />
+              <p className="text-xs text-muted-foreground mt-1">
+                SKU será adicionado a todas as variações do anúncio duplicado
+              </p>
             </div>
             <div>
               <Label htmlFor="longTail">Calda Longa</Label>
@@ -2759,6 +2737,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
             <Button variant="outline" onClick={() => setPricingDialogOpen(false)} className="w-full sm:w-auto">
               Cancelar
             </Button>
+            {/* Botão temporariamente oculto - funcionalidade mantida para futuro uso
             <Button 
               onClick={handleSavePricing} 
               disabled={savingPricing || !pricingCost || !pricingProductPrice}
@@ -2767,6 +2746,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
               {savingPricing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Adicionar na Campanha
             </Button>
+            */}
           </DialogFooter>
         </DialogContent>
       </Dialog>

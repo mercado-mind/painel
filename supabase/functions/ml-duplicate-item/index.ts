@@ -36,13 +36,13 @@ serve(async (req) => {
   }
 
   try {
-    const { owner_id, item_id, new_title, gtin, manual_attributes, long_tail, ignore_gtin } = await req.json();
+    const { owner_id, item_id, new_title, gtin, custom_sku, manual_attributes, long_tail, ignore_gtin } = await req.json();
 
     if (!owner_id || !item_id || !new_title) {
       throw new Error("owner_id, item_id, and new_title are required");
     }
 
-    console.log(`Duplicating item ${item_id} with new title: ${new_title}`, manual_attributes ? 'with manual attributes' : '', long_tail ? `with long_tail: ${long_tail}` : '', ignore_gtin ? 'IGNORING GTIN' : '');
+    console.log(`Duplicating item ${item_id} with new title: ${new_title}`, manual_attributes ? 'with manual attributes' : '', long_tail ? `with long_tail: ${long_tail}` : '', custom_sku ? `with custom SKU: ${custom_sku}` : '', ignore_gtin ? 'IGNORING GTIN' : '');
 
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
@@ -783,12 +783,15 @@ serve(async (req) => {
           console.log(`  ℹ️  Sem picture_ids específicas`);
         }
 
-        // Copy SKU (seller_custom_field) - CRÍTICO!
-        if (variation.seller_custom_field) {
+        // Copy or use custom SKU (seller_custom_field) - CRÍTICO!
+        if (custom_sku && typeof custom_sku === 'string' && custom_sku.trim().length > 0) {
+          varPayload.seller_custom_field = custom_sku.trim();
+          console.log(`  ✅ SKU customizado aplicado: ${custom_sku.trim()}`);
+        } else if (variation.seller_custom_field) {
           varPayload.seller_custom_field = variation.seller_custom_field;
-          console.log(`  ✅ SKU copiado: ${variation.seller_custom_field}`);
+          console.log(`  ✅ SKU copiado do original: ${variation.seller_custom_field}`);
         } else {
-          console.log(`  ⚠️  AVISO: Variação original não possui SKU (seller_custom_field)`);
+          console.log(`  ⚠️  AVISO: Nenhum SKU disponível (nem custom_sku nem seller_custom_field original)`);
         }
 
         // Log final variation payload
@@ -828,8 +831,13 @@ serve(async (req) => {
       payload.warranty = itemData.warranty;
     }
 
-    if (itemData.seller_custom_field) {
+    // Use custom SKU if provided, otherwise copy from original
+    if (custom_sku && typeof custom_sku === 'string' && custom_sku.trim().length > 0) {
+      payload.seller_custom_field = custom_sku.trim();
+      console.log(`✅ SKU customizado aplicado ao item base: ${custom_sku.trim()}`);
+    } else if (itemData.seller_custom_field) {
       payload.seller_custom_field = itemData.seller_custom_field;
+      console.log(`✅ SKU copiado do item original: ${itemData.seller_custom_field}`);
     }
 
     // ========== AUTO-CORRECTION LOOP WITH VALIDATION ==========
