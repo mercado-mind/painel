@@ -64,11 +64,50 @@ Deno.serve(async (req) => {
     const itemData = await itemResponse.json();
     console.log(`[ml-get-item-details] Item fetched successfully, has ${itemData.attributes?.length || 0} attributes`);
 
-    const skuAttribute = itemData.attributes?.find((attr: any) => attr.id === 'SELLER_SKU');
-    console.log(`[ml-get-item-details] SKU attribute found:`, skuAttribute ? `${skuAttribute.value_name}` : 'none');
+    // Process SKU information based on variations
+    let skuInputs = [];
+    let hasVariations = false;
+
+    if (itemData.variations && itemData.variations.length > 0) {
+      // Product has variations - map each variation with its name
+      console.log(`[ml-get-item-details] Product has ${itemData.variations.length} variations`);
+      hasVariations = true;
+      
+      skuInputs = itemData.variations.map((variation: any) => {
+        // Build variation name from attribute_combinations
+        const name = variation.attribute_combinations
+          ?.map((attr: any) => attr.value_name)
+          .join(' / ') || `Variação ${variation.id}`;
+        
+        return {
+          id: variation.id,
+          name: name
+        };
+      });
+    } else {
+      // Product without variations - use SELLER_SKU from attributes
+      console.log(`[ml-get-item-details] Product has no variations`);
+      hasVariations = false;
+      
+      const skuAttribute = itemData.attributes?.find((attr: any) => attr.id === 'SELLER_SKU');
+      const sku = skuAttribute?.value_name || '';
+      console.log(`[ml-get-item-details] SKU attribute found:`, sku || 'none');
+      
+      skuInputs = [{
+        id: itemData.id,
+        name: itemData.title,
+        sku: sku
+      }];
+    }
+
+    const response = {
+      ...itemData,
+      sku_inputs: skuInputs,
+      has_variations: hasVariations
+    };
 
     return new Response(
-      JSON.stringify(itemData),
+      JSON.stringify(response),
       { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   } catch (error: any) {

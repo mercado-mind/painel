@@ -81,20 +81,22 @@ serve(async (req) => {
     console.log('Price data:', priceData);
 
     // Find the lowest price among all prices (standard and promotion)
-    let lowestPrice = 0;
+    let lowestPrice = null;
     
-    if (Array.isArray(priceData)) {
-      // Response is an array with item data
-      const itemPrices = priceData[0]?.prices || [];
-      if (itemPrices.length > 0) {
-        lowestPrice = Math.min(...itemPrices.map((p: any) => p.amount));
+    // The API returns an array with one object containing the prices
+    if (Array.isArray(priceData) && priceData.length > 0) {
+      const itemData = priceData[0];
+      if (itemData.prices && Array.isArray(itemData.prices) && itemData.prices.length > 0) {
+        const prices = itemData.prices.map((p: any) => p.amount).filter((amount: number) => amount > 0);
+        if (prices.length > 0) {
+          lowestPrice = Math.min(...prices);
+        }
       }
-    } else if (priceData.prices && Array.isArray(priceData.prices)) {
-      // Response has prices array directly
-      lowestPrice = Math.min(...priceData.prices.map((p: any) => p.amount));
-    } else if (priceData.amount) {
-      // Single price object
-      lowestPrice = priceData.amount;
+    }
+
+    if (lowestPrice === null) {
+      console.log('No valid price found');
+      throw new Error('Nenhum preço válido encontrado para este item');
     }
 
     console.log('Lowest price found:', lowestPrice);

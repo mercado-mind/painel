@@ -90,7 +90,8 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const [duplicateSku, setDuplicateSku] = useState("");
   const [duplicateLongTail, setDuplicateLongTail] = useState("");
   const [itemToDuplicate, setItemToDuplicate] = useState<ListingItem | null>(null);
-  const [itemVariations, setItemVariations] = useState<any[]>([]);
+  const [skuInputs, setSkuInputs] = useState<Array<{id: string | number, name: string, sku?: string}>>([]);
+  const [hasVariations, setHasVariations] = useState(false);
   const [variationSkus, setVariationSkus] = useState<Record<string, string>>({});
   const [loadingItemDetails, setLoadingItemDetails] = useState(false);
   
@@ -756,11 +757,12 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     setDuplicateNewTitle(`Cópia de ${item.title}`);
     setDuplicateSku("");
     setDuplicateLongTail("");
-    setItemVariations([]);
+    setSkuInputs([]);
+    setHasVariations(false);
     setVariationSkus({});
     setDuplicateDialogOpen(true);
     
-    // Load item details to get variations
+    // Load item details to get variations and SKU info
     setLoadingItemDetails(true);
     try {
       const { data, error } = await supabase.functions.invoke("ml-get-item-details", {
@@ -772,19 +774,23 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
       if (error) throw error;
 
-      if (data?.item?.variations && Array.isArray(data.item.variations) && data.item.variations.length > 0) {
-        setItemVariations(data.item.variations);
-        // Initialize SKU inputs for each variation
-        const skuMap: Record<string, string> = {};
-        data.item.variations.forEach((variation: any) => {
-          skuMap[variation.id] = "";
-        });
-        setVariationSkus(skuMap);
-      } else {
-        // No variations, use the SKU from attributes if available
-        const skuAttribute = data?.item?.attributes?.find((attr: any) => attr.id === "SELLER_SKU");
-        if (skuAttribute) {
-          setDuplicateSku(skuAttribute.value_name || "");
+      // Process the new sku_inputs structure
+      if (data?.sku_inputs && data?.has_variations !== undefined) {
+        setSkuInputs(data.sku_inputs);
+        setHasVariations(data.has_variations);
+        
+        if (data.has_variations) {
+          // Initialize variation SKUs for input
+          const skuMap: Record<string, string> = {};
+          data.sku_inputs.forEach((input: any) => {
+            skuMap[input.id] = "";
+          });
+          setVariationSkus(skuMap);
+          setDuplicateSku(""); // Clear single SKU field
+        } else {
+          // Use existing SKU from item (no input needed)
+          setVariationSkus({});
+          setDuplicateSku(data.sku_inputs[0]?.sku || "");
         }
       }
     } catch (error: any) {
@@ -813,7 +819,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       };
 
       // If item has variations, send variation SKUs
-      if (itemVariations.length > 0) {
+      if (hasVariations) {
         requestBody.variation_skus = variationSkus;
       } else {
         // If no variations, send single SKU
@@ -2537,52 +2543,33 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                 <Loader2 className="h-6 w-6 animate-spin" />
                 <span className="ml-2 text-sm text-muted-foreground">Carregando detalhes do item...</span>
               </div>
-            ) : itemVariations.length > 0 ? (
+            ) : hasVariations ? (
               <div className="space-y-3">
                 <Label>SKUs das Variações</Label>
                 <div className="space-y-2 max-h-[300px] overflow-y-auto border rounded-md p-3">
-                  {itemVariations.map((variation: any) => {
-                    const combinationNames = variation.attribute_combinations
-                      ?.map((attr: any) => attr.value_name)
-                      .join(" - ") || "Variação";
-                    
-                    return (
-                      <div key={variation.id} className="space-y-1">
-                        <Label htmlFor={`sku-${variation.id}`} className="text-sm font-medium">
-                          {combinationNames}
-                        </Label>
-                        <Input
-                          id={`sku-${variation.id}`}
-                          placeholder="Digite o SKU"
-                          value={variationSkus[variation.id] || ""}
-                          onChange={(e) => setVariationSkus(prev => ({
-                            ...prev,
-                            [variation.id]: e.target.value
-                          }))}
-                          className="text-sm"
-                        />
-                      </div>
-                    );
-                  })}
+                  {skuInputs.map((input) => (
+                    <div key={input.id} className="space-y-1">
+                      <Label htmlFor={`sku-${input.id}`} className="text-sm font-medium">
+                        {input.name}
+                      </Label>
+                      <Input
+                        id={`sku-${input.id}`}
+                        placeholder="Digite o SKU"
+                        value={variationSkus[input.id] || ""}
+                        onChange={(e) => setVariationSkus(prev => ({
+                          ...prev,
+                          [input.id]: e.target.value
+                        }))}
+                        className="text-sm"
+                      />
+                    </div>
+                  ))}
                 </div>
                 <p className="text-xs text-muted-foreground">
                   Cada variação terá seu próprio SKU
                 </p>
               </div>
-            ) : (
-              <div>
-                <Label htmlFor="sku">SKU</Label>
-                <Input
-                  id="sku"
-                  placeholder="Digite o SKU"
-                  value={duplicateSku}
-                  onChange={(e) => setDuplicateSku(e.target.value)}
-                />
-                <p className="text-xs text-muted-foreground mt-1">
-                  Este item não possui variações
-                </p>
-              </div>
-            )}
+            ) : null}
 
             <div>
               <Label htmlFor="longTail">Calda Longa</Label>
