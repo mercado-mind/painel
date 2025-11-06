@@ -17,7 +17,11 @@ serve(async (req) => {
       throw new Error("owner_id is required");
     }
 
-    const clientId = "7078539183895729";
+    const clientId = Deno.env.get('ML_CLIENT_ID');
+    if (!clientId) {
+      throw new Error('ML_CLIENT_ID not configured');
+    }
+    
     const redirectUri = encodeURIComponent("https://cesatohbarlbsfohtedh.supabase.co/functions/v1/ml-oauth-callback");
     const authUrl = `https://auth.mercadolivre.com.br/authorization?response_type=code&client_id=${clientId}&redirect_uri=${redirectUri}&prompt=login&state=${owner_id}`;
     

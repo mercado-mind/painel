@@ -31,8 +31,14 @@ serve(async (req) => {
     console.log("Exchanging code for tokens...");
 
     // Exchange code for access token
-    const clientId = "7078539183895729";
-    const clientSecret = "NnvV3w0ihK1GfWLHVI9a4GkYWrpCw1ry";
+    const clientId = Deno.env.get('ML_CLIENT_ID');
+    const clientSecret = Deno.env.get('ML_CLIENT_SECRET');
+    
+    if (!clientId || !clientSecret) {
+      console.error('ML_CLIENT_ID or ML_CLIENT_SECRET not configured');
+      return Response.redirect(`${frontendUrl}/obrigado?auth=failed`, 302);
+    }
+    
     const redirectUri = "https://cesatohbarlbsfohtedh.supabase.co/functions/v1/ml-oauth-callback";
 
     const tokenResponse = await fetch("https://api.mercadolibre.com/oauth/token", {

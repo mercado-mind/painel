@@ -63,8 +63,12 @@ serve(async (req) => {
 
     console.log("Refresh token decrypted successfully, length:", decryptedRefreshToken.length);
 
-    const clientId = "7078539183895729";
-    const clientSecret = "NnvV3w0ihK1GfWLHVI9a4GkYWrpCw1ry";
+    const clientId = Deno.env.get('ML_CLIENT_ID');
+    const clientSecret = Deno.env.get('ML_CLIENT_SECRET');
+    
+    if (!clientId || !clientSecret) {
+      throw new Error('ML_CLIENT_ID or ML_CLIENT_SECRET not configured');
+    }
 
     // Refresh the access token
     const tokenResponse = await fetch("https://api.mercadolibre.com/oauth/token", {
