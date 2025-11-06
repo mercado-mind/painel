@@ -90,6 +90,9 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const [duplicateSku, setDuplicateSku] = useState("");
   const [duplicateLongTail, setDuplicateLongTail] = useState("");
   const [itemToDuplicate, setItemToDuplicate] = useState<ListingItem | null>(null);
+  const [itemVariations, setItemVariations] = useState<any[]>([]);
+  const [variationSkus, setVariationSkus] = useState<Record<string, string>>({});
+  const [loadingItemDetails, setLoadingItemDetails] = useState(false);
   
   const [addToCampaignDialogOpen, setAddToCampaignDialogOpen] = useState(false);
   const [campaigns, setCampaigns] = useState<any[]>([]);
@@ -748,12 +751,52 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     setEditDialogOpen(true);
   };
 
-  const openDuplicateDialog = (item: ListingItem) => {
+  const openDuplicateDialog = async (item: ListingItem) => {
     setItemToDuplicate(item);
     setDuplicateNewTitle(`Cópia de ${item.title}`);
     setDuplicateSku("");
     setDuplicateLongTail("");
+    setItemVariations([]);
+    setVariationSkus({});
     setDuplicateDialogOpen(true);
+    
+    // Load item details to get variations
+    setLoadingItemDetails(true);
+    try {
+      const { data, error } = await supabase.functions.invoke("ml-get-item-details", {
+        body: {
+          owner_id: selectedOwnerId,
+          item_id: item.id,
+        },
+      });
+
+      if (error) throw error;
+
+      if (data?.item?.variations && Array.isArray(data.item.variations) && data.item.variations.length > 0) {
+        setItemVariations(data.item.variations);
+        // Initialize SKU inputs for each variation
+        const skuMap: Record<string, string> = {};
+        data.item.variations.forEach((variation: any) => {
+          skuMap[variation.id] = "";
+        });
+        setVariationSkus(skuMap);
+      } else {
+        // No variations, use the SKU from attributes if available
+        const skuAttribute = data?.item?.attributes?.find((attr: any) => attr.id === "SELLER_SKU");
+        if (skuAttribute) {
+          setDuplicateSku(skuAttribute.value_name || "");
+        }
+      }
+    } catch (error: any) {
+      console.error("Error loading item details:", error);
+      toast({
+        title: "Erro ao carregar detalhes do item",
+        description: error.message,
+        variant: "destructive",
+      });
+    } finally {
+      setLoadingItemDetails(false);
+    }
   };
 
   const handleDuplicate = async (retryWithoutGtin = false) => {
@@ -761,15 +804,24 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     
     setLoading(true);
     try {
+      const requestBody: any = {
+        owner_id: selectedOwnerId,
+        item_id: itemToDuplicate.id,
+        new_title: duplicateNewTitle,
+        long_tail: duplicateLongTail,
+        ignore_gtin: retryWithoutGtin,
+      };
+
+      // If item has variations, send variation SKUs
+      if (itemVariations.length > 0) {
+        requestBody.variation_skus = variationSkus;
+      } else {
+        // If no variations, send single SKU
+        requestBody.custom_sku = duplicateSku;
+      }
+
       const { data, error } = await supabase.functions.invoke("ml-duplicate-item", {
-        body: {
-          owner_id: selectedOwnerId,
-          item_id: itemToDuplicate.id,
-          new_title: duplicateNewTitle,
-          custom_sku: duplicateSku,
-          long_tail: duplicateLongTail,
-          ignore_gtin: retryWithoutGtin,
-        },
+        body: requestBody,
       });
 
       if (error) throw error;
@@ -2463,7 +2515,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       </Dialog>
 
       <Dialog open={duplicateDialogOpen} onOpenChange={setDuplicateDialogOpen}>
-        <DialogContent>
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Duplicar Anúncio</DialogTitle>
             <DialogDescription>
@@ -2479,18 +2531,46 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                 onChange={(e) => setDuplicateNewTitle(e.target.value)}
               />
             </div>
-            <div>
-              <Label htmlFor="sku">SKU</Label>
-              <Input
-                id="sku"
-                placeholder="Digite o SKU do produto"
-                value={duplicateSku}
-                onChange={(e) => setDuplicateSku(e.target.value)}
-              />
-              <p className="text-xs text-muted-foreground mt-1">
-                SKU será adicionado a todas as variações do anúncio duplicado
-              </p>
-            </div>
+
+            {loadingItemDetails ? (
+              <div className="flex items-center justify-center py-4">
+                <Loader2 className="h-6 w-6 animate-spin" />
+                <span className="ml-2 text-sm text-muted-foreground">Carregando detalhes do item...</span>
+              </div>
+            ) : itemVariations.length > 0 ? (
+              <div className="space-y-3">
+                <Label>SKUs das Variações</Label>
+                <div className="space-y-2 max-h-[300px] overflow-y-auto border rounded-md p-3">
+                  {itemVariations.map((variation: any) => {
+                    const combinationNames = variation.attribute_combinations
+                      ?.map((attr: any) => attr.value_name)
+                      .join(" - ") || "Variação";
+                    
+                    return (
+                      <div key={variation.id} className="space-y-1">
+                        <Label htmlFor={`sku-${variation.id}`} className="text-sm font-medium">
+                          {combinationNames}
+                        </Label>
+                        <Input
+                          id={`sku-${variation.id}`}
+                          placeholder="Digite o SKU"
+                          value={variationSkus[variation.id] || ""}
+                          onChange={(e) => setVariationSkus(prev => ({
+                            ...prev,
+                            [variation.id]: e.target.value
+                          }))}
+                          className="text-sm"
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Cada variação terá seu próprio SKU
+                </p>
+              </div>
+            ) : null}
+
             <div>
               <Label htmlFor="longTail">Calda Longa</Label>
               <Input
@@ -2505,7 +2585,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
             </div>
             <Button 
               onClick={() => handleDuplicate(false)} 
-              disabled={loading || !duplicateNewTitle}
+              disabled={loading || !duplicateNewTitle || loadingItemDetails}
               className="w-full"
             >
               {loading ? "Duplicando..." : "Duplicar"}

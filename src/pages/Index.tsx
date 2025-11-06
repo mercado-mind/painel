@@ -88,6 +88,30 @@ const Index = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
+  // Helper function to fetch real prices for items
+  const fetchRealPrices = async (items: ListingItem[], ownerId: string): Promise<ListingItem[]> => {
+    const itemsWithPrices = await Promise.all(
+      items.map(async (item) => {
+        try {
+          const { data } = await supabase.functions.invoke("ml-get-item-price", {
+            body: { 
+              item_id: item.id,
+              owner_id: ownerId
+            },
+          });
+          
+          if (data?.promotional_price) {
+            return { ...item, price: data.promotional_price };
+          }
+        } catch (error) {
+          console.error(`Error fetching price for ${item.id}:`, error);
+        }
+        return item;
+      })
+    );
+    return itemsWithPrices;
+  };
+
   useEffect(() => {
     if (!authLoading && !user) {
       navigate("/login");
@@ -135,9 +159,11 @@ const Index = () => {
       
       if (data.items) {
         setAuthStatus("success");
-        setListings(data.items);
+        // Fetch real prices for all items
+        const itemsWithPrices = await fetchRealPrices(data.items, selectedOwnerId);
+        setListings(itemsWithPrices);
         setDataLoaded(true);
-        fetchItemPromotions(data.items);
+        fetchItemPromotions(itemsWithPrices);
       }
     } catch (error: any) {
       console.error("Session check error:", error);
@@ -159,9 +185,11 @@ const Index = () => {
       if (error) throw error;
       
       if (data.items) {
-        setListings(data.items);
+        // Fetch real prices for all items
+        const itemsWithPrices = await fetchRealPrices(data.items, selectedOwnerId);
+        setListings(itemsWithPrices);
         setDataLoaded(true);
-        fetchItemPromotions(data.items);
+        fetchItemPromotions(itemsWithPrices);
       }
     } catch (error: any) {
       console.error("Error fetching listings:", error);

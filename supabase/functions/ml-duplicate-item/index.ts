@@ -92,7 +92,8 @@ async function duplicateItemWithVariations(
   new_title: string,
   gtin?: string,
   custom_sku?: string,
-  owner_id?: string
+  owner_id?: string,
+  variation_skus?: Record<string, string>
 ) {
   try {
     console.log('[VARIATIONS] Starting duplication for item with variations');
@@ -223,13 +224,14 @@ async function duplicateItemWithVariations(
         }
       }
 
-      // Override SELLER_SKU if provided
-      if (custom_sku) {
+      // Override SELLER_SKU if provided (per-variation or global)
+      const variationSku = variation_skus?.[variation.id] || custom_sku;
+      if (variationSku) {
         const existingSkuIndex = variationAttrs.findIndex((a: any) => a.id === 'SELLER_SKU');
         if (existingSkuIndex >= 0) {
-          variationAttrs[existingSkuIndex] = { id: 'SELLER_SKU', value_name: custom_sku };
+          variationAttrs[existingSkuIndex] = { id: 'SELLER_SKU', value_name: variationSku };
         } else {
-          variationAttrs.push({ id: 'SELLER_SKU', value_name: custom_sku });
+          variationAttrs.push({ id: 'SELLER_SKU', value_name: variationSku });
         }
       }
 
@@ -302,7 +304,7 @@ serve(async (req) => {
   }
 
   try {
-    const { owner_id, item_id, new_title, gtin, custom_sku, manual_attributes, long_tail, ignore_gtin } = await req.json();
+    const { owner_id, item_id, new_title, gtin, custom_sku, manual_attributes, long_tail, ignore_gtin, variation_skus } = await req.json();
 
     if (!owner_id || !item_id || !new_title) {
       throw new Error("owner_id, item_id, and new_title are required");
@@ -482,7 +484,8 @@ serve(async (req) => {
         new_title,
         gtin,
         custom_sku,
-        owner_id
+        owner_id,
+        variation_skus
       );
     } else {
       console.log('🔀 Routing to SIMPLE duplication flow');

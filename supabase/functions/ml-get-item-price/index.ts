@@ -80,12 +80,28 @@ serve(async (req) => {
     const priceData = await priceResponse.json();
     console.log('Price data:', priceData);
 
-    // Extract presentation price
-    const presentationPrice = priceData.presentation_price?.amount || priceData.amount || 0;
+    // Find the lowest price among all prices (standard and promotion)
+    let lowestPrice = 0;
+    
+    if (Array.isArray(priceData)) {
+      // Response is an array with item data
+      const itemPrices = priceData[0]?.prices || [];
+      if (itemPrices.length > 0) {
+        lowestPrice = Math.min(...itemPrices.map((p: any) => p.amount));
+      }
+    } else if (priceData.prices && Array.isArray(priceData.prices)) {
+      // Response has prices array directly
+      lowestPrice = Math.min(...priceData.prices.map((p: any) => p.amount));
+    } else if (priceData.amount) {
+      // Single price object
+      lowestPrice = priceData.amount;
+    }
+
+    console.log('Lowest price found:', lowestPrice);
 
     return new Response(
       JSON.stringify({ 
-        promotional_price: presentationPrice,
+        promotional_price: lowestPrice,
         full_data: priceData 
       }),
       { 
