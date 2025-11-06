@@ -98,6 +98,51 @@ async function duplicateItemWithVariations(
     console.log('[VARIATIONS] Starting duplication for item with variations');
     console.log(`[VARIATIONS] Original item has ${itemData.variations?.length || 0} variations`);
 
+    // 1. Fetch category attributes to filter non-modifiable ones
+    console.log(`[VARIATIONS] Fetching category attributes for ${itemData.category_id}...`);
+    const categoryResponse = await fetch(
+      `https://api.mercadolibre.com/categories/${itemData.category_id}/attributes`,
+      {
+        headers: { 'Authorization': `Bearer ${accessToken}` }
+      }
+    );
+
+    let categoryAttributes: any[] = [];
+    let modifiableAttributesSet = new Set<string>();
+    let requiredAttributesSet = new Set<string>();
+    let nonModifiableAttributesSet = new Set<string>();
+
+    if (categoryResponse.ok) {
+      categoryAttributes = await categoryResponse.json();
+      
+      // Build sets of modifiable, required, and non-modifiable attributes
+      categoryAttributes.forEach((attr: any) => {
+        const isReadOnly = attr.tags?.read_only === true;
+        const isFixed = attr.tags?.fixed === true;
+        const isHidden = attr.tags?.hidden === true;
+        const isRequired = attr.tags?.required === true;
+        
+        if (isRequired) {
+          requiredAttributesSet.add(attr.id);
+        }
+        
+        // Non-modifiable: read_only, fixed, or specific problematic ones
+        if (isReadOnly || isFixed) {
+          nonModifiableAttributesSet.add(attr.id);
+        } else {
+          modifiableAttributesSet.add(attr.id);
+        }
+      });
+
+      console.log(`[VARIATIONS] Category has ${categoryAttributes.length} attributes`);
+      console.log(`[VARIATIONS] Required: ${Array.from(requiredAttributesSet).join(', ')}`);
+      console.log(`[VARIATIONS] Non-modifiable: ${Array.from(nonModifiableAttributesSet).join(', ')}`);
+    }
+
+    // Additional known non-modifiable attributes
+    const knownNonModifiable = ['SHIPMENT_PACKING', 'PRODUCT_FEATURES', 'PACKAGE_HEIGHT', 'PACKAGE_WIDTH', 'PACKAGE_LENGTH', 'PACKAGE_WEIGHT'];
+    knownNonModifiable.forEach(id => nonModifiableAttributesSet.add(id));
+
     // Build base payload following ML's variations format
     const payload: any = {
       title: new_title,
@@ -109,22 +154,47 @@ async function duplicateItemWithVariations(
       condition: itemData.condition,
       listing_type_id: itemData.listing_type_id,
       sale_terms: itemData.sale_terms,
-      shipping: itemData.shipping,
       pictures: itemData.pictures?.map((pic: any) => ({ id: pic.id })),
       video_id: itemData.video_id,
       variations: []
     };
 
-    // Get ALL attributes that should go at item level (not variation-specific)
-    // Include all GLOBAL attributes and exclude only variation-specific ones
+    // Clean shipping field - remove logistic_type and other problematic fields
+    if (itemData.shipping) {
+      const cleanedShipping: any = {
+        mode: itemData.shipping.mode,
+        free_shipping: itemData.shipping.free_shipping,
+        local_pick_up: itemData.shipping.local_pick_up,
+        dimensions: itemData.shipping.dimensions
+      };
+      // Only add methods if they exist
+      if (itemData.shipping.methods && itemData.shipping.methods.length > 0) {
+        cleanedShipping.methods = itemData.shipping.methods;
+      }
+      payload.shipping = cleanedShipping;
+    }
+
+    // 2. Filter base attributes - exclude non-modifiable and variation-specific ones
     const variationSpecificIds = ['GTIN', 'EAN', 'SELLER_SKU', 'SIZE_GRID_ROW_ID'];
-    const baseAttributes = itemData.attributes?.filter((attr: any) => 
-      attr.value_name && !variationSpecificIds.includes(attr.id)
-    ) || [];
+    const baseAttributes = itemData.attributes?.filter((attr: any) => {
+      // Must have value
+      if (!attr.value_name && !attr.value_id) return false;
+      
+      // Exclude variation-specific
+      if (variationSpecificIds.includes(attr.id)) return false;
+      
+      // Exclude non-modifiable
+      if (nonModifiableAttributesSet.has(attr.id)) {
+        console.log(`[VARIATIONS] ⚠️ Skipping non-modifiable attribute: ${attr.id}`);
+        return false;
+      }
+      
+      return true;
+    }) || [];
 
-    console.log(`[VARIATIONS] Base attributes: ${baseAttributes.map((a: any) => `${a.id}=${a.value_name}`).join(', ')}`);
+    console.log(`[VARIATIONS] Base attributes (${baseAttributes.length}): ${baseAttributes.map((a: any) => `${a.id}=${a.value_name || a.value_id}`).join(', ')}`);
 
-    // Build variations array
+    // 3. Build variations array
     for (const variation of itemData.variations) {
       const variationPayload: any = {
         attribute_combinations: variation.attribute_combinations?.map((combo: any) => ({
@@ -139,11 +209,8 @@ async function duplicateItemWithVariations(
       };
 
       // Add variation-specific attributes (EAN/GTIN, SELLER_SKU, SIZE_GRID_ROW_ID)
-      const variationSpecificIds = ['GTIN', 'EAN', 'SELLER_SKU', 'SIZE_GRID_ROW_ID'];
-      
-      // Get from variation attributes
       const variationAttrs = variation.attributes?.filter((attr: any) => 
-        variationSpecificIds.includes(attr.id) && attr.value_name
+        variationSpecificIds.includes(attr.id) && (attr.value_name || attr.value_id)
       ) || [];
 
       // Override GTIN if provided
@@ -168,7 +235,7 @@ async function duplicateItemWithVariations(
 
       variationPayload.attributes = variationAttrs.map((attr: any) => ({
         id: attr.id,
-        value_name: attr.value_name
+        value_name: attr.value_name || attr.value_id
       }));
 
       console.log(`[VARIATIONS] Variation ${variation.id}: ${variationPayload.attribute_combinations.map((c: any) => `${c.id}=${c.value_name}`).join(', ')}`);
@@ -179,8 +246,9 @@ async function duplicateItemWithVariations(
     // Add base attributes to payload root level
     payload.attributes = baseAttributes.map((attr: any) => ({
       id: attr.id,
-      value_name: attr.value_name
-    }));
+      value_name: attr.value_name,
+      value_id: attr.value_id
+    })).filter((attr: any) => attr.value_name || attr.value_id);
 
     console.log(`[VARIATIONS] Final payload: ${payload.variations.length} variations, ${payload.attributes?.length || 0} base attributes`);
 
