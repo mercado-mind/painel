@@ -371,20 +371,12 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
     setCreatingCampaign(true);
     try {
-      // Format dates to include seconds (required by ML API)
-      const formattedStartDate = newCampaignStartDate.includes(':') 
-        ? `${newCampaignStartDate}:00` 
-        : newCampaignStartDate;
-      const formattedEndDate = newCampaignEndDate.includes(':') 
-        ? `${newCampaignEndDate}:59` 
-        : newCampaignEndDate;
-
       const { data, error } = await supabase.functions.invoke('ml-create-campaign', {
         body: {
           owner_id: selectedOwnerId,
           name: newCampaignName,
-          start_date: formattedStartDate,
-          finish_date: formattedEndDate
+          start_date: newCampaignStartDate,
+          finish_date: newCampaignEndDate
         }
       });
 
@@ -3137,19 +3129,25 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
               <Label htmlFor="startDate">Data de Início</Label>
               <Input
                 id="startDate"
-                type="datetime-local"
+                type="date"
                 value={newCampaignStartDate}
                 onChange={(e) => setNewCampaignStartDate(e.target.value)}
               />
+              <p className="text-xs text-muted-foreground mt-1">
+                Horário será definido automaticamente
+              </p>
             </div>
             <div>
               <Label htmlFor="endDate">Data de Término</Label>
               <Input
                 id="endDate"
-                type="datetime-local"
+                type="date"
                 value={newCampaignEndDate}
                 onChange={(e) => setNewCampaignEndDate(e.target.value)}
               />
+              <p className="text-xs text-muted-foreground mt-1">
+                Horário será definido automaticamente
+              </p>
             </div>
             <DialogFooter>
               <Button 

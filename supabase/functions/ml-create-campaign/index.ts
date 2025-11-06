@@ -14,6 +14,16 @@ serve(async (req) => {
   try {
     const { owner_id, name, start_date, finish_date } = await req.json();
     console.log(`Creating campaign: ${name} for owner: ${owner_id}`);
+    
+    // Get current time
+    const now = new Date();
+    const currentTime = now.toTimeString().slice(0, 8); // Format: HH:MM:SS
+    
+    // Format dates with current time (local format, no timezone)
+    const formattedStartDate = `${start_date}T${currentTime}`;
+    const formattedFinishDate = `${finish_date}T${currentTime}`;
+    
+    console.log(`Formatted dates: start=${formattedStartDate}, finish=${formattedFinishDate}`);
 
     const supabaseAdmin = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
@@ -80,8 +90,8 @@ serve(async (req) => {
         promotion_type: "SELLER_CAMPAIGN",
         name,
         sub_type: "FLEXIBLE_PERCENTAGE",
-        start_date,
-        finish_date,
+        start_date: formattedStartDate,
+        finish_date: formattedFinishDate,
       }),
     });
 
