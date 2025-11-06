@@ -371,16 +371,25 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
     setCreatingCampaign(true);
     try {
+      // Format dates to include seconds (required by ML API)
+      const formattedStartDate = newCampaignStartDate.includes(':') 
+        ? `${newCampaignStartDate}:00` 
+        : newCampaignStartDate;
+      const formattedEndDate = newCampaignEndDate.includes(':') 
+        ? `${newCampaignEndDate}:59` 
+        : newCampaignEndDate;
+
       const { data, error } = await supabase.functions.invoke('ml-create-campaign', {
         body: {
           owner_id: selectedOwnerId,
           name: newCampaignName,
-          start_date: newCampaignStartDate,
-          finish_date: newCampaignEndDate
+          start_date: formattedStartDate,
+          finish_date: formattedEndDate
         }
       });
 
       if (error) throw error;
+      if (data?.error) throw new Error(data.error);
 
       toast({
         title: "Campanha criada!",
