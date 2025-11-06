@@ -2569,7 +2569,20 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                   Cada variação terá seu próprio SKU
                 </p>
               </div>
-            ) : null}
+            ) : (
+              <div>
+                <Label htmlFor="sku">SKU</Label>
+                <Input
+                  id="sku"
+                  placeholder="Digite o SKU"
+                  value={duplicateSku}
+                  onChange={(e) => setDuplicateSku(e.target.value)}
+                />
+                <p className="text-xs text-muted-foreground mt-1">
+                  Este item não possui variações
+                </p>
+              </div>
+            )}
 
             <div>
               <Label htmlFor="longTail">Calda Longa</Label>

@@ -28,6 +28,13 @@ import { Clientes } from "@/components/Clientes";
 interface ListingItem {
   id: string;
   title: string;
+  price?: number;
+  thumbnail?: string;
+  status?: string;
+  sku?: string;
+  date_created?: string;
+  catalog_listing?: boolean;
+  permalink?: string;
 }
 
 interface Campaign {
