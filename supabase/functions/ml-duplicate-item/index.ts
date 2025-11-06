@@ -85,6 +85,148 @@ function classifyAttribute(
   return 'GLOBAL';
 }
 
+// ========== DUPLICATE ITEM WITH VARIATIONS ==========
+async function duplicateItemWithVariations(
+  itemData: any,
+  accessToken: string,
+  new_title: string,
+  gtin?: string,
+  custom_sku?: string,
+  owner_id?: string
+) {
+  try {
+    console.log('[VARIATIONS] Starting duplication for item with variations');
+    console.log(`[VARIATIONS] Original item has ${itemData.variations?.length || 0} variations`);
+
+    // Build base payload following ML's variations format
+    const payload: any = {
+      title: new_title,
+      category_id: itemData.category_id,
+      price: itemData.price,
+      currency_id: itemData.currency_id,
+      available_quantity: itemData.available_quantity,
+      buying_mode: itemData.buying_mode || 'buy_it_now',
+      condition: itemData.condition,
+      listing_type_id: itemData.listing_type_id,
+      sale_terms: itemData.sale_terms,
+      shipping: itemData.shipping,
+      pictures: itemData.pictures?.map((pic: any) => ({ id: pic.id })),
+      video_id: itemData.video_id,
+      variations: []
+    };
+
+    // Get base/global attributes (BRAND, MODEL, LINE, etc.) - go at item level
+    const globalAttributeIds = ['BRAND', 'MODEL', 'LINE', 'SIZE_GRID_ID'];
+    const baseAttributes = itemData.attributes?.filter((attr: any) => 
+      globalAttributeIds.includes(attr.id) && attr.value_name
+    ) || [];
+
+    console.log(`[VARIATIONS] Base attributes: ${baseAttributes.map((a: any) => `${a.id}=${a.value_name}`).join(', ')}`);
+
+    // Build variations array
+    for (const variation of itemData.variations) {
+      const variationPayload: any = {
+        attribute_combinations: variation.attribute_combinations?.map((combo: any) => ({
+          id: combo.id,
+          value_id: combo.value_id,
+          value_name: combo.value_name
+        })) || [],
+        price: variation.price,
+        available_quantity: variation.available_quantity,
+        picture_ids: variation.picture_ids || [],
+        attributes: []
+      };
+
+      // Add variation-specific attributes (EAN/GTIN, SELLER_SKU, SIZE_GRID_ROW_ID)
+      const variationSpecificIds = ['GTIN', 'EAN', 'SELLER_SKU', 'SIZE_GRID_ROW_ID'];
+      
+      // Get from variation attributes
+      const variationAttrs = variation.attributes?.filter((attr: any) => 
+        variationSpecificIds.includes(attr.id) && attr.value_name
+      ) || [];
+
+      // Override GTIN if provided
+      if (gtin) {
+        const existingGtinIndex = variationAttrs.findIndex((a: any) => a.id === 'GTIN' || a.id === 'EAN');
+        if (existingGtinIndex >= 0) {
+          variationAttrs[existingGtinIndex] = { id: 'GTIN', value_name: gtin };
+        } else {
+          variationAttrs.push({ id: 'GTIN', value_name: gtin });
+        }
+      }
+
+      // Override SELLER_SKU if provided
+      if (custom_sku) {
+        const existingSkuIndex = variationAttrs.findIndex((a: any) => a.id === 'SELLER_SKU');
+        if (existingSkuIndex >= 0) {
+          variationAttrs[existingSkuIndex] = { id: 'SELLER_SKU', value_name: custom_sku };
+        } else {
+          variationAttrs.push({ id: 'SELLER_SKU', value_name: custom_sku });
+        }
+      }
+
+      variationPayload.attributes = variationAttrs.map((attr: any) => ({
+        id: attr.id,
+        value_name: attr.value_name
+      }));
+
+      console.log(`[VARIATIONS] Variation ${variation.id}: ${variationPayload.attribute_combinations.map((c: any) => `${c.id}=${c.value_name}`).join(', ')}`);
+
+      payload.variations.push(variationPayload);
+    }
+
+    // Add base attributes to payload root level
+    payload.attributes = baseAttributes.map((attr: any) => ({
+      id: attr.id,
+      value_name: attr.value_name
+    }));
+
+    console.log(`[VARIATIONS] Final payload: ${payload.variations.length} variations, ${payload.attributes?.length || 0} base attributes`);
+
+    // Create item with variations
+    console.log('[VARIATIONS] Sending POST request to ML API...');
+    const createResponse = await fetch(
+      'https://api.mercadolibre.com/items',
+      {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${accessToken}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(payload)
+      }
+    );
+
+    if (!createResponse.ok) {
+      const errorData = await createResponse.json();
+      console.error('[VARIATIONS] ML API error:', JSON.stringify(errorData, null, 2));
+      throw new Error(`ML API error: ${JSON.stringify(errorData)}`);
+    }
+
+    const createdItem = await createResponse.json();
+    console.log(`[VARIATIONS] ✅ Item with variations created successfully: ${createdItem.id}`);
+    console.log(`[VARIATIONS] Permalink: ${createdItem.permalink}`);
+    console.log(`[VARIATIONS] Created ${createdItem.variations?.length || 0} variations`);
+
+    return new Response(
+      JSON.stringify({ 
+        success: true, 
+        new_item_id: createdItem.id,
+        permalink: createdItem.permalink,
+        variations_count: createdItem.variations?.length || 0
+      }),
+      { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+
+  } catch (error: any) {
+    console.error('[VARIATIONS] Error:', error);
+    return new Response(
+      JSON.stringify({ error: error.message }),
+      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
+}
+
 serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
@@ -260,6 +402,22 @@ serve(async (req) => {
     if (productInfo.hasVariations) {
       const withSKU = itemData.variations.filter((v: any) => v.seller_custom_field).length;
       console.log(`   SKUs: ${withSKU}/${itemData.variations.length} variações`);
+    }
+
+    // ====== BRANCH LOGIC: VARIATION vs NO VARIATION ======
+    if (productInfo.hasVariations) {
+      console.log('🔀 Routing to VARIATION duplication flow');
+      return await duplicateItemWithVariations(
+        itemData,
+        accessToken,
+        new_title,
+        gtin,
+        custom_sku,
+        owner_id
+      );
+    } else {
+      console.log('🔀 Routing to SIMPLE duplication flow');
+      // Continue with existing logic below for simple items
     }
 
     // 1.5. Get category required attributes with detailed info (with basic caching)
