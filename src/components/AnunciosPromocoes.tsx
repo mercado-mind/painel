@@ -2954,7 +2954,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                         <p className="text-sm font-medium">{item.title}</p>
                         <p className="text-xs text-muted-foreground">MLB: {item.id}</p>
                         {item.price && (
-                          <p className="text-xs text-muted-foreground">Preço: R$ {item.price.toFixed(2)}</p>
+                          <p className="text-xs font-semibold text-green-600">Preço: R$ {item.price.toFixed(2)}</p>
                         )}
                       </div>
                       <Button

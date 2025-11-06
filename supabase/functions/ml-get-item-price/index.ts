@@ -83,14 +83,13 @@ serve(async (req) => {
     // Find the lowest price among all prices (standard and promotion)
     let lowestPrice = null;
     
-    // The API returns an array with one object containing the prices
-    if (Array.isArray(priceData) && priceData.length > 0) {
-      const itemData = priceData[0];
-      if (itemData.prices && Array.isArray(itemData.prices) && itemData.prices.length > 0) {
-        const prices = itemData.prices.map((p: any) => p.amount).filter((amount: number) => amount > 0);
-        if (prices.length > 0) {
-          lowestPrice = Math.min(...prices);
-        }
+    if (priceData && Array.isArray(priceData.prices)) {
+      const prices = priceData.prices
+        .map((p: any) => p.amount)
+        .filter((amount: number) => typeof amount === 'number' && amount > 0);
+
+      if (prices.length > 0) {
+        lowestPrice = Math.min(...prices);
       }
     }
 
