@@ -115,10 +115,11 @@ async function duplicateItemWithVariations(
       variations: []
     };
 
-    // Get base/global attributes (BRAND, MODEL, LINE, etc.) - go at item level
-    const globalAttributeIds = ['BRAND', 'MODEL', 'LINE', 'SIZE_GRID_ID'];
+    // Get ALL attributes that should go at item level (not variation-specific)
+    // Include all GLOBAL attributes and exclude only variation-specific ones
+    const variationSpecificIds = ['GTIN', 'EAN', 'SELLER_SKU', 'SIZE_GRID_ROW_ID'];
     const baseAttributes = itemData.attributes?.filter((attr: any) => 
-      globalAttributeIds.includes(attr.id) && attr.value_name
+      attr.value_name && !variationSpecificIds.includes(attr.id)
     ) || [];
 
     console.log(`[VARIATIONS] Base attributes: ${baseAttributes.map((a: any) => `${a.id}=${a.value_name}`).join(', ')}`);
