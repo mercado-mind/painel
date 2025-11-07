@@ -154,6 +154,9 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const [selectedCampaignForActive, setSelectedCampaignForActive] = useState<any>(null);
   const [activeItems, setActiveItems] = useState<any[]>([]);
   const [loadingActive, setLoadingActive] = useState(false);
+  const [editingActiveItemPrice, setEditingActiveItemPrice] = useState<string | null>(null);
+  const [editingActiveItemPriceValue, setEditingActiveItemPriceValue] = useState("");
+  const [removingActiveItem, setRemovingActiveItem] = useState<string | null>(null);
   
   // Price validation states
   const [addToCampaignPriceValidation, setAddToCampaignPriceValidation] = useState<any>(null);
@@ -539,6 +542,88 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       });
     } finally {
       setLoadingActive(false);
+    }
+  };
+
+  const handleRemoveItemFromCampaign = async (item: any) => {
+    if (!selectedCampaignForActive) return;
+
+    setRemovingActiveItem(item.id);
+    try {
+      const { data, error } = await supabase.functions.invoke("ml-remove-item-from-campaign", {
+        body: {
+          owner_id: selectedOwnerId,
+          item_id: item.id,
+          promotion_id: selectedCampaignForActive.id,
+          promotion_type: selectedCampaignForActive.type || selectedCampaignForActive.promotion_type || 'SELLER_CAMPAIGN',
+        },
+      });
+
+      if (error) throw error;
+
+      toast({
+        title: "Item removido com sucesso",
+        description: `O item ${item.id} foi removido da campanha`,
+      });
+
+      // Reload active items
+      await handleViewActiveItems(selectedCampaignForActive);
+    } catch (error: any) {
+      toast({
+        title: "Erro ao remover item",
+        description: error.message,
+        variant: "destructive",
+      });
+    } finally {
+      setRemovingActiveItem(null);
+    }
+  };
+
+  const handleUpdateItemPriceInCampaign = async (item: any) => {
+    if (!selectedCampaignForActive || !editingActiveItemPriceValue) return;
+
+    const newPrice = parseFloat(editingActiveItemPriceValue);
+    if (isNaN(newPrice) || newPrice <= 0) {
+      toast({
+        title: "Erro",
+        description: "Por favor, insira um preço válido",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const { data, error } = await supabase.functions.invoke("ml-update-item-price-in-campaign", {
+        body: {
+          owner_id: selectedOwnerId,
+          item_id: item.id,
+          deal_price: newPrice,
+          promotion_id: selectedCampaignForActive.id,
+          promotion_type: selectedCampaignForActive.type || selectedCampaignForActive.promotion_type || 'DEAL',
+        },
+      });
+
+      if (error) throw error;
+
+      toast({
+        title: "Preço atualizado com sucesso",
+        description: `O preço do item ${item.id} foi atualizado para R$ ${newPrice.toFixed(2)}`,
+      });
+
+      setEditingActiveItemPrice(null);
+      setEditingActiveItemPriceValue("");
+
+      // Reload active items
+      await handleViewActiveItems(selectedCampaignForActive);
+    } catch (error: any) {
+      toast({
+        title: "Erro ao atualizar preço",
+        description: error.message,
+        variant: "destructive",
+      });
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -2460,7 +2545,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
           <DialogHeader>
             <DialogTitle>Itens Ativos - {selectedCampaignForActive?.name}</DialogTitle>
             <DialogDescription>
-              Visualize todos os itens ativos nesta campanha
+              Gerencie os itens ativos nesta campanha
             </DialogDescription>
           </DialogHeader>
           
@@ -2490,14 +2575,76 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                           <p className="font-medium">{item.id}</p>
                           <p className="text-sm text-muted-foreground">{item.title}</p>
                         </div>
-                        <div className="flex items-center gap-4">
-                          <div>
-                            <span className="text-xs text-muted-foreground">Preço: </span>
-                            <span className="text-sm font-medium">R$ {item.price?.toFixed(2) || '0.00'}</span>
-                          </div>
-                          <Badge variant={item.status === 'started' ? 'default' : 'secondary'}>
-                            {item.status === 'started' ? 'Ativo' : item.status === 'pending' ? 'Pendente' : item.status}
-                          </Badge>
+                        <div className="flex items-center gap-4 flex-wrap">
+                          {editingActiveItemPrice === item.id ? (
+                            <div className="flex items-center gap-2">
+                              <Label htmlFor={`edit-price-${item.id}`} className="text-xs text-muted-foreground">Novo Preço:</Label>
+                              <Input
+                                id={`edit-price-${item.id}`}
+                                type="number"
+                                step="0.01"
+                                value={editingActiveItemPriceValue}
+                                onChange={(e) => setEditingActiveItemPriceValue(e.target.value)}
+                                className="w-32"
+                                placeholder="0.00"
+                              />
+                              <Button 
+                                size="sm"
+                                onClick={() => handleUpdateItemPriceInCampaign(item)}
+                                disabled={loading}
+                              >
+                                {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Salvar"}
+                              </Button>
+                              <Button 
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => {
+                                  setEditingActiveItemPrice(null);
+                                  setEditingActiveItemPriceValue("");
+                                }}
+                              >
+                                Cancelar
+                              </Button>
+                            </div>
+                          ) : (
+                            <>
+                              <div>
+                                <span className="text-xs text-muted-foreground">Preço: </span>
+                                <span className="text-sm font-medium">R$ {item.price?.toFixed(2) || '0.00'}</span>
+                              </div>
+                              <Badge variant={item.status === 'started' ? 'default' : 'secondary'}>
+                                {item.status === 'started' ? 'Ativo' : item.status === 'pending' ? 'Pendente' : item.status}
+                              </Badge>
+                              <div className="flex gap-2 ml-auto">
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => {
+                                    setEditingActiveItemPrice(item.id);
+                                    setEditingActiveItemPriceValue(item.price?.toString() || "");
+                                  }}
+                                >
+                                  <Edit className="h-4 w-4 mr-1" />
+                                  Editar Preço
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="destructive"
+                                  onClick={() => handleRemoveItemFromCampaign(item)}
+                                  disabled={removingActiveItem === item.id}
+                                >
+                                  {removingActiveItem === item.id ? (
+                                    <Loader2 className="h-4 w-4 animate-spin" />
+                                  ) : (
+                                    <>
+                                      <Trash2 className="h-4 w-4 mr-1" />
+                                      Remover
+                                    </>
+                                  )}
+                                </Button>
+                              </div>
+                            </>
+                          )}
                         </div>
                       </div>
                     </div>
