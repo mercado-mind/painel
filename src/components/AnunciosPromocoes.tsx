@@ -79,8 +79,14 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const [activeTab, setActiveTab] = useState<"anuncios" | "promocoes">("anuncios");
   const [duplicateCampaignOpen, setDuplicateCampaignOpen] = useState(false);
   
-  const [statusFilter, setStatusFilter] = useState<string>("all");
-  const [sortOrder, setSortOrder] = useState<string>("all");
+  // Checkbox filters
+  const [showCatalog, setShowCatalog] = useState(false);
+  const [showActive, setShowActive] = useState(false);
+  const [showRecent, setShowRecent] = useState(false);
+  const [showPriceMismatch, setShowPriceMismatch] = useState(false);
+  const [showUnpriced, setShowUnpriced] = useState(false);
+  const [showPriced, setShowPriced] = useState(false);
+  
   const [searchQuery, setSearchQuery] = useState("");
   const [skuMatchIds, setSkuMatchIds] = useState<Set<string>>(new Set());
   const [skuLoading, setSkuLoading] = useState(false);
@@ -104,7 +110,6 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   
   const [successDialogOpen, setSuccessDialogOpen] = useState(false);
   const [successData, setSuccessData] = useState<{ mlb: string; permalink: string } | null>(null);
-  const [catalogFilter, setCatalogFilter] = useState<string>("all");
   
   // Error details dialog
   const [errorDialogOpen, setErrorDialogOpen] = useState(false);
@@ -607,21 +612,41 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
   const filteredListings = listings
     .filter((item) => {
-      const matchesStatus = statusFilter === "all" || item.status === statusFilter;
-      const matchesCatalog = 
-        catalogFilter === "all" || 
-        (catalogFilter === "catalog" && item.catalog_listing === true) ||
-        (catalogFilter === "non-catalog" && item.catalog_listing === false);
-        const q = searchQuery.toLowerCase();
-        const matchesSearch = searchQuery === "" || 
-          item.id.toLowerCase().includes(q) ||
-          item.title.toLowerCase().includes(q) ||
-          (item.sku && item.sku.toLowerCase().includes(q)) ||
-          skuMatchIds.has(item.id);
-      return matchesStatus && matchesCatalog && matchesSearch;
+      // Search filter
+      const q = searchQuery.toLowerCase();
+      const matchesSearch = searchQuery === "" || 
+        item.id.toLowerCase().includes(q) ||
+        item.title.toLowerCase().includes(q) ||
+        (item.sku && item.sku.toLowerCase().includes(q)) ||
+        skuMatchIds.has(item.id);
+
+      // Catalog filter
+      if (showCatalog && !item.catalog_listing) return false;
+
+      // Active filter
+      if (showActive && item.status !== 'active') return false;
+
+      // Pricing filters
+      const pricingInfo = itemPricingData[item.id];
+      
+      // Price mismatch filter (Preço diferente de Preço Final)
+      if (showPriceMismatch) {
+        if (!pricingInfo || !item.price) return false;
+        const hasPriceMismatch = Math.abs(pricingInfo.final_price - item.price) > 0.01;
+        if (!hasPriceMismatch) return false;
+      }
+
+      // Unpriced filter
+      if (showUnpriced && pricingInfo) return false;
+
+      // Priced filter
+      if (showPriced && !pricingInfo) return false;
+
+      return matchesSearch;
     })
     .sort((a, b) => {
-      if (sortOrder === "recent" && a.date_created && b.date_created) {
+      // Recent sort
+      if (showRecent && a.date_created && b.date_created) {
         return new Date(b.date_created).getTime() - new Date(a.date_created).getTime();
       }
       return 0;
@@ -1958,32 +1983,67 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
         </TabsList>
 
         <TabsContent value="anuncios" className="space-y-4">
-          <div className="flex gap-2 mb-4 items-center">
-            {/* Unified Filter */}
-            <Select 
-              value={`${statusFilter}-${catalogFilter}-${sortOrder}`}
-              onValueChange={(value) => {
-                const [status, catalog, sort] = value.split('-');
-                setStatusFilter(status);
-                setCatalogFilter(catalog);
-                setSortOrder(sort);
-              }}
-            >
-              <SelectTrigger className="w-[200px]">
-                <SelectValue placeholder="Filtros" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all-all-all">Todos</SelectItem>
-                <SelectItem value="active-all-all">Ativos</SelectItem>
-                <SelectItem value="paused-all-all">Inativos</SelectItem>
-                <SelectItem value="all-catalog-all">Catálogo</SelectItem>
-                <SelectItem value="all-non-catalog-all">Não Catálogo</SelectItem>
-                <SelectItem value="active-catalog-all">Ativos + Catálogo</SelectItem>
-                <SelectItem value="active-non-catalog-all">Ativos + Não Catálogo</SelectItem>
-                <SelectItem value="all-all-recent">Mais Recentes</SelectItem>
-                <SelectItem value="active-all-recent">Ativos + Mais Recentes</SelectItem>
-              </SelectContent>
-            </Select>
+          <div className="flex gap-4 mb-4 items-start flex-wrap">
+            {/* Filter Checkboxes */}
+            <Card className="p-4">
+              <h3 className="text-sm font-semibold mb-3">Filtros Combinados</h3>
+              <div className="grid grid-cols-2 gap-3">
+                <label className="flex items-center space-x-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showCatalog}
+                    onChange={(e) => setShowCatalog(e.target.checked)}
+                    className="rounded border-border"
+                  />
+                  <span className="text-sm">Catálogo</span>
+                </label>
+                <label className="flex items-center space-x-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showActive}
+                    onChange={(e) => setShowActive(e.target.checked)}
+                    className="rounded border-border"
+                  />
+                  <span className="text-sm">Ativos</span>
+                </label>
+                <label className="flex items-center space-x-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showRecent}
+                    onChange={(e) => setShowRecent(e.target.checked)}
+                    className="rounded border-border"
+                  />
+                  <span className="text-sm">Mais Recentes</span>
+                </label>
+                <label className="flex items-center space-x-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showPriceMismatch}
+                    onChange={(e) => setShowPriceMismatch(e.target.checked)}
+                    className="rounded border-border"
+                  />
+                  <span className="text-sm">Preço ≠ Final</span>
+                </label>
+                <label className="flex items-center space-x-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showUnpriced}
+                    onChange={(e) => setShowUnpriced(e.target.checked)}
+                    className="rounded border-border"
+                  />
+                  <span className="text-sm">Não Precificados</span>
+                </label>
+                <label className="flex items-center space-x-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showPriced}
+                    onChange={(e) => setShowPriced(e.target.checked)}
+                    className="rounded border-border"
+                  />
+                  <span className="text-sm">Precificados</span>
+                </label>
+              </div>
+            </Card>
 
             {/* Search */}
             <div className="relative flex-1">
