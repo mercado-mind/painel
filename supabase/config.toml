@@ -95,3 +95,9 @@ verify_jwt = false
 
 [functions.ml-get-promotion-validation]
 verify_jwt = false
+
+[functions.ml-remove-item-from-campaign]
+verify_jwt = false
+
+[functions.ml-update-item-price-in-campaign]
+verify_jwt = false

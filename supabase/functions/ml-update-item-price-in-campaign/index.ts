@@ -78,7 +78,7 @@ Deno.serve(async (req) => {
     // Update item price in campaign using Mercado Livre API
     console.info('Calling ML API to update item price...');
     const response = await fetch(
-      `https://api.mercadolibre.com/seller-promotions/items/${item_id}?app_version=v2`,
+      `https://api.mercadolibre.com/seller-promotions/items/${item_id}?promotion_type=${promotion_type}&app_version=v2`,
       {
         method: 'PUT',
         headers: {
@@ -88,8 +88,7 @@ Deno.serve(async (req) => {
         },
         body: JSON.stringify({
           deal_price: parseFloat(deal_price),
-          promotion_id: promotion_id,
-          promotion_type: promotion_type
+          promotion_id: promotion_id
         })
       }
     );
