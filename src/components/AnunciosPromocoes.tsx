@@ -2844,18 +2844,44 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
                 <div className="space-y-2 p-3 sm:p-4 rounded-lg bg-muted/50">
                   <div className="flex justify-between items-center text-xs sm:text-sm">
-                    <span className="text-muted-foreground">Preço de venda</span>
-                    <span className="font-medium">R$ {parseFloat(pricingProductPrice).toFixed(2)}</span>
+                    <span className="text-muted-foreground">Preço final</span>
+                    <div className="flex items-center gap-2">
+                      <span className={`font-medium ${
+                        selectedItemForPricing?.price && 
+                        Math.abs(parseFloat(pricingProductPrice) - selectedItemForPricing.price) > 0.01
+                          ? 'text-yellow-600'
+                          : ''
+                      }`}>
+                        R$ {parseFloat(pricingProductPrice).toFixed(2)}
+                      </span>
+                      {selectedItemForPricing?.price && 
+                       Math.abs(parseFloat(pricingProductPrice) - selectedItemForPricing.price) > 0.01 && (
+                        <TooltipProvider>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <AlertTriangle className="w-4 h-4 text-yellow-600" />
+                            </TooltipTrigger>
+                            <TooltipContent>
+                              <p>Preço diferente do atual: R$ {selectedItemForPricing.price.toFixed(2)}</p>
+                            </TooltipContent>
+                          </Tooltip>
+                        </TooltipProvider>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex justify-between items-center text-xs sm:text-sm">
+                    <span className="text-muted-foreground">Custo do Produto</span>
+                    <span className="font-medium">R$ {parseFloat(pricingCost).toFixed(2)}</span>
                   </div>
                   <div className="border-t pt-2 mt-2">
                     <div className="flex justify-between items-center mb-2">
-                      <span className="text-sm sm:text-base font-semibold text-green-600">Margem de contribuição</span>
+                      <span className="text-sm sm:text-base font-semibold text-green-600">Margem em R$</span>
                       <span className="font-bold text-green-600 text-base sm:text-lg">
                         R$ {pricingProfit.toFixed(2)}
                       </span>
                     </div>
                     <div className="flex justify-between items-center">
-                      <span className="text-xs sm:text-sm text-muted-foreground">Margem %</span>
+                      <span className="text-xs sm:text-sm text-muted-foreground">Margem em %</span>
                       <span className={`text-sm sm:text-base font-semibold ${pricingMargin > 10 ? 'text-green-600' : 'text-orange-600'}`}>
                         {pricingMargin.toFixed(1)}%
                       </span>
@@ -3064,18 +3090,48 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
                   <div className="space-y-2 p-4 rounded-lg bg-muted/50">
                     <div className="flex justify-between items-center text-sm">
-                      <span className="text-muted-foreground">Preço de venda</span>
-                      <span className="font-medium">R$ {parseFloat(skuPricingFinalPrice).toFixed(2)}</span>
+                      <span className="text-muted-foreground">Preço final</span>
+                      <div className="flex items-center gap-2">
+                        <span className={`font-medium ${
+                          skuPricingMainItem && (() => {
+                            const mainItem = skuPricingItems.find(item => item.id === skuPricingMainItem);
+                            return mainItem?.price && 
+                              Math.abs(parseFloat(skuPricingFinalPrice) - mainItem.price) > 0.01;
+                          })() ? 'text-yellow-600' : ''
+                        }`}>
+                          R$ {parseFloat(skuPricingFinalPrice).toFixed(2)}
+                        </span>
+                        {skuPricingMainItem && (() => {
+                          const mainItem = skuPricingItems.find(item => item.id === skuPricingMainItem);
+                          return mainItem?.price && 
+                            Math.abs(parseFloat(skuPricingFinalPrice) - mainItem.price) > 0.01 && (
+                            <TooltipProvider>
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <AlertTriangle className="w-4 h-4 text-yellow-600" />
+                                </TooltipTrigger>
+                                <TooltipContent>
+                                  <p>Preço diferente do atual: R$ {mainItem.price.toFixed(2)}</p>
+                                </TooltipContent>
+                              </Tooltip>
+                            </TooltipProvider>
+                          );
+                        })()}
+                      </div>
+                    </div>
+                    <div className="flex justify-between items-center text-sm">
+                      <span className="text-muted-foreground">Custo do Produto</span>
+                      <span className="font-medium">R$ {parseFloat(skuPricingCost).toFixed(2)}</span>
                     </div>
                     <div className="border-t pt-2 mt-2">
                       <div className="flex justify-between items-center mb-2">
-                        <span className="font-semibold text-green-600">Margem de contribuição</span>
+                        <span className="font-semibold text-green-600">Margem em R$</span>
                         <span className="font-bold text-green-600 text-lg">
                           R$ {skuPricingResult.profit.toFixed(2)}
                         </span>
                       </div>
                       <div className="flex justify-between items-center">
-                        <span className="text-sm text-muted-foreground">Margem %</span>
+                        <span className="text-sm text-muted-foreground">Margem em %</span>
                         <span className={`text-base font-semibold ${skuPricingResult.profit_margin > 10 ? 'text-green-600' : 'text-orange-600'}`}>
                           {skuPricingResult.profit_margin.toFixed(1)}%
                         </span>
