@@ -75,10 +75,18 @@ Deno.serve(async (req) => {
       console.info('Token refreshed successfully');
     }
 
+    // Validate promotion type for price update
+    const normalizedType = String(promotion_type).toUpperCase();
+    const allowedTypes = ['DEAL','SELLER_CAMPAIGN'];
+    if (!allowedTypes.includes(normalizedType)) {
+      console.error('Unsupported promotion_type for price update:', promotion_type);
+      throw new Error(`Unsupported promotion_type for price update: ${promotion_type}. Allowed: DEAL, SELLER_CAMPAIGN`);
+    }
+
     // Update item price in campaign using Mercado Livre API
     console.info('Calling ML API to update item price...');
     const response = await fetch(
-      `https://api.mercadolibre.com/seller-promotions/items/${item_id}?promotion_type=${promotion_type}&app_version=v2`,
+      `https://api.mercadolibre.com/seller-promotions/items/${item_id}?promotion_type=${normalizedType}&app_version=v2`,
       {
         method: 'PUT',
         headers: {

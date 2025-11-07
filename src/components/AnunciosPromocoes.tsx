@@ -594,13 +594,23 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
     setLoading(true);
     try {
+      const type = (selectedCampaignForActive.type || selectedCampaignForActive.promotion_type || '').toUpperCase();
+      if (!['DEAL','SELLER_CAMPAIGN'].includes(type)) {
+        toast({
+          title: "Tipo de campanha não suportado para editar preço",
+          description: `Use apenas campanhas DEAL ou SELLER_CAMPAIGN (atual: ${type || 'desconhecido'})`,
+          variant: "destructive",
+        });
+        return;
+      }
+
       const { data, error } = await supabase.functions.invoke("ml-update-item-price-in-campaign", {
         body: {
           owner_id: selectedOwnerId,
           item_id: item.id,
           deal_price: newPrice,
           promotion_id: selectedCampaignForActive.id,
-          promotion_type: selectedCampaignForActive.type || selectedCampaignForActive.promotion_type || 'DEAL',
+          promotion_type: type,
         },
       });
 
