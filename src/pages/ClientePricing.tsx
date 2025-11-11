@@ -1,0 +1,487 @@
+import { useState, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
+import { useAuth } from "@/hooks/useAuth";
+import { supabase } from "@/integrations/supabase/client";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useToast } from "@/hooks/use-toast";
+import { Loader2, LogOut, DollarSign, Package } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog";
+
+interface ListingItem {
+  id: string;
+  title: string;
+  price?: number;
+  thumbnail?: string;
+  status?: string;
+  sku?: string;
+  permalink?: string;
+}
+
+export default function ClientePricing() {
+  const { user, role, loading: authLoading, signOut } = useAuth();
+  const navigate = useNavigate();
+  const { toast } = useToast();
+  
+  const [listings, setListings] = useState<ListingItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [linkedOwnerId, setLinkedOwnerId] = useState<string | null>(null);
+  const [currentAccount, setCurrentAccount] = useState<any>(null);
+  
+  // Pricing dialog states
+  const [pricingDialogOpen, setPricingDialogOpen] = useState(false);
+  const [selectedItem, setSelectedItem] = useState<ListingItem | null>(null);
+  const [pricingCost, setPricingCost] = useState("");
+  const [pricingFinalPrice, setPricingFinalPrice] = useState("");
+  const [pricingResult, setPricingResult] = useState<any>(null);
+  const [calculatingPricing, setCalculatingPricing] = useState(false);
+  const [savingPricing, setSavingPricing] = useState(false);
+
+  // Redirect if not cliente
+  useEffect(() => {
+    if (!authLoading && role !== "cliente") {
+      navigate("/");
+    }
+  }, [authLoading, role, navigate]);
+
+  // Load linked account and listings
+  useEffect(() => {
+    if (user && role === "cliente") {
+      loadLinkedAccount();
+    }
+  }, [user, role]);
+
+  useEffect(() => {
+    if (linkedOwnerId) {
+      loadListings();
+      loadCurrentAccount();
+    }
+  }, [linkedOwnerId]);
+
+  const loadLinkedAccount = async () => {
+    try {
+      const { data, error } = await supabase
+        .from('user_roles')
+        .select('linked_owner_id')
+        .eq('user_id', user?.id)
+        .eq('role', 'cliente')
+        .single();
+
+      if (error) throw error;
+
+      if (data?.linked_owner_id) {
+        setLinkedOwnerId(data.linked_owner_id);
+      } else {
+        toast({
+          title: "Erro",
+          description: "Nenhuma conta vinculada encontrada",
+          variant: "destructive"
+        });
+      }
+    } catch (error: any) {
+      console.error("Error loading linked account:", error);
+      toast({
+        title: "Erro ao carregar conta",
+        description: error.message,
+        variant: "destructive"
+      });
+    }
+  };
+
+  const loadCurrentAccount = async () => {
+    if (!linkedOwnerId) return;
+    
+    try {
+      const { data, error } = await supabase.functions.invoke('ml-get-all-accounts');
+
+      if (error) throw error;
+
+      const account = data?.accounts?.find((a: any) => a.owner_id === linkedOwnerId) || null;
+      setCurrentAccount(account);
+    } catch (error: any) {
+      console.error("Error loading account:", error);
+    }
+  };
+
+  const loadListings = async () => {
+    if (!linkedOwnerId) return;
+    
+    setLoading(true);
+    try {
+      const { data, error } = await supabase.functions.invoke("ml-get-listings", {
+        body: { owner_id: linkedOwnerId }
+      });
+
+      if (error) throw error;
+
+      setListings(data.items || []);
+    } catch (error: any) {
+      console.error("Error loading listings:", error);
+      toast({
+        title: "Erro ao carregar anúncios",
+        description: error.message,
+        variant: "destructive"
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const openPricingDialog = async (item: ListingItem) => {
+    setSelectedItem(item);
+    setPricingCost("");
+    setPricingFinalPrice("");
+    setPricingResult(null);
+    
+    // Load saved pricing if exists
+    try {
+      const { data, error } = await supabase
+        .from('item_pricing')
+        .select('*')
+        .eq('owner_id', linkedOwnerId)
+        .eq('item_id', item.id)
+        .single();
+
+      if (data && !error) {
+        setPricingCost(data.cost_price?.toString() || "");
+        setPricingFinalPrice(data.final_price?.toString() || "");
+      }
+    } catch (error) {
+      // No saved pricing found
+    }
+    
+    setPricingDialogOpen(true);
+  };
+
+  const handleCalculatePricing = async () => {
+    if (!selectedItem || !pricingCost || !pricingFinalPrice) {
+      toast({
+        title: "Erro",
+        description: "Por favor, preencha o custo e o preço de venda",
+        variant: "destructive"
+      });
+      return;
+    }
+
+    setCalculatingPricing(true);
+    try {
+      const { data, error } = await supabase.functions.invoke('ml-calculate-pricing', {
+        body: {
+          item_id: selectedItem.id,
+          owner_id: linkedOwnerId,
+          promotional_price: parseFloat(pricingFinalPrice),
+          cost_price: parseFloat(pricingCost)
+        }
+      });
+
+      if (error) throw error;
+
+      setPricingResult(data);
+
+      toast({
+        title: "Cálculo realizado",
+        description: "Precificação calculada com sucesso"
+      });
+    } catch (error: any) {
+      console.error("Error calculating pricing:", error);
+      toast({
+        title: "Erro ao calcular",
+        description: error.message,
+        variant: "destructive"
+      });
+    } finally {
+      setCalculatingPricing(false);
+    }
+  };
+
+  const handleSavePricing = async () => {
+    if (!selectedItem || !pricingResult) return;
+
+    setSavingPricing(true);
+    try {
+      const { error } = await supabase
+        .from('item_pricing')
+        .upsert({
+          owner_id: linkedOwnerId,
+          item_id: selectedItem.id,
+          cost_price: parseFloat(pricingCost),
+          final_price: parseFloat(pricingFinalPrice),
+          ml_fee: pricingResult.ml_fee,
+          tax_amount: pricingResult.tax_amount,
+          shipping_cost: pricingResult.shipping_cost,
+          profit: pricingResult.profit,
+          profit_margin: pricingResult.profit_margin
+        }, {
+          onConflict: 'owner_id,item_id'
+        });
+
+      if (error) throw error;
+
+      toast({
+        title: "Precificação salva",
+        description: "Os dados foram salvos com sucesso"
+      });
+
+      setPricingDialogOpen(false);
+      await loadListings();
+    } catch (error: any) {
+      console.error("Error saving pricing:", error);
+      toast({
+        title: "Erro ao salvar",
+        description: error.message,
+        variant: "destructive"
+      });
+    } finally {
+      setSavingPricing(false);
+    }
+  };
+
+  const handleUpdateTaxRate = async () => {
+    if (!currentAccount || !linkedOwnerId) return;
+
+    const newTaxRate = prompt("Digite a nova alíquota de imposto (%):", currentAccount.tax_rate?.toString() || "0");
+    
+    if (newTaxRate === null) return; // User cancelled
+
+    try {
+      const { error } = await supabase.functions.invoke('ml-update-client', {
+        body: {
+          owner_id: linkedOwnerId,
+          tax_rate: parseFloat(newTaxRate)
+        }
+      });
+
+      if (error) throw error;
+
+      toast({
+        title: "Alíquota atualizada",
+        description: `Nova alíquota: ${newTaxRate}%`
+      });
+
+      await loadCurrentAccount();
+    } catch (error: any) {
+      console.error("Error updating tax rate:", error);
+      toast({
+        title: "Erro ao atualizar",
+        description: error.message,
+        variant: "destructive"
+      });
+    }
+  };
+
+  if (authLoading || loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-background">
+      <div className="border-b bg-card">
+        <div className="container mx-auto px-4 py-4 flex justify-between items-center">
+          <div>
+            <h1 className="text-2xl font-bold">Precificação - Cliente</h1>
+            {currentAccount && (
+              <p className="text-sm text-muted-foreground">
+                Conta: {currentAccount.client_name || 'Sem nome'}
+              </p>
+            )}
+          </div>
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={handleUpdateTaxRate}>
+              Alterar Imposto
+            </Button>
+            <Button variant="outline" onClick={signOut}>
+              <LogOut className="h-4 w-4 mr-2" />
+              Sair
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      <div className="container mx-auto px-4 py-8">
+        {currentAccount && (
+          <Card className="mb-6">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <DollarSign className="h-5 w-5" />
+                Informações da Conta
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <p className="text-sm text-muted-foreground">Alíquota de Imposto</p>
+                  <p className="text-2xl font-bold">{currentAccount.tax_rate || 0}%</p>
+                </div>
+                <div>
+                  <p className="text-sm text-muted-foreground">Total de Anúncios</p>
+                  <p className="text-2xl font-bold">{listings.length}</p>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {listings.map((item) => (
+            <Card key={item.id} className="overflow-hidden">
+              <CardContent className="p-4">
+                <div className="flex gap-3">
+                  {item.thumbnail && (
+                    <img
+                      src={item.thumbnail}
+                      alt={item.title}
+                      className="w-20 h-20 object-cover rounded"
+                    />
+                  )}
+                  <div className="flex-1 min-w-0">
+                    <h3 className="font-medium text-sm line-clamp-2">{item.title}</h3>
+                    <p className="text-xs text-muted-foreground mt-1">SKU: {item.sku || 'N/A'}</p>
+                    <p className="text-xs text-muted-foreground">MLB: {item.id}</p>
+                    {item.price && (
+                      <p className="text-lg font-bold text-primary mt-2">
+                        R$ {item.price.toFixed(2)}
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <Button
+                  onClick={() => openPricingDialog(item)}
+                  className="w-full mt-4"
+                  size="sm"
+                >
+                  <Package className="h-4 w-4 mr-2" />
+                  Precificar
+                </Button>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+
+        {listings.length === 0 && (
+          <div className="text-center py-12">
+            <Package className="h-12 w-12 mx-auto text-muted-foreground mb-4" />
+            <p className="text-muted-foreground">Nenhum anúncio encontrado</p>
+          </div>
+        )}
+      </div>
+
+      {/* Pricing Dialog */}
+      <Dialog open={pricingDialogOpen} onOpenChange={setPricingDialogOpen}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Precificar Anúncio</DialogTitle>
+            <DialogDescription>
+              {selectedItem?.title}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label htmlFor="cost">Custo (R$)</Label>
+                <Input
+                  id="cost"
+                  type="number"
+                  step="0.01"
+                  value={pricingCost}
+                  onChange={(e) => setPricingCost(e.target.value)}
+                  placeholder="0.00"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="price">Preço de Venda (R$)</Label>
+                <Input
+                  id="price"
+                  type="number"
+                  step="0.01"
+                  value={pricingFinalPrice}
+                  onChange={(e) => setPricingFinalPrice(e.target.value)}
+                  placeholder="0.00"
+                />
+              </div>
+            </div>
+
+            <Button
+              onClick={handleCalculatePricing}
+              disabled={calculatingPricing || !pricingCost || !pricingFinalPrice}
+              className="w-full"
+            >
+              {calculatingPricing ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  Calculando...
+                </>
+              ) : (
+                "Calcular"
+              )}
+            </Button>
+
+            {pricingResult && (
+              <div className="border rounded-lg p-4 space-y-2 bg-muted/50">
+                <h4 className="font-semibold mb-3">Resultado da Precificação</h4>
+                <div className="grid grid-cols-2 gap-2 text-sm">
+                  <div>
+                    <span className="text-muted-foreground">Taxa ML:</span>
+                    <span className="float-right font-medium">R$ {pricingResult.ml_fee?.toFixed(2) || '0.00'}</span>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">Imposto:</span>
+                    <span className="float-right font-medium">R$ {pricingResult.tax_amount?.toFixed(2) || '0.00'}</span>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">Frete:</span>
+                    <span className="float-right font-medium">R$ {pricingResult.shipping_cost?.toFixed(2) || '0.00'}</span>
+                  </div>
+                  <div className="col-span-2 border-t pt-2 mt-2">
+                    <span className="text-muted-foreground font-semibold">Lucro:</span>
+                    <span className={`float-right font-bold ${pricingResult.profit >= 0 ? 'text-green-600' : 'text-red-600'}`}>
+                      R$ {pricingResult.profit?.toFixed(2) || '0.00'}
+                    </span>
+                  </div>
+                  <div className="col-span-2">
+                    <span className="text-muted-foreground font-semibold">Margem:</span>
+                    <span className={`float-right font-bold ${pricingResult.profit_margin >= 0 ? 'text-green-600' : 'text-red-600'}`}>
+                      {pricingResult.profit_margin?.toFixed(2) || '0.00'}%
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPricingDialogOpen(false)}>
+              Cancelar
+            </Button>
+            <Button
+              onClick={handleSavePricing}
+              disabled={savingPricing || !pricingResult}
+            >
+              {savingPricing ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  Salvando...
+                </>
+              ) : (
+                "Salvar Precificação"
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

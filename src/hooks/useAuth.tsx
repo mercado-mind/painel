@@ -60,6 +60,16 @@ export function useAuth() {
     navigate("/login");
   };
 
+  // Auto-redirect clients to pricing page
+  useEffect(() => {
+    if (!loading && role === "cliente") {
+      const currentPath = window.location.pathname;
+      if (currentPath !== "/cliente-pricing" && currentPath !== "/login") {
+        navigate("/cliente-pricing");
+      }
+    }
+  }, [loading, role, navigate]);
+
   const hasAccess = (allowedRoles: UserRole[]) => {
     return role && allowedRoles.includes(role);
   };

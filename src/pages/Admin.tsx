@@ -16,6 +16,9 @@ export default function Admin() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  const [userType, setUserType] = useState<"funcionario" | "cliente">("funcionario");
+  const [linkedAccount, setLinkedAccount] = useState("");
+  const [accounts, setAccounts] = useState<any[]>([]);
 
   // Redirect if not admin
   useEffect(() => {
@@ -23,6 +26,23 @@ export default function Admin() {
       navigate("/");
     }
   }, [authLoading, role, navigate]);
+
+  // Load accounts for client linking
+  useEffect(() => {
+    if (role === "admin") {
+      loadAccounts();
+    }
+  }, [role]);
+
+  const loadAccounts = async () => {
+    try {
+      const { data, error } = await supabase.functions.invoke('ml-get-all-accounts');
+      if (error) throw error;
+      setAccounts(data?.accounts || []);
+    } catch (error) {
+      console.error("Error loading accounts:", error);
+    }
+  };
 
   const handleCreateEmployee = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -45,12 +65,31 @@ export default function Admin() {
       return;
     }
 
+    if (userType === "cliente" && !linkedAccount) {
+      toast({
+        title: "Erro",
+        description: "Selecione uma conta para vincular ao cliente",
+        variant: "destructive",
+      });
+      return;
+    }
+
     setLoading(true);
 
     try {
-      // Call edge function to create employee (uses service role to bypass RLS)
+      // Call edge function to create employee/client (uses service role to bypass RLS)
+      const requestBody: any = { 
+        email, 
+        password,
+        role: userType
+      };
+      
+      if (userType === "cliente") {
+        requestBody.linked_owner_id = linkedAccount;
+      }
+      
       const { data, error } = await supabase.functions.invoke('create-employee', {
-        body: { email, password }
+        body: requestBody
       });
 
       if (error) throw error;
@@ -58,12 +97,14 @@ export default function Admin() {
 
       toast({
         title: "Sucesso",
-        description: "Funcionário cadastrado com sucesso",
+        description: `${userType === "cliente" ? "Cliente" : "Funcionário"} cadastrado com sucesso`,
       });
 
       // Clear form
       setEmail("");
       setPassword("");
+      setLinkedAccount("");
+      setUserType("funcionario");
     } catch (error: any) {
       console.error("Error creating employee:", error);
       toast({
@@ -100,7 +141,7 @@ export default function Admin() {
           <CardHeader>
             <CardTitle>Painel de Administração</CardTitle>
             <CardDescription>
-              Cadastre novos funcionários no sistema
+              Cadastre novos funcionários ou clientes no sistema
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -134,12 +175,39 @@ export default function Admin() {
 
               <div className="space-y-2">
                 <Label>Função</Label>
-                <Input
-                  value="Colaborador"
-                  disabled
-                  className="bg-muted"
-                />
+                <select
+                  value={userType}
+                  onChange={(e) => setUserType(e.target.value as "funcionario" | "cliente")}
+                  className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                  disabled={loading}
+                >
+                  <option value="funcionario">Colaborador</option>
+                  <option value="cliente">Cliente</option>
+                </select>
               </div>
+
+              {userType === "cliente" && (
+                <div className="space-y-2">
+                  <Label>Vincular Conta</Label>
+                  <select
+                    value={linkedAccount}
+                    onChange={(e) => setLinkedAccount(e.target.value)}
+                    className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                    disabled={loading}
+                    required
+                  >
+                    <option value="">Selecione uma conta</option>
+                    {accounts.map((acc) => (
+                      <option key={acc.owner_id} value={acc.owner_id}>
+                        {acc.client_name || acc.owner_id}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-xs text-muted-foreground">
+                    Cliente terá acesso apenas à conta selecionada
+                  </p>
+                </div>
+              )}
 
               <Button
                 type="submit"
@@ -152,7 +220,7 @@ export default function Admin() {
                     Cadastrando...
                   </>
                 ) : (
-                  "Cadastrar Funcionário"
+                  `Cadastrar ${userType === "cliente" ? "Cliente" : "Funcionário"}`
                 )}
               </Button>
             </form>

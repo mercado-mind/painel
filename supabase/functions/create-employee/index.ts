@@ -14,8 +14,10 @@ serve(async (req) => {
 
   try {
     console.log("=== CREATE EMPLOYEE REQUEST ===");
-    const { email, password } = await req.json();
+    const { email, password, role = 'funcionario', linked_owner_id } = await req.json();
     console.log("Email received:", email);
+    console.log("Role:", role);
+    console.log("Linked owner:", linked_owner_id);
 
     if (!email || !password) {
       console.error("Missing email or password");
@@ -70,13 +72,22 @@ serve(async (req) => {
     console.log("User created successfully:", authData.user.id);
     console.log("Now inserting role into user_roles table...");
 
+    // Prepare role data with optional linked_owner_id
+    const roleInsertData: any = {
+      user_id: authData.user.id,
+      role: role,
+    };
+    
+    // If role is cliente and linked_owner_id is provided, add it
+    if (role === 'cliente' && linked_owner_id) {
+      roleInsertData.linked_owner_id = linked_owner_id;
+      console.log("Linking cliente to owner:", linked_owner_id);
+    }
+
     // Insert role in user_roles table (using service role, bypasses RLS)
     const { data: roleData, error: roleError } = await supabase
       .from("user_roles")
-      .insert({
-        user_id: authData.user.id,
-        role: "funcionario",
-      })
+      .insert(roleInsertData)
       .select();
 
     if (roleError) {
@@ -93,12 +104,12 @@ serve(async (req) => {
     }
 
     console.log("Role inserted successfully:", roleData);
-    console.log("Employee created successfully with role");
+    console.log(`${role === 'cliente' ? 'Cliente' : 'Funcionário'} created successfully with role`);
 
     return new Response(
       JSON.stringify({ 
         success: true, 
-        message: "Funcionário cadastrado com sucesso",
+        message: `${role === 'cliente' ? 'Cliente' : 'Funcionário'} cadastrado com sucesso`,
         user_id: authData.user.id,
         role_assigned: true
       }),
