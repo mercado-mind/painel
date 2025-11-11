@@ -64,8 +64,9 @@ export function useAuth() {
   useEffect(() => {
     if (!loading && role === "cliente") {
       const currentPath = window.location.pathname;
-      if (currentPath !== "/cliente-pricing" && currentPath !== "/login") {
-        navigate("/cliente-pricing");
+      if (currentPath !== "/cliente-pricing") {
+        console.log("Redirecting cliente to /cliente-pricing from:", currentPath);
+        navigate("/cliente-pricing", { replace: true });
       }
     }
   }, [loading, role, navigate]);

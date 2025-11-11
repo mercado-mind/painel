@@ -59,11 +59,12 @@ export default function Login() {
 
         toast.success("Login realizado com sucesso!");
         
-        // Redirect based on role - useAuth will handle cliente redirect
+        // Redirect based on role
         if (roleData.role === "admin" || roleData.role === "funcionario") {
           navigate("/");
+        } else if (roleData.role === "cliente") {
+          navigate("/cliente-pricing");
         }
-        // Cliente redirect is handled by useAuth hook
       }
     } catch (error: any) {
       toast.error(error.message || "Erro ao fazer login");

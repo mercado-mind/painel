@@ -123,14 +123,10 @@ const Index = () => {
     if (!authLoading && !user) {
       navigate("/login");
     } else if (!authLoading && user && !hasAccess(["admin", "funcionario"])) {
-      toast({
-        title: "Acesso negado",
-        description: "Este painel é apenas para funcionários.",
-        variant: "destructive",
-      });
-      signOut();
+      // Redirect clients to their pricing page instead of logging out
+      navigate("/cliente-pricing");
     }
-  }, [user, role, authLoading, navigate, hasAccess, signOut, toast]);
+  }, [user, role, authLoading, navigate, hasAccess, toast]);
 
   useEffect(() => {
     if (!user) return;
