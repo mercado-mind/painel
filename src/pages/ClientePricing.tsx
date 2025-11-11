@@ -5,7 +5,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
-import { Loader2, LogOut, DollarSign, Package } from "lucide-react";
+import { Loader2, LogOut, DollarSign, Package, Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -45,6 +45,11 @@ export default function ClientePricing() {
   const [pricingResult, setPricingResult] = useState<any>(null);
   const [calculatingPricing, setCalculatingPricing] = useState(false);
   const [savingPricing, setSavingPricing] = useState(false);
+  
+  // SKU search states
+  const [searchQuery, setSearchQuery] = useState("");
+  const [skuMatchIds, setSkuMatchIds] = useState<Set<string>>(new Set());
+  const [skuLoading, setSkuLoading] = useState(false);
 
   // Redirect if not cliente
   useEffect(() => {
@@ -66,6 +71,31 @@ export default function ClientePricing() {
       loadCurrentAccount();
     }
   }, [linkedOwnerId]);
+
+  // Remote SKU search (debounced)
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!q || !linkedOwnerId) { 
+      setSkuMatchIds(new Set()); 
+      return; 
+    }
+    const handler = setTimeout(async () => {
+      try {
+        setSkuLoading(true);
+        const { data, error } = await supabase.functions.invoke('ml-search-sku', {
+          body: { owner_id: linkedOwnerId, sku: q }
+        });
+        if (!error && Array.isArray(data?.item_ids)) {
+          setSkuMatchIds(new Set<string>(data.item_ids));
+        }
+      } catch (e) {
+        console.error('SKU search error:', e);
+      } finally {
+        setSkuLoading(false);
+      }
+    }, 400);
+    return () => clearTimeout(handler);
+  }, [searchQuery, linkedOwnerId]);
 
   const loadLinkedAccount = async () => {
     try {
@@ -334,8 +364,34 @@ export default function ClientePricing() {
           </Card>
         )}
 
+        {/* Search by SKU */}
+        <Card className="mb-6">
+          <CardContent className="pt-6">
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              <Input
+                placeholder="Pesquisar por SKU..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="pl-10"
+              />
+              {skuLoading && (
+                <Loader2 className="absolute right-3 top-1/2 transform -translate-y-1/2 h-4 w-4 animate-spin text-muted-foreground" />
+              )}
+            </div>
+            {searchQuery && skuMatchIds.size > 0 && (
+              <p className="text-sm text-muted-foreground mt-2">
+                {skuMatchIds.size} anúncio(s) encontrado(s)
+              </p>
+            )}
+          </CardContent>
+        </Card>
+
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {listings.map((item) => (
+          {listings.filter(item => {
+            if (!searchQuery) return true;
+            return skuMatchIds.has(item.id);
+          }).map((item) => (
             <Card key={item.id} className="overflow-hidden">
               <CardContent className="p-4">
                 <div className="flex gap-3">
@@ -430,32 +486,54 @@ export default function ClientePricing() {
             </Button>
 
             {pricingResult && (
-              <div className="border rounded-lg p-4 space-y-2 bg-muted/50">
-                <h4 className="font-semibold mb-3">Resultado da Precificação</h4>
-                <div className="grid grid-cols-2 gap-2 text-sm">
-                  <div>
-                    <span className="text-muted-foreground">Taxa ML:</span>
-                    <span className="float-right font-medium">R$ {pricingResult.ml_fee?.toFixed(2) || '0.00'}</span>
+              <div className="space-y-3">
+                {/* Custos Section */}
+                <div className="space-y-2 p-4 rounded-lg bg-muted/50">
+                  <div className="flex justify-between items-center text-sm">
+                    <span className="text-muted-foreground">Custo do produto</span>
+                    <span className="font-medium">R$ {parseFloat(pricingCost).toFixed(2)}</span>
                   </div>
-                  <div>
-                    <span className="text-muted-foreground">Imposto:</span>
-                    <span className="float-right font-medium">R$ {pricingResult.tax_amount?.toFixed(2) || '0.00'}</span>
+                  <div className="flex justify-between items-center text-sm">
+                    <span className="text-muted-foreground">Taxa ML</span>
+                    <span className="font-medium">R$ {pricingResult.ml_fee?.toFixed(2) || '0.00'}</span>
                   </div>
-                  <div>
-                    <span className="text-muted-foreground">Frete:</span>
-                    <span className="float-right font-medium">R$ {pricingResult.shipping_cost?.toFixed(2) || '0.00'}</span>
+                  <div className="flex justify-between items-center text-sm">
+                    <span className="text-muted-foreground">Imposto ({currentAccount?.tax_rate || 0}%)</span>
+                    <span className="font-medium">R$ {pricingResult.tax_amount?.toFixed(2) || '0.00'}</span>
                   </div>
-                  <div className="col-span-2 border-t pt-2 mt-2">
-                    <span className="text-muted-foreground font-semibold">Lucro:</span>
-                    <span className={`float-right font-bold ${pricingResult.profit >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                      R$ {pricingResult.profit?.toFixed(2) || '0.00'}
-                    </span>
+                  <div className="flex justify-between items-center text-sm">
+                    <span className="text-muted-foreground">Frete</span>
+                    <span className="font-medium">R$ {pricingResult.shipping_cost?.toFixed(2) || '0.00'}</span>
                   </div>
-                  <div className="col-span-2">
-                    <span className="text-muted-foreground font-semibold">Margem:</span>
-                    <span className={`float-right font-bold ${pricingResult.profit_margin >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                      {pricingResult.profit_margin?.toFixed(2) || '0.00'}%
-                    </span>
+                  <div className="border-t pt-2 mt-2">
+                    <div className="flex justify-between items-center">
+                      <span className="text-base font-semibold text-destructive">Custos totais</span>
+                      <span className="font-bold text-destructive text-lg">
+                        R$ {(parseFloat(pricingCost) + (pricingResult.ml_fee || 0) + (pricingResult.tax_amount || 0) + (pricingResult.shipping_cost || 0)).toFixed(2)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Margem Section */}
+                <div className="space-y-2 p-4 rounded-lg bg-muted/50">
+                  <div className="flex justify-between items-center text-sm">
+                    <span className="text-muted-foreground">Preço de venda</span>
+                    <span className="font-medium">R$ {parseFloat(pricingFinalPrice).toFixed(2)}</span>
+                  </div>
+                  <div className="border-t pt-2 mt-2">
+                    <div className="flex justify-between items-center mb-2">
+                      <span className="text-base font-semibold text-green-600">Margem de contribuição</span>
+                      <span className="font-bold text-green-600 text-lg">
+                        R$ {pricingResult.profit?.toFixed(2) || '0.00'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-center">
+                      <span className="text-sm text-muted-foreground">Margem %</span>
+                      <span className={`text-base font-semibold ${(pricingResult.profit_margin || 0) > 10 ? 'text-green-600' : 'text-orange-600'}`}>
+                        {pricingResult.profit_margin?.toFixed(1) || '0.0'}%
+                      </span>
+                    </div>
                   </div>
                 </div>
               </div>

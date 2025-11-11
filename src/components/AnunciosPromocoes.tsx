@@ -1524,9 +1524,6 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       });
 
       setPricingDialogOpen(false);
-      
-      // Open add to campaigns dialog
-      openAddToCampaignsDialog();
     } catch (error: any) {
       console.error("Error saving pricing:", error);
       toast({
@@ -3097,16 +3094,14 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
             <Button variant="outline" onClick={() => setPricingDialogOpen(false)} className="w-full sm:w-auto">
               Cancelar
             </Button>
-            {/* Botão temporariamente oculto - funcionalidade mantida para futuro uso
             <Button 
               onClick={handleSavePricing} 
-              disabled={savingPricing || !pricingCost || !pricingProductPrice}
+              disabled={savingPricing || pricingMargin === null}
               className="w-full sm:w-auto"
             >
               {savingPricing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Adicionar na Campanha
+              Salvar Precificação
             </Button>
-            */}
           </DialogFooter>
         </DialogContent>
       </Dialog>
