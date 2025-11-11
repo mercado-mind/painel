@@ -177,6 +177,9 @@ async function duplicateItemWithVariations(
 
     // 2. Filter base attributes - exclude non-modifiable and variation-specific ones
     const variationSpecificIds = ['GTIN', 'EAN', 'SELLER_SKU', 'SIZE_GRID_ROW_ID'];
+    // SALE_UNITS and SALE_FORMAT should ONLY be at base level, NEVER in variations
+    const baseOnlyIds = ['SALE_UNITS', 'SALE_FORMAT'];
+    
     const baseAttributes = itemData.attributes?.filter((attr: any) => {
       // Must have value
       if (!attr.value_name && !attr.value_id) return false;
@@ -210,8 +213,11 @@ async function duplicateItemWithVariations(
       };
 
       // Add variation-specific attributes (EAN/GTIN, SELLER_SKU, SIZE_GRID_ROW_ID)
+      // EXCLUDE base-only attributes like SALE_UNITS and SALE_FORMAT from variations
       const variationAttrs = variation.attributes?.filter((attr: any) => 
-        variationSpecificIds.includes(attr.id) && (attr.value_name || attr.value_id)
+        variationSpecificIds.includes(attr.id) && 
+        !baseOnlyIds.includes(attr.id) &&
+        (attr.value_name || attr.value_id)
       ) || [];
 
       // Always generate a NEW GTIN/EAN-13 for each variation (GTIN is unique)

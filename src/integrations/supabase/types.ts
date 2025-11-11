@@ -149,6 +149,10 @@ export type Database = {
         }
         Returns: boolean
       }
+      is_linked_cliente: {
+        Args: { _owner_id: string; _user_id: string }
+        Returns: boolean
+      }
     }
     Enums: {
       app_role: "admin" | "funcionario" | "cliente"

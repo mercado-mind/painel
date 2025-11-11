@@ -46,7 +46,7 @@ export default function ClientePricing() {
   const [calculatingPricing, setCalculatingPricing] = useState(false);
   const [savingPricing, setSavingPricing] = useState(false);
   
-  // SKU search states
+  // Search states (SKU, title, item_id)
   const [searchQuery, setSearchQuery] = useState("");
   const [skuMatchIds, setSkuMatchIds] = useState<Set<string>>(new Set());
   const [skuLoading, setSkuLoading] = useState(false);
@@ -96,6 +96,24 @@ export default function ClientePricing() {
     }, 400);
     return () => clearTimeout(handler);
   }, [searchQuery, linkedOwnerId]);
+
+  // Local filter by title or item_id
+  const filteredListings = listings.filter(item => {
+    if (!searchQuery.trim()) return true;
+    
+    const query = searchQuery.toLowerCase();
+    
+    // Check if it matches SKU (from remote search)
+    if (skuMatchIds.has(item.id)) return true;
+    
+    // Check if it matches title
+    if (item.title?.toLowerCase().includes(query)) return true;
+    
+    // Check if it matches item_id (MLB code)
+    if (item.id?.toLowerCase().includes(query)) return true;
+    
+    return false;
+  });
 
   const loadLinkedAccount = async () => {
     try {
@@ -370,7 +388,7 @@ export default function ClientePricing() {
             <div className="relative">
               <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input
-                placeholder="Pesquisar por SKU..."
+                placeholder="Pesquisar por SKU, nome ou MLB..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="pl-10"
@@ -379,19 +397,16 @@ export default function ClientePricing() {
                 <Loader2 className="absolute right-3 top-1/2 transform -translate-y-1/2 h-4 w-4 animate-spin text-muted-foreground" />
               )}
             </div>
-            {searchQuery && skuMatchIds.size > 0 && (
+            {searchQuery && filteredListings.length > 0 && (
               <p className="text-sm text-muted-foreground mt-2">
-                {skuMatchIds.size} anúncio(s) encontrado(s)
+                {filteredListings.length} anúncio(s) encontrado(s)
               </p>
             )}
           </CardContent>
         </Card>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {listings.filter(item => {
-            if (!searchQuery) return true;
-            return skuMatchIds.has(item.id);
-          }).map((item) => (
+          {filteredListings.map((item) => (
             <Card key={item.id} className="overflow-hidden">
               <CardContent className="p-4">
                 <div className="flex gap-3">
@@ -403,7 +418,18 @@ export default function ClientePricing() {
                     />
                   )}
                   <div className="flex-1 min-w-0">
-                    <h3 className="font-medium text-sm line-clamp-2">{item.title}</h3>
+                    {item.permalink ? (
+                      <a 
+                        href={item.permalink} 
+                        target="_blank" 
+                        rel="noopener noreferrer"
+                        className="font-medium text-sm line-clamp-2 hover:text-primary underline"
+                      >
+                        {item.title}
+                      </a>
+                    ) : (
+                      <h3 className="font-medium text-sm line-clamp-2">{item.title}</h3>
+                    )}
                     <p className="text-xs text-muted-foreground mt-1">SKU: {item.sku || 'N/A'}</p>
                     <p className="text-xs text-muted-foreground">MLB: {item.id}</p>
                     {item.price && (
@@ -426,10 +452,17 @@ export default function ClientePricing() {
           ))}
         </div>
 
-        {listings.length === 0 && (
+        {filteredListings.length === 0 && listings.length === 0 && (
           <div className="text-center py-12">
             <Package className="h-12 w-12 mx-auto text-muted-foreground mb-4" />
             <p className="text-muted-foreground">Nenhum anúncio encontrado</p>
+          </div>
+        )}
+        
+        {filteredListings.length === 0 && listings.length > 0 && (
+          <div className="text-center py-12">
+            <Search className="h-12 w-12 mx-auto text-muted-foreground mb-4" />
+            <p className="text-muted-foreground">Nenhum resultado para "{searchQuery}"</p>
           </div>
         )}
       </div>
