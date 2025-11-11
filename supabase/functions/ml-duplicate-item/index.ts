@@ -214,22 +214,28 @@ async function duplicateItemWithVariations(
         variationSpecificIds.includes(attr.id) && (attr.value_name || attr.value_id)
       ) || [];
 
-      // Ensure GTIN is preserved from original variation (unless overridden)
-      const originalGtin = variation.attributes?.find((a: any) => a.id === 'GTIN' || a.id === 'EAN');
-      if (gtin) {
-        // User provided GTIN override
-        const existingGtinIndex = variationAttrs.findIndex((a: any) => a.id === 'GTIN' || a.id === 'EAN');
-        if (existingGtinIndex >= 0) {
-          variationAttrs[existingGtinIndex] = { id: 'GTIN', value_name: gtin };
-        } else {
-          variationAttrs.push({ id: 'GTIN', value_name: gtin });
+      // Always generate a NEW GTIN/EAN-13 for each variation (GTIN is unique)
+      const genGtin = (() => {
+        const prefix = '789'; // Brazil prefix
+        const time = Date.now().toString();
+        const varDigits = String(variation.id || '').replace(/\D/g, '').slice(-3).padStart(3, '0');
+        const base9 = (time.slice(-6) + varDigits).slice(0, 9);
+        const first12 = prefix + base9;
+        let sum = 0;
+        for (let i = 0; i < 12; i++) {
+          const d = parseInt(first12[i]);
+          sum += (i % 2 === 0) ? d : d * 3;
         }
-      } else if (originalGtin?.value_name) {
-        // No override - ensure original GTIN is included
-        const hasGtin = variationAttrs.some((a: any) => a.id === 'GTIN' || a.id === 'EAN');
-        if (!hasGtin) {
-          variationAttrs.push({ id: 'GTIN', value_name: originalGtin.value_name });
-        }
+        const check = (10 - (sum % 10)) % 10;
+        return first12 + check;
+      })();
+
+      // Ensure GTIN attribute is set to the generated value
+      const existingGtinIndex = variationAttrs.findIndex((a: any) => a.id === 'GTIN' || a.id === 'EAN');
+      if (existingGtinIndex >= 0) {
+        variationAttrs[existingGtinIndex] = { id: 'GTIN', value_name: genGtin };
+      } else {
+        variationAttrs.push({ id: 'GTIN', value_name: genGtin });
       }
 
       // Get SELLER_SKU from original variation if not overridden
@@ -819,20 +825,24 @@ serve(async (req) => {
         }
       }
 
-      // Inject GTIN only if provided and not ignored
+      // ========== GTIN (EAN-13) handling at GLOBAL level ==========
       const hasGtin = filtered.some((a: any) => a.id === 'GTIN');
-      if (!ignore_gtin && !hasGtin && typeof gtin === 'string' && gtin.trim().length > 0) {
-        filtered.push({ id: 'GTIN', value_name: gtin.trim() });
-        console.log('Injected GTIN from request body');
-      } else if (ignore_gtin) {
+      if (!ignore_gtin) {
+        if (!hasGtin) {
+          const autoGtin = generateGTIN13();
+          filtered.push({ id: 'GTIN', value_name: autoGtin });
+          console.log(`Injected auto-generated GTIN at global level: ${autoGtin}`);
+        } else {
+          console.log('GTIN already present at global level');
+        }
+        payload.attributes = filtered;
+      } else {
         // Remove GTIN if ignore flag is set
         const nonGtinFiltered = filtered.filter((a: any) => a.id !== 'GTIN');
         if (nonGtinFiltered.length < filtered.length) {
           console.log('Removed GTIN due to ignore_gtin flag');
         }
         payload.attributes = nonGtinFiltered;
-      } else {
-        payload.attributes = filtered;
       }
       
       // ========== GARANTIR ATRIBUTOS ESSENCIAIS E OBRIGATÓRIOS ==========

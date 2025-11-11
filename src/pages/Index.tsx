@@ -530,11 +530,18 @@ const Index = () => {
             {selectedOwnerId && authStatus === "success" && (
               <>
                 {currentTab === "operador" && (
-                  <AnunciosPromocoes
-                    listings={listings}
-                    selectedOwnerId={selectedOwnerId}
-                    onRefresh={fetchListings}
-                  />
+                  isLoading ? (
+                    <div className="flex items-center justify-center py-16">
+                      <Loader2 className="h-8 w-8 animate-spin text-primary" />
+                      <span className="ml-3 text-sm text-muted-foreground">Carregando anúncios...</span>
+                    </div>
+                  ) : (
+                    <AnunciosPromocoes
+                      listings={listings}
+                      selectedOwnerId={selectedOwnerId}
+                      onRefresh={fetchListings}
+                    />
+                  )
                 )}
 
                 {currentTab === "clientes" && <Clientes />}
