@@ -50,6 +50,9 @@ export default function ClientePricing() {
   const [searchQuery, setSearchQuery] = useState("");
   const [skuMatchIds, setSkuMatchIds] = useState<Set<string>>(new Set());
   const [skuLoading, setSkuLoading] = useState(false);
+  
+  // Saved pricing data from DB
+  const [itemPricingData, setItemPricingData] = useState<Record<string, any>>({});
 
   // Redirect if not cliente
   useEffect(() => {
@@ -69,6 +72,7 @@ export default function ClientePricing() {
     if (linkedOwnerId) {
       loadListings();
       loadCurrentAccount();
+      loadItemPricingData();
     }
   }, [linkedOwnerId]);
 
@@ -157,6 +161,27 @@ export default function ClientePricing() {
       setCurrentAccount(account);
     } catch (error: any) {
       console.error("Error loading account:", error);
+    }
+  };
+
+  const loadItemPricingData = async () => {
+    if (!linkedOwnerId) return;
+    
+    try {
+      const { data, error } = await supabase
+        .from('item_pricing')
+        .select('*')
+        .eq('owner_id', linkedOwnerId);
+
+      if (error) throw error;
+
+      const pricingMap: Record<string, any> = {};
+      data?.forEach((item) => {
+        pricingMap[item.item_id] = item;
+      });
+      setItemPricingData(pricingMap);
+    } catch (error) {
+      console.error("Error loading pricing data:", error);
     }
   };
 
@@ -280,7 +305,7 @@ export default function ClientePricing() {
       });
 
       setPricingDialogOpen(false);
-      await loadListings();
+      await loadItemPricingData();
     } catch (error: any) {
       console.error("Error saving pricing:", error);
       toast({
@@ -432,11 +457,69 @@ export default function ClientePricing() {
                     )}
                     <p className="text-xs text-muted-foreground mt-1">SKU: {item.sku || 'N/A'}</p>
                     <p className="text-xs text-muted-foreground">MLB: {item.id}</p>
-                    {item.price && (
-                      <p className="text-lg font-bold text-primary mt-2">
-                        R$ {item.price.toFixed(2)}
-                      </p>
-                    )}
+                    
+                    <div className="flex flex-wrap gap-3 items-center mt-2">
+                      {item.price && (
+                        <div className="flex items-center gap-1">
+                          <span className="text-xs text-muted-foreground">Preço:</span>
+                          <span className="text-sm font-medium">R$ {item.price.toFixed(2)}</span>
+                        </div>
+                      )}
+                      
+                      {itemPricingData[item.id] && (
+                        <>
+                          <div className="flex items-center gap-1">
+                            <span className="text-xs text-muted-foreground">Preço Final:</span>
+                            <span className={`text-sm font-bold ${
+                              item.price && 
+                              Math.abs(itemPricingData[item.id].final_price - item.price) > 0.01
+                                ? 'text-yellow-600'
+                                : 'text-green-600'
+                            }`}>
+                              R$ {itemPricingData[item.id].final_price?.toFixed(2)}
+                            </span>
+                          </div>
+                          
+                          <div className="flex items-center gap-1">
+                            <span className="text-xs text-muted-foreground">Custo:</span>
+                            <span className="text-sm font-medium">
+                              R$ {itemPricingData[item.id].cost_price?.toFixed(2) || '0.00'}
+                            </span>
+                          </div>
+                          
+                          {itemPricingData[item.id].shipping_cost !== null && itemPricingData[item.id].shipping_cost !== undefined && (
+                            <div className="flex items-center gap-1">
+                              <span className="text-xs text-muted-foreground">Frete:</span>
+                              <span className="text-sm font-medium">
+                                R$ {itemPricingData[item.id].shipping_cost?.toFixed(2) || '0.00'}
+                              </span>
+                            </div>
+                          )}
+                          
+                          {itemPricingData[item.id].profit !== null && itemPricingData[item.id].profit !== undefined && (
+                            <div className="flex items-center gap-1">
+                              <span className="text-xs text-muted-foreground">Margem R$:</span>
+                              <span className={`text-sm font-semibold ${
+                                itemPricingData[item.id].profit > 0 ? 'text-green-600' : 'text-orange-600'
+                              }`}>
+                                R$ {itemPricingData[item.id].profit.toFixed(2)}
+                              </span>
+                            </div>
+                          )}
+                          
+                          {itemPricingData[item.id].profit_margin !== null && itemPricingData[item.id].profit_margin !== undefined && (
+                            <div className="flex items-center gap-1">
+                              <span className="text-xs text-muted-foreground">Margem %:</span>
+                              <span className={`text-sm font-semibold ${
+                                itemPricingData[item.id].profit_margin > 10 ? 'text-green-600' : 'text-orange-600'
+                              }`}>
+                                {itemPricingData[item.id].profit_margin.toFixed(1)}%
+                              </span>
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
                   </div>
                 </div>
                 <Button
