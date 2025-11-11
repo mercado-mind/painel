@@ -5,11 +5,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { toast } from "sonner";
+import { Eye, EyeOff } from "lucide-react";
 
 export default function Login() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -55,13 +57,13 @@ export default function Login() {
           return;
         }
 
+        toast.success("Login realizado com sucesso!");
+        
+        // Redirect based on role - useAuth will handle cliente redirect
         if (roleData.role === "admin" || roleData.role === "funcionario") {
-          toast.success("Login realizado com sucesso!");
           navigate("/");
-        } else {
-          await supabase.auth.signOut();
-          toast.error("Acesso negado. Este painel é apenas para funcionários.");
         }
+        // Cliente redirect is handled by useAuth hook
       }
     } catch (error: any) {
       toast.error(error.message || "Erro ao fazer login");
@@ -99,15 +101,25 @@ export default function Login() {
               <label htmlFor="password" className="text-sm font-medium">
                 Senha
               </label>
-              <Input
-                id="password"
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                required
-                disabled={loading}
-              />
+              <div className="relative">
+                <Input
+                  id="password"
+                  type={showPassword ? "text" : "password"}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                  required
+                  disabled={loading}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                  disabled={loading}
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
             </div>
             <Button type="submit" className="w-full" disabled={loading}>
               {loading ? "Entrando..." : "Entrar"}
