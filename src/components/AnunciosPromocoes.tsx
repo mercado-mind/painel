@@ -901,10 +901,10 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
         setHasVariations(data.has_variations);
         
         if (data.has_variations) {
-          // Initialize variation SKUs for input
+          // Automatically use SKUs from API for variations
           const skuMap: Record<string, string> = {};
           data.sku_inputs.forEach((input: any) => {
-            skuMap[input.id] = "";
+            skuMap[input.id] = input.sku || "";
           });
           setVariationSkus(skuMap);
           setDuplicateSku(""); // Clear single SKU field
@@ -958,8 +958,8 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       
       // Show success dialog with MLB and permalink
       setSuccessData({
-        mlb: data.item_id,
-        permalink: data.permalink || `https://www.mercadolivre.com.br/p/${data.item_id}`
+        mlb: data.new_item_id,
+        permalink: data.permalink || `https://www.mercadolivre.com.br/p/${data.new_item_id}`
       });
       setSuccessDialogOpen(true);
       
@@ -2792,38 +2792,12 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
               />
             </div>
 
-            {loadingItemDetails ? (
+            {loadingItemDetails && (
               <div className="flex items-center justify-center py-4">
                 <Loader2 className="h-6 w-6 animate-spin" />
                 <span className="ml-2 text-sm text-muted-foreground">Carregando detalhes do item...</span>
               </div>
-            ) : hasVariations ? (
-              <div className="space-y-3">
-                <Label>SKUs das Variações</Label>
-                <div className="space-y-2 max-h-[300px] overflow-y-auto border rounded-md p-3">
-                  {skuInputs.map((input) => (
-                    <div key={input.id} className="space-y-1">
-                      <Label htmlFor={`sku-${input.id}`} className="text-sm font-medium">
-                        {input.name}
-                      </Label>
-                      <Input
-                        id={`sku-${input.id}`}
-                        placeholder="Digite o SKU"
-                        value={variationSkus[input.id] || ""}
-                        onChange={(e) => setVariationSkus(prev => ({
-                          ...prev,
-                          [input.id]: e.target.value
-                        }))}
-                        className="text-sm"
-                      />
-                    </div>
-                  ))}
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  Cada variação terá seu próprio SKU
-                </p>
-              </div>
-            ) : null}
+            )}
 
             <div>
               <Label htmlFor="longTail">Calda Longa</Label>

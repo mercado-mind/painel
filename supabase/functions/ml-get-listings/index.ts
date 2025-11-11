@@ -174,17 +174,16 @@ serve(async (req) => {
           
           // Check if item has variations
           if (itemData.variations && itemData.variations.length > 0) {
-            // Extract SKUs from variations
-            const skus: string[] = [];
+            // Extract only the FIRST SKU from variations
             for (const variation of itemData.variations) {
               if (variation.attributes && Array.isArray(variation.attributes)) {
                 const skuAttr = variation.attributes.find((a: any) => a.id === 'SELLER_SKU');
                 if (skuAttr?.value_name) {
-                  skus.push(skuAttr.value_name);
+                  resolvedSku = skuAttr.value_name;
+                  break; // Stop at first SKU found
                 }
               }
             }
-            resolvedSku = skus.length > 0 ? skus.join(', ') : '';
           } else {
             // No variations - get SKU from main attributes
             const attrs = Array.isArray(itemData.attributes) ? itemData.attributes : [];
