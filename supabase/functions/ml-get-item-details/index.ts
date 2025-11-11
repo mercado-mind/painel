@@ -50,9 +50,9 @@ Deno.serve(async (req) => {
       finalAccessToken = refreshData?.access_token || accessToken;
     }
 
-    // Fetch item details from ML API
+    // Fetch item details from ML API with all attributes
     const itemResponse = await fetch(
-      `https://api.mercadolibre.com/items/${item_id}`,
+      `https://api.mercadolibre.com/items/${item_id}?include_attributes=all`,
       { headers: { Authorization: `Bearer ${finalAccessToken}` } }
     );
 
@@ -69,7 +69,7 @@ Deno.serve(async (req) => {
     let hasVariations = false;
 
     if (itemData.variations && itemData.variations.length > 0) {
-      // Product has variations - map each variation with its name
+      // Product has variations - map each variation with its name and SKU
       console.log(`[ml-get-item-details] Product has ${itemData.variations.length} variations`);
       hasVariations = true;
       
@@ -79,9 +79,16 @@ Deno.serve(async (req) => {
           ?.map((attr: any) => attr.value_name)
           .join(' / ') || `Variação ${variation.id}`;
         
+        // Extract SKU from variation attributes
+        const skuAttr = variation.attributes?.find((attr: any) => attr.id === 'SELLER_SKU');
+        const sku = skuAttr?.value_name || '';
+        
+        console.log(`[ml-get-item-details] Variation ${variation.id}: ${name}, SKU: ${sku || 'none'}`);
+        
         return {
           id: variation.id,
-          name: name
+          name: name,
+          sku: sku
         };
       });
     } else {

@@ -159,7 +159,7 @@ serve(async (req) => {
     for (const itemId of itemIds) {
       try {
         const itemResponse = await fetch(
-          `https://api.mercadolibre.com/items/${itemId}`,
+          `https://api.mercadolibre.com/items/${itemId}?include_attributes=all`,
           {
             headers: {
               Authorization: `Bearer ${accessToken}`,
@@ -170,10 +170,27 @@ serve(async (req) => {
         if (itemResponse.ok) {
           const itemData = await itemResponse.json();
           
-          // Extract SKU prioritizing attributes SELLER_SKU, fallback to seller_custom_field
-          const attrs = Array.isArray(itemData.attributes) ? itemData.attributes : [];
-          const skuAttr = attrs.find((a: any) => (a?.id?.toUpperCase?.() === 'SELLER_SKU') || (a?.name?.toUpperCase?.() === 'SKU'));
-          const resolvedSku = skuAttr?.value_name || (Array.isArray(skuAttr?.values) ? skuAttr.values[0]?.name : undefined) || itemData.seller_custom_field || '';
+          let resolvedSku = '';
+          
+          // Check if item has variations
+          if (itemData.variations && itemData.variations.length > 0) {
+            // Extract SKUs from variations
+            const skus: string[] = [];
+            for (const variation of itemData.variations) {
+              if (variation.attributes && Array.isArray(variation.attributes)) {
+                const skuAttr = variation.attributes.find((a: any) => a.id === 'SELLER_SKU');
+                if (skuAttr?.value_name) {
+                  skus.push(skuAttr.value_name);
+                }
+              }
+            }
+            resolvedSku = skus.length > 0 ? skus.join(', ') : '';
+          } else {
+            // No variations - get SKU from main attributes
+            const attrs = Array.isArray(itemData.attributes) ? itemData.attributes : [];
+            const skuAttr = attrs.find((a: any) => (a?.id?.toUpperCase?.() === 'SELLER_SKU') || (a?.name?.toUpperCase?.() === 'SKU'));
+            resolvedSku = skuAttr?.value_name || (Array.isArray(skuAttr?.values) ? skuAttr.values[0]?.name : undefined) || itemData.seller_custom_field || '';
+          }
           
           items.push({
             id: itemData.id,
