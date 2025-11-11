@@ -14,10 +14,14 @@ serve(async (req) => {
 
   try {
     console.log("=== CREATE EMPLOYEE REQUEST ===");
-    const { email, password, role = 'funcionario', linked_owner_id } = await req.json();
+    const requestBody = await req.json();
+    console.log("Full request body:", JSON.stringify(requestBody));
+    
+    const { email, password, role = 'funcionario', linked_owner_id } = requestBody;
     console.log("Email received:", email);
-    console.log("Role:", role);
-    console.log("Linked owner:", linked_owner_id);
+    console.log("Role received:", role);
+    console.log("Linked owner received:", linked_owner_id);
+    console.log("Role type:", typeof role);
 
     if (!email || !password) {
       console.error("Missing email or password");
@@ -83,6 +87,8 @@ serve(async (req) => {
       roleInsertData.linked_owner_id = linked_owner_id;
       console.log("Linking cliente to owner:", linked_owner_id);
     }
+    
+    console.log("Final roleInsertData to be inserted:", JSON.stringify(roleInsertData));
 
     // Insert role in user_roles table (using service role, bypasses RLS)
     const { data: roleData, error: roleError } = await supabase
