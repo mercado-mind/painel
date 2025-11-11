@@ -16,12 +16,20 @@ serve(async (req) => {
     console.log("=== CREATE EMPLOYEE REQUEST ===");
     const requestBody = await req.json();
     console.log("Full request body:", JSON.stringify(requestBody));
-    
-    const { email, password, role = 'funcionario', linked_owner_id } = requestBody;
+
+    const { email, password } = requestBody;
+    const rawRole = (requestBody.role ?? requestBody.userType ?? requestBody.user_type ?? requestBody.type)
+      ?.toString()
+      .trim()
+      .toLowerCase();
+    const normalizedRole = rawRole === 'cliente' ? 'cliente' : rawRole === 'admin' ? 'admin' : 'funcionario';
+    const linkedOwnerId = (requestBody.linked_owner_id ?? requestBody.linkedOwnerId ?? requestBody.linkedOwner ?? requestBody.owner_id) || null;
+
     console.log("Email received:", email);
-    console.log("Role received:", role);
-    console.log("Linked owner received:", linked_owner_id);
-    console.log("Role type:", typeof role);
+    console.log("Raw role received:", rawRole);
+    console.log("Normalized role:", normalizedRole);
+    console.log("Linked owner received:", linkedOwnerId);
+    console.log("Role type:", typeof rawRole);
 
     if (!email || !password) {
       console.error("Missing email or password");
@@ -79,13 +87,15 @@ serve(async (req) => {
     // Prepare role data with optional linked_owner_id
     const roleInsertData: any = {
       user_id: authData.user.id,
-      role: role,
+      role: normalizedRole,
     };
-    
+
     // If role is cliente and linked_owner_id is provided, add it
-    if (role === 'cliente' && linked_owner_id) {
-      roleInsertData.linked_owner_id = linked_owner_id;
-      console.log("Linking cliente to owner:", linked_owner_id);
+    if (normalizedRole === 'cliente' && linkedOwnerId) {
+      roleInsertData.linked_owner_id = linkedOwnerId;
+      console.log("Linking cliente to owner:", linkedOwnerId);
+    } else if (normalizedRole === 'cliente') {
+      console.warn("Cliente role requested but no linked_owner_id provided");
     }
     
     console.log("Final roleInsertData to be inserted:", JSON.stringify(roleInsertData));
@@ -110,12 +120,12 @@ serve(async (req) => {
     }
 
     console.log("Role inserted successfully:", roleData);
-    console.log(`${role === 'cliente' ? 'Cliente' : 'Funcionário'} created successfully with role`);
+    console.log(`${normalizedRole === 'cliente' ? 'Cliente' : 'Funcionário'} created successfully with role`);
 
     return new Response(
       JSON.stringify({ 
         success: true, 
-        message: `${role === 'cliente' ? 'Cliente' : 'Funcionário'} cadastrado com sucesso`,
+        message: `${normalizedRole === 'cliente' ? 'Cliente' : 'Funcionário'} cadastrado com sucesso`,
         user_id: authData.user.id,
         role_assigned: true
       }),
