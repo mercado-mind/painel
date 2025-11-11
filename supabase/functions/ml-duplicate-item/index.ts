@@ -214,18 +214,27 @@ async function duplicateItemWithVariations(
         variationSpecificIds.includes(attr.id) && (attr.value_name || attr.value_id)
       ) || [];
 
-      // Override GTIN if provided
+      // Ensure GTIN is preserved from original variation (unless overridden)
+      const originalGtin = variation.attributes?.find((a: any) => a.id === 'GTIN' || a.id === 'EAN');
       if (gtin) {
+        // User provided GTIN override
         const existingGtinIndex = variationAttrs.findIndex((a: any) => a.id === 'GTIN' || a.id === 'EAN');
         if (existingGtinIndex >= 0) {
           variationAttrs[existingGtinIndex] = { id: 'GTIN', value_name: gtin };
         } else {
           variationAttrs.push({ id: 'GTIN', value_name: gtin });
         }
+      } else if (originalGtin?.value_name) {
+        // No override - ensure original GTIN is included
+        const hasGtin = variationAttrs.some((a: any) => a.id === 'GTIN' || a.id === 'EAN');
+        if (!hasGtin) {
+          variationAttrs.push({ id: 'GTIN', value_name: originalGtin.value_name });
+        }
       }
 
-      // Override SELLER_SKU if provided (per-variation or global)
-      const variationSku = variation_skus?.[variation.id] || custom_sku;
+      // Get SELLER_SKU from original variation if not overridden
+      const originalSku = variation.attributes?.find((a: any) => a.id === 'SELLER_SKU');
+      const variationSku = variation_skus?.[variation.id] || custom_sku || originalSku?.value_name;
       if (variationSku) {
         const existingSkuIndex = variationAttrs.findIndex((a: any) => a.id === 'SELLER_SKU');
         if (existingSkuIndex >= 0) {
@@ -240,7 +249,7 @@ async function duplicateItemWithVariations(
         value_name: attr.value_name || attr.value_id
       }));
 
-      console.log(`[VARIATIONS] Variation ${variation.id}: ${variationPayload.attribute_combinations.map((c: any) => `${c.id}=${c.value_name}`).join(', ')}`);
+      console.log(`[VARIATIONS] Variation ${variation.id}: ${variationPayload.attribute_combinations.map((c: any) => `${c.id}=${c.value_name}`).join(', ')} | GTIN: ${variationPayload.attributes.find((a: any) => a.id === 'GTIN')?.value_name || 'none'} | SKU: ${variationPayload.attributes.find((a: any) => a.id === 'SELLER_SKU')?.value_name || 'none'}`);
 
       payload.variations.push(variationPayload);
     }
