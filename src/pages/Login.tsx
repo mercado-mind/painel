@@ -16,7 +16,9 @@ export default function Login() {
 
   useEffect(() => {
     const checkAuth = async () => {
-      const { data: { session } } = await supabase.auth.getSession();
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
       if (session) {
         const { data: roleData } = await supabase
           .from("user_roles")
@@ -58,7 +60,7 @@ export default function Login() {
         }
 
         toast.success("Login realizado com sucesso!");
-        
+
         // Redirect based on role
         if (roleData.role === "admin" || roleData.role === "funcionario") {
           navigate("/");
@@ -77,10 +79,8 @@ export default function Login() {
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-background to-muted p-4">
       <Card className="w-full max-w-md">
         <CardHeader>
-          <CardTitle>Login de Funcionários</CardTitle>
-          <CardDescription>
-            Acesse o painel interno com suas credenciais
-          </CardDescription>
+          <CardTitle>Login</CardTitle>
+          <CardDescription>Acesse o painel interno com suas credenciais</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleLogin} className="space-y-4">
