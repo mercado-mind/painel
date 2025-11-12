@@ -5,9 +5,10 @@ import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
-import { Loader2, LogOut, DollarSign, Package, Search } from "lucide-react";
+import { Loader2, LogOut, DollarSign, Package, Search, AlertTriangle } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
   DialogContent,
@@ -16,6 +17,12 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 
 interface ListingItem {
   id: string;
@@ -53,6 +60,10 @@ export default function ClientePricing() {
   
   // Saved pricing data from DB
   const [itemPricingData, setItemPricingData] = useState<Record<string, any>>({});
+  
+  // Inline price editing
+  const [editingPriceItemId, setEditingPriceItemId] = useState<string | null>(null);
+  const [editingPriceValue, setEditingPriceValue] = useState("");
 
   // Redirect if not cliente
   useEffect(() => {
@@ -318,6 +329,75 @@ export default function ClientePricing() {
     }
   };
 
+  const handleQuickUpdatePrice = async (item: ListingItem, newPrice: string) => {
+    if (!newPrice || parseFloat(newPrice) <= 0) {
+      toast({
+        title: "Erro",
+        description: "Insira um preço válido",
+        variant: "destructive"
+      });
+      return;
+    }
+
+    try {
+      const savedData = itemPricingData[item.id];
+      if (!savedData?.cost_price) {
+        toast({
+          title: "Erro",
+          description: "Custo não encontrado. Use o diálogo de precificação completo.",
+          variant: "destructive"
+        });
+        return;
+      }
+
+      // Recalculate with new price
+      const { data: calcData, error: calcError } = await supabase.functions.invoke('ml-calculate-pricing', {
+        body: {
+          item_id: item.id,
+          owner_id: linkedOwnerId,
+          promotional_price: parseFloat(newPrice),
+          cost_price: savedData.cost_price
+        }
+      });
+
+      if (calcError) throw calcError;
+
+      // Save updated pricing with calculated values
+      const { error } = await supabase
+        .from('item_pricing')
+        .upsert({
+          owner_id: linkedOwnerId,
+          item_id: item.id,
+          cost_price: savedData.cost_price,
+          final_price: parseFloat(newPrice),
+          ml_fee: calcData.ml_fee,
+          tax_amount: calcData.tax_amount,
+          shipping_cost: calcData.shipping_cost,
+          profit: calcData.profit,
+          profit_margin: calcData.profit_margin
+        }, {
+          onConflict: 'owner_id,item_id'
+        });
+
+      if (error) throw error;
+
+      await loadItemPricingData();
+      setEditingPriceItemId(null);
+      
+      toast({
+        title: "Sucesso!",
+        description: "Preço atualizado e margem recalculada"
+      });
+    } catch (error: any) {
+      console.error("Error updating price:", error);
+      toast({
+        title: "Erro ao atualizar",
+        description: error.message,
+        variant: "destructive"
+      });
+    }
+  };
+
   const handleUpdateTaxRate = async () => {
     if (!currentAccount || !linkedOwnerId) return;
 
@@ -432,8 +512,16 @@ export default function ClientePricing() {
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {filteredListings.map((item) => (
-            <Card key={item.id} className="overflow-hidden">
-              <CardContent className="p-4">
+            <Card key={item.id} className="overflow-hidden relative">
+              {/* Status color bar */}
+              <div className={`absolute left-0 top-0 bottom-0 w-1 ${
+                item.status === 'active' ? 'bg-green-500' :
+                item.status === 'paused' ? 'bg-yellow-500' :
+                item.status === 'closed' ? 'bg-red-500' :
+                'bg-gray-300'
+              }`} />
+              
+              <CardContent className="p-4 pl-5">
                 <div className="flex gap-3">
                   {item.thumbnail && (
                     <img
@@ -443,18 +531,32 @@ export default function ClientePricing() {
                     />
                   )}
                   <div className="flex-1 min-w-0">
-                    {item.permalink ? (
-                      <a 
-                        href={item.permalink} 
-                        target="_blank" 
-                        rel="noopener noreferrer"
-                        className="font-medium text-sm line-clamp-2 hover:text-primary underline"
+                    <div className="flex items-start justify-between gap-2 mb-1">
+                      {item.permalink ? (
+                        <a 
+                          href={item.permalink} 
+                          target="_blank" 
+                          rel="noopener noreferrer"
+                          className="font-medium text-sm line-clamp-2 hover:text-primary underline"
+                        >
+                          {item.title}
+                        </a>
+                      ) : (
+                        <h3 className="font-medium text-sm line-clamp-2">{item.title}</h3>
+                      )}
+                      <Badge 
+                        variant={item.status === 'active' ? 'default' : 'secondary'}
+                        className={
+                          item.status === 'active' ? 'bg-green-600 hover:bg-green-700' :
+                          item.status === 'paused' ? 'bg-yellow-600 hover:bg-yellow-700' :
+                          ''
+                        }
                       >
-                        {item.title}
-                      </a>
-                    ) : (
-                      <h3 className="font-medium text-sm line-clamp-2">{item.title}</h3>
-                    )}
+                        {item.status === 'active' ? 'Ativo' : 
+                         item.status === 'paused' ? 'Pausado' : 
+                         item.status}
+                      </Badge>
+                    </div>
                     <p className="text-xs text-muted-foreground mt-1">SKU: {item.sku || 'N/A'}</p>
                     <p className="text-xs text-muted-foreground">MLB: {item.id}</p>
                     
@@ -470,14 +572,72 @@ export default function ClientePricing() {
                         <>
                           <div className="flex items-center gap-1">
                             <span className="text-xs text-muted-foreground">Preço Final:</span>
-                            <span className={`text-sm font-bold ${
-                              item.price && 
-                              Math.abs(itemPricingData[item.id].final_price - item.price) > 0.01
-                                ? 'text-yellow-600'
-                                : 'text-green-600'
-                            }`}>
-                              R$ {itemPricingData[item.id].final_price?.toFixed(2)}
-                            </span>
+                            {editingPriceItemId === item.id ? (
+                              <div className="flex items-center gap-1">
+                                <Input
+                                  type="number"
+                                  step="0.01"
+                                  value={editingPriceValue}
+                                  onChange={(e) => setEditingPriceValue(e.target.value)}
+                                  className="h-6 w-20 text-xs"
+                                  autoFocus
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      handleQuickUpdatePrice(item, editingPriceValue);
+                                    } else if (e.key === 'Escape') {
+                                      setEditingPriceItemId(null);
+                                    }
+                                  }}
+                                />
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  className="h-6 w-6 p-0"
+                                  onClick={() => handleQuickUpdatePrice(item, editingPriceValue)}
+                                >
+                                  ✓
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  className="h-6 w-6 p-0"
+                                  onClick={() => setEditingPriceItemId(null)}
+                                >
+                                  ✕
+                                </Button>
+                              </div>
+                            ) : (
+                              <div className="flex items-center gap-1">
+                                <span 
+                                  className={`text-sm font-bold cursor-pointer hover:text-primary transition-colors ${
+                                    item.price && 
+                                    Math.abs(itemPricingData[item.id].final_price - item.price) > 0.01
+                                      ? 'text-yellow-600'
+                                      : 'text-green-600'
+                                  }`}
+                                  onClick={() => {
+                                    setEditingPriceItemId(item.id);
+                                    setEditingPriceValue(itemPricingData[item.id].final_price?.toString() || "");
+                                  }}
+                                  title="Clique para editar"
+                                >
+                                  R$ {itemPricingData[item.id].final_price?.toFixed(2)}
+                                </span>
+                                {item.price && 
+                                 Math.abs(itemPricingData[item.id].final_price - item.price) > 0.01 && (
+                                  <TooltipProvider>
+                                    <Tooltip>
+                                      <TooltipTrigger asChild>
+                                        <AlertTriangle className="w-3 h-3 text-yellow-600" />
+                                      </TooltipTrigger>
+                                      <TooltipContent>
+                                        <p>Preço diferente do atual: R$ {item.price.toFixed(2)}</p>
+                                      </TooltipContent>
+                                    </Tooltip>
+                                  </TooltipProvider>
+                                )}
+                              </div>
+                            )}
                           </div>
                           
                           <div className="flex items-center gap-1">

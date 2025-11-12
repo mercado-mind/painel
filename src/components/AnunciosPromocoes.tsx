@@ -963,7 +963,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       });
       setSuccessDialogOpen(true);
       
-      onRefresh();
+      // Don't call onRefresh() here - let user close dialog first
     } catch (error: any) {
       console.error('Duplicate error:', error);
       
@@ -2950,7 +2950,10 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
             )}
             <Button 
               variant="outline"
-              onClick={() => setSuccessDialogOpen(false)}
+              onClick={() => {
+                setSuccessDialogOpen(false);
+                onRefresh(); // Refresh after user closes dialog
+              }}
               className="w-full"
             >
               Fechar
