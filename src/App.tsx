@@ -7,6 +7,7 @@ import Index from "./pages/Index";
 import Login from "./pages/Login";
 import Admin from "./pages/Admin";
 import ClientePricing from "./pages/ClientePricing";
+import Log from "./pages/Log";
 import Obrigado from "./pages/Obrigado";
 import MlbCallback from "./pages/MlbCallback";
 import AutorizarML from "./pages/AutorizarML";
@@ -25,6 +26,7 @@ const App = () => (
           <Route path="/login" element={<Login />} />
           <Route path="/admin" element={<Admin />} />
           <Route path="/cliente-pricing" element={<ClientePricing />} />
+          <Route path="/log" element={<Log />} />
           <Route path="/autorizar-ml" element={<AutorizarML />} />
           <Route path="/obrigado" element={<Obrigado />} />
           <Route path="/mlb/callback" element={<MlbCallback />} />

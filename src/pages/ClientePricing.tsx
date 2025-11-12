@@ -196,6 +196,29 @@ export default function ClientePricing() {
     }
   };
 
+  const logAction = async (actionType: string, actionDetails: any) => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session || !linkedOwnerId) return;
+
+      const { data: userData } = await supabase
+        .from('user_roles')
+        .select('user_name')
+        .eq('user_id', session.user.id)
+        .single();
+
+      await supabase.from('action_logs').insert({
+        owner_id: linkedOwnerId,
+        user_id: session.user.id,
+        user_name: userData?.user_name || session.user.email || 'Usuário',
+        action_type: actionType,
+        action_details: actionDetails
+      });
+    } catch (error) {
+      console.error('Error logging action:', error);
+    }
+  };
+
   const loadListings = async () => {
     if (!linkedOwnerId) return;
     
@@ -310,6 +333,15 @@ export default function ClientePricing() {
 
       if (error) throw error;
 
+      // Log action
+      await logAction('precificacao', {
+        item_id: selectedItem.id,
+        final_price: parseFloat(pricingFinalPrice),
+        cost_price: parseFloat(pricingCost),
+        profit: pricingResult.profit,
+        profit_margin: pricingResult.profit_margin
+      });
+
       toast({
         title: "Precificação salva",
         description: "Os dados foram salvos com sucesso"
@@ -381,6 +413,15 @@ export default function ClientePricing() {
 
       if (error) throw error;
 
+      // Log action
+      await logAction('precificacao', {
+        item_id: item.id,
+        final_price: parseFloat(newPrice),
+        cost_price: savedData.cost_price,
+        profit: calcData.profit,
+        profit_margin: calcData.profit_margin
+      });
+
       await loadItemPricingData();
       setEditingPriceItemId(null);
       
@@ -401,7 +442,8 @@ export default function ClientePricing() {
   const handleUpdateTaxRate = async () => {
     if (!currentAccount || !linkedOwnerId) return;
 
-    const newTaxRate = prompt("Digite a nova alíquota de imposto (%):", currentAccount.tax_rate?.toString() || "0");
+    const oldTaxRate = currentAccount.tax_rate || 0;
+    const newTaxRate = prompt("Digite a nova alíquota de imposto (%):", oldTaxRate.toString());
     
     if (newTaxRate === null) return; // User cancelled
 
@@ -414,6 +456,14 @@ export default function ClientePricing() {
       });
 
       if (error) throw error;
+
+      // Log action
+      await logAction('aliquota_alterada', {
+        account_name: currentAccount.client_name,
+        ml_user_id: currentAccount.ml_user_id,
+        old_tax_rate: oldTaxRate,
+        new_tax_rate: parseFloat(newTaxRate)
+      });
 
       toast({
         title: "Alíquota atualizada",

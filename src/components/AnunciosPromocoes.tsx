@@ -212,6 +212,29 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     loadItemPricingData();
   }, [selectedOwnerId]);
 
+  const logAction = async (actionType: string, actionDetails: any) => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session || !selectedOwnerId) return;
+
+      const { data: userData } = await supabase
+        .from('user_roles')
+        .select('user_name')
+        .eq('user_id', session.user.id)
+        .single();
+
+      await supabase.from('action_logs').insert({
+        owner_id: selectedOwnerId,
+        user_id: session.user.id,
+        user_name: userData?.user_name || session.user.email || 'Usuário',
+        action_type: actionType,
+        action_details: actionDetails
+      });
+    } catch (error) {
+      console.error('Error logging action:', error);
+    }
+  };
+
   // Load campaigns when switching to Promoções tab
   useEffect(() => {
     if (activeTab === "promocoes" && allCampaigns.length === 0) {
@@ -956,6 +979,14 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       setDuplicateDialogOpen(false);
       setErrorDialogOpen(false);
       
+      // Log action
+      await logAction('anuncio_duplicado', {
+        original_item_id: itemToDuplicate.id,
+        new_item_id: data.new_item_id,
+        sku: hasVariations ? Object.values(variationSkus).join(', ') : duplicateSku,
+        new_title: duplicateNewTitle
+      });
+      
       // Show success dialog with MLB and permalink
       setSuccessData({
         mlb: data.new_item_id,
@@ -1518,6 +1549,15 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
       await loadItemPricingData();
       
+      // Log action
+      await logAction('precificacao', {
+        item_id: selectedItemForPricing.id,
+        final_price: parseFloat(pricingProductPrice),
+        cost_price: parseFloat(pricingCost),
+        profit: pricingProfit,
+        profit_margin: pricingMargin
+      });
+      
       toast({
         title: "Sucesso!",
         description: "Precificação salva com sucesso"
@@ -1923,6 +1963,14 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                 price: price
               });
               totalSuccess++;
+              
+              // Log action
+              await logAction('item_campanha_adicionado', {
+                item_id: item.id,
+                campaign_id: campaign.id,
+                campaign_name: campaign.name,
+                price: price
+              });
             }
 
             // Small delay between requests
@@ -2044,6 +2092,14 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       if (data?.error) {
         throw new Error(data.error);
       }
+
+      // Log action
+      await logAction('item_campanha_adicionado', {
+        item_id: itemToAddToCampaign.id,
+        campaign_id: selectedCampaign,
+        campaign_name: campaigns.find(c => c.id === selectedCampaign)?.name,
+        price: parseFloat(campaignPrice)
+      });
 
       // Success
       toast({

@@ -14,6 +14,36 @@ export type Database = {
   }
   public: {
     Tables: {
+      action_logs: {
+        Row: {
+          action_details: Json | null
+          action_type: string
+          created_at: string
+          id: string
+          owner_id: string
+          user_id: string
+          user_name: string
+        }
+        Insert: {
+          action_details?: Json | null
+          action_type: string
+          created_at?: string
+          id?: string
+          owner_id: string
+          user_id: string
+          user_name: string
+        }
+        Update: {
+          action_details?: Json | null
+          action_type?: string
+          created_at?: string
+          id?: string
+          owner_id?: string
+          user_id?: string
+          user_name?: string
+        }
+        Relationships: []
+      }
       item_pricing: {
         Row: {
           cost_price: number | null
@@ -108,6 +138,7 @@ export type Database = {
           linked_owner_id: string | null
           role: Database["public"]["Enums"]["app_role"]
           user_id: string
+          user_name: string | null
         }
         Insert: {
           created_at?: string | null
@@ -115,6 +146,7 @@ export type Database = {
           linked_owner_id?: string | null
           role: Database["public"]["Enums"]["app_role"]
           user_id: string
+          user_name?: string | null
         }
         Update: {
           created_at?: string | null
@@ -122,6 +154,7 @@ export type Database = {
           linked_owner_id?: string | null
           role?: Database["public"]["Enums"]["app_role"]
           user_id?: string
+          user_name?: string | null
         }
         Relationships: []
       }

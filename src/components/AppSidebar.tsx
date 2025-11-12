@@ -1,4 +1,4 @@
-import { Package, Target, TrendingUp, Palette, Settings } from "lucide-react";
+import { Package, Target, TrendingUp, Palette, Settings, ScrollText } from "lucide-react";
 import { NavLink, useLocation } from "react-router-dom";
 import {
   Sidebar,
@@ -18,6 +18,7 @@ const items = [
   { title: "Estratégico", url: "/?tab=estrategico", icon: Target, value: "estrategico" },
   { title: "Pesquisa", url: "/?tab=pesquisa", icon: TrendingUp, value: "pesquisa" },
   { title: "Designer", url: "/?tab=designer", icon: Palette, value: "designer" },
+  { title: "Logs", url: "/log", icon: ScrollText, value: "log" },
 ];
 
 export function AppSidebar() {
@@ -26,7 +27,12 @@ export function AppSidebar() {
   const searchParams = new URLSearchParams(location.search);
   const currentTab = searchParams.get("tab") || "operador";
 
-  const isActive = (value: string) => currentTab === value;
+  const isActive = (value: string) => {
+    if (value === "log") {
+      return location.pathname === "/log";
+    }
+    return currentTab === value;
+  };
   const isCollapsed = state === "collapsed";
 
   return (
