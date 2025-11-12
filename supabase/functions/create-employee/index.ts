@@ -18,6 +18,7 @@ serve(async (req) => {
     console.log("Full request body:", JSON.stringify(requestBody));
 
     const { email, password } = requestBody;
+    const userName = (requestBody.user_name ?? requestBody.userName ?? requestBody.name ?? "").toString().trim();
     const rawRole = (requestBody.role ?? requestBody.userType ?? requestBody.user_type ?? requestBody.type)
       ?.toString()
       .trim()
@@ -88,6 +89,7 @@ serve(async (req) => {
     const roleInsertData: any = {
       user_id: authData.user.id,
       role: normalizedRole,
+      user_name: userName || null,
     };
 
     // If role is cliente and linked_owner_id is provided, add it

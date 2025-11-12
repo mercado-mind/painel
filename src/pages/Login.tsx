@@ -10,7 +10,6 @@ import { Eye, EyeOff } from "lucide-react";
 export default function Login() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [userName, setUserName] = useState("");
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const navigate = useNavigate();
@@ -60,13 +59,7 @@ export default function Login() {
           return;
         }
 
-        // Update user_name if provided and different
-        if (userName && userName !== roleData.user_name) {
-          await supabase
-            .from("user_roles")
-            .update({ user_name: userName })
-            .eq("user_id", data.user.id);
-        }
+        // No update of user name here; name is collected at user creation
 
         toast.success("Login realizado com sucesso!");
 
@@ -93,22 +86,7 @@ export default function Login() {
         </CardHeader>
         <CardContent>
           <form onSubmit={handleLogin} className="space-y-4">
-            <div className="space-y-2">
-              <label htmlFor="userName" className="text-sm font-medium">
-                Nome
-              </label>
-              <Input
-                id="userName"
-                type="text"
-                value={userName}
-                onChange={(e) => setUserName(e.target.value)}
-                placeholder="Seu nome completo"
-                disabled={loading}
-              />
-              <p className="text-xs text-muted-foreground">
-                Opcional: usado para identificar suas ações no sistema
-              </p>
-            </div>
+            
             <div className="space-y-2">
               <label htmlFor="email" className="text-sm font-medium">
                 Email

@@ -195,6 +195,7 @@ serve(async (req) => {
             id: itemData.id,
             title: itemData.title,
             price: itemData.price,
+            original_price: itemData.original_price ?? null,
             thumbnail: itemData.thumbnail,
             status: itemData.status,
             sku: resolvedSku || undefined,

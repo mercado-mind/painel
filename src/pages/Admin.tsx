@@ -15,6 +15,7 @@ export default function Admin() {
   const { toast } = useToast();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [userName, setUserName] = useState("");
   const [loading, setLoading] = useState(false);
   const [userType, setUserType] = useState<"funcionario" | "cliente">("funcionario");
   const [linkedAccount, setLinkedAccount] = useState("");
@@ -82,7 +83,8 @@ export default function Admin() {
       const requestBody: any = { 
         email, 
         password,
-        role: userType
+        role: userType,
+        user_name: userName
       };
       
       if (userType === "cliente") {
@@ -104,6 +106,7 @@ export default function Admin() {
       // Clear form
       setEmail("");
       setPassword("");
+      setUserName("");
       setLinkedAccount("");
       setUserType("funcionario");
     } catch (error: any) {
@@ -182,6 +185,19 @@ export default function Admin() {
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
                 </div>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="name">Nome</Label>
+                <Input
+                  id="name"
+                  type="text"
+                  placeholder="Nome completo"
+                  value={userName}
+                  onChange={(e) => setUserName(e.target.value)}
+                  disabled={loading}
+                  required
+                />
               </div>
 
               <div className="space-y-2">
