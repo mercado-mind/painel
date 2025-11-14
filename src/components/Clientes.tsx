@@ -54,20 +54,31 @@ export function Clientes() {
   const loadClients = async () => {
     setLoading(true);
     try {
+      console.log("Iniciando carregamento de clientes...");
       const { data, error } = await invokeFunction("ml-get-all-accounts");
 
-      if (error) throw error;
+      console.log("Resposta da função:", { data, error });
+
+      if (error) {
+        console.error("Erro retornado pela função:", error);
+        throw error;
+      }
 
       if (data?.accounts) {
+        console.log(`${data.accounts.length} clientes carregados`);
         setClients(data.accounts);
+      } else {
+        console.log("Nenhuma conta retornada");
+        setClients([]);
       }
     } catch (error: any) {
       console.error("Error loading clients:", error);
       toast({
         title: "Erro ao carregar clientes",
-        description: error.message,
+        description: error.message || "Erro desconhecido ao carregar clientes",
         variant: "destructive",
       });
+      setClients([]);
     } finally {
       setLoading(false);
     }
@@ -211,8 +222,12 @@ export function Clientes() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+      <div className="flex flex-col items-center justify-center h-[500px] space-y-4">
+        <Loader2 className="h-12 w-12 animate-spin text-primary" />
+        <div className="text-center space-y-2">
+          <p className="text-lg font-medium">Carregando clientes...</p>
+          <p className="text-sm text-muted-foreground">Por favor, aguarde</p>
+        </div>
       </div>
     );
   }
@@ -246,6 +261,7 @@ export function Clientes() {
                 setUploadDialogOpen(true);
               }}
               className="gap-2"
+              disabled={clients.length === 0}
             >
               <Upload className="h-4 w-4" />
               Upload de Planilha
@@ -253,18 +269,29 @@ export function Clientes() {
           </div>
         </CardHeader>
         <CardContent>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Nome</TableHead>
-                <TableHead>ML User ID</TableHead>
-                <TableHead>Email</TableHead>
-                <TableHead>Alíquota (%)</TableHead>
-                <TableHead className="text-right">Ações</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {clients.map((client) => (
+          {clients.length === 0 ? (
+            <div className="flex flex-col items-center justify-center h-[300px] space-y-4 border-2 border-dashed rounded-lg">
+              <Users className="h-16 w-16 text-muted-foreground/50" />
+              <div className="text-center space-y-2">
+                <p className="text-lg font-medium">Nenhum cliente encontrado</p>
+                <p className="text-sm text-muted-foreground">
+                  Não há clientes cadastrados no momento
+                </p>
+              </div>
+            </div>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Nome</TableHead>
+                  <TableHead>ML User ID</TableHead>
+                  <TableHead>Email</TableHead>
+                  <TableHead>Alíquota (%)</TableHead>
+                  <TableHead className="text-right">Ações</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {clients.map((client) => (
                 <TableRow 
                   key={client.owner_id}
                   className="cursor-pointer hover:bg-muted/50"
@@ -314,8 +341,9 @@ export function Clientes() {
                   </TableCell>
                 </TableRow>
               ))}
-            </TableBody>
-          </Table>
+              </TableBody>
+            </Table>
+          )}
         </CardContent>
       </Card>
 
