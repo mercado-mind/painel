@@ -44,7 +44,7 @@ export async function validateOwnerAccess(
   
   return (
     roleData?.role === 'admin' ||
-    (roleData?.role === 'funcionario' && roleData?.linked_owner_id === ownerId) ||
+    roleData?.role === 'funcionario' ||  // Funcionários têm acesso a todas as contas
     (roleData?.role === 'cliente' && roleData?.linked_owner_id === ownerId)
   );
 }
