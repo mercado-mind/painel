@@ -15,6 +15,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
+import { invokeFunction } from "@/lib/supabaseClient";
 import { Loader2, ShoppingBag, CheckCircle, XCircle, AlertCircle, LogOut, Copy, Package, Target, TrendingUp as TrendingUpIcon, Palette, User } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
@@ -151,7 +152,7 @@ const Index = () => {
     
     setIsLoading(true);
     try {
-      const { data, error } = await supabase.functions.invoke("ml-get-listings", {
+      const { data, error } = await invokeFunction("ml-get-listings", {
         body: { owner_id: selectedOwnerId }
       });
       
@@ -181,7 +182,7 @@ const Index = () => {
     
     setIsLoading(true);
     try {
-      const { data, error } = await supabase.functions.invoke("ml-get-listings", {
+      const { data, error } = await invokeFunction("ml-get-listings", {
         body: { owner_id: selectedOwnerId }
       });
       
