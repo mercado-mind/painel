@@ -30,7 +30,13 @@ export async function validateOwnerAccess(
     return true;
   }
 
-  const { data: roleData } = await supabase
+  // Use service role to bypass RLS
+  const supabaseAdmin = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
+  );
+
+  const { data: roleData } = await supabaseAdmin
     .from('user_roles')
     .select('role, linked_owner_id')
     .eq('user_id', userId)
@@ -47,7 +53,13 @@ export async function validateAdminAccess(
   supabase: any,
   userId: string
 ): Promise<boolean> {
-  const { data: roleData } = await supabase
+  // Use service role to bypass RLS
+  const supabaseAdmin = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
+  );
+
+  const { data: roleData } = await supabaseAdmin
     .from('user_roles')
     .select('role')
     .eq('user_id', userId)

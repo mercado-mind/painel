@@ -36,8 +36,13 @@ serve(async (req) => {
       );
     }
 
-    // Validate user has admin or funcionario role
-    const { data: roleData } = await supabase
+    // Validate user has admin or funcionario role using service role
+    const supabaseAdmin = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
+    );
+
+    const { data: roleData } = await supabaseAdmin
       .from('user_roles')
       .select('role')
       .eq('user_id', user.id)
@@ -52,19 +57,7 @@ serve(async (req) => {
 
     console.log("Fetching all ML accounts...");
 
-    // Create Supabase client with service role to bypass RLS
-    const supabaseAdmin = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
-      {
-        auth: {
-          autoRefreshToken: false,
-          persistSession: false
-        }
-      }
-    );
-
-    // Fetch all accounts from ml_tokens
+    // Fetch all accounts from ml_tokens (reusing supabaseAdmin)
     const { data: accounts, error } = await supabaseAdmin
       .from('ml_tokens')
       .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate')
