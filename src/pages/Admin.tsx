@@ -80,8 +80,10 @@ export default function Admin() {
 
     try {
       // Call edge function to create employee/client (uses service role to bypass RLS)
-      const requestBody: any = { 
-        email, 
+      const { data: { session } } = await supabase.auth.getSession();
+      
+      const requestBody: any = {
+        email,
         password,
         role: userType,
         user_name: userName
@@ -92,7 +94,10 @@ export default function Admin() {
       }
       
       const { data, error } = await supabase.functions.invoke('create-employee', {
-        body: requestBody
+        body: requestBody,
+        headers: {
+          Authorization: `Bearer ${session?.access_token}`,
+        },
       });
 
       if (error) throw error;
