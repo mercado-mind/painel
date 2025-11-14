@@ -1,4 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { validateAuth, validateOwnerAccess } from '../_shared/auth.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -11,6 +12,7 @@ Deno.serve(async (req) => {
   }
 
   try {
+    const { user, supabase: authSupabase } = await validateAuth(req);
     const { campaign_id, owner_id, promotion_type, item_id, price, offer_id } = await req.json();
 
     if (!campaign_id || !owner_id || !promotion_type || !item_id || !price) {
@@ -20,6 +22,14 @@ Deno.serve(async (req) => {
           status: 400,
           headers: { ...corsHeaders, 'Content-Type': 'application/json' }
         }
+      );
+    }
+    
+    const hasAccess = await validateOwnerAccess(authSupabase, user.id, owner_id);
+    if (!hasAccess) {
+      return new Response(
+        JSON.stringify({ error: 'Forbidden: No access to this owner' }),
+        { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 

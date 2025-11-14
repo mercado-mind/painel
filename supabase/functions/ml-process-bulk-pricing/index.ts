@@ -1,4 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.58.0'
+import { validateAuth, validateOwnerAccess } from '../_shared/auth.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -17,12 +18,21 @@ Deno.serve(async (req) => {
   }
 
   try {
+    const { user, supabase: authSupabase } = await validateAuth(req);
     const { owner_id, items, id_type } = await req.json();
 
     if (!owner_id || !items || !Array.isArray(items)) {
       return new Response(
         JSON.stringify({ error: 'Missing required fields' }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 400 }
+      );
+    }
+    
+    const hasAccess = await validateOwnerAccess(authSupabase, user.id, owner_id);
+    if (!hasAccess) {
+      return new Response(
+        JSON.stringify({ error: 'Forbidden: No access to this owner' }),
+        { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
