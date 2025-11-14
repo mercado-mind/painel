@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
+import { invokeFunction } from "@/lib/supabaseClient";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
@@ -98,7 +99,7 @@ export default function ClientePricing() {
     const handler = setTimeout(async () => {
       try {
         setSkuLoading(true);
-        const { data, error } = await supabase.functions.invoke('ml-search-sku', {
+        const { data, error } = await invokeFunction('ml-search-sku', {
           body: { owner_id: linkedOwnerId, sku: q }
         });
         if (!error && Array.isArray(data?.item_ids)) {
@@ -165,7 +166,7 @@ export default function ClientePricing() {
     if (!linkedOwnerId) return;
     
     try {
-      const { data, error } = await supabase.functions.invoke('ml-get-all-accounts');
+      const { data, error } = await invokeFunction('ml-get-all-accounts');
 
       if (error) throw error;
 
@@ -225,7 +226,7 @@ export default function ClientePricing() {
     
     setLoading(true);
     try {
-      const { data, error } = await supabase.functions.invoke("ml-get-listings", {
+      const { data, error } = await invokeFunction("ml-get-listings", {
         body: { owner_id: linkedOwnerId }
       });
 
@@ -236,7 +237,7 @@ export default function ClientePricing() {
       const itemsWithPrices = await Promise.all(
         baseItems.map(async (item: any) => {
           try {
-            const { data: priceData } = await supabase.functions.invoke('ml-get-item-price', {
+            const { data: priceData } = await invokeFunction('ml-get-item-price', {
               body: { item_id: item.id, owner_id: linkedOwnerId }
             });
             if (priceData?.promotional_price) {
@@ -300,7 +301,7 @@ export default function ClientePricing() {
 
     setCalculatingPricing(true);
     try {
-      const { data, error } = await supabase.functions.invoke('ml-calculate-pricing', {
+      const { data, error } = await invokeFunction('ml-calculate-pricing', {
         body: {
           item_id: selectedItem.id,
           owner_id: linkedOwnerId,
@@ -402,7 +403,7 @@ export default function ClientePricing() {
       }
 
       // Recalculate with new price
-      const { data: calcData, error: calcError } = await supabase.functions.invoke('ml-calculate-pricing', {
+      const { data: calcData, error: calcError } = await invokeFunction('ml-calculate-pricing', {
         body: {
           item_id: item.id,
           owner_id: linkedOwnerId,

@@ -12,6 +12,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
+import { invokeFunction } from "@/lib/supabaseClient";
 import { useToast } from "@/hooks/use-toast";
 import { Loader2, AlertTriangle } from "lucide-react";
 import {
@@ -135,7 +136,7 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
   const loadCampaigns = async () => {
     setLoading(true);
     try {
-      const { data, error } = await supabase.functions.invoke("ml-get-campaigns", {
+      const { data, error } = await invokeFunction("ml-get-campaigns", {
         body: { owner_id: selectedOwnerId },
       });
 
@@ -158,7 +159,7 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
   const loadCampaignItems = async (campaignId: string, isSource: boolean) => {
     setLoading(true);
     try {
-      const { data, error } = await supabase.functions.invoke("ml-get-campaign-items", {
+      const { data, error } = await invokeFunction("ml-get-campaign-items", {
         body: {
           owner_id: selectedOwnerId,
           campaign_id: campaignId
@@ -197,7 +198,7 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
 
   const loadEligibleItems = async (campaignId: string) => {
     try {
-      const { data, error } = await supabase.functions.invoke("ml-get-campaign-eligible", {
+      const { data, error } = await invokeFunction("ml-get-campaign-eligible", {
         body: {
           owner_id: selectedOwnerId,
           campaign_id: campaignId
@@ -322,7 +323,7 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
             body.offer_id = offer_id;
           }
           
-          const { data, error } = await supabase.functions.invoke("ml-add-items-to-campaign", {
+          const { data, error } = await invokeFunction("ml-add-items-to-campaign", {
             body,
           });
 
@@ -389,7 +390,7 @@ export function DuplicarCampanha({ selectedOwnerId, onClose }: DuplicarCampanhaP
 
   const loadPriceValidations = async (campaignId: string, campaignType: string) => {
     try {
-      const { data, error } = await supabase.functions.invoke("ml-get-promotion-validation", {
+      const { data, error } = await invokeFunction("ml-get-promotion-validation", {
         body: {
           owner_id: selectedOwnerId,
           promotion_id: campaignId,

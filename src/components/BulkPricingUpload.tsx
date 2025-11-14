@@ -18,6 +18,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
+import { invokeFunction } from "@/lib/supabaseClient";
 import { useToast } from "@/hooks/use-toast";
 import { Loader2, Upload } from "lucide-react";
 import * as XLSX from "xlsx";
@@ -174,7 +175,7 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
 
       console.log("Total de itens a processar:", items.length);
 
-      const { data, error } = await supabase.functions.invoke("ml-process-bulk-pricing", {
+      const { data, error } = await invokeFunction("ml-process-bulk-pricing", {
         body: {
           owner_id: clientOwnerId,
           items,

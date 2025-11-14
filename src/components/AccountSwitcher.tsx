@@ -9,6 +9,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { supabase } from "@/integrations/supabase/client";
+import { invokeFunction } from "@/lib/supabaseClient";
 import { Check, ChevronDown, User } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 
@@ -58,7 +59,7 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId }: AccountSwit
 
   const fetchAccounts = async () => {
     try {
-      const { data, error } = await supabase.functions.invoke("ml-get-all-accounts");
+      const { data, error } = await invokeFunction("ml-get-all-accounts");
 
       if (error) throw error;
 

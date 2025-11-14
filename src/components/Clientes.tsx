@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { invokeFunction } from "@/lib/supabaseClient";
 import { useToast } from "@/hooks/use-toast";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -53,10 +54,7 @@ export function Clientes() {
   const loadClients = async () => {
     setLoading(true);
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const { data, error } = await supabase.functions.invoke("ml-get-all-accounts", {
-        headers: { Authorization: `Bearer ${session?.access_token}` },
-      });
+      const { data, error } = await invokeFunction("ml-get-all-accounts");
 
       if (error) throw error;
 
@@ -97,15 +95,11 @@ export function Clientes() {
 
     setSaving(true);
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const { error } = await supabase.functions.invoke("ml-update-client", {
+      const { error } = await invokeFunction("ml-update-client", {
         body: {
           owner_id: selectedClient.owner_id,
           client_name: editName,
           tax_rate: taxRate,
-        },
-        headers: {
-          Authorization: `Bearer ${session?.access_token}`,
         },
       });
 
@@ -186,7 +180,7 @@ export function Clientes() {
       const sheetData = [headers, ...rows];
 
       // Chamar edge function para criar planilha no Google Sheets
-      const { data: result, error: exportError } = await supabase.functions.invoke('export-google-sheets', {
+      const { data: result, error: exportError } = await invokeFunction('export-google-sheets', {
         body: { data: sheetData }
       });
 
