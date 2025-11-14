@@ -15,7 +15,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
-import { invokeFunction } from "@/lib/supabaseClient";
 import { Loader2, ShoppingBag, CheckCircle, XCircle, AlertCircle, LogOut, Copy, Package, Target, TrendingUp as TrendingUpIcon, Palette, User } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
@@ -25,6 +24,7 @@ import { AppSidebar } from "@/components/AppSidebar";
 import { AccountSwitcher } from "@/components/AccountSwitcher";
 import { AnunciosPromocoes } from "@/components/AnunciosPromocoes";
 import { Clientes } from "@/components/Clientes";
+import { useListingsCache } from "@/hooks/useListingsCache";
 
 interface ListingItem {
   id: string;
@@ -64,15 +64,12 @@ interface ItemPromotion {
 
 const Index = () => {
   const { user, role, loading: authLoading, signOut, hasAccess } = useAuth();
-  const [isLoading, setIsLoading] = useState(false);
   const [authStatus, setAuthStatus] = useState<"not_connected" | "success" | "failed">("not_connected");
-  const [listings, setListings] = useState<ListingItem[]>([]);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [campaignsData, setCampaignsData] = useState<CampaignsData | null>(null);
   const [loadingCampaigns, setLoadingCampaigns] = useState(false);
   const [itemPromotions, setItemPromotions] = useState<Map<string, ItemPromotion[]>>(new Map());
   const [loadingItemPromotions, setLoadingItemPromotions] = useState(false);
-  const [dataLoaded, setDataLoaded] = useState(false);
   const [joiningCampaigns, setJoiningCampaigns] = useState<Set<string>>(new Set());
   const [duplicatingItem, setDuplicatingItem] = useState<string | null>(null);
   const [duplicateDialogOpen, setDuplicateDialogOpen] = useState(false);
@@ -95,6 +92,15 @@ const Index = () => {
   const { toast } = useToast();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  
+  // Use cache hook for listings
+  const { 
+    data: listings = [], 
+    isLoading: isLoadingListings, 
+    isError, 
+    refetchListings, 
+    invalidateListings 
+  } = useListingsCache(selectedOwnerId, !!user && !!selectedOwnerId);
 
   // Helper function to fetch real prices for items
   const fetchRealPrices = async (items: ListingItem[], ownerId: string): Promise<ListingItem[]> => {
@@ -118,93 +124,6 @@ const Index = () => {
       })
     );
     return itemsWithPrices;
-  };
-
-  useEffect(() => {
-    if (!authLoading && !user) {
-      navigate("/login");
-    } else if (!authLoading && user && !hasAccess(["admin", "funcionario"])) {
-      // Redirect clients to their pricing page instead of logging out
-      navigate("/cliente-pricing");
-    }
-  }, [user, role, authLoading, navigate, hasAccess, toast]);
-
-  useEffect(() => {
-    if (!user) return;
-    if (!selectedOwnerId) return;
-    if (dataLoaded) return;
-
-    const authResult = searchParams.get("auth");
-    if (authResult === "success") {
-      setAuthStatus("success");
-      fetchListings();
-      setSearchParams({});
-    } else if (authResult === "failed") {
-      setAuthStatus("failed");
-      setSearchParams({});
-    } else {
-      checkExistingSession();
-    }
-  }, [user, selectedOwnerId, searchParams, setSearchParams, dataLoaded]);
-
-  const checkExistingSession = async () => {
-    if (!user || !selectedOwnerId || dataLoaded) return;
-    
-    setIsLoading(true);
-    try {
-      const { data, error } = await invokeFunction("ml-get-listings", {
-        body: { owner_id: selectedOwnerId }
-      });
-      
-      if (error) {
-        setAuthStatus("not_connected");
-        return;
-      }
-      
-      if (data.items) {
-        setAuthStatus("success");
-        // Fetch real prices for all items
-        const itemsWithPrices = await fetchRealPrices(data.items, selectedOwnerId);
-        setListings(itemsWithPrices);
-        setDataLoaded(true);
-        fetchItemPromotions(itemsWithPrices);
-      }
-    } catch (error: any) {
-      console.error("Session check error:", error);
-      setAuthStatus("not_connected");
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const fetchListings = async () => {
-    if (!user || !selectedOwnerId) return;
-    
-    setIsLoading(true);
-    try {
-      const { data, error } = await invokeFunction("ml-get-listings", {
-        body: { owner_id: selectedOwnerId }
-      });
-      
-      if (error) throw error;
-      
-      if (data.items) {
-        // Fetch real prices for all items
-        const itemsWithPrices = await fetchRealPrices(data.items, selectedOwnerId);
-        setListings(itemsWithPrices);
-        setDataLoaded(true);
-        fetchItemPromotions(itemsWithPrices);
-      }
-    } catch (error: any) {
-      console.error("Error fetching listings:", error);
-      toast({
-        title: "Erro",
-        description: error.message || "Falha ao buscar anúncios",
-        variant: "destructive",
-      });
-    } finally {
-      setIsLoading(false);
-    }
   };
 
   const fetchItemPromotions = async (items: ListingItem[]) => {
@@ -245,22 +164,15 @@ const Index = () => {
     setSelectedOwnerId(ownerId);
     localStorage.setItem("selectedOwnerId", ownerId);
     
-    // Reset data and reload for new account
-    setDataLoaded(false);
-    setListings([]);
+    // Reset data and invalidate cache for new account
     setItemPromotions(new Map());
     setAuthStatus("not_connected");
-    
-    // Trigger data fetch
-    setTimeout(() => {
-      checkExistingSession();
-    }, 100);
+    invalidateListings();
   };
 
   const handleLogout = async () => {
-    setDataLoaded(false);
-    setListings([]);
     setItemPromotions(new Map());
+    invalidateListings();
     await signOut();
     toast({
       title: "Desconectado",
@@ -382,7 +294,7 @@ const Index = () => {
       setNewTitle("");
       setLongTail("");
       setMissingAttributesDialog({ open: false, attributes: [], itemId: "", newTitle: "" });
-      await fetchListings();
+      await refetchListings();
     } catch (error: any) {
       console.error("Error duplicating item:", error);
       toast({
@@ -527,7 +439,7 @@ const Index = () => {
             {selectedOwnerId && authStatus === "success" && (
               <>
                 {currentTab === "operador" && (
-                  isLoading ? (
+                  isLoadingListings ? (
                     <div className="flex items-center justify-center py-16">
                       <Loader2 className="h-8 w-8 animate-spin text-primary" />
                       <span className="ml-3 text-sm text-muted-foreground">Carregando anúncios...</span>
@@ -536,7 +448,7 @@ const Index = () => {
                     <AnunciosPromocoes
                       listings={listings}
                       selectedOwnerId={selectedOwnerId}
-                      onRefresh={fetchListings}
+                      onRefresh={refetchListings}
                     />
                   )
                 )}
