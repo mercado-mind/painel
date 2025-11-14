@@ -12,8 +12,53 @@ serve(async (req) => {
   }
 
   try {
+    // Validate authentication
+    const authHeader = req.headers.get('authorization');
+    if (!authHeader) {
+      return new Response(
+        JSON.stringify({ error: 'Unauthorized' }),
+        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_ANON_KEY') ?? ''
+    );
+
+    const jwt = authHeader.replace('Bearer ', '');
+    const { data: { user }, error: authError } = await supabase.auth.getUser(jwt);
+
+    if (authError || !user) {
+      return new Response(
+        JSON.stringify({ error: 'Unauthorized' }),
+        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
     const { item_id, owner_id, updates } = await req.json();
     console.log(`Editing item: ${item_id} for owner: ${owner_id}`);
+
+    // Validate user has access to this owner_id
+    if (owner_id !== user.id) {
+      const { data: roleData } = await supabase
+        .from('user_roles')
+        .select('role, linked_owner_id')
+        .eq('user_id', user.id)
+        .single();
+      
+      const hasAccess = 
+        roleData?.role === 'admin' ||
+        (roleData?.role === 'funcionario' && roleData?.linked_owner_id === owner_id) ||
+        (roleData?.role === 'cliente' && roleData?.linked_owner_id === owner_id);
+      
+      if (!hasAccess) {
+        return new Response(
+          JSON.stringify({ error: 'Forbidden: No access to this owner' }),
+          { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+    }
 
     const supabaseAdmin = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',

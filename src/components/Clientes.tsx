@@ -53,7 +53,10 @@ export function Clientes() {
   const loadClients = async () => {
     setLoading(true);
     try {
-      const { data, error } = await supabase.functions.invoke("ml-get-all-accounts");
+      const { data: { session } } = await supabase.auth.getSession();
+      const { data, error } = await supabase.functions.invoke("ml-get-all-accounts", {
+        headers: { Authorization: `Bearer ${session?.access_token}` },
+      });
 
       if (error) throw error;
 
@@ -94,11 +97,15 @@ export function Clientes() {
 
     setSaving(true);
     try {
+      const { data: { session } } = await supabase.auth.getSession();
       const { error } = await supabase.functions.invoke("ml-update-client", {
         body: {
           owner_id: selectedClient.owner_id,
           client_name: editName,
           tax_rate: taxRate,
+        },
+        headers: {
+          Authorization: `Bearer ${session?.access_token}`,
         },
       });
 

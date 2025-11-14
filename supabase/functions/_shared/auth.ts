@@ -1,0 +1,57 @@
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.3";
+
+export async function validateAuth(req: Request) {
+  const authHeader = req.headers.get('authorization');
+  if (!authHeader) {
+    throw new Error('Unauthorized: Missing authorization header');
+  }
+
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_ANON_KEY') ?? ''
+  );
+
+  const jwt = authHeader.replace('Bearer ', '');
+  const { data: { user }, error } = await supabase.auth.getUser(jwt);
+
+  if (error || !user) {
+    throw new Error('Unauthorized: Invalid token');
+  }
+
+  return { user, supabase };
+}
+
+export async function validateOwnerAccess(
+  supabase: any,
+  userId: string,
+  ownerId: string
+): Promise<boolean> {
+  if (ownerId === userId) {
+    return true;
+  }
+
+  const { data: roleData } = await supabase
+    .from('user_roles')
+    .select('role, linked_owner_id')
+    .eq('user_id', userId)
+    .single();
+  
+  return (
+    roleData?.role === 'admin' ||
+    (roleData?.role === 'funcionario' && roleData?.linked_owner_id === ownerId) ||
+    (roleData?.role === 'cliente' && roleData?.linked_owner_id === ownerId)
+  );
+}
+
+export async function validateAdminAccess(
+  supabase: any,
+  userId: string
+): Promise<boolean> {
+  const { data: roleData } = await supabase
+    .from('user_roles')
+    .select('role')
+    .eq('user_id', userId)
+    .single();
+  
+  return roleData?.role === 'admin';
+}
