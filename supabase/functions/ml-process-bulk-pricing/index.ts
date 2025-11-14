@@ -18,6 +18,10 @@ Deno.serve(async (req) => {
   }
 
   try {
+    // Extract JWT for passing to other functions
+    const authHeader = req.headers.get('authorization');
+    const jwt = authHeader?.replace('Bearer ', '');
+    
     const { user, supabase: authSupabase } = await validateAuth(req);
     const { owner_id, items, id_type } = await req.json();
 
@@ -85,6 +89,7 @@ Deno.serve(async (req) => {
       console.log('Token expired, refreshing...');
       const refreshResult = await supabase.functions.invoke('ml-refresh-token', {
         body: { owner_id },
+        headers: { Authorization: `Bearer ${jwt}` }
       });
 
       if (refreshResult.error) {

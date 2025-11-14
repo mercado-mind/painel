@@ -13,6 +13,10 @@ serve(async (req) => {
   }
 
   try {
+    // Extract JWT for passing to other functions
+    const authHeader = req.headers.get('authorization');
+    const jwt = authHeader?.replace('Bearer ', '');
+    
     const { user, supabase: authSupabase } = await validateAuth(req);
     const { owner_id } = await req.json();
 
@@ -78,13 +82,13 @@ serve(async (req) => {
     if (now >= expiresAt) {
       console.log("Access token expired, refreshing...");
       
-      // Call refresh token function
+      // Call refresh token function with user JWT
       const refreshResponse = await fetch(
         `${Deno.env.get("SUPABASE_URL")}/functions/v1/ml-refresh-token`,
         {
           method: "POST",
           headers: {
-            Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`,
+            Authorization: `Bearer ${jwt}`,
             "Content-Type": "application/json",
           },
           body: JSON.stringify({ owner_id }),
