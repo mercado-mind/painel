@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.3";
+import { validateAuth, validateOwnerAccess } from '../_shared/auth.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -12,7 +13,16 @@ serve(async (req) => {
   }
 
   try {
+    const { user, supabase } = await validateAuth(req);
     const { item_id, owner_id } = await req.json();
+    
+    const hasAccess = await validateOwnerAccess(supabase, user.id, owner_id);
+    if (!hasAccess) {
+      return new Response(
+        JSON.stringify({ error: 'Forbidden: No access to this owner' }),
+        { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
     console.log(`Deleting item: ${item_id} for owner: ${owner_id}`);
 
     const supabaseAdmin = createClient(

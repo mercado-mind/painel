@@ -1,4 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.58.0';
+import { validateAuth, validateOwnerAccess } from '../_shared/auth.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -11,17 +12,27 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-    const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
-    const supabase = createClient(supabaseUrl, supabaseKey);
-
+    const { user, supabase: authSupabase } = await validateAuth(req);
     const { owner_id, item_id, promotion_type, promotion_id } = await req.json();
 
     if (!owner_id || !item_id || !promotion_type || !promotion_id) {
       throw new Error('owner_id, item_id, promotion_type, and promotion_id are required');
     }
+    
+    const hasAccess = await validateOwnerAccess(authSupabase, user.id, owner_id);
+    if (!hasAccess) {
+      return new Response(
+        JSON.stringify({ error: 'Forbidden: No access to this owner' }),
+        { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
 
     console.info('Removing item from campaign:', item_id, 'promotion:', promotion_id, 'type:', promotion_type);
+
+    // Create admin supabase client
+    const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
+    const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+    const supabase = createClient(supabaseUrl, supabaseKey);
 
     // Get access token for this owner
     const { data: tokenData, error: tokenError } = await supabase

@@ -3,6 +3,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
+import { invokeFunction } from "@/lib/supabaseClient";
 import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -249,7 +250,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     const handler = setTimeout(async () => {
       try {
         setSkuLoading(true);
-        const { data, error } = await supabase.functions.invoke('ml-search-sku', {
+        const { data, error } = await invokeFunction('ml-search-sku', {
           body: { owner_id: selectedOwnerId, sku: q }
         });
         if (!error && Array.isArray(data?.item_ids)) {
@@ -307,7 +308,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const loadAllCampaigns = async () => {
     setLoadingAllCampaigns(true);
     try {
-      const { data, error } = await supabase.functions.invoke("ml-get-all-campaigns", {
+      const { data, error } = await invokeFunction("ml-get-all-campaigns", {
         body: { owner_id: selectedOwnerId }
       });
 
@@ -402,7 +403,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
     setCreatingCampaign(true);
     try {
-      const { data, error } = await supabase.functions.invoke('ml-create-campaign', {
+      const { data, error } = await invokeFunction('ml-create-campaign', {
         body: {
           owner_id: selectedOwnerId,
           name: newCampaignName,
@@ -448,7 +449,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
     setDeletingCampaignId(campaignToDelete.id);
     try {
-      const { data, error } = await supabase.functions.invoke('ml-delete-campaign', {
+      const { data, error } = await invokeFunction('ml-delete-campaign', {
         body: {
           owner_id: selectedOwnerId,
           campaign_id: campaignToDelete.id
@@ -781,7 +782,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
         updates.price = parseFloat(editPrice);
       }
 
-      const { error } = await supabase.functions.invoke("ml-edit-item", {
+      const { error } = await invokeFunction("ml-edit-item", {
         body: {
           item_id: selectedItem.id,
           owner_id: selectedOwnerId,
@@ -810,7 +811,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const handleDelete = async (itemId: string) => {
     setLoading(true);
     try {
-      const { error } = await supabase.functions.invoke("ml-delete-item", {
+      const { error } = await invokeFunction("ml-delete-item", {
         body: {
           item_id: itemId,
           owner_id: selectedOwnerId,
@@ -837,7 +838,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const handlePause = async (itemId: string) => {
     setLoading(true);
     try {
-      const { error } = await supabase.functions.invoke("ml-pause-item", {
+      const { error } = await invokeFunction("ml-pause-item", {
         body: {
           item_id: itemId,
           owner_id: selectedOwnerId,
@@ -864,7 +865,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const handleActivate = async (itemId: string) => {
     setLoading(true);
     try {
-      const { error } = await supabase.functions.invoke("ml-activate-item", {
+      const { error } = await invokeFunction("ml-activate-item", {
         body: {
           item_id: itemId,
           owner_id: selectedOwnerId,
