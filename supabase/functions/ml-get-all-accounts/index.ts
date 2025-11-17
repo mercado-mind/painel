@@ -36,7 +36,7 @@ serve(async (req) => {
       );
     }
 
-    // Validate user has admin or funcionario role using service role
+    // Validate user role using service role
     const supabaseAdmin = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
@@ -44,24 +44,36 @@ serve(async (req) => {
 
     const { data: roleData } = await supabaseAdmin
       .from('user_roles')
-      .select('role')
+      .select('role, linked_owner_id')
       .eq('user_id', user.id)
       .single();
 
-    if (!roleData || !['admin', 'funcionario'].includes(roleData.role)) {
+    if (!roleData || !['admin', 'funcionario', 'cliente'].includes(roleData.role)) {
       return new Response(
-        JSON.stringify({ error: 'Forbidden: Admin or funcionario role required' }),
+        JSON.stringify({ error: 'Forbidden: Access denied' }),
         { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
-    console.log("Fetching all ML accounts...");
+    console.log(`Fetching ML accounts for role: ${roleData.role}`);
 
-    // Fetch all accounts from ml_tokens (reusing supabaseAdmin)
-    const { data: accounts, error } = await supabaseAdmin
+    // Fetch accounts based on role
+    let query = supabaseAdmin
       .from('ml_tokens')
-      .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate')
-      .order('created_at', { ascending: false });
+      .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate');
+
+    // If cliente, filter to only their linked account
+    if (roleData.role === 'cliente') {
+      if (!roleData.linked_owner_id) {
+        return new Response(
+          JSON.stringify({ accounts: [] }),
+          { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+      query = query.eq('owner_id', roleData.linked_owner_id);
+    }
+
+    const { data: accounts, error } = await query.order('created_at', { ascending: false });
 
     if (error) {
       console.error("Error fetching accounts:", error);
