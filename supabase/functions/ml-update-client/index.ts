@@ -41,16 +41,27 @@ serve(async (req) => {
 
     // Validate user has access to this owner_id
     if (owner_id !== user.id) {
-      const { data: roleData } = await supabase
+      const supabaseAdminCheck = createClient(
+        Deno.env.get('SUPABASE_URL') ?? '',
+        Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+        {
+          auth: {
+            autoRefreshToken: false,
+            persistSession: false
+          }
+        }
+      );
+      
+      const { data: roles } = await supabaseAdminCheck
         .from('user_roles')
         .select('role, linked_owner_id')
-        .eq('user_id', user.id)
-        .single();
+        .eq('user_id', user.id);
       
-      const hasAccess = 
-        roleData?.role === 'admin' ||
-        roleData?.role === 'funcionario' ||
-        (roleData?.role === 'cliente' && roleData?.linked_owner_id === owner_id);
+      const hasAccess = Array.isArray(roles) && roles.some((r: any) =>
+        r.role === 'admin' ||
+        r.role === 'funcionario' ||
+        (r.role === 'cliente' && r.linked_owner_id === owner_id)
+      );
       
       if (!hasAccess) {
         return new Response(

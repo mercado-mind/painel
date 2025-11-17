@@ -54,6 +54,11 @@ export default function ClientePricing() {
   const [pricingResult, setPricingResult] = useState<any>(null);
   const [calculatingPricing, setCalculatingPricing] = useState(false);
   const [savingPricing, setSavingPricing] = useState(false);
+
+  // Tax rate dialog state
+  const [taxDialogOpen, setTaxDialogOpen] = useState(false);
+  const [taxInput, setTaxInput] = useState("");
+  const [savingTax, setSavingTax] = useState(false);
   
   // Search states (SKU, title, item_id)
   const [searchQuery, setSearchQuery] = useState("");
@@ -459,45 +464,73 @@ export default function ClientePricing() {
     }
   };
 
-  const handleUpdateTaxRate = async () => {
-    if (!currentAccount || !linkedOwnerId) return;
+  const handleUpdateTaxRate = () => {
+    if (!currentAccount) {
+      toast({
+        title: "Conta não carregada",
+        description: "Tente novamente em alguns segundos.",
+        variant: "destructive",
+      });
+      return;
+    }
 
-    const oldTaxRate = currentAccount.tax_rate || 0;
-    const newTaxRate = prompt("Digite a nova alíquota de imposto (%):", oldTaxRate.toString());
-    
-    if (newTaxRate === null) return; // User cancelled
+    setTaxInput((currentAccount.tax_rate ?? 0).toString());
+    setTaxDialogOpen(true);
+  };
+
+  const handleConfirmTaxUpdate = async () => {
+    if (!linkedOwnerId) {
+      toast({
+        title: "Conta não vinculada",
+        description: "Não foi possível identificar a conta vinculada.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    const value = parseFloat(taxInput.replace(',', '.'));
+    if (Number.isNaN(value) || value < 0 || value > 100) {
+      toast({
+        title: "Valor inválido",
+        description: "Informe um percentual entre 0 e 100.",
+        variant: "destructive",
+      });
+      return;
+    }
 
     try {
+      setSavingTax(true);
       const { error } = await supabase.functions.invoke('ml-update-client', {
         body: {
           owner_id: linkedOwnerId,
-          tax_rate: parseFloat(newTaxRate)
-        }
+          tax_rate: value,
+        },
       });
-
       if (error) throw error;
 
-      // Log action
       await logAction('aliquota_alterada', {
         account_name: currentAccount.client_name,
         ml_user_id: currentAccount.ml_user_id,
-        old_tax_rate: oldTaxRate,
-        new_tax_rate: parseFloat(newTaxRate)
+        old_tax_rate: currentAccount.tax_rate || 0,
+        new_tax_rate: value,
       });
 
       toast({
         title: "Alíquota atualizada",
-        description: `Nova alíquota: ${newTaxRate}%`
+        description: `Nova alíquota: ${value}%`,
       });
 
+      setTaxDialogOpen(false);
       await loadCurrentAccount();
     } catch (error: any) {
       console.error("Error updating tax rate:", error);
       toast({
         title: "Erro ao atualizar",
         description: error.message,
-        variant: "destructive"
+        variant: "destructive",
       });
+    } finally {
+      setSavingTax(false);
     }
   };
 
@@ -532,6 +565,34 @@ export default function ClientePricing() {
           </div>
         </div>
       </div>
+
+      <Dialog open={taxDialogOpen} onOpenChange={setTaxDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Alterar Imposto</DialogTitle>
+            <DialogDescription>Defina a alíquota de imposto (0 a 100%).</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="taxRate">Alíquota (%)</Label>
+            <Input
+              id="taxRate"
+              type="number"
+              step="0.01"
+              min="0"
+              max="100"
+              value={taxInput}
+              onChange={(e) => setTaxInput(e.target.value)}
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setTaxDialogOpen(false)} disabled={savingTax}>Cancelar</Button>
+            <Button onClick={handleConfirmTaxUpdate} disabled={savingTax}>
+              {savingTax ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+              Salvar
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <div className="container mx-auto px-4 py-8">
         {currentAccount && (
