@@ -49,7 +49,8 @@ serve(async (req) => {
       
       const hasAccess = 
         roleData?.role === 'admin' ||
-        (roleData?.role === 'funcionario' && roleData?.linked_owner_id === owner_id);
+        roleData?.role === 'funcionario' ||
+        (roleData?.role === 'cliente' && roleData?.linked_owner_id === owner_id);
       
       if (!hasAccess) {
         return new Response(
