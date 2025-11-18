@@ -22,11 +22,9 @@ import { PlaceholderSection } from "@/components/PlaceholderSection";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/AppSidebar";
 import { AccountSwitcher } from "@/components/AccountSwitcher";
-import { Anuncios } from "@/components/Anuncios";
-import { Promocoes } from "@/components/Promocoes";
+import { AnunciosPromocoes } from "@/components/AnunciosPromocoes";
 import { Clientes } from "@/components/Clientes";
 import { useListingsCache } from "@/hooks/useListingsCache";
-import { PrecosDiferentes } from "@/components/PrecosDiferentes";
 
 interface ListingItem {
   id: string;
@@ -396,7 +394,6 @@ const Index = () => {
   };
 
   const currentTab = searchParams.get("tab") || "operador";
-  const currentSubTab = searchParams.get("subtab") || "anuncios";
 
   return (
     <SidebarProvider>
@@ -460,51 +457,40 @@ const Index = () => {
             {selectedOwnerId && (
               <>
                 {currentTab === "operador" && (
-                  <>
-                    {currentSubTab === "precos-diferentes" ? (
-                      <PrecosDiferentes selectedOwnerId={selectedOwnerId} />
-                    ) : currentSubTab === "promocoes" ? (
-                      <Promocoes
-                        selectedOwnerId={selectedOwnerId}
-                        onRefresh={refetchListings}
-                      />
-                    ) : (
-                      isLoadingListings ? (
-                        <div className="flex flex-col items-center justify-center h-[500px] space-y-4">
-                          <Loader2 className="h-12 w-12 animate-spin text-primary" />
-                          <div className="text-center space-y-2">
-                            <p className="text-lg font-medium">Carregando anúncios...</p>
-                            <p className="text-sm text-muted-foreground">Por favor, aguarde enquanto buscamos seus produtos</p>
-                          </div>
-                        </div>
-                      ) : isError ? (
-                        <Card className="p-8 text-center">
-                          <XCircle className="h-16 w-16 text-destructive mx-auto mb-4" />
-                          <h3 className="text-lg font-semibold mb-2">Erro ao carregar anúncios</h3>
-                          <p className="text-sm text-muted-foreground mb-4">
-                            Não foi possível carregar os anúncios. Verifique sua conexão e tente novamente.
-                          </p>
-                          <Button onClick={() => refetchListings()}>
-                            Tentar Novamente
-                          </Button>
-                        </Card>
-                      ) : listings.length === 0 ? (
-                        <Card className="p-8 text-center">
-                          <Package className="h-16 w-16 text-muted-foreground/50 mx-auto mb-4" />
-                          <h3 className="text-lg font-semibold mb-2">Nenhum anúncio encontrado</h3>
-                          <p className="text-sm text-muted-foreground">
-                            Esta conta não possui anúncios cadastrados no Mercado Livre.
-                          </p>
-                        </Card>
-                      ) : (
-                        <Anuncios
-                          listings={listings}
-                          selectedOwnerId={selectedOwnerId}
-                          onRefresh={refetchListings}
-                        />
-                      )
-                    )}
-                  </>
+                  isLoadingListings ? (
+                    <div className="flex flex-col items-center justify-center h-[500px] space-y-4">
+                      <Loader2 className="h-12 w-12 animate-spin text-primary" />
+                      <div className="text-center space-y-2">
+                        <p className="text-lg font-medium">Carregando anúncios...</p>
+                        <p className="text-sm text-muted-foreground">Por favor, aguarde enquanto buscamos seus produtos</p>
+                      </div>
+                    </div>
+                  ) : isError ? (
+                    <Card className="p-8 text-center">
+                      <XCircle className="h-16 w-16 text-destructive mx-auto mb-4" />
+                      <h3 className="text-lg font-semibold mb-2">Erro ao carregar anúncios</h3>
+                      <p className="text-sm text-muted-foreground mb-4">
+                        Não foi possível carregar os anúncios. Verifique sua conexão e tente novamente.
+                      </p>
+                      <Button onClick={() => refetchListings()}>
+                        Tentar Novamente
+                      </Button>
+                    </Card>
+                  ) : listings.length === 0 ? (
+                    <Card className="p-8 text-center">
+                      <Package className="h-16 w-16 text-muted-foreground/50 mx-auto mb-4" />
+                      <h3 className="text-lg font-semibold mb-2">Nenhum anúncio encontrado</h3>
+                      <p className="text-sm text-muted-foreground">
+                        Esta conta não possui anúncios cadastrados no Mercado Livre.
+                      </p>
+                    </Card>
+                  ) : (
+                    <AnunciosPromocoes
+                      listings={listings}
+                      selectedOwnerId={selectedOwnerId}
+                      onRefresh={refetchListings}
+                    />
+                  )
                 )}
 
                 {currentTab === "clientes" && <Clientes />}
