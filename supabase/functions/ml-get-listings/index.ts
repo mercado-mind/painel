@@ -82,13 +82,13 @@ serve(async (req) => {
     if (now >= expiresAt) {
       console.log("Access token expired, refreshing...");
       
-      // Call refresh token function with user JWT
+      // Call refresh token function with service role key
       const refreshResponse = await fetch(
         `${Deno.env.get("SUPABASE_URL")}/functions/v1/ml-refresh-token`,
         {
           method: "POST",
           headers: {
-            Authorization: `Bearer ${jwt}`,
+            Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`,
             "Content-Type": "application/json",
           },
           body: JSON.stringify({ owner_id }),

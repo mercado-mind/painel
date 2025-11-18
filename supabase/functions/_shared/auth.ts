@@ -3,21 +3,43 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.3";
 export async function validateAuth(req: Request) {
   const authHeader = req.headers.get('authorization');
   if (!authHeader) {
+    console.error('Auth validation failed: Missing authorization header');
     throw new Error('Unauthorized: Missing authorization header');
   }
 
-  const supabase = createClient(
-    Deno.env.get('SUPABASE_URL') ?? '',
-    Deno.env.get('SUPABASE_ANON_KEY') ?? ''
-  );
+  const supabaseUrl = Deno.env.get('SUPABASE_URL');
+  const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  
+  if (!supabaseUrl || !supabaseServiceKey) {
+    console.error('Auth validation failed: Missing Supabase environment variables');
+    throw new Error('Server configuration error');
+  }
 
   const jwt = authHeader.replace('Bearer ', '');
-  const { data: { user }, error } = await supabase.auth.getUser(jwt);
+  
+  // Use admin client to validate JWT
+  const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey);
 
-  if (error || !user) {
+  console.log('Validating auth token with admin client...');
+  
+  // admin.getUser validates the JWT and returns the user
+  const { data: { user }, error } = await supabaseAdmin.auth.getUser(jwt);
+
+  if (error) {
+    console.error('Auth validation failed:', error.message);
+    throw new Error(`Unauthorized: ${error.message}`);
+  }
+
+  if (!user) {
+    console.error('Auth validation failed: No user found');
     throw new Error('Unauthorized: Invalid token');
   }
 
+  console.log('Auth validation successful for user:', user.id);
+  
+  // Return a regular client for subsequent operations
+  const supabase = createClient(supabaseUrl, Deno.env.get('SUPABASE_ANON_KEY') ?? '');
+  
   return { user, supabase };
 }
 
