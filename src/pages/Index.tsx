@@ -22,7 +22,8 @@ import { PlaceholderSection } from "@/components/PlaceholderSection";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/AppSidebar";
 import { AccountSwitcher } from "@/components/AccountSwitcher";
-import { AnunciosPromocoes } from "@/components/AnunciosPromocoes";
+import { Anuncios } from "@/components/Anuncios";
+import { Promocoes } from "@/components/Promocoes";
 import { Clientes } from "@/components/Clientes";
 import { useListingsCache } from "@/hooks/useListingsCache";
 import { PrecosDiferentes } from "@/components/PrecosDiferentes";
@@ -462,6 +463,11 @@ const Index = () => {
                   <>
                     {currentSubTab === "precos-diferentes" ? (
                       <PrecosDiferentes selectedOwnerId={selectedOwnerId} />
+                    ) : currentSubTab === "promocoes" ? (
+                      <Promocoes
+                        selectedOwnerId={selectedOwnerId}
+                        onRefresh={refetchListings}
+                      />
                     ) : (
                       isLoadingListings ? (
                         <div className="flex flex-col items-center justify-center h-[500px] space-y-4">
@@ -491,7 +497,7 @@ const Index = () => {
                           </p>
                         </Card>
                       ) : (
-                        <AnunciosPromocoes
+                        <Anuncios
                           listings={listings}
                           selectedOwnerId={selectedOwnerId}
                           onRefresh={refetchListings}
