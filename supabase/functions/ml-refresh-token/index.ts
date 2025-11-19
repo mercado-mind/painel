@@ -13,19 +13,28 @@ serve(async (req) => {
   }
 
   try {
-    const { user, supabase: authSupabase } = await validateAuth(req);
+    const authHeader = req.headers.get('authorization');
     const { owner_id } = await req.json();
 
     if (!owner_id) {
       throw new Error("owner_id is required");
     }
 
-    const hasAccess = await validateOwnerAccess(authSupabase, user.id, owner_id);
-    if (!hasAccess) {
-      return new Response(
-        JSON.stringify({ error: 'Forbidden: No access to this owner' }),
-        { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
+    // Check if this is an internal call using service role key
+    const isServiceRoleCall = authHeader?.includes(Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
+    
+    if (!isServiceRoleCall) {
+      // External call - validate user authentication
+      const { user, supabase: authSupabase } = await validateAuth(req);
+      const hasAccess = await validateOwnerAccess(authSupabase, user.id, owner_id);
+      if (!hasAccess) {
+        return new Response(
+          JSON.stringify({ error: 'Forbidden: No access to this owner' }),
+          { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+    } else {
+      console.log('Internal service role call detected, skipping user authentication');
     }
 
     const supabase = createClient(
