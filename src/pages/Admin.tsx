@@ -29,11 +29,11 @@ function ExportTokensSection() {
       if (error) throw error;
 
       // Create download
-      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const blob = new Blob([data], { type: 'text/csv' });
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `ml-tokens-export-${new Date().toISOString().split('T')[0]}.json`;
+      link.download = `ml-tokens-export-${new Date().toISOString().split('T')[0]}.csv`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -66,7 +66,7 @@ function ExportTokensSection() {
             Use apenas para migração de banco de dados.
           </p>
           <p className="text-sm font-semibold">
-            ⚠️ Os tokens serão baixados em um arquivo JSON. Guarde-o em local seguro e delete após a migração.
+            ⚠️ Os tokens serão baixados em um arquivo CSV. Guarde-o em local seguro e delete após a migração.
           </p>
         </AlertDescription>
       </Alert>
