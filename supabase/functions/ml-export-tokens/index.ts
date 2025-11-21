@@ -149,23 +149,44 @@ Deno.serve(async (req) => {
 
     console.log(`Export completed: ${successCount} success, ${errorCount} errors`);
 
-    const response = {
-      total_accounts: tokens?.length || 0,
-      successfully_decrypted: successCount,
-      failed_to_decrypt: errorCount,
-      exported_at: new Date().toISOString(),
-      exported_by: user.email,
-      tokens: decryptedTokens
-    };
+    // Generate CSV
+    const csvHeaders = [
+      'owner_id',
+      'ml_user_id',
+      'client_name',
+      'access_token',
+      'refresh_token',
+      'expires_at',
+      'tax_rate',
+      'created_at',
+      'updated_at'
+    ];
+
+    const csvRows = decryptedTokens.map(token => [
+      token.owner_id,
+      token.ml_user_id,
+      token.client_name || '',
+      token.access_token,
+      token.refresh_token,
+      token.expires_at,
+      token.tax_rate || '',
+      token.created_at,
+      token.updated_at
+    ]);
+
+    const csvContent = [
+      csvHeaders.join(','),
+      ...csvRows.map(row => row.map(cell => `"${cell}"`).join(','))
+    ].join('\n');
 
     return new Response(
-      JSON.stringify(response),
+      csvContent,
       { 
         status: 200, 
         headers: { 
           ...corsHeaders, 
-          'Content-Type': 'application/json',
-          'Content-Disposition': `attachment; filename="ml-tokens-export-${new Date().toISOString().split('T')[0]}.json"`
+          'Content-Type': 'text/csv',
+          'Content-Disposition': `attachment; filename="ml-tokens-export-${new Date().toISOString().split('T')[0]}.csv"`
         } 
       }
     );
