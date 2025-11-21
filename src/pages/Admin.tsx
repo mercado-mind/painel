@@ -7,7 +7,91 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
-import { ArrowLeft, Loader2, Eye, EyeOff } from "lucide-react";
+import { ArrowLeft, Loader2, Eye, EyeOff, Download, AlertTriangle } from "lucide-react";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+
+function ExportTokensSection() {
+  const { toast } = useToast();
+  const [exporting, setExporting] = useState(false);
+
+  const handleExportTokens = async () => {
+    setExporting(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      
+      const { data, error } = await supabase.functions.invoke('ml-export-tokens', {
+        body: {},
+        headers: {
+          Authorization: `Bearer ${session?.access_token}`,
+        },
+      });
+
+      if (error) throw error;
+
+      // Create download
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `ml-tokens-export-${new Date().toISOString().split('T')[0]}.json`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
+
+      toast({
+        title: "Exportação concluída",
+        description: `${data.successfully_decrypted} tokens descriptografados com sucesso.`,
+      });
+    } catch (error: any) {
+      console.error("Error exporting tokens:", error);
+      toast({
+        title: "Erro",
+        description: error.message || "Erro ao exportar tokens",
+        variant: "destructive",
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <Alert variant="destructive">
+        <AlertTriangle className="h-4 w-4" />
+        <AlertTitle>Exportação de Tokens para Migração</AlertTitle>
+        <AlertDescription className="space-y-2">
+          <p className="text-sm">
+            Esta função descriptografa TODOS os tokens do Mercado Livre armazenados no sistema. 
+            Use apenas para migração de banco de dados.
+          </p>
+          <p className="text-sm font-semibold">
+            ⚠️ Os tokens serão baixados em um arquivo JSON. Guarde-o em local seguro e delete após a migração.
+          </p>
+        </AlertDescription>
+      </Alert>
+      
+      <Button
+        variant="destructive"
+        onClick={handleExportTokens}
+        disabled={exporting}
+        className="w-full"
+      >
+        {exporting ? (
+          <>
+            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            Exportando tokens...
+          </>
+        ) : (
+          <>
+            <Download className="mr-2 h-4 w-4" />
+            Exportar Tokens Descriptografados
+          </>
+        )}
+      </Button>
+    </div>
+  );
+}
 
 export default function Admin() {
   const { role, loading: authLoading, signOut } = useAuth();
@@ -257,7 +341,8 @@ export default function Admin() {
               </Button>
             </form>
 
-            <div className="mt-6 pt-6 border-t">
+            <div className="mt-6 pt-6 border-t space-y-4">
+              <ExportTokensSection />
               <Button
                 variant="outline"
                 onClick={signOut}
