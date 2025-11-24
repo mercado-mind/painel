@@ -5,3 +5,6 @@ verify_jwt = false
 
 [functions.ml-callback]
 verify_jwt = false
+
+[functions.clickup-webhook]
+verify_jwt = false
