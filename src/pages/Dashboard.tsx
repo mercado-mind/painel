@@ -15,7 +15,7 @@ import { TrendingUp, FileText } from "lucide-react";
 interface Task {
   id: string;
   name: string;
-  status: {
+  status?: {
     status: string;
     color: string;
     type: string;
@@ -107,20 +107,23 @@ export default function Dashboard() {
     }
   };
 
-  // Calculate cutoff date based on client's data_inicio
+  // Calculate cutoff date based on client's data_inicio (monthly reset on the same day)
   const getCutoffDate = (dataInicio: string | null): number => {
     if (!dataInicio) return 0; // If no start date, count all tasks
     
     const startDate = new Date(dataInicio);
     const currentDate = new Date();
     
-    // Calculate how many months have passed
-    const monthsPassed = (currentDate.getFullYear() - startDate.getFullYear()) * 12 
-                        + (currentDate.getMonth() - startDate.getMonth());
+    // Get the day of month from start date
+    const startDay = startDate.getDate();
     
-    // Calculate the cutoff date (start of current cycle)
-    const cutoffDate = new Date(startDate);
-    cutoffDate.setMonth(cutoffDate.getMonth() + monthsPassed);
+    // Calculate the cutoff date (last reset date)
+    const cutoffDate = new Date(currentDate.getFullYear(), currentDate.getMonth(), startDay);
+    
+    // If current date is before the reset day this month, use last month's reset date
+    if (currentDate.getDate() < startDay) {
+      cutoffDate.setMonth(cutoffDate.getMonth() - 1);
+    }
     
     return cutoffDate.getTime();
   };
@@ -309,42 +312,73 @@ export default function Dashboard() {
             </div>
           ) : tasks.length > 0 ? (
             <div className="grid gap-3">
-              {tasks.map((task) => (
-                <Card key={task.id} className="hover:shadow-md transition-shadow">
-                  <CardContent className="p-4">
-                    <div className="flex items-start justify-between gap-4 mb-3">
-                      <h3 className="font-medium text-sm leading-tight flex-1">{task.name}</h3>
-                      <Badge 
-                        className="shrink-0"
-                        style={{ 
-                          backgroundColor: task.status.color,
-                          color: '#fff'
-                        }}
-                      >
-                        {task.status.status}
-                      </Badge>
-                    </div>
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
-                      <div>
-                        <p className="text-muted-foreground mb-1">Criação</p>
-                        <p className="font-medium">{formatDate(task.date_created)}</p>
+              {tasks.map((task) => {
+                const qntdProdutoField = task.custom_fields?.find(
+                  (f: any) => f.name === "Qntd de produto"
+                );
+                const qntdProduto = qntdProdutoField?.value || "0";
+                const isPesquisaMercado = task.tags?.some(
+                  (tag: any) => tag.name.toLowerCase().includes("pesquisa de mercado")
+                );
+
+                return (
+                  <Card key={task.id} className="hover:shadow-md transition-shadow">
+                    <CardContent className="p-4">
+                      <div className="flex items-start justify-between gap-4 mb-3">
+                        <div className="flex-1">
+                          <h3 className="font-medium text-sm leading-tight mb-2">{task.name}</h3>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Badge variant="outline" className="text-xs">
+                              {task.list?.name || "Lista desconhecida"}
+                            </Badge>
+                            <Badge variant="secondary" className="text-xs">
+                              ID: {task.id}
+                            </Badge>
+                            {isPesquisaMercado && (
+                              <Badge variant="default" className="text-xs">
+                                Qntd Produtos: {qntdProduto}
+                              </Badge>
+                            )}
+                          </div>
+                        </div>
+                        {task.status ? (
+                          <Badge 
+                            className="shrink-0"
+                            style={{ 
+                              backgroundColor: task.status.color,
+                              color: '#fff'
+                            }}
+                          >
+                            {task.status.status}
+                          </Badge>
+                        ) : (
+                          <Badge variant="outline" className="shrink-0">
+                            Sem status
+                          </Badge>
+                        )}
                       </div>
-                      <div>
-                        <p className="text-muted-foreground mb-1">Entrega</p>
-                        <p className="font-medium">{formatDate(task.due_date)}</p>
+                      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                        <div>
+                          <p className="text-muted-foreground mb-1">Criação</p>
+                          <p className="font-medium">{formatDate(task.date_created)}</p>
+                        </div>
+                        <div>
+                          <p className="text-muted-foreground mb-1">Entrega</p>
+                          <p className="font-medium">{formatDate(task.due_date)}</p>
+                        </div>
+                        <div>
+                          <p className="text-muted-foreground mb-1">Conclusão</p>
+                          <p className="font-medium">{formatDate(task.date_done)}</p>
+                        </div>
+                        <div>
+                          <p className="text-muted-foreground mb-1">Responsável</p>
+                          <p className="font-medium">{task.assignees?.[0]?.username || "-"}</p>
+                        </div>
                       </div>
-                      <div>
-                        <p className="text-muted-foreground mb-1">Conclusão</p>
-                        <p className="font-medium">{formatDate(task.date_done)}</p>
-                      </div>
-                      <div>
-                        <p className="text-muted-foreground mb-1">Responsável</p>
-                        <p className="font-medium">{task.assignees?.[0]?.username || "-"}</p>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
+                    </CardContent>
+                  </Card>
+                );
+              })}
             </div>
           ) : selectedClientId ? (
             <Card>
