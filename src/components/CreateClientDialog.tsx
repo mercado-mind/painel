@@ -32,12 +32,14 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [accounts, setAccounts] = useState<any[]>([]);
+  const [folders, setFolders] = useState<Array<{ id: string; name: string }>>([]);
   
   const [formData, setFormData] = useState({
     name: "",
     email: "",
     password: "",
     linkedAccount: "",
+    listId: "",
     reunioes: "0",
     anuncios: "0",
     pesquisaMercado: "0",
@@ -47,6 +49,7 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
   useEffect(() => {
     if (open) {
       loadAccounts();
+      loadFolders();
     }
   }, [open]);
 
@@ -57,6 +60,16 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
       setAccounts(data?.accounts || []);
     } catch (error) {
       console.error("Error loading accounts:", error);
+    }
+  };
+
+  const loadFolders = async () => {
+    try {
+      const { data, error } = await supabase.functions.invoke('clickup-get-folders');
+      if (error) throw error;
+      setFolders(data?.folders || []);
+    } catch (error) {
+      console.error("Error loading ClickUp folders:", error);
     }
   };
 
@@ -101,6 +114,7 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
         role: "cliente",
         user_name: formData.name,
         linked_owner_id: formData.linkedAccount,
+        list_id: formData.listId || null,
         reunioes: parseInt(formData.reunioes),
         anuncios: parseInt(formData.anuncios),
         pesquisa_mercado: parseInt(formData.pesquisaMercado),
@@ -128,6 +142,7 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
         email: "",
         password: "",
         linkedAccount: "",
+        listId: "",
         reunioes: "0",
         anuncios: "0",
         pesquisaMercado: "0",
@@ -232,6 +247,26 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
               <p className="text-xs text-muted-foreground">
                 Cliente terá acesso apenas à conta selecionada
               </p>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="listId">Lista do ClickUp</Label>
+              <Select
+                value={formData.listId}
+                onValueChange={(value) => setFormData({ ...formData, listId: value })}
+                disabled={loading}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="Selecione uma lista" />
+                </SelectTrigger>
+                <SelectContent>
+                  {folders.map((folder) => (
+                    <SelectItem key={folder.id} value={folder.id}>
+                      {folder.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
 
             <div className="space-y-2">
