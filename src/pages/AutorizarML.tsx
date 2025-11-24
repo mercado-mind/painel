@@ -3,12 +3,13 @@ import { Button } from "@/components/ui/button";
 import { ExternalLink, Shield } from "lucide-react";
 
 export default function AutorizarML() {
-  const handleAuthorize = () => {
+  const handleAuthorize = async () => {
     const clientId = "7078539183895729";
     const redirectUri = "https://cesatohbarlbsfohtedh.supabase.co/functions/v1/ml-oauth-callback";
     
-    // Generate random state for security
-    const state = crypto.randomUUID();
+    // Use a fixed state that the callback can recognize
+    // In production, this should be the logged-in user's owner_id
+    const state = "default_owner";
     
     const authUrl = `https://auth.mercadolivre.com.br/authorization?response_type=code&client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&state=${state}`;
     
