@@ -1,4 +1,4 @@
-import { Package, Target, TrendingUp, Palette, Settings, ScrollText } from "lucide-react";
+import { Package, Settings, ScrollText } from "lucide-react";
 import { NavLink, useLocation } from "react-router-dom";
 import {
   Sidebar,
@@ -15,9 +15,6 @@ import {
 const items = [
   { title: "Operador", url: "/?tab=operador", icon: Package, value: "operador" },
   { title: "Clientes", url: "/?tab=clientes", icon: Settings, value: "clientes" },
-  { title: "Estratégico", url: "/?tab=estrategico", icon: Target, value: "estrategico" },
-  { title: "Pesquisa", url: "/?tab=pesquisa", icon: TrendingUp, value: "pesquisa" },
-  { title: "Designer", url: "/?tab=designer", icon: Palette, value: "designer" },
   { title: "Logs", url: "/log", icon: ScrollText, value: "log" },
 ];
 

@@ -6,7 +6,6 @@ import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Select,
   SelectContent,
@@ -15,10 +14,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
-import { Loader2, ShoppingBag, CheckCircle, XCircle, AlertCircle, LogOut, Copy, Package, Target, TrendingUp as TrendingUpIcon, Palette, User } from "lucide-react";
+import { Loader2, ShoppingBag, CheckCircle, XCircle, AlertCircle, LogOut, Copy, Package, User } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
-import { PlaceholderSection } from "@/components/PlaceholderSection";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/AppSidebar";
 import { AccountSwitcher } from "@/components/AccountSwitcher";
@@ -494,32 +492,9 @@ const Index = () => {
                 )}
 
                 {currentTab === "clientes" && <Clientes />}
-
-                {currentTab === "estrategico" && (
-                  <PlaceholderSection
-                    title="Estratégico"
-                    description="Ferramentas estratégicas para otimizar suas vendas e campanhas no Mercado Livre"
-                    icon={Target}
-                  />
-                )}
-
-                {currentTab === "pesquisa" && (
-                  <PlaceholderSection
-                    title="Pesquisa de Mercado"
-                    description="Análise de concorrência, tendências e oportunidades de mercado"
-                    icon={TrendingUpIcon}
-                  />
-                )}
-
-                {currentTab === "designer" && (
-                  <PlaceholderSection
-                    title="Designer"
-                    description="Crie e edite imagens profissionais para seus anúncios"
-                    icon={Palette}
-                  />
-                )}
               </>
             )}
+
 
         <Dialog open={selectedItemId !== null} onOpenChange={() => setSelectedItemId(null)}>
           <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto">
