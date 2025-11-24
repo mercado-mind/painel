@@ -33,6 +33,10 @@ interface Client {
   ml_user_data: any;
   client_name: string | null;
   tax_rate: number | null;
+  data_inicio: string | null;
+  data_conclusao: string | null;
+  anuncios: number | null;
+  pesquisa_mercado: number | null;
 }
 
 export function Clientes() {
@@ -330,6 +334,10 @@ export function Clientes() {
                   <TableHead>ML User ID</TableHead>
                   <TableHead>Email</TableHead>
                   <TableHead>Alíquota (%)</TableHead>
+                  <TableHead>Data Início</TableHead>
+                  <TableHead>Data Fim</TableHead>
+                  <TableHead>Anúncios</TableHead>
+                  <TableHead>Pesquisa</TableHead>
                   <TableHead className="text-right">Ações</TableHead>
                 </TableRow>
               </TableHeader>
@@ -352,6 +360,18 @@ export function Clientes() {
                   <TableCell>{client.ml_user_id}</TableCell>
                   <TableCell>{client.ml_user_data?.email || "N/A"}</TableCell>
                   <TableCell>{client.tax_rate?.toFixed(2) || "0.00"}%</TableCell>
+                  <TableCell>
+                    {client.data_inicio 
+                      ? new Date(client.data_inicio).toLocaleDateString('pt-BR') 
+                      : "N/A"}
+                  </TableCell>
+                  <TableCell>
+                    {client.data_conclusao 
+                      ? new Date(client.data_conclusao).toLocaleDateString('pt-BR') 
+                      : "N/A"}
+                  </TableCell>
+                  <TableCell>{client.anuncios || 0}</TableCell>
+                  <TableCell>{client.pesquisa_mercado || 0}</TableCell>
                   <TableCell className="text-right">
                     <div className="flex items-center justify-end gap-2">
                       <Button

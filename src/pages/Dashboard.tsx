@@ -11,6 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Progress } from "@/components/ui/progress";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { TrendingUp, FileText, Calendar } from "lucide-react";
 
@@ -201,10 +202,11 @@ export default function Dashboard() {
       const listIds = folder.lists.map((list: any) => list.id);
 
       // Apply date filter at API level using ClickUp's date_created_gt parameter
+      // Only apply cutoff if no manual date filter is set
       const { data, error } = await invokeFunction("clickup-get-tasks", {
         body: { 
           listIds,
-          date_created_gt: cutoffTimestamp
+          date_created_gt: dateFilter.start || dateFilter.end ? undefined : cutoffTimestamp
         },
       });
       
@@ -315,11 +317,14 @@ export default function Dashboard() {
                 <CardContent>
                   <div className="text-2xl font-bold">{metrics.anunciosCriados} / {clientData.anuncios}</div>
                   <Progress 
-                    value={(metrics.anunciosCriados / clientData.anuncios) * 100} 
+                    value={Math.min(100, (metrics.anunciosCriados / clientData.anuncios) * 100)} 
                     className="mt-2"
                   />
                   <p className="text-xs text-muted-foreground mt-2">
-                    {clientData.anuncios - metrics.anunciosCriados} anúncios restantes
+                    {clientData.anuncios - metrics.anunciosCriados >= 0 
+                      ? `${clientData.anuncios - metrics.anunciosCriados} anúncios restantes`
+                      : `${Math.abs(clientData.anuncios - metrics.anunciosCriados)} anúncios acima do limite`
+                    }
                   </p>
                 </CardContent>
               </Card>
@@ -332,11 +337,14 @@ export default function Dashboard() {
                 <CardContent>
                   <div className="text-2xl font-bold">{metrics.pesquisaFeita} / {clientData.pesquisa_mercado}</div>
                   <Progress 
-                    value={(metrics.pesquisaFeita / clientData.pesquisa_mercado) * 100} 
+                    value={Math.min(100, (metrics.pesquisaFeita / clientData.pesquisa_mercado) * 100)} 
                     className="mt-2"
                   />
                   <p className="text-xs text-muted-foreground mt-2">
-                    {clientData.pesquisa_mercado - metrics.pesquisaFeita} pesquisas restantes
+                    {clientData.pesquisa_mercado - metrics.pesquisaFeita >= 0
+                      ? `${clientData.pesquisa_mercado - metrics.pesquisaFeita} pesquisas restantes`
+                      : `${Math.abs(clientData.pesquisa_mercado - metrics.pesquisaFeita)} pesquisas acima do limite`
+                    }
                   </p>
                 </CardContent>
               </Card>
@@ -346,8 +354,23 @@ export default function Dashboard() {
 
           {selectedClientId && tasks.length > 0 && (
             <Card className="mb-6">
-              <CardHeader>
+              <CardHeader className="flex flex-row items-center justify-between">
                 <CardTitle className="text-base">Filtrar por Data de Criação</CardTitle>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setDateFilter({ start: "", end: "" });
+                    if (selectedClientId) {
+                      const client = clients.find(c => c.id === selectedClientId);
+                      if (client) {
+                        loadTasks(selectedClientId);
+                      }
+                    }
+                  }}
+                >
+                  Ver Todas as Tarefas
+                </Button>
               </CardHeader>
               <CardContent>
                 <div className="grid gap-4 md:grid-cols-2">
