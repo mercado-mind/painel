@@ -68,6 +68,8 @@ serve(async (req) => {
     const anuncios = requestBody.anuncios ?? 0;
     const pesquisaMercado = requestBody.pesquisa_mercado ?? 0;
     const plano = requestBody.plano ?? 'Mind Start';
+    const dataInicio = requestBody.data_inicio || null;
+    const dataConclusao = requestBody.data_conclusao || null;
 
     console.log("Email received:", email);
     console.log("Raw role received:", rawRole);
@@ -176,7 +178,9 @@ serve(async (req) => {
           anuncios,
           pesquisa_mercado: pesquisaMercado,
           plano,
-          list_id: listId
+          list_id: listId,
+          data_inicio: dataInicio,
+          data_conclusao: dataConclusao
         })
         .eq('owner_id', linkedOwnerId);
 

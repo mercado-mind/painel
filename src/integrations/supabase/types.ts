@@ -95,6 +95,8 @@ export type Database = {
           anuncios: number | null
           client_name: string | null
           created_at: string
+          data_conclusao: string | null
+          data_inicio: string | null
           expires_at: string
           id: string
           list_id: string | null
@@ -113,6 +115,8 @@ export type Database = {
           anuncios?: number | null
           client_name?: string | null
           created_at?: string
+          data_conclusao?: string | null
+          data_inicio?: string | null
           expires_at: string
           id?: string
           list_id?: string | null
@@ -131,6 +135,8 @@ export type Database = {
           anuncios?: number | null
           client_name?: string | null
           created_at?: string
+          data_conclusao?: string | null
+          data_inicio?: string | null
           expires_at?: string
           id?: string
           list_id?: string | null

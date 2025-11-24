@@ -3,6 +3,7 @@ import { AppSidebar } from "@/components/AppSidebar";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { useAuth } from "@/hooks/useAuth";
 import { invokeFunction } from "@/lib/supabaseClient";
+import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
@@ -41,81 +42,112 @@ interface Task {
   }>;
 }
 
-interface List {
-  id: string;
-  name: string;
-}
-
-interface Folder {
-  id: string;
-  name: string;
-  lists: List[];
-}
 
 export default function Dashboard() {
   useAuth();
   
-  const [folders, setFolders] = useState<Folder[]>([]);
-  const [selectedFolderId, setSelectedFolderId] = useState<string>("");
+  const [clients, setClients] = useState<Array<{
+    id: string;
+    client_name: string;
+    list_id: string;
+    anuncios: number;
+    pesquisa_mercado: number;
+    data_inicio: string | null;
+  }>>([]);
+  const [selectedClientId, setSelectedClientId] = useState<string>("");
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(false);
   const [clientData, setClientData] = useState<{
     anuncios: number;
     pesquisa_mercado: number;
-  }>({ anuncios: 0, pesquisa_mercado: 0 });
+    data_inicio: string | null;
+  }>({ anuncios: 0, pesquisa_mercado: 0, data_inicio: null });
   const [metrics, setMetrics] = useState<{
     anunciosCriados: number;
     pesquisaFeita: number;
   }>({ anunciosCriados: 0, pesquisaFeita: 0 });
 
   useEffect(() => {
-    loadFolders();
+    loadClients();
   }, []);
 
-  const loadFolders = async () => {
+  const loadClients = async () => {
     try {
-      const { data, error } = await invokeFunction("clickup-get-folders");
+      const { data, error } = await supabase
+        .from('ml_tokens')
+        .select('id, client_name, list_id, anuncios, pesquisa_mercado, data_inicio')
+        .not('client_name', 'is', null)
+        .not('list_id', 'is', null);
       
       if (error) {
-        console.error("Error loading folders:", error);
-        toast.error("Erro ao carregar pastas do ClickUp");
+        console.error("Error loading clients:", error);
+        toast.error("Erro ao carregar clientes");
         return;
       }
 
-      setFolders(data.folders || []);
+      setClients(data || []);
     } catch (error) {
-      console.error("Error loading folders:", error);
-      toast.error("Erro ao carregar pastas do ClickUp");
+      console.error("Error loading clients:", error);
+      toast.error("Erro ao carregar clientes");
     }
   };
 
-  const loadClientData = async (folderId: string) => {
+  const loadClientData = async (clientId: string) => {
     try {
-      const { data, error } = await invokeFunction("get-client-data", {
-        body: { folderId },
-      });
-      
-      if (error) {
-        console.error("Error loading client data:", error);
-        return;
-      }
+      const client = clients.find(c => c.id === clientId);
+      if (!client) return;
 
       setClientData({
-        anuncios: data.anuncios || 0,
-        pesquisa_mercado: data.pesquisa_mercado || 0,
+        anuncios: client.anuncios || 0,
+        pesquisa_mercado: client.pesquisa_mercado || 0,
+        data_inicio: client.data_inicio || null,
       });
     } catch (error) {
       console.error("Error loading client data:", error);
     }
   };
 
-  const loadTasks = async (folderId: string) => {
+  // Calculate cutoff date based on client's data_inicio
+  const getCutoffDate = (dataInicio: string | null): number => {
+    if (!dataInicio) return 0; // If no start date, count all tasks
+    
+    const startDate = new Date(dataInicio);
+    const currentDate = new Date();
+    
+    // Calculate how many months have passed
+    const monthsPassed = (currentDate.getFullYear() - startDate.getFullYear()) * 12 
+                        + (currentDate.getMonth() - startDate.getMonth());
+    
+    // Calculate the cutoff date (start of current cycle)
+    const cutoffDate = new Date(startDate);
+    cutoffDate.setMonth(cutoffDate.getMonth() + monthsPassed);
+    
+    return cutoffDate.getTime();
+  };
+
+  const loadTasks = async (clientId: string) => {
     setLoading(true);
     try {
-      const folder = folders.find(f => f.id === folderId);
-      if (!folder) return;
+      const client = clients.find(c => c.id === clientId);
+      if (!client || !client.list_id) return;
 
-      const listIds = folder.lists.map(list => list.id);
+      // Get folders from ClickUp to find lists
+      const { data: foldersData, error: foldersError } = await invokeFunction("clickup-get-folders");
+      
+      if (foldersError) {
+        console.error("Error loading folders:", foldersError);
+        toast.error("Erro ao carregar pastas do ClickUp");
+        setLoading(false);
+        return;
+      }
+
+      const folder = foldersData.folders.find((f: any) => f.id === client.list_id);
+      if (!folder) {
+        setLoading(false);
+        return;
+      }
+
+      const listIds = folder.lists.map((list: any) => list.id);
 
       const { data, error } = await invokeFunction("clickup-get-tasks", {
         body: { listIds },
@@ -130,16 +162,24 @@ export default function Dashboard() {
       const allTasks = data.tasks || [];
       setTasks(allTasks);
 
-      // Calculate metrics
-      const demandaAnuncioList = folder.lists.find(l => l.name === "Demanda Anúncio");
+      // Get cutoff date for filtering tasks
+      const cutoffTimestamp = getCutoffDate(clientData.data_inicio);
+
+      // Calculate metrics - only count tasks created after the cutoff date
+      const demandaAnuncioList = folder.lists.find((l: any) => l.name === "Demanda Anúncio");
       const anuncioTasks = demandaAnuncioList 
-        ? allTasks.filter((t: Task) => t.list?.id === demandaAnuncioList.id)
+        ? allTasks.filter((t: Task) => {
+            const taskCreatedAt = parseInt(t.date_created);
+            return t.list?.id === demandaAnuncioList.id && taskCreatedAt >= cutoffTimestamp;
+          })
         : [];
       const anunciosCriados = anuncioTasks.length * 3;
 
-      const pesquisaTasks = allTasks.filter((t: Task) => 
-        t.tags?.some((tag: any) => tag.name.toLowerCase().includes("pesquisa de mercado"))
-      );
+      const pesquisaTasks = allTasks.filter((t: Task) => {
+        const taskCreatedAt = parseInt(t.date_created);
+        return t.tags?.some((tag: any) => tag.name.toLowerCase().includes("pesquisa de mercado"))
+               && taskCreatedAt >= cutoffTimestamp;
+      });
       
       const pesquisaFeita = pesquisaTasks.reduce((sum: number, task: Task) => {
         const qntdField = task.custom_fields?.find(
@@ -158,10 +198,10 @@ export default function Dashboard() {
     }
   };
 
-  const handleFolderChange = (folderId: string) => {
-    setSelectedFolderId(folderId);
-    loadClientData(folderId);
-    loadTasks(folderId);
+  const handleClientChange = (clientId: string) => {
+    setSelectedClientId(clientId);
+    loadClientData(clientId);
+    loadTasks(clientId);
   };
 
   const formatDate = (timestamp: string | null) => {
@@ -186,14 +226,14 @@ export default function Dashboard() {
               <CardTitle>Selecionar Cliente</CardTitle>
             </CardHeader>
             <CardContent>
-              <Select value={selectedFolderId} onValueChange={handleFolderChange}>
+              <Select value={selectedClientId} onValueChange={handleClientChange}>
                 <SelectTrigger className="w-full">
                   <SelectValue placeholder="Selecione um cliente" />
                 </SelectTrigger>
                 <SelectContent>
-                  {folders.map((folder) => (
-                    <SelectItem key={folder.id} value={folder.id}>
-                      {folder.name}
+                  {clients.map((client) => (
+                    <SelectItem key={client.id} value={client.id}>
+                      {client.client_name}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -201,8 +241,24 @@ export default function Dashboard() {
             </CardContent>
           </Card>
 
-          {selectedFolderId && (
-            <div className="grid gap-4 md:grid-cols-2 mb-6">
+          {selectedClientId && (
+            <>
+              {clientData.data_inicio && (
+                <Card className="mb-4 border-primary/20 bg-primary/5">
+                  <CardContent className="p-4">
+                    <div className="flex items-center gap-2 text-sm">
+                      <div className="flex-1">
+                        <p className="font-medium">Período Atual de Contabilização</p>
+                        <p className="text-muted-foreground">
+                          Contadores resetam mensalmente desde {new Date(clientData.data_inicio).toLocaleDateString('pt-BR')}
+                        </p>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
+
+              <div className="grid gap-4 md:grid-cols-2 mb-6">
               <Card>
                 <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
                   <CardTitle className="text-sm font-medium">Anúncios</CardTitle>
@@ -237,6 +293,7 @@ export default function Dashboard() {
                 </CardContent>
               </Card>
             </div>
+            </>
           )}
 
           {loading ? (
@@ -289,7 +346,7 @@ export default function Dashboard() {
                 </Card>
               ))}
             </div>
-          ) : selectedFolderId ? (
+          ) : selectedClientId ? (
             <Card>
               <CardContent className="p-6 text-center text-muted-foreground">
                 Nenhuma tarefa encontrada para este cliente.

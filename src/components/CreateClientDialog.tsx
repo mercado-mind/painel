@@ -44,6 +44,8 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
     anuncios: "0",
     pesquisaMercado: "0",
     plano: "Mind Start",
+    dataInicio: "",
+    dataConclusao: "",
   });
 
   useEffect(() => {
@@ -119,6 +121,8 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
         anuncios: parseInt(formData.anuncios),
         pesquisa_mercado: parseInt(formData.pesquisaMercado),
         plano: formData.plano,
+        data_inicio: formData.dataInicio || null,
+        data_conclusao: formData.dataConclusao || null,
       };
       
       const { data, error } = await supabase.functions.invoke('create-employee', {
@@ -147,6 +151,8 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
         anuncios: "0",
         pesquisaMercado: "0",
         plano: "Mind Start",
+        dataInicio: "",
+        dataConclusao: "",
       });
 
       onOpenChange(false);
@@ -324,6 +330,28 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
                   <SelectItem value="Mind Scale">Mind Scale</SelectItem>
                 </SelectContent>
               </Select>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="dataInicio">Data de Início</Label>
+              <Input
+                id="dataInicio"
+                type="date"
+                value={formData.dataInicio}
+                onChange={(e) => setFormData({ ...formData, dataInicio: e.target.value })}
+                disabled={loading}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="dataConclusao">Data de Conclusão</Label>
+              <Input
+                id="dataConclusao"
+                type="date"
+                value={formData.dataConclusao}
+                onChange={(e) => setFormData({ ...formData, dataConclusao: e.target.value })}
+                disabled={loading}
+              />
             </div>
           </div>
 
