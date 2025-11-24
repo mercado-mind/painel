@@ -60,7 +60,7 @@ serve(async (req) => {
     // Fetch accounts based on role
     let query = supabaseAdmin
       .from('ml_tokens')
-      .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate');
+      .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, data_inicio, data_conclusao, anuncios, pesquisa_mercado');
 
     // If cliente, filter to only their linked account
     if (roleData.role === 'cliente') {
