@@ -152,13 +152,14 @@ export default function Dashboard() {
               ))}
             </div>
           ) : tasks.length > 0 ? (
-            <div className="space-y-4">
+            <div className="grid gap-3">
               {tasks.map((task) => (
-                <Card key={task.id}>
-                  <CardHeader>
-                    <div className="flex items-start justify-between gap-4">
-                      <CardTitle className="text-lg">{task.name}</CardTitle>
+                <Card key={task.id} className="hover:shadow-md transition-shadow">
+                  <CardContent className="p-4">
+                    <div className="flex items-start justify-between gap-4 mb-3">
+                      <h3 className="font-medium text-sm leading-tight flex-1">{task.name}</h3>
                       <Badge 
+                        className="shrink-0"
                         style={{ 
                           backgroundColor: task.status.color,
                           color: '#fff'
@@ -167,50 +168,22 @@ export default function Dashboard() {
                         {task.status.status}
                       </Badge>
                     </div>
-                  </CardHeader>
-                  <CardContent>
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
                       <div>
-                        <p className="text-muted-foreground">Data de Criação</p>
+                        <p className="text-muted-foreground mb-1">Criação</p>
                         <p className="font-medium">{formatDate(task.date_created)}</p>
                       </div>
                       <div>
-                        <p className="text-muted-foreground">Data de Entrega</p>
+                        <p className="text-muted-foreground mb-1">Entrega</p>
                         <p className="font-medium">{formatDate(task.due_date)}</p>
                       </div>
                       <div>
-                        <p className="text-muted-foreground">Data de Conclusão</p>
+                        <p className="text-muted-foreground mb-1">Conclusão</p>
                         <p className="font-medium">{formatDate(task.date_done)}</p>
                       </div>
                       <div>
-                        <p className="text-muted-foreground">Responsável</p>
-                        <p className="font-medium">
-                          {task.assignees?.[0]?.username || "-"}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-muted-foreground">Preço de Custo</p>
-                        <p className="font-medium">
-                          R$ {getCustomFieldValue(task, "Preço de Custo")}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-muted-foreground">Qtd em Estoque</p>
-                        <p className="font-medium">
-                          {getCustomFieldValue(task, "Qntd em estoque")}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-muted-foreground">Tempo de Garantia</p>
-                        <p className="font-medium">
-                          {getCustomFieldValue(task, " Tempo de Garantia")} dias
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-muted-foreground">Flex Ativo</p>
-                        <p className="font-medium">
-                          {getCustomFieldValue(task, "Flex Ativo?")}
-                        </p>
+                        <p className="text-muted-foreground mb-1">Responsável</p>
+                        <p className="font-medium">{task.assignees?.[0]?.username || "-"}</p>
                       </div>
                     </div>
                   </CardContent>
