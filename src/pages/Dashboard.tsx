@@ -9,8 +9,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Progress } from "@/components/ui/progress";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
-import { TrendingUp, FileText } from "lucide-react";
+import { TrendingUp, FileText, Calendar } from "lucide-react";
 
 interface Task {
   id: string;
@@ -56,6 +58,8 @@ export default function Dashboard() {
   }>>([]);
   const [selectedClientId, setSelectedClientId] = useState<string>("");
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [filteredTasks, setFilteredTasks] = useState<Task[]>([]);
+  const [dateFilter, setDateFilter] = useState({ start: "", end: "" });
   const [loading, setLoading] = useState(false);
   const [clientData, setClientData] = useState<{
     anuncios: number;
@@ -66,6 +70,10 @@ export default function Dashboard() {
     anunciosCriados: number;
     pesquisaFeita: number;
   }>({ anunciosCriados: 0, pesquisaFeita: 0 });
+  const [resetInfo, setResetInfo] = useState<{
+    currentPeriodStart: string;
+    nextReset: string;
+  } | null>(null);
 
   useEffect(() => {
     loadClients();
@@ -108,8 +116,8 @@ export default function Dashboard() {
   };
 
   // Calculate cutoff date based on client's data_inicio (monthly reset on the same day)
-  const getCutoffDate = (dataInicio: string | null): number => {
-    if (!dataInicio) return 0; // If no start date, count all tasks
+  const getCutoffDate = (dataInicio: string | null): { cutoffTimestamp: number; currentPeriodStart: Date; nextReset: Date } => {
+    if (!dataInicio) return { cutoffTimestamp: 0, currentPeriodStart: new Date(0), nextReset: new Date(0) };
     
     const startDate = new Date(dataInicio);
     const currentDate = new Date();
@@ -125,8 +133,36 @@ export default function Dashboard() {
       cutoffDate.setMonth(cutoffDate.getMonth() - 1);
     }
     
-    return cutoffDate.getTime();
+    // Calculate next reset date
+    const nextResetDate = new Date(cutoffDate);
+    nextResetDate.setMonth(nextResetDate.getMonth() + 1);
+    
+    return {
+      cutoffTimestamp: cutoffDate.getTime(),
+      currentPeriodStart: cutoffDate,
+      nextReset: nextResetDate
+    };
   };
+
+  // Apply date filter to tasks
+  useEffect(() => {
+    if (!dateFilter.start && !dateFilter.end) {
+      setFilteredTasks(tasks);
+      return;
+    }
+
+    const filtered = tasks.filter((task) => {
+      const taskDate = new Date(parseInt(task.date_created));
+      const startDate = dateFilter.start ? new Date(dateFilter.start) : null;
+      const endDate = dateFilter.end ? new Date(dateFilter.end + "T23:59:59") : null;
+
+      if (startDate && taskDate < startDate) return false;
+      if (endDate && taskDate > endDate) return false;
+      return true;
+    });
+
+    setFilteredTasks(filtered);
+  }, [tasks, dateFilter]);
 
   const loadTasks = async (clientId: string) => {
     setLoading(true);
@@ -166,7 +202,13 @@ export default function Dashboard() {
       setTasks(allTasks);
 
       // Get cutoff date for filtering tasks
-      const cutoffTimestamp = getCutoffDate(clientData.data_inicio);
+      const { cutoffTimestamp, currentPeriodStart, nextReset } = getCutoffDate(clientData.data_inicio);
+      
+      // Update reset info for display
+      setResetInfo({
+        currentPeriodStart: currentPeriodStart.toLocaleDateString('pt-BR'),
+        nextReset: nextReset.toLocaleDateString('pt-BR')
+      });
 
       // Calculate metrics - only count tasks created after the cutoff date
       const demandaAnuncioList = folder.lists.find((l: any) => l.name === "Demanda Anúncio");
@@ -246,14 +288,15 @@ export default function Dashboard() {
 
           {selectedClientId && (
             <>
-              {clientData.data_inicio && (
+              {clientData.data_inicio && resetInfo && (
                 <Card className="mb-4 border-primary/20 bg-primary/5">
                   <CardContent className="p-4">
                     <div className="flex items-center gap-2 text-sm">
+                      <Calendar className="h-4 w-4 text-primary" />
                       <div className="flex-1">
                         <p className="font-medium">Período Atual de Contabilização</p>
                         <p className="text-muted-foreground">
-                          Contadores resetam mensalmente desde {new Date(clientData.data_inicio).toLocaleDateString('pt-BR')}
+                          De {resetInfo.currentPeriodStart} até {resetInfo.nextReset} (próximo reset: {resetInfo.nextReset})
                         </p>
                       </div>
                     </div>
@@ -299,6 +342,36 @@ export default function Dashboard() {
             </>
           )}
 
+          {selectedClientId && tasks.length > 0 && (
+            <Card className="mb-6">
+              <CardHeader>
+                <CardTitle className="text-base">Filtrar por Data de Criação</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="grid gap-4 md:grid-cols-2">
+                  <div className="space-y-2">
+                    <Label htmlFor="start-date">Data Inicial</Label>
+                    <Input
+                      id="start-date"
+                      type="date"
+                      value={dateFilter.start}
+                      onChange={(e) => setDateFilter(prev => ({ ...prev, start: e.target.value }))}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="end-date">Data Final</Label>
+                    <Input
+                      id="end-date"
+                      type="date"
+                      value={dateFilter.end}
+                      onChange={(e) => setDateFilter(prev => ({ ...prev, end: e.target.value }))}
+                    />
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
           {loading ? (
             <div className="space-y-4">
               {[1, 2, 3].map((i) => (
@@ -310,9 +383,9 @@ export default function Dashboard() {
                 </Card>
               ))}
             </div>
-          ) : tasks.length > 0 ? (
+          ) : filteredTasks.length > 0 ? (
             <div className="grid gap-3">
-              {tasks.map((task) => {
+              {filteredTasks.map((task) => {
                 const qntdProdutoField = task.custom_fields?.find(
                   (f: any) => f.name === "Qntd de produto"
                 );
