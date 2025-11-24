@@ -33,10 +33,14 @@ serve(async (req) => {
     const data = await response.json();
     console.log('ClickUp folders fetched successfully');
 
-    // Extract folders with only id and name (first name in the object)
+    // Extract folders with id, name, and lists
     const folders = data.folders?.map((folder: any) => ({
       id: folder.id,
       name: folder.name,
+      lists: folder.lists?.map((list: any) => ({
+        id: list.id,
+        name: list.name,
+      })) || [],
     })) || [];
 
     return new Response(
