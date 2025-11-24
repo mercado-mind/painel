@@ -15,7 +15,6 @@ import {
 const items = [
   { title: "Operador", url: "/?tab=operador", icon: Package, value: "operador" },
   { title: "Clientes", url: "/?tab=clientes", icon: Settings, value: "clientes" },
-  { title: "ClickUp", url: "/?tab=clickup", icon: Activity, value: "clickup" },
   { title: "Dashboard", url: "/dashboard", icon: LayoutDashboard, value: "dashboard" },
   { title: "Logs", url: "/log", icon: ScrollText, value: "log" },
 ];
