@@ -11,39 +11,60 @@ serve(async (req) => {
   }
 
   try {
-    const { listId } = await req.json();
+    const { listIds } = await req.json();
     
-    if (!listId) {
-      throw new Error('listId is required');
+    if (!listIds || !Array.isArray(listIds) || listIds.length === 0) {
+      throw new Error('listIds array is required');
     }
 
-    console.log('Fetching ClickUp tasks for list:', listId);
+    console.log('Fetching ClickUp tasks for lists:', listIds);
     
     const clickupApiKey = Deno.env.get('CHAVE_CLICKUP');
     if (!clickupApiKey) {
       throw new Error('CHAVE_CLICKUP not configured');
     }
 
-    const response = await fetch(
-      `https://api.clickup.com/api/v2/list/${listId}/task?include_closed=true`,
-      {
-        method: 'GET',
-        headers: {
-          'Authorization': clickupApiKey,
-          'Accept': 'application/json',
-        },
-      }
-    );
+    // Fetch all tasks from all lists with pagination
+    const allTasks: any[] = [];
+    
+    for (const listId of listIds) {
+      let page = 0;
+      let hasMore = true;
+      
+      while (hasMore) {
+        const response = await fetch(
+          `https://api.clickup.com/api/v2/list/${listId}/task?page=${page}&include_closed=true`,
+          {
+            method: 'GET',
+            headers: {
+              'Authorization': clickupApiKey,
+              'Accept': 'application/json',
+            },
+          }
+        );
 
-    if (!response.ok) {
-      throw new Error(`ClickUp API error: ${response.status} ${response.statusText}`);
+        if (!response.ok) {
+          console.error(`ClickUp API error for list ${listId}:`, response.status);
+          break;
+        }
+
+        const data = await response.json();
+        const tasks = data.tasks || [];
+        
+        if (tasks.length === 0) {
+          hasMore = false;
+        } else {
+          allTasks.push(...tasks);
+          page++;
+          console.log(`Fetched ${tasks.length} tasks from list ${listId}, page ${page}`);
+        }
+      }
     }
 
-    const data = await response.json();
-    console.log('ClickUp tasks fetched successfully');
+    console.log(`Total tasks fetched: ${allTasks.length}`);
 
     return new Response(
-      JSON.stringify({ tasks: data.tasks || [] }),
+      JSON.stringify({ tasks: allTasks }),
       { 
         headers: { 
           ...corsHeaders, 
