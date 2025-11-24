@@ -92,6 +92,7 @@ export type Database = {
       ml_tokens: {
         Row: {
           access_token: string
+          anuncios: number | null
           client_name: string | null
           created_at: string
           expires_at: string
@@ -99,12 +100,16 @@ export type Database = {
           ml_user_data: Json | null
           ml_user_id: string
           owner_id: string
+          pesquisa_mercado: number | null
+          plano: string | null
           refresh_token: string
+          reunioes: number | null
           tax_rate: number | null
           updated_at: string
         }
         Insert: {
           access_token: string
+          anuncios?: number | null
           client_name?: string | null
           created_at?: string
           expires_at: string
@@ -112,12 +117,16 @@ export type Database = {
           ml_user_data?: Json | null
           ml_user_id: string
           owner_id: string
+          pesquisa_mercado?: number | null
+          plano?: string | null
           refresh_token: string
+          reunioes?: number | null
           tax_rate?: number | null
           updated_at?: string
         }
         Update: {
           access_token?: string
+          anuncios?: number | null
           client_name?: string | null
           created_at?: string
           expires_at?: string
@@ -125,7 +134,10 @@ export type Database = {
           ml_user_data?: Json | null
           ml_user_id?: string
           owner_id?: string
+          pesquisa_mercado?: number | null
+          plano?: string | null
           refresh_token?: string
+          reunioes?: number | null
           tax_rate?: number | null
           updated_at?: string
         }

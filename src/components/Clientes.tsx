@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { invokeFunction } from "@/lib/supabaseClient";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/useAuth";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,8 +23,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Edit, Loader2, Users, Download, Upload } from "lucide-react";
+import { Edit, Loader2, Users, Download, Upload, UserPlus, AlertCircle } from "lucide-react";
 import { BulkPricingUpload } from "./BulkPricingUpload";
+import { CreateClientDialog } from "./CreateClientDialog";
 
 interface Client {
   owner_id: string;
@@ -35,6 +37,7 @@ interface Client {
 
 export function Clientes() {
   const { toast } = useToast();
+  const { hasAccess, role, loading: authLoading } = useAuth();
   const [clients, setClients] = useState<Client[]>([]);
   const [loading, setLoading] = useState(true);
   const [editDialogOpen, setEditDialogOpen] = useState(false);
@@ -46,6 +49,7 @@ export function Clientes() {
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
   const [selectedClientOwnerId, setSelectedClientOwnerId] = useState<string | null>(null);
   const [selectedClientName, setSelectedClientName] = useState<string | null>(null);
+  const [createClientDialogOpen, setCreateClientDialogOpen] = useState(false);
 
   useEffect(() => {
     loadClients();
@@ -220,6 +224,34 @@ export function Clientes() {
     }
   };
 
+  // Verificar permissão de acesso
+  if (authLoading) {
+    return (
+      <div className="flex flex-col items-center justify-center h-[500px] space-y-4">
+        <Loader2 className="h-12 w-12 animate-spin text-primary" />
+        <div className="text-center space-y-2">
+          <p className="text-lg font-medium">Carregando...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!hasAccess(['admin', 'funcionario'])) {
+    return (
+      <Card>
+        <CardContent className="flex flex-col items-center justify-center h-[500px] space-y-4">
+          <AlertCircle className="h-16 w-16 text-destructive" />
+          <div className="text-center space-y-2">
+            <p className="text-lg font-medium">Acesso Negado</p>
+            <p className="text-sm text-muted-foreground">
+              Você não tem permissão para acessar esta seção
+            </p>
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
+
   if (loading) {
     return (
       <div className="flex flex-col items-center justify-center h-[500px] space-y-4">
@@ -236,7 +268,7 @@ export function Clientes() {
     <div className="space-y-6">
       <Card>
         <CardHeader>
-          <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between">
             <div className="flex flex-col gap-1">
               <CardTitle className="flex items-center gap-2">
                 <Users className="h-5 w-5" />
@@ -248,24 +280,35 @@ export function Clientes() {
                 </p>
               )}
             </div>
-            <Button
-              onClick={() => {
-                if (!selectedClientOwnerId) {
-                  toast({
-                    title: "Selecione um cliente",
-                    description: "Clique em uma linha da tabela para selecionar o cliente",
-                    variant: "destructive",
-                  });
-                  return;
-                }
-                setUploadDialogOpen(true);
-              }}
-              className="gap-2"
-              disabled={clients.length === 0}
-            >
-              <Upload className="h-4 w-4" />
-              Upload de Planilha
-            </Button>
+            <div className="flex gap-2">
+              <Button
+                onClick={() => setCreateClientDialogOpen(true)}
+                className="gap-2"
+                variant="default"
+              >
+                <UserPlus className="h-4 w-4" />
+                Cadastrar Cliente
+              </Button>
+              <Button
+                onClick={() => {
+                  if (!selectedClientOwnerId) {
+                    toast({
+                      title: "Selecione um cliente",
+                      description: "Clique em uma linha da tabela para selecionar o cliente",
+                      variant: "destructive",
+                    });
+                    return;
+                  }
+                  setUploadDialogOpen(true);
+                }}
+                className="gap-2"
+                variant="outline"
+                disabled={clients.length === 0}
+              >
+                <Upload className="h-4 w-4" />
+                Upload de Planilha
+              </Button>
+            </div>
           </div>
         </CardHeader>
         <CardContent>
@@ -409,6 +452,12 @@ export function Clientes() {
           clientName={selectedClientName || ""}
         />
       )}
+
+      <CreateClientDialog
+        open={createClientDialogOpen}
+        onOpenChange={setCreateClientDialogOpen}
+        onSuccess={loadClients}
+      />
     </div>
   );
 }

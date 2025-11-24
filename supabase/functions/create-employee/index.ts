@@ -63,6 +63,10 @@ serve(async (req) => {
       .toLowerCase();
     const normalizedRole = rawRole === 'cliente' ? 'cliente' : rawRole === 'admin' ? 'admin' : 'funcionario';
     const linkedOwnerId = (requestBody.linked_owner_id ?? requestBody.linkedOwnerId ?? requestBody.linkedOwner ?? requestBody.owner_id) || null;
+    const reunioes = requestBody.reunioes ?? 0;
+    const anuncios = requestBody.anuncios ?? 0;
+    const pesquisaMercado = requestBody.pesquisa_mercado ?? 0;
+    const plano = requestBody.plano ?? 'Mind Start';
 
     console.log("Email received:", email);
     console.log("Raw role received:", rawRole);
@@ -160,6 +164,29 @@ serve(async (req) => {
     }
 
     console.log("Role inserted successfully:", roleData);
+
+    // If cliente, update ml_tokens with additional information
+    if (normalizedRole === 'cliente' && linkedOwnerId) {
+      console.log("Updating ml_tokens with client limits...");
+      const { error: updateError } = await supabase
+        .from('ml_tokens')
+        .update({
+          reunioes,
+          anuncios,
+          pesquisa_mercado: pesquisaMercado,
+          plano
+        })
+        .eq('owner_id', linkedOwnerId);
+
+      if (updateError) {
+        console.error("Error updating ml_tokens:", updateError);
+        // Don't fail the entire operation, just log the error
+        console.warn("Failed to update ml_tokens but user was created successfully");
+      } else {
+        console.log("ml_tokens updated successfully with client limits");
+      }
+    }
+
     console.log(`${normalizedRole === 'cliente' ? 'Cliente' : 'Funcionário'} created successfully with role`);
 
     return new Response(
