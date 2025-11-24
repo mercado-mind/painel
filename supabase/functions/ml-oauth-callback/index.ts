@@ -112,17 +112,27 @@ serve(async (req) => {
       return Response.redirect(`${frontendUrl}/obrigado?auth=failed`, 302);
     }
 
+    // Check if user already exists
+    const { data: existingToken } = await supabase
+      .from("ml_tokens")
+      .select("owner_id")
+      .eq("ml_user_id", userData.id.toString())
+      .single();
+
+    // Use existing owner_id or the new one from state
+    const finalOwnerId = existingToken?.owner_id || ownerId;
+
     const { error: dbError } = await supabase
       .from("ml_tokens")
       .upsert({
-        owner_id: ownerId,
+        owner_id: finalOwnerId,
         ml_user_id: userData.id.toString(),
         access_token: encryptedAccessToken,
         refresh_token: encryptedRefreshToken,
         expires_at: expiresAt.toISOString(),
         ml_user_data: userData,
       }, {
-        onConflict: 'owner_id,ml_user_id'
+        onConflict: 'ml_user_id'
       });
 
     if (dbError) {

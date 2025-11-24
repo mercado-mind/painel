@@ -7,9 +7,8 @@ export default function AutorizarML() {
     const clientId = "7078539183895729";
     const redirectUri = "https://cesatohbarlbsfohtedh.supabase.co/functions/v1/ml-oauth-callback";
     
-    // Use a fixed state that the callback can recognize
-    // In production, this should be the logged-in user's owner_id
-    const state = "default_owner";
+    // Generate a valid UUID for owner_id
+    const state = crypto.randomUUID();
     
     const authUrl = `https://auth.mercadolivre.com.br/authorization?response_type=code&client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&state=${state}`;
     
