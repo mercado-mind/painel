@@ -22,6 +22,7 @@ import { AppSidebar } from "@/components/AppSidebar";
 import { AccountSwitcher } from "@/components/AccountSwitcher";
 import { AnunciosPromocoes } from "@/components/AnunciosPromocoes";
 import { Clientes } from "@/components/Clientes";
+import { ClickUpEvents } from "@/components/ClickUpEvents";
 import { useListingsCache } from "@/hooks/useListingsCache";
 
 interface ListingItem {
@@ -492,6 +493,18 @@ const Index = () => {
                 )}
 
                 {currentTab === "clientes" && <Clientes />}
+                
+                {currentTab === "clickup" && (
+                  <div className="space-y-6">
+                    <div>
+                      <h2 className="text-2xl font-bold mb-2">Eventos do ClickUp</h2>
+                      <p className="text-muted-foreground">
+                        Acompanhe atualizações de tarefas em tempo real
+                      </p>
+                    </div>
+                    <ClickUpEvents />
+                  </div>
+                )}
               </>
             )}
 
