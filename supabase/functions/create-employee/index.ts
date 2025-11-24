@@ -63,6 +63,7 @@ serve(async (req) => {
       .toLowerCase();
     const normalizedRole = rawRole === 'cliente' ? 'cliente' : rawRole === 'admin' ? 'admin' : 'funcionario';
     const linkedOwnerId = (requestBody.linked_owner_id ?? requestBody.linkedOwnerId ?? requestBody.linkedOwner ?? requestBody.owner_id) || null;
+    const listId = requestBody.list_id || null;
     const reunioes = requestBody.reunioes ?? 0;
     const anuncios = requestBody.anuncios ?? 0;
     const pesquisaMercado = requestBody.pesquisa_mercado ?? 0;
@@ -174,7 +175,8 @@ serve(async (req) => {
           reunioes,
           anuncios,
           pesquisa_mercado: pesquisaMercado,
-          plano
+          plano,
+          list_id: listId
         })
         .eq('owner_id', linkedOwnerId);
 

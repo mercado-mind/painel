@@ -97,6 +97,7 @@ export type Database = {
           created_at: string
           expires_at: string
           id: string
+          list_id: string | null
           ml_user_data: Json | null
           ml_user_id: string
           owner_id: string
@@ -114,6 +115,7 @@ export type Database = {
           created_at?: string
           expires_at: string
           id?: string
+          list_id?: string | null
           ml_user_data?: Json | null
           ml_user_id: string
           owner_id: string
@@ -131,6 +133,7 @@ export type Database = {
           created_at?: string
           expires_at?: string
           id?: string
+          list_id?: string | null
           ml_user_data?: Json | null
           ml_user_id?: string
           owner_id?: string
