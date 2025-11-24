@@ -75,6 +75,12 @@ export default function Dashboard() {
     currentPeriodStart: string;
     nextReset: string;
   } | null>(null);
+  const [showAllTasks, setShowAllTasks] = useState(false);
+  const [taskCounts, setTaskCounts] = useState<{
+    total: number;
+    completed: number;
+    open: number;
+  }>({ total: 0, completed: 0, open: 0 });
 
   useEffect(() => {
     loadClients();
@@ -168,7 +174,7 @@ export default function Dashboard() {
     setFilteredTasks(filtered);
   }, [tasks, dateFilter]);
 
-  const loadTasks = async (clientId: string) => {
+  const loadTasks = async (clientId: string, forceShowAll = false) => {
     setLoading(true);
     try {
       const client = clients.find(c => c.id === clientId);
@@ -202,11 +208,11 @@ export default function Dashboard() {
       const listIds = folder.lists.map((list: any) => list.id);
 
       // Apply date filter at API level using ClickUp's date_created_gt parameter
-      // Only apply cutoff if no manual date filter is set
+      // Only apply cutoff if not showing all tasks and no manual date filter is set
       const { data, error } = await invokeFunction("clickup-get-tasks", {
         body: { 
           listIds,
-          date_created_gt: dateFilter.start || dateFilter.end ? undefined : cutoffTimestamp
+          date_created_gt: (forceShowAll || dateFilter.start || dateFilter.end) ? undefined : cutoffTimestamp
         },
       });
       
@@ -218,6 +224,16 @@ export default function Dashboard() {
 
       const allTasks = data.tasks || [];
       setTasks(allTasks);
+
+      // Calculate task counts
+      const completedTasks = allTasks.filter((t: Task) => t.date_done !== null);
+      const openTasks = allTasks.filter((t: Task) => t.date_done === null);
+      
+      setTaskCounts({
+        total: allTasks.length,
+        completed: completedTasks.length,
+        open: openTasks.length
+      });
 
       // Calculate metrics - tasks are already filtered by API
       const demandaAnuncioList = folder.lists.find((l: any) => l.name === "Demanda Anúncio");
@@ -249,8 +265,18 @@ export default function Dashboard() {
 
   const handleClientChange = (clientId: string) => {
     setSelectedClientId(clientId);
+    setShowAllTasks(false);
     loadClientData(clientId);
-    loadTasks(clientId);
+    loadTasks(clientId, false);
+  };
+
+  const toggleShowAllTasks = () => {
+    const newShowAll = !showAllTasks;
+    setShowAllTasks(newShowAll);
+    setDateFilter({ start: "", end: "" });
+    if (selectedClientId) {
+      loadTasks(selectedClientId, newShowAll);
+    }
   };
 
   const formatDate = (timestamp: string | null) => {
@@ -349,6 +375,28 @@ export default function Dashboard() {
                 </CardContent>
               </Card>
             </div>
+
+            <Card className="mb-6">
+              <CardHeader>
+                <CardTitle className="text-base">Resumo de Tarefas</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="grid grid-cols-3 gap-4">
+                  <div className="text-center">
+                    <p className="text-2xl font-bold text-primary">{taskCounts.total}</p>
+                    <p className="text-xs text-muted-foreground">Total</p>
+                  </div>
+                  <div className="text-center">
+                    <p className="text-2xl font-bold text-green-600">{taskCounts.completed}</p>
+                    <p className="text-xs text-muted-foreground">Concluídas</p>
+                  </div>
+                  <div className="text-center">
+                    <p className="text-2xl font-bold text-orange-600">{taskCounts.open}</p>
+                    <p className="text-xs text-muted-foreground">Em Aberto</p>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
             </>
           )}
 
@@ -357,43 +405,37 @@ export default function Dashboard() {
               <CardHeader className="flex flex-row items-center justify-between">
                 <CardTitle className="text-base">Filtrar por Data de Criação</CardTitle>
                 <Button
-                  variant="outline"
+                  variant={showAllTasks ? "default" : "outline"}
                   size="sm"
-                  onClick={() => {
-                    setDateFilter({ start: "", end: "" });
-                    if (selectedClientId) {
-                      const client = clients.find(c => c.id === selectedClientId);
-                      if (client) {
-                        loadTasks(selectedClientId);
-                      }
-                    }
-                  }}
+                  onClick={toggleShowAllTasks}
                 >
-                  Ver Todas as Tarefas
+                  {showAllTasks ? "Filtrar por Período" : "Ver Todas as Tarefas"}
                 </Button>
               </CardHeader>
-              <CardContent>
-                <div className="grid gap-4 md:grid-cols-2">
-                  <div className="space-y-2">
-                    <Label htmlFor="start-date">Data Inicial</Label>
-                    <Input
-                      id="start-date"
-                      type="date"
-                      value={dateFilter.start}
-                      onChange={(e) => setDateFilter(prev => ({ ...prev, start: e.target.value }))}
-                    />
+              {!showAllTasks && (
+                <CardContent>
+                  <div className="grid gap-4 md:grid-cols-2">
+                    <div className="space-y-2">
+                      <Label htmlFor="start-date">Data Inicial</Label>
+                      <Input
+                        id="start-date"
+                        type="date"
+                        value={dateFilter.start}
+                        onChange={(e) => setDateFilter(prev => ({ ...prev, start: e.target.value }))}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="end-date">Data Final</Label>
+                      <Input
+                        id="end-date"
+                        type="date"
+                        value={dateFilter.end}
+                        onChange={(e) => setDateFilter(prev => ({ ...prev, end: e.target.value }))}
+                      />
+                    </div>
                   </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="end-date">Data Final</Label>
-                    <Input
-                      id="end-date"
-                      type="date"
-                      value={dateFilter.end}
-                      onChange={(e) => setDateFilter(prev => ({ ...prev, end: e.target.value }))}
-                    />
-                  </div>
-                </div>
-              </CardContent>
+                </CardContent>
+              )}
             </Card>
           )}
 
