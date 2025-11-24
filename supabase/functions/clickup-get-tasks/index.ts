@@ -11,13 +11,16 @@ serve(async (req) => {
   }
 
   try {
-    const { listIds } = await req.json();
+    const { listIds, date_created_gt } = await req.json();
     
     if (!listIds || !Array.isArray(listIds) || listIds.length === 0) {
       throw new Error('listIds array is required');
     }
 
     console.log('Fetching ClickUp tasks for lists:', listIds);
+    if (date_created_gt) {
+      console.log('Filtering tasks created after:', new Date(date_created_gt).toISOString());
+    }
     
     const clickupApiKey = Deno.env.get('CHAVE_CLICKUP');
     if (!clickupApiKey) {
@@ -32,8 +35,13 @@ serve(async (req) => {
       let hasMore = true;
       
       while (hasMore) {
-        const response = await fetch(
-          `https://api.clickup.com/api/v2/list/${listId}/task?page=${page}&include_closed=true`,
+        // Build URL with optional date filter
+        let url = `https://api.clickup.com/api/v2/list/${listId}/task?page=${page}&include_closed=true`;
+        if (date_created_gt) {
+          url += `&date_created_gt=${date_created_gt}`;
+        }
+        
+        const response = await fetch(url,
           {
             method: 'GET',
             headers: {
