@@ -7,7 +7,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Progress } from "@/components/ui/progress";
 import { toast } from "sonner";
+import { TrendingUp, FileText } from "lucide-react";
 
 interface Task {
   id: string;
@@ -28,6 +30,15 @@ interface Task {
     name: string;
     value: any;
   }>;
+  list?: {
+    id: string;
+    name: string;
+  };
+  tags?: Array<{
+    name: string;
+    tag_fg: string;
+    tag_bg: string;
+  }>;
 }
 
 interface List {
@@ -45,9 +56,17 @@ export default function Dashboard() {
   useAuth();
   
   const [folders, setFolders] = useState<Folder[]>([]);
-  const [selectedListId, setSelectedListId] = useState<string>("");
+  const [selectedFolderId, setSelectedFolderId] = useState<string>("");
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(false);
+  const [clientData, setClientData] = useState<{
+    anuncios: number;
+    pesquisa_mercado: number;
+  }>({ anuncios: 0, pesquisa_mercado: 0 });
+  const [metrics, setMetrics] = useState<{
+    anunciosCriados: number;
+    pesquisaFeita: number;
+  }>({ anunciosCriados: 0, pesquisaFeita: 0 });
 
   useEffect(() => {
     loadFolders();
@@ -70,11 +89,36 @@ export default function Dashboard() {
     }
   };
 
-  const loadTasks = async (listId: string) => {
+  const loadClientData = async (folderId: string) => {
+    try {
+      const { data, error } = await invokeFunction("get-client-data", {
+        body: { folderId },
+      });
+      
+      if (error) {
+        console.error("Error loading client data:", error);
+        return;
+      }
+
+      setClientData({
+        anuncios: data.anuncios || 0,
+        pesquisa_mercado: data.pesquisa_mercado || 0,
+      });
+    } catch (error) {
+      console.error("Error loading client data:", error);
+    }
+  };
+
+  const loadTasks = async (folderId: string) => {
     setLoading(true);
     try {
+      const folder = folders.find(f => f.id === folderId);
+      if (!folder) return;
+
+      const listIds = folder.lists.map(list => list.id);
+
       const { data, error } = await invokeFunction("clickup-get-tasks", {
-        body: { listId },
+        body: { listIds },
       });
       
       if (error) {
@@ -83,7 +127,29 @@ export default function Dashboard() {
         return;
       }
 
-      setTasks(data.tasks || []);
+      const allTasks = data.tasks || [];
+      setTasks(allTasks);
+
+      // Calculate metrics
+      const demandaAnuncioList = folder.lists.find(l => l.name === "Demanda Anúncio");
+      const anuncioTasks = demandaAnuncioList 
+        ? allTasks.filter((t: Task) => t.list?.id === demandaAnuncioList.id)
+        : [];
+      const anunciosCriados = anuncioTasks.length * 3;
+
+      const pesquisaTasks = allTasks.filter((t: Task) => 
+        t.tags?.some((tag: any) => tag.name.toLowerCase().includes("pesquisa de mercado"))
+      );
+      
+      const pesquisaFeita = pesquisaTasks.reduce((sum: number, task: Task) => {
+        const qntdField = task.custom_fields?.find(
+          (f: any) => f.name === "Qntd de produto"
+        );
+        const value = qntdField?.value ? parseInt(qntdField.value) : 0;
+        return sum + value;
+      }, 0);
+
+      setMetrics({ anunciosCriados, pesquisaFeita });
     } catch (error) {
       console.error("Error loading tasks:", error);
       toast.error("Erro ao carregar tarefas");
@@ -92,9 +158,10 @@ export default function Dashboard() {
     }
   };
 
-  const handleListChange = (listId: string) => {
-    setSelectedListId(listId);
-    loadTasks(listId);
+  const handleFolderChange = (folderId: string) => {
+    setSelectedFolderId(folderId);
+    loadClientData(folderId);
+    loadTasks(folderId);
   };
 
   const formatDate = (timestamp: string | null) => {
@@ -102,10 +169,6 @@ export default function Dashboard() {
     return new Date(parseInt(timestamp)).toLocaleDateString("pt-BR");
   };
 
-  const getCustomFieldValue = (task: Task, fieldName: string) => {
-    const field = task.custom_fields?.find(f => f.name === fieldName);
-    return field?.value || "-";
-  };
 
   return (
     <SidebarProvider>
@@ -120,25 +183,61 @@ export default function Dashboard() {
 
           <Card className="mb-6">
             <CardHeader>
-              <CardTitle>Selecionar Lista</CardTitle>
+              <CardTitle>Selecionar Cliente</CardTitle>
             </CardHeader>
             <CardContent>
-              <Select value={selectedListId} onValueChange={handleListChange}>
+              <Select value={selectedFolderId} onValueChange={handleFolderChange}>
                 <SelectTrigger className="w-full">
-                  <SelectValue placeholder="Selecione uma lista" />
+                  <SelectValue placeholder="Selecione um cliente" />
                 </SelectTrigger>
                 <SelectContent>
-                  {folders.map((folder) =>
-                    folder.lists.map((list) => (
-                      <SelectItem key={list.id} value={list.id}>
-                        {folder.name} - {list.name}
-                      </SelectItem>
-                    ))
-                  )}
+                  {folders.map((folder) => (
+                    <SelectItem key={folder.id} value={folder.id}>
+                      {folder.name}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </CardContent>
           </Card>
+
+          {selectedFolderId && (
+            <div className="grid gap-4 md:grid-cols-2 mb-6">
+              <Card>
+                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                  <CardTitle className="text-sm font-medium">Anúncios</CardTitle>
+                  <FileText className="h-4 w-4 text-muted-foreground" />
+                </CardHeader>
+                <CardContent>
+                  <div className="text-2xl font-bold">{metrics.anunciosCriados} / {clientData.anuncios}</div>
+                  <Progress 
+                    value={(metrics.anunciosCriados / clientData.anuncios) * 100} 
+                    className="mt-2"
+                  />
+                  <p className="text-xs text-muted-foreground mt-2">
+                    {clientData.anuncios - metrics.anunciosCriados} anúncios restantes
+                  </p>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                  <CardTitle className="text-sm font-medium">Pesquisa de Mercado</CardTitle>
+                  <TrendingUp className="h-4 w-4 text-muted-foreground" />
+                </CardHeader>
+                <CardContent>
+                  <div className="text-2xl font-bold">{metrics.pesquisaFeita} / {clientData.pesquisa_mercado}</div>
+                  <Progress 
+                    value={(metrics.pesquisaFeita / clientData.pesquisa_mercado) * 100} 
+                    className="mt-2"
+                  />
+                  <p className="text-xs text-muted-foreground mt-2">
+                    {clientData.pesquisa_mercado - metrics.pesquisaFeita} pesquisas restantes
+                  </p>
+                </CardContent>
+              </Card>
+            </div>
+          )}
 
           {loading ? (
             <div className="space-y-4">
@@ -190,16 +289,16 @@ export default function Dashboard() {
                 </Card>
               ))}
             </div>
-          ) : selectedListId ? (
+          ) : selectedFolderId ? (
             <Card>
               <CardContent className="p-6 text-center text-muted-foreground">
-                Nenhuma tarefa encontrada nesta lista.
+                Nenhuma tarefa encontrada para este cliente.
               </CardContent>
             </Card>
           ) : (
             <Card>
               <CardContent className="p-6 text-center text-muted-foreground">
-                Selecione uma lista para visualizar as tarefas.
+                Selecione um cliente para visualizar as tarefas e métricas.
               </CardContent>
             </Card>
           )}
