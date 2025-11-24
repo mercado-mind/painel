@@ -122,25 +122,28 @@ export default function Dashboard() {
     const startDate = new Date(dataInicio);
     const currentDate = new Date();
     
-    // Get the day of month from start date
-    const startDay = startDate.getDate();
+    // Get the day of month from start date (reset day)
+    const resetDay = startDate.getDate();
     
-    // Calculate the cutoff date (last reset date)
-    const cutoffDate = new Date(currentDate.getFullYear(), currentDate.getMonth(), startDay);
+    // Calculate current period start (last reset date)
+    const currentPeriodStart = new Date(currentDate.getFullYear(), currentDate.getMonth(), resetDay);
     
-    // If current date is before the reset day this month, use last month's reset date
-    if (currentDate.getDate() < startDay) {
-      cutoffDate.setMonth(cutoffDate.getMonth() - 1);
+    // If today's day is before the reset day, the current period started last month
+    if (currentDate.getDate() < resetDay) {
+      currentPeriodStart.setMonth(currentPeriodStart.getMonth() - 1);
     }
     
-    // Calculate next reset date
-    const nextResetDate = new Date(cutoffDate);
-    nextResetDate.setMonth(nextResetDate.getMonth() + 1);
+    // Calculate next reset date (always one month after current period start)
+    const nextReset = new Date(currentPeriodStart);
+    nextReset.setMonth(nextReset.getMonth() + 1);
+    
+    // Set time to start of day for accurate comparison
+    currentPeriodStart.setHours(0, 0, 0, 0);
     
     return {
-      cutoffTimestamp: cutoffDate.getTime(),
-      currentPeriodStart: cutoffDate,
-      nextReset: nextResetDate
+      cutoffTimestamp: currentPeriodStart.getTime(),
+      currentPeriodStart: currentPeriodStart,
+      nextReset: nextReset
     };
   };
 
@@ -170,6 +173,15 @@ export default function Dashboard() {
       const client = clients.find(c => c.id === clientId);
       if (!client || !client.list_id) return;
 
+      // Get cutoff date for filtering tasks at API level
+      const { cutoffTimestamp, currentPeriodStart, nextReset } = getCutoffDate(client.data_inicio);
+      
+      // Update reset info for display
+      setResetInfo({
+        currentPeriodStart: currentPeriodStart.toLocaleDateString('pt-BR'),
+        nextReset: nextReset.toLocaleDateString('pt-BR')
+      });
+
       // Get folders from ClickUp to find lists
       const { data: foldersData, error: foldersError } = await invokeFunction("clickup-get-folders");
       
@@ -188,8 +200,12 @@ export default function Dashboard() {
 
       const listIds = folder.lists.map((list: any) => list.id);
 
+      // Apply date filter at API level using ClickUp's date_created_gt parameter
       const { data, error } = await invokeFunction("clickup-get-tasks", {
-        body: { listIds },
+        body: { 
+          listIds,
+          date_created_gt: cutoffTimestamp
+        },
       });
       
       if (error) {
@@ -201,29 +217,15 @@ export default function Dashboard() {
       const allTasks = data.tasks || [];
       setTasks(allTasks);
 
-      // Get cutoff date for filtering tasks
-      const { cutoffTimestamp, currentPeriodStart, nextReset } = getCutoffDate(clientData.data_inicio);
-      
-      // Update reset info for display
-      setResetInfo({
-        currentPeriodStart: currentPeriodStart.toLocaleDateString('pt-BR'),
-        nextReset: nextReset.toLocaleDateString('pt-BR')
-      });
-
-      // Calculate metrics - only count tasks created after the cutoff date
+      // Calculate metrics - tasks are already filtered by API
       const demandaAnuncioList = folder.lists.find((l: any) => l.name === "Demanda Anúncio");
       const anuncioTasks = demandaAnuncioList 
-        ? allTasks.filter((t: Task) => {
-            const taskCreatedAt = parseInt(t.date_created);
-            return t.list?.id === demandaAnuncioList.id && taskCreatedAt >= cutoffTimestamp;
-          })
+        ? allTasks.filter((t: Task) => t.list?.id === demandaAnuncioList.id)
         : [];
       const anunciosCriados = anuncioTasks.length * 3;
 
       const pesquisaTasks = allTasks.filter((t: Task) => {
-        const taskCreatedAt = parseInt(t.date_created);
-        return t.tags?.some((tag: any) => tag.name.toLowerCase().includes("pesquisa de mercado"))
-               && taskCreatedAt >= cutoffTimestamp;
+        return t.tags?.some((tag: any) => tag.name.toLowerCase().includes("pesquisa de mercado"));
       });
       
       const pesquisaFeita = pesquisaTasks.reduce((sum: number, task: Task) => {
