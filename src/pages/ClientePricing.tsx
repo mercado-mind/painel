@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
 import { Loader2, LogOut, DollarSign, Package, Search, AlertTriangle, RefreshCw } from "lucide-react";
+import { Skeleton } from "@/components/ui/skeleton";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/AppSidebar";
 import { Input } from "@/components/ui/input";
@@ -54,6 +55,7 @@ export default function ClientePricing() {
   const [listings, setListings] = useState<ListingItem[]>([]);
   const [linkedOwnerId, setLinkedOwnerId] = useState<string | null>(null);
   const [currentAccount, setCurrentAccount] = useState<any>(null);
+  const [isInitialLoad, setIsInitialLoad] = useState(true);
   
   // Pricing dialog states
   const [pricingDialogOpen, setPricingDialogOpen] = useState(false);
@@ -95,6 +97,7 @@ export default function ClientePricing() {
       setLinkedOwnerId(pricingData.linkedOwnerId);
       setCurrentAccount(pricingData.currentAccount);
       setItemPricingData(pricingData.itemPricingData);
+      setIsInitialLoad(false);
     }
   }, [pricingData, role]);
 
@@ -582,8 +585,19 @@ export default function ClientePricing() {
           </CardContent>
         </Card>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filteredListings.map((item) => (
+        {isInitialLoad && pricingLoading ? (
+          <div className="flex flex-col items-center justify-center py-12">
+            <Loader2 className="h-12 w-12 animate-spin text-primary mb-4" />
+            <p className="text-muted-foreground">Carregando anúncios...</p>
+          </div>
+        ) : filteredListings.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-12 text-muted-foreground">
+            <Package className="h-12 w-12 mb-4" />
+            <p>Nenhum anúncio encontrado</p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {filteredListings.map((item) => (
             <Card key={item.id} className="overflow-hidden relative">
               {/* Status color bar */}
               <div className={`absolute left-0 top-0 bottom-0 w-1 ${
@@ -765,22 +779,9 @@ export default function ClientePricing() {
               </CardContent>
             </Card>
           ))}
-        </div>
-
-        {filteredListings.length === 0 && listings.length === 0 && (
-          <div className="text-center py-12">
-            <Package className="h-12 w-12 mx-auto text-muted-foreground mb-4" />
-            <p className="text-muted-foreground">Nenhum anúncio encontrado</p>
           </div>
         )}
-        
-        {filteredListings.length === 0 && listings.length > 0 && (
-          <div className="text-center py-12">
-            <Search className="h-12 w-12 mx-auto text-muted-foreground mb-4" />
-            <p className="text-muted-foreground">Nenhum resultado para "{searchQuery}"</p>
-          </div>
-        )}
-          </div>
+      </div>
 
           {/* Pricing Dialog */}
           <Dialog open={pricingDialogOpen} onOpenChange={setPricingDialogOpen}>

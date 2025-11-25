@@ -130,12 +130,13 @@ export default function Dashboard() {
     }
   }, [authLoading]);
   
-  // Auto-load for cliente role
-  // Load dashboard data from cache for clients
+  // Load dashboard data from cache for clientes
   useEffect(() => {
     if (role === "cliente" && dashboardData) {
       setTasks(dashboardData.tasks);
-      setSelectedClientId(dashboardData.clientData.id);
+      // Set the owner_id to show filtered view by default for clients
+      setSelectedClientId(dashboardData.clientData.owner_id);
+      setShowAllTasks(false); // Ensure filtered view is active
       setClientData({
         anuncios: dashboardData.clientData.anuncios || 0,
         pesquisa_mercado: dashboardData.clientData.pesquisa_mercado || 0,
