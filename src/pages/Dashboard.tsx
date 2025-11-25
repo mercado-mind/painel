@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
-import { TrendingUp, FileText, Calendar } from "lucide-react";
+import { TrendingUp, FileText, Calendar, RefreshCw } from "lucide-react";
 import { CreateTaskDialog } from "@/components/CreateTaskDialog";
 
 interface Task {
@@ -298,9 +298,25 @@ export default function Dashboard() {
               <h1 className="text-3xl font-bold">Dashboard ClickUp</h1>
             </div>
             {selectedClientId && clients.find(c => c.id === selectedClientId)?.list_id && (
-              <CreateTaskDialog 
-                onTaskCreated={() => loadTasks(selectedClientId, showAllTasks)}
-              />
+              <>
+                <CreateTaskDialog 
+                  listId={clients.find(c => c.id === selectedClientId)?.list_id || ""}
+                  onTaskCreated={() => loadTasks(selectedClientId, showAllTasks)}
+                />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    if (selectedClientId) {
+                      loadTasks(selectedClientId, showAllTasks);
+                      toast.success("Tarefas recarregadas");
+                    }
+                  }}
+                >
+                  <RefreshCw className="h-4 w-4 mr-2" />
+                  Recarregar
+                </Button>
+              </>
             )}
           </div>
 
