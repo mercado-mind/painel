@@ -299,7 +299,6 @@ export default function Dashboard() {
             </div>
             {selectedClientId && clients.find(c => c.id === selectedClientId)?.list_id && (
               <CreateTaskDialog 
-                listId={clients.find(c => c.id === selectedClientId)?.list_id || ""} 
                 onTaskCreated={() => loadTasks(selectedClientId, showAllTasks)}
               />
             )}

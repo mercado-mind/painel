@@ -16,6 +16,8 @@ serve(async (req) => {
       throw new Error('CHAVE_CLICKUP not configured');
     }
 
+    console.log('ClickUp API Key configured:', clickupApiKey ? 'Yes' : 'No');
+
     // Parse multipart/form-data
     const formData = await req.formData();
     
@@ -35,7 +37,12 @@ serve(async (req) => {
       throw new Error('listId and name are required');
     }
 
-    console.log('Creating task in ClickUp:', { listId, name });
+    console.log('Creating task in ClickUp for list "Demanda Anúncio":', { 
+      listId, 
+      name,
+      hasFiles: files?.length > 0,
+      filesCount: files?.length || 0
+    });
 
     // Build custom fields array
     const customFields = [];
@@ -92,7 +99,11 @@ serve(async (req) => {
       taskPayload.custom_fields = customFields;
     }
 
-    console.log('Task payload:', JSON.stringify(taskPayload, null, 2));
+    console.log('=== TASK CREATION PAYLOAD ===');
+    console.log('List ID (Demanda Anúncio):', listId);
+    console.log('Task Data:', JSON.stringify(taskPayload, null, 2));
+    console.log('Custom Fields Count:', customFields.length);
+    console.log('=============================');
 
     const createTaskResponse = await fetch(
       `https://api.clickup.com/api/v2/list/${listId}/task`,
