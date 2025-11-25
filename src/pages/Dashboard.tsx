@@ -60,6 +60,7 @@ export default function Dashboard() {
     anuncios: number;
     pesquisa_mercado: number;
     data_inicio: string | null;
+    data_conclusao: string | null;
   }>>([]);
   const [selectedClientId, setSelectedClientId] = useState<string>("");
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -94,6 +95,10 @@ export default function Dashboard() {
   const [createAnuncioOpen, setCreateAnuncioOpen] = useState(false);
   const [createMarketResearchOpen, setCreateMarketResearchOpen] = useState(false);
   const [selectedResearchType, setSelectedResearchType] = useState<"catalogo" | "individual" | "marca">("catalogo");
+  const [calculatedTotals, setCalculatedTotals] = useState<{
+    anuncios: number;
+    pesquisaMercado: number;
+  } | null>(null);
 
   useEffect(() => {
     loadClients();
@@ -103,7 +108,7 @@ export default function Dashboard() {
     try {
       const { data, error } = await supabase
         .from('ml_tokens')
-        .select('id, client_name, list_id, anuncios, pesquisa_mercado, data_inicio')
+        .select('id, client_name, list_id, anuncios, pesquisa_mercado, data_inicio, data_conclusao')
         .not('client_name', 'is', null)
         .not('list_id', 'is', null);
       
@@ -347,6 +352,43 @@ export default function Dashboard() {
     const newShowAll = !showAllTasks;
     setShowAllTasks(newShowAll);
     setDateFilter({ start: "", end: "" });
+    
+    // Calculate totals when showing all tasks
+    if (newShowAll && selectedClientId) {
+      const selectedClient = clients.find(c => c.id === selectedClientId);
+      if (selectedClient?.data_inicio && selectedClient?.data_conclusao) {
+        const startDate = new Date(selectedClient.data_inicio);
+        const endDate = new Date(selectedClient.data_conclusao);
+        
+        // Calculate difference in months
+        const months = Math.max(
+          1,
+          (endDate.getFullYear() - startDate.getFullYear()) * 12 +
+          (endDate.getMonth() - startDate.getMonth()) + 1
+        );
+        
+        const totalAnuncios = (selectedClient.anuncios || 0) * months;
+        const totalPesquisaMercado = (selectedClient.pesquisa_mercado || 0) * months;
+        
+        console.log(`Cálculo de totais para ${selectedClient.client_name}:`, {
+          meses: months,
+          anunciosPorMes: selectedClient.anuncios,
+          pesquisaPorMes: selectedClient.pesquisa_mercado,
+          totalAnuncios,
+          totalPesquisaMercado
+        });
+        
+        setCalculatedTotals({
+          anuncios: totalAnuncios,
+          pesquisaMercado: totalPesquisaMercado
+        });
+      } else {
+        setCalculatedTotals(null);
+      }
+    } else {
+      setCalculatedTotals(null);
+    }
+    
     if (selectedClientId) {
       loadTasks(selectedClientId, newShowAll);
     }
@@ -367,7 +409,6 @@ export default function Dashboard() {
           <div className="mb-6 flex items-center justify-between gap-4">
             <div className="flex items-center gap-4">
               <SidebarTrigger />
-              <h1 className="text-3xl font-bold">Dashboard ClickUp</h1>
             </div>
             <div className="flex items-center gap-2">
               {selectedClientId && (
@@ -504,7 +545,9 @@ export default function Dashboard() {
           {selectedClientId && tasks.length > 0 && (
             <Card className="mb-6">
               <CardHeader className="flex flex-row items-center justify-between">
-                <CardTitle className="text-base">Filtrar por Data de Criação</CardTitle>
+                <CardTitle className="text-base">
+                  {showAllTasks ? "Todas as Tarefas" : "Filtrar por Data de Criação"}
+                </CardTitle>
                 <Button
                   variant={showAllTasks ? "default" : "outline"}
                   size="sm"
@@ -513,6 +556,20 @@ export default function Dashboard() {
                   {showAllTasks ? "Filtrar por Período" : "Ver Todas as Tarefas"}
                 </Button>
               </CardHeader>
+              {showAllTasks && calculatedTotals && (
+                <CardContent className="pb-2">
+                  <div className="flex gap-6 text-sm">
+                    <div>
+                      <span className="text-muted-foreground">Total Esperado Anúncios: </span>
+                      <strong className="text-foreground">{calculatedTotals.anuncios}</strong>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground">Total Esperado Pesquisa de Mercado: </span>
+                      <strong className="text-foreground">{calculatedTotals.pesquisaMercado}</strong>
+                    </div>
+                  </div>
+                </CardContent>
+              )}
               {!showAllTasks && (
                 <CardContent>
                   <div className="grid gap-4 md:grid-cols-2">

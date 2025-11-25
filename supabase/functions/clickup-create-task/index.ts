@@ -93,6 +93,7 @@ serve(async (req) => {
     const taskPayload: any = {
       name: name,
       description: description || "",
+      assignees: [106047129],
     };
 
     if (customFields.length > 0) {
