@@ -99,9 +99,25 @@ export default function Dashboard() {
     anuncios: number;
     pesquisaMercado: number;
   } | null>(null);
+  const [isMarketResearchEnabled, setIsMarketResearchEnabled] = useState(false);
+
+  // Check if market research is available (Monday 00:01 to Tuesday 00:00)
+  const checkMarketResearchAvailability = () => {
+    const now = new Date();
+    const dayOfWeek = now.getDay(); // 0 = Sunday, 1 = Monday, 2 = Tuesday
+    
+    // Market research is available on Monday (1) only
+    setIsMarketResearchEnabled(dayOfWeek === 1);
+  };
 
   useEffect(() => {
     loadClients();
+    checkMarketResearchAvailability();
+    
+    // Check every hour if market research should be enabled/disabled
+    const interval = setInterval(checkMarketResearchAvailability, 60 * 60 * 1000);
+    
+    return () => clearInterval(interval);
   }, []);
 
   const loadClients = async () => {
@@ -715,6 +731,7 @@ export default function Dashboard() {
           onOpenChange={setTaskTypeSelectorOpen}
           onSelectAnuncio={() => setCreateAnuncioOpen(true)}
           onSelectPesquisa={() => setMarketResearchTypeSelectorOpen(true)}
+          isMarketResearchEnabled={isMarketResearchEnabled}
         />
         
         {/* Market Research Type Selector */}
