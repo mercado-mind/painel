@@ -360,11 +360,11 @@ export default function Dashboard() {
         const startDate = new Date(selectedClient.data_inicio);
         const endDate = new Date(selectedClient.data_conclusao);
         
-        // Calculate difference in months
+        // Calculate difference in months (without adding 1 to avoid counting extra month)
         const months = Math.max(
           1,
           (endDate.getFullYear() - startDate.getFullYear()) * 12 +
-          (endDate.getMonth() - startDate.getMonth()) + 1
+          (endDate.getMonth() - startDate.getMonth())
         );
         
         const totalAnuncios = (selectedClient.anuncios || 0) * months;
@@ -483,17 +483,32 @@ export default function Dashboard() {
                   <FileText className="h-4 w-4 text-muted-foreground" />
                 </CardHeader>
                 <CardContent>
-                  <div className="text-2xl font-bold">{metrics.anunciosCriados} / {clientData.anuncios}</div>
-                  <Progress 
-                    value={Math.min(100, (metrics.anunciosCriados / clientData.anuncios) * 100)} 
-                    className="mt-2"
-                  />
-                  <p className="text-xs text-muted-foreground mt-2">
-                    {clientData.anuncios - metrics.anunciosCriados >= 0 
-                      ? `${clientData.anuncios - metrics.anunciosCriados} anúncios restantes`
-                      : `${Math.abs(clientData.anuncios - metrics.anunciosCriados)} anúncios acima do limite`
-                    }
-                  </p>
+                  {showAllTasks && calculatedTotals ? (
+                    <>
+                      <div className="text-sm text-muted-foreground mb-1">
+                        Total Esperado Anúncios: <strong className="text-foreground">{calculatedTotals.anuncios}</strong>
+                      </div>
+                      <div className="text-2xl font-bold">{metrics.anunciosCriados} / {calculatedTotals.anuncios}</div>
+                      <Progress 
+                        value={Math.min(100, (metrics.anunciosCriados / calculatedTotals.anuncios) * 100)} 
+                        className="mt-2"
+                      />
+                    </>
+                  ) : (
+                    <>
+                      <div className="text-2xl font-bold">{metrics.anunciosCriados} / {clientData.anuncios}</div>
+                      <Progress 
+                        value={Math.min(100, (metrics.anunciosCriados / clientData.anuncios) * 100)} 
+                        className="mt-2"
+                      />
+                      <p className="text-xs text-muted-foreground mt-2">
+                        {clientData.anuncios - metrics.anunciosCriados >= 0 
+                          ? `${clientData.anuncios - metrics.anunciosCriados} anúncios restantes`
+                          : `${Math.abs(clientData.anuncios - metrics.anunciosCriados)} anúncios acima do limite`
+                        }
+                      </p>
+                    </>
+                  )}
                 </CardContent>
               </Card>
 
@@ -503,17 +518,32 @@ export default function Dashboard() {
                   <TrendingUp className="h-4 w-4 text-muted-foreground" />
                 </CardHeader>
                 <CardContent>
-                  <div className="text-2xl font-bold">{metrics.pesquisaFeita} / {clientData.pesquisa_mercado}</div>
-                  <Progress 
-                    value={Math.min(100, (metrics.pesquisaFeita / clientData.pesquisa_mercado) * 100)} 
-                    className="mt-2"
-                  />
-                  <p className="text-xs text-muted-foreground mt-2">
-                    {clientData.pesquisa_mercado - metrics.pesquisaFeita >= 0
-                      ? `${clientData.pesquisa_mercado - metrics.pesquisaFeita} pesquisas restantes`
-                      : `${Math.abs(clientData.pesquisa_mercado - metrics.pesquisaFeita)} pesquisas acima do limite`
-                    }
-                  </p>
+                  {showAllTasks && calculatedTotals ? (
+                    <>
+                      <div className="text-sm text-muted-foreground mb-1">
+                        Total Esperado Pesquisa de Mercado: <strong className="text-foreground">{calculatedTotals.pesquisaMercado}</strong>
+                      </div>
+                      <div className="text-2xl font-bold">{metrics.pesquisaFeita} / {calculatedTotals.pesquisaMercado}</div>
+                      <Progress 
+                        value={Math.min(100, (metrics.pesquisaFeita / calculatedTotals.pesquisaMercado) * 100)} 
+                        className="mt-2"
+                      />
+                    </>
+                  ) : (
+                    <>
+                      <div className="text-2xl font-bold">{metrics.pesquisaFeita} / {clientData.pesquisa_mercado}</div>
+                      <Progress 
+                        value={Math.min(100, (metrics.pesquisaFeita / clientData.pesquisa_mercado) * 100)} 
+                        className="mt-2"
+                      />
+                      <p className="text-xs text-muted-foreground mt-2">
+                        {clientData.pesquisa_mercado - metrics.pesquisaFeita >= 0
+                          ? `${clientData.pesquisa_mercado - metrics.pesquisaFeita} pesquisas restantes`
+                          : `${Math.abs(clientData.pesquisa_mercado - metrics.pesquisaFeita)} pesquisas acima do limite`
+                        }
+                      </p>
+                    </>
+                  )}
                 </CardContent>
               </Card>
             </div>
@@ -546,31 +576,17 @@ export default function Dashboard() {
             <Card className="mb-6">
               <CardHeader className="flex flex-row items-center justify-between">
                 <CardTitle className="text-base">
-                  {showAllTasks ? "Todas as Tarefas" : "Filtrar por Data de Criação"}
+                  {showAllTasks ? "Filtrar por Período" : "Todas as Tarefas"}
                 </CardTitle>
                 <Button
                   variant={showAllTasks ? "default" : "outline"}
                   size="sm"
                   onClick={toggleShowAllTasks}
                 >
-                  {showAllTasks ? "Filtrar por Período" : "Ver Todas as Tarefas"}
+                  {showAllTasks ? "Voltar" : "Ver Todas as Tarefas"}
                 </Button>
               </CardHeader>
-              {showAllTasks && calculatedTotals && (
-                <CardContent className="pb-2">
-                  <div className="flex gap-6 text-sm">
-                    <div>
-                      <span className="text-muted-foreground">Total Esperado Anúncios: </span>
-                      <strong className="text-foreground">{calculatedTotals.anuncios}</strong>
-                    </div>
-                    <div>
-                      <span className="text-muted-foreground">Total Esperado Pesquisa de Mercado: </span>
-                      <strong className="text-foreground">{calculatedTotals.pesquisaMercado}</strong>
-                    </div>
-                  </div>
-                </CardContent>
-              )}
-              {!showAllTasks && (
+              {showAllTasks && (
                 <CardContent>
                   <div className="grid gap-4 md:grid-cols-2">
                     <div className="space-y-2">
