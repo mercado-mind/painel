@@ -22,28 +22,28 @@ export function TaskTypeSelector({ open, onOpenChange, onSelectAnuncio, onSelect
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md">
+      <DialogContent className="max-w-md w-[95vw] max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Selecione o tipo de tarefa</DialogTitle>
         </DialogHeader>
         <div className="grid gap-4 py-4">
           <Button
             variant="outline"
-            className="h-20 justify-start gap-4"
+            className="min-h-[80px] h-auto justify-start gap-3 p-4 flex-wrap sm:flex-nowrap"
             onClick={() => {
               onOpenChange(false);
               onSelectAnuncio();
             }}
           >
-            <Package className="h-6 w-6" />
-            <div className="text-left">
+            <Package className="h-6 w-6 shrink-0" />
+            <div className="text-left flex-1">
               <div className="font-semibold">Anúncio</div>
               <div className="text-sm text-muted-foreground">Criar tarefa de anúncio</div>
             </div>
           </Button>
           <Button
             variant="outline"
-            className="h-20 justify-start gap-4 relative"
+            className="min-h-[80px] h-auto justify-start gap-3 p-4 flex-wrap sm:flex-nowrap"
             onClick={() => {
               if (isMarketResearchEnabled) {
                 onOpenChange(false);
@@ -52,9 +52,9 @@ export function TaskTypeSelector({ open, onOpenChange, onSelectAnuncio, onSelect
             }}
             disabled={!isMarketResearchEnabled}
           >
-            <Search className={`h-6 w-6 ${!isMarketResearchEnabled ? 'opacity-40' : ''}`} />
+            <Search className={`h-6 w-6 shrink-0 ${!isMarketResearchEnabled ? 'opacity-40' : ''}`} />
             <div className="text-left flex-1">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <span className="font-semibold">Pesquisa de Mercado</span>
                 {!isMarketResearchEnabled && (
                   <Badge variant="secondary" className="text-xs bg-muted">
@@ -63,7 +63,7 @@ export function TaskTypeSelector({ open, onOpenChange, onSelectAnuncio, onSelect
                   </Badge>
                 )}
               </div>
-              <div className="text-sm text-muted-foreground">
+              <div className="text-sm text-muted-foreground break-words">
                 {isMarketResearchEnabled 
                   ? "Criar tarefa de pesquisa" 
                   : `Disponível apenas às segundas-feiras. Próxima liberação: ${getNextMonday()}`
