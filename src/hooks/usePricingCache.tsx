@@ -20,6 +20,44 @@ interface PricingData {
   itemPricingData: Record<string, any>;
 }
 
+const fetchRealPrices = async (items: ListingItem[], ownerId: string) => {
+  try {
+    const pricePromises = items.map((item) =>
+      invokeFunction("ml-get-item-price", {
+        body: { owner_id: ownerId, item_id: item.id },
+      }).then(({ data }) => {
+        const prices = (data as any)?.full_data?.prices as any[] | undefined;
+        const standardPrice = Array.isArray(prices)
+          ? prices.find((p) => p.type === "standard")
+          : null;
+
+        return {
+          itemId: item.id,
+          price: (data as any)?.promotional_price ?? standardPrice?.amount ?? item.price,
+          original_price: standardPrice?.amount ?? item.original_price ?? null,
+        };
+      })
+    );
+
+    const prices = await Promise.all(pricePromises);
+    const priceMap = new Map(
+      prices.map((p) => [p.itemId, { price: p.price, original_price: p.original_price }])
+    );
+
+    return items.map((item) => {
+      const priceData = priceMap.get(item.id);
+      return {
+        ...item,
+        price: priceData?.price ?? item.price,
+        original_price: priceData?.original_price ?? item.original_price,
+      };
+    });
+  } catch (error) {
+    console.error("Error fetching real prices:", error);
+    return items;
+  }
+};
+
 export const usePricingCache = (userId: string | null, role: string | null, enabled: boolean = true) => {
   const queryClient = useQueryClient();
 
@@ -52,9 +90,7 @@ export const usePricingCache = (userId: string | null, role: string | null, enab
       }
 
       const baseItems = listingsData.items || [];
-      
-      // Use the prices returned directly from the listings (current price shown in anúncio)
-      const itemsWithPrices = baseItems;
+      const itemsWithPrices = await fetchRealPrices(baseItems, linkedOwnerId);
 
       // Load current account
       let currentAccount = null;
