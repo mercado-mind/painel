@@ -27,14 +27,24 @@ const fetchRealPrices = async (items: ListingItem[], ownerId: string) => {
         body: { owner_id: ownerId, item_id: item.id },
       }).then(({ data }) => {
         const prices = (data as any)?.full_data?.prices as any[] | undefined;
-        const standardPrice = Array.isArray(prices)
-          ? prices.find((p) => p.type === "standard")
-          : null;
+        
+        // Find the lowest amount from all prices
+        let lowestPrice = item.price;
+        
+        if (Array.isArray(prices) && prices.length > 0) {
+          const amounts = prices
+            .map(p => p.amount)
+            .filter(amount => typeof amount === 'number' && amount > 0);
+          
+          if (amounts.length > 0) {
+            lowestPrice = Math.min(...amounts);
+          }
+        }
 
         return {
           itemId: item.id,
-          price: (data as any)?.promotional_price ?? standardPrice?.amount ?? item.price,
-          original_price: standardPrice?.amount ?? item.original_price ?? null,
+          price: lowestPrice ?? item.price,
+          original_price: item.original_price,
         };
       })
     );

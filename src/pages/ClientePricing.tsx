@@ -647,10 +647,10 @@ export default function ClientePricing() {
                     <p className="text-xs text-muted-foreground">MLB: {item.id}</p>
                     
                     <div className="flex flex-wrap gap-3 items-center mt-2">
-                      {(item.price ?? item.original_price) && (
+                      {item.price && (
                         <div className="flex items-center gap-1">
                           <span className="text-xs text-muted-foreground">Preço:</span>
-                          <span className="text-sm font-medium">R$ {((item.price ?? item.original_price)!).toFixed(2)}</span>
+                          <span className="text-sm font-bold text-primary">R$ {item.price.toFixed(2)}</span>
                         </div>
                       )}
                       
@@ -696,8 +696,8 @@ export default function ClientePricing() {
                               <div className="flex items-center gap-1">
                                 <span 
                                   className={`text-sm font-bold cursor-pointer hover:text-primary transition-colors ${
-                                    (item.price ?? item.original_price) && 
-                                    Math.abs(itemPricingData[item.id].final_price - ((item.price ?? item.original_price) as number)) > 0.01
+                                    item.price && 
+                                    Math.abs(itemPricingData[item.id].final_price - item.price) > 0.01
                                       ? 'text-yellow-600'
                                       : 'text-green-600'
                                   }`}
@@ -709,15 +709,15 @@ export default function ClientePricing() {
                                 >
                                   R$ {itemPricingData[item.id].final_price?.toFixed(2)}
                                 </span>
-                                {(item.price ?? item.original_price) && 
-                                 Math.abs(itemPricingData[item.id].final_price - ((item.price ?? item.original_price) as number)) > 0.01 && (
+                                {item.price && 
+                                 Math.abs(itemPricingData[item.id].final_price - item.price) > 0.01 && (
                                   <TooltipProvider>
                                     <Tooltip>
                                       <TooltipTrigger asChild>
                                         <AlertTriangle className="w-3 h-3 text-yellow-600" />
                                       </TooltipTrigger>
                                       <TooltipContent>
-                                        <p>Preço diferente do atual: R$ {((item.price ?? item.original_price) as number).toFixed(2)}</p>
+                                        <p>Preço diferente do atual: R$ {item.price.toFixed(2)}</p>
                                       </TooltipContent>
                                     </Tooltip>
                                   </TooltipProvider>
