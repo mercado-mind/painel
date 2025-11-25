@@ -76,6 +76,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const [selectedItem, setSelectedItem] = useState<ListingItem | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const [editPrice, setEditPrice] = useState("");
+  const [listingsWithPrices, setListingsWithPrices] = useState<ListingItem[]>(listings);
   
   const [activeTab, setActiveTab] = useState<"anuncios" | "promocoes">("anuncios");
   const [duplicateCampaignOpen, setDuplicateCampaignOpen] = useState(false);
@@ -212,6 +213,65 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     loadCurrentAccount();
     loadItemPricingData();
   }, [selectedOwnerId]);
+
+  // Fetch real prices when listings change
+  useEffect(() => {
+    const fetchPrices = async () => {
+      if (listings.length > 0 && selectedOwnerId) {
+        const updatedListings = await fetchRealPrices(listings, selectedOwnerId);
+        setListingsWithPrices(updatedListings);
+      } else {
+        setListingsWithPrices(listings);
+      }
+    };
+    fetchPrices();
+  }, [listings, selectedOwnerId]);
+
+  const fetchRealPrices = async (items: ListingItem[], ownerId: string): Promise<ListingItem[]> => {
+    try {
+      const pricePromises = items.map((item) =>
+        invokeFunction("ml-get-item-price", {
+          body: { owner_id: ownerId, item_id: item.id },
+        }).then(({ data }) => {
+          const prices = (data as any)?.full_data?.prices as any[] | undefined;
+          
+          // Find the lowest amount from all prices
+          let lowestPrice = item.price;
+          
+          if (Array.isArray(prices) && prices.length > 0) {
+            const amounts = prices
+              .map(p => p.amount)
+              .filter(amount => typeof amount === 'number' && amount > 0);
+            
+            if (amounts.length > 0) {
+              lowestPrice = Math.min(...amounts);
+            }
+          }
+
+          return {
+            itemId: item.id,
+            price: lowestPrice ?? item.price,
+          };
+        })
+      );
+
+      const prices = await Promise.all(pricePromises);
+      const priceMap = new Map(
+        prices.map((p) => [p.itemId, p.price])
+      );
+
+      return items.map((item) => {
+        const price = priceMap.get(item.id);
+        return {
+          ...item,
+          price: price ?? item.price,
+        };
+      });
+    } catch (error) {
+      console.error("Error fetching real prices:", error);
+      return items;
+    }
+  };
 
   const logAction = async (actionType: string, actionDetails: any) => {
     try {
@@ -729,7 +789,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     }
   };
 
-  const filteredListings = listings
+  const filteredListings = listingsWithPrices
     .filter((item) => {
       // Search filter
       const q = searchQuery.toLowerCase();

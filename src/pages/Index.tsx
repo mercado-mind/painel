@@ -130,9 +130,22 @@ const Index = () => {
             },
           });
           
-          if (data?.promotional_price) {
-            return { ...item, price: data.promotional_price };
+          const prices = (data as any)?.full_data?.prices as any[] | undefined;
+          
+          // Find the lowest amount from all prices
+          let lowestPrice = item.price;
+          
+          if (Array.isArray(prices) && prices.length > 0) {
+            const amounts = prices
+              .map(p => p.amount)
+              .filter(amount => typeof amount === 'number' && amount > 0);
+            
+            if (amounts.length > 0) {
+              lowestPrice = Math.min(...amounts);
+            }
           }
+
+          return { ...item, price: lowestPrice ?? item.price };
         } catch (error) {
           console.error(`Error fetching price for ${item.id}:`, error);
         }
