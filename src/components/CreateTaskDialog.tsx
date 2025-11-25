@@ -10,12 +10,11 @@ import { toast } from "sonner";
 import { invokeFunction } from "@/lib/supabaseClient";
 
 interface CreateTaskDialogProps {
+  listId: string;
   onTaskCreated?: () => void;
 }
 
-const DEMANDA_ANUNCIO_LIST_ID = "901314674304";
-
-export function CreateTaskDialog({ onTaskCreated }: CreateTaskDialogProps) {
+export function CreateTaskDialog({ listId, onTaskCreated }: CreateTaskDialogProps) {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
@@ -53,7 +52,7 @@ export function CreateTaskDialog({ onTaskCreated }: CreateTaskDialogProps) {
     
     try {
       const formDataToSend = new FormData();
-      formDataToSend.append("listId", DEMANDA_ANUNCIO_LIST_ID);
+      formDataToSend.append("listId", listId);
       formDataToSend.append("name", formData.name);
       formDataToSend.append("description", formData.description);
       formDataToSend.append("tempoGarantia", formData.tempoGarantia);
