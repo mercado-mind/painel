@@ -208,6 +208,138 @@ export default function Dashboard() {
     setFilteredTasks(filtered);
   }, [tasks, dateFilter]);
 
+  const loadAllClientsTasks = async () => {
+    setLoading(true);
+    try {
+      const clientsWithListId = clients.filter(c => c.list_id);
+      if (clientsWithListId.length === 0) {
+        setLoading(false);
+        return;
+      }
+
+      // Get folders from ClickUp
+      const { data: foldersData, error: foldersError } = await invokeFunction("clickup-get-folders");
+      
+      if (foldersError) {
+        console.error("Error loading folders:", foldersError);
+        toast.error("Erro ao carregar pastas do ClickUp");
+        setLoading(false);
+        return;
+      }
+
+      // Collect all list IDs from all clients
+      const allListIds: string[] = [];
+      for (const client of clientsWithListId) {
+        const folder = foldersData.folders.find((f: any) => f.id === client.list_id);
+        if (folder) {
+          const listIds = folder.lists.map((list: any) => list.id);
+          allListIds.push(...listIds);
+        }
+      }
+
+      if (allListIds.length === 0) {
+        setLoading(false);
+        return;
+      }
+
+      // Load tasks from all lists
+      const { data, error } = await invokeFunction("clickup-get-tasks", {
+        body: { 
+          listIds: allListIds,
+          date_created_gt: undefined // Load all tasks
+        },
+      });
+      
+      if (error) {
+        console.error("Error loading tasks:", error);
+        toast.error("Erro ao carregar tarefas");
+        setLoading(false);
+        return;
+      }
+
+      const allTasks = data.tasks || [];
+      setTasks(allTasks);
+
+      // Calculate task counts
+      const completedTasks = allTasks.filter((t: Task) => t.date_done !== null);
+      const openTasks = allTasks.filter((t: Task) => t.date_done === null);
+      
+      setTaskCounts({
+        total: allTasks.length,
+        completed: completedTasks.length,
+        open: openTasks.length
+      });
+
+      // Calculate totals from all clients
+      let totalAnuncios = 0;
+      let totalPesquisaMercado = 0;
+      let totalAnunciosCriados = 0;
+      let totalPesquisaFeita = 0;
+
+      for (const client of clientsWithListId) {
+        // Calculate expected totals
+        if (client.data_inicio && client.data_conclusao) {
+          const startDate = new Date(client.data_inicio);
+          const endDate = new Date(client.data_conclusao);
+          const months = Math.max(
+            1,
+            (endDate.getFullYear() - startDate.getFullYear()) * 12 +
+            (endDate.getMonth() - startDate.getMonth())
+          );
+          
+          totalAnuncios += (client.anuncios || 0) * months;
+          totalPesquisaMercado += (client.pesquisa_mercado || 0) * months;
+        }
+
+        // Calculate actual tasks for this client
+        const folder = foldersData.folders.find((f: any) => f.id === client.list_id);
+        if (folder) {
+          const demandaAnuncioList = folder.lists.find((l: any) => l.name === "Demanda Anúncio");
+          if (demandaAnuncioList) {
+            const anuncioTasks = allTasks.filter((t: Task) => t.list?.id === demandaAnuncioList.id);
+            totalAnunciosCriados += anuncioTasks.length * 3;
+          }
+        }
+      }
+
+      // Calculate pesquisa tasks from all tasks
+      const pesquisaTasks = allTasks.filter((t: Task) => {
+        return t.tags?.some((tag: any) => tag.name.toLowerCase().includes("pesquisa de mercado"));
+      });
+      
+      totalPesquisaFeita = pesquisaTasks.reduce((sum: number, task: Task) => {
+        const qntdField = task.custom_fields?.find(
+          (f: any) => f.name === "Qntd de produto"
+        );
+        const value = qntdField?.value ? parseInt(qntdField.value) : 0;
+        return sum + value;
+      }, 0);
+
+      setMetrics({ 
+        anunciosCriados: totalAnunciosCriados, 
+        pesquisaFeita: totalPesquisaFeita 
+      });
+
+      setCalculatedTotals({
+        anuncios: totalAnuncios,
+        pesquisaMercado: totalPesquisaMercado
+      });
+
+      setClientData({
+        anuncios: totalAnuncios,
+        pesquisa_mercado: totalPesquisaMercado,
+        data_inicio: null
+      });
+
+      setResetInfo(null);
+    } catch (error) {
+      console.error("Error loading all clients tasks:", error);
+      toast.error("Erro ao carregar tarefas");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const loadTasks = async (clientId: string, forceShowAll = false) => {
     setLoading(true);
     try {
@@ -359,9 +491,14 @@ export default function Dashboard() {
     setDateFilter({ start: "", end: "" });
     setDemandaAnuncioListId(null);
     setDemandaGeraisListId(null);
-    loadClientData(clientId);
-    loadDemandaAnuncioList(clientId);
-    loadTasks(clientId, false);
+    
+    if (clientId === "todos") {
+      loadAllClientsTasks();
+    } else {
+      loadClientData(clientId);
+      loadDemandaAnuncioList(clientId);
+      loadTasks(clientId, false);
+    }
   };
  
   const toggleShowAllTasks = () => {
@@ -427,7 +564,7 @@ export default function Dashboard() {
               <SidebarTrigger />
             </div>
             <div className="flex items-center gap-2">
-              {selectedClientId && (
+              {selectedClientId && selectedClientId !== "todos" && (
                 <>
                   <Button
                     variant="default"
@@ -451,6 +588,19 @@ export default function Dashboard() {
                   </Button>
                 </>
               )}
+              {selectedClientId === "todos" && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    loadAllClientsTasks();
+                    toast.success("Tarefas recarregadas");
+                  }}
+                >
+                  <RefreshCw className="h-4 w-4 mr-2" />
+                  Recarregar
+                </Button>
+              )}
             </div>
           </div>
 
@@ -464,6 +614,7 @@ export default function Dashboard() {
                   <SelectValue placeholder="Selecione um cliente" />
                 </SelectTrigger>
                 <SelectContent>
+                  <SelectItem value="todos">Todos os Clientes</SelectItem>
                   {clients.map((client) => (
                     <SelectItem key={client.id} value={client.id}>
                       {client.client_name}
@@ -499,14 +650,14 @@ export default function Dashboard() {
                   <FileText className="h-4 w-4 text-muted-foreground" />
                 </CardHeader>
                 <CardContent>
-                  {showAllTasks && calculatedTotals ? (
+                  {(showAllTasks && calculatedTotals) || selectedClientId === "todos" ? (
                     <>
                       <div className="text-sm text-muted-foreground mb-1">
-                        Total Esperado Anúncios: <strong className="text-foreground">{calculatedTotals.anuncios}</strong>
+                        Total Esperado: <strong className="text-foreground">{selectedClientId === "todos" ? clientData.anuncios : calculatedTotals?.anuncios}</strong>
                       </div>
-                      <div className="text-2xl font-bold">{metrics.anunciosCriados} / {calculatedTotals.anuncios}</div>
+                      <div className="text-2xl font-bold">{metrics.anunciosCriados} / {selectedClientId === "todos" ? clientData.anuncios : calculatedTotals?.anuncios}</div>
                       <Progress 
-                        value={Math.min(100, (metrics.anunciosCriados / calculatedTotals.anuncios) * 100)} 
+                        value={Math.min(100, (metrics.anunciosCriados / (selectedClientId === "todos" ? clientData.anuncios : calculatedTotals?.anuncios || 1)) * 100)} 
                         className="mt-2"
                       />
                     </>
@@ -534,14 +685,14 @@ export default function Dashboard() {
                   <TrendingUp className="h-4 w-4 text-muted-foreground" />
                 </CardHeader>
                 <CardContent>
-                  {showAllTasks && calculatedTotals ? (
+                  {(showAllTasks && calculatedTotals) || selectedClientId === "todos" ? (
                     <>
                       <div className="text-sm text-muted-foreground mb-1">
-                        Total Esperado Pesquisa de Mercado: <strong className="text-foreground">{calculatedTotals.pesquisaMercado}</strong>
+                        Total Esperado: <strong className="text-foreground">{selectedClientId === "todos" ? clientData.pesquisa_mercado : calculatedTotals?.pesquisaMercado}</strong>
                       </div>
-                      <div className="text-2xl font-bold">{metrics.pesquisaFeita} / {calculatedTotals.pesquisaMercado}</div>
+                      <div className="text-2xl font-bold">{metrics.pesquisaFeita} / {selectedClientId === "todos" ? clientData.pesquisa_mercado : calculatedTotals?.pesquisaMercado}</div>
                       <Progress 
-                        value={Math.min(100, (metrics.pesquisaFeita / calculatedTotals.pesquisaMercado) * 100)} 
+                        value={Math.min(100, (metrics.pesquisaFeita / (selectedClientId === "todos" ? clientData.pesquisa_mercado : calculatedTotals?.pesquisaMercado || 1)) * 100)} 
                         className="mt-2"
                       />
                     </>
@@ -588,7 +739,7 @@ export default function Dashboard() {
             </>
           )}
 
-          {selectedClientId && tasks.length > 0 && (
+          {selectedClientId && selectedClientId !== "todos" && tasks.length > 0 && (
             <Card className="mb-6">
               <CardHeader className="flex flex-row items-center justify-between">
                 <CardTitle className="text-base">
