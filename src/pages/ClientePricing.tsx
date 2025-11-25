@@ -1,12 +1,14 @@
 import { useState, useEffect } from "react";
-import { useNavigate, Link, useLocation } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { invokeFunction } from "@/lib/supabaseClient";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
-import { Loader2, LogOut, DollarSign, Package, Search, AlertTriangle, LayoutDashboard } from "lucide-react";
+import { Loader2, LogOut, DollarSign, Package, Search, AlertTriangle } from "lucide-react";
+import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
+import { AppSidebar } from "@/components/AppSidebar";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -39,7 +41,6 @@ interface ListingItem {
 export default function ClientePricing() {
   const { user, role, loading: authLoading, signOut } = useAuth();
   const navigate = useNavigate();
-  const location = useLocation();
   const { toast } = useToast();
   
   const [listings, setListings] = useState<ListingItem[]>([]);
@@ -544,46 +545,37 @@ export default function ClientePricing() {
   }
 
   return (
-    <div className="min-h-screen bg-background">
-      <div className="border-b bg-card">
-        <div className="container mx-auto px-4 py-4">
-          <div className="flex justify-between items-center mb-4">
-            <div>
-              <h1 className="text-2xl font-bold">Cliente</h1>
-              {currentAccount && (
-                <p className="text-sm text-muted-foreground">
-                  Conta: {currentAccount.client_name || 'Sem nome'}
-                </p>
-              )}
-            </div>
-            <div className="flex gap-2">
-              <Button variant="outline" onClick={handleUpdateTaxRate}>
-                Alterar Imposto
-              </Button>
-              <Button variant="outline" onClick={signOut}>
-                <LogOut className="h-4 w-4 mr-2" />
-                Sair
-              </Button>
+    <SidebarProvider>
+      <div className="min-h-screen flex w-full bg-background">
+        <AppSidebar />
+        
+        <div className="flex-1 flex flex-col">
+          <div className="border-b bg-card/50 backdrop-blur-sm sticky top-0 z-50 shadow-soft">
+            <div className="px-6 py-4 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <SidebarTrigger />
+                <div>
+                  <h1 className="text-xl font-semibold">Precificação</h1>
+                  {currentAccount && (
+                    <p className="text-sm text-muted-foreground">
+                      Conta: {currentAccount.client_name || 'Sem nome'}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button variant="outline" size="sm" onClick={handleUpdateTaxRate}>
+                  Alterar Imposto
+                </Button>
+                <Button variant="outline" size="sm" onClick={signOut} className="hover:bg-destructive hover:text-destructive-foreground transition-colors">
+                  <LogOut className="mr-2 h-4 w-4" />
+                  Sair
+                </Button>
+              </div>
             </div>
           </div>
-          <div className="flex gap-2 border-t pt-4">
-            <Link to="/cliente-pricing">
-              <Button variant={location.pathname === '/cliente-pricing' ? 'default' : 'ghost'}>
-                <DollarSign className="h-4 w-4 mr-2" />
-                Precificação
-              </Button>
-            </Link>
-            <Link to="/dashboard">
-              <Button variant={location.pathname === '/dashboard' ? 'default' : 'ghost'}>
-                <LayoutDashboard className="h-4 w-4 mr-2" />
-                Dashboard
-              </Button>
-            </Link>
-          </div>
-        </div>
-      </div>
 
-      <Dialog open={taxDialogOpen} onOpenChange={setTaxDialogOpen}>
+          <Dialog open={taxDialogOpen} onOpenChange={setTaxDialogOpen}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Alterar Imposto</DialogTitle>
@@ -609,9 +601,9 @@ export default function ClientePricing() {
             </Button>
           </DialogFooter>
         </DialogContent>
-      </Dialog>
+          </Dialog>
 
-      <div className="container mx-auto px-4 py-8">
+          <div className="flex-1 px-6 py-8 space-y-8">
         {currentAccount && (
           <Card className="mb-6">
             <CardHeader>
@@ -856,10 +848,10 @@ export default function ClientePricing() {
             <p className="text-muted-foreground">Nenhum resultado para "{searchQuery}"</p>
           </div>
         )}
-      </div>
+          </div>
 
-      {/* Pricing Dialog */}
-      <Dialog open={pricingDialogOpen} onOpenChange={setPricingDialogOpen}>
+          {/* Pricing Dialog */}
+          <Dialog open={pricingDialogOpen} onOpenChange={setPricingDialogOpen}>
         <DialogContent className="max-w-2xl">
           <DialogHeader>
             <DialogTitle>Precificar Anúncio</DialogTitle>
@@ -982,8 +974,10 @@ export default function ClientePricing() {
               )}
             </Button>
           </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </div>
+          </DialogContent>
+          </Dialog>
+        </div>
+      </div>
+    </SidebarProvider>
   );
 }
