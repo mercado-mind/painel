@@ -144,8 +144,12 @@ export default function Dashboard() {
       });
       setDemandaAnuncioListId(dashboardData.demandaAnuncioListId);
       setDemandaGeraisListId(dashboardData.demandaGeraisListId);
-      
-      // Calculate metrics
+    }
+  }, [dashboardData, role]);
+  
+  // Recalculate metrics when showAllTasks changes for clients
+  useEffect(() => {
+    if (role === "cliente" && dashboardData && tasks.length > 0) {
       const { cutoffTimestamp, currentPeriodStart, nextReset } = getCutoffDate(dashboardData.clientData.data_inicio);
       
       setResetInfo({
@@ -153,16 +157,17 @@ export default function Dashboard() {
         nextReset: nextReset.toLocaleDateString('pt-BR')
       });
       
-      const tasksInPeriod = dashboardData.tasks.filter((task: Task) => {
+      // Filter tasks based on showAllTasks
+      const tasksToCount = showAllTasks ? tasks : tasks.filter((task: Task) => {
         const taskCreatedTimestamp = parseInt(task.date_created);
         return taskCreatedTimestamp >= cutoffTimestamp;
       });
       
-      const anunciosCriados = tasksInPeriod.filter((task: Task) => 
+      const anunciosCriados = tasksToCount.filter((task: Task) => 
         task.list?.name === "Demanda Anúncio"
       ).length * 3;
       
-      const pesquisaFeita = tasksInPeriod
+      const pesquisaFeita = tasksToCount
         .filter((task: Task) => task.tags?.some(tag => tag.name.toLowerCase().includes("pesquisa de mercado")))
         .reduce((sum: number, task: Task) => {
           const qntdField = task.custom_fields?.find(
@@ -176,18 +181,40 @@ export default function Dashboard() {
         pesquisaFeita
       });
       
-      const completed = tasksInPeriod.filter((task: Task) => 
+      const completed = tasksToCount.filter((task: Task) => 
         task.status?.status?.toLowerCase() === "complete" || 
         task.status?.status?.toLowerCase() === "closed"
       ).length;
       
       setTaskCounts({
-        total: tasksInPeriod.length,
+        total: tasksToCount.length,
         completed,
-        open: tasksInPeriod.length - completed
+        open: tasksToCount.length - completed
       });
+      
+      // Calculate totals when showing all tasks
+      if (showAllTasks && dashboardData.clientData.data_inicio && dashboardData.clientData.data_conclusao) {
+        const startDate = new Date(dashboardData.clientData.data_inicio);
+        const endDate = new Date(dashboardData.clientData.data_conclusao);
+        
+        const months = Math.max(
+          1,
+          (endDate.getFullYear() - startDate.getFullYear()) * 12 +
+          (endDate.getMonth() - startDate.getMonth())
+        );
+        
+        const totalAnuncios = (dashboardData.clientData.anuncios || 0) * months;
+        const totalPesquisaMercado = (dashboardData.clientData.pesquisa_mercado || 0) * months;
+        
+        setCalculatedTotals({
+          anuncios: totalAnuncios,
+          pesquisaMercado: totalPesquisaMercado
+        });
+      } else {
+        setCalculatedTotals(null);
+      }
     }
-  }, [dashboardData, role]);
+  }, [dashboardData, role, tasks, showAllTasks]);
   
 
   const loadClients = async () => {
@@ -576,45 +603,38 @@ export default function Dashboard() {
     setShowAllTasks(newShowAll);
     setDateFilter({ start: "", end: "" });
     
-    // Calculate totals when showing all tasks
-    if (newShowAll && selectedClientId) {
-      const selectedClient = clients.find(c => c.id === selectedClientId);
-      if (selectedClient?.data_inicio && selectedClient?.data_conclusao) {
-        const startDate = new Date(selectedClient.data_inicio);
-        const endDate = new Date(selectedClient.data_conclusao);
-        
-        // Calculate difference in months (without adding 1 to avoid counting extra month)
-        const months = Math.max(
-          1,
-          (endDate.getFullYear() - startDate.getFullYear()) * 12 +
-          (endDate.getMonth() - startDate.getMonth())
-        );
-        
-        const totalAnuncios = (selectedClient.anuncios || 0) * months;
-        const totalPesquisaMercado = (selectedClient.pesquisa_mercado || 0) * months;
-        
-        console.log(`Cálculo de totais para ${selectedClient.client_name}:`, {
-          meses: months,
-          anunciosPorMes: selectedClient.anuncios,
-          pesquisaPorMes: selectedClient.pesquisa_mercado,
-          totalAnuncios,
-          totalPesquisaMercado
-        });
-        
-        setCalculatedTotals({
-          anuncios: totalAnuncios,
-          pesquisaMercado: totalPesquisaMercado
-        });
+    // For non-client roles, reload tasks from API
+    if (role !== "cliente" && selectedClientId) {
+      // Calculate totals when showing all tasks
+      if (newShowAll) {
+        const selectedClient = clients.find(c => c.id === selectedClientId);
+        if (selectedClient?.data_inicio && selectedClient?.data_conclusao) {
+          const startDate = new Date(selectedClient.data_inicio);
+          const endDate = new Date(selectedClient.data_conclusao);
+          
+          const months = Math.max(
+            1,
+            (endDate.getFullYear() - startDate.getFullYear()) * 12 +
+            (endDate.getMonth() - startDate.getMonth())
+          );
+          
+          const totalAnuncios = (selectedClient.anuncios || 0) * months;
+          const totalPesquisaMercado = (selectedClient.pesquisa_mercado || 0) * months;
+          
+          setCalculatedTotals({
+            anuncios: totalAnuncios,
+            pesquisaMercado: totalPesquisaMercado
+          });
+        } else {
+          setCalculatedTotals(null);
+        }
       } else {
         setCalculatedTotals(null);
       }
-    } else {
-      setCalculatedTotals(null);
-    }
-    
-    if (selectedClientId) {
+      
       loadTasks(selectedClientId, newShowAll);
     }
+    // For clients, metrics are recalculated in the useEffect that watches showAllTasks
   };
 
   const formatDate = (timestamp: string | null) => {
