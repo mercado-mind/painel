@@ -541,9 +541,22 @@ export default function Dashboard() {
       const allTasks = data.tasks || [];
       setTasks(allTasks);
  
-      // Calculate task counts
-      const completedTasks = allTasks.filter((t: Task) => t.date_done !== null);
-      const openTasks = allTasks.filter((t: Task) => t.date_done === null);
+      // Calculate task counts using ClickUp status
+      const completedTasks = allTasks.filter((t: Task) => {
+        const status = (t as any).status;
+        if (!status) return false;
+        const statusName = (status.status || "").toString().toLowerCase();
+        const statusType = (status.type || "").toString().toLowerCase();
+        return statusName === "concluido" && statusType === "closed";
+      });
+
+      const openTasks = allTasks.filter((t: Task) => {
+        const status = (t as any).status;
+        if (!status) return true;
+        const statusName = (status.status || "").toString().toLowerCase();
+        const statusType = (status.type || "").toString().toLowerCase();
+        return !(statusName === "concluido" && statusType === "closed");
+      });
       
       setTaskCounts({
         total: allTasks.length,
