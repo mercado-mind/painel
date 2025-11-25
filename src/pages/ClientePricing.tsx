@@ -1,12 +1,13 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
+import { usePricingCache } from "@/hooks/usePricingCache";
 import { supabase } from "@/integrations/supabase/client";
 import { invokeFunction } from "@/lib/supabaseClient";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
-import { Loader2, LogOut, DollarSign, Package, Search, AlertTriangle } from "lucide-react";
+import { Loader2, LogOut, DollarSign, Package, Search, AlertTriangle, RefreshCw } from "lucide-react";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/AppSidebar";
 import { Input } from "@/components/ui/input";
@@ -43,8 +44,14 @@ export default function ClientePricing() {
   const navigate = useNavigate();
   const { toast } = useToast();
   
+  // Use pricing cache
+  const { data: pricingData, isLoading: pricingLoading, refetchPricing } = usePricingCache(
+    user?.id || null,
+    role,
+    role === "cliente"
+  );
+  
   const [listings, setListings] = useState<ListingItem[]>([]);
-  const [loading, setLoading] = useState(true);
   const [linkedOwnerId, setLinkedOwnerId] = useState<string | null>(null);
   const [currentAccount, setCurrentAccount] = useState<any>(null);
   
@@ -81,20 +88,15 @@ export default function ClientePricing() {
     }
   }, [authLoading, role, navigate]);
 
-  // Load linked account and listings
+  // Load data from cache
   useEffect(() => {
-    if (user && role === "cliente") {
-      loadLinkedAccount();
+    if (role === "cliente" && pricingData) {
+      setListings(pricingData.listings);
+      setLinkedOwnerId(pricingData.linkedOwnerId);
+      setCurrentAccount(pricingData.currentAccount);
+      setItemPricingData(pricingData.itemPricingData);
     }
-  }, [user, role]);
-
-  useEffect(() => {
-    if (linkedOwnerId) {
-      loadListings();
-      loadCurrentAccount();
-      loadItemPricingData();
-    }
-  }, [linkedOwnerId]);
+  }, [pricingData, role]);
 
   // Remote SKU search (debounced)
   useEffect(() => {
@@ -138,51 +140,6 @@ export default function ClientePricing() {
     
     return false;
   });
-
-  const loadLinkedAccount = async () => {
-    try {
-      const { data, error } = await supabase
-        .from('user_roles')
-        .select('linked_owner_id')
-        .eq('user_id', user?.id)
-        .eq('role', 'cliente')
-        .single();
-
-      if (error) throw error;
-
-      if (data?.linked_owner_id) {
-        setLinkedOwnerId(data.linked_owner_id);
-      } else {
-        toast({
-          title: "Erro",
-          description: "Nenhuma conta vinculada encontrada",
-          variant: "destructive"
-        });
-      }
-    } catch (error: any) {
-      console.error("Error loading linked account:", error);
-      toast({
-        title: "Erro ao carregar conta",
-        description: error.message,
-        variant: "destructive"
-      });
-    }
-  };
-
-  const loadCurrentAccount = async () => {
-    if (!linkedOwnerId) return;
-    
-    try {
-      const { data, error } = await invokeFunction('ml-get-all-accounts');
-
-      if (error) throw error;
-
-      const account = data?.accounts?.find((a: any) => a.owner_id === linkedOwnerId) || null;
-      setCurrentAccount(account);
-    } catch (error: any) {
-      console.error("Error loading account:", error);
-    }
-  };
 
   const loadItemPricingData = async () => {
     if (!linkedOwnerId) return;
@@ -228,47 +185,6 @@ export default function ClientePricing() {
     }
   };
 
-  const loadListings = async () => {
-    if (!linkedOwnerId) return;
-    
-    setLoading(true);
-    try {
-      const { data, error } = await invokeFunction("ml-get-listings", {
-        body: { owner_id: linkedOwnerId }
-      });
-
-      if (error) throw error;
-
-      const baseItems = data.items || [];
-      // Fetch real (lowest) price per item using the same endpoint used in Anúncios
-      const itemsWithPrices = await Promise.all(
-        baseItems.map(async (item: any) => {
-          try {
-            const { data: priceData } = await invokeFunction('ml-get-item-price', {
-              body: { item_id: item.id, owner_id: linkedOwnerId }
-            });
-            if (priceData?.promotional_price) {
-              return { ...item, price: priceData.promotional_price };
-            }
-          } catch (e) {
-            console.error(`Error fetching price for ${item.id}:`, e);
-          }
-          return item;
-        })
-      );
-
-      setListings(itemsWithPrices);
-    } catch (error: any) {
-      console.error("Error loading listings:", error);
-      toast({
-        title: "Erro ao carregar anúncios",
-        description: error.message,
-        variant: "destructive"
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const openPricingDialog = async (item: ListingItem) => {
     setSelectedItem(item);
@@ -376,6 +292,7 @@ export default function ClientePricing() {
 
       setPricingDialogOpen(false);
       await loadItemPricingData();
+      refetchPricing();
     } catch (error: any) {
       console.error("Error saving pricing:", error);
       toast({
@@ -450,6 +367,7 @@ export default function ClientePricing() {
       });
 
       await loadItemPricingData();
+      refetchPricing();
       setEditingPriceItemId(null);
       
       toast({
@@ -523,7 +441,7 @@ export default function ClientePricing() {
       });
 
       setTaxDialogOpen(false);
-      await loadCurrentAccount();
+      refetchPricing();
     } catch (error: any) {
       console.error("Error updating tax rate:", error);
       toast({
@@ -536,7 +454,7 @@ export default function ClientePricing() {
     }
   };
 
-  if (authLoading || loading) {
+  if (authLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
@@ -564,6 +482,20 @@ export default function ClientePricing() {
                 </div>
               </div>
               <div className="flex items-center gap-2">
+                <Button 
+                  variant="outline" 
+                  size="sm" 
+                  onClick={() => {
+                    refetchPricing();
+                    toast({
+                      title: "Anúncios recarregados",
+                      description: "Os dados foram atualizados com sucesso"
+                    });
+                  }}
+                >
+                  <RefreshCw className="mr-2 h-4 w-4" />
+                  Recarregar
+                </Button>
                 <Button variant="outline" size="sm" onClick={handleUpdateTaxRate}>
                   Alterar Imposto
                 </Button>

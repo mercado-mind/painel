@@ -644,7 +644,7 @@ export default function Dashboard() {
               <SidebarTrigger />
             </div>
             <div className="flex items-center gap-2">
-              {selectedClientId && selectedClientId !== "todos" && role !== "cliente" && (
+              {selectedClientId && selectedClientId !== "todos" && demandaAnuncioListId && (
                 <>
                   <Button
                     variant="default"
@@ -659,8 +659,13 @@ export default function Dashboard() {
                     variant="outline"
                     size="sm"
                     onClick={() => {
-                      loadTasks(selectedClientId, showAllTasks);
-                      toast.success("Tarefas recarregadas");
+                      if (role === "cliente") {
+                        refetchDashboard();
+                        toast.success("Tarefas recarregadas");
+                      } else {
+                        loadTasks(selectedClientId, showAllTasks);
+                        toast.success("Tarefas recarregadas");
+                      }
                     }}
                   >
                     <RefreshCw className="h-4 w-4 mr-2" />
