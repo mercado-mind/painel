@@ -51,7 +51,7 @@ interface Task {
 
 
 export default function Dashboard() {
-  useAuth();
+  const { user, role, loading: authLoading } = useAuth();
   
   const [clients, setClients] = useState<Array<{
     id: string;
@@ -111,14 +111,52 @@ export default function Dashboard() {
   };
 
   useEffect(() => {
-    loadClients();
-    checkMarketResearchAvailability();
+    if (!authLoading) {
+      loadClients();
+      checkMarketResearchAvailability();
+      
+      // Check every hour if market research should be enabled/disabled
+      const interval = setInterval(checkMarketResearchAvailability, 60 * 60 * 1000);
+      
+      return () => clearInterval(interval);
+    }
+  }, [authLoading]);
+  
+  // Auto-load for cliente role
+  useEffect(() => {
+    if (!authLoading && role === "cliente" && user && clients.length > 0) {
+      loadClienteTasks();
+    }
+  }, [authLoading, role, user, clients]);
+  
+  const loadClienteTasks = async () => {
+    if (!user) return;
     
-    // Check every hour if market research should be enabled/disabled
-    const interval = setInterval(checkMarketResearchAvailability, 60 * 60 * 1000);
-    
-    return () => clearInterval(interval);
-  }, []);
+    try {
+      // Get linked_owner_id for this cliente
+      const { data: roleData, error: roleError } = await supabase
+        .from('user_roles')
+        .select('linked_owner_id')
+        .eq('user_id', user.id)
+        .eq('role', 'cliente')
+        .single();
+      
+      if (roleError || !roleData?.linked_owner_id) {
+        toast.error("Erro ao carregar dados do cliente");
+        return;
+      }
+      
+      // Find the client with this owner_id
+      const client = clients.find(c => c.id === roleData.linked_owner_id);
+      if (client) {
+        setSelectedClientId(client.id);
+        handleClientChange(client.id);
+      }
+    } catch (error) {
+      console.error("Error loading cliente tasks:", error);
+      toast.error("Erro ao carregar tarefas");
+    }
+  };
 
   const loadClients = async () => {
     try {
@@ -564,7 +602,7 @@ export default function Dashboard() {
               <SidebarTrigger />
             </div>
             <div className="flex items-center gap-2">
-              {selectedClientId && selectedClientId !== "todos" && (
+              {selectedClientId && selectedClientId !== "todos" && role !== "cliente" && (
                 <>
                   <Button
                     variant="default"
@@ -588,7 +626,7 @@ export default function Dashboard() {
                   </Button>
                 </>
               )}
-              {selectedClientId === "todos" && (
+              {selectedClientId === "todos" && role !== "cliente" && (
                 <Button
                   variant="outline"
                   size="sm"
@@ -604,26 +642,28 @@ export default function Dashboard() {
             </div>
           </div>
 
-          <Card className="mb-6">
-            <CardHeader>
-              <CardTitle>Selecionar Cliente</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <Select value={selectedClientId} onValueChange={handleClientChange}>
-                <SelectTrigger className="w-full">
-                  <SelectValue placeholder="Selecione um cliente" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="todos">Todos os Clientes</SelectItem>
-                  {clients.map((client) => (
-                    <SelectItem key={client.id} value={client.id}>
-                      {client.client_name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </CardContent>
-          </Card>
+          {role !== "cliente" && (
+            <Card className="mb-6">
+              <CardHeader>
+                <CardTitle>Selecionar Cliente</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <Select value={selectedClientId} onValueChange={handleClientChange}>
+                  <SelectTrigger className="w-full">
+                    <SelectValue placeholder="Selecione um cliente" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="todos">Todos os Clientes</SelectItem>
+                    {clients.map((client) => (
+                      <SelectItem key={client.id} value={client.id}>
+                        {client.client_name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </CardContent>
+            </Card>
+          )}
 
           {selectedClientId && (
             <>
@@ -739,7 +779,7 @@ export default function Dashboard() {
             </>
           )}
 
-          {selectedClientId && selectedClientId !== "todos" && tasks.length > 0 && (
+          {selectedClientId && tasks.length > 0 && (
             <Card className="mb-6">
               <CardHeader className="flex flex-row items-center justify-between">
                 <CardTitle className="text-base">

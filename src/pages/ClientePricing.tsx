@@ -1,12 +1,12 @@
 import { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, Link, useLocation } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { invokeFunction } from "@/lib/supabaseClient";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
-import { Loader2, LogOut, DollarSign, Package, Search, AlertTriangle } from "lucide-react";
+import { Loader2, LogOut, DollarSign, Package, Search, AlertTriangle, LayoutDashboard } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -39,6 +39,7 @@ interface ListingItem {
 export default function ClientePricing() {
   const { user, role, loading: authLoading, signOut } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const { toast } = useToast();
   
   const [listings, setListings] = useState<ListingItem[]>([]);
@@ -545,23 +546,39 @@ export default function ClientePricing() {
   return (
     <div className="min-h-screen bg-background">
       <div className="border-b bg-card">
-        <div className="container mx-auto px-4 py-4 flex justify-between items-center">
-          <div>
-            <h1 className="text-2xl font-bold">Precificação - Cliente</h1>
-            {currentAccount && (
-              <p className="text-sm text-muted-foreground">
-                Conta: {currentAccount.client_name || 'Sem nome'}
-              </p>
-            )}
+        <div className="container mx-auto px-4 py-4">
+          <div className="flex justify-between items-center mb-4">
+            <div>
+              <h1 className="text-2xl font-bold">Cliente</h1>
+              {currentAccount && (
+                <p className="text-sm text-muted-foreground">
+                  Conta: {currentAccount.client_name || 'Sem nome'}
+                </p>
+              )}
+            </div>
+            <div className="flex gap-2">
+              <Button variant="outline" onClick={handleUpdateTaxRate}>
+                Alterar Imposto
+              </Button>
+              <Button variant="outline" onClick={signOut}>
+                <LogOut className="h-4 w-4 mr-2" />
+                Sair
+              </Button>
+            </div>
           </div>
-          <div className="flex gap-2">
-            <Button variant="outline" onClick={handleUpdateTaxRate}>
-              Alterar Imposto
-            </Button>
-            <Button variant="outline" onClick={signOut}>
-              <LogOut className="h-4 w-4 mr-2" />
-              Sair
-            </Button>
+          <div className="flex gap-2 border-t pt-4">
+            <Link to="/cliente-pricing">
+              <Button variant={location.pathname === '/cliente-pricing' ? 'default' : 'ghost'}>
+                <DollarSign className="h-4 w-4 mr-2" />
+                Precificação
+              </Button>
+            </Link>
+            <Link to="/dashboard">
+              <Button variant={location.pathname === '/dashboard' ? 'default' : 'ghost'}>
+                <LayoutDashboard className="h-4 w-4 mr-2" />
+                Dashboard
+              </Button>
+            </Link>
           </div>
         </div>
       </div>
