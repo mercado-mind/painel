@@ -61,21 +61,34 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId }: AccountSwit
     try {
       const { data, error } = await invokeFunction("ml-get-all-accounts");
 
-      if (error) throw error;
+      if (error) {
+        // Se for erro de autenticação, não mostra toast (usuário será redirecionado)
+        if (error.message?.includes('Sessão expirada') || error.message?.includes('Não autenticado')) {
+          console.error('[AccountSwitcher] Auth error, user will be redirected:', error);
+          setAccounts([]);
+          return;
+        }
+        throw error;
+      }
 
-      setAccounts(data?.accounts || []);
+      const accounts = data?.accounts || [];
+      setAccounts(accounts);
       
       // Se houver contas e nenhuma selecionada, seleciona a primeira
-      if (data?.accounts && data.accounts.length > 0 && !currentOwnerId) {
-        onAccountChange(data.accounts[0].owner_id);
+      if (accounts.length > 0 && !currentOwnerId) {
+        onAccountChange(accounts[0].owner_id);
       }
     } catch (error: any) {
-      console.error("Erro ao buscar contas:", error);
-      toast({
-        title: "Erro",
-        description: "Falha ao carregar contas disponíveis",
-        variant: "destructive",
-      });
+      console.error("[AccountSwitcher] Error fetching accounts:", error);
+      // Apenas mostra toast para erros não relacionados à autenticação
+      if (!error.message?.includes('Sessão') && !error.message?.includes('autenticado')) {
+        toast({
+          title: "Erro",
+          description: "Falha ao carregar contas disponíveis",
+          variant: "destructive",
+        });
+      }
+      setAccounts([]);
     } finally {
       setLoading(false);
     }

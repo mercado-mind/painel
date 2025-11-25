@@ -218,15 +218,22 @@ export default function Dashboard() {
   
   // Keep task list for clients aligned with metrics and filters
   useEffect(() => {
-    if (role !== "cliente" || !dashboardData) return;
-    
-    if (tasks.length === 0) {
-      setFilteredTasks([]);
+    if (role !== "cliente" || !dashboardData || tasks.length === 0) {
+      if (role === "cliente") {
+        setFilteredTasks([]);
+      }
       return;
     }
     
+    console.log('[Dashboard] Filtering tasks for client:', {
+      totalTasks: tasks.length,
+      showAllTasks,
+      dateFilter,
+      dataInicio: dashboardData.clientData.data_inicio
+    });
+    
     const { cutoffTimestamp } = getCutoffDate(dashboardData.clientData.data_inicio);
-    let visibleTasks = tasks;
+    let visibleTasks: Task[] = [];
     
     if (!showAllTasks && !dateFilter.start && !dateFilter.end) {
       // Default client view: only tasks from current period
@@ -234,6 +241,7 @@ export default function Dashboard() {
         const taskCreatedTimestamp = parseInt(task.date_created);
         return taskCreatedTimestamp >= cutoffTimestamp;
       });
+      console.log('[Dashboard] Filtered to current period:', visibleTasks.length);
     } else if (dateFilter.start || dateFilter.end) {
       // When using manual date filter, respect the selected range
       visibleTasks = tasks.filter((task: Task) => {
@@ -245,6 +253,11 @@ export default function Dashboard() {
         if (endDate && taskDate > endDate) return false;
         return true;
       });
+      console.log('[Dashboard] Filtered by date range:', visibleTasks.length);
+    } else {
+      // Show all tasks when toggle is active
+      visibleTasks = [...tasks];
+      console.log('[Dashboard] Showing all tasks:', visibleTasks.length);
     }
     
     setFilteredTasks(visibleTasks);
@@ -639,6 +652,8 @@ export default function Dashboard() {
  
   const toggleShowAllTasks = () => {
     const newShowAll = !showAllTasks;
+    console.log('[Dashboard] Toggling showAllTasks from', showAllTasks, 'to', newShowAll);
+    
     setShowAllTasks(newShowAll);
     setDateFilter({ start: "", end: "" });
     
@@ -673,7 +688,7 @@ export default function Dashboard() {
       
       loadTasks(selectedClientId, newShowAll);
     }
-    // For clients, metrics are recalculated in the useEffect that watches showAllTasks
+    // For clients, metrics and filtering are recalculated in the useEffect that watches showAllTasks
   };
 
   const formatDate = (timestamp: string | null) => {
