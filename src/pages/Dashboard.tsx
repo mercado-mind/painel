@@ -124,14 +124,15 @@ export default function Dashboard() {
   
   // Auto-load for cliente role
   useEffect(() => {
-    if (!authLoading && role === "cliente" && user && clients.length > 0) {
+    if (!authLoading && role === "cliente" && user) {
       loadClienteTasks();
     }
-  }, [authLoading, role, user, clients]);
+  }, [authLoading, role, user]);
   
   const loadClienteTasks = async () => {
     if (!user) return;
     
+    setLoading(true);
     try {
       // Get linked_owner_id for this cliente
       const { data: roleData, error: roleError } = await supabase
@@ -143,18 +144,130 @@ export default function Dashboard() {
       
       if (roleError || !roleData?.linked_owner_id) {
         toast.error("Erro ao carregar dados do cliente");
+        setLoading(false);
         return;
       }
       
-      // Find the client with this owner_id
-      const client = clients.find(c => c.id === roleData.linked_owner_id);
-      if (client) {
-        setSelectedClientId(client.id);
-        handleClientChange(client.id);
+      const ownerId = roleData.linked_owner_id;
+      
+      // Load client data directly
+      const { data: clientData, error: clientError } = await supabase
+        .from('ml_tokens')
+        .select('id, client_name, list_id, anuncios, pesquisa_mercado, data_inicio, data_conclusao')
+        .eq('owner_id', ownerId)
+        .single();
+      
+      if (clientError || !clientData) {
+        toast.error("Erro ao carregar dados do cliente");
+        setLoading(false);
+        return;
+      }
+      
+      // Set the selected client
+      setSelectedClientId(ownerId);
+      
+      // Load client-specific data
+      setClientData({
+        anuncios: clientData.anuncios || 0,
+        pesquisa_mercado: clientData.pesquisa_mercado || 0,
+        data_inicio: clientData.data_inicio || null,
+      });
+      
+      // Load tasks if list_id exists
+      if (clientData.list_id) {
+        await loadTasksForClient(clientData.list_id, ownerId, clientData);
+      } else {
+        toast.error("Cliente não possui lista no ClickUp configurada");
+        setLoading(false);
       }
     } catch (error) {
       console.error("Error loading cliente tasks:", error);
       toast.error("Erro ao carregar tarefas");
+      setLoading(false);
+    }
+  };
+  
+  const loadTasksForClient = async (listId: string, ownerId: string, clientInfo: any) => {
+    try {
+      const { data: foldersData } = await invokeFunction("clickup-get-folders");
+      
+      if (!foldersData?.folders) {
+        toast.error("Erro ao buscar pastas do ClickUp");
+        setLoading(false);
+        return;
+      }
+      
+      const demandaAnuncioList = foldersData.folders
+        .flatMap((folder: any) => folder.lists)
+        .find((list: any) => list.name === "Demanda Anúncio");
+      
+      const demandaGeraisList = foldersData.folders
+        .flatMap((folder: any) => folder.lists)
+        .find((list: any) => list.name === "Demanda Gerais");
+      
+      if (demandaAnuncioList) setDemandaAnuncioListId(demandaAnuncioList.id);
+      if (demandaGeraisList) setDemandaGeraisListId(demandaGeraisList.id);
+      
+      const { data: tasksData, error: tasksError } = await invokeFunction("clickup-get-tasks", {
+        body: { listIds: [listId] }
+      });
+      
+      if (tasksError) {
+        toast.error("Erro ao carregar tarefas");
+        setLoading(false);
+        return;
+      }
+      
+      const allTasks = tasksData?.tasks || [];
+      setTasks(allTasks);
+      
+      // Calculate metrics
+      const { cutoffTimestamp, currentPeriodStart, nextReset } = getCutoffDate(clientInfo.data_inicio);
+      
+      setResetInfo({
+        currentPeriodStart: currentPeriodStart.toLocaleDateString('pt-BR'),
+        nextReset: nextReset.toLocaleDateString('pt-BR')
+      });
+      
+      const tasksInPeriod = allTasks.filter((task: Task) => {
+        const taskCreatedTimestamp = parseInt(task.date_created);
+        return taskCreatedTimestamp >= cutoffTimestamp;
+      });
+      
+      const anunciosCriados = tasksInPeriod.filter((task: Task) => 
+        task.list?.name === "Demanda Anúncio"
+      ).length * 3;
+      
+      const pesquisaFeita = tasksInPeriod
+        .filter((task: Task) => task.tags?.some(tag => tag.name.toLowerCase().includes("pesquisa de mercado")))
+        .reduce((sum: number, task: Task) => {
+          const qntdField = task.custom_fields?.find(
+            (field: any) => field.name === "Qntd de produto"
+          );
+          return sum + (qntdField?.value ? parseInt(qntdField.value) : 0);
+        }, 0);
+      
+      setMetrics({
+        anunciosCriados,
+        pesquisaFeita
+      });
+      
+      const completed = tasksInPeriod.filter((task: Task) => 
+        task.status?.status?.toLowerCase() === "complete" || 
+        task.status?.status?.toLowerCase() === "closed"
+      ).length;
+      
+      setTaskCounts({
+        total: tasksInPeriod.length,
+        completed,
+        open: tasksInPeriod.length - completed
+      });
+      
+    } catch (error) {
+      console.error("Error loading tasks:", error);
+      toast.error("Erro ao carregar tarefas");
+    } finally {
+      setLoading(false);
     }
   };
 
