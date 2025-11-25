@@ -82,6 +82,7 @@ export default function Dashboard() {
     completed: number;
     open: number;
   }>({ total: 0, completed: 0, open: 0 });
+  const [demandaAnuncioListId, setDemandaAnuncioListId] = useState<string | null>(null);
 
   useEffect(() => {
     loadClients();
@@ -180,7 +181,7 @@ export default function Dashboard() {
     try {
       const client = clients.find(c => c.id === clientId);
       if (!client || !client.list_id) return;
-
+ 
       // Get cutoff date for filtering tasks at API level
       const { cutoffTimestamp, currentPeriodStart, nextReset } = getCutoffDate(client.data_inicio);
       
@@ -189,7 +190,7 @@ export default function Dashboard() {
         currentPeriodStart: currentPeriodStart.toLocaleDateString('pt-BR'),
         nextReset: nextReset.toLocaleDateString('pt-BR')
       });
-
+ 
       // Get folders from ClickUp to find lists
       const { data: foldersData, error: foldersError } = await invokeFunction("clickup-get-folders");
       
@@ -199,15 +200,16 @@ export default function Dashboard() {
         setLoading(false);
         return;
       }
-
+ 
       const folder = foldersData.folders.find((f: any) => f.id === client.list_id);
       if (!folder) {
+        console.warn("Pasta do cliente não encontrada para list_id:", client.list_id);
         setLoading(false);
         return;
       }
-
+ 
       const listIds = folder.lists.map((list: any) => list.id);
-
+ 
       // Apply date filter at API level using ClickUp's date_created_gt parameter
       // Only apply cutoff if not showing all tasks and no manual date filter is set
       const { data, error } = await invokeFunction("clickup-get-tasks", {
@@ -222,10 +224,10 @@ export default function Dashboard() {
         toast.error("Erro ao carregar tarefas");
         return;
       }
-
+ 
       const allTasks = data.tasks || [];
       setTasks(allTasks);
-
+ 
       // Calculate task counts
       const completedTasks = allTasks.filter((t: Task) => t.date_done !== null);
       const openTasks = allTasks.filter((t: Task) => t.date_done === null);
@@ -235,14 +237,14 @@ export default function Dashboard() {
         completed: completedTasks.length,
         open: openTasks.length
       });
-
+ 
       // Calculate metrics - tasks are already filtered by API
       const demandaAnuncioList = folder.lists.find((l: any) => l.name === "Demanda Anúncio");
       const anuncioTasks = demandaAnuncioList 
         ? allTasks.filter((t: Task) => t.list?.id === demandaAnuncioList.id)
         : [];
       const anunciosCriados = anuncioTasks.length * 3;
-
+ 
       const pesquisaTasks = allTasks.filter((t: Task) => {
         return t.tags?.some((tag: any) => tag.name.toLowerCase().includes("pesquisa de mercado"));
       });
@@ -254,7 +256,7 @@ export default function Dashboard() {
         const value = qntdField?.value ? parseInt(qntdField.value) : 0;
         return sum + value;
       }, 0);
-
+ 
       setMetrics({ anunciosCriados, pesquisaFeita });
     } catch (error) {
       console.error("Error loading tasks:", error);
@@ -263,14 +265,58 @@ export default function Dashboard() {
       setLoading(false);
     }
   };
-
+ 
+  const loadDemandaAnuncioList = async (clientId: string) => {
+    try {
+      const client = clients.find(c => c.id === clientId);
+      if (!client || !client.list_id) return;
+ 
+      const { data: foldersData, error: foldersError } = await invokeFunction("clickup-get-folders");
+ 
+      if (foldersError) {
+        console.error("Error loading folders for demanda anúncio list:", foldersError);
+        toast.error("Erro ao carregar listas do ClickUp");
+        return;
+      }
+ 
+      const folder = foldersData.folders.find((f: any) => f.id === client.list_id);
+      if (!folder) {
+        console.warn("Pasta do cliente não encontrada ao mapear Demanda Anúncio:", client.list_id);
+        setDemandaAnuncioListId(null);
+        return;
+      }
+ 
+      const demandaAnuncioList = folder.lists.find((l: any) => l.name === "Demanda Anúncio");
+      if (!demandaAnuncioList) {
+        console.warn("Lista 'Demanda Anúncio' não encontrada para o cliente:", client.client_name);
+        setDemandaAnuncioListId(null);
+        return;
+      }
+ 
+      console.log("[ClickUp] Mapeando lista 'Demanda Anúncio' para criação de tarefa:", {
+        clientId,
+        clientName: client.client_name,
+        folderId: client.list_id,
+        demandaAnuncioListId: demandaAnuncioList.id,
+      });
+ 
+      setDemandaAnuncioListId(demandaAnuncioList.id);
+    } catch (error) {
+      console.error("Error loading demanda anúncio list:", error);
+      toast.error("Erro ao carregar lista de Demanda Anúncio");
+    }
+  };
+ 
   const handleClientChange = (clientId: string) => {
     setSelectedClientId(clientId);
     setShowAllTasks(false);
+    setDateFilter({ start: "", end: "" });
+    setDemandaAnuncioListId(null);
     loadClientData(clientId);
+    loadDemandaAnuncioList(clientId);
     loadTasks(clientId, false);
   };
-
+ 
   const toggleShowAllTasks = () => {
     const newShowAll = !showAllTasks;
     setShowAllTasks(newShowAll);
@@ -297,10 +343,10 @@ export default function Dashboard() {
               <SidebarTrigger />
               <h1 className="text-3xl font-bold">Dashboard ClickUp</h1>
             </div>
-            {selectedClientId && clients.find(c => c.id === selectedClientId)?.list_id && (
+            {selectedClientId && demandaAnuncioListId && (
               <>
                 <CreateTaskDialog 
-                  listId={clients.find(c => c.id === selectedClientId)?.list_id || ""}
+                  listId={demandaAnuncioListId}
                   onTaskCreated={() => loadTasks(selectedClientId, showAllTasks)}
                 />
                 <Button
