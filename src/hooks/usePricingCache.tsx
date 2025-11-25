@@ -53,22 +53,8 @@ export const usePricingCache = (userId: string | null, role: string | null, enab
 
       const baseItems = listingsData.items || [];
       
-      // Fetch real prices for all items
-      const itemsWithPrices = await Promise.all(
-        baseItems.map(async (item: any) => {
-          try {
-            const { data: priceData } = await invokeFunction('ml-get-item-price', {
-              body: { item_id: item.id, owner_id: linkedOwnerId }
-            });
-            if (priceData?.promotional_price) {
-              return { ...item, price: priceData.promotional_price };
-            }
-          } catch (e) {
-            console.error(`Error fetching price for ${item.id}:`, e);
-          }
-          return item;
-        })
-      );
+      // Use the prices returned directly from the listings (current price shown in anúncio)
+      const itemsWithPrices = baseItems;
 
       // Load current account
       let currentAccount = null;

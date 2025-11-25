@@ -19,17 +19,19 @@ export default function Login() {
       const {
         data: { session },
       } = await supabase.auth.getSession();
-      if (session) {
-        const { data: roleData } = await supabase
-          .from("user_roles")
-          .select("role")
-          .eq("user_id", session.user.id)
-          .single();
-
-        if (roleData?.role === "admin" || roleData?.role === "funcionario") {
-          navigate("/");
-        }
-      }
+       if (session) {
+         const { data: roleData } = await supabase
+           .from("user_roles")
+           .select("role")
+           .eq("user_id", session.user.id)
+           .single();
+ 
+         if (roleData?.role === "admin" || roleData?.role === "funcionario") {
+           navigate("/");
+         } else if (roleData?.role === "cliente") {
+           navigate("/pricing");
+         }
+       }
     };
     checkAuth();
   }, [navigate]);
@@ -67,7 +69,7 @@ export default function Login() {
         if (roleData.role === "admin" || roleData.role === "funcionario") {
           navigate("/");
         } else if (roleData.role === "cliente") {
-          navigate("/cliente-pricing");
+          navigate("/pricing");
         }
       }
     } catch (error: any) {

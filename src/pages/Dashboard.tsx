@@ -157,17 +157,17 @@ export default function Dashboard() {
         nextReset: nextReset.toLocaleDateString('pt-BR')
       });
       
-      // Filter tasks based on showAllTasks
-      const tasksToCount = showAllTasks ? tasks : tasks.filter((task: Task) => {
+      // Base set of tasks for counting
+      const baseTasks = showAllTasks ? tasks : tasks.filter((task: Task) => {
         const taskCreatedTimestamp = parseInt(task.date_created);
         return taskCreatedTimestamp >= cutoffTimestamp;
       });
       
-      const anunciosCriados = tasksToCount.filter((task: Task) => 
+      const anunciosCriados = baseTasks.filter((task: Task) => 
         task.list?.name === "Demanda Anúncio"
       ).length * 3;
       
-      const pesquisaFeita = tasksToCount
+      const pesquisaFeita = baseTasks
         .filter((task: Task) => task.tags?.some(tag => tag.name.toLowerCase().includes("pesquisa de mercado")))
         .reduce((sum: number, task: Task) => {
           const qntdField = task.custom_fields?.find(
@@ -181,15 +181,15 @@ export default function Dashboard() {
         pesquisaFeita
       });
       
-      const completed = tasksToCount.filter((task: Task) => 
+      const completed = baseTasks.filter((task: Task) => 
         task.status?.status?.toLowerCase() === "complete" || 
         task.status?.status?.toLowerCase() === "closed"
       ).length;
       
       setTaskCounts({
-        total: tasksToCount.length,
+        total: baseTasks.length,
         completed,
-        open: tasksToCount.length - completed
+        open: baseTasks.length - completed
       });
       
       // Calculate totals when showing all tasks
@@ -215,6 +215,40 @@ export default function Dashboard() {
       }
     }
   }, [dashboardData, role, tasks, showAllTasks]);
+  
+  // Keep task list for clients aligned with metrics and filters
+  useEffect(() => {
+    if (role !== "cliente" || !dashboardData) return;
+    
+    if (tasks.length === 0) {
+      setFilteredTasks([]);
+      return;
+    }
+    
+    const { cutoffTimestamp } = getCutoffDate(dashboardData.clientData.data_inicio);
+    let visibleTasks = tasks;
+    
+    if (!showAllTasks && !dateFilter.start && !dateFilter.end) {
+      // Default client view: only tasks from current period
+      visibleTasks = tasks.filter((task: Task) => {
+        const taskCreatedTimestamp = parseInt(task.date_created);
+        return taskCreatedTimestamp >= cutoffTimestamp;
+      });
+    } else if (dateFilter.start || dateFilter.end) {
+      // When using manual date filter, respect the selected range
+      visibleTasks = tasks.filter((task: Task) => {
+        const taskDate = new Date(parseInt(task.date_created));
+        const startDate = dateFilter.start ? new Date(dateFilter.start) : null;
+        const endDate = dateFilter.end ? new Date(dateFilter.end + "T23:59:59") : null;
+
+        if (startDate && taskDate < startDate) return false;
+        if (endDate && taskDate > endDate) return false;
+        return true;
+      });
+    }
+    
+    setFilteredTasks(visibleTasks);
+  }, [role, dashboardData, tasks, showAllTasks, dateFilter]);
   
 
   const loadClients = async () => {
@@ -285,8 +319,13 @@ export default function Dashboard() {
     };
   };
 
-  // Apply date filter to tasks
+  // Apply date filter to tasks (admins/funcionários only)
   useEffect(() => {
+    if (role === "cliente") {
+      // For clients, filtering is handled in the dedicated hook above
+      return;
+    }
+
     if (!dateFilter.start && !dateFilter.end) {
       setFilteredTasks(tasks);
       return;
@@ -303,7 +342,7 @@ export default function Dashboard() {
     });
 
     setFilteredTasks(filtered);
-  }, [tasks, dateFilter]);
+  }, [tasks, dateFilter, role]);
 
   const loadAllClientsTasks = async () => {
     setLoading(true);
