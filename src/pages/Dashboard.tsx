@@ -1,3 +1,5 @@
+import { TaskTypeSelector } from "@/components/TaskTypeSelector";
+import { MarketResearchTypeSelector } from "@/components/MarketResearchTypeSelector";
 import { useEffect, useState } from "react";
 import { AppSidebar } from "@/components/AppSidebar";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
@@ -13,7 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
-import { TrendingUp, FileText, Calendar, RefreshCw } from "lucide-react";
+import { TrendingUp, FileText, Calendar, RefreshCw, Plus } from "lucide-react";
 import { CreateTaskDialog } from "@/components/CreateTaskDialog";
 import CreateMarketResearchDialog from "@/components/CreateMarketResearchDialog";
 
@@ -85,6 +87,13 @@ export default function Dashboard() {
   }>({ total: 0, completed: 0, open: 0 });
   const [demandaAnuncioListId, setDemandaAnuncioListId] = useState<string | null>(null);
   const [demandaGeraisListId, setDemandaGeraisListId] = useState<string | null>(null);
+  
+  // Dialog states
+  const [taskTypeSelectorOpen, setTaskTypeSelectorOpen] = useState(false);
+  const [marketResearchTypeSelectorOpen, setMarketResearchTypeSelectorOpen] = useState(false);
+  const [createAnuncioOpen, setCreateAnuncioOpen] = useState(false);
+  const [createMarketResearchOpen, setCreateMarketResearchOpen] = useState(false);
+  const [selectedResearchType, setSelectedResearchType] = useState<"catalogo" | "individual" | "marca">("catalogo");
 
   useEffect(() => {
     loadClients();
@@ -361,34 +370,29 @@ export default function Dashboard() {
               <h1 className="text-3xl font-bold">Dashboard ClickUp</h1>
             </div>
             <div className="flex items-center gap-2">
-              {selectedClientId && demandaAnuncioListId && (
-                <CreateTaskDialog 
-                  listId={demandaAnuncioListId}
-                  onTaskCreated={() => loadTasks(selectedClientId, showAllTasks)}
-                />
-              )}
-              
-              {selectedClientId && demandaGeraisListId && (
-                <CreateMarketResearchDialog 
-                  listId={demandaGeraisListId}
-                  onTaskCreated={() => loadTasks(selectedClientId, showAllTasks)}
-                />
-              )}
-              
               {selectedClientId && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    if (selectedClientId) {
+                <>
+                  <Button
+                    variant="default"
+                    size="sm"
+                    onClick={() => setTaskTypeSelectorOpen(true)}
+                  >
+                    <Plus className="h-4 w-4 mr-2" />
+                    Criar tarefa
+                  </Button>
+                  
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
                       loadTasks(selectedClientId, showAllTasks);
                       toast.success("Tarefas recarregadas");
-                    }
-                  }}
-                >
-                  <RefreshCw className="h-4 w-4 mr-2" />
-                  Recarregar
-                </Button>
+                    }}
+                  >
+                    <RefreshCw className="h-4 w-4 mr-2" />
+                    Recarregar
+                  </Button>
+                </>
               )}
             </div>
           </div>
@@ -631,6 +635,45 @@ export default function Dashboard() {
             </Card>
           )}
         </main>
+        
+        {/* Task Type Selector */}
+        <TaskTypeSelector
+          open={taskTypeSelectorOpen}
+          onOpenChange={setTaskTypeSelectorOpen}
+          onSelectAnuncio={() => setCreateAnuncioOpen(true)}
+          onSelectPesquisa={() => setMarketResearchTypeSelectorOpen(true)}
+        />
+        
+        {/* Market Research Type Selector */}
+        <MarketResearchTypeSelector
+          open={marketResearchTypeSelectorOpen}
+          onOpenChange={setMarketResearchTypeSelectorOpen}
+          onSelectType={(type) => {
+            setSelectedResearchType(type);
+            setCreateMarketResearchOpen(true);
+          }}
+        />
+        
+        {/* Create Anuncio Dialog */}
+        {demandaAnuncioListId && (
+          <CreateTaskDialog
+            listId={demandaAnuncioListId}
+            onTaskCreated={() => loadTasks(selectedClientId, showAllTasks)}
+            open={createAnuncioOpen}
+            onOpenChange={setCreateAnuncioOpen}
+          />
+        )}
+        
+        {/* Create Market Research Dialog */}
+        {demandaGeraisListId && (
+          <CreateMarketResearchDialog
+            listId={demandaGeraisListId}
+            onTaskCreated={() => loadTasks(selectedClientId, showAllTasks)}
+            open={createMarketResearchOpen}
+            onOpenChange={setCreateMarketResearchOpen}
+            researchType={selectedResearchType}
+          />
+        )}
       </div>
     </SidebarProvider>
   );

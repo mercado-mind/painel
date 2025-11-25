@@ -1,21 +1,22 @@
 import { useState } from "react";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Plus, Upload, X } from "lucide-react";
+import { Upload, X } from "lucide-react";
 import { toast } from "sonner";
 import { invokeFunction } from "@/lib/supabaseClient";
 
 interface CreateTaskDialogProps {
   listId: string;
   onTaskCreated?: () => void;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 }
 
-export function CreateTaskDialog({ listId, onTaskCreated }: CreateTaskDialogProps) {
-  const [open, setOpen] = useState(false);
+export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange }: CreateTaskDialogProps) {
   const [loading, setLoading] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
   
@@ -53,7 +54,7 @@ export function CreateTaskDialog({ listId, onTaskCreated }: CreateTaskDialogProp
     try {
       const formDataToSend = new FormData();
       formDataToSend.append("listId", listId);
-      formDataToSend.append("name", formData.name);
+      formDataToSend.append("name", `Criação de anúncio - ${formData.name}`);
       formDataToSend.append("description", formData.description);
       formDataToSend.append("tempoGarantia", formData.tempoGarantia);
       formDataToSend.append("flexAtivo", formData.flexAtivo);
@@ -75,7 +76,7 @@ export function CreateTaskDialog({ listId, onTaskCreated }: CreateTaskDialogProp
       }
 
       toast.success("Tarefa criada com sucesso!");
-      setOpen(false);
+      onOpenChange(false);
       setFormData({
         name: "",
         description: "",
@@ -100,13 +101,7 @@ export function CreateTaskDialog({ listId, onTaskCreated }: CreateTaskDialogProp
   };
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button>
-          <Plus className="mr-2 h-4 w-4" />
-          Criar Tarefa Anúncio
-        </Button>
-      </DialogTrigger>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Criar Nova Tarefa de Anúncio</DialogTitle>
@@ -114,12 +109,12 @@ export function CreateTaskDialog({ listId, onTaskCreated }: CreateTaskDialogProp
         
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-2">
-            <Label htmlFor="name">Nome da Tarefa *</Label>
+            <Label htmlFor="name">Nome do produto *</Label>
             <Input
               id="name"
               value={formData.name}
               onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-              placeholder="Digite o nome da tarefa"
+              placeholder="Digite o nome do produto"
               required
             />
           </div>
@@ -244,7 +239,7 @@ export function CreateTaskDialog({ listId, onTaskCreated }: CreateTaskDialogProp
           </div>
 
           <div className="flex justify-end gap-2 pt-4">
-            <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Cancelar
             </Button>
             <Button type="submit" disabled={loading}>
