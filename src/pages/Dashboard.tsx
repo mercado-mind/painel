@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { AppSidebar } from "@/components/AppSidebar";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { useAuth } from "@/hooks/useAuth";
+import { useDashboardCache } from "@/hooks/useDashboardCache";
 import { invokeFunction } from "@/lib/supabaseClient";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -52,6 +53,13 @@ interface Task {
 
 export default function Dashboard() {
   const { user, role, loading: authLoading } = useAuth();
+  
+  // Use dashboard cache for clients
+  const { data: dashboardData, isLoading: dashboardLoading, refetchDashboard } = useDashboardCache(
+    user?.id || null,
+    role,
+    role === "cliente"
+  );
   
   const [clients, setClients] = useState<Array<{
     id: string;
@@ -123,113 +131,28 @@ export default function Dashboard() {
   }, [authLoading]);
   
   // Auto-load for cliente role
+  // Load dashboard data from cache for clients
   useEffect(() => {
-    if (!authLoading && role === "cliente" && user) {
-      loadClienteTasks();
-    }
-  }, [authLoading, role, user]);
-  
-  const loadClienteTasks = async () => {
-    if (!user) return;
-    
-    setLoading(true);
-    try {
-      // Get linked_owner_id for this cliente
-      const { data: roleData, error: roleError } = await supabase
-        .from('user_roles')
-        .select('linked_owner_id')
-        .eq('user_id', user.id)
-        .eq('role', 'cliente')
-        .single();
-      
-      if (roleError || !roleData?.linked_owner_id) {
-        toast.error("Erro ao carregar dados do cliente");
-        setLoading(false);
-        return;
-      }
-      
-      const ownerId = roleData.linked_owner_id;
-      
-      // Load client data directly
-      const { data: clientData, error: clientError } = await supabase
-        .from('ml_tokens')
-        .select('id, client_name, list_id, anuncios, pesquisa_mercado, data_inicio, data_conclusao')
-        .eq('owner_id', ownerId)
-        .single();
-      
-      if (clientError || !clientData) {
-        toast.error("Erro ao carregar dados do cliente");
-        setLoading(false);
-        return;
-      }
-      
-      // Set the selected client
-      setSelectedClientId(ownerId);
-      
-      // Load client-specific data
+    if (role === "cliente" && dashboardData) {
+      setTasks(dashboardData.tasks);
+      setSelectedClientId(dashboardData.clientData.id);
       setClientData({
-        anuncios: clientData.anuncios || 0,
-        pesquisa_mercado: clientData.pesquisa_mercado || 0,
-        data_inicio: clientData.data_inicio || null,
+        anuncios: dashboardData.clientData.anuncios || 0,
+        pesquisa_mercado: dashboardData.clientData.pesquisa_mercado || 0,
+        data_inicio: dashboardData.clientData.data_inicio || null,
       });
-      
-      // Load tasks if list_id exists
-      if (clientData.list_id) {
-        await loadTasksForClient(clientData.list_id, ownerId, clientData);
-      } else {
-        toast.error("Cliente não possui lista no ClickUp configurada");
-        setLoading(false);
-      }
-    } catch (error) {
-      console.error("Error loading cliente tasks:", error);
-      toast.error("Erro ao carregar tarefas");
-      setLoading(false);
-    }
-  };
-  
-  const loadTasksForClient = async (listId: string, ownerId: string, clientInfo: any) => {
-    try {
-      const { data: foldersData } = await invokeFunction("clickup-get-folders");
-      
-      if (!foldersData?.folders) {
-        toast.error("Erro ao buscar pastas do ClickUp");
-        setLoading(false);
-        return;
-      }
-      
-      const demandaAnuncioList = foldersData.folders
-        .flatMap((folder: any) => folder.lists)
-        .find((list: any) => list.name === "Demanda Anúncio");
-      
-      const demandaGeraisList = foldersData.folders
-        .flatMap((folder: any) => folder.lists)
-        .find((list: any) => list.name === "Demanda Gerais");
-      
-      if (demandaAnuncioList) setDemandaAnuncioListId(demandaAnuncioList.id);
-      if (demandaGeraisList) setDemandaGeraisListId(demandaGeraisList.id);
-      
-      const { data: tasksData, error: tasksError } = await invokeFunction("clickup-get-tasks", {
-        body: { listIds: [listId] }
-      });
-      
-      if (tasksError) {
-        toast.error("Erro ao carregar tarefas");
-        setLoading(false);
-        return;
-      }
-      
-      const allTasks = tasksData?.tasks || [];
-      setTasks(allTasks);
+      setDemandaAnuncioListId(dashboardData.demandaAnuncioListId);
+      setDemandaGeraisListId(dashboardData.demandaGeraisListId);
       
       // Calculate metrics
-      const { cutoffTimestamp, currentPeriodStart, nextReset } = getCutoffDate(clientInfo.data_inicio);
+      const { cutoffTimestamp, currentPeriodStart, nextReset } = getCutoffDate(dashboardData.clientData.data_inicio);
       
       setResetInfo({
         currentPeriodStart: currentPeriodStart.toLocaleDateString('pt-BR'),
         nextReset: nextReset.toLocaleDateString('pt-BR')
       });
       
-      const tasksInPeriod = allTasks.filter((task: Task) => {
+      const tasksInPeriod = dashboardData.tasks.filter((task: Task) => {
         const taskCreatedTimestamp = parseInt(task.date_created);
         return taskCreatedTimestamp >= cutoffTimestamp;
       });
@@ -262,14 +185,9 @@ export default function Dashboard() {
         completed,
         open: tasksInPeriod.length - completed
       });
-      
-    } catch (error) {
-      console.error("Error loading tasks:", error);
-      toast.error("Erro ao carregar tarefas");
-    } finally {
-      setLoading(false);
     }
-  };
+  }, [dashboardData, role]);
+  
 
   const loadClients = async () => {
     try {
@@ -710,7 +628,18 @@ export default function Dashboard() {
         <AppSidebar />
         
         <main className="flex-1 p-6">
-          <div className="mb-6 flex items-center justify-between gap-4">
+          {role === "cliente" && dashboardLoading && (
+            <div className="flex items-center justify-center h-[calc(100vh-3rem)]">
+              <div className="text-center space-y-4">
+                <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto"></div>
+                <p className="text-muted-foreground">Carregando seus dados...</p>
+              </div>
+            </div>
+          )}
+          
+          {(role !== "cliente" || !dashboardLoading) && (
+            <>
+              <div className="mb-6 flex items-center justify-between gap-4">
             <div className="flex items-center gap-4">
               <SidebarTrigger />
             </div>
@@ -1026,6 +955,8 @@ export default function Dashboard() {
                 Selecione um cliente para visualizar as tarefas e métricas.
               </CardContent>
             </Card>
+          )}
+          </>
           )}
         </main>
         
