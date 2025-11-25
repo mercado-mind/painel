@@ -93,16 +93,25 @@ export const useDashboardCache = (userId: string | null, role: string | null, en
         throw new Error("Erro ao buscar pastas do ClickUp");
       }
       
-      const demandaAnuncioList = foldersData.folders
-        .flatMap((folder: any) => folder.lists)
-        .find((list: any) => list.name === "Demanda Anúncio");
+      // Find the client's folder and get the task lists from it
+      const clientFolder = foldersData.folders.find((folder: any) => folder.id === clientData.list_id);
       
-      const demandaGeraisList = foldersData.folders
-        .flatMap((folder: any) => folder.lists)
-        .find((list: any) => list.name === "Demanda Gerais");
+      if (!clientFolder?.lists) {
+        throw new Error("Pasta do cliente não encontrada no ClickUp");
+      }
+      
+      const demandaAnuncioList = clientFolder.lists.find((list: any) => list.name === "Demanda Anúncio");
+      const demandaGeraisList = clientFolder.lists.find((list: any) => list.name === "Demanda Gerais");
+      
+      // Get the list IDs to fetch tasks from
+      const listIds = [demandaAnuncioList?.id, demandaGeraisList?.id].filter(Boolean);
+      
+      if (listIds.length === 0) {
+        throw new Error("Listas de tarefas não encontradas para este cliente");
+      }
       
       const { data: tasksData, error: tasksError } = await invokeFunction("clickup-get-tasks", {
-        body: { listIds: [clientData.list_id] }
+        body: { listIds }
       });
       
       if (tasksError) {
