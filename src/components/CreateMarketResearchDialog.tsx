@@ -1,25 +1,25 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
-import { Loader2, Search } from "lucide-react";
+import { Loader2 } from "lucide-react";
 
 interface CreateMarketResearchDialogProps {
   listId: string;
   onTaskCreated?: () => void;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  researchType: ResearchType;
 }
 
 type ResearchType = "catalogo" | "individual" | "marca";
 
-export default function CreateMarketResearchDialog({ listId, onTaskCreated }: CreateMarketResearchDialogProps) {
-  const [open, setOpen] = useState(false);
+export default function CreateMarketResearchDialog({ listId, onTaskCreated, open, onOpenChange, researchType }: CreateMarketResearchDialogProps) {
   const [loading, setLoading] = useState(false);
-  const [researchType, setResearchType] = useState<ResearchType>("catalogo");
   const [files, setFiles] = useState<File[]>([]);
   const { toast } = useToast();
 
@@ -44,10 +44,11 @@ export default function CreateMarketResearchDialog({ listId, onTaskCreated }: Cr
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     
-    if (!formData.name.trim()) {
+    // Validate name only for non-catalog types
+    if (researchType !== "catalogo" && !formData.name.trim()) {
       toast({
         title: "Erro",
-        description: "Nome da tarefa é obrigatório",
+        description: "Nome é obrigatório",
         variant: "destructive",
       });
       return;
@@ -86,7 +87,18 @@ export default function CreateMarketResearchDialog({ listId, onTaskCreated }: Cr
     try {
       const formDataToSend = new FormData();
       formDataToSend.append('listId', listId);
-      formDataToSend.append('name', formData.name);
+      
+      // Set the task name based on research type
+      let taskName = "";
+      if (researchType === "catalogo") {
+        taskName = "Pesquisa de mercado Catálogo";
+      } else if (researchType === "individual") {
+        taskName = `Pesquisa de mercado individual - ${formData.name}`;
+      } else if (researchType === "marca") {
+        taskName = `Pesquisa de mercado marca - ${formData.name}`;
+      }
+      
+      formDataToSend.append('name', taskName);
       formDataToSend.append('description', formData.description);
       formDataToSend.append('researchType', researchType);
 
@@ -124,8 +136,7 @@ export default function CreateMarketResearchDialog({ listId, onTaskCreated }: Cr
         precoCusto: "",
       });
       setFiles([]);
-      setResearchType("catalogo");
-      setOpen(false);
+      onOpenChange(false);
       onTaskCreated?.();
     } catch (error) {
       console.error('Error creating market research task:', error);
@@ -140,28 +151,24 @@ export default function CreateMarketResearchDialog({ listId, onTaskCreated }: Cr
   };
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button variant="outline" className="gap-2">
-          <Search className="h-4 w-4" />
-          Criar Tarefa Pesquisa de Mercado
-        </Button>
-      </DialogTrigger>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Criar Tarefa de Pesquisa de Mercado</DialogTitle>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="name">Nome da Tarefa *</Label>
-            <Input
-              id="name"
-              value={formData.name}
-              onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-              placeholder="Nome da pesquisa de mercado"
-              required
-            />
-          </div>
+          {researchType !== "catalogo" && (
+            <div className="space-y-2">
+              <Label htmlFor="name">{researchType === "marca" ? "Nome da marca *" : "Nome do produto *"}</Label>
+              <Input
+                id="name"
+                value={formData.name}
+                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                placeholder={researchType === "marca" ? "Digite o nome da marca" : "Digite o nome do produto"}
+                required
+              />
+            </div>
+          )}
 
           <div className="space-y-2">
             <Label htmlFor="description">Descrição</Label>
@@ -172,20 +179,6 @@ export default function CreateMarketResearchDialog({ listId, onTaskCreated }: Cr
               placeholder="Descrição detalhada da pesquisa"
               rows={3}
             />
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="researchType">Tipo de Pesquisa *</Label>
-            <Select value={researchType} onValueChange={(value) => setResearchType(value as ResearchType)}>
-              <SelectTrigger>
-                <SelectValue placeholder="Selecione o tipo" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="catalogo">Catálogo</SelectItem>
-                <SelectItem value="individual">Individual</SelectItem>
-                <SelectItem value="marca">Marca</SelectItem>
-              </SelectContent>
-            </Select>
           </div>
 
           {/* Campos específicos por tipo */}
@@ -278,7 +271,7 @@ export default function CreateMarketResearchDialog({ listId, onTaskCreated }: Cr
             <Button
               type="button"
               variant="outline"
-              onClick={() => setOpen(false)}
+              onClick={() => onOpenChange(false)}
               disabled={loading}
             >
               Cancelar
