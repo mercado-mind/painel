@@ -60,11 +60,13 @@ export function useAuth() {
     navigate("/login");
   };
 
-  // Auto-redirect clients to pricing page
+  // Auto-redirect clients to allowed pages only
   useEffect(() => {
     if (!loading && role === "cliente") {
       const currentPath = window.location.pathname;
-      if (currentPath !== "/cliente-pricing") {
+      const allowedPaths = ["/cliente-pricing", "/dashboard"];
+      
+      if (!allowedPaths.includes(currentPath)) {
         console.log("Redirecting cliente to /cliente-pricing from:", currentPath);
         navigate("/cliente-pricing", { replace: true });
       }
