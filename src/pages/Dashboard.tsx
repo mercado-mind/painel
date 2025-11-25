@@ -14,6 +14,7 @@ import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { TrendingUp, FileText, Calendar } from "lucide-react";
+import { CreateTaskDialog } from "@/components/CreateTaskDialog";
 
 interface Task {
   id: string;
@@ -291,9 +292,17 @@ export default function Dashboard() {
         <AppSidebar />
         
         <main className="flex-1 p-6">
-          <div className="mb-6 flex items-center gap-4">
-            <SidebarTrigger />
-            <h1 className="text-3xl font-bold">Dashboard ClickUp</h1>
+          <div className="mb-6 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-4">
+              <SidebarTrigger />
+              <h1 className="text-3xl font-bold">Dashboard ClickUp</h1>
+            </div>
+            {selectedClientId && clients.find(c => c.id === selectedClientId)?.list_id && (
+              <CreateTaskDialog 
+                listId={clients.find(c => c.id === selectedClientId)?.list_id || ""} 
+                onTaskCreated={() => loadTasks(selectedClientId, showAllTasks)}
+              />
+            )}
           </div>
 
           <Card className="mb-6">
