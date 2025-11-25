@@ -74,7 +74,7 @@ export default function ClientePricing() {
   const [editingPriceItemId, setEditingPriceItemId] = useState<string | null>(null);
   const [editingPriceValue, setEditingPriceValue] = useState("");
 
-  // Redirect if not cliente
+  // Only clientes can access pricing
   useEffect(() => {
     if (!authLoading && role !== "cliente") {
       navigate("/");
