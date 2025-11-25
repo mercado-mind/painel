@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { TrendingUp, FileText, Calendar, RefreshCw } from "lucide-react";
 import { CreateTaskDialog } from "@/components/CreateTaskDialog";
+import CreateMarketResearchDialog from "@/components/CreateMarketResearchDialog";
 
 interface Task {
   id: string;
@@ -83,6 +84,7 @@ export default function Dashboard() {
     open: number;
   }>({ total: 0, completed: 0, open: 0 });
   const [demandaAnuncioListId, setDemandaAnuncioListId] = useState<string | null>(null);
+  const [demandaGeraisListId, setDemandaGeraisListId] = useState<string | null>(null);
 
   useEffect(() => {
     loadClients();
@@ -281,29 +283,43 @@ export default function Dashboard() {
  
       const folder = foldersData.folders.find((f: any) => f.id === client.list_id);
       if (!folder) {
-        console.warn("Pasta do cliente não encontrada ao mapear Demanda Anúncio:", client.list_id);
+        console.warn("Pasta do cliente não encontrada ao mapear listas:", client.list_id);
         setDemandaAnuncioListId(null);
+        setDemandaGeraisListId(null);
         return;
       }
  
       const demandaAnuncioList = folder.lists.find((l: any) => l.name === "Demanda Anúncio");
+      const demandaGeraisList = folder.lists.find((l: any) => l.name === "Demanda Gerais");
+      
       if (!demandaAnuncioList) {
         console.warn("Lista 'Demanda Anúncio' não encontrada para o cliente:", client.client_name);
         setDemandaAnuncioListId(null);
-        return;
+      } else {
+        console.log("[ClickUp] Mapeando lista 'Demanda Anúncio' para criação de tarefa:", {
+          clientId,
+          clientName: client.client_name,
+          folderId: client.list_id,
+          demandaAnuncioListId: demandaAnuncioList.id,
+        });
+        setDemandaAnuncioListId(demandaAnuncioList.id);
       }
- 
-      console.log("[ClickUp] Mapeando lista 'Demanda Anúncio' para criação de tarefa:", {
-        clientId,
-        clientName: client.client_name,
-        folderId: client.list_id,
-        demandaAnuncioListId: demandaAnuncioList.id,
-      });
- 
-      setDemandaAnuncioListId(demandaAnuncioList.id);
+
+      if (!demandaGeraisList) {
+        console.warn("Lista 'Demanda Gerais' não encontrada para o cliente:", client.client_name);
+        setDemandaGeraisListId(null);
+      } else {
+        console.log("[ClickUp] Mapeando lista 'Demanda Gerais' para criação de tarefa de pesquisa:", {
+          clientId,
+          clientName: client.client_name,
+          folderId: client.list_id,
+          demandaGeraisListId: demandaGeraisList.id,
+        });
+        setDemandaGeraisListId(demandaGeraisList.id);
+      }
     } catch (error) {
-      console.error("Error loading demanda anúncio list:", error);
-      toast.error("Erro ao carregar lista de Demanda Anúncio");
+      console.error("Error loading demanda lists:", error);
+      toast.error("Erro ao carregar listas do ClickUp");
     }
   };
  
@@ -312,6 +328,7 @@ export default function Dashboard() {
     setShowAllTasks(false);
     setDateFilter({ start: "", end: "" });
     setDemandaAnuncioListId(null);
+    setDemandaGeraisListId(null);
     loadClientData(clientId);
     loadDemandaAnuncioList(clientId);
     loadTasks(clientId, false);
@@ -343,12 +360,22 @@ export default function Dashboard() {
               <SidebarTrigger />
               <h1 className="text-3xl font-bold">Dashboard ClickUp</h1>
             </div>
-            {selectedClientId && demandaAnuncioListId && (
-              <>
+            <div className="flex items-center gap-2">
+              {selectedClientId && demandaAnuncioListId && (
                 <CreateTaskDialog 
                   listId={demandaAnuncioListId}
                   onTaskCreated={() => loadTasks(selectedClientId, showAllTasks)}
                 />
+              )}
+              
+              {selectedClientId && demandaGeraisListId && (
+                <CreateMarketResearchDialog 
+                  listId={demandaGeraisListId}
+                  onTaskCreated={() => loadTasks(selectedClientId, showAllTasks)}
+                />
+              )}
+              
+              {selectedClientId && (
                 <Button
                   variant="outline"
                   size="sm"
@@ -362,8 +389,8 @@ export default function Dashboard() {
                   <RefreshCw className="h-4 w-4 mr-2" />
                   Recarregar
                 </Button>
-              </>
-            )}
+              )}
+            </div>
           </div>
 
           <Card className="mb-6">
