@@ -34,6 +34,7 @@ interface Task {
 
 interface ClientData {
   id: string;
+  owner_id: string;
   client_name: string;
   list_id: string;
   anuncios: number;
@@ -74,7 +75,7 @@ export const useDashboardCache = (userId: string | null, role: string | null, en
       // Load client data directly
       const { data: clientData, error: clientError } = await supabase
         .from('ml_tokens')
-        .select('id, client_name, list_id, anuncios, pesquisa_mercado, data_inicio, data_conclusao')
+        .select('id, owner_id, client_name, list_id, anuncios, pesquisa_mercado, data_inicio, data_conclusao')
         .eq('owner_id', ownerId)
         .single();
       
