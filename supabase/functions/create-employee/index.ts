@@ -37,14 +37,20 @@ serve(async (req) => {
       );
     }
 
-    // Validate user has admin or funcionario role
-    const { data: userRoleData, error: userRoleError } = await supabaseAuth
+    // Create admin client with service role key for role validation (bypasses RLS)
+    const adminSupabaseUrl = Deno.env.get("SUPABASE_URL");
+    const adminSupabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    const supabaseAdmin = createClient(adminSupabaseUrl ?? "", adminSupabaseServiceKey ?? "");
+
+    // Validate user has admin or funcionario role using service role client
+    const { data: userRoleData, error: userRoleError } = await supabaseAdmin
       .from('user_roles')
       .select('role')
       .eq('user_id', user.id)
       .single();
 
     if (userRoleError || !userRoleData || !['admin', 'funcionario'].includes(userRoleData.role)) {
+      console.error("User role validation failed", { userRoleError, userRoleData });
       return new Response(
         JSON.stringify({ error: 'Forbidden: Admin or Funcionário role required' }),
         { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
