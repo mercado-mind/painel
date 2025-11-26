@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
+import { invokeFunction } from "@/lib/supabaseClient";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -17,13 +18,8 @@ function ExportTokensSection() {
   const handleExportTokens = async () => {
     setExporting(true);
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      
-      const { data, error } = await supabase.functions.invoke('ml-export-tokens', {
+      const { data, error } = await invokeFunction('ml-export-tokens', {
         body: {},
-        headers: {
-          Authorization: `Bearer ${session?.access_token}`,
-        },
       });
 
       if (error) throw error;
@@ -164,8 +160,6 @@ export default function Admin() {
 
     try {
       // Call edge function to create employee/client (uses service role to bypass RLS)
-      const { data: { session } } = await supabase.auth.getSession();
-      
       const requestBody: any = {
         email,
         password,
@@ -177,11 +171,8 @@ export default function Admin() {
         requestBody.linked_owner_id = linkedAccount;
       }
       
-      const { data, error } = await supabase.functions.invoke('create-employee', {
+      const { data, error } = await invokeFunction('create-employee', {
         body: requestBody,
-        headers: {
-          Authorization: `Bearer ${session?.access_token}`,
-        },
       });
 
       if (error) throw error;

@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { invokeFunction } from "@/lib/supabaseClient";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -57,7 +58,7 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
 
   const loadAccounts = async () => {
     try {
-      const { data, error } = await supabase.functions.invoke('ml-get-all-accounts');
+      const { data, error } = await invokeFunction('ml-get-all-accounts');
       if (error) throw error;
       setAccounts(data?.accounts || []);
     } catch (error) {
@@ -67,7 +68,7 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
 
   const loadFolders = async () => {
     try {
-      const { data, error } = await supabase.functions.invoke('clickup-get-folders');
+      const { data, error } = await invokeFunction('clickup-get-folders');
       if (error) throw error;
       setFolders(data?.folders || []);
     } catch (error) {
@@ -108,8 +109,6 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
     setLoading(true);
 
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      
       const requestBody = {
         email: formData.email,
         password: formData.password,
@@ -125,11 +124,8 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
         data_conclusao: formData.dataConclusao || null,
       };
       
-      const { data, error } = await supabase.functions.invoke('create-employee', {
+      const { data, error } = await invokeFunction('create-employee', {
         body: requestBody,
-        headers: {
-          Authorization: `Bearer ${session?.access_token}`,
-        },
       });
 
       if (error) throw error;
