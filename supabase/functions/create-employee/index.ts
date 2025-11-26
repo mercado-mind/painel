@@ -37,16 +37,16 @@ serve(async (req) => {
       );
     }
 
-    // Validate user has admin role
-    const { data: adminRoleData, error: adminRoleError } = await supabaseAuth
+    // Validate user has admin or funcionario role
+    const { data: userRoleData, error: userRoleError } = await supabaseAuth
       .from('user_roles')
       .select('role')
       .eq('user_id', user.id)
       .single();
 
-    if (adminRoleError || !adminRoleData || adminRoleData.role !== 'admin') {
+    if (userRoleError || !userRoleData || !['admin', 'funcionario'].includes(userRoleData.role)) {
       return new Response(
-        JSON.stringify({ error: 'Forbidden: Admin role required' }),
+        JSON.stringify({ error: 'Forbidden: Admin or Funcionário role required' }),
         { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
