@@ -86,24 +86,35 @@ export function MarketResearchDetails() {
     );
   }
 
-  const charts = research.research_data?.charts || {};
-  const data = research.research_data?.data || {};
+  // Debug: verificar estrutura dos dados
+  console.log('Research data:', research.research_data);
+  
+  const charts = research.research_data?.charts || research.research_data || {};
+  const data = research.research_data?.data || research.research_data || {};
+  const competition = data.competition || {};
+  
+  console.log('Charts:', charts);
+  console.log('Data:', data);
+  console.log('Competition:', competition);
 
   // Preparar dados para gráficos
-  const priceDistributionData = charts.priceDistribution 
-    ? Object.entries(charts.priceDistribution).map(([name, value]) => ({
+  const priceDistribution = charts.priceDistribution || research.research_data?.priceDistribution;
+  const priceDistributionData = priceDistribution
+    ? Object.entries(priceDistribution).map(([name, value]) => ({
         name,
         value: Number(value)
       }))
     : [];
 
-  const revenueTop10Data = charts.revenueTop10?.slice(0, 10) || [];
+  const revenueTop10 = charts.revenueTop10 || research.research_data?.revenueTop10;
+  const revenueTop10Data = revenueTop10?.slice(0, 10) || [];
 
-  const marketCompositionData = charts.marketComposition 
+  const marketComposition = charts.marketComposition || research.research_data?.marketComposition;
+  const marketCompositionData = marketComposition
     ? [
-        { name: 'Full', value: charts.marketComposition.full?.count || 0, percentage: charts.marketComposition.full?.percentage },
-        { name: 'Catálogo', value: charts.marketComposition.catalog?.count || 0, percentage: charts.marketComposition.catalog?.percentage },
-        { name: 'Ads', value: charts.marketComposition.ads?.count || 0, percentage: charts.marketComposition.ads?.percentage }
+        { name: 'Full', value: marketComposition.full?.count || 0, percentage: marketComposition.full?.percentage },
+        { name: 'Catálogo', value: marketComposition.catalog?.count || 0, percentage: marketComposition.catalog?.percentage },
+        { name: 'Ads', value: marketComposition.ads?.count || 0, percentage: marketComposition.ads?.percentage }
       ]
     : [];
 
@@ -144,20 +155,20 @@ export function MarketResearchDetails() {
       )}
 
       {/* Análise Geral do Mercado */}
-      {charts.marketComposition && (
+      {marketComposition && (
         <div>
           <h2 className="text-2xl font-bold mb-4">Análise Geral do Mercado</h2>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             <Card>
               <CardContent className="pt-6">
                 <div className="text-4xl font-bold mb-1">
-                  {charts.marketComposition.full?.count || 0}
+                  {marketComposition.full?.count || 0}
                 </div>
                 <div className="text-sm text-muted-foreground uppercase mb-1">
                   Itens Full
                 </div>
                 <div className="text-sm font-medium text-primary">
-                  {charts.marketComposition.full?.percentage || '0%'} da página
+                  {marketComposition.full?.percentage || '0%'} da página
                 </div>
               </CardContent>
             </Card>
@@ -165,13 +176,13 @@ export function MarketResearchDetails() {
             <Card>
               <CardContent className="pt-6">
                 <div className="text-4xl font-bold mb-1">
-                  {charts.marketComposition.catalog?.count || 0}
+                  {marketComposition.catalog?.count || 0}
                 </div>
                 <div className="text-sm text-muted-foreground uppercase mb-1">
                   Itens de Catálogo
                 </div>
                 <div className="text-sm font-medium text-primary">
-                  {charts.marketComposition.catalog?.percentage || '0%'} da página
+                  {marketComposition.catalog?.percentage || '0%'} da página
                 </div>
               </CardContent>
             </Card>
@@ -179,13 +190,13 @@ export function MarketResearchDetails() {
             <Card>
               <CardContent className="pt-6">
                 <div className="text-4xl font-bold mb-1">
-                  {data.competition?.official?.count || 0}
+                  {competition?.official?.count || 0}
                 </div>
                 <div className="text-sm text-muted-foreground uppercase mb-1">
                   Lojas Oficiais
                 </div>
                 <div className="text-sm font-medium text-primary">
-                  {data.competition?.official?.percent || '0'}% da página
+                  {competition?.official?.percent || '0'}% da página
                 </div>
               </CardContent>
             </Card>
@@ -193,13 +204,13 @@ export function MarketResearchDetails() {
             <Card>
               <CardContent className="pt-6">
                 <div className="text-4xl font-bold mb-1">
-                  {charts.marketComposition.ads?.count || 0}
+                  {marketComposition.ads?.count || 0}
                 </div>
                 <div className="text-sm text-muted-foreground uppercase mb-1">
                   Ads Ativos
                 </div>
                 <div className="text-sm font-medium text-primary">
-                  {charts.marketComposition.ads?.percentage || '0%'} da página
+                  {marketComposition.ads?.percentage || '0%'} da página
                 </div>
               </CardContent>
             </Card>
@@ -208,65 +219,65 @@ export function MarketResearchDetails() {
       )}
 
       {/* Análise de Competição */}
-      {data.competition && (
+      {competition && Object.keys(competition).length > 0 && (
         <div>
           <h2 className="text-2xl font-bold mb-4">Análise de Competição</h2>
           <div className="space-y-3">
-            {data.competition.full && (
+            {competition.full && (
               <div 
                 className="p-4 rounded-lg border-l-4" 
                 style={{ 
-                  borderLeftColor: data.competition.full.color,
-                  backgroundColor: `${data.competition.full.color}10`
+                  borderLeftColor: competition.full.color,
+                  backgroundColor: `${competition.full.color}10`
                 }}
               >
                 <div className="flex items-start gap-3">
-                  <AlertTriangle className="h-5 w-5 mt-0.5 flex-shrink-0" style={{ color: data.competition.full.color }} />
+                  <AlertTriangle className="h-5 w-5 mt-0.5 flex-shrink-0" style={{ color: competition.full.color }} />
                   <div className="flex-1">
-                    <p className="font-semibold mb-1">{data.competition.full.level}</p>
-                    <p className="text-sm text-muted-foreground">{data.competition.full.text}</p>
+                    <p className="font-semibold mb-1">{competition.full.level}</p>
+                    <p className="text-sm text-muted-foreground">{competition.full.text}</p>
                     <p className="text-xs text-muted-foreground mt-1">
-                      {data.competition.full.count} anúncios ({data.competition.full.percent}%)
+                      {competition.full.count} anúncios ({competition.full.percent}%)
                     </p>
                   </div>
                 </div>
               </div>
             )}
-            {data.competition.catalog && (
+            {competition.catalog && (
               <div 
                 className="p-4 rounded-lg border-l-4" 
                 style={{ 
-                  borderLeftColor: data.competition.catalog.color,
-                  backgroundColor: `${data.competition.catalog.color}10`
+                  borderLeftColor: competition.catalog.color,
+                  backgroundColor: `${competition.catalog.color}10`
                 }}
               >
                 <div className="flex items-start gap-3">
-                  <AlertTriangle className="h-5 w-5 mt-0.5 flex-shrink-0" style={{ color: data.competition.catalog.color }} />
+                  <AlertTriangle className="h-5 w-5 mt-0.5 flex-shrink-0" style={{ color: competition.catalog.color }} />
                   <div className="flex-1">
-                    <p className="font-semibold mb-1">{data.competition.catalog.level}</p>
-                    <p className="text-sm text-muted-foreground">{data.competition.catalog.text}</p>
+                    <p className="font-semibold mb-1">{competition.catalog.level}</p>
+                    <p className="text-sm text-muted-foreground">{competition.catalog.text}</p>
                     <p className="text-xs text-muted-foreground mt-1">
-                      {data.competition.catalog.count} anúncios ({data.competition.catalog.percent}%)
+                      {competition.catalog.count} anúncios ({competition.catalog.percent}%)
                     </p>
                   </div>
                 </div>
               </div>
             )}
-            {data.competition.official && (
+            {competition.official && (
               <div 
                 className="p-4 rounded-lg border-l-4" 
                 style={{ 
-                  borderLeftColor: data.competition.official.color,
-                  backgroundColor: `${data.competition.official.color}10`
+                  borderLeftColor: competition.official.color,
+                  backgroundColor: `${competition.official.color}10`
                 }}
               >
                 <div className="flex items-start gap-3">
-                  <AlertTriangle className="h-5 w-5 mt-0.5 flex-shrink-0" style={{ color: data.competition.official.color }} />
+                  <AlertTriangle className="h-5 w-5 mt-0.5 flex-shrink-0" style={{ color: competition.official.color }} />
                   <div className="flex-1">
-                    <p className="font-semibold mb-1">{data.competition.official.level}</p>
-                    <p className="text-sm text-muted-foreground">{data.competition.official.text}</p>
+                    <p className="font-semibold mb-1">{competition.official.level}</p>
+                    <p className="text-sm text-muted-foreground">{competition.official.text}</p>
                     <p className="text-xs text-muted-foreground mt-1">
-                      {data.competition.official.count} anúncios ({data.competition.official.percent}%)
+                      {competition.official.count} anúncios ({competition.official.percent}%)
                     </p>
                   </div>
                 </div>
