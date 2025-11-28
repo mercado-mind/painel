@@ -6,8 +6,9 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { FileSearch, ExternalLink } from "lucide-react";
+import { FileSearch, ExternalLink, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
+import { PieChart, Pie, Cell, ResponsiveContainer, Legend, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid } from 'recharts';
 
 interface Task {
   id: string;
@@ -199,7 +200,7 @@ export function MarketResearchTab({ tasks }: MarketResearchTabProps) {
                 <div>
                   <h3 className="font-semibold mb-2">Informações Gerais</h3>
                   <div className="space-y-2 text-sm">
-                    <p><strong>Query:</strong> {selectedResearch.query}</p>
+                    <p><strong>Título:</strong> {selectedResearch.query}</p>
                     <p className="flex items-center gap-2">
                       <strong>URL:</strong> 
                       <a 
@@ -216,6 +217,13 @@ export function MarketResearchTab({ tasks }: MarketResearchTabProps) {
                   </div>
                 </div>
 
+                {selectedResearch.specialist_review && (
+                  <div>
+                    <h3 className="font-semibold mb-2">Análise do Especialista</h3>
+                    <p className="text-sm whitespace-pre-wrap">{selectedResearch.specialist_review}</p>
+                  </div>
+                )}
+
                 {selectedResearch.research_data?.data && (
                   <>
                     {/* Métricas */}
@@ -223,12 +231,209 @@ export function MarketResearchTab({ tasks }: MarketResearchTabProps) {
                       <div>
                         <h3 className="font-semibold mb-2">Métricas</h3>
                         <div className="grid grid-cols-2 gap-4 text-sm">
-                          {Object.entries(selectedResearch.research_data.data.metrics).map(([key, value]) => (
-                            <div key={key} className="p-3 bg-muted rounded-lg">
-                              <p className="font-medium">{key}</p>
-                              <p className="text-lg">{String(value)}</p>
+                          {Object.entries(selectedResearch.research_data.data.metrics)
+                            .filter(([key]) => !['total', 'ticketMedio', 'official_stores_ads', 'maiorVendedor'].includes(key))
+                            .map(([key, value]) => {
+                              let displayKey = key;
+                              if (key === 'fullCount') displayKey = 'Itens Full';
+                              else if (key === 'officialCount') displayKey = 'Lojas oficiais';
+                              else if (key === 'adsCount') displayKey = 'Ads ativo';
+                              
+                              return (
+                                <div key={key} className="p-3 bg-muted rounded-lg">
+                                  <p className="font-medium">{displayKey}</p>
+                                  <p className="text-lg">{String(value)}</p>
+                                </div>
+                              );
+                            })}
+                          {selectedResearch.research_data.data.competition?.catalog && (
+                            <div className="p-3 bg-muted rounded-lg">
+                              <p className="font-medium">Total de Catálogo</p>
+                              <p className="text-lg">{selectedResearch.research_data.data.competition.catalog.count}</p>
                             </div>
-                          ))}
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Análise de Competição */}
+                    {selectedResearch.research_data.data.competition && (
+                      <div>
+                        <h3 className="font-semibold mb-2">Análise de Competição</h3>
+                        <div className="space-y-3">
+                          {selectedResearch.research_data.data.competition.full && (
+                            <div 
+                              className="p-4 rounded-lg border-l-4" 
+                              style={{ 
+                                borderLeftColor: selectedResearch.research_data.data.competition.full.color,
+                                backgroundColor: `${selectedResearch.research_data.data.competition.full.color}10`
+                              }}
+                            >
+                              <div className="flex items-start gap-2">
+                                <AlertTriangle className="h-5 w-5 mt-0.5" style={{ color: selectedResearch.research_data.data.competition.full.color }} />
+                                <div className="flex-1">
+                                  <p className="font-semibold text-sm mb-1">{selectedResearch.research_data.data.competition.full.level}</p>
+                                  <p className="text-sm">{selectedResearch.research_data.data.competition.full.text}</p>
+                                  <p className="text-xs text-muted-foreground mt-1">
+                                    {selectedResearch.research_data.data.competition.full.count} anúncios ({selectedResearch.research_data.data.competition.full.percent}%)
+                                  </p>
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                          {selectedResearch.research_data.data.competition.catalog && (
+                            <div 
+                              className="p-4 rounded-lg border-l-4" 
+                              style={{ 
+                                borderLeftColor: selectedResearch.research_data.data.competition.catalog.color,
+                                backgroundColor: `${selectedResearch.research_data.data.competition.catalog.color}10`
+                              }}
+                            >
+                              <div className="flex items-start gap-2">
+                                <AlertTriangle className="h-5 w-5 mt-0.5" style={{ color: selectedResearch.research_data.data.competition.catalog.color }} />
+                                <div className="flex-1">
+                                  <p className="font-semibold text-sm mb-1">{selectedResearch.research_data.data.competition.catalog.level}</p>
+                                  <p className="text-sm">{selectedResearch.research_data.data.competition.catalog.text}</p>
+                                  <p className="text-xs text-muted-foreground mt-1">
+                                    {selectedResearch.research_data.data.competition.catalog.count} anúncios ({selectedResearch.research_data.data.competition.catalog.percent}%)
+                                  </p>
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                          {selectedResearch.research_data.data.competition.official && (
+                            <div 
+                              className="p-4 rounded-lg border-l-4" 
+                              style={{ 
+                                borderLeftColor: selectedResearch.research_data.data.competition.official.color,
+                                backgroundColor: `${selectedResearch.research_data.data.competition.official.color}10`
+                              }}
+                            >
+                              <div className="flex items-start gap-2">
+                                <AlertTriangle className="h-5 w-5 mt-0.5" style={{ color: selectedResearch.research_data.data.competition.official.color }} />
+                                <div className="flex-1">
+                                  <p className="font-semibold text-sm mb-1">{selectedResearch.research_data.data.competition.official.level}</p>
+                                  <p className="text-sm">{selectedResearch.research_data.data.competition.official.text}</p>
+                                  <p className="text-xs text-muted-foreground mt-1">
+                                    {selectedResearch.research_data.data.competition.official.count} anúncios ({selectedResearch.research_data.data.competition.official.percent}%)
+                                  </p>
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Visualização Inteligente do Mercado */}
+                    {(selectedResearch.research_data.data.priceDistribution || 
+                      selectedResearch.research_data.data.revenueTop10 || 
+                      selectedResearch.research_data.data.marketComposition) && (
+                      <div>
+                        <h3 className="font-semibold mb-4 text-lg">Visualização Inteligente do Mercado</h3>
+                        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                          {/* Distribuição de Preços */}
+                          {selectedResearch.research_data.data.priceDistribution && (
+                            <Card>
+                              <CardHeader>
+                                <CardTitle className="text-base">Distribuição de Preços</CardTitle>
+                              </CardHeader>
+                              <CardContent>
+                                <div className="space-y-3">
+                                  {Object.entries(selectedResearch.research_data.data.priceDistribution).map(([range, count]) => (
+                                    <div key={range} className="flex justify-between items-center">
+                                      <span className="text-sm">{range}</span>
+                                      <Badge variant="secondary">{String(count)} itens</Badge>
+                                    </div>
+                                  ))}
+                                </div>
+                              </CardContent>
+                            </Card>
+                          )}
+
+                          {/* Top 10 Faturamento */}
+                          {selectedResearch.research_data.data.revenueTop10 && (
+                            <Card>
+                              <CardHeader>
+                                <CardTitle className="text-base">Concentração de Faturamento (Top 10)</CardTitle>
+                              </CardHeader>
+                              <CardContent>
+                                <div className="space-y-2 max-h-96 overflow-y-auto">
+                                  {selectedResearch.research_data.data.revenueTop10.map((item: any, idx: number) => (
+                                    <div key={idx} className="flex items-start gap-2 text-xs">
+                                      <span className="font-semibold text-primary min-w-6">{idx + 1}.</span>
+                                      <div className="flex-1 min-w-0">
+                                        <p className="truncate" title={item.title}>{item.title}</p>
+                                        <p className="text-muted-foreground">R$ {item.revenue?.toLocaleString('pt-BR')}</p>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              </CardContent>
+                            </Card>
+                          )}
+
+                          {/* Gráfico FULL x Catálogo x ADS */}
+                          {selectedResearch.research_data.data.marketComposition && (
+                            <Card>
+                              <CardHeader>
+                                <CardTitle className="text-base">FULL x Catálogo x ADS</CardTitle>
+                              </CardHeader>
+                              <CardContent>
+                                <ResponsiveContainer width="100%" height={200}>
+                                  <PieChart>
+                                    <Pie
+                                      data={[
+                                        { 
+                                          name: `FULL (${selectedResearch.research_data.data.marketComposition.full.count})`, 
+                                          value: selectedResearch.research_data.data.marketComposition.full.count,
+                                          percentage: selectedResearch.research_data.data.marketComposition.full.percentage
+                                        },
+                                        { 
+                                          name: `Catálogo (${selectedResearch.research_data.data.marketComposition.catalog.count})`, 
+                                          value: selectedResearch.research_data.data.marketComposition.catalog.count,
+                                          percentage: selectedResearch.research_data.data.marketComposition.catalog.percentage
+                                        },
+                                        { 
+                                          name: `ADS (${selectedResearch.research_data.data.marketComposition.ads.count})`, 
+                                          value: selectedResearch.research_data.data.marketComposition.ads.count,
+                                          percentage: selectedResearch.research_data.data.marketComposition.ads.percentage
+                                        }
+                                      ]}
+                                      cx="50%"
+                                      cy="50%"
+                                      innerRadius={50}
+                                      outerRadius={80}
+                                      paddingAngle={2}
+                                      dataKey="value"
+                                    >
+                                      <Cell fill="hsl(var(--chart-1))" />
+                                      <Cell fill="hsl(var(--chart-2))" />
+                                      <Cell fill="hsl(var(--chart-3))" />
+                                    </Pie>
+                                    <Tooltip 
+                                      content={({ active, payload }) => {
+                                        if (active && payload && payload.length) {
+                                          return (
+                                            <div className="bg-background border rounded-lg p-2 shadow-lg">
+                                              <p className="text-sm font-medium">{payload[0].name}</p>
+                                              <p className="text-xs text-muted-foreground">{payload[0].payload.percentage}</p>
+                                            </div>
+                                          );
+                                        }
+                                        return null;
+                                      }}
+                                    />
+                                    <Legend 
+                                      verticalAlign="bottom" 
+                                      height={36}
+                                      iconType="circle"
+                                    />
+                                  </PieChart>
+                                </ResponsiveContainer>
+                              </CardContent>
+                            </Card>
+                          )}
                         </div>
                       </div>
                     )}
