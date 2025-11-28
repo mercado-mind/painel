@@ -15,10 +15,12 @@ import { Progress } from "@/components/ui/progress";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import { TrendingUp, FileText, Calendar, RefreshCw, Plus } from "lucide-react";
 import { CreateTaskDialog } from "@/components/CreateTaskDialog";
 import CreateMarketResearchDialog from "@/components/CreateMarketResearchDialog";
+import { MarketResearchTab } from "@/components/MarketResearchTab";
 
 interface Task {
   id: string;
@@ -955,100 +957,113 @@ export default function Dashboard() {
             </Card>
           )}
 
-          {loading ? (
-            <div className="space-y-4">
-              {[1, 2, 3].map((i) => (
-                <Card key={i}>
-                  <CardContent className="p-6">
-                    <Skeleton className="h-6 w-3/4 mb-2" />
-                    <Skeleton className="h-4 w-1/2" />
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
-          ) : filteredTasks.length > 0 ? (
-            <div className="grid gap-3">
-              {filteredTasks.map((task) => {
-                const qntdProdutoField = task.custom_fields?.find(
-                  (f: any) => f.name === "Qntd de produto"
-                );
-                const qntdProduto = qntdProdutoField?.value || "0";
-                const isPesquisaMercado = task.tags?.some(
-                  (tag: any) => tag.name.toLowerCase().includes("pesquisa de mercado")
-                );
+          <Tabs defaultValue="todas" className="w-full">
+            <TabsList className="mb-4">
+              <TabsTrigger value="todas">Todas as Tarefas</TabsTrigger>
+              <TabsTrigger value="pesquisa">Pesquisa de Mercado</TabsTrigger>
+            </TabsList>
+            
+            <TabsContent value="todas">
+              {loading ? (
+                <div className="space-y-4">
+                  {[1, 2, 3].map((i) => (
+                    <Card key={i}>
+                      <CardContent className="p-6">
+                        <Skeleton className="h-6 w-3/4 mb-2" />
+                        <Skeleton className="h-4 w-1/2" />
+                      </CardContent>
+                    </Card>
+                  ))}
+                </div>
+              ) : filteredTasks.length > 0 ? (
+                <div className="grid gap-3">
+                  {filteredTasks.map((task) => {
+                    const qntdProdutoField = task.custom_fields?.find(
+                      (f: any) => f.name === "Qntd de produto"
+                    );
+                    const qntdProduto = qntdProdutoField?.value || "0";
+                    const isPesquisaMercado = task.tags?.some(
+                      (tag: any) => tag.name.toLowerCase().includes("pesquisa de mercado")
+                    );
 
-                return (
-                  <Card key={task.id} className="hover:shadow-md transition-shadow">
-                    <CardContent className="p-4">
-                      <div className="flex items-start justify-between gap-4 mb-3">
-                        <div className="flex-1">
-                          <h3 className="font-medium text-sm leading-tight mb-2">{task.name}</h3>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <Badge variant="outline" className="text-xs">
-                              {task.list?.name || "Lista desconhecida"}
-                            </Badge>
-                            <Badge variant="secondary" className="text-xs">
-                              ID: {task.id}
-                            </Badge>
-                            {isPesquisaMercado && (
-                              <Badge variant="default" className="text-xs">
-                                Qntd Produtos: {qntdProduto}
+                    return (
+                      <Card key={task.id} className="hover:shadow-md transition-shadow">
+                        <CardContent className="p-4">
+                          <div className="flex items-start justify-between gap-4 mb-3">
+                            <div className="flex-1">
+                              <h3 className="font-medium text-sm leading-tight mb-2">{task.name}</h3>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <Badge variant="outline" className="text-xs">
+                                  {task.list?.name || "Lista desconhecida"}
+                                </Badge>
+                                <Badge variant="secondary" className="text-xs">
+                                  ID: {task.id}
+                                </Badge>
+                                {isPesquisaMercado && (
+                                  <Badge variant="default" className="text-xs">
+                                    Qntd Produtos: {qntdProduto}
+                                  </Badge>
+                                )}
+                              </div>
+                            </div>
+                            {task.status ? (
+                              <Badge 
+                                className="shrink-0"
+                                style={{ 
+                                  backgroundColor: task.status.color,
+                                  color: '#fff'
+                                }}
+                              >
+                                {task.status.status}
+                              </Badge>
+                            ) : (
+                              <Badge variant="outline" className="shrink-0">
+                                Sem status
                               </Badge>
                             )}
                           </div>
-                        </div>
-                        {task.status ? (
-                          <Badge 
-                            className="shrink-0"
-                            style={{ 
-                              backgroundColor: task.status.color,
-                              color: '#fff'
-                            }}
-                          >
-                            {task.status.status}
-                          </Badge>
-                        ) : (
-                          <Badge variant="outline" className="shrink-0">
-                            Sem status
-                          </Badge>
-                        )}
-                      </div>
-                      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
-                        <div>
-                          <p className="text-muted-foreground mb-1">Criação</p>
-                          <p className="font-medium">{formatDate(task.date_created)}</p>
-                        </div>
-                        <div>
-                          <p className="text-muted-foreground mb-1">Entrega</p>
-                          <p className="font-medium">{formatDate(task.due_date)}</p>
-                        </div>
-                        <div>
-                          <p className="text-muted-foreground mb-1">Conclusão</p>
-                          <p className="font-medium">{formatDate(task.date_done)}</p>
-                        </div>
-                        <div>
-                          <p className="text-muted-foreground mb-1">Responsável</p>
-                          <p className="font-medium">{task.assignees?.[0]?.username || "-"}</p>
-                        </div>
-                      </div>
-                    </CardContent>
-                  </Card>
-                );
-              })}
-            </div>
-          ) : selectedClientId ? (
-            <Card>
-              <CardContent className="p-6 text-center text-muted-foreground">
-                Nenhuma tarefa encontrada para este cliente.
-              </CardContent>
-            </Card>
-          ) : (
-            <Card>
-              <CardContent className="p-6 text-center text-muted-foreground">
-                Selecione um cliente para visualizar as tarefas e métricas.
-              </CardContent>
-            </Card>
-          )}
+                          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                            <div>
+                              <p className="text-muted-foreground mb-1">Criação</p>
+                              <p className="font-medium">{formatDate(task.date_created)}</p>
+                            </div>
+                            <div>
+                              <p className="text-muted-foreground mb-1">Entrega</p>
+                              <p className="font-medium">{formatDate(task.due_date)}</p>
+                            </div>
+                            <div>
+                              <p className="text-muted-foreground mb-1">Conclusão</p>
+                              <p className="font-medium">{formatDate(task.date_done)}</p>
+                            </div>
+                            <div>
+                              <p className="text-muted-foreground mb-1">Responsável</p>
+                              <p className="font-medium">{task.assignees?.[0]?.username || "-"}</p>
+                            </div>
+                          </div>
+                        </CardContent>
+                      </Card>
+                    );
+                  })}
+                </div>
+              ) : selectedClientId ? (
+                <Card>
+                  <CardContent className="p-6 text-center text-muted-foreground">
+                    Nenhuma tarefa encontrada para este cliente.
+                  </CardContent>
+                </Card>
+              ) : (
+                <Card>
+                  <CardContent className="p-6 text-center text-muted-foreground">
+                    Selecione um cliente para visualizar as tarefas e métricas.
+                  </CardContent>
+                </Card>
+              )}
+            </TabsContent>
+            
+            <TabsContent value="pesquisa">
+              <MarketResearchTab tasks={filteredTasks} />
+            </TabsContent>
+          </Tabs>
           </>
           )}
         </main>

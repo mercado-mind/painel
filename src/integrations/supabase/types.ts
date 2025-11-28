@@ -89,6 +89,42 @@ export type Database = {
         }
         Relationships: []
       }
+      market_research: {
+        Row: {
+          clickup_task_id: string
+          created_at: string
+          id: string
+          query: string
+          research_data: Json
+          specialist_review: string | null
+          timestamp: string
+          updated_at: string
+          url: string
+        }
+        Insert: {
+          clickup_task_id: string
+          created_at?: string
+          id?: string
+          query: string
+          research_data: Json
+          specialist_review?: string | null
+          timestamp: string
+          updated_at?: string
+          url: string
+        }
+        Update: {
+          clickup_task_id?: string
+          created_at?: string
+          id?: string
+          query?: string
+          research_data?: Json
+          specialist_review?: string | null
+          timestamp?: string
+          updated_at?: string
+          url?: string
+        }
+        Relationships: []
+      }
       ml_tokens: {
         Row: {
           access_token: string
