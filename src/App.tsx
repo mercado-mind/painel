@@ -13,6 +13,7 @@ import Obrigado from "./pages/Obrigado";
 import MlbCallback from "./pages/MlbCallback";
 import AutorizarML from "./pages/AutorizarML";
 import NotFound from "./pages/NotFound";
+import { MarketResearchDetails } from "./components/MarketResearchDetails";
 
 const queryClient = new QueryClient();
 
@@ -32,6 +33,7 @@ const App = () => (
           <Route path="/autorizar-ml" element={<AutorizarML />} />
           <Route path="/obrigado" element={<Obrigado />} />
           <Route path="/mlb/callback" element={<MlbCallback />} />
+          <Route path="/pesquisa-mercado/:id" element={<MarketResearchDetails />} />
           {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
           <Route path="*" element={<NotFound />} />
         </Routes>
