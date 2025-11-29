@@ -11,3 +11,6 @@ verify_jwt = false
 
 [functions.market-research-callback]
 verify_jwt = false
+
+[functions.receive-pricing]
+verify_jwt = false
