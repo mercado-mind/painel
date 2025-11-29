@@ -89,6 +89,48 @@ export type Database = {
         }
         Relationships: []
       }
+      item_pricing_pesquisa: {
+        Row: {
+          clickup_task_id: string
+          created_at: string
+          fees_data: Json | null
+          id: string
+          images: Json | null
+          input_data: Json | null
+          mlb: string | null
+          result_data: Json | null
+          shipping_data: Json | null
+          title: string | null
+          url: string | null
+        }
+        Insert: {
+          clickup_task_id: string
+          created_at?: string
+          fees_data?: Json | null
+          id?: string
+          images?: Json | null
+          input_data?: Json | null
+          mlb?: string | null
+          result_data?: Json | null
+          shipping_data?: Json | null
+          title?: string | null
+          url?: string | null
+        }
+        Update: {
+          clickup_task_id?: string
+          created_at?: string
+          fees_data?: Json | null
+          id?: string
+          images?: Json | null
+          input_data?: Json | null
+          mlb?: string | null
+          result_data?: Json | null
+          shipping_data?: Json | null
+          title?: string | null
+          url?: string | null
+        }
+        Relationships: []
+      }
       market_research: {
         Row: {
           clickup_task_id: string
