@@ -98,6 +98,7 @@ export type Database = {
           images: Json | null
           input_data: Json | null
           mlb: string | null
+          mm_ref: string | null
           result_data: Json | null
           shipping_data: Json | null
           title: string | null
@@ -111,6 +112,7 @@ export type Database = {
           images?: Json | null
           input_data?: Json | null
           mlb?: string | null
+          mm_ref?: string | null
           result_data?: Json | null
           shipping_data?: Json | null
           title?: string | null
@@ -124,6 +126,7 @@ export type Database = {
           images?: Json | null
           input_data?: Json | null
           mlb?: string | null
+          mm_ref?: string | null
           result_data?: Json | null
           shipping_data?: Json | null
           title?: string | null
@@ -136,6 +139,7 @@ export type Database = {
           clickup_task_id: string
           created_at: string
           id: string
+          mm_ref: string | null
           query: string
           research_data: Json
           specialist_review: string | null
@@ -147,6 +151,7 @@ export type Database = {
           clickup_task_id: string
           created_at?: string
           id?: string
+          mm_ref?: string | null
           query: string
           research_data: Json
           specialist_review?: string | null
@@ -158,6 +163,7 @@ export type Database = {
           clickup_task_id?: string
           created_at?: string
           id?: string
+          mm_ref?: string | null
           query?: string
           research_data?: Json
           specialist_review?: string | null
