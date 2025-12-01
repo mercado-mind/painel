@@ -12,10 +12,12 @@ serve(async (req) => {
   }
 
   try {
-    const supabase = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
-    )
+    // Configuração da PONTE:
+    // Conecta no banco do Lovable (cesatohbarlbsfohtedh) usando as credenciais do .env
+    const LOVABLE_URL = "https://cesatohbarlbsfohtedh.supabase.co"
+    const LOVABLE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNlc2F0b2hiYXJsYnNmb2h0ZWRoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTkyMjUxOTYsImV4cCI6MjA3NDgwMTE5Nn0.4qRP560IWRG89Kbj-hJwH_KxZ3AV7rAWwH0xHrlqx-w"
+
+    const supabase = createClient(LOVABLE_URL, LOVABLE_KEY)
 
     const reqBody = await req.json()
     console.log("Recebido payload:", JSON.stringify(reqBody)) // Log do payload recebido
@@ -45,6 +47,7 @@ serve(async (req) => {
     // Mapeando os campos do JSON para as colunas da tabela
     const pricingData = {
       clickup_task_id: data.clickup_id || data.clickup_task_id, // Aceita ambos
+      mm_ref: data.mm_ref,
       mlb: data.mlb,
       title: data.titulo,
       url: data.url,

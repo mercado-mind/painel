@@ -12,12 +12,15 @@ serve(async (req) => {
   }
 
   try {
-    const supabaseUrl = Deno.env.get("SUPABASE_URL");
-    const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-    const supabaseAdmin = createClient(supabaseUrl ?? "", supabaseServiceKey ?? "");
+    // Configuração da PONTE:
+    // Conecta no banco do Lovable (cesatohbarlbsfohtedh) usando as credenciais do .env
+    const LOVABLE_URL = "https://cesatohbarlbsfohtedh.supabase.co"
+    const LOVABLE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNlc2F0b2hiYXJsYnNmb2h0ZWRoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTkyMjUxOTYsImV4cCI6MjA3NDgwMTE5Nn0.4qRP560IWRG89Kbj-hJwH_KxZ3AV7rAWwH0xHrlqx-w"
+
+    const supabase = createClient(LOVABLE_URL, LOVABLE_KEY)
 
     const body = await req.json();
-    console.log("Received market research data:", { clickup_task_id: body.clickup_task_id });
+    console.log("Received market research data:", { clickup_task_id: body.clickup_task_id, mm_ref: body.mm_ref });
 
     // Validar campos obrigatórios
     if (!body.clickup_task_id || !body.query || !body.url || !body.timestamp) {
@@ -27,71 +30,35 @@ serve(async (req) => {
       );
     }
 
-    // Verificar se já existe uma pesquisa para esta tarefa
-    const { data: existingResearch } = await supabaseAdmin
+    // Inserir nova pesquisa (SEMPRE cria uma nova, permitindo histórico)
+    const { data, error } = await supabase
       .from('market_research')
-      .select('id')
-      .eq('clickup_task_id', body.clickup_task_id)
+      .insert({
+        clickup_task_id: body.clickup_task_id,
+        mm_ref: body.mm_ref, // Salva o identificador único
+        query: body.query,
+        url: body.url,
+        timestamp: body.timestamp,
+        specialist_review: body.specialist_review || null,
+        research_data: body
+      })
+      .select()
       .single();
 
-    if (existingResearch) {
-      // Atualizar pesquisa existente
-      const { data, error } = await supabaseAdmin
-        .from('market_research')
-        .update({
-          query: body.query,
-          url: body.url,
-          timestamp: body.timestamp,
-          specialist_review: body.specialist_review || null,
-          research_data: body,
-          updated_at: new Date().toISOString()
-        })
-        .eq('clickup_task_id', body.clickup_task_id)
-        .select()
-        .single();
-
-      if (error) {
-        console.error("Error updating market research:", error);
-        return new Response(
-          JSON.stringify({ error: 'Failed to update market research', details: error.message }),
-          { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        );
-      }
-
-      console.log("Market research updated successfully:", data.id);
+    if (error) {
+      console.error("Error inserting market research:", error);
       return new Response(
-        JSON.stringify({ success: true, id: data.id, updated: true }),
-        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
-    } else {
-      // Inserir nova pesquisa
-      const { data, error } = await supabaseAdmin
-        .from('market_research')
-        .insert({
-          clickup_task_id: body.clickup_task_id,
-          query: body.query,
-          url: body.url,
-          timestamp: body.timestamp,
-          specialist_review: body.specialist_review || null,
-          research_data: body
-        })
-        .select()
-        .single();
-
-      if (error) {
-        console.error("Error inserting market research:", error);
-        return new Response(
-          JSON.stringify({ error: 'Failed to save market research', details: error.message }),
-          { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        );
-      }
-
-      console.log("Market research saved successfully:", data.id);
-      return new Response(
-        JSON.stringify({ success: true, id: data.id, created: true }),
-        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        JSON.stringify({ error: error.message, details: error }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
+
+    console.log("Market research saved successfully:", data.id);
+    return new Response(
+      JSON.stringify({ success: true, id: data.id, created: true }),
+      { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+
   } catch (error) {
     console.error("Error in market-research-callback:", error);
     return new Response(

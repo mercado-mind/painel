@@ -77,10 +77,10 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const [editTitle, setEditTitle] = useState("");
   const [editPrice, setEditPrice] = useState("");
   const [listingsWithPrices, setListingsWithPrices] = useState<ListingItem[]>(listings);
-  
+
   const [activeTab, setActiveTab] = useState<"anuncios" | "promocoes">("anuncios");
   const [duplicateCampaignOpen, setDuplicateCampaignOpen] = useState(false);
-  
+
   // Checkbox filters
   const [showCatalog, setShowCatalog] = useState(false);
   const [showActive, setShowActive] = useState(false);
@@ -88,31 +88,31 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const [showPriceMismatch, setShowPriceMismatch] = useState(false);
   const [showUnpriced, setShowUnpriced] = useState(false);
   const [showPriced, setShowPriced] = useState(false);
-  
+
   const [searchQuery, setSearchQuery] = useState("");
   const [skuMatchIds, setSkuMatchIds] = useState<Set<string>>(new Set());
   const [skuLoading, setSkuLoading] = useState(false);
-  
+
   const [duplicateDialogOpen, setDuplicateDialogOpen] = useState(false);
   const [duplicateNewTitle, setDuplicateNewTitle] = useState("");
   const [duplicateSku, setDuplicateSku] = useState("");
   const [duplicateLongTail, setDuplicateLongTail] = useState("");
   const [itemToDuplicate, setItemToDuplicate] = useState<ListingItem | null>(null);
-  const [skuInputs, setSkuInputs] = useState<Array<{id: string | number, name: string, sku?: string}>>([]);
+  const [skuInputs, setSkuInputs] = useState<Array<{ id: string | number, name: string, sku?: string }>>([]);
   const [hasVariations, setHasVariations] = useState(false);
   const [variationSkus, setVariationSkus] = useState<Record<string, string>>({});
   const [loadingItemDetails, setLoadingItemDetails] = useState(false);
-  
+
   const [addToCampaignDialogOpen, setAddToCampaignDialogOpen] = useState(false);
   const [campaigns, setCampaigns] = useState<any[]>([]);
   const [selectedCampaign, setSelectedCampaign] = useState("");
   const [campaignPrice, setCampaignPrice] = useState("");
   const [itemToAddToCampaign, setItemToAddToCampaign] = useState<ListingItem | null>(null);
   const [loadingCampaigns, setLoadingCampaigns] = useState(false);
-  
+
   const [successDialogOpen, setSuccessDialogOpen] = useState(false);
   const [successData, setSuccessData] = useState<{ mlb: string; permalink: string } | null>(null);
-  
+
   // Error details dialog
   const [errorDialogOpen, setErrorDialogOpen] = useState(false);
   const [errorDetails, setErrorDetails] = useState<{
@@ -125,32 +125,32 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     }>;
     canRetry: boolean;
   } | null>(null);
-  
+
   // Campaigns state
   const [allCampaigns, setAllCampaigns] = useState<any[]>([]);
   const [campaignsWithStats, setCampaignsWithStats] = useState<any[]>([]);
   const [loadingAllCampaigns, setLoadingAllCampaigns] = useState(false);
   const [selectedCampaignToDuplicate, setSelectedCampaignToDuplicate] = useState<any>(null);
-  
+
   // Create campaign dialog states
   const [createCampaignDialogOpen, setCreateCampaignDialogOpen] = useState(false);
   const [newCampaignName, setNewCampaignName] = useState("");
   const [newCampaignStartDate, setNewCampaignStartDate] = useState("");
   const [newCampaignEndDate, setNewCampaignEndDate] = useState("");
   const [creatingCampaign, setCreatingCampaign] = useState(false);
-  
+
   // Delete campaign states
   const [deletingCampaignId, setDeletingCampaignId] = useState<string | null>(null);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [campaignToDelete, setCampaignToDelete] = useState<any>(null);
-  
+
   // Candidate items dialog
   const [candidateItemsDialogOpen, setCandidateItemsDialogOpen] = useState(false);
   const [selectedCampaignForCandidates, setSelectedCampaignForCandidates] = useState<any>(null);
   const [candidateItems, setCandidateItems] = useState<any[]>([]);
   const [loadingCandidates, setLoadingCandidates] = useState(false);
   const [candidatePrices, setCandidatePrices] = useState<Record<string, string>>({});
-  
+
   // Active items dialog
   const [activeItemsDialogOpen, setActiveItemsDialogOpen] = useState(false);
   const [selectedCampaignForActive, setSelectedCampaignForActive] = useState<any>(null);
@@ -159,11 +159,11 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const [editingActiveItemPrice, setEditingActiveItemPrice] = useState<string | null>(null);
   const [editingActiveItemPriceValue, setEditingActiveItemPriceValue] = useState("");
   const [removingActiveItem, setRemovingActiveItem] = useState<string | null>(null);
-  
+
   // Price validation states
   const [addToCampaignPriceValidation, setAddToCampaignPriceValidation] = useState<any>(null);
   const [candidatePriceValidations, setCandidatePriceValidations] = useState<Record<string, any>>({});
-  
+
   // Pricing dialog states
   const [pricingDialogOpen, setPricingDialogOpen] = useState(false);
   const [selectedItemForPricing, setSelectedItemForPricing] = useState<ListingItem | null>(null);
@@ -176,11 +176,11 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const [pricingProfit, setPricingProfit] = useState(0);
   const [calculatingPricing, setCalculatingPricing] = useState(false);
   const [savingPricing, setSavingPricing] = useState(false);
-  
+
   // Inline cost editing
   const [editingCostItemId, setEditingCostItemId] = useState<string | null>(null);
   const [editingCostValue, setEditingCostValue] = useState("");
-  
+
   // Saved pricing data from DB
   const [itemPricingData, setItemPricingData] = useState<Record<string, any>>({});
   const [currentAccount, setCurrentAccount] = useState<any>(null);
@@ -201,7 +201,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const [skuPricingMainItem, setSkuPricingMainItem] = useState<string | null>(null);
   const [skuPricingStep, setSkuPricingStep] = useState<'input' | 'select' | 'pricing'>('input');
   const [skuPricingLoading, setSkuPricingLoading] = useState(false);
-  
+
   // SKU pricing calculation states
   const [skuPricingCost, setSkuPricingCost] = useState("");
   const [skuPricingFinalPrice, setSkuPricingFinalPrice] = useState("");
@@ -234,15 +234,15 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
           body: { owner_id: ownerId, item_id: item.id },
         }).then(({ data }) => {
           const prices = (data as any)?.full_data?.prices as any[] | undefined;
-          
+
           // Find the lowest amount from all prices
           let lowestPrice = item.price;
-          
+
           if (Array.isArray(prices) && prices.length > 0) {
             const amounts = prices
               .map(p => p.amount)
               .filter(amount => typeof amount === 'number' && amount > 0);
-            
+
             if (amounts.length > 0) {
               lowestPrice = Math.min(...amounts);
             }
@@ -328,13 +328,13 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const loadCurrentAccount = async () => {
     try {
       console.log('[pricing] Loading account for owner_id:', selectedOwnerId);
-      const { data, error } = await supabase.functions.invoke('ml-get-all-accounts');
+      const { data, error } = await invokeFunction('ml-get-all-accounts');
 
       if (error) throw error;
 
       const account = data?.accounts?.find((a: any) => a.owner_id === selectedOwnerId) || null;
       console.log('[pricing] Total accounts:', data?.accounts?.length, 'Found account:', !!account, 'Tax rate:', account?.tax_rate);
-      
+
       setCurrentAccount(account);
     } catch (error) {
       console.error("Error loading account:", error);
@@ -394,10 +394,10 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const loadCampaignsStats = async (campaigns: any[]) => {
     const statsPromises = campaigns.map(async (campaign) => {
       try {
-        const { data, error } = await supabase.functions.invoke("ml-get-campaign-items", {
-          body: { 
+        const { data, error } = await invokeFunction("ml-get-campaign-items", {
+          body: {
             owner_id: selectedOwnerId,
-            campaign_id: campaign.id 
+            campaign_id: campaign.id
           }
         });
 
@@ -412,10 +412,10 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
         const items = data.items;
         const totalItems = items.length;
-        const activeItems = items.filter((item: any) => 
+        const activeItems = items.filter((item: any) =>
           item.status === 'started' || item.status === 'pending'
         ).length;
-        const candidateItems = items.filter((item: any) => 
+        const candidateItems = items.filter((item: any) =>
           item.status === 'candidate'
         ).length;
 
@@ -484,7 +484,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       setNewCampaignName("");
       setNewCampaignStartDate("");
       setNewCampaignEndDate("");
-      
+
       // Reload campaigns
       await loadAllCampaigns();
     } catch (error: any) {
@@ -525,7 +525,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
       setDeleteConfirmOpen(false);
       setCampaignToDelete(null);
-      
+
       // Reload campaigns
       await loadAllCampaigns();
     } catch (error: any) {
@@ -544,9 +544,9 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     setSelectedCampaignForCandidates(campaign);
     setCandidateItemsDialogOpen(true);
     setLoadingCandidates(true);
-    
+
     try {
-      const { data, error } = await supabase.functions.invoke("ml-get-campaign-items", {
+      const { data, error } = await invokeFunction("ml-get-campaign-items", {
         body: {
           owner_id: selectedOwnerId,
           campaign_id: campaign.id,
@@ -558,19 +558,19 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       if (data?.items) {
         const candidates = data.items.filter((item: any) => item.status === 'candidate');
         setCandidateItems(candidates);
-        
+
         // Initialize prices with current item prices
         const initialPrices: Record<string, string> = {};
         candidates.forEach((item: any) => {
           initialPrices[item.id] = item.price?.toString() || '';
         });
         setCandidatePrices(initialPrices);
-        
+
         // Fetch validation for each candidate item
         const validations: Record<string, any> = {};
         for (const item of candidates) {
           try {
-            const { data: validationData } = await supabase.functions.invoke("ml-get-promotion-validation", {
+            const { data: validationData } = await invokeFunction("ml-get-promotion-validation", {
               body: {
                 owner_id: selectedOwnerId,
                 promotion_id: campaign.id,
@@ -601,9 +601,9 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     setSelectedCampaignForActive(campaign);
     setActiveItemsDialogOpen(true);
     setLoadingActive(true);
-    
+
     try {
-      const { data, error } = await supabase.functions.invoke("ml-get-campaign-items", {
+      const { data, error } = await invokeFunction("ml-get-campaign-items", {
         body: {
           owner_id: selectedOwnerId,
           campaign_id: campaign.id,
@@ -613,7 +613,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       if (error) throw error;
 
       if (data?.items) {
-        const active = data.items.filter((item: any) => 
+        const active = data.items.filter((item: any) =>
           item.status === 'started' || item.status === 'pending'
         );
         setActiveItems(active);
@@ -634,7 +634,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
     setRemovingActiveItem(item.id);
     try {
-      const { data, error } = await supabase.functions.invoke("ml-remove-item-from-campaign", {
+      const { data, error } = await invokeFunction("ml-remove-item-from-campaign", {
         body: {
           owner_id: selectedOwnerId,
           item_id: item.id,
@@ -679,7 +679,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     setLoading(true);
     try {
       const type = (selectedCampaignForActive.type || selectedCampaignForActive.promotion_type || '').toUpperCase();
-      if (!['DEAL','SELLER_CAMPAIGN'].includes(type)) {
+      if (!['DEAL', 'SELLER_CAMPAIGN'].includes(type)) {
         toast({
           title: "Tipo de campanha não suportado para editar preço",
           description: `Use apenas campanhas DEAL ou SELLER_CAMPAIGN (atual: ${type || 'desconhecido'})`,
@@ -688,7 +688,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
         return;
       }
 
-      const { data, error } = await supabase.functions.invoke("ml-update-item-price-in-campaign", {
+      const { data, error } = await invokeFunction("ml-update-item-price-in-campaign", {
         body: {
           owner_id: selectedOwnerId,
           item_id: item.id,
@@ -739,7 +739,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       // Try to fetch offer_id for this item
       let offerId: string | undefined;
       try {
-        const { data: validationData } = await supabase.functions.invoke("ml-get-promotion-validation", {
+        const { data: validationData } = await invokeFunction("ml-get-promotion-validation", {
           body: { owner_id: selectedOwnerId, promotion_id: selectedCampaignForCandidates.id, promotion_type }
         });
         const v = (validationData as any);
@@ -749,7 +749,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
           const found = v.results.find((r: any) => r.id === item.id);
           offerId = found?.offer_id;
         }
-      } catch {}
+      } catch { }
 
       const body: any = {
         owner_id: selectedOwnerId,
@@ -760,7 +760,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       };
       if (offerId) body.offer_id = offerId;
 
-      const { data, error } = await supabase.functions.invoke("ml-add-items-to-campaign", {
+      const { data, error } = await invokeFunction("ml-add-items-to-campaign", {
         body,
       });
 
@@ -773,7 +773,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
       // Remove item from candidate list
       setCandidateItems(prev => prev.filter(i => i.id !== item.id));
-      
+
       // Reload campaign stats
       await loadCampaignsStats(allCampaigns);
 
@@ -793,7 +793,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     .filter((item) => {
       // Search filter
       const q = searchQuery.toLowerCase();
-      const matchesSearch = searchQuery === "" || 
+      const matchesSearch = searchQuery === "" ||
         item.id.toLowerCase().includes(q) ||
         item.title.toLowerCase().includes(q) ||
         (item.sku && item.sku.toLowerCase().includes(q)) ||
@@ -807,7 +807,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
       // Pricing filters
       const pricingInfo = itemPricingData[item.id];
-      
+
       // Price mismatch filter (Preço diferente de Preço Final)
       if (showPriceMismatch) {
         if (!pricingInfo || !item.price) return false;
@@ -833,7 +833,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
   const handleEdit = async () => {
     if (!selectedItem) return;
-    
+
     setLoading(true);
     try {
       const updates: any = {};
@@ -966,7 +966,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     setHasVariations(false);
     setVariationSkus({});
     setDuplicateDialogOpen(true);
-    
+
     // Load item details to get variations and SKU info
     setLoadingItemDetails(true);
     try {
@@ -983,7 +983,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       if (data?.sku_inputs && data?.has_variations !== undefined) {
         setSkuInputs(data.sku_inputs);
         setHasVariations(data.has_variations);
-        
+
         if (data.has_variations) {
           // Automatically use SKUs from API for variations
           const skuMap: Record<string, string> = {};
@@ -1012,7 +1012,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
   const handleDuplicate = async (retryWithoutGtin = false) => {
     if (!itemToDuplicate || !duplicateNewTitle) return;
-    
+
     setLoading(true);
     try {
       const requestBody: any = {
@@ -1039,7 +1039,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
       setDuplicateDialogOpen(false);
       setErrorDialogOpen(false);
-      
+
       // Log action
       await logAction('anuncio_duplicado', {
         original_item_id: itemToDuplicate.id,
@@ -1047,21 +1047,21 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
         sku: hasVariations ? Object.values(variationSkus).join(', ') : duplicateSku,
         new_title: duplicateNewTitle
       });
-      
+
       // Show success dialog with MLB and permalink
       setSuccessData({
         mlb: data.new_item_id,
         permalink: data.permalink || `https://www.mercadolivre.com.br/p/${data.new_item_id}`
       });
       setSuccessDialogOpen(true);
-      
+
       // Don't call onRefresh() here - let user close dialog first
     } catch (error: any) {
       console.error('Duplicate error:', error);
-      
+
       // Parse the error from the edge function
       let errorData = error;
-      
+
       // If error has a message that's JSON, try to parse it
       if (typeof error.message === 'string') {
         try {
@@ -1070,16 +1070,16 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
           // Not JSON, use as is
         }
       }
-      
+
       // Check if we have structured error data from Mercado Livre
       if (errorData.details && Array.isArray(errorData.details)) {
         // Build user-friendly error message
         let errorMessage = `❌ ${errorData.mercadolivre_error || 'Erro ao duplicar anúncio'}\n\n`;
-        
+
         if (errorData.variation_errors > 0) {
           errorMessage += `⚠️  Foram encontrados ${errorData.variation_errors} erro(s) relacionado(s) a variações:\n\n`;
         }
-        
+
         const errorList = errorData.details.map((detail: any) => {
           let msg = '';
           if (detail.variation_index) {
@@ -1092,13 +1092,13 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
           }
           return msg;
         }).join('\n');
-        
+
         errorMessage += errorList;
-        
+
         if (errorData.total_errors > errorData.details.length) {
           errorMessage += `\n\n... e mais ${errorData.total_errors - errorData.details.length} erro(s)`;
         }
-        
+
         // Show detailed error dialog
         setErrorDetails({
           title: "Erro ao duplicar anúncio",
@@ -1139,7 +1139,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     setSelectedCampaign("");
     setAddToCampaignPriceValidation(null);
     setAddToCampaignDialogOpen(true);
-    
+
     // Load campaigns
     setLoadingCampaigns(true);
     try {
@@ -1170,9 +1170,9 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
           if (!campaign) return;
 
           const { data } = await supabase.functions.invoke("ml-get-promotion-validation", {
-            body: { 
-              owner_id: selectedOwnerId, 
-              promotion_id: selectedCampaign, 
+            body: {
+              owner_id: selectedOwnerId,
+              promotion_id: selectedCampaign,
               promotion_type: campaign.type || 'SELLER_CAMPAIGN'
             }
           });
@@ -1252,12 +1252,12 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     setPricingTaxAmount(0);
     setPricingShippingCost(0);
     setPricingProfit(0);
-    
+
     // Load account if not already loaded
     if (!currentAccount) {
       await loadCurrentAccount();
     }
-    
+
     setPricingDialogOpen(true);
   };
 
@@ -1412,7 +1412,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       let successCount = 0;
       let failCount = 0;
 
-      const selectedItemsList = skuPricingItems.filter(item => 
+      const selectedItemsList = skuPricingItems.filter(item =>
         skuPricingSelectedItems.has(item.id)
       );
 
@@ -1570,7 +1570,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
       await loadItemPricingData();
       setEditingCostItemId(null);
-      
+
       toast({
         title: "Sucesso!",
         description: "Preço atualizado e margem recalculada"
@@ -1609,7 +1609,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       if (error) throw error;
 
       await loadItemPricingData();
-      
+
       // Log action
       await logAction('precificacao', {
         item_id: selectedItemForPricing.id,
@@ -1618,7 +1618,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
         profit: pricingProfit,
         profit_margin: pricingMargin
       });
-      
+
       toast({
         title: "Sucesso!",
         description: "Precificação salva com sucesso"
@@ -1693,7 +1693,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
         if (skuError) throw skuError;
 
         console.log('[AddToCampaigns] Items found by SKU:', skuData.items?.length || 0);
-        
+
         // Filter only active items
         const activeItems = (skuData.items || []).filter((item: any) => item.status === 'active');
         console.log('[AddToCampaigns] Active items:', activeItems.length);
@@ -1752,13 +1752,13 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
       // Step 1: Para cada item selecionado, buscar suas promoções disponíveis
       console.log('[LoadCampaigns] Fetching promotions for each item...');
-      
+
       const itemPromotionsMap = new Map<string, Set<string>>(); // item_id -> Set of campaign_ids where it's candidate
       const campaignInfoById = new Map<string, any>(); // campaign_id -> campaign info from item endpoint
-      
+
       for (const item of itemsToCheck) {
         console.log(`\n[LoadCampaigns] === Fetching promotions for item ${item.id} ===`);
-        
+
         try {
           const { data: promotionsData, error: promotionsError } = await supabase.functions.invoke('ml-get-item-promotions', {
             body: {
@@ -1775,7 +1775,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
           const promotions = promotionsData?.promotions || [];
           console.log(`[LoadCampaigns] Item ${item.id} has ${promotions.length} total promotions`);
-          
+
           // Filtrar apenas as que estão com status 'candidate'
           const candidatePromotions = promotions.filter((p: any) => {
             const status = p.status?.toLowerCase();
@@ -1798,10 +1798,10 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
               });
             }
           }
-          
+
           const candidateCampaignIds = new Set<string>(candidatePromotions.map((p: any) => p.id as string));
           itemPromotionsMap.set(item.id, candidateCampaignIds);
-          
+
           console.log(`[LoadCampaigns] Candidate campaign IDs for item ${item.id}:`, Array.from(candidateCampaignIds));
 
         } catch (error) {
@@ -1812,22 +1812,22 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
       // Step 2: Encontrar campanhas onde TODOS os itens selecionados são candidate
       console.log('\n[LoadCampaigns] === Finding campaigns where ALL items are candidate ===');
-      
+
       // Coletar todas as campanhas únicas mencionadas
       const allCampaignIds = new Set<string>();
       for (const campaignSet of itemPromotionsMap.values()) {
         campaignSet.forEach(id => allCampaignIds.add(id));
       }
-      
+
       console.log(`[LoadCampaigns] Total unique campaigns found across all items: ${allCampaignIds.size}`);
       console.log(`[LoadCampaigns] Campaign IDs:`, Array.from(allCampaignIds));
 
       // Para cada campanha, verificar se TODOS os itens são candidate
       const eligibleCampaignIds = new Set<string>();
-      
+
       for (const campaignId of allCampaignIds) {
         console.log(`\n[LoadCampaigns] Checking campaign ${campaignId}...`);
-        
+
         const allItemsAreCandidate = itemsToCheck.every(item => {
           const itemCampaigns = itemPromotionsMap.get(item.id) || new Set();
           const isCandidate = itemCampaigns.has(campaignId);
@@ -1836,7 +1836,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
         });
 
         console.log(`[LoadCampaigns] Campaign ${campaignId}: All items candidate? ${allItemsAreCandidate ? '✅✅✅ YES' : '❌❌❌ NO'}`);
-        
+
         if (allItemsAreCandidate) {
           eligibleCampaignIds.add(campaignId);
         }
@@ -1950,7 +1950,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       }
 
       // Get campaign details for each selected campaign
-      const campaignsWithDetails = campaignsForSelection.filter(c => 
+      const campaignsWithDetails = campaignsForSelection.filter(c =>
         selectedCampaignsIds.includes(c.id)
       );
 
@@ -1979,7 +1979,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
             });
 
             const promotions = promotionsData?.promotions || [];
-            const candidatePromotion = promotions.find((p: any) => 
+            const candidatePromotion = promotions.find((p: any) =>
               p.id === campaign.id && p.status === 'candidate'
             );
 
@@ -2024,7 +2024,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                 price: price
               });
               totalSuccess++;
-              
+
               // Log action
               await logAction('item_campanha_adicionado', {
                 item_id: item.id,
@@ -2077,7 +2077,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       if (totalSuccess > 0) {
         setAddToCampaignsDialogOpen(false);
         setSelectedCampaignsIds([]);
-        
+
         // Refresh campaigns if on promocoes tab
         if (activeTab === "promocoes") {
           await loadAllCampaigns();
@@ -2102,13 +2102,13 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       "Invalid campaign": "Campanha inválida.",
       "Campaign not found": "Campanha não encontrada.",
     };
-    
+
     return translations[message] || message;
   };
 
   const handleAddToCampaign = async () => {
     if (!itemToAddToCampaign || !selectedCampaign || !campaignPrice) return;
-    
+
     setLoading(true);
     try {
       // Get campaign details for promotion_type
@@ -2132,7 +2132,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
           const found = v.results.find((r: any) => r.id === itemToAddToCampaign.id);
           offerId = found?.offer_id;
         }
-      } catch {}
+      } catch { }
 
       const body: any = {
         owner_id: selectedOwnerId,
@@ -2167,7 +2167,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
         title: "Sucesso!",
         description: data?.message || "Item adicionado à campanha com sucesso",
       });
-      
+
       setAddToCampaignDialogOpen(false);
       onRefresh();
     } catch (error: any) {
@@ -2299,13 +2299,12 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
             {filteredListings.map((item) => (
               <Card key={item.id} className="p-4 relative overflow-hidden">
                 {/* Status color bar */}
-                <div className={`absolute left-0 top-0 bottom-0 w-1 ${
-                  item.status === 'active' ? 'bg-green-500' :
-                  item.status === 'paused' ? 'bg-yellow-500' :
-                  item.status === 'closed' ? 'bg-red-500' :
-                  'bg-gray-300'
-                }`} />
-                
+                <div className={`absolute left-0 top-0 bottom-0 w-1 ${item.status === 'active' ? 'bg-green-500' :
+                    item.status === 'paused' ? 'bg-yellow-500' :
+                      item.status === 'closed' ? 'bg-red-500' :
+                        'bg-gray-300'
+                  }`} />
+
                 <div className="flex items-center gap-4 pl-2">
                   {item.thumbnail && (
                     <img
@@ -2315,7 +2314,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                     />
                   )}
                   <div className="flex-1">
-                    <a 
+                    <a
                       href={item.permalink || `https://produto.mercadolivre.com.br/MLB-${item.id}`}
                       target="_blank"
                       rel="noopener noreferrer"
@@ -2381,13 +2380,12 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                               </div>
                             ) : (
                               <div className="flex items-center gap-1">
-                                <span 
-                                  className={`text-sm font-bold cursor-pointer hover:text-primary transition-colors ${
-                                    item.price && 
-                                    Math.abs(itemPricingData[item.id].final_price - item.price) > 0.01
+                                <span
+                                  className={`text-sm font-bold cursor-pointer hover:text-primary transition-colors ${item.price &&
+                                      Math.abs(itemPricingData[item.id].final_price - item.price) > 0.01
                                       ? 'text-yellow-600'
                                       : 'text-green-600'
-                                  }`}
+                                    }`}
                                   onClick={() => {
                                     setEditingCostItemId(item.id);
                                     setEditingCostValue(itemPricingData[item.id].final_price?.toString() || "");
@@ -2396,19 +2394,19 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                                 >
                                   R$ {itemPricingData[item.id].final_price?.toFixed(2)}
                                 </span>
-                                {item.price && 
-                                 Math.abs(itemPricingData[item.id].final_price - item.price) > 0.01 && (
-                                  <TooltipProvider>
-                                    <Tooltip>
-                                      <TooltipTrigger asChild>
-                                        <AlertTriangle className="w-3 h-3 text-yellow-600" />
-                                      </TooltipTrigger>
-                                      <TooltipContent>
-                                        <p>Preço diferente do atual: R$ {item.price.toFixed(2)}</p>
-                                      </TooltipContent>
-                                    </Tooltip>
-                                  </TooltipProvider>
-                                )}
+                                {item.price &&
+                                  Math.abs(itemPricingData[item.id].final_price - item.price) > 0.01 && (
+                                    <TooltipProvider>
+                                      <Tooltip>
+                                        <TooltipTrigger asChild>
+                                          <AlertTriangle className="w-3 h-3 text-yellow-600" />
+                                        </TooltipTrigger>
+                                        <TooltipContent>
+                                          <p>Preço diferente do atual: R$ {item.price.toFixed(2)}</p>
+                                        </TooltipContent>
+                                      </Tooltip>
+                                    </TooltipProvider>
+                                  )}
                               </div>
                             )}
                           </div>
@@ -2421,9 +2419,8 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                           {itemPricingData[item.id].profit !== null && itemPricingData[item.id].profit !== undefined && (
                             <div className="flex items-center gap-2">
                               <span className="text-xs text-muted-foreground">Margem R$:</span>
-                              <span className={`text-sm font-semibold ${
-                                itemPricingData[item.id].profit > 0 ? 'text-green-600' : 'text-orange-600'
-                              }`}>
+                              <span className={`text-sm font-semibold ${itemPricingData[item.id].profit > 0 ? 'text-green-600' : 'text-orange-600'
+                                }`}>
                                 R$ {itemPricingData[item.id].profit.toFixed(2)}
                               </span>
                             </div>
@@ -2431,9 +2428,8 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                           {itemPricingData[item.id].profit_margin !== null && itemPricingData[item.id].profit_margin !== undefined && (
                             <div className="flex items-center gap-2">
                               <span className="text-xs text-muted-foreground">Margem %:</span>
-                              <span className={`text-sm font-semibold ${
-                                itemPricingData[item.id].profit_margin > 10 ? 'text-green-600' : 'text-orange-600'
-                              }`}>
+                              <span className={`text-sm font-semibold ${itemPricingData[item.id].profit_margin > 10 ? 'text-green-600' : 'text-orange-600'
+                                }`}>
                                 {itemPricingData[item.id].profit_margin.toFixed(1)}%
                               </span>
                             </div>
@@ -2500,7 +2496,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
               <Plus className="h-4 w-4" />
               Criar Campanha
             </Button>
-            
+
             <Button
               variant="outline"
               size="icon"
@@ -2593,7 +2589,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                         </span>
                         <span className="font-semibold text-lg">{campaign.totalItems}</span>
                       </div>
-                      <div 
+                      <div
                         className="flex items-center justify-between hover:bg-muted/50 rounded-md p-2 -m-2 cursor-pointer transition-colors"
                         onClick={() => campaign.activeItems > 0 && handleViewActiveItems(campaign)}
                       >
@@ -2603,7 +2599,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                         </span>
                         <span className="font-medium text-green-600">{campaign.activeItems}</span>
                       </div>
-                      <div 
+                      <div
                         className="flex items-center justify-between hover:bg-muted/50 rounded-md p-2 -m-2 cursor-pointer transition-colors"
                         onClick={() => campaign.candidateItems > 0 && handleViewCandidateItems(campaign)}
                       >
@@ -2614,7 +2610,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                         <span className="font-medium text-amber-600">{campaign.candidateItems}</span>
                       </div>
                     </div>
-                    <Button 
+                    <Button
                       onClick={() => handleDuplicateCampaignClick(campaign)}
                       className="w-full mt-4"
                       variant="outline"
@@ -2672,7 +2668,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
               Gerencie os itens ativos nesta campanha
             </DialogDescription>
           </DialogHeader>
-          
+
           {loadingActive ? (
             <div className="flex items-center justify-center py-8">
               <Loader2 className="h-8 w-8 animate-spin text-primary" />
@@ -2688,9 +2684,9 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                   <CardContent className="p-4">
                     <div className="flex items-start gap-4">
                       {item.thumbnail && (
-                        <img 
-                          src={item.thumbnail} 
-                          alt={item.title} 
+                        <img
+                          src={item.thumbnail}
+                          alt={item.title}
                           className="w-20 h-20 object-cover rounded"
                         />
                       )}
@@ -2712,14 +2708,14 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                                 className="w-32"
                                 placeholder="0.00"
                               />
-                              <Button 
+                              <Button
                                 size="sm"
                                 onClick={() => handleUpdateItemPriceInCampaign(item)}
                                 disabled={loading}
                               >
                                 {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Salvar"}
                               </Button>
-                              <Button 
+                              <Button
                                 size="sm"
                                 variant="ghost"
                                 onClick={() => {
@@ -2788,7 +2784,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
               Adicione itens candidatos à campanha com preços personalizados
             </DialogDescription>
           </DialogHeader>
-          
+
           {loadingCandidates ? (
             <div className="flex items-center justify-center py-8">
               <Loader2 className="h-8 w-8 animate-spin text-primary" />
@@ -2804,13 +2800,13 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                   <CardContent className="p-4">
                     <div className="flex items-start gap-4">
                       {item.thumbnail && (
-                        <img 
-                          src={item.thumbnail} 
-                          alt={item.title} 
+                        <img
+                          src={item.thumbnail}
+                          alt={item.title}
                           className="w-20 h-20 object-cover rounded"
                         />
                       )}
-                       <div className="flex-1 space-y-2">
+                      <div className="flex-1 space-y-2">
                         <div>
                           <p className="font-medium">{item.id}</p>
                           <p className="text-sm text-muted-foreground">{item.title}</p>
@@ -2821,7 +2817,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                               <Label htmlFor={`price-${item.id}`}>Preço na Campanha</Label>
                               {candidatePriceValidations[item.id] && candidatePrices[item.id] && (() => {
                                 const warning = getPriceWarningForDialog(
-                                  candidatePriceValidations[item.id], 
+                                  candidatePriceValidations[item.id],
                                   parseFloat(candidatePrices[item.id]),
                                   selectedCampaignForCandidates?.type || ''
                                 );
@@ -2854,7 +2850,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                               placeholder="Digite o preço"
                             />
                           </div>
-                          <Button 
+                          <Button
                             onClick={() => handleAddCandidateToCapaign(item)}
                             disabled={loading}
                             className="mt-6"
@@ -2925,8 +2921,8 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                 Será usado para preencher MODEL ou LINE (prioridade MODEL)
               </p>
             </div>
-            <Button 
-              onClick={() => handleDuplicate(false)} 
+            <Button
+              onClick={() => handleDuplicate(false)}
               disabled={loading || !duplicateNewTitle || loadingItemDetails}
               className="w-full"
             >
@@ -2972,7 +2968,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                 {addToCampaignPriceValidation && campaignPrice && (() => {
                   const campaign = campaigns.find(c => c.id === selectedCampaign);
                   const warning = getPriceWarningForDialog(
-                    addToCampaignPriceValidation, 
+                    addToCampaignPriceValidation,
                     parseFloat(campaignPrice),
                     campaign?.type || ''
                   );
@@ -3001,8 +2997,8 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                 onChange={(e) => setCampaignPrice(e.target.value)}
               />
             </div>
-            <Button 
-              onClick={handleAddToCampaign} 
+            <Button
+              onClick={handleAddToCampaign}
               disabled={loading || !selectedCampaign || !campaignPrice}
               className="w-full"
             >
@@ -3030,9 +3026,9 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                   </div>
                   <div>
                     <p className="text-sm font-semibold text-muted-foreground">Link do anúncio:</p>
-                    <a 
-                      href={successData.permalink} 
-                      target="_blank" 
+                    <a
+                      href={successData.permalink}
+                      target="_blank"
                       rel="noopener noreferrer"
                       className="text-sm text-primary hover:underline break-all"
                     >
@@ -3041,7 +3037,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                   </div>
                 </div>
                 <div className="flex gap-2">
-                  <Button 
+                  <Button
                     variant="outline"
                     onClick={() => {
                       navigator.clipboard.writeText(successData.permalink);
@@ -3054,7 +3050,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                   >
                     Copiar Link
                   </Button>
-                  <Button 
+                  <Button
                     onClick={() => {
                       window.open(successData.permalink, '_blank');
                     }}
@@ -3065,7 +3061,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                 </div>
               </>
             )}
-            <Button 
+            <Button
               variant="outline"
               onClick={() => {
                 setSuccessDialogOpen(false);
@@ -3148,8 +3144,8 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
               />
             </div>
 
-            <Button 
-              onClick={handleCalculatePricing} 
+            <Button
+              onClick={handleCalculatePricing}
               disabled={calculatingPricing || !pricingCost || !pricingProductPrice}
               className="w-full"
             >
@@ -3214,8 +3210,8 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
             <Button variant="outline" onClick={() => setPricingDialogOpen(false)} className="w-full sm:w-auto">
               Cancelar
             </Button>
-            <Button 
-              onClick={handleSavePricing} 
+            <Button
+              onClick={handleSavePricing}
               disabled={savingPricing || pricingMargin === null}
               className="w-full sm:w-auto"
             >
@@ -3254,7 +3250,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                   }}
                 />
               </div>
-              <Button 
+              <Button
                 onClick={handleSearchSkuForPricing}
                 disabled={skuPricingLoading}
                 className="w-full"
@@ -3287,9 +3283,9 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                         className="mt-1"
                       />
                       {item.thumbnail && (
-                        <img 
-                          src={item.thumbnail} 
-                          alt={item.title} 
+                        <img
+                          src={item.thumbnail}
+                          alt={item.title}
                           className="w-16 h-16 object-cover rounded"
                         />
                       )}
@@ -3313,14 +3309,14 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
               </div>
 
               <div className="flex gap-2">
-                <Button 
+                <Button
                   variant="outline"
                   onClick={() => setSkuPricingStep('input')}
                   className="flex-1"
                 >
                   Voltar
                 </Button>
-                <Button 
+                <Button
                   onClick={handleContinueToSkuPricing}
                   disabled={skuPricingSelectedItems.size === 0 || !skuPricingMainItem}
                   className="flex-1"
@@ -3366,7 +3362,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                 />
               </div>
 
-              <Button 
+              <Button
                 onClick={handleCalculateSkuPricing}
                 disabled={skuPricingCalculating || !skuPricingCost || !skuPricingFinalPrice}
                 className="w-full"
@@ -3428,14 +3424,14 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
               )}
 
               <div className="flex gap-2">
-                <Button 
+                <Button
                   variant="outline"
                   onClick={() => setSkuPricingStep('select')}
                   className="flex-1"
                 >
                   Voltar
                 </Button>
-                <Button 
+                <Button
                   onClick={handleApplySkuPricing}
                   disabled={skuPricingLoading || !skuPricingResult}
                   className="flex-1"
@@ -3492,14 +3488,14 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
               </p>
             </div>
             <DialogFooter>
-              <Button 
+              <Button
                 variant="outline"
                 onClick={() => setCreateCampaignDialogOpen(false)}
                 disabled={creatingCampaign}
               >
                 Cancelar
               </Button>
-              <Button 
+              <Button
                 onClick={handleCreateCampaign}
                 disabled={creatingCampaign || !newCampaignName || !newCampaignStartDate || !newCampaignEndDate}
               >

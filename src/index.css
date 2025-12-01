@@ -17,8 +17,8 @@ All colors MUST be HSL.
     --popover: 0 0% 100%;
     --popover-foreground: 222 47% 11%;
 
-    --primary: 47 96% 53%;
-    --primary-foreground: 222 47% 11%;
+    --primary: 232 84% 56%;
+    --primary-foreground: 0 0% 100%;
 
     --secondary: 210 40% 96%;
     --secondary-foreground: 222 47% 11%;
@@ -34,12 +34,12 @@ All colors MUST be HSL.
 
     --border: 214 32% 91%;
     --input: 214 32% 91%;
-    --ring: 47 96% 53%;
+    --ring: 232 84% 56%;
 
     --radius: 0.75rem;
 
     /* Gradientes e efeitos */
-    --gradient-primary: linear-gradient(135deg, hsl(47 96% 53%), hsl(35 91% 62%));
+    --gradient-primary: linear-gradient(135deg, hsl(232 84% 56%), hsl(232 84% 66%));
     --gradient-subtle: linear-gradient(180deg, hsl(0 0% 100%), hsl(210 40% 98%));
     --shadow-soft: 0 2px 8px -2px hsl(222 47% 11% / 0.08);
     --shadow-medium: 0 4px 16px -4px hsl(222 47% 11% / 0.12);
@@ -65,8 +65,8 @@ All colors MUST be HSL.
     --popover: 222 47% 14%;
     --popover-foreground: 210 40% 98%;
 
-    --primary: 47 96% 53%;
-    --primary-foreground: 222 47% 11%;
+    --primary: 232 84% 56%;
+    --primary-foreground: 0 0% 100%;
 
     --secondary: 217 33% 17%;
     --secondary-foreground: 210 40% 98%;
@@ -82,10 +82,10 @@ All colors MUST be HSL.
 
     --border: 217 33% 20%;
     --input: 217 33% 20%;
-    --ring: 47 96% 53%;
+    --ring: 232 84% 56%;
 
     /* Gradientes e efeitos dark */
-    --gradient-primary: linear-gradient(135deg, hsl(47 96% 53%), hsl(35 91% 62%));
+    --gradient-primary: linear-gradient(135deg, hsl(232 84% 56%), hsl(232 84% 66%));
     --gradient-subtle: linear-gradient(180deg, hsl(222 47% 11%), hsl(222 47% 14%));
     --shadow-soft: 0 2px 8px -2px hsl(0 0% 0% / 0.2);
     --shadow-medium: 0 4px 16px -4px hsl(0 0% 0% / 0.3);

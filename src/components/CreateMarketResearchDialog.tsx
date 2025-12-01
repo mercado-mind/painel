@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { supabase } from "@/integrations/supabase/client";
+import { invokeFunction } from "@/lib/supabaseClient";
 import { useToast } from "@/hooks/use-toast";
 import { Loader2 } from "lucide-react";
 
@@ -43,7 +44,7 @@ export default function CreateMarketResearchDialog({ listId, onTaskCreated, open
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    
+
     // Validate name only for non-catalog types
     if (researchType !== "catalogo" && !formData.name.trim()) {
       toast({
@@ -87,7 +88,7 @@ export default function CreateMarketResearchDialog({ listId, onTaskCreated, open
     try {
       const formDataToSend = new FormData();
       formDataToSend.append('listId', listId);
-      
+
       // Set the task name based on research type
       let taskName = "";
       if (researchType === "catalogo") {
@@ -97,7 +98,7 @@ export default function CreateMarketResearchDialog({ listId, onTaskCreated, open
       } else if (researchType === "marca") {
         taskName = `Pesquisa de mercado marca - ${formData.name}`;
       }
-      
+
       formDataToSend.append('name', taskName);
       formDataToSend.append('description', formData.description);
       formDataToSend.append('researchType', researchType);
@@ -116,7 +117,7 @@ export default function CreateMarketResearchDialog({ listId, onTaskCreated, open
         formDataToSend.append('linkReferencia', formData.linkReferencia);
       }
 
-      const { data, error } = await supabase.functions.invoke('clickup-create-market-research', {
+      const { data, error } = await invokeFunction('clickup-create-market-research', {
         body: formDataToSend,
       });
 

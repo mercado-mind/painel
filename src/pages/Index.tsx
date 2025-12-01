@@ -14,6 +14,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
+import { invokeFunction } from "@/lib/supabaseClient";
 import { Loader2, ShoppingBag, CheckCircle, XCircle, AlertCircle, LogOut, Copy, Package, User } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
@@ -90,14 +91,14 @@ const Index = () => {
   const { toast } = useToast();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  
+
   // Use cache hook for listings
-  const { 
-    data: listings = [], 
-    isLoading: isLoadingListings, 
-    isError, 
-    refetchListings, 
-    invalidateListings 
+  const {
+    data: listings = [],
+    isLoading: isLoadingListings,
+    isError,
+    refetchListings,
+    invalidateListings
   } = useListingsCache(selectedOwnerId, !!user && !!selectedOwnerId);
 
   // Set authStatus to success when listings are loaded successfully
@@ -123,23 +124,23 @@ const Index = () => {
     const itemsWithPrices = await Promise.all(
       items.map(async (item) => {
         try {
-          const { data } = await supabase.functions.invoke("ml-get-item-price", {
-            body: { 
+          const { data } = await invokeFunction("ml-get-item-price", {
+            body: {
               item_id: item.id,
               owner_id: ownerId
             },
           });
-          
+
           const prices = (data as any)?.full_data?.prices as any[] | undefined;
-          
+
           // Find the lowest amount from all prices
           let lowestPrice = item.price;
-          
+
           if (Array.isArray(prices) && prices.length > 0) {
             const amounts = prices
               .map(p => p.amount)
               .filter(amount => typeof amount === 'number' && amount > 0);
-            
+
             if (amounts.length > 0) {
               lowestPrice = Math.min(...amounts);
             }
@@ -157,13 +158,13 @@ const Index = () => {
 
   const fetchItemPromotions = async (items: ListingItem[]) => {
     if (!user || !selectedOwnerId || items.length === 0) return;
-    
+
     setLoadingItemPromotions(true);
     const promotionsMap = new Map<string, ItemPromotion[]>();
-    
+
     try {
       const promotionPromises = items.map(item =>
-        supabase.functions.invoke("ml-get-item-promotions", {
+        invokeFunction("ml-get-item-promotions", {
           body: { owner_id: selectedOwnerId, item_id: item.id }
         }).then(response => ({ itemId: item.id, response }))
       );
@@ -192,7 +193,7 @@ const Index = () => {
   const handleAccountChange = (ownerId: string) => {
     setSelectedOwnerId(ownerId);
     localStorage.setItem("selectedOwnerId", ownerId);
-    
+
     // Reset data and invalidate cache for new account
     setItemPromotions(new Map());
     setAuthStatus("not_connected");
@@ -211,13 +212,13 @@ const Index = () => {
 
   const handleViewCampaigns = async (itemId: string) => {
     if (!user || !selectedOwnerId) return;
-    
+
     setSelectedItemId(itemId);
     setLoadingCampaigns(true);
     setCampaignsData(null);
 
     try {
-      const { data, error } = await supabase.functions.invoke("ml-get-campaigns", {
+      const { data, error } = await invokeFunction("ml-get-campaigns", {
         body: { item_id: itemId, owner_id: selectedOwnerId }
       });
 
@@ -260,7 +261,7 @@ const Index = () => {
 
     setDuplicatingItem(itemId);
     try {
-      const body: any = { 
+      const body: any = {
         owner_id: selectedOwnerId,
         item_id: itemId,
         new_title: titleToUse,
@@ -268,7 +269,7 @@ const Index = () => {
       if (longTail.trim()) body.long_tail = longTail.trim();
       if (manualAttributes) body.manual_attributes = manualAttributes;
 
-      const { data, error } = await supabase.functions.invoke("ml-duplicate-item", {
+      const { data, error } = await invokeFunction("ml-duplicate-item", {
         body
       });
 
@@ -356,36 +357,36 @@ const Index = () => {
 
   const handleJoinCampaign = async (itemId: string, campaignId: string, promotionType: string, price: number) => {
     if (!user || !selectedOwnerId) return;
-    
+
     const joinKey = `${itemId}-${campaignId}`;
-    
+
     // Prevent joining if already in progress
     if (joiningCampaigns.has(joinKey)) return;
-    
+
     setJoiningCampaigns(prev => new Set(prev).add(joinKey));
-    
+
     try {
-      const { data, error } = await supabase.functions.invoke("ml-add-items-to-campaign", {
-        body: { 
-          campaign_id: campaignId, 
+      const { data, error } = await invokeFunction("ml-add-items-to-campaign", {
+        body: {
+          campaign_id: campaignId,
           owner_id: selectedOwnerId,
           promotion_type: promotionType,
           item_id: itemId,
           price: price
         }
       });
-      
+
       if (error) throw error;
-      
+
       if (data?.error) {
         throw new Error(data.error);
       }
-      
+
       toast({
         title: "Sucesso",
         description: data.message || "Item adicionado à campanha com sucesso"
       });
-      
+
       // Refresh promotions to show updated status
       await fetchItemPromotions(listings);
     } catch (error: any) {
@@ -410,7 +411,7 @@ const Index = () => {
     <SidebarProvider>
       <div className="min-h-screen flex w-full bg-background">
         <AppSidebar />
-        
+
         <div className="flex-1 flex flex-col">
           <div className="border-b bg-card/50 backdrop-blur-sm sticky top-0 z-50 shadow-soft">
             <div className="px-6 py-4 flex items-center justify-between">
@@ -424,7 +425,7 @@ const Index = () => {
                 )}
               </div>
               <div className="flex items-center gap-2">
-                <AccountSwitcher 
+                <AccountSwitcher
                   onAccountChange={handleAccountChange}
                   currentOwnerId={selectedOwnerId}
                 />
@@ -509,309 +510,309 @@ const Index = () => {
             )}
 
 
-        <Dialog open={selectedItemId !== null} onOpenChange={() => setSelectedItemId(null)}>
-          <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle>Campanhas do Anúncio</DialogTitle>
-              <DialogDescription>
-                Campanhas de Ads e Promoções associadas ao anúncio {selectedItemId}
-              </DialogDescription>
-            </DialogHeader>
+            <Dialog open={selectedItemId !== null} onOpenChange={() => setSelectedItemId(null)}>
+              <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto">
+                <DialogHeader>
+                  <DialogTitle>Campanhas do Anúncio</DialogTitle>
+                  <DialogDescription>
+                    Campanhas de Ads e Promoções associadas ao anúncio {selectedItemId}
+                  </DialogDescription>
+                </DialogHeader>
 
-            {loadingCampaigns ? (
-              <div className="flex items-center justify-center py-12">
-                <Loader2 className="h-8 w-8 animate-spin text-primary" />
-              </div>
-            ) : campaignsData ? (
-              <div className="space-y-6">
-                <div>
-                  <h3 className="text-lg font-semibold mb-3">Campanhas de Ads</h3>
-                  {campaignsData.ads_campaigns.length > 0 ? (
-                    <div className="space-y-2">
-                      {campaignsData.ads_campaigns.map((campaign) => (
-                        <div key={campaign.id} className="p-3 border rounded-lg">
-                          <div className="flex items-center justify-between">
-                            <div>
-                              <p className="font-medium">{campaign.name || campaign.id}</p>
-                              {campaign.description && (
-                                <p className="text-sm text-muted-foreground">{campaign.description}</p>
+                {loadingCampaigns ? (
+                  <div className="flex items-center justify-center py-12">
+                    <Loader2 className="h-8 w-8 animate-spin text-primary" />
+                  </div>
+                ) : campaignsData ? (
+                  <div className="space-y-6">
+                    <div>
+                      <h3 className="text-lg font-semibold mb-3">Campanhas de Ads</h3>
+                      {campaignsData.ads_campaigns.length > 0 ? (
+                        <div className="space-y-2">
+                          {campaignsData.ads_campaigns.map((campaign) => (
+                            <div key={campaign.id} className="p-3 border rounded-lg">
+                              <div className="flex items-center justify-between">
+                                <div>
+                                  <p className="font-medium">{campaign.name || campaign.id}</p>
+                                  {campaign.description && (
+                                    <p className="text-sm text-muted-foreground">{campaign.description}</p>
+                                  )}
+                                </div>
+                                <Badge>{campaign.status}</Badge>
+                              </div>
+                              {campaign.budget && (
+                                <p className="text-sm text-muted-foreground mt-2">
+                                  Budget: {campaign.budget}
+                                </p>
                               )}
                             </div>
-                            <Badge>{campaign.status}</Badge>
-                          </div>
-                          {campaign.budget && (
-                            <p className="text-sm text-muted-foreground mt-2">
-                              Budget: {campaign.budget}
-                            </p>
-                          )}
+                          ))}
                         </div>
-                      ))}
+                      ) : (
+                        <p className="text-sm text-muted-foreground">Nenhuma campanha de Ads encontrada</p>
+                      )}
                     </div>
-                  ) : (
-                    <p className="text-sm text-muted-foreground">Nenhuma campanha de Ads encontrada</p>
-                  )}
-                </div>
 
-                <div>
-                  <h3 className="text-lg font-semibold mb-3">Campanhas de Promoção</h3>
-                  {campaignsData.promotion_campaigns.length > 0 ? (
-                    <div className="space-y-2">
-                      {campaignsData.promotion_campaigns.map((campaign) => (
-                        <div key={campaign.id} className="p-3 border rounded-lg">
-                          <div className="flex items-center justify-between">
-                            <div>
-                              <p className="font-medium">{campaign.name || campaign.id}</p>
-                              {campaign.description && (
-                                <p className="text-sm text-muted-foreground">{campaign.description}</p>
-                              )}
+                    <div>
+                      <h3 className="text-lg font-semibold mb-3">Campanhas de Promoção</h3>
+                      {campaignsData.promotion_campaigns.length > 0 ? (
+                        <div className="space-y-2">
+                          {campaignsData.promotion_campaigns.map((campaign) => (
+                            <div key={campaign.id} className="p-3 border rounded-lg">
+                              <div className="flex items-center justify-between">
+                                <div>
+                                  <p className="font-medium">{campaign.name || campaign.id}</p>
+                                  {campaign.description && (
+                                    <p className="text-sm text-muted-foreground">{campaign.description}</p>
+                                  )}
+                                </div>
+                                <Badge>{campaign.status}</Badge>
+                              </div>
                             </div>
-                            <Badge>{campaign.status}</Badge>
-                          </div>
+                          ))}
                         </div>
-                      ))}
+                      ) : (
+                        <p className="text-sm text-muted-foreground">Nenhuma campanha de promoção encontrada</p>
+                      )}
                     </div>
-                  ) : (
-                    <p className="text-sm text-muted-foreground">Nenhuma campanha de promoção encontrada</p>
-                  )}
-                </div>
-              </div>
-            ) : null}
-          </DialogContent>
-        </Dialog>
+                  </div>
+                ) : null}
+              </DialogContent>
+            </Dialog>
 
-        <Dialog open={duplicateDialogOpen} onOpenChange={setDuplicateDialogOpen}>
-          <DialogContent className="sm:max-w-md">
-            <DialogHeader>
-              <DialogTitle>Duplicar Anúncio</DialogTitle>
-              <DialogDescription>
-                Altere o título do anúncio duplicado
-              </DialogDescription>
-            </DialogHeader>
-            <div className="space-y-4 py-4">
-              <div className="space-y-2">
-                <Label htmlFor="original-title">Título Original</Label>
-                <Input
-                  id="original-title"
-                  value={duplicateItemTitle}
-                  disabled
-                  className="bg-muted"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="new-title">Novo Título</Label>
-                <Input
-                  id="new-title"
-                  value={newTitle}
-                  onChange={(e) => setNewTitle(e.target.value)}
-                  placeholder="Digite o novo título"
-                  maxLength={60}
-                />
-                <p className="text-xs text-muted-foreground">
-                  {newTitle.length}/60 caracteres
-                </p>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="long-tail">Calda Longa</Label>
-                <Input
-                  id="long-tail"
-                  value={longTail}
-                  onChange={(e) => setLongTail(e.target.value)}
-                  placeholder="Digite a calda longa (MODEL ou LINE)"
-                />
-                <p className="text-xs text-muted-foreground">
-                  Será usado para preencher MODEL ou LINE (prioridade MODEL)
-                </p>
-              </div>
-            </div>
-            <div className="flex justify-end gap-2">
-              <Button
-                variant="outline"
-                onClick={() => setDuplicateDialogOpen(false)}
-                disabled={duplicatingItem !== null}
-              >
-                Cancelar
-              </Button>
-              <Button
-                onClick={() => handleDuplicateItem()}
-                disabled={duplicatingItem !== null || !newTitle.trim()}
-              >
-                {duplicatingItem ? (
-                  <>
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    Duplicando...
-                  </>
-                ) : (
-                  <>
-                    <Copy className="mr-2 h-4 w-4" />
-                    Duplicar
-                  </>
-                )}
-              </Button>
-            </div>
-          </DialogContent>
-        </Dialog>
-
-        <Dialog open={missingAttributesDialog.open} onOpenChange={(open) => {
-          if (!open) {
-            setMissingAttributesDialog({ open: false, attributes: [], itemId: "", newTitle: "" });
-            setManualAttributeValues({});
-          }
-        }}>
-          <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle>Atributos Obrigatórios Faltando</DialogTitle>
-              <DialogDescription>
-                Este anúncio requer atributos adicionais que não puderam ser copiados automaticamente. 
-                Por favor, preencha os campos abaixo:
-              </DialogDescription>
-            </DialogHeader>
-            
-            <div className="space-y-4 py-4">
-              {missingAttributesDialog.attributes.map((attr) => (
-                <div key={attr.id} className="space-y-2">
-                  <Label htmlFor={attr.id}>
-                    {attr.name} <span className="text-red-500">*</span>
-                  </Label>
-                  
-                  {attr.values && attr.values.length > 0 ? (
-                    <Select
-                      value={manualAttributeValues[attr.id] || ""}
-                      onValueChange={(value) => {
-                        setManualAttributeValues(prev => ({
-                          ...prev,
-                          [attr.id]: value
-                        }));
-                      }}
-                    >
-                      <SelectTrigger id={attr.id}>
-                        <SelectValue placeholder="Selecione uma opção" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {attr.values.map((val: any) => (
-                          <SelectItem key={val.id} value={val.name}>
-                            {val.name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  ) : (
+            <Dialog open={duplicateDialogOpen} onOpenChange={setDuplicateDialogOpen}>
+              <DialogContent className="sm:max-w-md">
+                <DialogHeader>
+                  <DialogTitle>Duplicar Anúncio</DialogTitle>
+                  <DialogDescription>
+                    Altere o título do anúncio duplicado
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="space-y-4 py-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="original-title">Título Original</Label>
                     <Input
-                      id={attr.id}
-                      value={manualAttributeValues[attr.id] || ""}
-                      onChange={(e) => {
-                        setManualAttributeValues(prev => ({
-                          ...prev,
-                          [attr.id]: e.target.value
-                        }));
-                      }}
-                      placeholder={`Digite ${attr.name.toLowerCase()}`}
+                      id="original-title"
+                      value={duplicateItemTitle}
+                      disabled
+                      className="bg-muted"
                     />
-                  )}
-                  
-                  {attr.error_message && (
-                    <p className="text-sm text-muted-foreground">{attr.error_message}</p>
-                  )}
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="new-title">Novo Título</Label>
+                    <Input
+                      id="new-title"
+                      value={newTitle}
+                      onChange={(e) => setNewTitle(e.target.value)}
+                      placeholder="Digite o novo título"
+                      maxLength={60}
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      {newTitle.length}/60 caracteres
+                    </p>
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="long-tail">Calda Longa</Label>
+                    <Input
+                      id="long-tail"
+                      value={longTail}
+                      onChange={(e) => setLongTail(e.target.value)}
+                      placeholder="Digite a calda longa (MODEL ou LINE)"
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      Será usado para preencher MODEL ou LINE (prioridade MODEL)
+                    </p>
+                  </div>
                 </div>
-              ))}
-            </div>
-
-            <DialogFooter>
-              <Button
-                variant="outline"
-                onClick={() => {
-                  setMissingAttributesDialog({ open: false, attributes: [], itemId: "", newTitle: "" });
-                  setManualAttributeValues({});
-                }}
-                disabled={duplicatingItem !== null}
-              >
-                Cancelar
-              </Button>
-              <Button 
-                onClick={handleSubmitManualAttributes}
-                disabled={duplicatingItem !== null}
-              >
-                {duplicatingItem ? (
-                  <>
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    Duplicando...
-                  </>
-                ) : (
-                  <>
-                    <Copy className="mr-2 h-4 w-4" />
-                    Duplicar Anúncio
-                  </>
-                )}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-
-        <Dialog open={successDialogOpen} onOpenChange={setSuccessDialogOpen}>
-          <DialogContent className="sm:max-w-md">
-            <DialogHeader>
-              <DialogTitle className="flex items-center gap-2">
-                <CheckCircle className="h-5 w-5 text-green-600" />
-                Anúncio Duplicado com Sucesso!
-              </DialogTitle>
-              <DialogDescription>
-                O anúncio foi criado e já está disponível no Mercado Livre
-              </DialogDescription>
-            </DialogHeader>
-            <div className="space-y-4 py-4">
-              <div className="space-y-2">
-                <Label>MLB do Produto</Label>
-                <div className="flex gap-2">
-                  <Input
-                    value={successData?.mlb || ""}
-                    readOnly
-                    className="bg-muted"
-                  />
+                <div className="flex justify-end gap-2">
                   <Button
                     variant="outline"
-                    size="icon"
-                    onClick={() => {
-                      navigator.clipboard.writeText(successData?.mlb || "");
-                      toast({ title: "MLB copiado!" });
-                    }}
+                    onClick={() => setDuplicateDialogOpen(false)}
+                    disabled={duplicatingItem !== null}
                   >
-                    <Copy className="h-4 w-4" />
+                    Cancelar
+                  </Button>
+                  <Button
+                    onClick={() => handleDuplicateItem()}
+                    disabled={duplicatingItem !== null || !newTitle.trim()}
+                  >
+                    {duplicatingItem ? (
+                      <>
+                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                        Duplicando...
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="mr-2 h-4 w-4" />
+                        Duplicar
+                      </>
+                    )}
                   </Button>
                 </div>
-              </div>
-              <div className="space-y-2">
-                <Label>Link do Anúncio</Label>
-                <div className="flex gap-2">
-                  <Input
-                    value={successData?.permalink || ""}
-                    readOnly
-                    className="bg-muted"
-                  />
+              </DialogContent>
+            </Dialog>
+
+            <Dialog open={missingAttributesDialog.open} onOpenChange={(open) => {
+              if (!open) {
+                setMissingAttributesDialog({ open: false, attributes: [], itemId: "", newTitle: "" });
+                setManualAttributeValues({});
+              }
+            }}>
+              <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto">
+                <DialogHeader>
+                  <DialogTitle>Atributos Obrigatórios Faltando</DialogTitle>
+                  <DialogDescription>
+                    Este anúncio requer atributos adicionais que não puderam ser copiados automaticamente.
+                    Por favor, preencha os campos abaixo:
+                  </DialogDescription>
+                </DialogHeader>
+
+                <div className="space-y-4 py-4">
+                  {missingAttributesDialog.attributes.map((attr) => (
+                    <div key={attr.id} className="space-y-2">
+                      <Label htmlFor={attr.id}>
+                        {attr.name} <span className="text-red-500">*</span>
+                      </Label>
+
+                      {attr.values && attr.values.length > 0 ? (
+                        <Select
+                          value={manualAttributeValues[attr.id] || ""}
+                          onValueChange={(value) => {
+                            setManualAttributeValues(prev => ({
+                              ...prev,
+                              [attr.id]: value
+                            }));
+                          }}
+                        >
+                          <SelectTrigger id={attr.id}>
+                            <SelectValue placeholder="Selecione uma opção" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {attr.values.map((val: any) => (
+                              <SelectItem key={val.id} value={val.name}>
+                                {val.name}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      ) : (
+                        <Input
+                          id={attr.id}
+                          value={manualAttributeValues[attr.id] || ""}
+                          onChange={(e) => {
+                            setManualAttributeValues(prev => ({
+                              ...prev,
+                              [attr.id]: e.target.value
+                            }));
+                          }}
+                          placeholder={`Digite ${attr.name.toLowerCase()}`}
+                        />
+                      )}
+
+                      {attr.error_message && (
+                        <p className="text-sm text-muted-foreground">{attr.error_message}</p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                <DialogFooter>
                   <Button
                     variant="outline"
-                    size="icon"
                     onClick={() => {
-                      navigator.clipboard.writeText(successData?.permalink || "");
-                      toast({ title: "Link copiado!" });
+                      setMissingAttributesDialog({ open: false, attributes: [], itemId: "", newTitle: "" });
+                      setManualAttributeValues({});
                     }}
+                    disabled={duplicatingItem !== null}
                   >
-                    <Copy className="h-4 w-4" />
+                    Cancelar
+                  </Button>
+                  <Button
+                    onClick={handleSubmitManualAttributes}
+                    disabled={duplicatingItem !== null}
+                  >
+                    {duplicatingItem ? (
+                      <>
+                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                        Duplicando...
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="mr-2 h-4 w-4" />
+                        Duplicar Anúncio
+                      </>
+                    )}
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+
+            <Dialog open={successDialogOpen} onOpenChange={setSuccessDialogOpen}>
+              <DialogContent className="sm:max-w-md">
+                <DialogHeader>
+                  <DialogTitle className="flex items-center gap-2">
+                    <CheckCircle className="h-5 w-5 text-green-600" />
+                    Anúncio Duplicado com Sucesso!
+                  </DialogTitle>
+                  <DialogDescription>
+                    O anúncio foi criado e já está disponível no Mercado Livre
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="space-y-4 py-4">
+                  <div className="space-y-2">
+                    <Label>MLB do Produto</Label>
+                    <div className="flex gap-2">
+                      <Input
+                        value={successData?.mlb || ""}
+                        readOnly
+                        className="bg-muted"
+                      />
+                      <Button
+                        variant="outline"
+                        size="icon"
+                        onClick={() => {
+                          navigator.clipboard.writeText(successData?.mlb || "");
+                          toast({ title: "MLB copiado!" });
+                        }}
+                      >
+                        <Copy className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Link do Anúncio</Label>
+                    <div className="flex gap-2">
+                      <Input
+                        value={successData?.permalink || ""}
+                        readOnly
+                        className="bg-muted"
+                      />
+                      <Button
+                        variant="outline"
+                        size="icon"
+                        onClick={() => {
+                          navigator.clipboard.writeText(successData?.permalink || "");
+                          toast({ title: "Link copiado!" });
+                        }}
+                      >
+                        <Copy className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <Button
+                    variant="outline"
+                    onClick={() => window.open(successData?.permalink || "", "_blank")}
+                  >
+                    Ver Anúncio
+                  </Button>
+                  <Button onClick={() => setSuccessDialogOpen(false)}>
+                    Fechar
                   </Button>
                 </div>
-              </div>
-            </div>
-            <div className="flex justify-end gap-2">
-              <Button
-                variant="outline"
-                onClick={() => window.open(successData?.permalink || "", "_blank")}
-              >
-                Ver Anúncio
-              </Button>
-              <Button onClick={() => setSuccessDialogOpen(false)}>
-                Fechar
-              </Button>
-            </div>
-          </DialogContent>
-        </Dialog>
+              </DialogContent>
+            </Dialog>
           </div>
         </div>
       </div>

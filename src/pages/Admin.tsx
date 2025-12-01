@@ -58,7 +58,7 @@ function ExportTokensSection() {
         <AlertTitle>Exportação de Tokens para Migração</AlertTitle>
         <AlertDescription className="space-y-2">
           <p className="text-sm">
-            Esta função descriptografa TODOS os tokens do Mercado Livre armazenados no sistema. 
+            Esta função descriptografa TODOS os tokens do Mercado Livre armazenados no sistema.
             Use apenas para migração de banco de dados.
           </p>
           <p className="text-sm font-semibold">
@@ -66,7 +66,7 @@ function ExportTokensSection() {
           </p>
         </AlertDescription>
       </Alert>
-      
+
       <Button
         variant="destructive"
         onClick={handleExportTokens}
@@ -118,7 +118,7 @@ export default function Admin() {
 
   const loadAccounts = async () => {
     try {
-      const { data, error } = await supabase.functions.invoke('ml-get-all-accounts');
+      const { data, error } = await invokeFunction('ml-get-all-accounts');
       if (error) throw error;
       setAccounts(data?.accounts || []);
     } catch (error) {
@@ -128,7 +128,7 @@ export default function Admin() {
 
   const handleCreateEmployee = async (e: React.FormEvent) => {
     e.preventDefault();
-    
+
     if (!email || !password) {
       toast({
         title: "Erro",
@@ -166,11 +166,11 @@ export default function Admin() {
         role: userType,
         user_name: userName
       };
-      
+
       if (userType === "cliente") {
         requestBody.linked_owner_id = linkedAccount;
       }
-      
+
       const { data, error } = await invokeFunction('create-employee', {
         body: requestBody,
       });
