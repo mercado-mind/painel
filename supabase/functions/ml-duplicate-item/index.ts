@@ -100,6 +100,23 @@ async function duplicateItemWithVariations(
     console.log('[VARIATIONS] Starting duplication for item with variations');
     console.log(`[VARIATIONS] Original item has ${itemData.variations?.length || 0} variations`);
 
+    // 0. Fetch item description (same logic as simple items)
+    console.log(`[VARIATIONS] Fetching item description for ${itemData.id}...`);
+    const descResponse = await fetch(`https://api.mercadolibre.com/items/${itemData.id}/description`, {
+      headers: {
+        'Authorization': `Bearer ${accessToken}`
+      }
+    });
+
+    let description = "";
+    if (descResponse.ok) {
+      const descData = await descResponse.json();
+      description = descData.plain_text || descData.text || "";
+      console.log("[VARIATIONS] Description fetched successfully");
+    } else {
+      console.log("[VARIATIONS] No description found or error fetching description");
+    }
+
     // 1. Fetch category attributes to filter non-modifiable ones
     console.log(`[VARIATIONS] Fetching category attributes for ${itemData.category_id}...`);
     const categoryResponse = await fetch(
@@ -300,6 +317,25 @@ async function duplicateItemWithVariations(
     console.log(`[VARIATIONS] ✅ Item with variations created successfully: ${createdItem.id}`);
     console.log(`[VARIATIONS] Permalink: ${createdItem.permalink}`);
     console.log(`[VARIATIONS] Created ${createdItem.variations?.length || 0} variations`);
+
+    // Add description to new item (same logic as simple items)
+    if (description) {
+      console.log("[VARIATIONS] Adding description to new item...");
+      const descAddResponse = await fetch(`https://api.mercadolibre.com/items/${createdItem.id}/description`, {
+        method: "POST",
+        headers: {
+          'Authorization': `Bearer ${accessToken}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ plain_text: description })
+      });
+
+      if (descAddResponse.ok) {
+        console.log("[VARIATIONS] Description added successfully");
+      } else {
+        console.log("[VARIATIONS] Failed to add description, but item was created successfully");
+      }
+    }
 
     return new Response(
       JSON.stringify({ 
