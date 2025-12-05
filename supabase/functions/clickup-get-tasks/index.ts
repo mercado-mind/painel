@@ -59,6 +59,17 @@ serve(async (req) => {
         const data = await response.json();
         const tasks = data.tasks || [];
         
+        // Log first task structure for debugging
+        if (tasks.length > 0 && page === 0) {
+          console.log('Sample task structure:', JSON.stringify({ 
+            id: tasks[0].id, 
+            custom_id: tasks[0].custom_id,
+            name: tasks[0].name,
+            tags: tasks[0].tags?.map((t: any) => t.name),
+            url: tasks[0].url
+          }));
+        }
+        
         if (tasks.length === 0) {
           hasMore = false;
         } else {

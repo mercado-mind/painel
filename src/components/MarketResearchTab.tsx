@@ -16,6 +16,7 @@ interface Task {
   id: string;
   name: string;
   date_created: string;
+  custom_id?: string | null;
   status?: {
     status: string;
     color: string;
@@ -83,10 +84,17 @@ export function MarketResearchTab({ tasks, dataInicio }: MarketResearchTabProps)
   const [showAllResearches, setShowAllResearches] = useState(false);
   const [dateFilter, setDateFilter] = useState({ start: "", end: "" });
 
+  // Debug: Log tasks received
+  console.log('[MarketResearchTab] Total tasks received:', tasks.length);
+  console.log('[MarketResearchTab] dataInicio:', dataInicio);
+
   // Filter tasks with "pesquisa de mercado" tag
   const allMarketResearchTasks = tasks.filter(task => 
     task.tags?.some(tag => tag.name.toLowerCase().includes("pesquisa de mercado"))
   );
+
+  console.log('[MarketResearchTab] Tasks with "pesquisa de mercado" tag:', allMarketResearchTasks.length);
+  console.log('[MarketResearchTab] Task IDs (id and custom_id):', allMarketResearchTasks.map(t => ({ id: t.id, custom_id: t.custom_id, name: t.name })));
 
   // Apply period filter to tasks
   const getFilteredTasks = () => {
@@ -119,6 +127,19 @@ export function MarketResearchTab({ tasks, dataInicio }: MarketResearchTabProps)
 
   const marketResearchTasks = getFilteredTasks();
 
+  // Helper function to get researches for a task (checking both id and custom_id)
+  const getTaskResearches = (task: Task): MarketResearch[] => {
+    // First try with task.id (long numeric format)
+    if (researches[task.id]) {
+      return researches[task.id];
+    }
+    // Then try with custom_id (short alphanumeric format like "86adjq3j3")
+    if (task.custom_id && researches[task.custom_id]) {
+      return researches[task.custom_id];
+    }
+    return [];
+  };
+
   useEffect(() => {
     loadResearches();
   }, []);
@@ -130,6 +151,8 @@ export function MarketResearchTab({ tasks, dataInicio }: MarketResearchTabProps)
         .from('market_research')
         .select('*')
         .order('timestamp', { ascending: false });
+
+      console.log('[MarketResearchTab] Researches from DB:', data?.length || 0);
 
       if (error) {
         console.error("Error loading market researches:", error);
@@ -145,6 +168,9 @@ export function MarketResearchTab({ tasks, dataInicio }: MarketResearchTabProps)
         }
         researchMap[research.clickup_task_id].push(research);
       });
+      
+      console.log('[MarketResearchTab] Research map keys (clickup_task_ids):', Object.keys(researchMap));
+      console.log('[MarketResearchTab] Sample research data:', data?.[0]);
       
       setResearches(researchMap);
     } catch (error) {
@@ -242,8 +268,10 @@ export function MarketResearchTab({ tasks, dataInicio }: MarketResearchTabProps)
       ) : (
         <div className="space-y-4">
           {marketResearchTasks.map(task => {
-            const taskResearches = researches[task.id] || [];
+            const taskResearches = getTaskResearches(task);
             const hasResearch = taskResearches.length > 0;
+            // Use custom_id for research lookup if available, otherwise use id
+            const researchKey = (task.custom_id && researches[task.custom_id]) ? task.custom_id : task.id;
 
             return (
               <Card key={task.id}>
@@ -291,7 +319,7 @@ export function MarketResearchTab({ tasks, dataInicio }: MarketResearchTabProps)
                       <Button 
                         variant="outline" 
                         size="sm"
-                        onClick={() => openResearchList(task.id)}
+                        onClick={() => openResearchList(researchKey)}
                       >
                         Ver Pesquisas de Mercado
                       </Button>
