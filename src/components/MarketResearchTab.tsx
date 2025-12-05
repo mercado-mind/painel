@@ -7,12 +7,15 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { FileSearch } from "lucide-react";
 import { toast } from "sonner";
 
 interface Task {
   id: string;
   name: string;
+  date_created: string;
   status?: {
     status: string;
     color: string;
@@ -36,19 +39,85 @@ interface MarketResearch {
 
 interface MarketResearchTabProps {
   tasks: Task[];
+  dataInicio: string | null;
 }
 
-export function MarketResearchTab({ tasks }: MarketResearchTabProps) {
+// Calculate cutoff date based on client's data_inicio (monthly reset on the same day)
+const getCutoffDate = (dataInicio: string | null): { cutoffTimestamp: number; currentPeriodStart: Date; nextReset: Date } => {
+  if (!dataInicio) return { cutoffTimestamp: 0, currentPeriodStart: new Date(0), nextReset: new Date(0) };
+
+  const startDate = new Date(dataInicio);
+  const currentDate = new Date();
+
+  // Get the day of month from start date (reset day)
+  const resetDay = startDate.getDate();
+
+  // Calculate current period start (last reset date)
+  const currentPeriodStart = new Date(currentDate.getFullYear(), currentDate.getMonth(), resetDay);
+
+  // If today's day is before the reset day, the current period started last month
+  if (currentDate.getDate() < resetDay) {
+    currentPeriodStart.setMonth(currentPeriodStart.getMonth() - 1);
+  }
+
+  // Calculate next reset date (always one month after current period start)
+  const nextReset = new Date(currentPeriodStart);
+  nextReset.setMonth(nextReset.getMonth() + 1);
+
+  // Set time to start of day for accurate comparison
+  currentPeriodStart.setHours(0, 0, 0, 0);
+
+  return {
+    cutoffTimestamp: currentPeriodStart.getTime(),
+    currentPeriodStart: currentPeriodStart,
+    nextReset: nextReset
+  };
+};
+
+export function MarketResearchTab({ tasks, dataInicio }: MarketResearchTabProps) {
   const navigate = useNavigate();
   const [researches, setResearches] = useState<Record<string, MarketResearch[]>>({});
   const [loading, setLoading] = useState(true);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [listDialogOpen, setListDialogOpen] = useState(false);
+  const [showAllResearches, setShowAllResearches] = useState(false);
+  const [dateFilter, setDateFilter] = useState({ start: "", end: "" });
 
-  // Filtrar tarefas com tag "pesquisa de mercado"
-  const marketResearchTasks = tasks.filter(task => 
+  // Filter tasks with "pesquisa de mercado" tag
+  const allMarketResearchTasks = tasks.filter(task => 
     task.tags?.some(tag => tag.name.toLowerCase().includes("pesquisa de mercado"))
   );
+
+  // Apply period filter to tasks
+  const getFilteredTasks = () => {
+    if (showAllResearches) {
+      // Apply date filter if set
+      if (!dateFilter.start && !dateFilter.end) {
+        return allMarketResearchTasks;
+      }
+
+      return allMarketResearchTasks.filter((task) => {
+        const taskDate = new Date(parseInt(task.date_created));
+        const startDate = dateFilter.start ? new Date(dateFilter.start) : null;
+        const endDate = dateFilter.end ? new Date(dateFilter.end + "T23:59:59") : null;
+
+        if (startDate && taskDate < startDate) return false;
+        if (endDate && taskDate > endDate) return false;
+        return true;
+      });
+    }
+
+    // Default: filter by current period
+    if (!dataInicio) return allMarketResearchTasks;
+
+    const { cutoffTimestamp } = getCutoffDate(dataInicio);
+    return allMarketResearchTasks.filter((task) => {
+      const taskCreatedTimestamp = parseInt(task.date_created);
+      return taskCreatedTimestamp >= cutoffTimestamp;
+    });
+  };
+
+  const marketResearchTasks = getFilteredTasks();
 
   useEffect(() => {
     loadResearches();
@@ -68,7 +137,7 @@ export function MarketResearchTab({ tasks }: MarketResearchTabProps) {
         return;
       }
 
-      // Criar um mapa de task_id -> array de research
+      // Create a map of task_id -> array of research
       const researchMap: Record<string, MarketResearch[]> = {};
       data?.forEach(research => {
         if (!researchMap[research.clickup_task_id]) {
@@ -95,6 +164,14 @@ export function MarketResearchTab({ tasks }: MarketResearchTabProps) {
     navigate(`/pesquisa-mercado/${researchId}`);
   };
 
+  const toggleShowAllResearches = () => {
+    setShowAllResearches(!showAllResearches);
+    if (showAllResearches) {
+      // Resetting to period view, clear date filters
+      setDateFilter({ start: "", end: "" });
+    }
+  };
+
   if (loading) {
     return (
       <div className="space-y-4">
@@ -113,85 +190,123 @@ export function MarketResearchTab({ tasks }: MarketResearchTabProps) {
     );
   }
 
-  if (marketResearchTasks.length === 0) {
-    return (
-      <Card>
-        <CardContent className="pt-6 text-center text-muted-foreground">
-          <FileSearch className="mx-auto h-12 w-12 mb-4 opacity-50" />
-          <p>Nenhuma tarefa de pesquisa de mercado encontrada</p>
-        </CardContent>
-      </Card>
-    );
-  }
-
   return (
     <>
-      <div className="space-y-4">
-        {marketResearchTasks.map(task => {
-          const taskResearches = researches[task.id] || [];
-          const hasResearch = taskResearches.length > 0;
+      {/* Filter Card */}
+      <Card className="mb-6">
+        <CardHeader className="flex flex-row items-center justify-between">
+          <CardTitle className="text-base">
+            {showAllResearches ? "Filtrar por Período" : "Todas as Pesquisas"}
+          </CardTitle>
+          <Button
+            variant={showAllResearches ? "default" : "outline"}
+            size="sm"
+            onClick={toggleShowAllResearches}
+          >
+            {showAllResearches ? "Voltar" : "Ver Todas as Pesquisas"}
+          </Button>
+        </CardHeader>
+        {showAllResearches && (
+          <CardContent>
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="research-start-date">Data Inicial</Label>
+                <Input
+                  id="research-start-date"
+                  type="date"
+                  value={dateFilter.start}
+                  onChange={(e) => setDateFilter(prev => ({ ...prev, start: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="research-end-date">Data Final</Label>
+                <Input
+                  id="research-end-date"
+                  type="date"
+                  value={dateFilter.end}
+                  onChange={(e) => setDateFilter(prev => ({ ...prev, end: e.target.value }))}
+                />
+              </div>
+            </div>
+          </CardContent>
+        )}
+      </Card>
 
-          return (
-            <Card key={task.id}>
-              <CardHeader>
-                <div className="flex items-start justify-between">
-                  <div className="flex-1">
-                    <CardTitle className="text-lg">{task.name}</CardTitle>
-                    <div className="flex gap-2 mt-2">
-                      {task.tags?.map((tag, idx) => (
-                        <Badge 
-                          key={idx} 
-                          variant="outline"
-                          style={{ 
-                            backgroundColor: tag.tag_bg + '20',
-                            color: tag.tag_fg,
-                            borderColor: tag.tag_bg
-                          }}
-                        >
-                          {tag.name}
-                        </Badge>
-                      ))}
+      {marketResearchTasks.length === 0 ? (
+        <Card>
+          <CardContent className="pt-6 text-center text-muted-foreground">
+            <FileSearch className="mx-auto h-12 w-12 mb-4 opacity-50" />
+            <p>Nenhuma tarefa de pesquisa de mercado encontrada</p>
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="space-y-4">
+          {marketResearchTasks.map(task => {
+            const taskResearches = researches[task.id] || [];
+            const hasResearch = taskResearches.length > 0;
+
+            return (
+              <Card key={task.id}>
+                <CardHeader>
+                  <div className="flex items-start justify-between">
+                    <div className="flex-1">
+                      <CardTitle className="text-lg">{task.name}</CardTitle>
+                      <div className="flex gap-2 mt-2">
+                        {task.tags?.map((tag, idx) => (
+                          <Badge 
+                            key={idx} 
+                            variant="outline"
+                            style={{ 
+                              backgroundColor: tag.tag_bg + '20',
+                              color: tag.tag_fg,
+                              borderColor: tag.tag_bg
+                            }}
+                          >
+                            {tag.name}
+                          </Badge>
+                        ))}
+                      </div>
                     </div>
+                    {task.status && (
+                      <Badge 
+                        variant="outline"
+                        style={{ 
+                          backgroundColor: task.status.color + '20',
+                          color: task.status.color,
+                          borderColor: task.status.color
+                        }}
+                      >
+                        {task.status.status}
+                      </Badge>
+                    )}
                   </div>
-                  {task.status && (
-                    <Badge 
-                      variant="outline"
-                      style={{ 
-                        backgroundColor: task.status.color + '20',
-                        color: task.status.color,
-                        borderColor: task.status.color
-                      }}
-                    >
-                      {task.status.status}
-                    </Badge>
+                </CardHeader>
+                <CardContent>
+                  {hasResearch ? (
+                    <div className="space-y-3">
+                      <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                        <FileSearch className="h-4 w-4" />
+                        <span>{taskResearches.length} pesquisa{taskResearches.length > 1 ? 's' : ''} disponível{taskResearches.length > 1 ? 'eis' : ''}</span>
+                      </div>
+                      <Button 
+                        variant="outline" 
+                        size="sm"
+                        onClick={() => openResearchList(task.id)}
+                      >
+                        Ver Pesquisas de Mercado
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="text-sm text-muted-foreground">
+                      Pesquisa ainda não disponível
+                    </div>
                   )}
-                </div>
-              </CardHeader>
-              <CardContent>
-                {hasResearch ? (
-                  <div className="space-y-3">
-                    <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                      <FileSearch className="h-4 w-4" />
-                      <span>{taskResearches.length} pesquisa{taskResearches.length > 1 ? 's' : ''} disponível{taskResearches.length > 1 ? 'eis' : ''}</span>
-                    </div>
-                    <Button 
-                      variant="outline" 
-                      size="sm"
-                      onClick={() => openResearchList(task.id)}
-                    >
-                      Ver Pesquisas de Mercado
-                    </Button>
-                  </div>
-                ) : (
-                  <div className="text-sm text-muted-foreground">
-                    Pesquisa ainda não disponível
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          );
-        })}
-      </div>
+                </CardContent>
+              </Card>
+            );
+          })}
+        </div>
+      )}
 
       <Dialog open={listDialogOpen} onOpenChange={setListDialogOpen}>
         <DialogContent className="max-w-2xl">
