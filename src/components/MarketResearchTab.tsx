@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { FileSearch } from "lucide-react";
+import { Calendar, Clock, CheckCircle, Hash, FileSearch } from "lucide-react";
 import { toast } from "sonner";
 
 interface Task {
@@ -17,6 +17,8 @@ interface Task {
   name: string;
   date_created: string;
   custom_id?: string | null;
+  due_date?: string | null;
+  date_done?: string | null;
   status?: {
     status: string;
     color: string;
@@ -279,7 +281,7 @@ export function MarketResearchTab({ tasks, dataInicio }: MarketResearchTabProps)
                   <div className="flex items-start justify-between">
                     <div className="flex-1">
                       <CardTitle className="text-lg">{task.name}</CardTitle>
-                      <div className="flex gap-2 mt-2">
+                      <div className="flex flex-wrap gap-2 mt-2">
                         {task.tags?.map((tag, idx) => (
                           <Badge 
                             key={idx} 
@@ -309,9 +311,34 @@ export function MarketResearchTab({ tasks, dataInicio }: MarketResearchTabProps)
                     )}
                   </div>
                 </CardHeader>
-                <CardContent>
+                <CardContent className="space-y-4">
+                  {/* Task Details */}
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
+                    <div className="flex items-center gap-2 text-muted-foreground">
+                      <Hash className="h-4 w-4" />
+                      <span>ID: {task.custom_id || task.id.slice(-8)}</span>
+                    </div>
+                    <div className="flex items-center gap-2 text-muted-foreground">
+                      <Calendar className="h-4 w-4" />
+                      <span>Criado: {new Date(parseInt(task.date_created)).toLocaleDateString('pt-BR')}</span>
+                    </div>
+                    {task.due_date && (
+                      <div className="flex items-center gap-2 text-muted-foreground">
+                        <Clock className="h-4 w-4" />
+                        <span>Entrega: {new Date(parseInt(task.due_date)).toLocaleDateString('pt-BR')}</span>
+                      </div>
+                    )}
+                    {task.date_done && (
+                      <div className="flex items-center gap-2 text-muted-foreground">
+                        <CheckCircle className="h-4 w-4 text-green-500" />
+                        <span>Concluído: {new Date(parseInt(task.date_done)).toLocaleDateString('pt-BR')}</span>
+                      </div>
+                    )}
+                  </div>
+                  
+                  {/* Research Info */}
                   {hasResearch ? (
-                    <div className="space-y-3">
+                    <div className="flex items-center justify-between pt-2 border-t">
                       <div className="flex items-center gap-2 text-sm text-muted-foreground">
                         <FileSearch className="h-4 w-4" />
                         <span>{taskResearches.length} pesquisa{taskResearches.length > 1 ? 's' : ''} disponível{taskResearches.length > 1 ? 'eis' : ''}</span>
@@ -325,7 +352,7 @@ export function MarketResearchTab({ tasks, dataInicio }: MarketResearchTabProps)
                       </Button>
                     </div>
                   ) : (
-                    <div className="text-sm text-muted-foreground">
+                    <div className="text-sm text-muted-foreground pt-2 border-t">
                       Pesquisa ainda não disponível
                     </div>
                   )}
