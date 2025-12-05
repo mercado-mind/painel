@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Calendar, Clock, CheckCircle, Hash, FileSearch } from "lucide-react";
+import { FileSearch, Package } from "lucide-react";
 import { toast } from "sonner";
 
 interface Task {
@@ -27,6 +27,18 @@ interface Task {
     name: string;
     tag_fg: string;
     tag_bg: string;
+  }>;
+  list?: {
+    id: string;
+    name: string;
+  };
+  custom_fields?: Array<{
+    name: string;
+    value: any;
+  }>;
+  assignees?: Array<{
+    username: string;
+    email: string;
   }>;
 }
 
@@ -268,77 +280,81 @@ export function MarketResearchTab({ tasks, dataInicio }: MarketResearchTabProps)
           </CardContent>
         </Card>
       ) : (
-        <div className="space-y-4">
+        <div className="grid gap-3">
           {marketResearchTasks.map(task => {
             const taskResearches = getTaskResearches(task);
             const hasResearch = taskResearches.length > 0;
             // Use custom_id for research lookup if available, otherwise use id
             const researchKey = (task.custom_id && researches[task.custom_id]) ? task.custom_id : task.id;
+            
+            // Get quantity of products from custom fields
+            const qntdProdutoField = task.custom_fields?.find(
+              (f) => f.name === "Qntd de produto"
+            );
+            const qntdProduto = qntdProdutoField?.value || "0";
+
+            const formatDate = (timestamp: string | null | undefined) => {
+              if (!timestamp) return "-";
+              return new Date(parseInt(timestamp)).toLocaleDateString("pt-BR");
+            };
 
             return (
-              <Card key={task.id}>
-                <CardHeader>
-                  <div className="flex items-start justify-between">
+              <Card key={task.id} className="hover:shadow-md transition-shadow">
+                <CardContent className="p-4">
+                  <div className="flex items-start justify-between gap-4 mb-3">
                     <div className="flex-1">
-                      <CardTitle className="text-lg">{task.name}</CardTitle>
-                      <div className="flex flex-wrap gap-2 mt-2">
-                        {task.tags?.map((tag, idx) => (
-                          <Badge 
-                            key={idx} 
-                            variant="outline"
-                            style={{ 
-                              backgroundColor: tag.tag_bg + '20',
-                              color: tag.tag_fg,
-                              borderColor: tag.tag_bg
-                            }}
-                          >
-                            {tag.name}
-                          </Badge>
-                        ))}
+                      <h3 className="font-medium text-sm leading-tight mb-2">{task.name}</h3>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge variant="outline" className="text-xs">
+                          {task.list?.name || "Lista desconhecida"}
+                        </Badge>
+                        <Badge variant="secondary" className="text-xs">
+                          ID: {task.custom_id || task.id}
+                        </Badge>
+                        <Badge variant="default" className="text-xs">
+                          <Package className="h-3 w-3 mr-1" />
+                          Qntd Produtos: {qntdProduto}
+                        </Badge>
                       </div>
                     </div>
-                    {task.status && (
-                      <Badge 
-                        variant="outline"
-                        style={{ 
-                          backgroundColor: task.status.color + '20',
-                          color: task.status.color,
-                          borderColor: task.status.color
+                    {task.status ? (
+                      <Badge
+                        className="shrink-0"
+                        style={{
+                          backgroundColor: task.status.color,
+                          color: '#fff'
                         }}
                       >
                         {task.status.status}
                       </Badge>
+                    ) : (
+                      <Badge variant="outline" className="shrink-0">
+                        Sem status
+                      </Badge>
                     )}
                   </div>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  {/* Task Details */}
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
-                    <div className="flex items-center gap-2 text-muted-foreground">
-                      <Hash className="h-4 w-4" />
-                      <span>ID: {task.custom_id || task.id.slice(-8)}</span>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                    <div>
+                      <p className="text-muted-foreground mb-1">Criação</p>
+                      <p className="font-medium">{formatDate(task.date_created)}</p>
                     </div>
-                    <div className="flex items-center gap-2 text-muted-foreground">
-                      <Calendar className="h-4 w-4" />
-                      <span>Criado: {new Date(parseInt(task.date_created)).toLocaleDateString('pt-BR')}</span>
+                    <div>
+                      <p className="text-muted-foreground mb-1">Entrega</p>
+                      <p className="font-medium">{formatDate(task.due_date)}</p>
                     </div>
-                    {task.due_date && (
-                      <div className="flex items-center gap-2 text-muted-foreground">
-                        <Clock className="h-4 w-4" />
-                        <span>Entrega: {new Date(parseInt(task.due_date)).toLocaleDateString('pt-BR')}</span>
-                      </div>
-                    )}
-                    {task.date_done && (
-                      <div className="flex items-center gap-2 text-muted-foreground">
-                        <CheckCircle className="h-4 w-4 text-green-500" />
-                        <span>Concluído: {new Date(parseInt(task.date_done)).toLocaleDateString('pt-BR')}</span>
-                      </div>
-                    )}
+                    <div>
+                      <p className="text-muted-foreground mb-1">Conclusão</p>
+                      <p className="font-medium">{formatDate(task.date_done)}</p>
+                    </div>
+                    <div>
+                      <p className="text-muted-foreground mb-1">Responsável</p>
+                      <p className="font-medium">{task.assignees?.[0]?.username || "-"}</p>
+                    </div>
                   </div>
                   
                   {/* Research Info */}
                   {hasResearch ? (
-                    <div className="flex items-center justify-between pt-2 border-t">
+                    <div className="flex items-center justify-between pt-3 mt-3 border-t">
                       <div className="flex items-center gap-2 text-sm text-muted-foreground">
                         <FileSearch className="h-4 w-4" />
                         <span>{taskResearches.length} pesquisa{taskResearches.length > 1 ? 's' : ''} disponível{taskResearches.length > 1 ? 'eis' : ''}</span>
@@ -352,7 +368,7 @@ export function MarketResearchTab({ tasks, dataInicio }: MarketResearchTabProps)
                       </Button>
                     </div>
                   ) : (
-                    <div className="text-sm text-muted-foreground pt-2 border-t">
+                    <div className="text-sm text-muted-foreground pt-3 mt-3 border-t">
                       Pesquisa ainda não disponível
                     </div>
                   )}
