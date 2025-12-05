@@ -25,6 +25,7 @@ import { MarketResearchTab } from "@/components/MarketResearchTab";
 interface Task {
   id: string;
   name: string;
+  custom_id?: string | null;
   status?: {
     status: string;
     color: string;
@@ -916,47 +917,6 @@ export default function Dashboard() {
                 </>
               )}
 
-              {selectedClientId && tasks.length > 0 && (
-                <Card className="mb-6">
-                  <CardHeader className="flex flex-row items-center justify-between">
-                    <CardTitle className="text-base">
-                      {showAllTasks ? "Filtrar por Período" : "Todas as Tarefas"}
-                    </CardTitle>
-                    <Button
-                      variant={showAllTasks ? "default" : "outline"}
-                      size="sm"
-                      onClick={toggleShowAllTasks}
-                    >
-                      {showAllTasks ? "Voltar" : "Ver Todas as Tarefas"}
-                    </Button>
-                  </CardHeader>
-                  {showAllTasks && (
-                    <CardContent>
-                      <div className="grid gap-4 md:grid-cols-2">
-                        <div className="space-y-2">
-                          <Label htmlFor="start-date">Data Inicial</Label>
-                          <Input
-                            id="start-date"
-                            type="date"
-                            value={dateFilter.start}
-                            onChange={(e) => setDateFilter(prev => ({ ...prev, start: e.target.value }))}
-                          />
-                        </div>
-                        <div className="space-y-2">
-                          <Label htmlFor="end-date">Data Final</Label>
-                          <Input
-                            id="end-date"
-                            type="date"
-                            value={dateFilter.end}
-                            onChange={(e) => setDateFilter(prev => ({ ...prev, end: e.target.value }))}
-                          />
-                        </div>
-                      </div>
-                    </CardContent>
-                  )}
-                </Card>
-              )}
-
               <Tabs defaultValue="todas" className="w-full">
                 <TabsList className="mb-4">
                   <TabsTrigger value="todas">Todas as Tarefas</TabsTrigger>
@@ -964,6 +924,46 @@ export default function Dashboard() {
                 </TabsList>
 
                 <TabsContent value="todas">
+                  {selectedClientId && tasks.length > 0 && (
+                    <Card className="mb-6">
+                      <CardHeader className="flex flex-row items-center justify-between">
+                        <CardTitle className="text-base">
+                          {showAllTasks ? "Filtrar por Período" : "Todas as Tarefas"}
+                        </CardTitle>
+                        <Button
+                          variant={showAllTasks ? "default" : "outline"}
+                          size="sm"
+                          onClick={toggleShowAllTasks}
+                        >
+                          {showAllTasks ? "Voltar" : "Ver Todas as Tarefas"}
+                        </Button>
+                      </CardHeader>
+                      {showAllTasks && (
+                        <CardContent>
+                          <div className="grid gap-4 md:grid-cols-2">
+                            <div className="space-y-2">
+                              <Label htmlFor="start-date">Data Inicial</Label>
+                              <Input
+                                id="start-date"
+                                type="date"
+                                value={dateFilter.start}
+                                onChange={(e) => setDateFilter(prev => ({ ...prev, start: e.target.value }))}
+                              />
+                            </div>
+                            <div className="space-y-2">
+                              <Label htmlFor="end-date">Data Final</Label>
+                              <Input
+                                id="end-date"
+                                type="date"
+                                value={dateFilter.end}
+                                onChange={(e) => setDateFilter(prev => ({ ...prev, end: e.target.value }))}
+                              />
+                            </div>
+                          </div>
+                        </CardContent>
+                      )}
+                    </Card>
+                  )}
                   {loading ? (
                     <div className="space-y-4">
                       {[1, 2, 3].map((i) => (
