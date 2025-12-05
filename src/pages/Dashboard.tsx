@@ -1063,7 +1063,7 @@ export default function Dashboard() {
                 </TabsContent>
 
                 <TabsContent value="pesquisa">
-                  <MarketResearchTab tasks={filteredTasks} />
+                  <MarketResearchTab tasks={tasks} dataInicio={clientData.data_inicio} />
                 </TabsContent>
               </Tabs>
             </>
