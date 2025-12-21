@@ -1,0 +1,483 @@
+import { useState, useEffect } from "react";
+import { supabase } from "@/integrations/supabase/client";
+import { invokeFunction } from "@/lib/supabaseClient";
+import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/useAuth";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Edit, Loader2, Users, Download, Upload, UserPlus, AlertCircle } from "lucide-react";
+import { BulkPricingUpload } from "./BulkPricingUpload";
+import { CreateClientDialog } from "./CreateClientDialog";
+
+interface Client {
+  owner_id: string;
+  ml_user_id: string;
+  ml_user_data: any;
+  client_name: string | null;
+  tax_rate: number | null;
+  data_inicio: string | null;
+  data_conclusao: string | null;
+  anuncios: number | null;
+  pesquisa_mercado: number | null;
+}
+
+export function Clientes() {
+  const { toast } = useToast();
+  const { hasAccess, role, loading: authLoading } = useAuth();
+  const [clients, setClients] = useState<Client[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [editDialogOpen, setEditDialogOpen] = useState(false);
+  const [selectedClient, setSelectedClient] = useState<Client | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editTaxRate, setEditTaxRate] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
+  const [selectedClientOwnerId, setSelectedClientOwnerId] = useState<string | null>(null);
+  const [selectedClientName, setSelectedClientName] = useState<string | null>(null);
+  const [createClientDialogOpen, setCreateClientDialogOpen] = useState(false);
+
+  useEffect(() => {
+    loadClients();
+  }, []);
+
+  const loadClients = async () => {
+    setLoading(true);
+    try {
+      console.log("Iniciando carregamento de clientes...");
+      const { data, error } = await invokeFunction("ml-get-all-accounts");
+
+      console.log("Resposta da função:", { data, error });
+
+      if (error) {
+        console.error("Erro retornado pela função:", error);
+        throw error;
+      }
+
+      if (data?.accounts) {
+        console.log(`${data.accounts.length} clientes carregados`);
+        setClients(data.accounts);
+      } else {
+        console.log("Nenhuma conta retornada");
+        setClients([]);
+      }
+    } catch (error: any) {
+      console.error("Error loading clients:", error);
+      toast({
+        title: "Erro ao carregar clientes",
+        description: error.message || "Erro desconhecido ao carregar clientes",
+        variant: "destructive",
+      });
+      setClients([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleEdit = (client: Client) => {
+    setSelectedClient(client);
+    setEditName(client.client_name || client.ml_user_data?.nickname || "");
+    setEditTaxRate(client.tax_rate?.toString() || "0");
+    setEditDialogOpen(true);
+  };
+
+  const handleSave = async () => {
+    if (!selectedClient) return;
+
+    const taxRate = parseFloat(editTaxRate);
+    if (isNaN(taxRate) || taxRate < 0 || taxRate > 100) {
+      toast({
+        title: "Erro",
+        description: "A alíquota deve ser um número entre 0 e 100",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const { error } = await invokeFunction("ml-update-client", {
+        body: {
+          owner_id: selectedClient.owner_id,
+          client_name: editName,
+          tax_rate: taxRate,
+        },
+      });
+
+      if (error) throw error;
+
+      toast({
+        title: "Sucesso!",
+        description: "Cliente atualizado com sucesso",
+      });
+
+      setEditDialogOpen(false);
+      await loadClients();
+      
+      // Notify other components that client data was updated
+      window.dispatchEvent(new Event('clients-updated'));
+    } catch (error: any) {
+      console.error("Error updating client:", error);
+      toast({
+        title: "Erro ao atualizar cliente",
+        description: error.message,
+        variant: "destructive",
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const getDisplayName = (client: Client) => {
+    return client.client_name || client.ml_user_data?.nickname || "Sem nome";
+  };
+
+  const handleExportPricing = async (client: Client) => {
+    setExporting(true);
+    try {
+      // Buscar dados de precificação do cliente
+      const { data: pricingData, error } = await supabase
+        .from('item_pricing')
+        .select('*')
+        .eq('owner_id', client.owner_id);
+
+      if (error) throw error;
+
+      if (!pricingData || pricingData.length === 0) {
+        toast({
+          title: "Sem dados",
+          description: "Este cliente não possui dados de precificação",
+          variant: "destructive",
+        });
+        return;
+      }
+
+      // Preparar dados no formato de matriz bidimensional para Google Sheets
+      const headers = [
+        'MLB',
+        'Custo do Produto (R$)',
+        'Preço Final (R$)',
+        'Taxa ML (R$)',
+        'Frete (R$)',
+        'Imposto (R$)',
+        'Lucro (R$)',
+        'Margem (%)',
+        'Data de Criação'
+      ];
+
+      const rows = pricingData.map(item => [
+        item.item_id,
+        item.cost_price?.toFixed(2) || '0.00',
+        item.final_price?.toFixed(2) || '0.00',
+        item.ml_fee?.toFixed(2) || '0.00',
+        item.shipping_cost?.toFixed(2) || '0.00',
+        item.tax_amount?.toFixed(2) || '0.00',
+        item.profit?.toFixed(2) || '0.00',
+        item.profit_margin?.toFixed(2) || '0.00',
+        new Date(item.created_at).toLocaleDateString('pt-BR')
+      ]);
+
+      // Matriz bidimensional com headers + dados
+      const sheetData = [headers, ...rows];
+
+      // Chamar edge function para criar planilha no Google Sheets
+      const { data: result, error: exportError } = await invokeFunction('export-google-sheets', {
+        body: { data: sheetData }
+      });
+
+      if (exportError) throw exportError;
+
+      if (result?.success && result?.spreadsheet_link) {
+        toast({
+          title: "Planilha criada com sucesso!",
+          description: "Abrindo planilha no Google Sheets...",
+        });
+        
+        // Abrir planilha em nova aba
+        window.open(result.spreadsheet_link, '_blank');
+      } else {
+        throw new Error(result?.error || 'Erro ao criar planilha');
+      }
+    } catch (error: any) {
+      console.error("Error exporting pricing:", error);
+      toast({
+        title: "Erro ao exportar",
+        description: error.message,
+        variant: "destructive",
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  // Verificar permissão de acesso
+  if (authLoading) {
+    return (
+      <div className="flex flex-col items-center justify-center h-[500px] space-y-4">
+        <Loader2 className="h-12 w-12 animate-spin text-primary" />
+        <div className="text-center space-y-2">
+          <p className="text-lg font-medium">Carregando...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!hasAccess(['admin', 'funcionario'])) {
+    return (
+      <Card>
+        <CardContent className="flex flex-col items-center justify-center h-[500px] space-y-4">
+          <AlertCircle className="h-16 w-16 text-destructive" />
+          <div className="text-center space-y-2">
+            <p className="text-lg font-medium">Acesso Negado</p>
+            <p className="text-sm text-muted-foreground">
+              Você não tem permissão para acessar esta seção
+            </p>
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  if (loading) {
+    return (
+      <div className="flex flex-col items-center justify-center h-[500px] space-y-4">
+        <Loader2 className="h-12 w-12 animate-spin text-primary" />
+        <div className="text-center space-y-2">
+          <p className="text-lg font-medium">Carregando clientes...</p>
+          <p className="text-sm text-muted-foreground">Por favor, aguarde</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <Card>
+        <CardHeader>
+            <div className="flex items-center justify-between">
+            <div className="flex flex-col gap-1">
+              <CardTitle className="flex items-center gap-2">
+                <Users className="h-5 w-5" />
+                Gerenciamento de Clientes
+              </CardTitle>
+              {selectedClientName && (
+                <p className="text-sm text-muted-foreground">
+                  Cliente selecionado: {selectedClientName}
+                </p>
+              )}
+            </div>
+            <div className="flex gap-2">
+              <Button
+                onClick={() => setCreateClientDialogOpen(true)}
+                className="gap-2"
+                variant="default"
+              >
+                <UserPlus className="h-4 w-4" />
+                Cadastrar Cliente
+              </Button>
+              <Button
+                onClick={() => {
+                  if (!selectedClientOwnerId) {
+                    toast({
+                      title: "Selecione um cliente",
+                      description: "Clique em uma linha da tabela para selecionar o cliente",
+                      variant: "destructive",
+                    });
+                    return;
+                  }
+                  setUploadDialogOpen(true);
+                }}
+                className="gap-2"
+                variant="outline"
+                disabled={clients.length === 0}
+              >
+                <Upload className="h-4 w-4" />
+                Upload de Planilha
+              </Button>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent>
+          {clients.length === 0 ? (
+            <div className="flex flex-col items-center justify-center h-[300px] space-y-4 border-2 border-dashed rounded-lg">
+              <Users className="h-16 w-16 text-muted-foreground/50" />
+              <div className="text-center space-y-2">
+                <p className="text-lg font-medium">Nenhum cliente encontrado</p>
+                <p className="text-sm text-muted-foreground">
+                  Não há clientes cadastrados no momento
+                </p>
+              </div>
+            </div>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Nome</TableHead>
+                  <TableHead>ML User ID</TableHead>
+                  <TableHead>Email</TableHead>
+                  <TableHead>Alíquota (%)</TableHead>
+                  <TableHead>Data Início</TableHead>
+                  <TableHead>Data Fim</TableHead>
+                  <TableHead>Anúncios</TableHead>
+                  <TableHead>Pesquisa</TableHead>
+                  <TableHead className="text-right">Ações</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {clients.map((client) => (
+                <TableRow 
+                  key={client.owner_id}
+                  className="cursor-pointer hover:bg-muted/50"
+                  onClick={() => {
+                    setSelectedClientOwnerId(client.owner_id);
+                    setSelectedClientName(getDisplayName(client));
+                  }}
+                >
+                  <TableCell className="font-medium">
+                    {getDisplayName(client)}
+                    {selectedClientOwnerId === client.owner_id && (
+                      <span className="ml-2 text-xs text-primary">(Selecionado)</span>
+                    )}
+                  </TableCell>
+                  <TableCell>{client.ml_user_id}</TableCell>
+                  <TableCell>{client.ml_user_data?.email || "N/A"}</TableCell>
+                  <TableCell>{client.tax_rate?.toFixed(2) || "0.00"}%</TableCell>
+                  <TableCell>
+                    {client.data_inicio 
+                      ? new Date(client.data_inicio).toLocaleDateString('pt-BR') 
+                      : "N/A"}
+                  </TableCell>
+                  <TableCell>
+                    {client.data_conclusao 
+                      ? new Date(client.data_conclusao).toLocaleDateString('pt-BR') 
+                      : "N/A"}
+                  </TableCell>
+                  <TableCell>{client.anuncios || 0}</TableCell>
+                  <TableCell>{client.pesquisa_mercado || 0}</TableCell>
+                  <TableCell className="text-right">
+                    <div className="flex items-center justify-end gap-2">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleExportPricing(client);
+                        }}
+                        disabled={exporting}
+                        title="Exportar Precificação"
+                      >
+                        {exporting ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Download className="h-4 w-4" />
+                        )}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleEdit(client);
+                        }}
+                      >
+                        <Edit className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+
+      <Dialog open={editDialogOpen} onOpenChange={setEditDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Editar Cliente</DialogTitle>
+            <DialogDescription>
+              Atualize as informações do cliente
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-4">
+            <div className="space-y-2">
+              <Label htmlFor="name">Nome do Cliente</Label>
+              <Input
+                id="name"
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                placeholder="Digite o nome do cliente"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="tax">Alíquota de Imposto (%)</Label>
+              <Input
+                id="tax"
+                type="number"
+                min="0"
+                max="100"
+                step="0.01"
+                value={editTaxRate}
+                onChange={(e) => setEditTaxRate(e.target.value)}
+                placeholder="0.00"
+              />
+              <p className="text-sm text-muted-foreground">
+                Valor entre 0 e 100
+              </p>
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => setEditDialogOpen(false)}
+              disabled={saving}
+            >
+              Cancelar
+            </Button>
+            <Button onClick={handleSave} disabled={saving}>
+              {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Salvar
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {selectedClientOwnerId && (
+        <BulkPricingUpload
+          open={uploadDialogOpen}
+          onOpenChange={setUploadDialogOpen}
+          clientOwnerId={selectedClientOwnerId}
+          clientName={selectedClientName || ""}
+        />
+      )}
+
+      <CreateClientDialog
+        open={createClientDialogOpen}
+        onOpenChange={setCreateClientDialogOpen}
+        onSuccess={loadClients}
+      />
+    </div>
+  );
+}

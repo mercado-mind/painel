@@ -1,0 +1,45 @@
+import { Toaster } from "@/components/ui/toaster";
+import { Toaster as Sonner } from "@/components/ui/sonner";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { BrowserRouter, Routes, Route } from "react-router-dom";
+import Index from "./pages/Index";
+import Login from "./pages/Login";
+import Admin from "./pages/Admin";
+import Dashboard from "./pages/Dashboard";
+import ClientePricing from "./pages/ClientePricing";
+import Log from "./pages/Log";
+import Obrigado from "./pages/Obrigado";
+import MlbCallback from "./pages/MlbCallback";
+import AutorizarML from "./pages/AutorizarML";
+import NotFound from "./pages/NotFound";
+import { MarketResearchDetails } from "./components/MarketResearchDetails";
+
+const queryClient = new QueryClient();
+
+const App = () => (
+  <QueryClientProvider client={queryClient}>
+    <TooltipProvider>
+      <Toaster />
+      <Sonner />
+      <BrowserRouter>
+        <Routes>
+          <Route path="/" element={<Index />} />
+          <Route path="/login" element={<Login />} />
+          <Route path="/admin" element={<Admin />} />
+          <Route path="/dashboard" element={<Dashboard />} />
+          <Route path="/pricing" element={<ClientePricing />} />
+          <Route path="/log" element={<Log />} />
+          <Route path="/autorizar-ml" element={<AutorizarML />} />
+          <Route path="/obrigado" element={<Obrigado />} />
+          <Route path="/mlb/callback" element={<MlbCallback />} />
+          <Route path="/pesquisa-mercado/:id" element={<MarketResearchDetails />} />
+          {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
+          <Route path="*" element={<NotFound />} />
+        </Routes>
+      </BrowserRouter>
+    </TooltipProvider>
+  </QueryClientProvider>
+);
+
+export default App;

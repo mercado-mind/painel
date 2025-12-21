@@ -1,0 +1,19 @@
+project_id = "cesatohbarlbsfohtedh"
+
+[functions.ml-oauth-callback]
+verify_jwt = false
+
+[functions.ml-callback]
+verify_jwt = false
+
+[functions.clickup-webhook]
+verify_jwt = false
+
+[functions.market-research-callback]
+verify_jwt = false
+
+[functions.receive-pricing]
+verify_jwt = false
+
+[functions.admin-reset-password]
+verify_jwt = false
