@@ -1,6 +1,7 @@
 import { TaskTypeSelector } from "@/components/TaskTypeSelector";
 import { MarketResearchTypeSelector } from "@/components/MarketResearchTypeSelector";
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { AppSidebar } from "@/components/AppSidebar";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { useAuth } from "@/hooks/useAuth";
@@ -56,6 +57,13 @@ interface Task {
 
 export default function Dashboard() {
   const { user, role, loading: authLoading } = useAuth();
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (!authLoading && !user) {
+      navigate("/login");
+    }
+  }, [user, authLoading, navigate]);
 
   // Use dashboard cache for clients
   const { data: dashboardData, isLoading: dashboardLoading, refetchDashboard } = useDashboardCache(

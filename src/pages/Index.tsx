@@ -63,6 +63,14 @@ interface ItemPromotion {
 
 const Index = () => {
   const { user, role, loading: authLoading, signOut, hasAccess } = useAuth();
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (!authLoading && !user) {
+      navigate("/login");
+    }
+  }, [user, authLoading, navigate]);
+
   const [authStatus, setAuthStatus] = useState<"not_connected" | "success" | "failed">("not_connected");
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [campaignsData, setCampaignsData] = useState<CampaignsData | null>(null);
@@ -89,7 +97,6 @@ const Index = () => {
     localStorage.getItem("selectedOwnerId")
   );
   const { toast } = useToast();
-  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
   // Use cache hook for listings
@@ -100,6 +107,8 @@ const Index = () => {
     refetchListings,
     invalidateListings
   } = useListingsCache(selectedOwnerId, !!user && !!selectedOwnerId);
+
+
 
   // Set authStatus to success when listings are loaded successfully
   useEffect(() => {
@@ -118,6 +127,14 @@ const Index = () => {
       fetchItemPromotions(listings);
     }
   }, [listings, selectedOwnerId]);
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+      </div>
+    );
+  }
 
   // Helper function to fetch real prices for items
   const fetchRealPrices = async (items: ListingItem[], ownerId: string): Promise<ListingItem[]> => {
