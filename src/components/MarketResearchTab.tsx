@@ -103,7 +103,7 @@ export function MarketResearchTab({ tasks, dataInicio }: MarketResearchTabProps)
   console.log('[MarketResearchTab] dataInicio:', dataInicio);
 
   // Filter tasks with "pesquisa de mercado" tag
-  const allMarketResearchTasks = tasks.filter(task => 
+  const allMarketResearchTasks = tasks.filter(task =>
     task.tags?.some(tag => tag.name.toLowerCase().includes("pesquisa de mercado"))
   );
 
@@ -182,10 +182,10 @@ export function MarketResearchTab({ tasks, dataInicio }: MarketResearchTabProps)
         }
         researchMap[research.clickup_task_id].push(research);
       });
-      
+
       console.log('[MarketResearchTab] Research map keys (clickup_task_ids):', Object.keys(researchMap));
       console.log('[MarketResearchTab] Sample research data:', data?.[0]);
-      
+
       setResearches(researchMap);
     } catch (error) {
       console.error("Error loading researches:", error);
@@ -286,7 +286,7 @@ export function MarketResearchTab({ tasks, dataInicio }: MarketResearchTabProps)
             const hasResearch = taskResearches.length > 0;
             // Use custom_id for research lookup if available, otherwise use id
             const researchKey = (task.custom_id && researches[task.custom_id]) ? task.custom_id : task.id;
-            
+
             // Get quantity of products from custom fields
             const qntdProdutoField = task.custom_fields?.find(
               (f) => f.name === "Qntd de produto"
@@ -351,7 +351,7 @@ export function MarketResearchTab({ tasks, dataInicio }: MarketResearchTabProps)
                       <p className="font-medium">{task.assignees?.[0]?.username || "-"}</p>
                     </div>
                   </div>
-                  
+
                   {/* Research Info */}
                   {hasResearch ? (
                     <div className="flex items-center justify-between pt-3 mt-3 border-t">
@@ -359,8 +359,8 @@ export function MarketResearchTab({ tasks, dataInicio }: MarketResearchTabProps)
                         <FileSearch className="h-4 w-4" />
                         <span>{taskResearches.length} pesquisa{taskResearches.length > 1 ? 's' : ''} disponível{taskResearches.length > 1 ? 'eis' : ''}</span>
                       </div>
-                      <Button 
-                        variant="outline" 
+                      <Button
+                        variant="outline"
                         size="sm"
                         onClick={() => openResearchList(researchKey)}
                       >
@@ -387,29 +387,42 @@ export function MarketResearchTab({ tasks, dataInicio }: MarketResearchTabProps)
           <ScrollArea className="max-h-[60vh]">
             {selectedTaskId && researches[selectedTaskId] && (
               <div className="space-y-3 pr-4">
-                {researches[selectedTaskId].map(research => (
-                  <Card 
-                    key={research.id}
-                    className="cursor-pointer hover:bg-muted/50 transition-colors"
-                    onClick={() => openResearchDetails(research.id)}
-                  >
-                    <CardHeader className="pb-3">
-                      <CardTitle className="text-base">{research.query}</CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                      <div className="space-y-2 text-sm">
-                        {research.specialist_review && (
-                          <p className="text-muted-foreground line-clamp-2">
-                            {research.specialist_review}
+                {researches[selectedTaskId].map(research => {
+                  const result = research.research_data?.research_result?.toLowerCase();
+                  let cardStyle = "cursor-pointer hover:bg-muted/50 transition-colors";
+
+                  if (result === 'sim') {
+                    cardStyle = "cursor-pointer bg-green-50 hover:bg-green-100 border-green-200 transition-colors";
+                  } else if (result === 'não' || result === 'nao') {
+                    cardStyle = "cursor-pointer bg-red-50 hover:bg-red-100 border-red-200 transition-colors";
+                  } else if (result) {
+                    cardStyle = "cursor-pointer bg-yellow-50 hover:bg-yellow-100 border-yellow-200 transition-colors";
+                  }
+
+                  return (
+                    <Card
+                      key={research.id}
+                      className={cardStyle}
+                      onClick={() => openResearchDetails(research.id)}
+                    >
+                      <CardHeader className="pb-3">
+                        <CardTitle className="text-base">{research.query}</CardTitle>
+                      </CardHeader>
+                      <CardContent>
+                        <div className="space-y-2 text-sm">
+                          {research.specialist_review && (
+                            <p className="text-muted-foreground line-clamp-2">
+                              {research.specialist_review}
+                            </p>
+                          )}
+                          <p className="text-xs text-muted-foreground">
+                            {new Date(research.timestamp).toLocaleString('pt-BR')}
                           </p>
-                        )}
-                        <p className="text-xs text-muted-foreground">
-                          {new Date(research.timestamp).toLocaleString('pt-BR')}
-                        </p>
-                      </div>
-                    </CardContent>
-                  </Card>
-                ))}
+                        </div>
+                      </CardContent>
+                    </Card>
+                  );
+                })}
               </div>
             )}
           </ScrollArea>
