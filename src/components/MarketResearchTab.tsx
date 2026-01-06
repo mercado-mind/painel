@@ -110,7 +110,7 @@ export function MarketResearchTab({ tasks, dataInicio }: MarketResearchTabProps)
   console.log('[MarketResearchTab] Tasks with "pesquisa de mercado" tag:', allMarketResearchTasks.length);
   console.log('[MarketResearchTab] Task IDs (id and custom_id):', allMarketResearchTasks.map(t => ({ id: t.id, custom_id: t.custom_id, name: t.name })));
 
-  // Apply period filter to tasks
+  // Apply period filter to taskss
   const getFilteredTasks = () => {
     if (showAllResearches) {
       // Apply date filter if set
