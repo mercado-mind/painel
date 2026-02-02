@@ -19,19 +19,19 @@ export default function Login() {
       const {
         data: { session },
       } = await supabase.auth.getSession();
-       if (session) {
-         const { data: roleData } = await supabase
-           .from("user_roles")
-           .select("role")
-           .eq("user_id", session.user.id)
-           .single();
- 
-         if (roleData?.role === "admin" || roleData?.role === "funcionario") {
-           navigate("/");
-         } else if (roleData?.role === "cliente") {
-           navigate("/pricing");
-         }
-       }
+      if (session) {
+        const { data: roleData } = await supabase
+          .from("user_roles")
+          .select("role")
+          .eq("user_id", session.user.id)
+          .single();
+
+        if (roleData?.role === "admin" || roleData?.role === "funcionario") {
+          navigate("/");
+        } else if (roleData?.role === "cliente") {
+          navigate("/pricing");
+        }
+      }
     };
     checkAuth();
   }, [navigate]);
@@ -41,12 +41,32 @@ export default function Login() {
     setLoading(true);
 
     try {
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email,
-        password,
+      // Usando o wrapper da API para ocultar a URL do Supabase no Network tab (exceto o init da session)
+      const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
+
+      const response = await fetch(`${apiUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ email, password })
       });
 
-      if (error) throw error;
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || "Erro ao fazer login");
+      }
+
+      // Precisamos sincronizar a sessão no cliente também para que RLS funcione
+      // O backend retornou a sessão, vamos setar localmente
+      if (data.session) {
+        const { error: sessionError } = await supabase.auth.setSession({
+          access_token: data.session.access_token,
+          refresh_token: data.session.refresh_token,
+        });
+        if (sessionError) console.error("Erro ao setar sessão local:", sessionError);
+      }
 
       if (data.user) {
         const { data: roleData, error: roleError } = await supabase
@@ -88,7 +108,7 @@ export default function Login() {
         </CardHeader>
         <CardContent>
           <form onSubmit={handleLogin} className="space-y-4">
-            
+
             <div className="space-y-2">
               <label htmlFor="email" className="text-sm font-medium">
                 Email
@@ -130,6 +150,17 @@ export default function Login() {
             <Button type="submit" className="w-full" disabled={loading}>
               {loading ? "Entrando..." : "Entrar"}
             </Button>
+
+            <div className="text-center mt-4">
+              <button
+                type="button"
+                onClick={() => navigate('/forgot-password')}
+                className="text-sm text-primary hover:underline"
+                disabled={loading}
+              >
+                Esqueci minha senha
+              </button>
+            </div>
           </form>
         </CardContent>
       </Card>

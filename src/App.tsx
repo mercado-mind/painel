@@ -12,6 +12,8 @@ import Log from "./pages/Log";
 import Obrigado from "./pages/Obrigado";
 import MlbCallback from "./pages/MlbCallback";
 import AutorizarML from "./pages/AutorizarML";
+import ResetPassword from "./pages/ResetPassword";
+import ForgotPassword from "./pages/ForgotPassword";
 import NotFound from "./pages/NotFound";
 import { MarketResearchDetails } from "./components/MarketResearchDetails";
 
@@ -31,6 +33,8 @@ const App = () => (
           <Route path="/pricing" element={<ClientePricing />} />
           <Route path="/log" element={<Log />} />
           <Route path="/autorizar-ml" element={<AutorizarML />} />
+          <Route path="/forgot-password" element={<ForgotPassword />} />
+          <Route path="/reset-password" element={<ResetPassword />} />
           <Route path="/obrigado" element={<Obrigado />} />
           <Route path="/mlb/callback" element={<MlbCallback />} />
           <Route path="/pesquisa-mercado/:id" element={<MarketResearchDetails />} />

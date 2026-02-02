@@ -368,7 +368,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const loadAllCampaigns = async () => {
     setLoadingAllCampaigns(true);
     try {
-      const { data, error } = await invokeFunction("ml-get-all-campaigns", {
+      const { data, error } = await invokeFunction("ml-get-campaigns", {
         body: { owner_id: selectedOwnerId }
       });
 
@@ -2300,9 +2300,9 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
               <Card key={item.id} className="p-4 relative overflow-hidden">
                 {/* Status color bar */}
                 <div className={`absolute left-0 top-0 bottom-0 w-1 ${item.status === 'active' ? 'bg-green-500' :
-                    item.status === 'paused' ? 'bg-yellow-500' :
-                      item.status === 'closed' ? 'bg-red-500' :
-                        'bg-gray-300'
+                  item.status === 'paused' ? 'bg-yellow-500' :
+                    item.status === 'closed' ? 'bg-red-500' :
+                      'bg-gray-300'
                   }`} />
 
                 <div className="flex items-center gap-4 pl-2">
@@ -2382,9 +2382,9 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                               <div className="flex items-center gap-1">
                                 <span
                                   className={`text-sm font-bold cursor-pointer hover:text-primary transition-colors ${item.price &&
-                                      Math.abs(itemPricingData[item.id].final_price - item.price) > 0.01
-                                      ? 'text-yellow-600'
-                                      : 'text-green-600'
+                                    Math.abs(itemPricingData[item.id].final_price - item.price) > 0.01
+                                    ? 'text-yellow-600'
+                                    : 'text-green-600'
                                     }`}
                                   onClick={() => {
                                     setEditingCostItemId(item.id);

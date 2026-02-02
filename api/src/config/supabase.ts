@@ -1,0 +1,23 @@
+import { createClient } from "@supabase/supabase-js";
+import dotenv from "dotenv";
+
+dotenv.config();
+
+const supabaseUrl = process.env.SUPABASE_URL || "";
+const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+
+const supabaseAnonKey = process.env.SUPABASE_ANON_KEY || "";
+
+if (!supabaseUrl || !supabaseKey) {
+    console.warn("⚠️  Aviso: SUPABASE_URL ou SUPABASE_SERVICE_ROLE_KEY não definidos no .env");
+}
+
+if (!supabaseAnonKey) {
+    console.warn("⚠️  Aviso: SUPABASE_ANON_KEY não definido no .env");
+}
+
+// Cliente Admin (Service Role) - Para operações de banco sem RLS
+export const supabase = createClient(supabaseUrl, supabaseKey);
+
+// Cliente Anon (Public) - Para login e operações públicas
+export const supabaseAnon = createClient(supabaseUrl, supabaseAnonKey);

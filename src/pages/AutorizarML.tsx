@@ -4,16 +4,22 @@ import { ExternalLink, Shield } from "lucide-react";
 
 export default function AutorizarML() {
   const handleAuthorize = async () => {
-    const clientId = "7078539183895729";
-    const redirectUri = "https://cesatohbarlbsfohtedh.supabase.co/functions/v1/ml-oauth-callback";
-    
-    // Generate a valid UUID for owner_id
-    const state = crypto.randomUUID();
-    
-    const authUrl = `https://auth.mercadolivre.com.br/authorization?response_type=code&client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&state=${state}`;
-    
-    // Redirect to ML authorization
-    window.location.href = authUrl;
+    try {
+      // Usar variável de ambiente para a URL da API, fallback para localhost
+      // Em produção, isso deve apontar para o domínio real do backend
+      const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
+
+      const response = await fetch(`${apiUrl}/api/auth/ml/init`);
+      if (!response.ok) throw new Error("Falha ao iniciar autenticação");
+
+      const data = await response.json();
+      if (data.url) {
+        window.location.href = data.url;
+      }
+    } catch (error) {
+      console.error("Erro ao conectar:", error);
+      alert("Erro ao iniciar conexão com Mercado Livre. Verifique se o backend está rodando.");
+    }
   };
 
   return (
@@ -39,8 +45,8 @@ export default function AutorizarML() {
             </ul>
           </div>
 
-          <Button 
-            onClick={handleAuthorize} 
+          <Button
+            onClick={handleAuthorize}
             className="w-full"
             size="lg"
           >
