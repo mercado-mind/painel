@@ -214,18 +214,9 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     loadItemPricingData();
   }, [selectedOwnerId]);
 
-  // Fetch real prices when listings change
   useEffect(() => {
-    const fetchPrices = async () => {
-      if (listings.length > 0 && selectedOwnerId) {
-        const updatedListings = await fetchRealPrices(listings, selectedOwnerId);
-        setListingsWithPrices(updatedListings);
-      } else {
-        setListingsWithPrices(listings);
-      }
-    };
-    fetchPrices();
-  }, [listings, selectedOwnerId]);
+    setListingsWithPrices(listings);
+  }, [listings]);
 
   const fetchRealPrices = async (items: ListingItem[], ownerId: string): Promise<ListingItem[]> => {
     try {
@@ -328,10 +319,11 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const loadCurrentAccount = async () => {
     try {
       console.log('[pricing] Loading account for owner_id:', selectedOwnerId);
-      const { data, error } = await invokeFunction('ml-get-all-accounts');
 
-      if (error) throw error;
+      const { apiRequest } = await import("@/lib/api");
+      const data = await apiRequest('/api/ml/accounts');
 
+      // data já retorna { accounts: [...] }
       const account = data?.accounts?.find((a: any) => a.owner_id === selectedOwnerId) || null;
       console.log('[pricing] Total accounts:', data?.accounts?.length, 'Found account:', !!account, 'Tax rate:', account?.tax_rate);
 

@@ -121,12 +121,14 @@ const Index = () => {
     }
   }, [selectedOwnerId, listings, isLoadingListings, isError]);
 
-  // Fetch promotions when listings change
+  // No longer fetching promotions for ALL items on load to avoid performance death
+  /*
   useEffect(() => {
     if (listings.length > 0 && selectedOwnerId) {
       fetchItemPromotions(listings);
     }
   }, [listings, selectedOwnerId]);
+  */
 
   if (authLoading) {
     return (
@@ -211,10 +213,10 @@ const Index = () => {
     setSelectedOwnerId(ownerId);
     localStorage.setItem("selectedOwnerId", ownerId);
 
-    // Reset data and invalidate cache for new account
+    // Reset data for new account
     setItemPromotions(new Map());
     setAuthStatus("not_connected");
-    invalidateListings();
+    // Removed invalidateListings() to keep cache for fast switching
   };
 
   const handleLogout = async () => {

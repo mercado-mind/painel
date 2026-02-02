@@ -56,18 +56,13 @@ export const useListingsCache = (ownerId: string | null, enabled: boolean = true
     queryFn: async () => {
       if (!ownerId) throw new Error("Owner ID is required");
 
-      const { data, error } = await invokeFunction("ml-get-listings", {
-        body: { owner_id: ownerId },
-      });
+      // Use Backend API
+      const { apiRequest } = await import("@/lib/api");
+      const data = await apiRequest(`/api/ml/listings?owner_id=${ownerId}`);
 
-      if (error) throw error;
-
-      if (data.items) {
-        const itemsWithPrices = await fetchRealPrices(data.items, ownerId);
-        return itemsWithPrices;
-      }
-
-      return [];
+      // Adaptation: Backend returns { results: [...] }, Frontend expects { items: [...] }
+      const items = data.results || [];
+      return items;
     },
     enabled: enabled && !!ownerId,
     staleTime: 5 * 60 * 1000, // 5 minutes

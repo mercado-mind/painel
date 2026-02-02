@@ -34,7 +34,7 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
   const [showPassword, setShowPassword] = useState(false);
   const [accounts, setAccounts] = useState<any[]>([]);
   const [folders, setFolders] = useState<Array<{ id: string; name: string }>>([]);
-  
+
   const [formData, setFormData] = useState({
     name: "",
     email: "",
@@ -58,8 +58,9 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
 
   const loadAccounts = async () => {
     try {
-      const { data, error } = await invokeFunction('ml-get-all-accounts');
-      if (error) throw error;
+      const { apiRequest } = await import("@/lib/api");
+      const data = await apiRequest("/api/ml/accounts");
+
       setAccounts(data?.accounts || []);
     } catch (error) {
       console.error("Error loading accounts:", error);
@@ -123,7 +124,7 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
         data_inicio: formData.dataInicio || null,
         data_conclusao: formData.dataConclusao || null,
       };
-      
+
       const { data, error } = await invokeFunction('create-employee', {
         body: requestBody,
       });

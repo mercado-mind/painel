@@ -50,7 +50,7 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId }: AccountSwit
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('clients-updated', handleClientsUpdated);
-    
+
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('clients-updated', handleClientsUpdated);
@@ -59,26 +59,25 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId }: AccountSwit
 
   const fetchAccounts = async () => {
     try {
-      const { data, error } = await invokeFunction("ml-get-all-accounts");
-
-      if (error) {
-        // Se for erro de autenticação, não mostra toast (usuário será redirecionado)
-        if (error.message?.includes('Sessão expirada') || error.message?.includes('Não autenticado')) {
-          console.error('[AccountSwitcher] Auth error, user will be redirected:', error);
-          setAccounts([]);
-          return;
-        }
-        throw error;
-      }
+      const { apiRequest } = await import("@/lib/api");
+      const data = await apiRequest("/api/ml/accounts");
 
       const accounts = data?.accounts || [];
       setAccounts(accounts);
-      
+
       // Se houver contas e nenhuma selecionada, seleciona a primeira
       if (accounts.length > 0 && !currentOwnerId) {
         onAccountChange(accounts[0].owner_id);
       }
     } catch (error: any) {
+      if (
+        error.message?.includes('Sessão expirada') ||
+        error.message?.includes('Não autenticado') ||
+        error.message?.includes('401')
+      ) {
+        setAccounts([]);
+        return;
+      }
       console.error("[AccountSwitcher] Error fetching accounts:", error);
       // Apenas mostra toast para erros não relacionados à autenticação
       if (!error.message?.includes('Sessão') && !error.message?.includes('autenticado')) {

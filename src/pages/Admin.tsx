@@ -118,8 +118,9 @@ export default function Admin() {
 
   const loadAccounts = async () => {
     try {
-      const { data, error } = await invokeFunction('ml-get-all-accounts');
-      if (error) throw error;
+      const { apiRequest } = await import("@/lib/api");
+      const data = await apiRequest("/api/ml/accounts")
+
       setAccounts(data?.accounts || []);
     } catch (error) {
       console.error("Error loading accounts:", error);

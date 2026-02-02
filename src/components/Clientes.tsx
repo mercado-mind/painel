@@ -63,14 +63,11 @@ export function Clientes() {
     setLoading(true);
     try {
       console.log("Iniciando carregamento de clientes...");
-      const { data, error } = await invokeFunction("ml-get-all-accounts");
 
-      console.log("Resposta da função:", { data, error });
+      const { apiRequest } = await import("@/lib/api");
+      const data = await apiRequest("/api/ml/accounts");
 
-      if (error) {
-        console.error("Erro retornado pela função:", error);
-        throw error;
-      }
+      console.log("Resposta da API:", data);
 
       if (data?.accounts) {
         console.log(`${data.accounts.length} clientes carregados`);
@@ -131,7 +128,7 @@ export function Clientes() {
 
       setEditDialogOpen(false);
       await loadClients();
-      
+
       // Notify other components that client data was updated
       window.dispatchEvent(new Event('clients-updated'));
     } catch (error: any) {
@@ -210,7 +207,7 @@ export function Clientes() {
           title: "Planilha criada com sucesso!",
           description: "Abrindo planilha no Google Sheets...",
         });
-        
+
         // Abrir planilha em nova aba
         window.open(result.spreadsheet_link, '_blank');
       } else {
@@ -272,7 +269,7 @@ export function Clientes() {
     <div className="space-y-6">
       <Card>
         <CardHeader>
-            <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between">
             <div className="flex flex-col gap-1">
               <CardTitle className="flex items-center gap-2">
                 <Users className="h-5 w-5" />
@@ -343,67 +340,67 @@ export function Clientes() {
               </TableHeader>
               <TableBody>
                 {clients.map((client) => (
-                <TableRow 
-                  key={client.owner_id}
-                  className="cursor-pointer hover:bg-muted/50"
-                  onClick={() => {
-                    setSelectedClientOwnerId(client.owner_id);
-                    setSelectedClientName(getDisplayName(client));
-                  }}
-                >
-                  <TableCell className="font-medium">
-                    {getDisplayName(client)}
-                    {selectedClientOwnerId === client.owner_id && (
-                      <span className="ml-2 text-xs text-primary">(Selecionado)</span>
-                    )}
-                  </TableCell>
-                  <TableCell>{client.ml_user_id}</TableCell>
-                  <TableCell>{client.ml_user_data?.email || "N/A"}</TableCell>
-                  <TableCell>{client.tax_rate?.toFixed(2) || "0.00"}%</TableCell>
-                  <TableCell>
-                    {client.data_inicio 
-                      ? new Date(client.data_inicio).toLocaleDateString('pt-BR') 
-                      : "N/A"}
-                  </TableCell>
-                  <TableCell>
-                    {client.data_conclusao 
-                      ? new Date(client.data_conclusao).toLocaleDateString('pt-BR') 
-                      : "N/A"}
-                  </TableCell>
-                  <TableCell>{client.anuncios || 0}</TableCell>
-                  <TableCell>{client.pesquisa_mercado || 0}</TableCell>
-                  <TableCell className="text-right">
-                    <div className="flex items-center justify-end gap-2">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleExportPricing(client);
-                        }}
-                        disabled={exporting}
-                        title="Exportar Precificação"
-                      >
-                        {exporting ? (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        ) : (
-                          <Download className="h-4 w-4" />
-                        )}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleEdit(client);
-                        }}
-                      >
-                        <Edit className="h-4 w-4" />
-                      </Button>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
+                  <TableRow
+                    key={client.owner_id}
+                    className="cursor-pointer hover:bg-muted/50"
+                    onClick={() => {
+                      setSelectedClientOwnerId(client.owner_id);
+                      setSelectedClientName(getDisplayName(client));
+                    }}
+                  >
+                    <TableCell className="font-medium">
+                      {getDisplayName(client)}
+                      {selectedClientOwnerId === client.owner_id && (
+                        <span className="ml-2 text-xs text-primary">(Selecionado)</span>
+                      )}
+                    </TableCell>
+                    <TableCell>{client.ml_user_id}</TableCell>
+                    <TableCell>{client.ml_user_data?.email || "N/A"}</TableCell>
+                    <TableCell>{client.tax_rate?.toFixed(2) || "0.00"}%</TableCell>
+                    <TableCell>
+                      {client.data_inicio
+                        ? new Date(client.data_inicio).toLocaleDateString('pt-BR')
+                        : "N/A"}
+                    </TableCell>
+                    <TableCell>
+                      {client.data_conclusao
+                        ? new Date(client.data_conclusao).toLocaleDateString('pt-BR')
+                        : "N/A"}
+                    </TableCell>
+                    <TableCell>{client.anuncios || 0}</TableCell>
+                    <TableCell>{client.pesquisa_mercado || 0}</TableCell>
+                    <TableCell className="text-right">
+                      <div className="flex items-center justify-end gap-2">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleExportPricing(client);
+                          }}
+                          disabled={exporting}
+                          title="Exportar Precificação"
+                        >
+                          {exporting ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <Download className="h-4 w-4" />
+                          )}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleEdit(client);
+                          }}
+                        >
+                          <Edit className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
               </TableBody>
             </Table>
           )}

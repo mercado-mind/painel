@@ -27,15 +27,15 @@ const fetchRealPrices = async (items: ListingItem[], ownerId: string) => {
         body: { owner_id: ownerId, item_id: item.id },
       }).then(({ data }) => {
         const prices = (data as any)?.full_data?.prices as any[] | undefined;
-        
+
         // Find the lowest amount from all prices
         let lowestPrice = item.price;
-        
+
         if (Array.isArray(prices) && prices.length > 0) {
           const amounts = prices
             .map(p => p.amount)
             .filter(amount => typeof amount === 'number' && amount > 0);
-          
+
           if (amounts.length > 0) {
             lowestPrice = Math.min(...amounts);
           }
@@ -83,29 +83,32 @@ export const usePricingCache = (userId: string | null, role: string | null, enab
         .eq('user_id', userId)
         .eq('role', 'cliente')
         .single();
-      
+
       if (roleError || !roleData?.linked_owner_id) {
         throw new Error("Erro ao carregar dados do cliente");
       }
-      
-      const linkedOwnerId = roleData.linked_owner_id;
-      
-      // Load listings
-      const { data: listingsData, error: listingsError } = await invokeFunction("ml-get-listings", {
-        body: { owner_id: linkedOwnerId }
-      });
 
-      if (listingsError) {
+      const linkedOwnerId = roleData.linked_owner_id;
+
+
+      // Load listings using PHP/Node Backend
+      let baseItems: any[] = [];
+      try {
+        const { apiRequest } = await import("@/lib/api");
+        const listingsData = await apiRequest(`/api/ml/listings?owner_id=${linkedOwnerId}`);
+        baseItems = listingsData.results || [];
+      } catch (err) {
+        console.error("Erro ao carregar anúncios do backend:", err);
         throw new Error("Erro ao carregar anúncios");
       }
 
-      const baseItems = listingsData.items || [];
       const itemsWithPrices = await fetchRealPrices(baseItems, linkedOwnerId);
 
-      // Load current account
+      // Load current account using PHP/Node Backend
       let currentAccount = null;
       try {
-        const { data: accountsData } = await invokeFunction('ml-get-all-accounts');
+        const { apiRequest } = await import("@/lib/api");
+        const accountsData = await apiRequest('/api/ml/accounts');
         currentAccount = accountsData?.accounts?.find((a: any) => a.owner_id === linkedOwnerId) || null;
       } catch (error) {
         console.error("Error loading account:", error);
