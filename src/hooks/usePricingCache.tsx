@@ -20,38 +20,28 @@ interface PricingData {
   itemPricingData: Record<string, any>;
 }
 
+interface PriceResponseItem {
+  item_id: string;
+  price: number;
+  original_price: number | null;
+}
+
 const fetchRealPrices = async (items: ListingItem[], ownerId: string) => {
   try {
-    const pricePromises = items.map((item) =>
-      invokeFunction("ml-get-item-price", {
-        body: { owner_id: ownerId, item_id: item.id },
-      }).then(({ data }) => {
-        const prices = (data as any)?.full_data?.prices as any[] | undefined;
+    if (items.length === 0) return items;
 
-        // Find the lowest amount from all prices
-        let lowestPrice = item.price;
+    const { apiPost } = await import("@/lib/api");
 
-        if (Array.isArray(prices) && prices.length > 0) {
-          const amounts = prices
-            .map(p => p.amount)
-            .filter(amount => typeof amount === 'number' && amount > 0);
+    // Buscar preços de todos os itens em uma única requisição batch (MUITO MAIS RÁPIDO!)
+    const itemIds = items.map(item => item.id);
+    const response = await apiPost('/api/ml/prices/batch', {
+      owner_id: ownerId,
+      item_ids: itemIds
+    });
 
-          if (amounts.length > 0) {
-            lowestPrice = Math.min(...amounts);
-          }
-        }
-
-        return {
-          itemId: item.id,
-          price: lowestPrice ?? item.price,
-          original_price: item.original_price,
-        };
-      })
-    );
-
-    const prices = await Promise.all(pricePromises);
+    const prices: PriceResponseItem[] = response.prices || [];
     const priceMap = new Map(
-      prices.map((p) => [p.itemId, { price: p.price, original_price: p.original_price }])
+      prices.map((p) => [p.item_id, { price: p.price, original_price: p.original_price }])
     );
 
     return items.map((item) => {
@@ -96,7 +86,7 @@ export const usePricingCache = (userId: string | null, role: string | null, enab
       try {
         const { apiRequest } = await import("@/lib/api");
         const listingsData = await apiRequest(`/api/ml/listings?owner_id=${linkedOwnerId}`);
-        baseItems = listingsData.results || [];
+        baseItems = listingsData.items || [];
       } catch (err) {
         console.error("Erro ao carregar anúncios do backend:", err);
         throw new Error("Erro ao carregar anúncios");

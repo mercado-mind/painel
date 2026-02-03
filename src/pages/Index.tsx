@@ -99,14 +99,17 @@ const Index = () => {
   const { toast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  // Use cache hook for listings
+  // Use cache hook for listings and pricing
   const {
-    data: listings = [],
+    data,
     isLoading: isLoadingListings,
     isError,
     refetchListings,
     invalidateListings
   } = useListingsCache(selectedOwnerId, !!user && !!selectedOwnerId);
+
+  const listings = data?.items || [];
+  const pricingData = data?.pricing || {};
 
 
 
@@ -138,42 +141,6 @@ const Index = () => {
     );
   }
 
-  // Helper function to fetch real prices for items
-  const fetchRealPrices = async (items: ListingItem[], ownerId: string): Promise<ListingItem[]> => {
-    const itemsWithPrices = await Promise.all(
-      items.map(async (item) => {
-        try {
-          const { data } = await invokeFunction("ml-get-item-price", {
-            body: {
-              item_id: item.id,
-              owner_id: ownerId
-            },
-          });
-
-          const prices = (data as any)?.full_data?.prices as any[] | undefined;
-
-          // Find the lowest amount from all prices
-          let lowestPrice = item.price;
-
-          if (Array.isArray(prices) && prices.length > 0) {
-            const amounts = prices
-              .map(p => p.amount)
-              .filter(amount => typeof amount === 'number' && amount > 0);
-
-            if (amounts.length > 0) {
-              lowestPrice = Math.min(...amounts);
-            }
-          }
-
-          return { ...item, price: lowestPrice ?? item.price };
-        } catch (error) {
-          console.error(`Error fetching price for ${item.id}:`, error);
-        }
-        return item;
-      })
-    );
-    return itemsWithPrices;
-  };
 
   const fetchItemPromotions = async (items: ListingItem[]) => {
     if (!user || !selectedOwnerId || items.length === 0) return;
@@ -518,6 +485,7 @@ const Index = () => {
                   ) : (
                     <AnunciosPromocoes
                       listings={listings}
+                      pricingData={pricingData}
                       selectedOwnerId={selectedOwnerId}
                       onRefresh={refetchListings}
                     />

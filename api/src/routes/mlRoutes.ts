@@ -1,21 +1,42 @@
 import { Router } from "express";
 import { MLListingController } from "../controllers/mlListingController";
 import { MLAccountController } from "../controllers/mlAccountController";
-import { authenticateUser } from "../middlewares/authMiddleware";
+import { MLSkuController } from "../controllers/mlSkuController";
+import { MLPriceController } from "../controllers/mlPriceController";
+import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 
 const router = Router();
 const listingController = new MLListingController();
 const accountController = new MLAccountController();
+const skuController = new MLSkuController();
+const priceController = new MLPriceController();
 
 // Todas as rotas abaixo requerem autenticação
 router.use(authenticateUser);
 
 // Rotas de Listings
 // GET /api/ml/listings
-router.get("/listings", (req, res) => listingController.getListings(req as any, res));
+router.get("/listings", (req, res) => listingController.getListings(req as AuthenticatedRequest, res));
+
+// GET /api/ml/pricing
+router.get("/pricing", (req, res) => listingController.getPricing(req as AuthenticatedRequest, res));
+
+// POST /api/ml/pricing
+router.post("/pricing", (req, res) => listingController.upsertPricing(req as AuthenticatedRequest, res));
+
+// Rotas de SKU
+// GET /api/ml/sku/search
+router.get("/sku/search", (req, res) => skuController.searchBySku(req as AuthenticatedRequest, res));
+
+// Rotas de Preços
+// GET /api/ml/price/:itemId - Buscar preço de um item
+router.get("/price/:itemId", (req, res) => priceController.getItemPrice(req as AuthenticatedRequest, res));
+
+// POST /api/ml/prices/batch - Buscar preços de múltiplos itens (OTIMIZADO)
+router.post("/prices/batch", (req, res) => priceController.getBatchPrices(req as AuthenticatedRequest, res));
 
 // Rotas de Contas
 // GET /api/ml/accounts
-router.get("/accounts", (req, res) => accountController.getAllAccounts(req as any, res));
+router.get("/accounts", (req, res) => accountController.getAllAccounts(req as AuthenticatedRequest, res));
 
 export default router;

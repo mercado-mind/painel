@@ -28,3 +28,19 @@ export async function apiRequest(endpoint: string, options: RequestInit = {}) {
 
     return response.json();
 }
+
+export async function apiGet(endpoint: string, params?: Record<string, string>) {
+    let url = endpoint;
+    if (params) {
+        const queryString = new URLSearchParams(params).toString();
+        url = `${endpoint}?${queryString}`;
+    }
+    return apiRequest(url, { method: 'GET' });
+}
+
+export async function apiPost(endpoint: string, body?: any) {
+    return apiRequest(endpoint, {
+        method: 'POST',
+        body: JSON.stringify(body),
+    });
+}

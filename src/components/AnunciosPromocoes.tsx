@@ -64,11 +64,12 @@ interface ListingItem {
 
 interface AnunciosPromocoesProps {
   listings: ListingItem[];
+  pricingData: Record<string, any>;
   selectedOwnerId: string;
   onRefresh: () => void;
 }
 
-export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: AnunciosPromocoesProps) {
+export function AnunciosPromocoes({ listings, pricingData, selectedOwnerId, onRefresh }: AnunciosPromocoesProps) {
   const { toast } = useToast();
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -181,8 +182,6 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const [editingCostItemId, setEditingCostItemId] = useState<string | null>(null);
   const [editingCostValue, setEditingCostValue] = useState("");
 
-  // Saved pricing data from DB
-  const [itemPricingData, setItemPricingData] = useState<Record<string, any>>({});
   const [currentAccount, setCurrentAccount] = useState<any>(null);
 
   // Add to campaigns dialog states
@@ -208,61 +207,14 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
   const [skuPricingResult, setSkuPricingResult] = useState<any>(null);
   const [skuPricingCalculating, setSkuPricingCalculating] = useState(false);
 
-  // Load current account and pricing data
+  // Load current account data
   useEffect(() => {
     loadCurrentAccount();
-    loadItemPricingData();
   }, [selectedOwnerId]);
 
   useEffect(() => {
     setListingsWithPrices(listings);
   }, [listings]);
-
-  const fetchRealPrices = async (items: ListingItem[], ownerId: string): Promise<ListingItem[]> => {
-    try {
-      const pricePromises = items.map((item) =>
-        invokeFunction("ml-get-item-price", {
-          body: { owner_id: ownerId, item_id: item.id },
-        }).then(({ data }) => {
-          const prices = (data as any)?.full_data?.prices as any[] | undefined;
-
-          // Find the lowest amount from all prices
-          let lowestPrice = item.price;
-
-          if (Array.isArray(prices) && prices.length > 0) {
-            const amounts = prices
-              .map(p => p.amount)
-              .filter(amount => typeof amount === 'number' && amount > 0);
-
-            if (amounts.length > 0) {
-              lowestPrice = Math.min(...amounts);
-            }
-          }
-
-          return {
-            itemId: item.id,
-            price: lowestPrice ?? item.price,
-          };
-        })
-      );
-
-      const prices = await Promise.all(pricePromises);
-      const priceMap = new Map(
-        prices.map((p) => [p.itemId, p.price])
-      );
-
-      return items.map((item) => {
-        const price = priceMap.get(item.id);
-        return {
-          ...item,
-          price: price ?? item.price,
-        };
-      });
-    } catch (error) {
-      console.error("Error fetching real prices:", error);
-      return items;
-    }
-  };
 
   const logAction = async (actionType: string, actionDetails: any) => {
     try {
@@ -338,24 +290,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     }
   };
 
-  const loadItemPricingData = async () => {
-    try {
-      const { data, error } = await supabase
-        .from('item_pricing')
-        .select('*')
-        .eq('owner_id', selectedOwnerId);
 
-      if (error) throw error;
-
-      const pricingMap: Record<string, any> = {};
-      data?.forEach((item) => {
-        pricingMap[item.item_id] = item;
-      });
-      setItemPricingData(pricingMap);
-    } catch (error) {
-      console.error("Error loading pricing data:", error);
-    }
-  };
 
   const loadAllCampaigns = async () => {
     setLoadingAllCampaigns(true);
@@ -798,7 +733,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
       if (showActive && item.status !== 'active') return false;
 
       // Pricing filters
-      const pricingInfo = itemPricingData[item.id];
+      const pricingInfo = pricingData[item.id];
 
       // Price mismatch filter (Preço diferente de Preço Final)
       if (showPriceMismatch) {
@@ -1236,7 +1171,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
   const openPricingDialog = async (item: ListingItem) => {
     setSelectedItemForPricing(item);
-    const savedData = itemPricingData[item.id];
+    const savedData = pricingData[item.id];
     setPricingCost(savedData?.cost_price?.toString() || "");
     setPricingProductPrice(savedData?.final_price?.toString() || "");
     setPricingMargin(null);
@@ -1278,14 +1213,11 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
     setSkuPricingLoading(true);
     try {
-      const { data, error } = await supabase.functions.invoke('ml-get-items-by-sku', {
-        body: {
-          owner_id: selectedOwnerId,
-          sku: skuPricingInput.trim()
-        }
+      const { apiGet } = await import("@/lib/api");
+      const data = await apiGet('/api/ml/sku/search', {
+        owner_id: selectedOwnerId,
+        sku: skuPricingInput.trim()
       });
-
-      if (error) throw error;
 
       const activeItems = (data.items || []).filter((item: any) => item.status === 'active');
 
@@ -1519,7 +1451,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
     }
 
     try {
-      const savedData = itemPricingData[item.id];
+      const savedData = pricingData[item.id];
       if (!savedData?.cost_price) {
         toast({
           title: "Erro",
@@ -1560,7 +1492,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
       if (error) throw error;
 
-      await loadItemPricingData();
+      await onRefresh();
       setEditingCostItemId(null);
 
       toast({
@@ -1582,25 +1514,20 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
     setSavingPricing(true);
     try {
-      const { error } = await supabase
-        .from('item_pricing')
-        .upsert({
-          item_id: selectedItemForPricing.id,
-          owner_id: selectedOwnerId,
-          cost_price: parseFloat(pricingCost),
-          final_price: parseFloat(pricingProductPrice),
-          ml_fee: pricingMlFee,
-          tax_amount: pricingTaxAmount,
-          shipping_cost: pricingShippingCost,
-          profit: pricingProfit,
-          profit_margin: pricingMargin
-        }, {
-          onConflict: 'item_id,owner_id'
-        });
+      const { apiPost } = await import("@/lib/api");
+      await apiPost('/api/ml/pricing', {
+        item_id: selectedItemForPricing.id,
+        owner_id: selectedOwnerId,
+        cost_price: parseFloat(pricingCost),
+        final_price: parseFloat(pricingProductPrice),
+        ml_fee: pricingMlFee,
+        tax_amount: pricingTaxAmount,
+        shipping_cost: pricingShippingCost,
+        profit: pricingProfit,
+        profit_margin: pricingMargin
+      });
 
-      if (error) throw error;
-
-      await loadItemPricingData();
+      await onRefresh();
 
       // Log action
       await logAction('precificacao', {
@@ -1675,14 +1602,11 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
 
         // Get all items with same SKU
         console.log('[AddToCampaigns] Fetching items by SKU:', sku);
-        const { data: skuData, error: skuError } = await supabase.functions.invoke('ml-get-items-by-sku', {
-          body: {
-            owner_id: selectedOwnerId,
-            sku: sku
-          }
+        const { apiGet } = await import("@/lib/api");
+        const skuData = await apiGet('/api/ml/sku/search', {
+          owner_id: selectedOwnerId,
+          sku: sku
         });
-
-        if (skuError) throw skuError;
 
         console.log('[AddToCampaigns] Items found by SKU:', skuData.items?.length || 0);
 
@@ -2332,7 +2256,7 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                           <span className="text-sm font-medium">R$ {item.price.toFixed(2)}</span>
                         </div>
                       )}
-                      {itemPricingData[item.id] && (
+                      {pricingData[item.id] && (
                         <div className="flex flex-wrap gap-3 items-center">
                           <div className="flex items-center gap-2">
                             <span className="text-xs text-muted-foreground">Preço Final:</span>
@@ -2374,20 +2298,20 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                               <div className="flex items-center gap-1">
                                 <span
                                   className={`text-sm font-bold cursor-pointer hover:text-primary transition-colors ${item.price &&
-                                    Math.abs(itemPricingData[item.id].final_price - item.price) > 0.01
+                                    Math.abs(pricingData[item.id].final_price - item.price) > 0.01
                                     ? 'text-yellow-600'
                                     : 'text-green-600'
                                     }`}
                                   onClick={() => {
                                     setEditingCostItemId(item.id);
-                                    setEditingCostValue(itemPricingData[item.id].final_price?.toString() || "");
+                                    setEditingCostValue(pricingData[item.id].final_price?.toString() || "");
                                   }}
                                   title="Clique para editar"
                                 >
-                                  R$ {itemPricingData[item.id].final_price?.toFixed(2)}
+                                  R$ {pricingData[item.id].final_price?.toFixed(2)}
                                 </span>
                                 {item.price &&
-                                  Math.abs(itemPricingData[item.id].final_price - item.price) > 0.01 && (
+                                  Math.abs(pricingData[item.id].final_price - item.price) > 0.01 && (
                                     <TooltipProvider>
                                       <Tooltip>
                                         <TooltipTrigger asChild>
@@ -2405,24 +2329,24 @@ export function AnunciosPromocoes({ listings, selectedOwnerId, onRefresh }: Anun
                           <div className="flex items-center gap-2">
                             <span className="text-xs text-muted-foreground">Custo:</span>
                             <span className="text-sm font-medium">
-                              R$ {itemPricingData[item.id].cost_price?.toFixed(2) || '0.00'}
+                              R$ {pricingData[item.id].cost_price?.toFixed(2) || '0.00'}
                             </span>
                           </div>
-                          {itemPricingData[item.id].profit !== null && itemPricingData[item.id].profit !== undefined && (
+                          {pricingData[item.id].profit !== null && pricingData[item.id].profit !== undefined && (
                             <div className="flex items-center gap-2">
                               <span className="text-xs text-muted-foreground">Margem R$:</span>
-                              <span className={`text-sm font-semibold ${itemPricingData[item.id].profit > 0 ? 'text-green-600' : 'text-orange-600'
+                              <span className={`text-sm font-semibold ${pricingData[item.id].profit > 0 ? 'text-green-600' : 'text-orange-600'
                                 }`}>
-                                R$ {itemPricingData[item.id].profit.toFixed(2)}
+                                R$ {pricingData[item.id].profit.toFixed(2)}
                               </span>
                             </div>
                           )}
-                          {itemPricingData[item.id].profit_margin !== null && itemPricingData[item.id].profit_margin !== undefined && (
+                          {pricingData[item.id].profit_margin !== null && pricingData[item.id].profit_margin !== undefined && (
                             <div className="flex items-center gap-2">
                               <span className="text-xs text-muted-foreground">Margem %:</span>
-                              <span className={`text-sm font-semibold ${itemPricingData[item.id].profit_margin > 10 ? 'text-green-600' : 'text-orange-600'
+                              <span className={`text-sm font-semibold ${pricingData[item.id].profit_margin > 10 ? 'text-green-600' : 'text-orange-600'
                                 }`}>
-                                {itemPricingData[item.id].profit_margin.toFixed(1)}%
+                                {pricingData[item.id].profit_margin.toFixed(1)}%
                               </span>
                             </div>
                           )}

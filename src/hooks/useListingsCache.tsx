@@ -15,23 +15,28 @@ interface ListingItem {
   permalink?: string;
 }
 
+interface PriceResponseItem {
+  item_id: string;
+  price: number;
+  original_price: number | null;
+}
+
 const fetchRealPrices = async (items: ListingItem[], ownerId: string) => {
   try {
-    const pricePromises = items.map((item) =>
-      supabase.functions
-        .invoke("ml-get-item-price", {
-          body: { owner_id: ownerId, item_id: item.id },
-        })
-        .then((response) => ({
-          itemId: item.id,
-          price: response.data?.price,
-          original_price: response.data?.original_price,
-        }))
-    );
+    if (items.length === 0) return items;
 
-    const prices = await Promise.all(pricePromises);
+    const { apiPost } = await import("@/lib/api");
+
+    // Buscar preços de todos os itens em uma única requisição batch
+    const itemIds = items.map(item => item.id);
+    const response = await apiPost('/api/ml/prices/batch', {
+      owner_id: ownerId,
+      item_ids: itemIds
+    });
+
+    const prices: PriceResponseItem[] = response.prices || [];
     const priceMap = new Map(
-      prices.map((p) => [p.itemId, { price: p.price, original_price: p.original_price }])
+      prices.map((p) => [p.item_id, { price: p.price, original_price: p.original_price }])
     );
 
     return items.map((item) => {
@@ -48,25 +53,46 @@ const fetchRealPrices = async (items: ListingItem[], ownerId: string) => {
   }
 };
 
+export interface ListingsWithPricing {
+  items: ListingItem[];
+  pricing: Record<string, any>;
+}
+
 export const useListingsCache = (ownerId: string | null, enabled: boolean = true) => {
   const queryClient = useQueryClient();
 
-  const query = useQuery({
+  const query = useQuery<ListingsWithPricing>({
     queryKey: ["listings", ownerId],
-    queryFn: async () => {
+    queryFn: async (): Promise<ListingsWithPricing> => {
       if (!ownerId) throw new Error("Owner ID is required");
 
-      // Use Backend API
       const { apiRequest } = await import("@/lib/api");
-      const data = await apiRequest(`/api/ml/listings?owner_id=${ownerId}`);
 
-      // Adaptation: Backend returns { results: [...] }, Frontend expects { items: [...] }
-      const items = data.results || [];
-      return items;
+      // Fetch listings and pricing in parallel using Backend API
+      const [listingsData, pricingData] = await Promise.all([
+        apiRequest(`/api/ml/listings?owner_id=${ownerId}`),
+        apiRequest(`/api/ml/pricing?owner_id=${ownerId}`)
+      ]);
+
+      const items = listingsData.items || [];
+
+      // Fetch promotional prices from ML
+      const itemsWithPrices = await fetchRealPrices(items, ownerId);
+
+      const pricingMap: Record<string, any> = {};
+      const pricingResults = pricingData.results || [];
+      pricingResults.forEach((item: any) => {
+        pricingMap[item.item_id] = item;
+      });
+
+      return {
+        items: itemsWithPrices,
+        pricing: pricingMap
+      };
     },
     enabled: enabled && !!ownerId,
-    staleTime: 5 * 60 * 1000, // 5 minutes
-    gcTime: 30 * 60 * 1000, // 30 minutes (previously cacheTime)
+    staleTime: 5 * 60 * 1000,
+    gcTime: 30 * 60 * 1000,
     retry: 1,
   });
 
