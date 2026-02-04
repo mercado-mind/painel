@@ -1,4 +1,5 @@
-import { Request, Response } from "express";
+import { Response } from "express";
+import { AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { MLSkuService } from "../services/mlSkuService";
 
 export class MLSkuController {
@@ -7,9 +8,9 @@ export class MLSkuController {
      * Busca itens por SKU
      * Query params: owner_id, sku
      */
-    async searchBySku(req: Request, res: Response) {
+    async searchBySku(req: AuthenticatedRequest, res: Response) {
         try {
-            const userId = (req as any).userId;
+            const userId = req.user!.id;
             const { owner_id, sku } = req.query;
 
             if (!owner_id || typeof owner_id !== 'string') {

@@ -1,6 +1,7 @@
 import { Response } from "express";
 import { AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { MLTokenService } from "../services/mlTokenService";
+import { MLListingService } from "../services/mlListingService";
 import axios from "axios";
 
 export class MLListingController {
@@ -205,6 +206,57 @@ export class MLListingController {
         } catch (error: any) {
             console.error("Erro ao salvar pricing:", error.message);
             return res.status(500).json({ error: "Erro ao salvar dados de precificação" });
+        }
+    }
+
+    /**
+     * POST /api/ml/listings/duplicate
+     * Duplica um anúncio (substitui ml-duplicate-item)
+     */
+    async duplicateItem(req: AuthenticatedRequest, res: Response) {
+        try {
+            const userId = req.user!.id;
+            const options = req.body;
+
+            if (!options.owner_id || !options.item_id || !options.new_title) {
+                return res.status(400).json({ error: "owner_id, item_id e new_title são obrigatórios" });
+            }
+
+            const result = await MLListingService.duplicateItem(userId, options);
+            return res.json(result);
+
+        } catch (error: any) {
+            console.error("[MLListingController] Erro ao duplicar anúncio:", error.response?.data || error.message);
+            return res.status(500).json({
+                error: "Erro ao duplicar anúncio no Mercado Livre",
+                details: error.response?.data
+            });
+        }
+    }
+
+    /**
+     * GET /api/ml/listings/details/:itemId
+     * Busca detalhes do item e processa SKUs (substitui ml-get-item-details)
+     */
+    async getItemDetails(req: AuthenticatedRequest, res: Response) {
+        try {
+            const userId = req.user!.id;
+            const ownerId = req.query.owner_id as string;
+            const itemId = req.params.itemId;
+
+            if (!ownerId || !itemId) {
+                return res.status(400).json({ error: "owner_id e itemId são obrigatórios" });
+            }
+
+            const result = await MLListingService.getItemDetails(userId, ownerId, itemId);
+            return res.json(result);
+
+        } catch (error: any) {
+            console.error("[MLListingController] Erro ao buscar detalhes do item:", error.response?.data || error.message);
+            return res.status(500).json({
+                error: "Erro ao buscar detalhes do anúncio no Mercado Livre",
+                details: error.response?.data
+            });
         }
     }
 }

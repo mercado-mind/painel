@@ -20,7 +20,7 @@ serve(async (req) => {
 
     // Parse multipart/form-data
     const formData = await req.formData();
-    
+
     const listId = formData.get('listId') as string;
     const name = formData.get('name') as string;
     const description = formData.get('description') as string;
@@ -28,15 +28,15 @@ serve(async (req) => {
     const quantidade = formData.get('quantidade') as string;
     const linkReferencia = formData.get('linkReferencia') as string;
     const precoCusto = formData.get('precoCusto') as string;
-    
+
     const files = formData.getAll('files') as File[];
 
     if (!listId || !name || !researchType) {
       throw new Error('listId, name, and researchType are required');
     }
 
-    console.log('Creating market research task in ClickUp for list "Demanda Gerais":', { 
-      listId, 
+    console.log('Creating market research task in ClickUp for list "Demanda Gerais":', {
+      listId,
       name,
       researchType,
       hasFiles: files?.length > 0,
@@ -45,7 +45,7 @@ serve(async (req) => {
 
     // Build custom fields array based on research type
     const customFields = [];
-    
+
     if (researchType === "catalogo") {
       // Quantidade
       if (quantidade) {
@@ -139,7 +139,7 @@ serve(async (req) => {
     // Upload files if any (for catalogo type)
     if (files && files.length > 0 && researchType === "catalogo") {
       console.log(`Uploading ${files.length} catalog files...`);
-      
+
       for (const file of files) {
         if (!file || file.size === 0) continue;
 
@@ -168,17 +168,17 @@ serve(async (req) => {
     }
 
     return new Response(
-      JSON.stringify({ 
-        success: true, 
+      JSON.stringify({
+        success: true,
         task: taskData,
         filesUploaded: files?.length || 0,
         researchType
       }),
-      { 
-        headers: { 
-          ...corsHeaders, 
-          'Content-Type': 'application/json' 
-        } 
+      {
+        headers: {
+          ...corsHeaders,
+          'Content-Type': 'application/json'
+        }
       }
     );
   } catch (error) {
@@ -186,12 +186,12 @@ serve(async (req) => {
     const errorMessage = error instanceof Error ? error.message : 'Unknown error';
     return new Response(
       JSON.stringify({ error: errorMessage }),
-      { 
+      {
         status: 500,
-        headers: { 
-          ...corsHeaders, 
-          'Content-Type': 'application/json' 
-        } 
+        headers: {
+          ...corsHeaders,
+          'Content-Type': 'application/json'
+        }
       }
     );
   }

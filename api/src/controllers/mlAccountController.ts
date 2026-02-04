@@ -23,7 +23,7 @@ export class MLAccountController {
             let query = supabase
                 .from('ml_tokens')
                 // Selecionar todos os campos necessários em uma única chamada
-                .select('id, owner_id, ml_user_id, ml_user_data, client_name, tax_rate, expires_at, created_at, data_inicio, data_conclusao, anuncios, pesquisa_mercado');
+                .select('id, owner_id, ml_user_id, ml_user_data, client_name, tax_rate, expires_at, created_at, data_inicio, data_conclusao, anuncios, pesquisa_mercado, list_id');
 
             // 2. Aplicar filtros baseados na role
             if (roleData && ['admin', 'funcionario'].includes(roleData.role)) {

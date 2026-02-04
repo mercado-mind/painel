@@ -18,6 +18,12 @@ router.use(authenticateUser);
 // GET /api/ml/listings
 router.get("/listings", (req, res) => listingController.getListings(req as AuthenticatedRequest, res));
 
+// POST /api/ml/listings/duplicate
+router.post("/listings/duplicate", (req, res) => listingController.duplicateItem(req as AuthenticatedRequest, res));
+
+// GET /api/ml/listings/details/:itemId
+router.get("/listings/details/:itemId", (req, res) => listingController.getItemDetails(req as AuthenticatedRequest, res));
+
 // GET /api/ml/pricing
 router.get("/pricing", (req, res) => listingController.getPricing(req as AuthenticatedRequest, res));
 
@@ -34,6 +40,12 @@ router.get("/price/:itemId", (req, res) => priceController.getItemPrice(req as A
 
 // POST /api/ml/prices/batch - Buscar preços de múltiplos itens (OTIMIZADO)
 router.post("/prices/batch", (req, res) => priceController.getBatchPrices(req as AuthenticatedRequest, res));
+
+// POST /api/ml/prices/bulk-process - Processar preificação em massa (Migrado da Edge Function)
+router.post("/prices/bulk-process", (req, res) => priceController.processBulkPricing(req as AuthenticatedRequest, res));
+
+// POST /api/ml/prices/calculate - Calcular precificação individual (Migrado da Edge Function)
+router.post("/prices/calculate", (req, res) => priceController.calculatePricing(req as AuthenticatedRequest, res));
 
 // Rotas de Contas
 // GET /api/ml/accounts

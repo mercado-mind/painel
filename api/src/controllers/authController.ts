@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import { supabase, supabaseAnon } from "../config/supabase";
 import { encrypt } from "../utils/crypto";
+import { AuthenticatedRequest } from "../middlewares/authMiddleware";
 
 export class AuthController {
 
@@ -323,6 +324,268 @@ export class AuthController {
         } catch (error: any) {
             console.error("❌ Erro ao gerar link de debug:", error);
             res.status(500).json({ error: "Internal Server Error" });
+        }
+    }
+
+    // POST /api/auth/create-employee
+    async createEmployee(req: AuthenticatedRequest, res: Response) {
+        try {
+            const user = req.user;
+
+            if (!user) {
+                return res.status(401).json({ error: 'Unauthorized' });
+            }
+
+            // Validate user has admin or funcionario role
+            const { data: userRoleData, error: userRoleError } = await supabase
+                .from('user_roles')
+                .select('role')
+                .eq('user_id', user.id)
+                .single();
+
+            if (userRoleError || !userRoleData || !['admin', 'funcionario'].includes(userRoleData.role)) {
+                console.error("User role validation failed", { userRoleError, userRoleData });
+                return res.status(403).json({ error: 'Forbidden: Admin or Funcionário role required' });
+            }
+
+            console.log("=== CREATE EMPLOYEE REQUEST ===");
+            const requestBody = req.body;
+            console.log("Full request body:", JSON.stringify(requestBody));
+
+            const { email, password } = requestBody;
+            const userName = (requestBody.user_name ?? requestBody.userName ?? requestBody.name ?? "").toString().trim();
+            const rawRole = (requestBody.role ?? requestBody.userType ?? requestBody.user_type ?? requestBody.type)
+                ?.toString()
+                .trim()
+                .toLowerCase();
+
+            const normalizedRole = rawRole === 'cliente' ? 'cliente' : rawRole === 'admin' ? 'admin' : 'funcionario';
+            const linkedOwnerId = (requestBody.linked_owner_id ?? requestBody.linkedOwnerId ?? requestBody.linkedOwner ?? requestBody.owner_id) || null;
+            const listId = requestBody.list_id || null;
+            const reunioes = requestBody.reunioes ?? 0;
+            const anuncios = requestBody.anuncios ?? 0;
+            const pesquisaMercado = requestBody.pesquisa_mercado ?? 0;
+            const plano = requestBody.plano ?? 'Mind Start';
+            const dataInicio = requestBody.data_inicio || null;
+            const dataConclusao = requestBody.data_conclusao || null;
+
+            if (!email || !password) {
+                return res.status(400).json({ error: "Email e senha são obrigatórios" });
+            }
+
+            if (password.length < 6) {
+                return res.status(400).json({ error: "A senha deve ter pelo menos 6 caracteres" });
+            }
+
+            console.log("Creating employee user:", email);
+
+            // Create user in Supabase Auth
+            const { data: authData, error: authError } = await supabase.auth.admin.createUser({
+                email,
+                password,
+                email_confirm: true,
+            });
+
+            if (authError) {
+                console.error("Auth error:", authError);
+                return res.status(400).json({ error: authError.message });
+            }
+
+            if (!authData.user) {
+                return res.status(500).json({ error: "Erro ao criar usuário" });
+            }
+
+            console.log("User created successfully:", authData.user.id);
+
+            // Prepare role data
+            const roleInsertData: any = {
+                user_id: authData.user.id,
+                role: normalizedRole,
+                user_name: userName || null,
+            };
+
+            if (normalizedRole === 'cliente' && linkedOwnerId) {
+                roleInsertData.linked_owner_id = linkedOwnerId;
+                console.log("Linking cliente to owner:", linkedOwnerId);
+            }
+
+            // Insert role in user_roles table
+            const { data: roleData, error: roleError } = await supabase
+                .from("user_roles")
+                .insert(roleInsertData)
+                .select();
+
+            if (roleError) {
+                console.error("Role insertion error:", JSON.stringify(roleError));
+                await supabase.auth.admin.deleteUser(authData.user.id);
+                return res.status(500).json({
+                    error: "Erro ao atribuir função ao usuário",
+                    details: roleError.message
+                });
+            }
+
+            // If cliente, update ml_tokens with additional information
+            if (normalizedRole === 'cliente' && linkedOwnerId) {
+                console.log("Updating ml_tokens with client limits...");
+                const { error: updateError } = await supabase
+                    .from('ml_tokens')
+                    .update({
+                        reunioes,
+                        anuncios,
+                        pesquisa_mercado: pesquisaMercado,
+                        plano,
+                        list_id: listId,
+                        data_inicio: dataInicio,
+                        data_conclusao: dataConclusao
+                    })
+                    .eq('owner_id', linkedOwnerId);
+
+                if (updateError) {
+                    console.error("Error updating ml_tokens:", updateError);
+                }
+            }
+
+            return res.json({
+                success: true,
+                message: `${normalizedRole === 'cliente' ? 'Cliente' : 'Funcionário'} cadastrado com sucesso`,
+                user_id: authData.user.id,
+                role_assigned: true
+            });
+
+        } catch (error: any) {
+            console.error("=== ERROR IN CREATE-EMPLOYEE ===");
+            console.error(error);
+            return res.status(500).json({ error: error.message || "Erro interno do servidor" });
+        }
+    }
+
+    // PUT /api/auth/update-client
+    async updateClient(req: AuthenticatedRequest, res: Response) {
+        try {
+            const user = req.user;
+
+            if (!user) {
+                return res.status(401).json({ error: 'Unauthorized' });
+            }
+
+            const {
+                owner_id,
+                client_name,
+                tax_rate,
+                email,
+                user_name,
+                reunioes,
+                anuncios,
+                pesquisa_mercado,
+                plano,
+                list_id,
+                data_inicio,
+                data_conclusao
+            } = req.body;
+
+            if (!owner_id) {
+                return res.status(400).json({ error: 'owner_id é obrigatório' });
+            }
+
+            console.log(`Updating client ${owner_id}`);
+
+            // Validate user has access to this owner_id
+            if (owner_id !== user.id) {
+                const { data: roles } = await supabase
+                    .from('user_roles')
+                    .select('role, linked_owner_id')
+                    .eq('user_id', user.id);
+
+                const hasAccess = Array.isArray(roles) && roles.some((r: any) =>
+                    r.role === 'admin' ||
+                    r.role === 'funcionario' ||
+                    (r.role === 'cliente' && r.linked_owner_id === owner_id)
+                );
+
+                if (!hasAccess) {
+                    return res.status(403).json({ error: 'Forbidden: No access to this owner' });
+                }
+            }
+
+            // Get the user_id associated with this owner_id
+            const { data: tokenData } = await supabase
+                .from('ml_tokens')
+                .select('owner_id')
+                .eq('owner_id', owner_id)
+                .single();
+
+            if (!tokenData) {
+                return res.status(404).json({ error: 'Cliente não encontrado' });
+            }
+
+            // Find the auth user associated with this owner
+            const { data: roleData } = await supabase
+                .from('user_roles')
+                .select('user_id, user_name')
+                .eq('linked_owner_id', owner_id)
+                .eq('role', 'cliente')
+                .maybeSingle();
+
+            // Update ml_tokens table
+            const mlTokenUpdates: any = {};
+            if (client_name !== undefined) mlTokenUpdates.client_name = client_name;
+            if (tax_rate !== undefined) mlTokenUpdates.tax_rate = tax_rate;
+            if (reunioes !== undefined) mlTokenUpdates.reunioes = reunioes;
+            if (anuncios !== undefined) mlTokenUpdates.anuncios = anuncios;
+            if (pesquisa_mercado !== undefined) mlTokenUpdates.pesquisa_mercado = pesquisa_mercado;
+            if (plano !== undefined) mlTokenUpdates.plano = plano;
+            if (list_id !== undefined) mlTokenUpdates.list_id = list_id;
+            if (data_inicio !== undefined) mlTokenUpdates.data_inicio = data_inicio;
+            if (data_conclusao !== undefined) mlTokenUpdates.data_conclusao = data_conclusao;
+
+            if (Object.keys(mlTokenUpdates).length > 0) {
+                const { error: mlError } = await supabase
+                    .from('ml_tokens')
+                    .update(mlTokenUpdates)
+                    .eq('owner_id', owner_id);
+
+                if (mlError) {
+                    console.error("Error updating ml_tokens:", mlError);
+                    throw mlError;
+                }
+            }
+
+            // Update user_roles table if user_name is provided
+            if (roleData && user_name !== undefined) {
+                const { error: roleError } = await supabase
+                    .from('user_roles')
+                    .update({ user_name })
+                    .eq('user_id', roleData.user_id);
+
+                if (roleError) {
+                    console.error("Error updating user_roles:", roleError);
+                }
+            }
+
+            // Update auth email if provided
+            if (roleData && email !== undefined) {
+                const { error: emailError } = await supabase.auth.admin.updateUserById(
+                    roleData.user_id,
+                    { email }
+                );
+
+                if (emailError) {
+                    console.error("Error updating email:", emailError);
+                    throw emailError;
+                }
+            }
+
+            console.log("Client updated successfully");
+
+            return res.json({
+                success: true,
+                message: 'Cliente atualizado com sucesso'
+            });
+
+        } catch (error: any) {
+            console.error("=== ERROR IN UPDATE-CLIENT ===");
+            console.error(error);
+            return res.status(500).json({ error: error.message || "Erro interno do servidor" });
         }
     }
 }

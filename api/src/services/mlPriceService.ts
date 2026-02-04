@@ -1,9 +1,10 @@
 import axios from "axios";
 import { MLTokenService } from "./mlTokenService";
+import { supabase } from "../config/supabase";
 
 interface ItemPrice {
     item_id: string;
-    price: number;
+    price: number | null;
     original_price?: number | null;
 }
 
@@ -59,7 +60,6 @@ export class MLPriceService {
 
     /**
      * Busca preços de múltiplos itens em paralelo (OTIMIZADO)
-     * Muito mais rápido que buscar um por um
      */
     static async getMultipleItemPrices(
         userId: string,
@@ -119,11 +119,218 @@ export class MLPriceService {
 
         const results = await Promise.all(pricePromises);
 
-        // Filtrar apenas itens com preço válido
+        // Filtrar apenas itens com preço válido (ou manter nulos para feedback?)
+        // Conforme implementação anterior, retornamos apenas válidos
         const validResults = results.filter(r => r.price !== null) as ItemPrice[];
 
         console.log(`✅ Preços obtidos: ${validResults.length}/${itemIds.length} itens`);
 
         return validResults;
+    }
+
+    /**
+     * Busca itens no ML por SKU.
+     */
+    static async searchItemsBySKU(mlUserId: string, accessToken: string, sku: string): Promise<string[]> {
+        try {
+            // Try with quotes first for exact match
+            let searchUrl = `https://api.mercadolibre.com/users/${mlUserId}/items/search?seller_sku="${encodeURIComponent(sku)}"`;
+            let response = await axios.get(searchUrl, {
+                headers: { 'Authorization': `Bearer ${accessToken}` }
+            });
+
+            let results = response.data.results || [];
+
+            if (results.length === 0) {
+                // Try without quotes
+                searchUrl = `https://api.mercadolibre.com/users/${mlUserId}/items/search?seller_sku=${encodeURIComponent(sku)}`;
+                response = await axios.get(searchUrl, {
+                    headers: { 'Authorization': `Bearer ${accessToken}` }
+                });
+                results = response.data.results || [];
+            }
+
+            return results;
+        } catch (error: any) {
+            console.error(`[MLPriceService] Error searching SKU ${sku}:`, error.response?.data || error.message);
+            return [];
+        }
+    }
+
+    /**
+     * Calcula a precificação individual de um item (Migrado da Edge Function)
+     */
+    static async calculatePricing(userId: string, ownerId: string, itemId: string, promotionalPrice: number, costPrice: number) {
+        const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken(userId, ownerId);
+
+        // 1. Buscar detalhes do item e alíquota
+        // Tentamos buscar tax_rate de ml_tokens (como no original) e ml_accounts (como fallback)
+        const [itemResponse, tokenResponse, accountResponse] = await Promise.all([
+            axios.get(`https://api.mercadolibre.com/items/${itemId}`, {
+                headers: { Authorization: `Bearer ${accessToken}` }
+            }),
+            supabase.from('ml_tokens')
+                .select('tax_rate')
+                .eq('owner_id', ownerId)
+                .order('created_at', { ascending: false })
+                .limit(1)
+                .single(),
+            supabase.from('ml_accounts')
+                .select('tax_rate')
+                .eq('owner_id', ownerId)
+                .single()
+        ]);
+
+        const itemData = itemResponse.data;
+        const categoryId = itemData.category_id;
+        const listingTypeId = itemData.listing_type_id;
+
+        // Prioridade para tax_rate: token > account > 0
+        const taxRate = tokenResponse.data?.tax_rate ?? accountResponse.data?.tax_rate ?? 0;
+
+        console.log(`[MLPriceService] Dados iniciais: Category=${categoryId}, ListingType=${listingTypeId}, TaxRate=${taxRate}`);
+
+        // 2. Buscar taxas do Mercado Livre (Listing Prices API)
+        const feesResponse = await axios.get(
+            `https://api.mercadolibre.com/sites/MLB/listing_prices?price=${promotionalPrice}&category_id=${categoryId}&listing_type_id=${listingTypeId}`,
+            {
+                headers: { Authorization: `Bearer ${accessToken}` }
+            }
+        );
+
+        const feesData = feesResponse.data;
+        const feeObj = Array.isArray(feesData) ? feesData[0] : feesData;
+
+        const percentageFee = feeObj?.sale_fee_details?.percentage_fee ?? 0;
+        const rawGrossAmount = feeObj?.sale_fee_details?.gross_amount ?? feeObj?.sale_fee_amount ?? 0;
+
+        console.log(`[MLPriceService] Fees API Result:`, JSON.stringify(feeObj?.sale_fee_details || feeObj));
+
+        // 3. Buscar custos de frete
+        let shippingCost = 0;
+        if (promotionalPrice >= 79) {
+            // For prices >= 79, call shipping API using user's endpoint
+            try {
+                const shippingResponse = await axios.get(
+                    `https://api.mercadolibre.com/users/${mlUserId}/shipping_options/free?item_id=${itemId}&item_price=${promotionalPrice}`,
+                    {
+                        headers: { Authorization: `Bearer ${accessToken}` }
+                    }
+                );
+
+                const shippingData = shippingResponse.data;
+                if (Array.isArray(shippingData) && shippingData.length > 0) {
+                    const first = shippingData[0];
+                    shippingCost = first?.coverage?.all_country?.list_cost ?? first?.list_cost ?? first?.cost ?? 0;
+                } else {
+                    shippingCost = shippingData?.coverage?.all_country?.list_cost ?? shippingData?.list_cost ?? shippingData?.cost ?? 0;
+                }
+            } catch (shippingError) {
+                console.warn('[MLPriceService] Error fetching shipping cost:', shippingError);
+            }
+        } else {
+            // For prices < 79, use fixed_fee from listing_prices
+            shippingCost = feeObj?.sale_fee_details?.fixed_fee ?? 0;
+        }
+
+        console.log(`[MLPriceService] Shipping Cost: ${shippingCost}`);
+
+        // 4. Calcular Comissão (ML Fee)
+        let mlFeeAmount = 0;
+        if (promotionalPrice >= 79 && percentageFee > 0) {
+            mlFeeAmount = (promotionalPrice * percentageFee) / 100;
+        } else {
+            mlFeeAmount = Math.max(0, rawGrossAmount - shippingCost);
+        }
+
+        // 5. Calcular Impostos
+        const taxAmount = (promotionalPrice * taxRate) / 100;
+
+        // 6. Calcular Lucro
+        const totalCosts = (costPrice || 0) + mlFeeAmount + taxAmount + shippingCost;
+        const profit = promotionalPrice - totalCosts;
+        const profitMargin = promotionalPrice > 0 ? (profit / promotionalPrice) * 100 : 0;
+
+        return {
+            item_id: itemId,
+            title: itemData.title,
+            promotional_price: promotionalPrice,
+            cost_price: costPrice || 0,
+            ml_fee: parseFloat(mlFeeAmount.toFixed(2)),
+            tax_rate: taxRate,
+            tax_amount: parseFloat(taxAmount.toFixed(2)),
+            shipping_cost: parseFloat(shippingCost.toFixed(2)),
+            profit: parseFloat(profit.toFixed(2)),
+            profit_margin: parseFloat(profitMargin.toFixed(2)),
+            listing_type_id: listingTypeId,
+            total_cost: parseFloat(totalCosts.toFixed(2))
+        };
+    }
+
+    /**
+     * Processa preificação em massa.
+     */
+    static async processBulkPricing(userId: string, ownerId: string, items: any[], idType: 'SKU' | 'ITEM_ID') {
+        const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken(userId, ownerId);
+        const results: any[] = [];
+
+        for (const item of items) {
+            try {
+                let itemIds: string[] = [];
+
+                if (idType === 'SKU') {
+                    itemIds = await this.searchItemsBySKU(mlUserId, accessToken, item.id);
+                    if (itemIds.length === 0) {
+                        results.push({ id: item.id, success: false, error: 'Item not found with this SKU' });
+                        continue;
+                    }
+                } else {
+                    itemIds = [item.id];
+                }
+
+                let processedCount = 0;
+                for (const itemId of itemIds) {
+                    // Update item_pricing table
+                    const { data: existing } = await supabase
+                        .from('item_pricing')
+                        .select('id')
+                        .eq('owner_id', ownerId)
+                        .eq('item_id', itemId)
+                        .maybeSingle();
+
+                    if (existing) {
+                        const { error: updateError } = await supabase
+                            .from('item_pricing')
+                            .update({
+                                cost_price: item.cost_price,
+                                final_price: item.final_price,
+                                updated_at: new Date().toISOString()
+                            })
+                            .eq('id', existing.id);
+
+                        if (updateError) throw updateError;
+                    } else {
+                        const { error: insertError } = await supabase
+                            .from('item_pricing')
+                            .insert({
+                                owner_id: ownerId,
+                                item_id: itemId,
+                                cost_price: item.cost_price,
+                                final_price: item.final_price
+                            });
+
+                        if (insertError) throw insertError;
+                    }
+                    processedCount++;
+                }
+
+                results.push({ id: item.id, item_ids: itemIds, success: true, processed_count: processedCount });
+            } catch (err: any) {
+                console.error(`[MLPriceService] Error processing item ${item.id}:`, err);
+                results.push({ id: item.id, success: false, error: err.message });
+            }
+        }
+
+        return results;
     }
 }

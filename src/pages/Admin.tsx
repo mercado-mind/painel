@@ -1,8 +1,7 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
-import { supabase } from "@/integrations/supabase/client";
-import { invokeFunction } from "@/lib/supabaseClient";
+import { apiPost, apiRequest } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -118,8 +117,7 @@ export default function Admin() {
 
   const loadAccounts = async () => {
     try {
-      const { apiRequest } = await import("@/lib/api");
-      const data = await apiRequest("/api/ml/accounts")
+      const data = await apiRequest("/api/ml/accounts");
 
       setAccounts(data?.accounts || []);
     } catch (error) {
@@ -172,11 +170,8 @@ export default function Admin() {
         requestBody.linked_owner_id = linkedAccount;
       }
 
-      const { data, error } = await invokeFunction('create-employee', {
-        body: requestBody,
-      });
+      const data = await apiPost('/api/auth/create-employee', requestBody);
 
-      if (error) throw error;
       if (data.error) throw new Error(data.error);
 
       toast({

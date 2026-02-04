@@ -7,7 +7,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Upload, X } from "lucide-react";
 import { toast } from "sonner";
-import { invokeFunction } from "@/lib/supabaseClient";
 
 interface CreateTaskDialogProps {
   listId: string;
@@ -19,7 +18,7 @@ interface CreateTaskDialogProps {
 export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange }: CreateTaskDialogProps) {
   const [loading, setLoading] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
-  
+
   const [formData, setFormData] = useState({
     name: "",
     description: "",
@@ -43,14 +42,14 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange }: 
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    
+
     if (!formData.name.trim()) {
       toast.error("Nome da tarefa é obrigatório");
       return;
     }
 
     setLoading(true);
-    
+
     try {
       const formDataToSend = new FormData();
       formDataToSend.append("listId", listId);
@@ -62,18 +61,13 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange }: 
       formDataToSend.append("precoCusto", formData.precoCusto);
       formDataToSend.append("qntdProduto", formData.qntdProduto);
       formDataToSend.append("qntdEstoque", formData.qntdEstoque);
-      
+
       files.forEach((file) => {
         formDataToSend.append("files", file);
       });
 
-      const { data, error } = await invokeFunction("clickup-create-task", {
-        body: formDataToSend,
-      });
-
-      if (error) {
-        throw error;
-      }
+      const { apiPostMultipart } = await import("@/lib/api");
+      await apiPostMultipart("/api/clickup/create-task", formDataToSend);
 
       toast.success("Tarefa criada com sucesso!");
       onOpenChange(false);
@@ -88,7 +82,7 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange }: 
         qntdEstoque: "",
       });
       setFiles([]);
-      
+
       if (onTaskCreated) {
         onTaskCreated();
       }
@@ -106,7 +100,7 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange }: 
         <DialogHeader>
           <DialogTitle>Criar Nova Tarefa de Anúncio</DialogTitle>
         </DialogHeader>
-        
+
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-2">
             <Label htmlFor="name">Nome do produto *</Label>
@@ -218,7 +212,7 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange }: 
               />
               <Upload className="h-4 w-4 text-muted-foreground" />
             </div>
-            
+
             {files.length > 0 && (
               <div className="mt-2 space-y-2">
                 {files.map((file, index) => (

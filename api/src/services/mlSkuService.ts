@@ -91,14 +91,16 @@ export class MLSkuService {
                     itemData.seller_custom_field ||
                     sku;
 
-                items.push({
-                    id: itemData.id,
-                    title: itemData.title,
-                    price: itemData.price,
-                    thumbnail: itemData.thumbnail,
-                    status: itemData.status,
-                    sku: resolvedSku || null,
-                });
+                if (itemData && itemData.id) {
+                    items.push({
+                        id: itemData.id,
+                        title: itemData.title,
+                        price: typeof itemData.price === 'number' ? itemData.price : parseFloat(itemData.price || 0),
+                        thumbnail: itemData.thumbnail,
+                        status: itemData.status,
+                        sku: resolvedSku || null,
+                    });
+                }
 
                 console.log(`  ✓ ${itemId}: ${itemData.title} (${itemData.status})`);
             } catch (error: any) {

@@ -80,4 +80,62 @@ export class MLPriceController {
             });
         }
     }
+
+    /**
+     * POST /api/ml/prices/bulk-process
+     * Processa preificação em massa (substitui ml-process-bulk-pricing)
+     * Body: { owner_id, items, id_type }
+     */
+    async processBulkPricing(req: AuthenticatedRequest, res: Response) {
+        try {
+            const userId = req.user!.id;
+            const { owner_id, items, id_type } = req.body;
+
+            if (!owner_id || !items || !Array.isArray(items)) {
+                return res.status(400).json({ error: 'owner_id e items são obrigatórios' });
+            }
+
+            console.log(`[MLPriceController] Processando ${items.length} itens para owner ${owner_id}`);
+
+            const results = await MLPriceService.processBulkPricing(userId, owner_id, items, id_type);
+
+            return res.json({ success: true, results });
+
+        } catch (error: any) {
+            console.error("[MLPriceController] Erro no processamento em massa:", error);
+            return res.status(500).json({ error: error.message || "Erro no processamento" });
+        }
+    }
+
+    /**
+     * POST /api/ml/prices/calculate
+     * Calcula a precificação individual de um item
+     * Body: { owner_id, item_id, promotional_price, cost_price }
+     */
+    async calculatePricing(req: AuthenticatedRequest, res: Response) {
+        try {
+            const userId = req.user!.id;
+            const { owner_id, item_id, promotional_price, cost_price } = req.body;
+
+            if (!owner_id || !item_id || promotional_price === undefined || cost_price === undefined) {
+                return res.status(400).json({ error: 'owner_id, item_id, promotional_price e cost_price são obrigatórios' });
+            }
+
+            console.log(`[MLPriceController] Calculando preço para item ${item_id}`);
+
+            const result = await MLPriceService.calculatePricing(
+                userId,
+                owner_id,
+                item_id,
+                parseFloat(promotional_price),
+                parseFloat(cost_price)
+            );
+
+            return res.json(result);
+
+        } catch (error: any) {
+            console.error("[MLPriceController] Erro ao calcular preço:", error);
+            return res.status(500).json({ error: error.message || "Erro no cálculo de precificação" });
+        }
+    }
 }

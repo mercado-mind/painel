@@ -18,7 +18,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
-import { invokeFunction } from "@/lib/supabaseClient";
 import { useToast } from "@/hooks/use-toast";
 import { Loader2, Upload } from "lucide-react";
 import * as XLSX from "xlsx";
@@ -68,19 +67,19 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
         const wb = XLSX.read(bstr, { type: "binary", raw: true });
         const wsname = wb.SheetNames[0];
         const ws = wb.Sheets[wsname];
-        
-      // Parse with raw values to preserve numbers
-        const data = XLSX.utils.sheet_to_json(ws, { 
+
+        // Parse with raw values to preserve numbers
+        const data = XLSX.utils.sheet_to_json(ws, {
           header: 1,
           raw: false,  // Changed to false to get string values
-          defval: '' 
+          defval: ''
         });
 
         if (data.length > 0) {
           const headers = data[0] as string[];
           setColumns(headers);
           setSheetData(data.slice(1)); // Store data without headers
-          
+
           console.log("Planilha carregada:", {
             headers,
             totalRows: data.length - 1,
@@ -138,24 +137,24 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
         })
         .map((row) => {
           const id = String(row[idIndex]).trim();
-          
+
           // Clean and parse price values - handle both comma and dot as decimal separator
           const finalPriceStr = String(row[finalPriceIndex]).trim().replace(/\s/g, '').replace(',', '.');
           const costPriceStr = String(row[costPriceIndex]).trim().replace(/\s/g, '').replace(',', '.');
-          
+
           const finalPrice = parseFloat(finalPriceStr);
           const costPrice = parseFloat(costPriceStr);
-          
-          console.log("Item processado:", { 
-            id, 
-            finalPriceStr, 
+
+          console.log("Item processado:", {
+            id,
+            finalPriceStr,
             costPriceStr,
-            finalPrice, 
+            finalPrice,
             costPrice,
             isValidFinalPrice: !isNaN(finalPrice),
             isValidCostPrice: !isNaN(costPrice)
           });
-          
+
           return {
             id,
             final_price: finalPrice,
@@ -175,22 +174,19 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
 
       console.log("Total de itens a processar:", items.length);
 
-      const { data, error } = await invokeFunction("ml-process-bulk-pricing", {
-        body: {
-          owner_id: clientOwnerId,
-          items,
-          id_type: idType,
-        },
+      const { apiPost } = await import("@/lib/api");
+      const data = await apiPost("/api/ml/prices/bulk-process", {
+        owner_id: clientOwnerId,
+        items,
+        id_type: idType,
       });
-
-      if (error) throw error;
 
       const successCount = data?.results?.filter((r: any) => r.success).length || 0;
       const failCount = data?.results?.filter((r: any) => !r.success).length || 0;
       const notFoundSkus = data?.results?.filter((r: any) => !r.success && r.error?.includes("not found")).map((r: any) => r.id) || [];
-      
+
       // Count total items processed across all SKUs
-      const totalItemsProcessed = data?.results?.reduce((sum: number, r: any) => 
+      const totalItemsProcessed = data?.results?.reduce((sum: number, r: any) =>
         sum + (r.processed_count || 0), 0) || 0;
 
       setSkusNotFound(notFoundSkus);

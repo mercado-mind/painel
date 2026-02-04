@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { invokeFunction } from "@/lib/supabaseClient";
+import { apiPut } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -37,6 +38,9 @@ interface Client {
   data_conclusao: string | null;
   anuncios: number | null;
   pesquisa_mercado: number | null;
+  reunioes: number | null;
+  plano: string | null;
+  list_id: string | null;
 }
 
 export function Clientes() {
@@ -47,7 +51,14 @@ export function Clientes() {
   const [editDialogOpen, setEditDialogOpen] = useState(false);
   const [selectedClient, setSelectedClient] = useState<Client | null>(null);
   const [editName, setEditName] = useState("");
+  const [editEmail, setEditEmail] = useState("");
   const [editTaxRate, setEditTaxRate] = useState("");
+  const [editReuniones, setEditReuniones] = useState("");
+  const [editAnuncios, setEditAnuncios] = useState("");
+  const [editPesquisaMercado, setEditPesquisaMercado] = useState("");
+  const [editPlano, setEditPlano] = useState("Mind Start");
+  const [editDataInicio, setEditDataInicio] = useState("");
+  const [editDataConclusao, setEditDataConclusao] = useState("");
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
@@ -92,7 +103,14 @@ export function Clientes() {
   const handleEdit = (client: Client) => {
     setSelectedClient(client);
     setEditName(client.client_name || client.ml_user_data?.nickname || "");
+    setEditEmail(client.ml_user_data?.email || "");
     setEditTaxRate(client.tax_rate?.toString() || "0");
+    setEditReuniones(client.reunioes?.toString() || "0");
+    setEditAnuncios(client.anuncios?.toString() || "0");
+    setEditPesquisaMercado(client.pesquisa_mercado?.toString() || "0");
+    setEditPlano(client.plano || "Mind Start");
+    setEditDataInicio(client.data_inicio || "");
+    setEditDataConclusao(client.data_conclusao || "");
     setEditDialogOpen(true);
   };
 
@@ -111,15 +129,20 @@ export function Clientes() {
 
     setSaving(true);
     try {
-      const { error } = await invokeFunction("ml-update-client", {
-        body: {
-          owner_id: selectedClient.owner_id,
-          client_name: editName,
-          tax_rate: taxRate,
-        },
+      const data = await apiPut('/api/auth/update-client', {
+        owner_id: selectedClient.owner_id,
+        client_name: editName,
+        email: editEmail,
+        tax_rate: taxRate,
+        reunioes: parseInt(editReuniones) || 0,
+        anuncios: parseInt(editAnuncios) || 0,
+        pesquisa_mercado: parseInt(editPesquisaMercado) || 0,
+        plano: editPlano,
+        data_inicio: editDataInicio || null,
+        data_conclusao: editDataConclusao || null,
       });
 
-      if (error) throw error;
+      if (data.error) throw new Error(data.error);
 
       toast({
         title: "Sucesso!",
@@ -408,7 +431,7 @@ export function Clientes() {
       </Card>
 
       <Dialog open={editDialogOpen} onOpenChange={setEditDialogOpen}>
-        <DialogContent>
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Editar Cliente</DialogTitle>
             <DialogDescription>
@@ -416,7 +439,7 @@ export function Clientes() {
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-4 py-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 py-4">
             <div className="space-y-2">
               <Label htmlFor="name">Nome do Cliente</Label>
               <Input
@@ -424,6 +447,19 @@ export function Clientes() {
                 value={editName}
                 onChange={(e) => setEditName(e.target.value)}
                 placeholder="Digite o nome do cliente"
+                disabled={saving}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="email">E-mail</Label>
+              <Input
+                id="email"
+                type="email"
+                value={editEmail}
+                onChange={(e) => setEditEmail(e.target.value)}
+                placeholder="cliente@empresa.com"
+                disabled={saving}
               />
             </div>
 
@@ -438,10 +474,87 @@ export function Clientes() {
                 value={editTaxRate}
                 onChange={(e) => setEditTaxRate(e.target.value)}
                 placeholder="0.00"
+                disabled={saving}
               />
               <p className="text-sm text-muted-foreground">
                 Valor entre 0 e 100
               </p>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="reunioes">Quantidade de Reuniões</Label>
+              <Input
+                id="reunioes"
+                type="number"
+                min="0"
+                value={editReuniones}
+                onChange={(e) => setEditReuniones(e.target.value)}
+                placeholder="0"
+                disabled={saving}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="anuncios">Quantidade de Anúncios</Label>
+              <Input
+                id="anuncios"
+                type="number"
+                min="0"
+                value={editAnuncios}
+                onChange={(e) => setEditAnuncios(e.target.value)}
+                placeholder="0"
+                disabled={saving}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="pesquisaMercado">Quantidade de Pesquisa de Mercado</Label>
+              <Input
+                id="pesquisaMercado"
+                type="number"
+                min="0"
+                value={editPesquisaMercado}
+                onChange={(e) => setEditPesquisaMercado(e.target.value)}
+                placeholder="0"
+                disabled={saving}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="plano">Plano Escolhido</Label>
+              <select
+                id="plano"
+                value={editPlano}
+                onChange={(e) => setEditPlano(e.target.value)}
+                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                disabled={saving}
+              >
+                <option value="Mind Start">Mind Start</option>
+                <option value="Mind Grow">Mind Grow</option>
+                <option value="Mind Scale">Mind Scale</option>
+              </select>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="dataInicio">Data de Início</Label>
+              <Input
+                id="dataInicio"
+                type="date"
+                value={editDataInicio}
+                onChange={(e) => setEditDataInicio(e.target.value)}
+                disabled={saving}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="dataConclusao">Data de Conclusão</Label>
+              <Input
+                id="dataConclusao"
+                type="date"
+                value={editDataConclusao}
+                onChange={(e) => setEditDataConclusao(e.target.value)}
+                disabled={saving}
+              />
             </div>
           </div>
 

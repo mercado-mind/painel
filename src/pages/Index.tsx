@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
 import { invokeFunction } from "@/lib/supabaseClient";
+import { apiPost } from "@/lib/api";
 import { Loader2, ShoppingBag, CheckCircle, XCircle, AlertCircle, LogOut, Copy, Package, User } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
@@ -255,28 +256,9 @@ const Index = () => {
       if (longTail.trim()) body.long_tail = longTail.trim();
       if (manualAttributes) body.manual_attributes = manualAttributes;
 
-      const { data, error } = await invokeFunction("ml-duplicate-item", {
-        body
-      });
+      const data = await apiPost("/api/ml/listings/duplicate", body);
 
-      if (error) {
-        // Check if error contains needs_manual_input in the response
-        const errorData = (error as any).context?.body;
-        if (errorData?.needs_manual_input && errorData?.missing_attributes) {
-          setMissingAttributesDialog({
-            open: true,
-            attributes: errorData.missing_attributes,
-            itemId: itemId,
-            newTitle: titleToUse,
-          });
-          setManualAttributeValues({});
-          setDuplicateDialogOpen(false);
-          return;
-        }
-        throw error;
-      }
-
-      // Check if manual input is needed in successful response
+      // Check if manual input is needed in response
       if (data.needs_manual_input && data.missing_attributes) {
         setMissingAttributesDialog({
           open: true,

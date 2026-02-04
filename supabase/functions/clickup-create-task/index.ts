@@ -20,7 +20,7 @@ serve(async (req) => {
 
     // Parse multipart/form-data
     const formData = await req.formData();
-    
+
     const listId = formData.get('listId') as string;
     const name = formData.get('name') as string;
     const description = formData.get('description') as string;
@@ -30,15 +30,15 @@ serve(async (req) => {
     const precoCusto = formData.get('precoCusto') as string;
     const qntdProduto = formData.get('qntdProduto') as string;
     const qntdEstoque = formData.get('qntdEstoque') as string;
-    
+
     const files = formData.getAll('files') as File[];
 
     if (!listId || !name) {
       throw new Error('listId and name are required');
     }
 
-    console.log('Creating task in ClickUp for list "Demanda Anúncio":', { 
-      listId, 
+    console.log('Creating task in ClickUp for list "Demanda Anúncio":', {
+      listId,
       name,
       hasFiles: files?.length > 0,
       filesCount: files?.length || 0
@@ -46,42 +46,42 @@ serve(async (req) => {
 
     // Build custom fields array
     const customFields = [];
-    
+
     if (tempoGarantia) {
       customFields.push({
         id: "45fcb573-2f79-48dd-bda7-b29744307c06",
         value: parseFloat(tempoGarantia) || 0
       });
     }
-    
+
     if (flexAtivo) {
       customFields.push({
         id: "a8dfed35-bf6d-43ce-bc09-efda55dfaf6c",
         value: flexAtivo
       });
     }
-    
+
     if (linkReferencia) {
       customFields.push({
         id: "674ea73e-0def-420c-9e34-716af2e090bc",
         value: linkReferencia
       });
     }
-    
+
     if (precoCusto) {
       customFields.push({
         id: "f0be75f1-6568-44a0-9ae2-aaa8e7ea8650",
         value: parseFloat(precoCusto) || 0
       });
     }
-    
+
     if (qntdProduto) {
       customFields.push({
         id: "44b1a5e1-16a8-4281-8d77-eb239c189794",
         value: parseFloat(qntdProduto) || 0
       });
     }
-    
+
     if (qntdEstoque) {
       customFields.push({
         id: "2e6732d5-c3a7-4533-9e22-86ea81548bcd",
@@ -94,7 +94,7 @@ serve(async (req) => {
       name: name,
       description: description || "",
       assignees: [106047129],
-    };
+    }; Er
 
     if (customFields.length > 0) {
       taskPayload.custom_fields = customFields;
@@ -132,7 +132,7 @@ serve(async (req) => {
     // Upload files if any
     if (files && files.length > 0) {
       console.log(`Uploading ${files.length} files...`);
-      
+
       for (const file of files) {
         if (!file || file.size === 0) continue;
 
@@ -161,16 +161,16 @@ serve(async (req) => {
     }
 
     return new Response(
-      JSON.stringify({ 
-        success: true, 
+      JSON.stringify({
+        success: true,
         task: taskData,
         filesUploaded: files?.length || 0
       }),
-      { 
-        headers: { 
-          ...corsHeaders, 
-          'Content-Type': 'application/json' 
-        } 
+      {
+        headers: {
+          ...corsHeaders,
+          'Content-Type': 'application/json'
+        }
       }
     );
   } catch (error) {
@@ -178,12 +178,12 @@ serve(async (req) => {
     const errorMessage = error instanceof Error ? error.message : 'Unknown error';
     return new Response(
       JSON.stringify({ error: errorMessage }),
-      { 
+      {
         status: 500,
-        headers: { 
-          ...corsHeaders, 
-          'Content-Type': 'application/json' 
-        } 
+        headers: {
+          ...corsHeaders,
+          'Content-Type': 'application/json'
+        }
       }
     );
   }

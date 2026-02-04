@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -44,44 +43,39 @@ export function MarketResearchDetails() {
   const loadResearch = async () => {
     try {
       setLoading(true);
-      const { data, error } = await supabase
-        .from('market_research')
-        .select('*')
-        .eq('id', id)
-        .single();
+      const { apiGet } = await import("@/lib/api");
+      const data = await apiGet(`/api/market-research/${id}`);
 
-      if (error) {
-        console.error("Error loading research:", error);
-        toast.error("Erro ao carregar pesquisa");
-        return;
+      if (!data) {
+        throw new Error("Pesquisa não encontrada");
       }
 
       setResearch(data);
 
       // Carregar dados de precificação
-      let pricingQuery = supabase.from('item_pricing_pesquisa').select('*');
-      let shouldFetch = false;
+      if (data.mm_ref || data.clickup_task_id) {
+        try {
+          const params = new URLSearchParams();
+          if (data.mm_ref) {
+            console.log("Buscando precificação por mm_ref:", data.mm_ref);
+            params.append('mm_ref', data.mm_ref);
+          } else {
+            console.log("Buscando precificação por clickup_task_id (legado):", data.clickup_task_id);
+            params.append('clickup_task_id', data.clickup_task_id);
+          }
 
-      if (data.mm_ref) {
-        console.log("Buscando precificação por mm_ref:", data.mm_ref);
-        pricingQuery = pricingQuery.eq('mm_ref', data.mm_ref);
-        shouldFetch = true;
-      } else if (data.clickup_task_id) {
-        console.log("Buscando precificação por clickup_task_id (legado):", data.clickup_task_id);
-        pricingQuery = pricingQuery.eq('clickup_task_id', data.clickup_task_id);
-        shouldFetch = true;
+          const pricingData = await apiGet(`/api/market-research/pricing?${params.toString()}`);
+
+          console.log("Resultado precificação API:", pricingData);
+
+          if (pricingData) {
+            setPricingList(pricingData);
+          }
+        } catch (err) {
+          console.error("Erro ao buscar precificação:", err);
+        }
       } else {
         console.log("Pesquisa sem identificador (mm_ref ou clickup_task_id), pulando busca de precificação.");
-      }
-
-      if (shouldFetch) {
-        const { data: pricingData, error: pricingError } = await pricingQuery;
-
-        console.log("Resultado precificação:", { pricingData, pricingError });
-
-        if (!pricingError && pricingData) {
-          setPricingList(pricingData);
-        }
       }
 
     } catch (error) {

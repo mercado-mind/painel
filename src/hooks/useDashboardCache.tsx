@@ -65,20 +65,20 @@ export const useDashboardCache = (userId: string | null, role: string | null, en
         .eq('user_id', userId)
         .eq('role', 'cliente')
         .single();
-      
+
       if (roleError || !roleData?.linked_owner_id) {
         throw new Error("Erro ao carregar dados do cliente");
       }
-      
+
       const ownerId = roleData.linked_owner_id;
-      
+
       // Load client data directly
       const { data: clientData, error: clientError } = await supabase
         .from('ml_tokens')
         .select('id, owner_id, client_name, list_id, anuncios, pesquisa_mercado, data_inicio, data_conclusao')
         .eq('owner_id', ownerId)
         .single();
-      
+
       if (clientError || !clientData) {
         throw new Error("Erro ao carregar dados do cliente");
       }
@@ -87,37 +87,34 @@ export const useDashboardCache = (userId: string | null, role: string | null, en
         throw new Error("Cliente não possui lista no ClickUp configurada");
       }
 
-      // Load folders and tasks
-      const { data: foldersData } = await invokeFunction("clickup-get-folders");
-      
+      // Load folders and tasks (Migration to Node.js Backend)
+      const { apiGet, apiPost } = await import("@/lib/api");
+
+      const foldersData = await apiGet("/api/clickup/folders");
+
       if (!foldersData?.folders) {
         throw new Error("Erro ao buscar pastas do ClickUp");
       }
-      
+
       // Find the client's folder and get the task lists from it
       const clientFolder = foldersData.folders.find((folder: any) => folder.id === clientData.list_id);
-      
+
       if (!clientFolder?.lists) {
         throw new Error("Pasta do cliente não encontrada no ClickUp");
       }
-      
+
       const demandaAnuncioList = clientFolder.lists.find((list: any) => list.name === "Demanda Anúncio");
       const demandaGeraisList = clientFolder.lists.find((list: any) => list.name === "Demanda Gerais");
-      
+
       // Get the list IDs to fetch tasks from
       const listIds = [demandaAnuncioList?.id, demandaGeraisList?.id].filter(Boolean);
-      
+
       if (listIds.length === 0) {
         throw new Error("Listas de tarefas não encontradas para este cliente");
       }
-      
-      const { data: tasksData, error: tasksError } = await invokeFunction("clickup-get-tasks", {
-        body: { listIds }
-      });
-      
-      if (tasksError) {
-        throw new Error("Erro ao carregar tarefas");
-      }
+
+      const tasksData = await apiPost("/api/clickup/tasks", { listIds });
+
 
       return {
         tasks: tasksData?.tasks || [],

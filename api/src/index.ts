@@ -3,8 +3,16 @@ import cors from "cors";
 import dotenv from "dotenv";
 import authRoutes from "./routes/authRoutes";
 import mlRoutes from "./routes/mlRoutes";
+import clickupRoutes from "./routes/clickupRoutes";
+import marketResearchRoutes from "./routes/marketResearchRoutes";
 
+import path from "path";
+
+// Carregar variáveis de ambiente
+// 1. Do diretório atual (api/.env)
 dotenv.config();
+// 2. Do diretório raiz do projeto (painel/.env.local) - sobrescreve ou adiciona se não existir
+dotenv.config({ path: path.resolve(__dirname, "../../.env.local") });
 
 const app = express();
 const port = process.env.PORT || 3000;
@@ -15,6 +23,8 @@ app.use(express.json());
 // Rotas
 app.use("/api/auth", authRoutes);
 app.use("/api/ml", mlRoutes);
+app.use("/api/clickup", clickupRoutes);
+app.use("/api/market-research", marketResearchRoutes);
 
 app.get("/", (req, res) => {
     res.send("🚀 Painel API rodando!");

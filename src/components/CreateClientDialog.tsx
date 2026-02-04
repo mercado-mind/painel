@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
-import { invokeFunction } from "@/lib/supabaseClient";
+import { apiPost } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -69,8 +69,8 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
 
   const loadFolders = async () => {
     try {
-      const { data, error } = await invokeFunction('clickup-get-folders');
-      if (error) throw error;
+      const { apiGet } = await import("@/lib/api");
+      const data = await apiGet('/api/clickup/folders');
       setFolders(data?.folders || []);
     } catch (error) {
       console.error("Error loading ClickUp folders:", error);
@@ -125,11 +125,8 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
         data_conclusao: formData.dataConclusao || null,
       };
 
-      const { data, error } = await invokeFunction('create-employee', {
-        body: requestBody,
-      });
+      const data = await apiPost('/api/auth/create-employee', requestBody);
 
-      if (error) throw error;
       if (data.error) throw new Error(data.error);
 
       toast({

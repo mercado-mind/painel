@@ -161,18 +161,11 @@ export function MarketResearchTab({ tasks, dataInicio }: MarketResearchTabProps)
   const loadResearches = async () => {
     try {
       setLoading(true);
-      const { data, error } = await supabase
-        .from('market_research')
-        .select('*')
-        .order('timestamp', { ascending: false });
+      const { apiGet } = await import("@/lib/api");
+      const data = await apiGet("/api/market-research");
 
-      console.log('[MarketResearchTab] Researches from DB:', data?.length || 0);
+      console.log('[MarketResearchTab] Researches from API:', data?.length || 0);
 
-      if (error) {
-        console.error("Error loading market researches:", error);
-        toast.error("Erro ao carregar pesquisas");
-        return;
-      }
 
       // Create a map of task_id -> array of research
       const researchMap: Record<string, MarketResearch[]> = {};

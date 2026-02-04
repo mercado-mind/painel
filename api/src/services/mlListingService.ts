@@ -1,0 +1,460 @@
+import axios from "axios";
+import { MLTokenService } from "./mlTokenService";
+
+interface DuplicationOptions {
+    owner_id: string;
+    item_id: string;
+    new_title: string;
+    gtin?: string;
+    custom_sku?: string;
+    manual_attributes?: Record<string, any>;
+    long_tail?: string;
+    ignore_gtin?: boolean;
+    variation_skus?: Record<string, string>;
+}
+
+export class MLListingService {
+    private static CACHE_TTL_MS = 10 * 60 * 1000;
+    private static categoryAttributesCache = new Map<string, { data: any; timestamp: number }>();
+    private static sizeGridCache = new Map<string, { data: any; timestamp: number }>();
+
+    static async getItemDetails(userId: string, ownerId: string, itemId: string) {
+        const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
+
+        const response = await axios.get(`https://api.mercadolibre.com/items/${itemId}?include_attributes=all`, {
+            headers: { Authorization: `Bearer ${accessToken}` }
+        });
+
+        const itemData = response.data;
+        let skuInputs = [];
+        let hasVariations = false;
+
+        if (itemData.variations && itemData.variations.length > 0) {
+            hasVariations = true;
+            skuInputs = itemData.variations.map((v: any) => {
+                const name = v.attribute_combinations?.map((attr: any) => attr.value_name).join(' / ') || `Variação ${v.id}`;
+                const skuAttr = v.attributes?.find((attr: any) => attr.id === 'SELLER_SKU');
+                return {
+                    id: v.id,
+                    name: name,
+                    sku: skuAttr?.value_name || ''
+                };
+            });
+        } else {
+            hasVariations = false;
+            const skuAttr = itemData.attributes?.find((attr: any) => attr.id === 'SELLER_SKU');
+            skuInputs = [{
+                id: itemData.id,
+                name: itemData.title,
+                sku: skuAttr?.value_name || ''
+            }];
+        }
+
+        return {
+            ...itemData,
+            sku_inputs: skuInputs,
+            has_variations: hasVariations
+        };
+    }
+
+    private static isConditionalActive(attrId: string, payload: any): boolean {
+        const emptyReasonMatch = attrId.match(/^EMPTY_(.+)_REASON$/);
+        if (emptyReasonMatch) {
+            const baseAttrId = emptyReasonMatch[1];
+            const baseAttr = payload.attributes?.find((a: any) => a.id === baseAttrId);
+            const hasBaseValue = baseAttr && (baseAttr.value_name || baseAttr.value_id);
+            return !hasBaseValue;
+        }
+        return true;
+    }
+
+    private static classifyAttribute(
+        attrId: string,
+        attrDef: any,
+        hasVariations: boolean,
+        isRequired: boolean = false
+    ): 'GLOBAL' | 'VARIATION_COMBINATION' | 'VARIATION_SPECIFIC' | 'FORBIDDEN' {
+        const forbiddenAttributes = [
+            'FAMILY_ID', 'PARENT_SKU', 'PRODUCT_IDENTIFIER',
+            'HAZMAT_TRANSPORTABILITY', 'IS_DANGEROUS_GOOD',
+            'IS_TOM_BRAND', 'IS_EMERGING_BRAND', 'IS_HIGHLIGHT_BRAND',
+            'FILTRABLE_GENDER', 'AGE_GROUP'
+        ];
+
+        if (forbiddenAttributes.includes(attrId)) return 'FORBIDDEN';
+        if (attrDef?.tags?.read_only) return 'FORBIDDEN';
+        if (isRequired) return 'GLOBAL';
+
+        if (hasVariations) {
+            const variationSpecific = ['GTIN', 'SELLER_SKU', 'SIZE_GRID_ROW_ID'];
+            if (variationSpecific.includes(attrId)) return 'VARIATION_SPECIFIC';
+
+            const variationCombinationAttrs = ['COLOR', 'SIZE', 'PATTERN_NAME'];
+            if (variationCombinationAttrs.includes(attrId)) return 'VARIATION_COMBINATION';
+
+            if (attrDef?.tags?.allow_variations) return 'VARIATION_COMBINATION';
+        }
+
+        return 'GLOBAL';
+    }
+
+    private static generateGTIN13(): string {
+        const prefix = '789';
+        const randomDigits = Math.floor(Math.random() * 1000000000).toString().padStart(9, '0');
+        const first12 = prefix + randomDigits;
+        let sum = 0;
+        for (let i = 0; i < 12; i++) {
+            const digit = parseInt(first12[i]);
+            sum += (i % 2 === 0) ? digit : digit * 3;
+        }
+        const checkDigit = (10 - (sum % 10)) % 10;
+        return first12 + checkDigit;
+    }
+
+    static async duplicateItem(userId: string, options: DuplicationOptions) {
+        const { owner_id, item_id, new_title, gtin, custom_sku, manual_attributes, long_tail, ignore_gtin, variation_skus } = options;
+        const { accessToken } = await MLTokenService.getValidAccessToken(userId, owner_id);
+
+        // 1. Verificar modo da conta e dados do item
+        const userMeResponse = await axios.get("https://api.mercadolibre.com/users/me", {
+            headers: { Authorization: `Bearer ${accessToken}` }
+        });
+        const isCatalogMode = userMeResponse.data.tags?.includes("user_product_seller");
+
+        const itemResponse = await axios.get(`https://api.mercadolibre.com/items/${item_id}?include_attributes=all`, {
+            headers: { Authorization: `Bearer ${accessToken}` }
+        });
+        const itemData = itemResponse.data;
+
+        // 2. Buscar atributos da categoria
+        let categoryData: any[] = [];
+        const cachedCat = this.categoryAttributesCache.get(itemData.category_id);
+        if (cachedCat && (Date.now() - cachedCat.timestamp) < this.CACHE_TTL_MS) {
+            categoryData = cachedCat.data;
+        } else {
+            const catResp = await axios.get(`https://api.mercadolibre.com/categories/${itemData.category_id}/attributes`, {
+                headers: { Authorization: `Bearer ${accessToken}` }
+            });
+            categoryData = catResp.data;
+            this.categoryAttributesCache.set(itemData.category_id, { data: categoryData, timestamp: Date.now() });
+        }
+
+        if (itemData.variations && itemData.variations.length > 0) {
+            console.log(`[MLListingService] Original Item Variations[0]:`, JSON.stringify(itemData.variations[0]));
+        }
+
+        const allAttributesMap = new Map<string, any>();
+        const requiredAttributesMap = new Map<string, any>();
+        categoryData.forEach((attr: any) => {
+            allAttributesMap.set(attr.id, attr);
+            if (attr.tags?.required) requiredAttributesMap.set(attr.id, attr);
+        });
+
+        // 3. Montar Payload Base
+        const payload: any = {
+            category_id: itemData.category_id,
+            price: itemData.price,
+            currency_id: itemData.currency_id,
+            available_quantity: itemData.available_quantity,
+            buying_mode: itemData.buying_mode,
+            listing_type_id: itemData.listing_type_id,
+            condition: itemData.condition,
+        };
+
+        if (isCatalogMode) payload.family_name = new_title;
+        else payload.title = new_title;
+
+        if (itemData.pictures && itemData.pictures.length > 0) {
+            // Limitar a 60 fotos (limite relatado pelo erro em algumas categorias)
+            payload.pictures = itemData.pictures.slice(0, 60).map((pic: any) => ({
+                source: pic.secure_url || pic.url
+            }));
+        }
+
+        const hasVariations = itemData.variations && itemData.variations.length > 0;
+
+        // Atributos Globais
+        let filteredAttributes = (itemData.attributes || [])
+            .map((attr: any) => {
+                const attrDef = allAttributesMap.get(attr.id);
+                const isRequired = requiredAttributesMap.has(attr.id);
+                const classification = this.classifyAttribute(attr.id, attrDef, hasVariations, isRequired);
+                return { ...attr, classification };
+            })
+            .filter((attr: any) => {
+                if (!attr.id) return false;
+                if (attr.classification === 'FORBIDDEN') return false;
+                if (hasVariations && (attr.classification === 'VARIATION_COMBINATION' || attr.classification === 'VARIATION_SPECIFIC')) return false;
+                if (!attr.value_name && !attr.value_id) return false;
+
+                if (attr.id === 'GTIN' || attr.id === 'EAN') {
+                    // Se vamos gerar um novo ou se o usuário passou um manual, não usamos o original
+                    if (!ignore_gtin || gtin) return false;
+                }
+                return true;
+            })
+            .map((attr: any) => ({
+                id: attr.id,
+                value_id: attr.value_id,
+                value_name: attr.value_name
+            }));
+
+        // Injetar GTIN Global se não tiver variações
+        if (!hasVariations) {
+            if (gtin) {
+                // Prioriza o GTIN manual se fornecido
+                filteredAttributes = filteredAttributes.filter(a => a.id !== 'GTIN' && a.id !== 'EAN');
+                filteredAttributes.push({ id: 'GTIN', value_name: gtin });
+            } else if (!ignore_gtin) {
+                // Caso contrário, gera um novo para evitar duplicidade
+                filteredAttributes = filteredAttributes.filter(a => a.id !== 'GTIN' && a.id !== 'EAN');
+                filteredAttributes.push({ id: 'GTIN', value_name: this.generateGTIN13() });
+            }
+        }
+
+        payload.attributes = filteredAttributes;
+
+        // Variações
+        if (hasVariations) {
+            payload.variations = itemData.variations.map((v: any, idx: number) => {
+                // Tenta extrair combinações do item original
+                let combinations = (v.attribute_combinations || [])
+                    .map((c: any) => {
+                        let finalId = c.id;
+                        // Se o ID for nulo (como visto no log), tenta buscar pelo nome na categoria
+                        if (!finalId && c.name) {
+                            const found = categoryData.find((attr: any) =>
+                                attr.name?.toLowerCase() === c.name.toLowerCase() ||
+                                attr.id?.toLowerCase() === c.name.toLowerCase()
+                            );
+                            if (found) finalId = found.id;
+                        }
+                        return { id: finalId, value_id: c.value_id, value_name: c.value_name };
+                    })
+                    .filter((c: any) => c.id);
+
+                // Resgate: se estiver vazio, busca nos attributes da variação por campos que permitem variação
+                if (combinations.length === 0 && v.attributes) {
+                    v.attributes.forEach((a: any) => {
+                        const def = allAttributesMap.get(a.id);
+                        if (def?.tags?.allow_variations || ['COLOR', 'SIZE', 'PATTERN_NAME'].includes(a.id)) {
+                            combinations.push({ id: a.id, value_id: a.value_id, value_name: a.value_name });
+                        }
+                    });
+                }
+
+                const varPayload: any = {
+                    price: v.price,
+                    available_quantity: v.available_quantity,
+                    attribute_combinations: combinations,
+                    attributes: (v.attributes || [])
+                        .filter((a: any) => {
+                            if (!a.id) return false;
+                            // Não incluir o que já foi para o combinations
+                            if (combinations.some((c: any) => c.id === a.id)) return false;
+                            // Não incluir GTIN/EAN originais (vamos gerar novos ou usar manual)
+                            if (a.id === 'GTIN' || a.id === 'EAN') return false;
+                            // Atributos específicos de variação permitidos
+                            return ['GTIN', 'SELLER_SKU', 'SIZE_GRID_ROW_ID', 'EAN', 'BRAND', 'MODEL'].includes(a.id);
+                        })
+                        .map((a: any) => ({ id: a.id, value_id: a.value_id, value_name: a.value_name })),
+                    picture_ids: [] as string[]
+                };
+
+                // Tentar associar fotos se possível
+                if (v.picture_ids && v.picture_ids.length > 0 && itemData.pictures) {
+                    const varSources = v.picture_ids.map((id: string) => {
+                        const pic = itemData.pictures.find((p: any) => p.id === id);
+                        return pic ? (pic.secure_url || pic.url) : null;
+                    }).filter(Boolean);
+
+                    if (varSources.length > 0) {
+                        varPayload.picture_ids = varSources;
+                    }
+                }
+
+                // SKU
+                const originalSku = v.attributes?.find((a: any) => a.id === 'SELLER_SKU')?.value_name;
+                varPayload.seller_custom_field = variation_skus?.[v.id] || custom_sku || originalSku;
+
+                // GTIN Variação
+                if (!ignore_gtin) {
+                    varPayload.attributes.push({ id: 'GTIN', value_name: this.generateGTIN13() });
+                }
+
+                return varPayload;
+            });
+        } else {
+            payload.seller_custom_field = custom_sku || itemData.seller_custom_field;
+        }
+
+        // Frete
+        if (itemData.shipping) {
+            payload.shipping = {
+                mode: itemData.shipping.mode,
+                free_shipping: itemData.shipping.free_shipping,
+                local_pick_up: itemData.shipping.local_pick_up
+            };
+        }
+
+        // 4. Loop de Validação e Auto-correção (Réplica da Function)
+        let lastValidationResponse: any = null;
+        console.log(`[MLListingService] Validando payload para duplicação. Pictures: ${payload.pictures?.length}, Variations: ${payload.variations?.length || 0}`);
+
+        // Debug de variações para investigar erro de attribute_combinations
+        if (payload.variations) {
+            payload.variations.forEach((v: any, i: number) => {
+                console.log(`[MLListingService] Variação ${i} combinada:`, JSON.stringify(v.attribute_combinations));
+                if (!v.attribute_combinations || v.attribute_combinations.length === 0) {
+                    console.error(`🔴 Alerta Crítico: Variação ${i} CONTINUA sem attribute_combinations!`);
+                }
+            });
+        }
+
+        for (let i = 0; i < 3; i++) {
+            try {
+                await axios.post("https://api.mercadolibre.com/items/validate", payload, {
+                    headers: { Authorization: `Bearer ${accessToken}` }
+                });
+                lastValidationResponse = null;
+                console.log(`[MLListingService] Payload validado com sucesso na tentativa ${i + 1}`);
+                break;
+            } catch (err: any) {
+                lastValidationResponse = err.response?.data;
+                console.warn(`[MLListingService] Falha na validação (tentativa ${i + 1}):`, JSON.stringify(lastValidationResponse));
+                const causes = lastValidationResponse.cause || [];
+                // Tenta corrigir tanto erros quanto warnings (alguns warnings impedem a criação com 400)
+                const errors = causes;
+
+                if (errors.length === 0) {
+                    lastValidationResponse = null;
+                    break;
+                }
+
+                let corrected = false;
+                for (const err of errors) {
+                    // Tratar atributos faltantes
+                    let attrIds: string[] = [];
+                    const multiMatch = err.message.match(/\[([A-Z_,\s]+)\]/);
+                    if (multiMatch) attrIds = multiMatch[1].split(',').map((id: string) => id.trim());
+                    else {
+                        const single = err.message.match(/attribute: ([A-Z_]+)/)?.[1];
+                        if (single) attrIds = [single];
+                    }
+
+                    for (const id of attrIds) {
+                        if (!payload.attributes.find((a: any) => a.id === id)) {
+                            const original = itemData.attributes?.find((a: any) => a.id === id);
+                            if (original && (original.value_name || original.value_id)) {
+                                payload.attributes.push({ id, value_id: original.value_id, value_name: original.value_name });
+                                corrected = true;
+                            } else {
+                                const def = allAttributesMap.get(id);
+                                if (def?.tags?.default_value) {
+                                    payload.attributes.push({ id, value_name: def.tags.default_value });
+                                    corrected = true;
+                                } else if (def?.value_type === 'boolean') {
+                                    payload.attributes.push({ id, value_name: 'false' });
+                                    corrected = true;
+                                }
+                            }
+                        }
+                    }
+
+                    // Tratar excesso de fotos
+                    if (err.code === "item.pictures.max" && payload.pictures && payload.pictures.length > 60) {
+                        console.log(`[MLListingService] Reduzindo fotos de ${payload.pictures.length} para 60`);
+                        payload.pictures = payload.pictures.slice(0, 60);
+                        corrected = true;
+                    }
+
+                    // Tratar título muito longo
+                    if (err.code === "item.title.length.invalid" || err.message?.includes("60 characters")) {
+                        const currentTitle = payload.title || payload.family_name || "";
+                        if (currentTitle.length > 60) {
+                            console.log(`[MLListingService] Truncando título de ${currentTitle.length} para 60`);
+                            if (payload.title) payload.title = currentTitle.substring(0, 60);
+                            else payload.family_name = currentTitle.substring(0, 60);
+                            corrected = true;
+                        }
+                    }
+
+                    // Tratar frete
+                    if (err.code?.includes("shipping") || err.message?.toLowerCase().includes("shipping")) {
+                        payload.shipping = payload.shipping || { mode: "me2", free_shipping: false, local_pick_up: false };
+                        if (err.code === "shipping.free_shipping.cost_exceeded" || err.message?.toLowerCase().includes("cost")) {
+                            payload.shipping.free_shipping = false;
+                            corrected = true;
+                        }
+                        if (err.code === "shipping.lost_me1_by_user" || err.message?.toLowerCase().includes("me1")) {
+                            payload.shipping.mode = "me2";
+                            corrected = true;
+                        }
+                    }
+                }
+                if (!corrected) break;
+            }
+        }
+
+        if (lastValidationResponse) {
+            const errors = lastValidationResponse.cause?.filter((c: any) => c.type === 'error') || [];
+            if (errors.length > 0) {
+                const missing = errors.filter((c: any) => c.code?.includes("missing") || c.message?.includes("required")).flatMap((c: any) => {
+                    let ids: string[] = [];
+                    const multiMatch = c.message.match(/\[([A-Z_,\s]+)\]/);
+                    if (multiMatch) ids = multiMatch[1].split(',').map((id: string) => id.trim());
+                    else {
+                        const single = c.message.match(/attribute: ([A-Z_]+)/)?.[1];
+                        if (single) ids = [single];
+                    }
+                    return ids.map(id => {
+                        const def = allAttributesMap.get(id);
+                        return { id, name: def?.name || id, value_type: def?.value_type || 'string', values: def?.values || [] };
+                    });
+                });
+                if (missing.length > 0) return { needs_manual_input: true, missing_attributes: missing };
+                throw new Error(`Erro na validação do ML: ${JSON.stringify(lastValidationResponse)}`);
+            }
+        }
+
+        // 5. Criação Final
+        try {
+            const createResp = await axios.post("https://api.mercadolibre.com/items", payload, {
+                headers: { Authorization: `Bearer ${accessToken}` }
+            });
+            const newItem = createResp.data;
+
+            // Descrição
+            const descResp = await axios.get(`https://api.mercadolibre.com/items/${item_id}/description`, {
+                headers: { Authorization: `Bearer ${accessToken}` }
+            }).catch(() => null);
+
+            if (descResp?.data?.plain_text) {
+                await axios.post(`https://api.mercadolibre.com/items/${newItem.id}/description`, {
+                    plain_text: descResp.data.plain_text
+                }, {
+                    headers: { Authorization: `Bearer ${accessToken}` }
+                }).catch(() => null);
+            }
+
+            return { success: true, new_item_id: newItem.id, permalink: newItem.permalink };
+        } catch (error: any) {
+            // Retry com troca de title/family_name (Réplica do comportamento de fallback)
+            const errMsg = JSON.stringify(error.response?.data || {}).toLowerCase();
+            if (errMsg.includes('title') || errMsg.includes('family_name')) {
+                if (payload.title) {
+                    payload.family_name = payload.title;
+                    delete payload.title;
+                } else if (payload.family_name) {
+                    payload.title = payload.family_name;
+                    delete payload.family_name;
+                }
+                const retryResp = await axios.post("https://api.mercadolibre.com/items", payload, {
+                    headers: { Authorization: `Bearer ${accessToken}` }
+                });
+                return { success: true, new_item_id: retryResp.data.id, permalink: retryResp.data.permalink };
+            }
+            throw error;
+        }
+    }
+}

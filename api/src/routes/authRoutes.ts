@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { AuthController } from "../controllers/authController";
+import { authenticateUser } from "../middlewares/authMiddleware";
 
 const router = Router();
 const authController = new AuthController();
@@ -9,6 +10,8 @@ router.get("/ml/callback", authController.handleMLCallback);
 router.post("/login", authController.login.bind(authController));
 router.post("/forgot-password", authController.forgotPassword.bind(authController));
 router.post("/reset-password", authController.resetPassword.bind(authController));
+router.post("/create-employee", authenticateUser, authController.createEmployee.bind(authController));
+router.put("/update-client", authenticateUser, authController.updateClient.bind(authController));
 
 // Debug endpoint (apenas desenvolvimento)
 router.post("/debug/generate-reset-link", authController.generateResetLink.bind(authController));

@@ -6,8 +6,6 @@ import { AppSidebar } from "@/components/AppSidebar";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { useAuth } from "@/hooks/useAuth";
 import { useDashboardCache } from "@/hooks/useDashboardCache";
-import { invokeFunction } from "@/lib/supabaseClient";
-import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
@@ -125,8 +123,8 @@ export default function Dashboard() {
     const now = new Date();
     const dayOfWeek = now.getDay(); // 0 = Sunday, 1 = Monday, 2 = Tuesday
 
-    // Market research is available on Monday (1) only
-    setIsMarketResearchEnabled(dayOfWeek === 1);
+    // Market research is available on Tuesday (2) only
+    setIsMarketResearchEnabled(dayOfWeek === 2);
   };
 
   useEffect(() => {
@@ -277,19 +275,16 @@ export default function Dashboard() {
 
   const loadClients = async () => {
     try {
-      const { data, error } = await supabase
-        .from('ml_tokens')
-        .select('id, client_name, list_id, anuncios, pesquisa_mercado, data_inicio, data_conclusao')
-        .not('client_name', 'is', null)
-        .not('list_id', 'is', null);
+      const { apiRequest } = await import("@/lib/api");
+      const response = await apiRequest("/api/ml/accounts");
 
-      if (error) {
-        console.error("Error loading clients:", error);
-        toast.error("Erro ao carregar clientes");
-        return;
+      if (response && response.accounts) {
+        // Filter clients as per original query: client_name and list_id not null
+        const validClients = response.accounts.filter((c: any) => c.client_name && c.list_id);
+        setClients(validClients);
+      } else {
+        setClients([]);
       }
-
-      setClients(data || []);
     } catch (error) {
       console.error("Error loading clients:", error);
       toast.error("Erro ao carregar clientes");
@@ -377,14 +372,13 @@ export default function Dashboard() {
         return;
       }
 
-      // Get folders from ClickUp
-      const { data: foldersData, error: foldersError } = await invokeFunction("clickup-get-folders");
+      const { apiGet, apiPost } = await import("@/lib/api");
 
-      if (foldersError) {
-        console.error("Error loading folders:", foldersError);
-        toast.error("Erro ao carregar pastas do ClickUp");
-        setLoading(false);
-        return;
+      // Get folders from ClickUp
+      const foldersData = await apiGet("/api/clickup/folders");
+
+      if (!foldersData?.folders) {
+        throw new Error("Erro ao carregar pastas do ClickUp");
       }
 
       // Collect all list IDs from all clients
@@ -403,19 +397,10 @@ export default function Dashboard() {
       }
 
       // Load tasks from all lists
-      const { data, error } = await invokeFunction("clickup-get-tasks", {
-        body: {
-          listIds: allListIds,
-          date_created_gt: undefined // Load all tasks
-        },
+      const data = await apiPost("/api/clickup/tasks", {
+        listIds: allListIds,
+        date_created_gt: undefined // Load all tasks
       });
-
-      if (error) {
-        console.error("Error loading tasks:", error);
-        toast.error("Erro ao carregar tarefas");
-        setLoading(false);
-        return;
-      }
 
       const allTasks = data.tasks || [];
       setTasks(allTasks);
@@ -506,6 +491,8 @@ export default function Dashboard() {
       const client = clients.find(c => c.id === clientId);
       if (!client || !client.list_id) return;
 
+      const { apiGet, apiPost } = await import("@/lib/api");
+
       // Get cutoff date for filtering tasks at API level
       const { cutoffTimestamp, currentPeriodStart, nextReset } = getCutoffDate(client.data_inicio);
 
@@ -516,13 +503,10 @@ export default function Dashboard() {
       });
 
       // Get folders from ClickUp to find lists
-      const { data: foldersData, error: foldersError } = await invokeFunction("clickup-get-folders");
+      const foldersData = await apiGet("/api/clickup/folders");
 
-      if (foldersError) {
-        console.error("Error loading folders:", foldersError);
-        toast.error("Erro ao carregar pastas do ClickUp");
-        setLoading(false);
-        return;
+      if (!foldersData?.folders) {
+        throw new Error("Erro ao carregar pastas do ClickUp");
       }
 
       const folder = foldersData.folders.find((f: any) => f.id === client.list_id);
@@ -535,19 +519,10 @@ export default function Dashboard() {
       const listIds = folder.lists.map((list: any) => list.id);
 
       // Apply date filter at API level using ClickUp's date_created_gt parameter
-      // Only apply cutoff if not showing all tasks and no manual date filter is set
-      const { data, error } = await invokeFunction("clickup-get-tasks", {
-        body: {
-          listIds,
-          date_created_gt: (forceShowAll || dateFilter.start || dateFilter.end) ? undefined : cutoffTimestamp
-        },
+      const data = await apiPost("/api/clickup/tasks", {
+        listIds,
+        date_created_gt: (forceShowAll || dateFilter.start || dateFilter.end) ? undefined : cutoffTimestamp
       });
-
-      if (error) {
-        console.error("Error loading tasks:", error);
-        toast.error("Erro ao carregar tarefas");
-        return;
-      }
 
       const allTasks = data.tasks || [];
       setTasks(allTasks);
@@ -608,12 +583,12 @@ export default function Dashboard() {
       const client = clients.find(c => c.id === clientId);
       if (!client || !client.list_id) return;
 
-      const { data: foldersData, error: foldersError } = await invokeFunction("clickup-get-folders");
+      const { apiGet } = await import("@/lib/api");
 
-      if (foldersError) {
-        console.error("Error loading folders for demanda anúncio list:", foldersError);
-        toast.error("Erro ao carregar listas do ClickUp");
-        return;
+      const foldersData = await apiGet("/api/clickup/folders");
+
+      if (!foldersData?.folders) {
+        throw new Error("Erro ao carregar pastas do ClickUp");
       }
 
       const folder = foldersData.folders.find((f: any) => f.id === client.list_id);

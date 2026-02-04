@@ -5,7 +5,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { supabase } from "@/integrations/supabase/client";
-import { invokeFunction } from "@/lib/supabaseClient";
 import { useToast } from "@/hooks/use-toast";
 import { Loader2 } from "lucide-react";
 
@@ -117,11 +116,9 @@ export default function CreateMarketResearchDialog({ listId, onTaskCreated, open
         formDataToSend.append('linkReferencia', formData.linkReferencia);
       }
 
-      const { data, error } = await invokeFunction('clickup-create-market-research', {
-        body: formDataToSend,
-      });
-
-      if (error) throw error;
+      const { apiPostMultipart } = await import("@/lib/api");
+      await apiPostMultipart("/api/clickup/create-market-research", formDataToSend);
+      // const { data, error } = ... (apiPostMultipart throws on error)
 
       toast({
         title: "Sucesso",

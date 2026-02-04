@@ -1,0 +1,24 @@
+import { Router } from "express";
+import { ClickUpController } from "../controllers/clickupController";
+import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
+import { upload } from "../middlewares/uploadMiddleware";
+
+const router = Router();
+const controller = new ClickUpController();
+
+// Webhook rote is public (called by ClickUp)
+router.post("/webhook", (req, res) => controller.handleWebhook(req, res));
+
+// Middleware de autenticação para as demais rotas
+router.use(authenticateUser);
+
+// GET /api/clickup/folders
+router.get("/folders", (req, res) => controller.getFolders(req as AuthenticatedRequest, res));
+
+// POST /api/clickup/tasks (POST porque o payload de listIds pode ser grande)
+router.post("/tasks", (req, res) => controller.getTasks(req as AuthenticatedRequest, res));
+
+router.post("/create-task", upload.array("files"), (req, res) => controller.createTask(req as AuthenticatedRequest, res));
+router.post("/create-market-research", upload.array("files"), (req, res) => controller.createMarketResearchTask(req as AuthenticatedRequest, res));
+
+export default router;

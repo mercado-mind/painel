@@ -272,9 +272,10 @@ export default function ClientePricing() {
           tax_amount: pricingResult.tax_amount,
           shipping_cost: pricingResult.shipping_cost,
           profit: pricingResult.profit,
-          profit_margin: pricingResult.profit_margin
+          profit_margin: pricingResult.profit_margin,
+          updated_at: new Date().toISOString()
         }, {
-          onConflict: 'owner_id,item_id'
+          onConflict: 'item_id,owner_id'
         });
 
       if (error) throw error;
@@ -329,18 +330,6 @@ export default function ClientePricing() {
         return;
       }
 
-      // Recalculate with new price
-      const { data: calcData, error: calcError } = await invokeFunction('ml-calculate-pricing', {
-        body: {
-          item_id: item.id,
-          owner_id: linkedOwnerId,
-          promotional_price: parseFloat(newPrice),
-          cost_price: savedData.cost_price
-        }
-      });
-
-      if (calcError) throw calcError;
-
       // Save updated pricing with calculated values
       const { error } = await supabase
         .from('item_pricing')
@@ -353,9 +342,10 @@ export default function ClientePricing() {
           tax_amount: calcData.tax_amount,
           shipping_cost: calcData.shipping_cost,
           profit: calcData.profit,
-          profit_margin: calcData.profit_margin
+          profit_margin: calcData.profit_margin,
+          updated_at: new Date().toISOString()
         }, {
-          onConflict: 'owner_id,item_id'
+          onConflict: 'item_id,owner_id'
         });
 
       if (error) throw error;
@@ -423,13 +413,12 @@ export default function ClientePricing() {
 
     try {
       setSavingTax(true);
-      const { error } = await invokeFunction('ml-update-client', {
-        body: {
-          owner_id: linkedOwnerId,
-          tax_rate: value,
-        },
+      const { apiPut } = await import("@/lib/api");
+      const data = await apiPut('/api/auth/update-client', {
+        owner_id: linkedOwnerId,
+        tax_rate: value,
       });
-      if (error) throw error;
+      if (data.error) throw new Error(data.error);
 
       await logAction('aliquota_alterada', {
         account_name: currentAccount.client_name,
@@ -601,9 +590,9 @@ export default function ClientePricing() {
                   <Card key={item.id} className="overflow-hidden relative">
                     {/* Status color bar */}
                     <div className={`absolute left-0 top-0 bottom-0 w-1 ${item.status === 'active' ? 'bg-green-500' :
-                        item.status === 'paused' ? 'bg-yellow-500' :
-                          item.status === 'closed' ? 'bg-red-500' :
-                            'bg-gray-300'
+                      item.status === 'paused' ? 'bg-yellow-500' :
+                        item.status === 'closed' ? 'bg-red-500' :
+                          'bg-gray-300'
                       }`} />
 
                     <CardContent className="p-4 pl-5">
@@ -695,9 +684,9 @@ export default function ClientePricing() {
                                     <div className="flex items-center gap-1">
                                       <span
                                         className={`text-sm font-bold cursor-pointer hover:text-primary transition-colors ${item.price &&
-                                            Math.abs(itemPricingData[item.id].final_price - item.price) > 0.01
-                                            ? 'text-yellow-600'
-                                            : 'text-green-600'
+                                          Math.abs(itemPricingData[item.id].final_price - item.price) > 0.01
+                                          ? 'text-yellow-600'
+                                          : 'text-green-600'
                                           }`}
                                         onClick={() => {
                                           setEditingPriceItemId(item.id);

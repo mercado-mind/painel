@@ -1,0 +1,211 @@
+import { Request, Response } from "express";
+import { AuthenticatedRequest } from "../middlewares/authMiddleware";
+import { ClickUpService } from "../services/clickupService";
+import { supabase } from "../config/supabase";
+
+export class ClickUpController {
+    /**
+     * GET /api/clickup/folders
+     * Busca pastas do espaço configurado
+     */
+    async getFolders(req: AuthenticatedRequest, res: Response) {
+        try {
+            const folders = await ClickUpService.getFolders();
+            return res.json({ folders });
+        } catch (error: any) {
+            console.error("[ClickUpController] Erro ao buscar pastas:", error);
+            return res.status(500).json({ error: error.message || "Erro ao buscar pastas do ClickUp" });
+        }
+    }
+
+    /**
+     * POST /api/clickup/tasks
+     * Busca tarefas de múltiplas listas (substitui clickup-get-tasks)
+     * Body: { listIds: string[], date_created_gt?: number }
+     */
+    async getTasks(req: AuthenticatedRequest, res: Response) {
+        try {
+            const body = req.body as { listIds: string[]; date_created_gt?: number };
+            const { listIds, date_created_gt } = body;
+
+            if (!listIds || !Array.isArray(listIds) || listIds.length === 0) {
+                return res.status(400).json({ error: "listIds array is required" });
+            }
+
+            const tasks = await ClickUpService.getAllTasksFromLists(listIds, date_created_gt);
+            return res.json({ tasks });
+        } catch (error: any) {
+            console.error("[ClickUpController] Erro ao buscar tarefas:", error);
+            return res.status(500).json({ error: error.message || "Erro ao buscar tarefas do ClickUp" });
+        }
+    }
+
+    async createTask(req: AuthenticatedRequest, res: Response) {
+        try {
+            const files = (req.files as any) || []; // Type assertion for Multer files
+            const body = req.body;
+
+            const {
+                listId,
+                name,
+                description,
+                tempoGarantia,
+                flexAtivo,
+                linkReferencia,
+                precoCusto,
+                qntdProduto,
+                qntdEstoque
+            } = body;
+
+            if (!listId || !name) {
+                return res.status(400).json({ error: "listId e name são obrigatórios" });
+            }
+
+            // Construir custom fields (manter IDs hardcoded como na edge function)
+            const customFields = [];
+
+            if (tempoGarantia) {
+                customFields.push({
+                    id: "45fcb573-2f79-48dd-bda7-b29744307c06",
+                    value: parseFloat(tempoGarantia) || 0
+                });
+            }
+
+            if (flexAtivo) {
+                customFields.push({
+                    id: "a8dfed35-bf6d-43ce-bc09-efda55dfaf6c",
+                    value: flexAtivo
+                });
+            }
+
+            if (linkReferencia) {
+                customFields.push({
+                    id: "674ea73e-0def-420c-9e34-716af2e090bc",
+                    value: linkReferencia
+                });
+            }
+
+            if (precoCusto) {
+                customFields.push({
+                    id: "f0be75f1-6568-44a0-9ae2-aaa8e7ea8650",
+                    value: parseFloat(precoCusto) || 0
+                });
+            }
+
+            if (qntdProduto) {
+                customFields.push({
+                    id: "44b1a5e1-16a8-4281-8d77-eb239c189794",
+                    value: parseFloat(qntdProduto) || 0
+                });
+            }
+
+            if (qntdEstoque) {
+                customFields.push({
+                    id: "2e6732d5-c3a7-4533-9e22-86ea81548bcd",
+                    value: parseFloat(qntdEstoque) || 0
+                });
+            }
+
+            const taskPayload: any = {
+                name,
+                description: description || "",
+                assignees: [106047129], // Hardcoded assignee from edge function
+            };
+
+            if (customFields.length > 0) {
+                taskPayload.custom_fields = customFields;
+            }
+
+            const result = await ClickUpService.createTask(listId, taskPayload, files);
+            return res.json(result);
+
+        } catch (error: any) {
+            console.error("[ClickUpController] Erro create task:", error);
+            return res.status(500).json({ error: error.message || "Erro ao criar tarefa" });
+        }
+    }
+
+    async createMarketResearchTask(req: AuthenticatedRequest, res: Response) {
+        try {
+            const files = (req.files as any) || [];
+            const body = req.body;
+
+            const {
+                listId,
+                name,
+                description,
+                researchType,
+                quantidade,
+                linkReferencia,
+                precoCusto
+            } = body;
+
+            if (!listId || !name || !researchType) {
+                return res.status(400).json({ error: "listId, name e researchType são obrigatórios" });
+            }
+
+            const customFields = [];
+
+            if (researchType === "catalogo") {
+                if (quantidade) customFields.push({ id: "44b1a5e1-16a8-4281-8d77-eb239c189794", value: parseFloat(quantidade) || 0 });
+                customFields.push({ id: "a1e61181-a880-453f-93bf-7fd6395b57db", value: 0 }); // Dropdown index 0
+            } else if (researchType === "individual") {
+                if (linkReferencia) customFields.push({ id: "674ea73e-0def-420c-9e34-716af2e090bc", value: linkReferencia });
+                if (precoCusto) customFields.push({ id: "f0be75f1-6568-44a0-9ae2-aaa8e7ea8650", value: parseFloat(precoCusto) || 0 });
+                customFields.push({ id: "a0698bcd-d00f-4f9e-95bc-21bf7bbd97e1", value: 0 }); // Dropdown index 0
+            } else if (researchType === "marca") {
+                if (linkReferencia) customFields.push({ id: "674ea73e-0def-420c-9e34-716af2e090bc", value: linkReferencia });
+                customFields.push({ id: "989d61f4-6bab-4f5f-ae3e-c517e3dccd5e", value: 0 }); // Dropdown index 0
+            }
+
+            const taskPayload: any = {
+                name,
+                description: description || "",
+                assignees: [106049124], // Novo ID para pesquisa de mercado (106049124)
+                tags: ["pesquisa de mercado"],
+            };
+
+            if (customFields.length > 0) {
+                taskPayload.custom_fields = customFields;
+            }
+
+            // Upload somente se for catalogo, conforme regra original
+            const filesToUpload = (researchType === "catalogo") ? files : [];
+
+            const result = await ClickUpService.createTask(listId, taskPayload, filesToUpload);
+            return res.json(result);
+
+        } catch (error: any) {
+            console.error("Erro create market research:", error);
+            return res.status(500).json({ error: error.message || "Erro ao criar pesquisa de mercado" });
+        }
+    }
+
+    async handleWebhook(req: Request, res: Response) {
+        try {
+            const payload = req.body;
+            console.log('[ClickUpController] Webhook received:', payload.event, payload.task_id);
+
+            // Broadcast via Supabase Realtime
+            const channel = supabase.channel('clickup-events');
+
+            await channel.send({
+                type: 'broadcast',
+                event: 'clickup-update',
+                payload: {
+                    event: payload.event,
+                    task_id: payload.task_id,
+                    history_items: payload.history_items || [],
+                    task_data: payload.task || {},
+                    webhook_id: payload.webhook_id,
+                    timestamp: new Date().toISOString()
+                }
+            });
+
+            return res.json({ success: true, message: 'Webhook received and broadcasted' });
+        } catch (error: any) {
+            console.error("[ClickUpController] Erro no webhook:", error);
+            return res.status(500).json({ error: error.message || "Erro ao processar webhook" });
+        }
+    }
+}
