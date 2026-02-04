@@ -41,6 +41,7 @@ interface ClientData {
   pesquisa_mercado: number;
   data_inicio: string | null;
   data_conclusao: string | null;
+  format_contrat: string | null;
 }
 
 interface DashboardData {

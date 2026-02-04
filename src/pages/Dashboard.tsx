@@ -57,6 +57,45 @@ export default function Dashboard() {
   const { user, role, loading: authLoading } = useAuth();
   const navigate = useNavigate();
 
+  // Calculate cutoff date based on client's data_inicio
+  const getCutoffDate = (
+    dataInicio: string | null,
+    formatContrat: string | null = 'mensal',
+    dataConclusao: string | null = null
+  ): { cutoffTimestamp: number; currentPeriodStart: Date; nextReset: Date } => {
+    if (!dataInicio) return { cutoffTimestamp: 0, currentPeriodStart: new Date(0), nextReset: new Date(0) };
+
+    const startDate = new Date(dataInicio);
+    const currentDate = new Date();
+
+    if (formatContrat === 'contrato' && dataConclusao) {
+      const endDate = new Date(dataConclusao);
+      return {
+        cutoffTimestamp: startDate.getTime(),
+        currentPeriodStart: startDate,
+        nextReset: endDate
+      };
+    }
+
+    // Default: Monthly reset on the same day
+    const resetDay = startDate.getDate();
+    const currentPeriodStart = new Date(currentDate.getFullYear(), currentDate.getMonth(), resetDay);
+
+    if (currentDate.getDate() < resetDay) {
+      currentPeriodStart.setMonth(currentPeriodStart.getMonth() - 1);
+    }
+
+    const nextReset = new Date(currentPeriodStart);
+    nextReset.setMonth(nextReset.getMonth() + 1);
+    currentPeriodStart.setHours(0, 0, 0, 0);
+
+    return {
+      cutoffTimestamp: currentPeriodStart.getTime(),
+      currentPeriodStart: currentPeriodStart,
+      nextReset: nextReset
+    };
+  };
+
   useEffect(() => {
     if (!authLoading && !user) {
       navigate("/login");
@@ -78,6 +117,7 @@ export default function Dashboard() {
     pesquisa_mercado: number;
     data_inicio: string | null;
     data_conclusao: string | null;
+    format_contrat: string | null;
   }>>([]);
   const [selectedClientId, setSelectedClientId] = useState<string>("");
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -88,7 +128,8 @@ export default function Dashboard() {
     anuncios: number;
     pesquisa_mercado: number;
     data_inicio: string | null;
-  }>({ anuncios: 0, pesquisa_mercado: 0, data_inicio: null });
+    format_contrat: string | null;
+  }>({ anuncios: 0, pesquisa_mercado: 0, data_inicio: null, format_contrat: null });
   const [metrics, setMetrics] = useState<{
     anunciosCriados: number;
     pesquisaFeita: number;
@@ -150,6 +191,7 @@ export default function Dashboard() {
         anuncios: dashboardData.clientData.anuncios || 0,
         pesquisa_mercado: dashboardData.clientData.pesquisa_mercado || 0,
         data_inicio: dashboardData.clientData.data_inicio || null,
+        format_contrat: dashboardData.clientData.format_contrat || 'mensal',
       });
       setDemandaAnuncioListId(dashboardData.demandaAnuncioListId);
       setDemandaGeraisListId(dashboardData.demandaGeraisListId);
@@ -159,7 +201,11 @@ export default function Dashboard() {
   // Recalculate metrics when showAllTasks changes for clients
   useEffect(() => {
     if (role === "cliente" && dashboardData && tasks.length > 0) {
-      const { cutoffTimestamp, currentPeriodStart, nextReset } = getCutoffDate(dashboardData.clientData.data_inicio);
+      const { cutoffTimestamp, currentPeriodStart, nextReset } = getCutoffDate(
+        dashboardData.clientData.data_inicio,
+        dashboardData.clientData.format_contrat,
+        dashboardData.clientData.data_conclusao
+      );
 
       setResetInfo({
         currentPeriodStart: currentPeriodStart.toLocaleDateString('pt-BR'),
@@ -300,43 +346,14 @@ export default function Dashboard() {
         anuncios: client.anuncios || 0,
         pesquisa_mercado: client.pesquisa_mercado || 0,
         data_inicio: client.data_inicio || null,
+        format_contrat: client.format_contrat || 'mensal',
       });
     } catch (error) {
       console.error("Error loading client data:", error);
     }
   };
 
-  // Calculate cutoff date based on client's data_inicio (monthly reset on the same day)
-  const getCutoffDate = (dataInicio: string | null): { cutoffTimestamp: number; currentPeriodStart: Date; nextReset: Date } => {
-    if (!dataInicio) return { cutoffTimestamp: 0, currentPeriodStart: new Date(0), nextReset: new Date(0) };
 
-    const startDate = new Date(dataInicio);
-    const currentDate = new Date();
-
-    // Get the day of month from start date (reset day)
-    const resetDay = startDate.getDate();
-
-    // Calculate current period start (last reset date)
-    const currentPeriodStart = new Date(currentDate.getFullYear(), currentDate.getMonth(), resetDay);
-
-    // If today's day is before the reset day, the current period started last month
-    if (currentDate.getDate() < resetDay) {
-      currentPeriodStart.setMonth(currentPeriodStart.getMonth() - 1);
-    }
-
-    // Calculate next reset date (always one month after current period start)
-    const nextReset = new Date(currentPeriodStart);
-    nextReset.setMonth(nextReset.getMonth() + 1);
-
-    // Set time to start of day for accurate comparison
-    currentPeriodStart.setHours(0, 0, 0, 0);
-
-    return {
-      cutoffTimestamp: currentPeriodStart.getTime(),
-      currentPeriodStart: currentPeriodStart,
-      nextReset: nextReset
-    };
-  };
 
   // Apply date filter to tasks (admins/funcionários only)
   useEffect(() => {
@@ -479,7 +496,8 @@ export default function Dashboard() {
       setClientData({
         anuncios: totalAnuncios,
         pesquisa_mercado: totalPesquisaMercado,
-        data_inicio: null
+        data_inicio: null,
+        format_contrat: null
       });
 
       setResetInfo(null);
@@ -500,7 +518,11 @@ export default function Dashboard() {
       const { apiGet, apiPost } = await import("@/lib/api");
 
       // Get cutoff date for filtering tasks at API level
-      const { cutoffTimestamp, currentPeriodStart, nextReset } = getCutoffDate(client.data_inicio);
+      const { cutoffTimestamp, currentPeriodStart, nextReset } = getCutoffDate(
+        client.data_inicio,
+        client.format_contrat,
+        client.data_conclusao
+      );
 
       // Update reset info for display
       setResetInfo({

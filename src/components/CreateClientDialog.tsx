@@ -44,7 +44,8 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
     reunioes: "0",
     anuncios: "0",
     pesquisaMercado: "0",
-    plano: "Mind Start",
+    plano: "Gestão",
+    formatContrat: "mensal",
     dataInicio: "",
     dataConclusao: "",
   });
@@ -121,8 +122,9 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
         anuncios: parseInt(formData.anuncios),
         pesquisa_mercado: parseInt(formData.pesquisaMercado),
         plano: formData.plano,
+        format_contrat: formData.formatContrat,
         data_inicio: formData.dataInicio || null,
-        data_conclusao: formData.dataConclusao || null,
+        data_conclusao: formData.formatContrat === 'mensal' ? null : (formData.dataConclusao || null),
       };
 
       const data = await apiPost('/api/auth/create-employee', requestBody);
@@ -144,7 +146,8 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
         reunioes: "0",
         anuncios: "0",
         pesquisaMercado: "0",
-        plano: "Mind Start",
+        plano: "Gestão",
+        formatContrat: "mensal",
         dataInicio: "",
         dataConclusao: "",
       });
@@ -319,9 +322,26 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="Mind Start">Mind Start</SelectItem>
-                  <SelectItem value="Mind Grow">Mind Grow</SelectItem>
-                  <SelectItem value="Mind Scale">Mind Scale</SelectItem>
+                  <SelectItem value="Gestão">Gestão</SelectItem>
+                  <SelectItem value="Publicidade">Publicidade</SelectItem>
+                  <SelectItem value="Pesquisa de mercado">Pesquisa de mercado</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="formatContrat">Formato do Contrato</Label>
+              <Select
+                value={formData.formatContrat}
+                onValueChange={(value) => setFormData({ ...formData, formatContrat: value })}
+                disabled={loading}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="mensal">Mensal</SelectItem>
+                  <SelectItem value="contrato">Contrato</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -337,16 +357,18 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
               />
             </div>
 
-            <div className="space-y-2">
-              <Label htmlFor="dataConclusao">Data de Conclusão</Label>
-              <Input
-                id="dataConclusao"
-                type="date"
-                value={formData.dataConclusao}
-                onChange={(e) => setFormData({ ...formData, dataConclusao: e.target.value })}
-                disabled={loading}
-              />
-            </div>
+            {formData.formatContrat === 'contrato' && (
+              <div className="space-y-2">
+                <Label htmlFor="dataConclusao">Data de Conclusão</Label>
+                <Input
+                  id="dataConclusao"
+                  type="date"
+                  value={formData.dataConclusao}
+                  onChange={(e) => setFormData({ ...formData, dataConclusao: e.target.value })}
+                  disabled={loading}
+                />
+              </div>
+            )}
           </div>
 
           <DialogFooter>

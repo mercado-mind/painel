@@ -40,6 +40,7 @@ interface Client {
   pesquisa_mercado: number | null;
   reunioes: number | null;
   plano: string | null;
+  format_contrat: string | null;
   list_id: string | null;
 }
 
@@ -56,7 +57,8 @@ export function Clientes() {
   const [editReuniones, setEditReuniones] = useState("");
   const [editAnuncios, setEditAnuncios] = useState("");
   const [editPesquisaMercado, setEditPesquisaMercado] = useState("");
-  const [editPlano, setEditPlano] = useState("Mind Start");
+  const [editPlano, setEditPlano] = useState("Gestão");
+  const [editFormatContrat, setEditFormatContrat] = useState("mensal");
   const [editDataInicio, setEditDataInicio] = useState("");
   const [editDataConclusao, setEditDataConclusao] = useState("");
   const [saving, setSaving] = useState(false);
@@ -111,7 +113,8 @@ export function Clientes() {
     setEditReuniones(client.reunioes?.toString() || "0");
     setEditAnuncios(client.anuncios?.toString() || "0");
     setEditPesquisaMercado(client.pesquisa_mercado?.toString() || "0");
-    setEditPlano(client.plano || "Mind Start");
+    setEditPlano(client.plano || "Gestão");
+    setEditFormatContrat(client.format_contrat || "mensal");
     setEditDataInicio(client.data_inicio || "");
     setEditDataConclusao(client.data_conclusao || "");
     setEditDialogOpen(true);
@@ -141,8 +144,9 @@ export function Clientes() {
         anuncios: parseInt(editAnuncios) || 0,
         pesquisa_mercado: parseInt(editPesquisaMercado) || 0,
         plano: editPlano,
+        format_contrat: editFormatContrat,
         data_inicio: editDataInicio || null,
-        data_conclusao: editDataConclusao || null,
+        data_conclusao: editFormatContrat === 'mensal' ? null : (editDataConclusao || null),
       });
 
       if (data.error) throw new Error(data.error);
@@ -580,9 +584,23 @@ export function Clientes() {
                 className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
                 disabled={saving}
               >
-                <option value="Mind Start">Mind Start</option>
-                <option value="Mind Grow">Mind Grow</option>
-                <option value="Mind Scale">Mind Scale</option>
+                <option value="Gestão">Gestão</option>
+                <option value="Publicidade">Publicidade</option>
+                <option value="Pesquisa de mercado">Pesquisa de mercado</option>
+              </select>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="formatContrat">Formato do Contrato</Label>
+              <select
+                id="formatContrat"
+                value={editFormatContrat}
+                onChange={(e) => setEditFormatContrat(e.target.value)}
+                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                disabled={saving}
+              >
+                <option value="mensal">Mensal</option>
+                <option value="contrato">Contrato</option>
               </select>
             </div>
 
@@ -597,16 +615,18 @@ export function Clientes() {
               />
             </div>
 
-            <div className="space-y-2">
-              <Label htmlFor="dataConclusao">Data de Conclusão</Label>
-              <Input
-                id="dataConclusao"
-                type="date"
-                value={editDataConclusao}
-                onChange={(e) => setEditDataConclusao(e.target.value)}
-                disabled={saving}
-              />
-            </div>
+            {editFormatContrat === 'contrato' && (
+              <div className="space-y-2">
+                <Label htmlFor="dataConclusao">Data de Conclusão</Label>
+                <Input
+                  id="dataConclusao"
+                  type="date"
+                  value={editDataConclusao}
+                  onChange={(e) => setEditDataConclusao(e.target.value)}
+                  disabled={saving}
+                />
+              </div>
+            )}
           </div>
 
           <DialogFooter>

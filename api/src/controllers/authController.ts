@@ -367,7 +367,8 @@ export class AuthController {
             const reunioes = requestBody.reunioes ?? 0;
             const anuncios = requestBody.anuncios ?? 0;
             const pesquisaMercado = requestBody.pesquisa_mercado ?? 0;
-            const plano = requestBody.plano ?? 'Mind Start';
+            const plano = requestBody.plano ?? 'Gestão';
+            const formatContrat = requestBody.format_contrat ?? 'mensal';
             const dataInicio = requestBody.data_inicio || null;
             const dataConclusao = requestBody.data_conclusao || null;
 
@@ -436,6 +437,7 @@ export class AuthController {
                         anuncios,
                         pesquisa_mercado: pesquisaMercado,
                         plano,
+                        format_contrat: formatContrat,
                         list_id: listId,
                         data_inicio: dataInicio,
                         data_conclusao: dataConclusao
@@ -480,6 +482,7 @@ export class AuthController {
                 anuncios,
                 pesquisa_mercado,
                 plano,
+                format_contrat,
                 list_id,
                 data_inicio,
                 data_conclusao
@@ -536,6 +539,7 @@ export class AuthController {
             if (anuncios !== undefined) mlTokenUpdates.anuncios = anuncios;
             if (pesquisa_mercado !== undefined) mlTokenUpdates.pesquisa_mercado = pesquisa_mercado;
             if (plano !== undefined) mlTokenUpdates.plano = plano;
+            if (format_contrat !== undefined) mlTokenUpdates.format_contrat = format_contrat;
             if (list_id !== undefined) mlTokenUpdates.list_id = list_id;
             if (data_inicio !== undefined) mlTokenUpdates.data_inicio = data_inicio;
             if (data_conclusao !== undefined) mlTokenUpdates.data_conclusao = data_conclusao;
