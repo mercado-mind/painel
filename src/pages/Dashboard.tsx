@@ -190,10 +190,10 @@ export default function Dashboard() {
         pesquisaFeita
       });
 
-      const completed = baseTasks.filter((task: Task) =>
-        task.status?.status?.toLowerCase() === "complete" ||
-        task.status?.status?.toLowerCase() === "closed"
-      ).length;
+      const completed = baseTasks.filter((task: Task) => {
+        const status = task.status?.status?.toLowerCase();
+        return status === "complete" || status === "closed" || status === "concluido" || task.status?.type === "closed";
+      }).length;
 
       setTaskCounts({
         total: baseTasks.length,
@@ -406,8 +406,14 @@ export default function Dashboard() {
       setTasks(allTasks);
 
       // Calculate task counts
-      const completedTasks = allTasks.filter((t: Task) => t.date_done !== null);
-      const openTasks = allTasks.filter((t: Task) => t.date_done === null);
+      const completedTasks = allTasks.filter((t: Task) => {
+        const status = t.status?.status?.toLowerCase();
+        return status === "complete" || status === "closed" || status === "concluido" || t.status?.type === "closed" || t.date_done !== null;
+      });
+      const openTasks = allTasks.filter((t: Task) => {
+        const status = t.status?.status?.toLowerCase();
+        return !(status === "complete" || status === "closed" || status === "concluido" || t.status?.type === "closed" || t.date_done !== null);
+      });
 
       setTaskCounts({
         total: allTasks.length,
@@ -530,18 +536,18 @@ export default function Dashboard() {
       // Calculate task counts using ClickUp status
       const completedTasks = allTasks.filter((t: Task) => {
         const status = (t as any).status;
-        if (!status) return false;
+        if (!status) return t.date_done !== null;
         const statusName = (status.status || "").toString().toLowerCase();
         const statusType = (status.type || "").toString().toLowerCase();
-        return statusName === "concluido" && statusType === "closed";
+        return statusName === "concluido" || statusName === "complete" || statusName === "closed" || statusType === "closed" || t.date_done !== null;
       });
 
       const openTasks = allTasks.filter((t: Task) => {
         const status = (t as any).status;
-        if (!status) return true;
+        if (!status) return t.date_done === null;
         const statusName = (status.status || "").toString().toLowerCase();
         const statusType = (status.type || "").toString().toLowerCase();
-        return !(statusName === "concluido" && statusType === "closed");
+        return !(statusName === "concluido" || statusName === "complete" || statusName === "closed" || statusType === "closed" || t.date_done !== null);
       });
 
       setTaskCounts({

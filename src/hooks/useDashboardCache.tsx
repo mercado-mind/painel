@@ -72,15 +72,14 @@ export const useDashboardCache = (userId: string | null, role: string | null, en
 
       const ownerId = roleData.linked_owner_id;
 
-      // Load client data directly
-      const { data: clientData, error: clientError } = await supabase
-        .from('ml_tokens')
-        .select('id, owner_id, client_name, list_id, anuncios, pesquisa_mercado, data_inicio, data_conclusao')
-        .eq('owner_id', ownerId)
-        .single();
+      // Load client data via Backend API
+      const { apiGet, apiPost } = await import("@/lib/api");
 
-      if (clientError || !clientData) {
-        throw new Error("Erro ao carregar dados do cliente");
+      const accountsData = await apiGet('/api/ml/accounts');
+      const clientData = accountsData?.accounts?.find((a: any) => a.owner_id === ownerId);
+
+      if (!clientData) {
+        throw new Error("Dados do cliente não encontrados na API");
       }
 
       if (!clientData.list_id) {
@@ -88,7 +87,7 @@ export const useDashboardCache = (userId: string | null, role: string | null, en
       }
 
       // Load folders and tasks (Migration to Node.js Backend)
-      const { apiGet, apiPost } = await import("@/lib/api");
+
 
       const foldersData = await apiGet("/api/clickup/folders");
 

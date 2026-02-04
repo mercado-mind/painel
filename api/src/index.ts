@@ -5,6 +5,7 @@ import authRoutes from "./routes/authRoutes";
 import mlRoutes from "./routes/mlRoutes";
 import clickupRoutes from "./routes/clickupRoutes";
 import marketResearchRoutes from "./routes/marketResearchRoutes";
+import logsRoutes from "./routes/logsRoutes";
 
 import path from "path";
 
@@ -25,6 +26,7 @@ app.use("/api/auth", authRoutes);
 app.use("/api/ml", mlRoutes);
 app.use("/api/clickup", clickupRoutes);
 app.use("/api/market-research", marketResearchRoutes);
+app.use("/api/logs", logsRoutes);
 
 app.get("/", (req, res) => {
     res.send("🚀 Painel API rodando!");

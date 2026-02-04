@@ -4,6 +4,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { usePricingCache } from "@/hooks/usePricingCache";
 import { supabase } from "@/integrations/supabase/client";
 import { invokeFunction } from "@/lib/supabaseClient";
+import { apiGet, apiPost, apiPut } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
@@ -111,11 +112,12 @@ export default function ClientePricing() {
     const handler = setTimeout(async () => {
       try {
         setSkuLoading(true);
-        const { data, error } = await invokeFunction('ml-search-sku', {
-          body: { owner_id: linkedOwnerId, sku: q }
+        const responseData = await apiGet('/api/ml/sku/search', {
+          owner_id: linkedOwnerId,
+          sku: q
         });
-        if (!error && Array.isArray(data?.item_ids)) {
-          setSkuMatchIds(new Set<string>(data.item_ids));
+        if (responseData && Array.isArray(responseData.item_ids)) {
+          setSkuMatchIds(new Set<string>(responseData.item_ids));
         }
       } catch (e) {
         console.error('SKU search error:', e);
@@ -148,15 +150,11 @@ export default function ClientePricing() {
     if (!linkedOwnerId) return;
 
     try {
-      const { data, error } = await supabase
-        .from('item_pricing')
-        .select('*')
-        .eq('owner_id', linkedOwnerId);
-
-      if (error) throw error;
+      const pricingResponse = await apiGet(`/api/ml/pricing?owner_id=${linkedOwnerId}`);
+      const data = pricingResponse.results;
 
       const pricingMap: Record<string, any> = {};
-      data?.forEach((item) => {
+      data?.forEach((item: any) => {
         pricingMap[item.item_id] = item;
       });
       setItemPricingData(pricingMap);
@@ -197,14 +195,10 @@ export default function ClientePricing() {
 
     // Load saved pricing if exists
     try {
-      const { data, error } = await supabase
-        .from('item_pricing')
-        .select('*')
-        .eq('owner_id', linkedOwnerId)
-        .eq('item_id', item.id)
-        .single();
+      const pricingResponse = await apiGet(`/api/ml/pricing?owner_id=${linkedOwnerId}&item_id=${item.id}`);
+      const data = pricingResponse.results?.[0];
 
-      if (data && !error) {
+      if (data) {
         setPricingCost(data.cost_price?.toString() || "");
         setPricingFinalPrice(data.final_price?.toString() || "");
       }
@@ -227,16 +221,12 @@ export default function ClientePricing() {
 
     setCalculatingPricing(true);
     try {
-      const { data, error } = await invokeFunction('ml-calculate-pricing', {
-        body: {
-          item_id: selectedItem.id,
-          owner_id: linkedOwnerId,
-          promotional_price: parseFloat(pricingFinalPrice),
-          cost_price: parseFloat(pricingCost)
-        }
+      const data = await apiPost('/api/ml/prices/calculate', {
+        item_id: selectedItem.id,
+        owner_id: linkedOwnerId,
+        promotional_price: parseFloat(pricingFinalPrice),
+        cost_price: parseFloat(pricingCost)
       });
-
-      if (error) throw error;
 
       setPricingResult(data);
 
@@ -261,24 +251,18 @@ export default function ClientePricing() {
 
     setSavingPricing(true);
     try {
-      const { error } = await supabase
-        .from('item_pricing')
-        .upsert({
-          owner_id: linkedOwnerId,
-          item_id: selectedItem.id,
-          cost_price: parseFloat(pricingCost),
-          final_price: parseFloat(pricingFinalPrice),
-          ml_fee: pricingResult.ml_fee,
-          tax_amount: pricingResult.tax_amount,
-          shipping_cost: pricingResult.shipping_cost,
-          profit: pricingResult.profit,
-          profit_margin: pricingResult.profit_margin,
-          updated_at: new Date().toISOString()
-        }, {
-          onConflict: 'item_id,owner_id'
-        });
-
-      if (error) throw error;
+      await apiPost('/api/ml/pricing', {
+        owner_id: linkedOwnerId,
+        item_id: selectedItem.id,
+        cost_price: parseFloat(pricingCost),
+        final_price: parseFloat(pricingFinalPrice),
+        ml_fee: pricingResult.ml_fee,
+        tax_amount: pricingResult.tax_amount,
+        shipping_cost: pricingResult.shipping_cost,
+        profit: pricingResult.profit,
+        profit_margin: pricingResult.profit_margin,
+        updated_at: new Date().toISOString()
+      });
 
       // Log action
       await logAction('precificacao', {
@@ -330,34 +314,24 @@ export default function ClientePricing() {
         return;
       }
 
-      // Save updated pricing with calculated values
-      const { error } = await supabase
-        .from('item_pricing')
-        .upsert({
-          owner_id: linkedOwnerId,
-          item_id: item.id,
-          cost_price: savedData.cost_price,
-          final_price: parseFloat(newPrice),
-          ml_fee: calcData.ml_fee,
-          tax_amount: calcData.tax_amount,
-          shipping_cost: calcData.shipping_cost,
-          profit: calcData.profit,
-          profit_margin: calcData.profit_margin,
-          updated_at: new Date().toISOString()
-        }, {
-          onConflict: 'item_id,owner_id'
-        });
+      // Update price via API (calculates and saves everything in backend)
+      const response = await apiPut(`/api/ml/listings/${item.id}`, {
+        owner_id: linkedOwnerId,
+        updates: { price: parseFloat(newPrice) }
+      });
 
-      if (error) throw error;
+      const resultData = response.item;
 
       // Log action
-      await logAction('precificacao', {
-        item_id: item.id,
-        final_price: parseFloat(newPrice),
-        cost_price: savedData.cost_price,
-        profit: calcData.profit,
-        profit_margin: calcData.profit_margin
-      });
+      if (resultData) {
+        await logAction('precificacao', {
+          item_id: item.id,
+          final_price: parseFloat(newPrice),
+          cost_price: savedData.cost_price,
+          profit: resultData.profit,
+          profit_margin: resultData.profit_margin
+        });
+      }
 
       await loadItemPricingData();
       refetchPricing();
@@ -413,7 +387,6 @@ export default function ClientePricing() {
 
     try {
       setSavingTax(true);
-      const { apiPut } = await import("@/lib/api");
       const data = await apiPut('/api/auth/update-client', {
         owner_id: linkedOwnerId,
         tax_rate: value,

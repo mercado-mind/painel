@@ -457,4 +457,18 @@ export class MLListingService {
             throw error;
         }
     }
+    static async editItem(userId: string, ownerId: string, itemId: string, updates: any) {
+        const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
+
+        try {
+            const response = await axios.put(`https://api.mercadolibre.com/items/${itemId}`, updates, {
+                headers: { Authorization: `Bearer ${accessToken}` }
+            });
+
+            return { success: true, item: response.data };
+        } catch (error: any) {
+            console.error("[MLListingService] Erro ao editar item:", error.response?.data || error.message);
+            throw error;
+        }
+    }
 }

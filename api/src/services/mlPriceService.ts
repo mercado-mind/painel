@@ -333,4 +333,61 @@ export class MLPriceService {
 
         return results;
     }
+    /**
+     * Atualiza o preço de um anúncio:
+     * 1. Recalcula métricas (taxas, lucro, etc)
+     * 2. Atualiza no Mercado Livre
+     * 3. Atualiza no banco local (item_pricing)
+     */
+    static async updateListingPrice(userId: string, ownerId: string, itemId: string, newPrice: number) {
+        // 1. Buscar item_pricing atual para pegar o custo
+        const { data: currentPricing } = await supabase
+            .from('item_pricing')
+            .select('cost_price')
+            .eq('owner_id', ownerId)
+            .eq('item_id', itemId)
+            .maybeSingle(); // Use maybeSingle to avoid errors if not found
+
+        const costPrice = currentPricing?.cost_price || 0;
+
+        // 2. Calcular novas métricas
+        const calculated = await this.calculatePricing(userId, ownerId, itemId, newPrice, costPrice);
+
+        // 3. Salvar no Banco (item_pricing) PRIMEIRO
+        // Assim garantimos que o custo/margem calculados fiquem salvos mesmo se o ML bloquear o preço
+        const { error: upsertError } = await supabase
+            .from('item_pricing')
+            .upsert({
+                owner_id: ownerId,
+                item_id: itemId,
+                cost_price: calculated.cost_price,
+                final_price: calculated.promotional_price,
+                ml_fee: calculated.ml_fee,
+                shipping_cost: calculated.shipping_cost,
+                tax_amount: calculated.tax_amount,
+                profit: calculated.profit,
+                profit_margin: calculated.profit_margin,
+                updated_at: new Date().toISOString()
+            }, {
+                onConflict: 'item_id,owner_id'
+            });
+
+        if (upsertError) {
+            console.error("[MLPriceService] Erro ao salvar precificação no banco local:", upsertError);
+            // Prosseguimos para tentar atualizar o ML, pois o cálculo foi feito
+        }
+
+        // 4. Tentar atualizar no Mercado Livre
+        try {
+            const { MLListingService } = await import("./mlListingService");
+            await MLListingService.editItem(userId, ownerId, itemId, { price: newPrice });
+        } catch (mlError: any) {
+            console.error("[MLPriceService] Erro ao atualizar preço no ML (mas os dados foram salvos localmente):", mlError.response?.data || mlError.message);
+            // Lançamos o erro para o Controller tratar (mostrar mensagem de bloqueio), 
+            // mas o banco local já está atualizado.
+            throw mlError;
+        }
+
+        return calculated;
+    }
 }

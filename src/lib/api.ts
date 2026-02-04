@@ -52,6 +52,13 @@ export async function apiPut(endpoint: string, body?: any) {
     });
 }
 
+export async function apiDelete(endpoint: string, body?: any) {
+    return apiRequest(endpoint, {
+        method: 'DELETE',
+        body: body ? JSON.stringify(body) : undefined,
+    });
+}
+
 export async function apiPostMultipart(endpoint: string, formData: FormData) {
     const { data: { session } } = await supabase.auth.getSession();
     const headers: any = {};

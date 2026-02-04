@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { invokeFunction } from "@/lib/supabaseClient";
-import { apiPut } from "@/lib/api";
+import { apiPut, apiDelete } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -24,7 +24,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Edit, Loader2, Users, Download, Upload, UserPlus, AlertCircle } from "lucide-react";
+import { Edit, Loader2, Users, Download, Upload, UserPlus, AlertCircle, Trash2 } from "lucide-react";
 import { BulkPricingUpload } from "./BulkPricingUpload";
 import { CreateClientDialog } from "./CreateClientDialog";
 
@@ -65,6 +65,9 @@ export function Clientes() {
   const [selectedClientOwnerId, setSelectedClientOwnerId] = useState<string | null>(null);
   const [selectedClientName, setSelectedClientName] = useState<string | null>(null);
   const [createClientDialogOpen, setCreateClientDialogOpen] = useState(false);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [clientToDelete, setClientToDelete] = useState<Client | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     loadClients();
@@ -163,6 +166,40 @@ export function Clientes() {
       });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!clientToDelete) return;
+
+    setDeleting(true);
+    try {
+      const data = await apiDelete('/api/auth/delete-client', {
+        owner_id: clientToDelete.owner_id,
+      });
+
+      if (data.error) throw new Error(data.error);
+
+      toast({
+        title: "Sucesso!",
+        description: "Cliente excluído com sucesso",
+      });
+
+      setDeleteDialogOpen(false);
+      setClientToDelete(null);
+      await loadClients();
+
+      // Notify other components that client data was updated
+      window.dispatchEvent(new Event('clients-updated'));
+    } catch (error: any) {
+      console.error("Error deleting client:", error);
+      toast({
+        title: "Erro ao excluir cliente",
+        description: error.message,
+        variant: "destructive",
+      });
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -417,8 +454,22 @@ export function Clientes() {
                             e.stopPropagation();
                             handleEdit(client);
                           }}
+                          title="Editar Cliente"
                         >
                           <Edit className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setClientToDelete(client);
+                            setDeleteDialogOpen(true);
+                          }}
+                          title="Excluir Cliente"
+                          className="text-destructive hover:text-destructive"
+                        >
+                          <Trash2 className="h-4 w-4" />
                         </Button>
                       </div>
                     </TableCell>
@@ -588,6 +639,54 @@ export function Clientes() {
         onOpenChange={setCreateClientDialogOpen}
         onSuccess={loadClients}
       />
+
+      <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Confirmar Exclusão</DialogTitle>
+            <DialogDescription>
+              Tem certeza que deseja excluir o cliente{" "}
+              <strong>{clientToDelete ? getDisplayName(clientToDelete) : ""}</strong>?
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="py-4">
+            <div className="bg-destructive/10 border border-destructive/20 rounded-lg p-4 space-y-2">
+              <p className="text-sm font-semibold text-destructive">⚠️ Atenção: Esta ação não pode ser desfeita!</p>
+              <p className="text-sm text-muted-foreground">
+                Todos os dados relacionados a este cliente serão excluídos permanentemente, incluindo:
+              </p>
+              <ul className="text-sm text-muted-foreground list-disc list-inside space-y-1 ml-2">
+                <li>Dados de precificação</li>
+                <li>Logs de ação</li>
+                <li>Tokens do Mercado Livre</li>
+                <li>Conta de usuário</li>
+              </ul>
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setDeleteDialogOpen(false);
+                setClientToDelete(null);
+              }}
+              disabled={deleting}
+            >
+              Cancelar
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={handleDelete}
+              disabled={deleting}
+            >
+              {deleting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Excluir Cliente
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

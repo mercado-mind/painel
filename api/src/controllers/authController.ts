@@ -17,7 +17,8 @@ export class AuthController {
             const frontendUrl = process.env.FRONTEND_URL || "http://localhost:5173";
 
             // URL de callback desta API
-            const redirectUriBackend = `${process.env.API_URL || 'http://localhost:3000'}/api/auth/ml/callback`;
+            const apiUrl = process.env.API_URL || 'https://painel.mercadomind.com.br/api';
+            const redirectUriBackend = `${apiUrl}/auth/ml/callback`;
 
             // O frontend estava montando a URL direto.
             // Se formos usar o redirect_uri apontando para o backend, o backend precisa estar acessível publicamente (ngrok ou deploy).
@@ -58,7 +59,8 @@ export class AuthController {
             // Trocar code por token
             const clientId = process.env.ML_CLIENT_ID;
             const clientSecret = process.env.ML_CLIENT_SECRET;
-            const redirectUriBackend = `${process.env.API_URL || 'http://localhost:3000'}/api/auth/ml/callback`;
+            const apiUrl = process.env.API_URL || 'https://painel.mercadomind.com.br/api';
+            const redirectUriBackend = `${apiUrl}/auth/ml/callback`;
 
             const tokenResponse = await fetch("https://api.mercadolibre.com/oauth/token", {
                 method: "POST",
@@ -584,6 +586,120 @@ export class AuthController {
 
         } catch (error: any) {
             console.error("=== ERROR IN UPDATE-CLIENT ===");
+            console.error(error);
+            return res.status(500).json({ error: error.message || "Erro interno do servidor" });
+        }
+    }
+
+    // DELETE /api/auth/delete-client
+    async deleteClient(req: AuthenticatedRequest, res: Response) {
+        try {
+            const user = req.user;
+
+            if (!user) {
+                return res.status(401).json({ error: 'Unauthorized' });
+            }
+
+            const { owner_id } = req.body;
+
+            if (!owner_id) {
+                return res.status(400).json({ error: 'owner_id é obrigatório' });
+            }
+
+            console.log(`Deleting client ${owner_id}`);
+
+            // Validate user has admin or funcionario role
+            const { data: userRoleData, error: userRoleError } = await supabase
+                .from('user_roles')
+                .select('role')
+                .eq('user_id', user.id)
+                .single();
+
+            if (userRoleError || !userRoleData || !['admin', 'funcionario'].includes(userRoleData.role)) {
+                console.error("User role validation failed", { userRoleError, userRoleData });
+                return res.status(403).json({ error: 'Forbidden: Admin or Funcionário role required' });
+            }
+
+            // Get the auth user associated with this owner_id (cliente)
+            const { data: roleData } = await supabase
+                .from('user_roles')
+                .select('user_id')
+                .eq('linked_owner_id', owner_id)
+                .eq('role', 'cliente')
+                .maybeSingle();
+
+            // Start cascade deletion
+            console.log("Starting cascade deletion...");
+
+            // 1. Delete from item_pricing
+            const { error: pricingError } = await supabase
+                .from('item_pricing')
+                .delete()
+                .eq('owner_id', owner_id);
+
+            if (pricingError) {
+                console.error("Error deleting item_pricing:", pricingError);
+            } else {
+                console.log("✓ Deleted from item_pricing");
+            }
+
+            // 2. Delete from action_logs
+            const { error: logsError } = await supabase
+                .from('action_logs')
+                .delete()
+                .eq('owner_id', owner_id);
+
+            if (logsError) {
+                console.error("Error deleting action_logs:", logsError);
+            } else {
+                console.log("✓ Deleted from action_logs");
+            }
+
+            // 3. Delete from ml_tokens
+            const { error: tokensError } = await supabase
+                .from('ml_tokens')
+                .delete()
+                .eq('owner_id', owner_id);
+
+            if (tokensError) {
+                console.error("Error deleting ml_tokens:", tokensError);
+                throw tokensError;
+            } else {
+                console.log("✓ Deleted from ml_tokens");
+            }
+
+            // 4. Delete from user_roles (cliente)
+            if (roleData) {
+                const { error: roleError } = await supabase
+                    .from('user_roles')
+                    .delete()
+                    .eq('user_id', roleData.user_id);
+
+                if (roleError) {
+                    console.error("Error deleting user_roles:", roleError);
+                } else {
+                    console.log("✓ Deleted from user_roles");
+                }
+
+                // 5. Delete auth user
+                const { error: authError } = await supabase.auth.admin.deleteUser(roleData.user_id);
+
+                if (authError) {
+                    console.error("Error deleting auth user:", authError);
+                } else {
+                    console.log("✓ Deleted auth user");
+                }
+            }
+
+            console.log("Cascade deletion completed successfully");
+
+            return res.json({
+                success: true,
+                message: 'Cliente excluído com sucesso'
+            });
+
+        } catch (error: any) {
+            console.error("=== ERROR IN DELETE-CLIENT ===");
             console.error(error);
             return res.status(500).json({ error: error.message || "Erro interno do servidor" });
         }

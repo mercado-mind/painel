@@ -32,7 +32,7 @@ import {
 import { toast } from "@/components/ui/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 import { invokeFunction } from "@/lib/supabaseClient";
-import { apiPost, apiGet, apiRequest } from "@/lib/api";
+import { apiPost, apiGet, apiRequest, apiPut } from "@/lib/api";
 import { ErrorDetailsDialog } from "./ErrorDetailsDialog";
 import {
   Tooltip,
@@ -581,14 +581,10 @@ export function AnunciosPromocoes({
 
     setLoading(true);
     try {
-      const { error } = await invokeFunction("ml-edit-item", {
-        body: {
-          item_id: item.id,
-          owner_id: selectedOwnerId,
-          updates: { price }
-        }
+      await apiPut(`/api/ml/listings/${item.id}`, {
+        owner_id: selectedOwnerId,
+        updates: { price }
       });
-      if (error) throw error;
       toast({ title: "Preço atualizado com sucesso" });
       setEditingCostItemId(null);
       onRefresh();
@@ -622,6 +618,21 @@ export function AnunciosPromocoes({
   return (
     <div className="space-y-4">
       <div className="flex gap-4 mb-4 items-start flex-wrap">
+        <Card className="p-4 flex flex-col justify-center min-w-[140px]">
+          <span className="text-xs text-muted-foreground mb-1">Total de Anúncios</span>
+          <div className="flex items-center gap-2">
+            <Package className="h-4 w-4 text-primary" />
+            <span className="text-2xl font-bold">
+              {filteredListings.length}
+              {filteredListings.length !== listings.length && (
+                <span className="text-sm font-normal text-muted-foreground ml-1">
+                  / {listings.length}
+                </span>
+              )}
+            </span>
+          </div>
+        </Card>
+
         <Card className="p-4">
           <h3 className="text-sm font-semibold mb-3">Filtros Combinados</h3>
           <div className="grid grid-cols-2 gap-3">

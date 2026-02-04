@@ -24,6 +24,9 @@ router.post("/listings/duplicate", (req, res) => listingController.duplicateItem
 // GET /api/ml/listings/details/:itemId
 router.get("/listings/details/:itemId", (req, res) => listingController.getItemDetails(req as AuthenticatedRequest, res));
 
+// PUT /api/ml/listings/:itemId - Editar anúncio
+router.put("/listings/:itemId", (req, res) => listingController.editItem(req as AuthenticatedRequest, res));
+
 // GET /api/ml/pricing
 router.get("/pricing", (req, res) => listingController.getPricing(req as AuthenticatedRequest, res));
 

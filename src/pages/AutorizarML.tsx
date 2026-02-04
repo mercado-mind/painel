@@ -5,9 +5,9 @@ import { ExternalLink, Shield } from "lucide-react";
 export default function AutorizarML() {
   const handleAuthorize = async () => {
     try {
-      // Usar variável de ambiente para a URL da API, fallback para localhost
+      // Usar variável de ambiente para a URL da API, fallback para produção
       // Em produção, isso deve apontar para o domínio real do backend
-      const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
+      const apiUrl = import.meta.env.VITE_API_URL || "https://painel.mercadomind.com.br";
 
       const response = await fetch(`${apiUrl}/api/auth/ml/init`);
       if (!response.ok) throw new Error("Falha ao iniciar autenticação");

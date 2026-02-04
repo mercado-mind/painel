@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { invokeFunction } from "@/lib/supabaseClient";
 import { supabase } from "@/integrations/supabase/client";
+import { apiGet, apiPost, apiRequest } from "@/lib/api";
 
 interface ListingItem {
   id: string;
@@ -29,8 +30,6 @@ interface PriceResponseItem {
 const fetchRealPrices = async (items: ListingItem[], ownerId: string) => {
   try {
     if (items.length === 0) return items;
-
-    const { apiPost } = await import("@/lib/api");
 
     // Buscar preços de todos os itens em uma única requisição batch (MUITO MAIS RÁPIDO!)
     const itemIds = items.map(item => item.id);
@@ -84,7 +83,6 @@ export const usePricingCache = (userId: string | null, role: string | null, enab
       // Load listings using PHP/Node Backend
       let baseItems: any[] = [];
       try {
-        const { apiRequest } = await import("@/lib/api");
         const listingsData = await apiRequest(`/api/ml/listings?owner_id=${linkedOwnerId}`);
         baseItems = listingsData.items || [];
       } catch (err) {
@@ -97,7 +95,6 @@ export const usePricingCache = (userId: string | null, role: string | null, enab
       // Load current account using PHP/Node Backend
       let currentAccount = null;
       try {
-        const { apiRequest } = await import("@/lib/api");
         const accountsData = await apiRequest('/api/ml/accounts');
         currentAccount = accountsData?.accounts?.find((a: any) => a.owner_id === linkedOwnerId) || null;
       } catch (error) {
@@ -105,10 +102,9 @@ export const usePricingCache = (userId: string | null, role: string | null, enab
       }
 
       // Load item pricing data
-      const { data: pricingData } = await supabase
-        .from('item_pricing')
-        .select('*')
-        .eq('owner_id', linkedOwnerId);
+      // Load item pricing data
+      const pricingResponse = await apiGet(`/api/ml/pricing?owner_id=${linkedOwnerId}`);
+      const pricingData = pricingResponse.results;
 
       const pricingMap: Record<string, any> = {};
       pricingData?.forEach((item) => {

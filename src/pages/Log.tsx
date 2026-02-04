@@ -1,12 +1,15 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
+import { apiRequest, apiDelete } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/AppSidebar";
-import { Loader2, Trash2, AlertCircle } from "lucide-react";
+import { Loader2, Trash2, AlertCircle, Filter } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import {
   AlertDialog,
@@ -36,9 +39,12 @@ export default function Log() {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [logs, setLogs] = useState<ActionLog[]>([]);
+  const [filteredLogs, setFilteredLogs] = useState<ActionLog[]>([]);
   const [userRole, setUserRole] = useState<string | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deletingAll, setDeletingAll] = useState(false);
+  const [filterName, setFilterName] = useState("");
+  const [filterActionType, setFilterActionType] = useState("");
 
   useEffect(() => {
     checkAuthAndLoadLogs();
@@ -47,7 +53,7 @@ export default function Log() {
   const checkAuthAndLoadLogs = async () => {
     try {
       const { data: { session } } = await supabase.auth.getSession();
-      
+
       if (!session) {
         navigate("/login");
         return;
@@ -80,14 +86,10 @@ export default function Log() {
   const loadLogs = async () => {
     try {
       setLoading(true);
-      const { data, error } = await supabase
-        .from("action_logs")
-        .select("*")
-        .order("created_at", { ascending: false });
+      const data = await apiRequest("/api/logs");
 
-      if (error) throw error;
-
-      setLogs(data || []);
+      setLogs(data.logs || []);
+      setFilteredLogs(data.logs || []);
     } catch (error: any) {
       console.error("Error loading logs:", error);
       toast({
@@ -112,12 +114,9 @@ export default function Log() {
 
     try {
       setDeletingAll(true);
-      const { error } = await supabase
-        .from("action_logs")
-        .delete()
-        .neq("id", "00000000-0000-0000-0000-000000000000"); // Delete all
+      const data = await apiDelete('/api/logs');
 
-      if (error) throw error;
+      if (data.error) throw new Error(data.error);
 
       toast({
         title: "Logs deletados",
@@ -137,6 +136,28 @@ export default function Log() {
       setDeletingAll(false);
     }
   };
+
+  // Filter logs whenever filters or logs change
+  useEffect(() => {
+    let filtered = logs;
+
+    // Filter by name
+    if (filterName.trim()) {
+      filtered = filtered.filter(log =>
+        log.user_name.toLowerCase().includes(filterName.toLowerCase())
+      );
+    }
+
+    // Filter by action type
+    if (filterActionType) {
+      filtered = filtered.filter(log => log.action_type === filterActionType);
+    }
+
+    setFilteredLogs(filtered);
+  }, [logs, filterName, filterActionType]);
+
+  // Get unique action types for filter dropdown
+  const uniqueActionTypes = Array.from(new Set(logs.map(log => log.action_type)));
 
   const getActionBadge = (actionType: string) => {
     const badges: Record<string, { label: string; variant: "default" | "secondary" | "destructive" | "outline" }> = {
@@ -216,10 +237,78 @@ export default function Log() {
             )}
           </div>
 
+          {/* Filters */}
+          {!loading && logs.length > 0 && (
+            <Card className="mb-6">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-lg">
+                  <Filter className="h-5 w-5" />
+                  Filtros
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="filterName">Filtrar por Nome</Label>
+                    <Input
+                      id="filterName"
+                      placeholder="Digite o nome do usuário..."
+                      value={filterName}
+                      onChange={(e) => setFilterName(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="filterActionType">Filtrar por Tipo de Ação</Label>
+                    <select
+                      id="filterActionType"
+                      value={filterActionType}
+                      onChange={(e) => setFilterActionType(e.target.value)}
+                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                    >
+                      <option value="">Todos os tipos</option>
+                      {uniqueActionTypes.map((type) => (
+                        <option key={type} value={type}>
+                          {type}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                {(filterName || filterActionType) && (
+                  <div className="mt-4 flex items-center justify-between">
+                    <p className="text-sm text-muted-foreground">
+                      Mostrando {filteredLogs.length} de {logs.length} logs
+                    </p>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setFilterName("");
+                        setFilterActionType("");
+                      }}
+                    >
+                      Limpar Filtros
+                    </Button>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          )}
+
           {loading ? (
             <div className="flex items-center justify-center py-12">
               <Loader2 className="h-8 w-8 animate-spin text-primary" />
             </div>
+          ) : filteredLogs.length === 0 && logs.length > 0 ? (
+            <Card>
+              <CardContent className="flex flex-col items-center justify-center py-12">
+                <AlertCircle className="h-12 w-12 text-muted-foreground mb-4" />
+                <p className="text-lg font-medium">Nenhum log encontrado</p>
+                <p className="text-sm text-muted-foreground">
+                  Tente ajustar os filtros
+                </p>
+              </CardContent>
+            </Card>
           ) : logs.length === 0 ? (
             <Card>
               <CardContent className="flex flex-col items-center justify-center py-12">
@@ -232,7 +321,7 @@ export default function Log() {
             </Card>
           ) : (
             <div className="space-y-4">
-              {logs.map((log) => (
+              {filteredLogs.map((log) => (
                 <Card key={log.id}>
                   <CardHeader>
                     <div className="flex items-start justify-between">

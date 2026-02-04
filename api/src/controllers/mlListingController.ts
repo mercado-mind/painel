@@ -40,7 +40,7 @@ export class MLListingController {
                         }
                     );
 
-                    const results = searchResponse.data.results || [];
+                    const results: string[] = searchResponse.data.results || [];
 
                     if (results.length === 0) {
                         hasMoreResults = false;
@@ -61,7 +61,7 @@ export class MLListingController {
 
             // 3. Buscar detalhes dos itens em batches de 20 (Multiget) - MUITO MAIS RÁPIDO!
             const batchSize = 20;
-            const itemBatches = [];
+            const itemBatches: string[] = [];
 
             for (let i = 0; i < allItemIds.length; i += batchSize) {
                 itemBatches.push(allItemIds.slice(i, i + batchSize).join(','));
@@ -72,16 +72,16 @@ export class MLListingController {
             const itemsDetailsPromises = itemBatches.map(ids =>
                 axios.get(`https://api.mercadolibre.com/items?ids=${ids}&include_attributes=all`, {
                     headers: { Authorization: `Bearer ${accessToken}` }
-                }).catch(err => {
+                }).catch((err: Error) => {
                     console.error(`Erro ao buscar lote:`, err.message);
-                    return { data: [] };
+                    return { data: [] as any[] };
                 })
             );
 
             const itemsResponses = await Promise.all(itemsDetailsPromises);
 
             // 4. Processar e filtrar os resultados
-            const items = [];
+            const items: any[] = [];
 
             for (const response of itemsResponses) {
                 if (!Array.isArray(response.data)) continue;
@@ -107,9 +107,9 @@ export class MLListingController {
                             }
                         } else {
                             // Sem variações - buscar SKU nos atributos principais
-                            const attrs = Array.isArray(itemData.attributes) ? itemData.attributes : [];
+                            const attrs: any[] = Array.isArray(itemData.attributes) ? itemData.attributes : [];
                             const skuAttr = attrs.find(
-                                (a: any) =>
+                                (a) =>
                                     a?.id?.toUpperCase?.() === 'SELLER_SKU' ||
                                     a?.name?.toUpperCase?.() === 'SKU'
                             );
@@ -144,8 +144,9 @@ export class MLListingController {
 
             return res.json({ items });
 
-        } catch (error: any) {
-            console.error("Erro ao buscar listings ML:", error.response?.data || error.message);
+        } catch (error: unknown) {
+            const err = error as any;
+            console.error("Erro ao buscar listings ML:", err.response?.data || err.message);
             return res.status(500).json({ error: "Erro ao buscar anúncios do Mercado Livre" });
         }
     }
@@ -157,23 +158,32 @@ export class MLListingController {
     async getPricing(req: AuthenticatedRequest, res: Response) {
         try {
             const targetOwnerId = req.query.owner_id as string;
+            const targetItemId = req.query.item_id as string | undefined;
+
             if (!targetOwnerId) {
                 return res.status(400).json({ error: "Owner ID é obrigatório" });
             }
 
             const { supabase } = await import("../config/supabase");
 
-            const { data, error } = await supabase
+            let query = supabase
                 .from('item_pricing')
                 .select('*')
                 .eq('owner_id', targetOwnerId);
+
+            if (targetItemId) {
+                query = query.eq('item_id', targetItemId);
+            }
+
+            const { data, error } = await query;
 
             if (error) throw error;
 
             return res.json({ results: data || [] });
 
-        } catch (error: any) {
-            console.error("Erro ao buscar pricing:", error.message);
+        } catch (error: unknown) {
+            const err = error as any;
+            console.error("Erro ao buscar pricing:", err.message);
             return res.status(500).json({ error: "Erro ao buscar dados de precificação" });
         }
     }
@@ -203,8 +213,9 @@ export class MLListingController {
 
             return res.json({ result: data });
 
-        } catch (error: any) {
-            console.error("Erro ao salvar pricing:", error.message);
+        } catch (error: unknown) {
+            const err = error as any;
+            console.error("Erro ao salvar pricing:", err.message);
             return res.status(500).json({ error: "Erro ao salvar dados de precificação" });
         }
     }
@@ -225,11 +236,12 @@ export class MLListingController {
             const result = await MLListingService.duplicateItem(userId, options);
             return res.json(result);
 
-        } catch (error: any) {
-            console.error("[MLListingController] Erro ao duplicar anúncio:", error.response?.data || error.message);
+        } catch (error: unknown) {
+            const err = error as any;
+            console.error("[MLListingController] Erro ao duplicar anúncio:", err.response?.data || err.message);
             return res.status(500).json({
                 error: "Erro ao duplicar anúncio no Mercado Livre",
-                details: error.response?.data
+                details: err.response?.data
             });
         }
     }
@@ -241,21 +253,70 @@ export class MLListingController {
     async getItemDetails(req: AuthenticatedRequest, res: Response) {
         try {
             const userId = req.user!.id;
-            const ownerId = req.query.owner_id as string;
             const itemId = req.params.itemId;
+            const owner_id = req.query.owner_id as string;
 
-            if (!ownerId || !itemId) {
+            if (!owner_id || !itemId) {
                 return res.status(400).json({ error: "owner_id e itemId são obrigatórios" });
             }
 
-            const result = await MLListingService.getItemDetails(userId, ownerId, itemId);
+            const result = await MLListingService.getItemDetails(userId, owner_id, itemId);
             return res.json(result);
 
-        } catch (error: any) {
-            console.error("[MLListingController] Erro ao buscar detalhes do item:", error.response?.data || error.message);
+        } catch (error: unknown) {
+            const err = error as any;
+            console.error("[MLListingController] Erro ao buscar detalhes:", err.response?.data || err.message);
             return res.status(500).json({
-                error: "Erro ao buscar detalhes do anúncio no Mercado Livre",
-                details: error.response?.data
+                error: "Erro ao buscar detalhes do anúncio",
+                details: err.response?.data
+            });
+        }
+    }
+
+    /**
+     * PUT /api/ml/listings/:itemId
+     * Edita um anúncio (substitui ml-edit-item)
+     */
+    async editItem(req: AuthenticatedRequest, res: Response) {
+        try {
+            const userId = req.user!.id;
+            const itemId = req.params.itemId;
+            const { owner_id, updates } = req.body as { owner_id: string, updates: any };
+
+            if (!owner_id || !itemId || !updates) {
+                return res.status(400).json({ error: "owner_id, itemId e updates são obrigatórios" });
+            }
+
+            // Se for atualização de preço, usar fluxo de precificação completo
+            if (updates.price !== undefined) {
+                const { MLPriceService } = await import("../services/mlPriceService");
+                const result = await MLPriceService.updateListingPrice(userId, owner_id, itemId, updates.price);
+                return res.json({ success: true, item: result });
+            }
+
+            // Caso contrário, edição normal de outros campos
+            const result = await MLListingService.editItem(userId, owner_id, itemId, updates);
+            return res.json(result);
+
+        } catch (error: unknown) {
+            const err = error as any;
+            const mlData = err.response?.data;
+            console.error("[MLListingController] Erro ao editar item:", mlData || err.message);
+
+            let errorMessage = "Erro ao editar anúncio no Mercado Livre";
+
+            if (mlData?.message) {
+                errorMessage = mlData.message;
+
+                // Melhorar mensagens específicas do ML para o usuário final
+                if (mlData.cause?.some((c: any) => c.code === "item.price.not_modifiable")) {
+                    errorMessage = "O preço deste anúncio não pode ser modificado no momento. Isso ocorre quando o item possui vendas/lances ativos ou participa de uma promoção trancada.";
+                }
+            }
+
+            return res.status(err.response?.status || 500).json({
+                error: errorMessage,
+                details: mlData
             });
         }
     }
