@@ -32,6 +32,12 @@ app.get("/", (req, res) => {
     res.send("🚀 Painel API rodando!");
 });
 
-app.listen(port, () => {
-    console.log(`🔥 Servidor rodando na porta ${port}`);
-});
+// Isso permite que o Vercel use o app Express
+export default app;
+
+// O listen só roda se não estiver no ambiente da Vercel
+if (process.env.NODE_ENV !== 'production') {
+    app.listen(port, () => {
+        console.log(`🔥 Servidor rodando na porta ${port}`);
+    });
+}
