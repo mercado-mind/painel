@@ -169,7 +169,7 @@ export default function Dashboard() {
   };
 
   useEffect(() => {
-    if (!authLoading) {
+    if (!authLoading && user) {
       loadClients();
       checkMarketResearchAvailability();
 
@@ -178,7 +178,7 @@ export default function Dashboard() {
 
       return () => clearInterval(interval);
     }
-  }, [authLoading]);
+  }, [authLoading, user]);
 
   // Load dashboard data from cache for clientes
   useEffect(() => {

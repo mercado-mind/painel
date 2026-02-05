@@ -32,7 +32,15 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId }: AccountSwit
   const { toast } = useToast();
 
   useEffect(() => {
-    fetchAccounts();
+    const checkAuthAndFetch = async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (session) {
+        fetchAccounts();
+      } else {
+        setLoading(false);
+      }
+    };
+    checkAuthAndFetch();
   }, []);
 
   // Recarregar contas quando a visibilidade da página mudar ou quando clientes forem atualizados
