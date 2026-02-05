@@ -84,23 +84,39 @@ export const useDashboardCache = (userId: string | null, role: string | null, en
       }
 
       if (!clientData.list_id) {
-        throw new Error("Cliente não possui lista no ClickUp configurada");
+        console.warn("Cliente não possui lista no ClickUp configurada");
+        return {
+          tasks: [],
+          clientData,
+          demandaAnuncioListId: null,
+          demandaGeraisListId: null,
+        };
       }
 
       // Load folders and tasks (Migration to Node.js Backend)
-
-
       const foldersData = await apiGet("/api/clickup/folders");
 
       if (!foldersData?.folders) {
-        throw new Error("Erro ao buscar pastas do ClickUp");
+        console.warn("Erro ao buscar pastas do ClickUp");
+        return {
+          tasks: [],
+          clientData,
+          demandaAnuncioListId: null,
+          demandaGeraisListId: null,
+        };
       }
 
       // Find the client's folder and get the task lists from it
       const clientFolder = foldersData.folders.find((folder: any) => folder.id === clientData.list_id);
 
       if (!clientFolder?.lists) {
-        throw new Error("Pasta do cliente não encontrada no ClickUp");
+        console.warn("Pasta do cliente não encontrada no ClickUp");
+        return {
+          tasks: [],
+          clientData,
+          demandaAnuncioListId: null,
+          demandaGeraisListId: null,
+        };
       }
 
       const demandaAnuncioList = clientFolder.lists.find((list: any) => list.name === "Demanda Anúncio");
@@ -109,15 +125,15 @@ export const useDashboardCache = (userId: string | null, role: string | null, en
       // Get the list IDs to fetch tasks from
       const listIds = [demandaAnuncioList?.id, demandaGeraisList?.id].filter(Boolean);
 
-      if (listIds.length === 0) {
-        throw new Error("Listas de tarefas não encontradas para este cliente");
+      let tasks = [];
+      if (listIds.length > 0) {
+        const tasksData = await apiPost("/api/clickup/tasks", { listIds });
+        tasks = tasksData?.tasks || [];
       }
-
-      const tasksData = await apiPost("/api/clickup/tasks", { listIds });
 
 
       return {
-        tasks: tasksData?.tasks || [],
+        tasks: tasks,
         clientData,
         demandaAnuncioListId: demandaAnuncioList?.id || null,
         demandaGeraisListId: demandaGeraisList?.id || null,

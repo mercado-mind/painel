@@ -1,4 +1,4 @@
-import { Response } from "express";
+import { Request, Response } from "express";
 import { AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { supabase } from "../config/supabase";
 
@@ -124,6 +124,110 @@ export class MarketResearchController {
         } catch (error: any) {
             console.error("Erro ao buscar detalhes da pesquisa:", error);
             return res.status(500).json({ error: "Erro ao buscar pesquisa" });
+        }
+    }
+
+    /**
+     * POST /api/webhooks/market-research/callback
+     * Recebe dados de pesquisa de mercado de bots externos (Migrado de Edge Function)
+     */
+    async receiveMarketResearch(req: Request, res: Response) {
+        try {
+            const body = req.body;
+            console.log("[MarketResearch] Recebido callback de pesquisa:", {
+                clickup_task_id: body.clickup_task_id,
+                mm_ref: body.mm_ref
+            });
+
+            // Validar campos obrigatórios
+            if (!body.clickup_task_id || !body.query || !body.url || !body.timestamp) {
+                return res.status(400).json({
+                    error: 'Campos obrigatórios ausentes: clickup_task_id, query, url, timestamp'
+                });
+            }
+
+            // Inserir nova pesquisa
+            const { data, error } = await supabase
+                .from('market_research')
+                .insert({
+                    clickup_task_id: body.clickup_task_id,
+                    mm_ref: body.mm_ref,
+                    query: body.query,
+                    url: body.url,
+                    timestamp: body.timestamp,
+                    specialist_review: body.specialist_review || null,
+                    research_data: body
+                })
+                .select()
+                .single();
+
+            if (error) {
+                console.error("[MarketResearch] Erro ao inserir pesquisa:", error);
+                return res.status(500).json({ error: error.message });
+            }
+
+            return res.json({ success: true, id: data.id });
+        } catch (error: any) {
+            console.error("[MarketResearch] Erro crítico no callback:", error);
+            return res.status(500).json({ error: error.message });
+        }
+    }
+
+    /**
+     * POST /api/webhooks/market-research/pricing-callback
+     * Recebe dados de precificação de bots externos (Migrado de Edge Function receive-pricing)
+     */
+    async receivePricing(req: Request, res: Response) {
+        try {
+            const reqBody = req.body;
+            console.log("[MarketResearch] Recebido callback de precificação");
+
+            let data = reqBody;
+
+            // Tratamento de body embrulhado (compatibilidade com bots antigos)
+            if (reqBody.body) {
+                if (typeof reqBody.body === 'string') {
+                    try {
+                        data = JSON.parse(reqBody.body);
+                    } catch (e) {
+                        data = reqBody.body;
+                    }
+                } else {
+                    data = reqBody.body;
+                }
+            }
+
+            if (!data.clickup_id && !data.clickup_task_id) {
+                return res.status(400).json({ error: "Campo 'clickup_id' ou 'clickup_task_id' é obrigatório." });
+            }
+
+            // Mapeamento dos campos
+            const pricingData = {
+                clickup_task_id: data.clickup_id || data.clickup_task_id,
+                mm_ref: data.mm_ref,
+                mlb: data.mlb,
+                title: data.titulo,
+                url: data.url,
+                images: data.imagens,
+                input_data: data.entrada,
+                fees_data: data.taxas,
+                shipping_data: data.frete,
+                result_data: data.resultado
+            };
+
+            const { error } = await supabase
+                .from('item_pricing_pesquisa')
+                .insert(pricingData);
+
+            if (error) {
+                console.error("[MarketResearch] Erro ao inserir precificação:", error);
+                return res.status(500).json({ error: error.message });
+            }
+
+            return res.json({ success: true, message: 'Dados de precificação salvos com sucesso' });
+        } catch (error: any) {
+            console.error("[MarketResearch] Erro no callback de precificação:", error);
+            return res.status(500).json({ error: error.message });
         }
     }
 }

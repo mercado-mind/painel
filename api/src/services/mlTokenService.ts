@@ -1,5 +1,15 @@
 import { supabase } from "../config/supabase";
 import axios from "axios";
+import { encrypt, decrypt } from "../utils/crypto";
+
+interface MLTokenAccount {
+    id: string;
+    owner_id: string;
+    ml_user_id: string;
+    access_token: string;
+    refresh_token: string;
+    expires_at: string;
+}
 
 export class MLTokenService {
 
@@ -8,32 +18,25 @@ export class MLTokenService {
      * Se o token estiver expirado, tenta renovar automaticamente.
      */
     static async getValidAccessToken(userId: string, targetOwnerId?: string) {
-        // 1. Verificar permissão de acesso
-        // Se targetOwnerId for fornecido, verificamos se o userId tem permissão sobre ele
-        // Se NÃO for fornecido, assumimos que estamos buscando uma conta ONDE owner_id = userId
-
+        // 1. Procurar a conta no banco de dados
         let query = supabase
             .from('ml_tokens')
             .select('*');
 
         if (targetOwnerId) {
-            // Verificar se o usuário logado tem permissão para acessar essa conta
-            if (userId !== targetOwnerId) {
-                // Por enquanto apenas loga aviso, mas permite (assume que controller validou role de Admin)
-                console.warn(`Aviso: Usuário ${userId} acessando conta de ${targetOwnerId}`);
-            }
+            // Se targetOwnerId for fornecido, buscamos especificamente por ele
             query = query.eq('owner_id', targetOwnerId);
         } else {
+            // Tentar buscar por userId como fallback
             query = query.eq('owner_id', userId);
         }
 
-        // Pegar a primeira conta (ou melhorar para suportar múltiplas contas ML por usuário)
         const { data: accounts, error } = await query.limit(1);
 
         if (error) throw new Error(`Erro ao buscar conta ML: ${error.message}`);
         if (!accounts || accounts.length === 0) throw new Error("Nenhuma conta do Mercado Livre vinculada encontrada.");
 
-        const account = accounts[0];
+        const account = accounts[0] as MLTokenAccount;
 
         // 2. Verificar validade do token
         const expiresAt = new Date(account.expires_at).getTime();
@@ -43,7 +46,7 @@ export class MLTokenService {
         const isExpired = now >= (expiresAt - 5 * 60 * 1000);
 
         if (isExpired) {
-            console.log(`🔄 Token expirado. Renovando...`);
+            console.log(`🔄 Token expirado para ${account.owner_id}. Renovando...`);
             const newAccessToken = await this.refreshAccessToken(account);
             return {
                 accessToken: newAccessToken,
@@ -51,31 +54,54 @@ export class MLTokenService {
             };
         }
 
-        // 3. Token válido, decriptar via RPC e retornar
+        // 3. Token válido, decriptar e retornar
         try {
-            const accessToken = await this.decryptRemote(account.access_token);
+            let accessToken: string;
+
+            // Tentar decriptar localmente primeiro (formato novo: iv:hex)
+            if (account.access_token.includes(':')) {
+                try {
+                    accessToken = decrypt(account.access_token);
+                } catch (e) {
+                    console.warn("Falha na decriptação local, tentando via RPC...");
+                    accessToken = await this.decryptRemote(account.access_token);
+                }
+            } else {
+                // Formato antigo, deve ser via RPC
+                accessToken = await this.decryptRemote(account.access_token);
+            }
 
             if (!accessToken) {
-                throw new Error("Falha ao decriptar token (resultado vazio). Verifique a chave de encriptação.");
+                throw new Error("Falha ao decriptar token (resultado vazio).");
             }
 
             return {
                 accessToken: accessToken,
                 mlUserId: account.ml_user_id
             };
-        } catch (e: any) {
-            console.error("Erro ao decriptar token:", e.message);
-            throw new Error(`Falha ao decriptar token de acesso: ${e.message}`);
+        } catch (e: unknown) {
+            const msg = e instanceof Error ? e.message : "Erro desconhecido";
+            console.error("Erro ao decriptar token:", msg);
+            throw new Error(`Falha ao decriptar token de acesso: ${msg}`);
         }
     }
 
     /**
      * Renova o token junto ao Mercado Livre e atualiza no banco
      */
-    private static async refreshAccessToken(account: any) {
+    private static async refreshAccessToken(account: MLTokenAccount) {
         try {
-            // Usar RPC para decriptar
-            const refreshToken = await this.decryptRemote(account.refresh_token);
+            let refreshToken: string;
+
+            if (account.refresh_token.includes(':')) {
+                try {
+                    refreshToken = decrypt(account.refresh_token);
+                } catch (e) {
+                    refreshToken = await this.decryptRemote(account.refresh_token);
+                }
+            } else {
+                refreshToken = await this.decryptRemote(account.refresh_token);
+            }
 
             if (!refreshToken) {
                 throw new Error("Falha ao decriptar refresh_token (resultado vazio).");
@@ -98,9 +124,9 @@ export class MLTokenService {
             // Calcular nova data de expiração
             const newExpiresAt = new Date(new Date().getTime() + expiresIn * 1000);
 
-            // Encriptar novos tokens via RPC
-            const encryptedAccess = await this.encryptRemote(newAccessToken);
-            const encryptedRefresh = await this.encryptRemote(newRefreshToken);
+            // Encriptar novos tokens
+            const encryptedAccess = encrypt(newAccessToken);
+            const encryptedRefresh = encrypt(newRefreshToken);
 
             // Atualizar no banco
             const { error } = await supabase
@@ -119,13 +145,13 @@ export class MLTokenService {
 
             return newAccessToken;
 
-        } catch (error: any) {
-            console.error("Erro ao renovar token ML:", error.response?.data || error.message);
+        } catch (error: unknown) {
+            const axiosError = error as any;
+            console.error("Erro ao renovar token ML:", axiosError.response?.data || axiosError.message);
             throw new Error("Falha ao renovar token do Mercado Livre. Conecte sua conta novamente.");
         }
     }
 
-    // Helpers para usar criptografia do banco (pgcrypto)
     private static async decryptRemote(encrypted: string): Promise<string> {
         if (!encrypted) return '';
         const { data, error } = await supabase.rpc('decrypt_token', {
@@ -133,16 +159,6 @@ export class MLTokenService {
             encryption_key: process.env.ML_TOKEN_ENCRYPTION_KEY
         });
         if (error) throw new Error(`Erro RPC decrypt: ${error.message}`);
-        return data as string;
-    }
-
-    private static async encryptRemote(text: string): Promise<string> {
-        if (!text) return '';
-        const { data, error } = await supabase.rpc('encrypt_token', {
-            token: text,
-            encryption_key: process.env.ML_TOKEN_ENCRYPTION_KEY
-        });
-        if (error) throw new Error(`Erro RPC encrypt: ${error.message}`);
         return data as string;
     }
 }

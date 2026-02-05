@@ -14,6 +14,11 @@ import MlbCallback from "./pages/MlbCallback";
 import AutorizarML from "./pages/AutorizarML";
 import ResetPassword from "./pages/ResetPassword";
 import ForgotPassword from "./pages/ForgotPassword";
+import PlanosAcao from "./pages/PlanosAcao";
+import PlanEditor from "./pages/PlanEditor";
+import PlanStructure from "./pages/PlanStructure";
+import Templates from "./pages/Templates";
+import TemplateEditor from "./pages/TemplateEditor";
 import NotFound from "./pages/NotFound";
 import { MarketResearchDetails } from "./components/MarketResearchDetails";
 
@@ -37,6 +42,12 @@ const App = () => (
           <Route path="/reset-password" element={<ResetPassword />} />
           <Route path="/obrigado" element={<Obrigado />} />
           <Route path="/mlb/callback" element={<MlbCallback />} />
+          <Route path="/planos" element={<PlanosAcao />} />
+          <Route path="/planos/config" element={<PlanStructure />} />
+          <Route path="/planos/templates" element={<Templates />} />
+          <Route path="/planos/templates/novo" element={<TemplateEditor />} />
+          <Route path="/planos/templates/:id" element={<TemplateEditor />} />
+          <Route path="/planos/:id" element={<PlanEditor />} />
           <Route path="/pesquisa-mercado/:id" element={<MarketResearchDetails />} />
           {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
           <Route path="*" element={<NotFound />} />

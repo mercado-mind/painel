@@ -64,9 +64,11 @@ export function useAuth() {
   useEffect(() => {
     if (!loading && role === "cliente") {
       const currentPath = window.location.pathname;
-      const allowedPaths = ["/pricing", "/dashboard"];
-      
-      if (!allowedPaths.includes(currentPath)) {
+      const allowedPaths = ["/pricing", "/dashboard", "/planos"];
+
+      const isAllowed = allowedPaths.includes(currentPath) || currentPath.startsWith("/planos/");
+
+      if (!isAllowed) {
         console.log("Redirecting cliente to /pricing from:", currentPath);
         navigate("/pricing", { replace: true });
       }

@@ -6,6 +6,8 @@ import mlRoutes from "./routes/mlRoutes";
 import clickupRoutes from "./routes/clickupRoutes";
 import marketResearchRoutes from "./routes/marketResearchRoutes";
 import logsRoutes from "./routes/logsRoutes";
+import webhookRoutes from "./routes/webhookRoutes";
+import plansActionRoutes from "./routes/plansActionRoutes";
 
 import path from "path";
 
@@ -23,6 +25,8 @@ app.use(express.json());
 
 // Rotas
 app.use("/api/auth", authRoutes);
+app.use("/api/webhooks", webhookRoutes);
+app.use("/api/plans-action", plansActionRoutes);
 app.use("/api/ml", mlRoutes);
 app.use("/api/clickup", clickupRoutes);
 app.use("/api/market-research", marketResearchRoutes);

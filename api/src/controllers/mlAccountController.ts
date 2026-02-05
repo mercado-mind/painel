@@ -49,7 +49,7 @@ export class MLAccountController {
                 accounts: accounts || []
             });
 
-        } catch (error: any) {
+        } catch (error: unknown) {
             console.error("Erro ao buscar contas ML:", error);
             return res.status(500).json({ error: "Erro ao buscar contas vinculadas" });
         }

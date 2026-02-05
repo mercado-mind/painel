@@ -183,18 +183,26 @@ export default function Dashboard() {
   // Load dashboard data from cache for clientes
   useEffect(() => {
     if (role === "cliente" && dashboardData) {
+      console.log('✅ [Dashboard] Dados carregados para cliente:', dashboardData);
       setTasks(dashboardData.tasks);
       // Set the owner_id to show filtered view by default for clients
-      setSelectedClientId(dashboardData.clientData.owner_id);
+      if (dashboardData.clientData?.owner_id) {
+        console.log('✅ [Dashboard] Definindo selectedClientId:', dashboardData.clientData.owner_id);
+        setSelectedClientId(dashboardData.clientData.owner_id);
+      } else {
+        console.error('❌ [Dashboard] clientData.owner_id ausente:', dashboardData.clientData);
+      }
       setShowAllTasks(false); // Ensure filtered view is active
       setClientData({
-        anuncios: dashboardData.clientData.anuncios || 0,
-        pesquisa_mercado: dashboardData.clientData.pesquisa_mercado || 0,
-        data_inicio: dashboardData.clientData.data_inicio || null,
-        format_contrat: dashboardData.clientData.format_contrat || 'mensal',
+        anuncios: dashboardData.clientData?.anuncios || 0,
+        pesquisa_mercado: dashboardData.clientData?.pesquisa_mercado || 0,
+        data_inicio: dashboardData.clientData?.data_inicio || null,
+        format_contrat: dashboardData.clientData?.format_contrat || 'mensal',
       });
       setDemandaAnuncioListId(dashboardData.demandaAnuncioListId);
       setDemandaGeraisListId(dashboardData.demandaGeraisListId);
+    } else if (role === "cliente") {
+      console.log('⏳ [Dashboard] Aguardando dados do cliente... dashboardData:', dashboardData);
     }
   }, [dashboardData, role]);
 
@@ -1067,7 +1075,7 @@ export default function Dashboard() {
                   ) : (
                     <Card>
                       <CardContent className="p-6 text-center text-muted-foreground">
-                        Selecione um cliente para visualizar as tarefas e métricas.
+                        Nenhuma tarefa ou Pesquisa de mercado.
                       </CardContent>
                     </Card>
                   )}

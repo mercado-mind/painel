@@ -16,6 +16,7 @@ import { useAuth } from "@/hooks/useAuth";
 const allItems = [
   { title: "Operador", url: "/?tab=operador", icon: Package, value: "operador", roles: ["admin", "funcionario"] },
   { title: "Clientes", url: "/?tab=clientes", icon: Settings, value: "clientes", roles: ["admin", "funcionario"] },
+  { title: "Plano de Ação", url: "/planos", icon: Activity, value: "planos", roles: ["admin", "funcionario", "cliente"] },
   { title: "Precificação", url: "/pricing", icon: DollarSign, value: "pricing", roles: ["cliente"] },
   { title: "Dashboard", url: "/dashboard", icon: LayoutDashboard, value: "dashboard", roles: ["admin", "funcionario", "cliente"] },
   { title: "Logs", url: "/log", icon: ScrollText, value: "log", roles: ["admin", "funcionario"] },
@@ -29,7 +30,7 @@ export function AppSidebar() {
   const currentTab = searchParams.get("tab") || "operador";
 
   // Filter items based on user role
-  const items = allItems.filter(item => 
+  const items = allItems.filter(item =>
     role && item.roles.includes(role)
   );
 
@@ -42,6 +43,9 @@ export function AppSidebar() {
     }
     if (value === "pricing") {
       return location.pathname === "/pricing";
+    }
+    if (value === "planos") {
+      return location.pathname === "/planos" || location.pathname.startsWith("/planos/");
     }
     return currentTab === value;
   };

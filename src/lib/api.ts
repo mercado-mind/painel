@@ -1,25 +1,47 @@
 import { supabase } from "@/integrations/supabase/client";
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:3000";
+const API_BASE_URL = import.meta.env.VITE_API_URL ||
+    (import.meta.env.PROD ? "" : "http://localhost:3000");
 
 export async function apiRequest(endpoint: string, options: RequestInit = {}) {
-    const { data: { session } } = await supabase.auth.getSession();
+    let sessionData = await supabase.auth.getSession();
+    let accessToken = sessionData.data.session?.access_token;
 
     const headers = {
         'Content-Type': 'application/json',
         ...options.headers,
     } as HeadersInit;
 
-    if (session?.access_token) {
-        (headers as any)['Authorization'] = `Bearer ${session.access_token}`;
+    if (accessToken) {
+        (headers as any)['Authorization'] = `Bearer ${accessToken}`;
     }
 
     const url = `${API_BASE_URL}${endpoint.startsWith('/') ? endpoint : '/' + endpoint}`;
 
-    const response = await fetch(url, {
+    let response = await fetch(url, {
         ...options,
         headers,
     });
+
+    // Se receber 401, tentar renovar o token e tentar novamente
+    if (response.status === 401) {
+        console.warn('⚠️ Recebido 401, tentando renovar sessão...');
+        const { data, error } = await supabase.auth.refreshSession();
+
+        if (!error && data.session) {
+            console.log('✅ Sessão renovada com sucesso');
+            accessToken = data.session.access_token;
+            (headers as any)['Authorization'] = `Bearer ${accessToken}`;
+
+            // Re-tentar a requisição original
+            response = await fetch(url, {
+                ...options,
+                headers,
+            });
+        } else {
+            console.error('❌ Falha ao renovar sessão:', error);
+        }
+    }
 
     if (!response.ok) {
         const errorBody = await response.json().catch(() => ({}));
@@ -60,10 +82,12 @@ export async function apiDelete(endpoint: string, body?: any) {
 }
 
 export async function apiPostMultipart(endpoint: string, formData: FormData) {
-    const { data: { session } } = await supabase.auth.getSession();
+    let sessionData = await supabase.auth.getSession();
+    let accessToken = sessionData.data.session?.access_token;
+
     const headers: any = {};
-    if (session?.access_token) {
-        headers['Authorization'] = `Bearer ${session.access_token}`;
+    if (accessToken) {
+        headers['Authorization'] = `Bearer ${accessToken}`;
     }
 
     // Note: Do NOT set Content-Type header when sending FormData, 
@@ -71,11 +95,29 @@ export async function apiPostMultipart(endpoint: string, formData: FormData) {
 
     const url = `${API_BASE_URL}${endpoint.startsWith('/') ? endpoint : '/' + endpoint}`;
 
-    const response = await fetch(url, {
+    let response = await fetch(url, {
         method: 'POST',
         headers,
         body: formData,
     });
+
+    if (response.status === 401) {
+        console.warn('⚠️ Recebido 401 em multipart, tentando renovar sessão...');
+        const { data, error } = await supabase.auth.refreshSession();
+
+        if (!error && data.session) {
+            console.log('✅ Sessão renovada com sucesso');
+            accessToken = data.session.access_token;
+            headers['Authorization'] = `Bearer ${accessToken}`;
+
+            // Re-tentar a requisição original
+            response = await fetch(url, {
+                method: 'POST',
+                headers,
+                body: formData,
+            });
+        }
+    }
 
     if (!response.ok) {
         const errorBody = await response.json().catch(() => ({}));
