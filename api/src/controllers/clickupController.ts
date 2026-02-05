@@ -53,7 +53,6 @@ export class ClickUpController {
                 flexAtivo,
                 linkReferencia,
                 precoCusto,
-                qntdProduto,
                 qntdEstoque
             } = body;
 
@@ -92,12 +91,7 @@ export class ClickUpController {
                 });
             }
 
-            if (qntdProduto) {
-                customFields.push({
-                    id: "44b1a5e1-16a8-4281-8d77-eb239c189794",
-                    value: parseFloat(qntdProduto) || 0
-                });
-            }
+
 
             if (qntdEstoque) {
                 customFields.push({

@@ -2,8 +2,13 @@ import dotenv from "dotenv";
 import path from "path";
 
 // 1. Carregar variáveis de ambiente IMEDIATAMENTE no topo
+// Tentar carregar da pasta api/
 dotenv.config();
-dotenv.config({ path: path.resolve(process.cwd(), ".env.local") });
+// Tentar carregar da pasta raiz do projeto (painel/) saindo de api/src/
+dotenv.config({ path: path.join(__dirname, "../../.env") });
+dotenv.config({ path: path.join(__dirname, "../../.env.local") });
+
+console.log("[API] Inicializando com CHAVE_CLICKUP:", process.env.CHAVE_CLICKUP ? "CONFIGURADA" : "AUSENTE");
 
 import express from "express";
 import cors from "cors";

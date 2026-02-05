@@ -26,7 +26,6 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange }: 
     flexAtivo: "",
     linkReferencia: "",
     precoCusto: "",
-    qntdProduto: "",
     qntdEstoque: "",
   });
 
@@ -59,7 +58,6 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange }: 
       formDataToSend.append("flexAtivo", formData.flexAtivo);
       formDataToSend.append("linkReferencia", formData.linkReferencia);
       formDataToSend.append("precoCusto", formData.precoCusto);
-      formDataToSend.append("qntdProduto", formData.qntdProduto);
       formDataToSend.append("qntdEstoque", formData.qntdEstoque);
 
       files.forEach((file) => {
@@ -78,7 +76,6 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange }: 
         flexAtivo: "",
         linkReferencia: "",
         precoCusto: "",
-        qntdProduto: "",
         qntdEstoque: "",
       });
       setFiles([]);
@@ -164,7 +161,7 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange }: 
             />
           </div>
 
-          <div className="grid grid-cols-3 gap-4">
+          <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
               <Label htmlFor="precoCusto">Preço de Custo (R$)</Label>
               <Input
@@ -174,17 +171,6 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange }: 
                 value={formData.precoCusto}
                 onChange={(e) => setFormData({ ...formData, precoCusto: e.target.value })}
                 placeholder="0.00"
-              />
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="qntdProduto">Qntd de Produto</Label>
-              <Input
-                id="qntdProduto"
-                type="number"
-                value={formData.qntdProduto}
-                onChange={(e) => setFormData({ ...formData, qntdProduto: e.target.value })}
-                placeholder="0"
               />
             </div>
 
