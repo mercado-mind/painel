@@ -1,6 +1,12 @@
+import dotenv from "dotenv";
+import path from "path";
+
+// 1. Carregar variáveis de ambiente IMEDIATAMENTE no topo
+dotenv.config();
+dotenv.config({ path: path.resolve(process.cwd(), ".env.local") });
+
 import express from "express";
 import cors from "cors";
-import dotenv from "dotenv";
 import authRoutes from "./routes/authRoutes";
 import mlRoutes from "./routes/mlRoutes";
 import clickupRoutes from "./routes/clickupRoutes";
@@ -9,24 +15,15 @@ import logsRoutes from "./routes/logsRoutes";
 import webhookRoutes from "./routes/webhookRoutes";
 import plansActionRoutes from "./routes/plansActionRoutes";
 
-import path from "path";
-
-// Carregar variáveis de ambiente
-// 1. Do diretório atual (api/.env)
-dotenv.config();
-// 2. Do diretório raiz do projeto (painel/.env.local) - sobrescreve ou adiciona se não existir
-dotenv.config({ path: path.resolve(__dirname, "../../.env.local") });
-
 const app = express();
 const port = process.env.PORT || 3000;
 
 app.use(cors({
     origin: '*',
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['DNT', 'User-Agent', 'X-Requested-With', 'If-Modified-Since', 'Cache-Control', 'Content-Type', 'Range', 'Authorization', 'x-client-info', 'apikey'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'x-client-info', 'apikey', 'DNT', 'User-Agent', 'X-Requested-With', 'If-Modified-Since', 'Cache-Control', 'Range'],
     optionsSuccessStatus: 200
 }));
-app.options('*', cors());
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 

@@ -67,6 +67,13 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId }: AccountSwit
 
   const fetchAccounts = async () => {
     try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) {
+        setAccounts([]);
+        setLoading(false);
+        return;
+      }
+
       const { apiRequest } = await import("@/lib/api");
       const data = await apiRequest("/api/ml/accounts");
 
