@@ -19,6 +19,7 @@ interface MarketResearch {
   timestamp: string;
   specialist_review: string | null;
   research_data: any;
+  market_research_links?: string[];
 }
 
 const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042', '#8884d8'];
@@ -147,6 +148,8 @@ export function MarketResearchDetails() {
     ]
     : [];
 
+  const marketResearchLinks = research.market_research_links || rootData.market_research_links;
+
   return (
     <div className="container mx-auto p-6 space-y-6 print:p-0 print:max-w-none">
       <div className="flex items-center justify-between mb-4 print:hidden">
@@ -201,6 +204,40 @@ export function MarketResearchDetails() {
           </CardHeader>
           <CardContent>
             <p className="text-sm leading-relaxed whitespace-pre-wrap">{data.smartInsight}</p>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Mais vendidos da marca */}
+      {marketResearchLinks && marketResearchLinks.length > 0 && (
+        <Card className="bg-gradient-to-br from-primary/5 to-transparent border-primary/20">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <ExternalLink className="h-5 w-5 text-primary" />
+              Mais vendidos da marca
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {marketResearchLinks.map((link: string, idx: number) => (
+                <a
+                  key={idx}
+                  href={link}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-3 p-3 rounded-lg border bg-card/50 hover:bg-primary/10 hover:border-primary/30 transition-all group"
+                >
+                  <div className="h-8 w-8 rounded-full bg-primary/10 flex items-center justify-center shrink-0 group-hover:bg-primary/20 transition-colors">
+                    <span className="text-xs font-bold text-primary">{idx + 1}</span>
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium truncate">Ver Anúncio {idx + 1}</p>
+                    <p className="text-[10px] text-muted-foreground truncate">{link}</p>
+                  </div>
+                  <ExternalLink className="h-4 w-4 ml-auto opacity-50 group-hover:opacity-100 group-hover:text-primary" />
+                </a>
+              ))}
+            </div>
           </CardContent>
         </Card>
       )}

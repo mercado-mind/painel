@@ -50,6 +50,7 @@ interface MarketResearch {
   timestamp: string;
   specialist_review: string | null;
   research_data: any;
+  market_research_links?: string[];
 }
 
 interface MarketResearchTabProps {
