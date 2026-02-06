@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import { supabase, supabaseAnon } from "../config/supabase";
 import { encrypt } from "../utils/crypto";
 import { AuthenticatedRequest } from "../middlewares/authMiddleware";
+import { MLPriceService } from "../services/mlPriceService";
 
 export class AuthController {
 
@@ -492,7 +493,7 @@ export class AuthController {
                 return res.status(400).json({ error: 'owner_id é obrigatório' });
             }
 
-            console.log(`Updating client ${owner_id}`);
+            console.log(`[AuthController] updateClient: owner_id=${owner_id}, tax_rate=${tax_rate}`);
 
             // Validate user has access to this owner_id
             if (owner_id !== user.id) {
@@ -553,6 +554,17 @@ export class AuthController {
                 if (mlError) {
                     console.error("Error updating ml_tokens:", mlError);
                     throw mlError;
+                }
+
+                // Se a taxa de imposto mudou, recalcular todas as precificações salvos
+                if (tax_rate !== undefined) {
+                    try {
+                        console.log(`[AuthController] Tax rate updated to ${tax_rate}. Triggering recalculation for owner ${owner_id}`);
+                        await MLPriceService.recalculateAllForOwner(owner_id, tax_rate);
+                    } catch (recalcError) {
+                        console.error("[AuthController] Erro ao recalcular precificações após mudar taxa:", recalcError);
+                        // Não travamos a resposta principal se o recalculo falhar, mas logamos
+                    }
                 }
             }
 

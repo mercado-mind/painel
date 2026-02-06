@@ -390,4 +390,79 @@ export class MLPriceService {
 
         return calculated;
     }
+
+    /**
+     * Recalcula todos os itens de um owner quando a alíquota de imposto muda.
+     * Faz o cálculo localmente para evitar centenas de chamadas à API do ML,
+     * já que apenas o componente do imposto mudou.
+     */
+    static async recalculateAllForOwner(ownerId: string, newTaxRate: number) {
+        console.log(`[MLPriceService] recalculateAllForOwner: ownerId=${ownerId}, newTaxRate=${newTaxRate}`);
+
+        // 1. Buscar todos os itens de precificação do owner
+        const { data: items, error: fetchError } = await supabase
+            .from('item_pricing')
+            .select('*')
+            .eq('owner_id', ownerId);
+
+        if (fetchError) {
+            console.error("[MLPriceService] Erro ao buscar itens para recalcular:", fetchError);
+            throw fetchError;
+        }
+
+        console.log(`[MLPriceService] Itens encontrados no banco para owner ${ownerId}: ${items?.length || 0}`);
+
+        if (!items || items.length === 0) {
+            console.log("[MLPriceService] Nenhum item para recalcular.");
+            return { count: 0 };
+        }
+
+        console.log(`[MLPriceService] Recalculando ${items.length} itens...`);
+
+        // 2. Processar recalculos
+        const updates = items.map(item => {
+            const finalPrice = Number(item.final_price || 0);
+            const costPrice = Number(item.cost_price || 0);
+            const mlFee = Number(item.ml_fee || 0);
+            const shippingCost = Number(item.shipping_cost || 0);
+            const rate = Number(newTaxRate);
+
+            // Novo imposto
+            const taxAmount = (finalPrice * rate) / 100;
+
+            // Novo lucro
+            const totalCosts = costPrice + mlFee + taxAmount + shippingCost;
+            const profit = finalPrice - totalCosts;
+            const profitMargin = finalPrice > 0 ? (profit / finalPrice) * 100 : 0;
+
+            if (items.length < 10) {
+                console.log(`[MLPriceService] Item ${item.item_id}: Price=${finalPrice}, NewTax=${taxAmount.toFixed(2)}, NewProfit=${profit.toFixed(2)}`);
+            }
+
+            return {
+                id: item.id, // ID interno (PK)
+                owner_id: item.owner_id,
+                item_id: item.item_id,
+                tax_amount: parseFloat(taxAmount.toFixed(2)),
+                profit: parseFloat(profit.toFixed(2)),
+                profit_margin: parseFloat(profitMargin.toFixed(2)),
+                updated_at: new Date().toISOString()
+            };
+        });
+
+        // 3. Salvar em lote (upsert)
+        console.log(`[MLPriceService] Salvando ${updates.length} itens recalculados...`);
+        // O Supabase permite upsert de um array
+        const { error: updateError } = await supabase
+            .from('item_pricing')
+            .upsert(updates, { onConflict: 'item_id,owner_id' });
+
+        if (updateError) {
+            console.error("[MLPriceService] Erro ao salvar recalculos em lote:", updateError);
+            throw updateError;
+        }
+
+        console.log(`[MLPriceService] Sucesso: ${items.length} itens recalculados e salvos.`);
+        return { count: items.length };
+    }
 }
