@@ -290,38 +290,34 @@ export class MLPriceService {
 
                 let processedCount = 0;
                 for (const itemId of itemIds) {
-                    // Update item_pricing table
-                    const { data: existing } = await supabase
-                        .from('item_pricing')
-                        .select('id')
-                        .eq('owner_id', ownerId)
-                        .eq('item_id', itemId)
-                        .maybeSingle();
+                    try {
+                        // 1. Calcular precificação completa (busca taxas e frete do ML)
+                        const calculated = await this.calculatePricing(userId, ownerId, itemId, item.final_price, item.cost_price);
 
-                    if (existing) {
-                        const { error: updateError } = await supabase
+                        // 2. Salvar no Banco (item_pricing) com todas as métricas preenchidas
+                        const { error: upsertError } = await supabase
                             .from('item_pricing')
-                            .update({
-                                cost_price: item.cost_price,
-                                final_price: item.final_price,
-                                updated_at: new Date().toISOString()
-                            })
-                            .eq('id', existing.id);
-
-                        if (updateError) throw updateError;
-                    } else {
-                        const { error: insertError } = await supabase
-                            .from('item_pricing')
-                            .insert({
+                            .upsert({
                                 owner_id: ownerId,
                                 item_id: itemId,
-                                cost_price: item.cost_price,
-                                final_price: item.final_price
+                                cost_price: calculated.cost_price,
+                                final_price: calculated.promotional_price,
+                                ml_fee: calculated.ml_fee,
+                                shipping_cost: calculated.shipping_cost,
+                                tax_amount: calculated.tax_amount,
+                                profit: calculated.profit,
+                                profit_margin: calculated.profit_margin,
+                                updated_at: new Date().toISOString()
+                            }, {
+                                onConflict: 'item_id,owner_id'
                             });
 
-                        if (insertError) throw insertError;
+                        if (!upsertError) {
+                            processedCount++;
+                        }
+                    } catch (calcErr) {
+                        console.error(`[MLPriceService] Error calculating pricing for item ${itemId}:`, calcErr);
                     }
-                    processedCount++;
                 }
 
                 results.push({ id: item.id, item_ids: itemIds, success: true, processed_count: processedCount });
