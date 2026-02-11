@@ -3,6 +3,7 @@ import { MLListingController } from "../controllers/mlListingController";
 import { MLAccountController } from "../controllers/mlAccountController";
 import { MLSkuController } from "../controllers/mlSkuController";
 import { MLPriceController } from "../controllers/mlPriceController";
+import { MLMetricsController } from "../controllers/mlMetricsController";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 
 const router = Router();
@@ -10,9 +11,14 @@ const listingController = new MLListingController();
 const accountController = new MLAccountController();
 const skuController = new MLSkuController();
 const priceController = new MLPriceController();
+const metricsController = new MLMetricsController();
 
 // Todas as rotas abaixo requerem autenticação
 router.use(authenticateUser);
+
+// Rota de Métricas
+router.get("/metrics", (req, res) => metricsController.getMetrics(req as AuthenticatedRequest, res));
+router.get("/metrics/ads", (req, res) => metricsController.getAdsMetrics(req as AuthenticatedRequest, res));
 
 // Rotas de Listings
 // GET /api/ml/listings

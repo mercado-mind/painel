@@ -24,8 +24,8 @@ export class MLTokenService {
             .select('*');
 
         if (targetOwnerId) {
-            // Se targetOwnerId for fornecido, buscamos especificamente por ele
-            query = query.eq('owner_id', targetOwnerId);
+            // Tentar buscar por id (chave primária) ou owner_id
+            query = query.or(`id.eq.${targetOwnerId},owner_id.eq.${targetOwnerId}`);
         } else {
             // Tentar buscar por userId como fallback
             query = query.eq('owner_id', userId);

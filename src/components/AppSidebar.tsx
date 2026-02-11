@@ -1,4 +1,4 @@
-import { Package, Settings, ScrollText, Activity, LayoutDashboard, DollarSign } from "lucide-react";
+import { Package, Settings, ScrollText, Activity, LayoutDashboard, DollarSign, BarChart3 } from "lucide-react";
 import { NavLink, useLocation } from "react-router-dom";
 import {
   Sidebar,
@@ -19,6 +19,7 @@ const allItems = [
   { title: "Plano de Ação", url: "/planos", icon: Activity, value: "planos", roles: ["admin", "funcionario", "cliente"] },
   { title: "Precificação", url: "/pricing", icon: DollarSign, value: "pricing", roles: ["cliente"] },
   { title: "Dashboard", url: "/dashboard", icon: LayoutDashboard, value: "dashboard", roles: ["admin", "funcionario", "cliente"] },
+  { title: "Métricas", url: "/metrics", icon: BarChart3, value: "metrics", roles: ["admin", "funcionario", "cliente"] },
   { title: "Logs", url: "/log", icon: ScrollText, value: "log", roles: ["admin", "funcionario"] },
 ];
 
@@ -40,6 +41,9 @@ export function AppSidebar() {
     }
     if (value === "dashboard") {
       return location.pathname === "/dashboard";
+    }
+    if (value === "metrics") {
+      return location.pathname === "/metrics";
     }
     if (value === "pricing") {
       return location.pathname === "/pricing";

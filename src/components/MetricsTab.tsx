@@ -1,0 +1,669 @@
+import { useEffect, useState, useCallback } from "react";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Badge } from "@/components/ui/badge";
+import {
+    XAxis,
+    YAxis,
+    CartesianGrid,
+    Tooltip,
+    ResponsiveContainer,
+    Legend,
+    AreaChart,
+    Area
+} from "recharts";
+import { getMLMetrics, MLMetricsData, MLAd, getMLAdsMetrics } from "@/services/metricsService";
+import {
+    Table,
+    TableBody,
+    TableCell,
+    TableHead,
+    TableHeader,
+    TableRow,
+} from "@/components/ui/table";
+import { toast } from "sonner";
+import {
+    DollarSign,
+    TrendingUp,
+    MousePointer2,
+    Eye,
+    BarChart3,
+    ArrowUpRight,
+    Loader2,
+    Calendar,
+    Target,
+    ShoppingBag,
+    Check,
+    ChevronLeft,
+    ExternalLink,
+    HelpCircle,
+    ChevronDown,
+    MoreVertical
+} from "lucide-react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Skeleton } from "@/components/ui/skeleton";
+
+interface MetricsTabProps {
+    ownerId?: string;
+}
+
+export function MetricsTab({ ownerId }: MetricsTabProps) {
+    const [loading, setLoading] = useState(false);
+    const [data, setData] = useState<MLMetricsData | null>(null);
+    const [selectedPeriod, setSelectedPeriod] = useState("30");
+    const [dateRange, setDateRange] = useState({
+        start: new Date(new Date().setDate(new Date().getDate() - 30)).toISOString().split('T')[0],
+        end: new Date().toISOString().split('T')[0]
+    });
+
+    const [selectedCampaign, setSelectedCampaign] = useState<string | null>(null);
+    const [ads, setAds] = useState<MLAd[]>([]);
+    const [loadingAds, setLoadingAds] = useState(false);
+
+    const fetchMetrics = useCallback(async (overriddenRange?: { start: string, end: string }) => {
+        if (!ownerId || ownerId === "" || ownerId === "todos") return;
+
+        setLoading(true);
+        try {
+            const range = overriddenRange || dateRange;
+            const metrics = await getMLMetrics(range.start, range.end, ownerId);
+            setData(metrics);
+        } catch (error: any) {
+            console.error("Error fetching metrics:", error);
+            toast.error(error.message || "Erro ao carregar métricas do Mercado Livre");
+        } finally {
+            setLoading(false);
+        }
+    }, [ownerId, dateRange]);
+
+    const handlePeriodChange = (days: string) => {
+        setSelectedPeriod(days);
+        if (days !== 'custom') {
+            const daysNum = parseInt(days);
+            const end = new Date(); // Hoje
+
+            const start = new Date();
+            start.setDate(end.getDate() - daysNum); // Ex: Hoje(10) - 7 = 03
+
+            const newRange = {
+                start: start.toISOString().split('T')[0],
+                end: end.toISOString().split('T')[0]
+            };
+            setDateRange(newRange);
+            fetchMetrics(newRange);
+        }
+    };
+
+    const getPeriodDatesLabel = (days: number) => {
+        const end = new Date(); // Hoje
+        const start = new Date();
+        start.setDate(end.getDate() - days); // Hoje - days
+
+        const format = (d: Date) => d.toLocaleDateString('pt-BR', {
+            day: '2-digit',
+            month: 'short',
+            year: 'numeric'
+        }).replace('.', '');
+
+        return `${format(start)} - ${format(end)}`;
+    };
+
+    const handleCustomDateChange = (type: 'start' | 'end', value: string) => {
+        const newRange = { ...dateRange, [type]: value };
+
+        // Validate max 90 days
+        if (newRange.start && newRange.end) {
+            const start = new Date(newRange.start);
+            const end = new Date(newRange.end);
+            const diffTime = Math.abs(end.getTime() - start.getTime());
+            const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+
+            if (diffDays > 90) {
+                toast.error("O período máximo para filtro personalizado é de 90 dias.");
+                return;
+            }
+        }
+
+        setDateRange(newRange);
+    };
+
+    const handleCampaignClick = async (campaignId: string) => {
+        if (!ownerId || ownerId === "todos") return;
+
+        setSelectedCampaign(campaignId);
+        setLoadingAds(true);
+        try {
+            const adsData = await getMLAdsMetrics(dateRange.start, dateRange.end, ownerId, campaignId);
+            setAds(adsData);
+        } catch (error: any) {
+            console.error("Error fetching ads:", error);
+            toast.error(error.message || "Erro ao carregar anúncios da campanha");
+        } finally {
+            setLoadingAds(false);
+        }
+    };
+
+    const calculateTACOS = (ad: MLAd) => {
+        const cost = ad.metrics.cost;
+        const organicRevenue = ad.metrics.organic_units_amount || 0;
+        const adsRevenue = ad.metrics.total_amount || 0;
+        const totalRevenue = organicRevenue + adsRevenue;
+
+        if (totalRevenue <= 0) return 0;
+        return (cost / totalRevenue) * 100;
+    };
+
+
+    useEffect(() => {
+        if (ownerId && ownerId !== "todos" && ownerId !== "") {
+            fetchMetrics();
+        } else {
+            setData(null);
+        }
+    }, [ownerId]);
+
+    // Reload ads when dateRange changes and a campaign is selected
+    useEffect(() => {
+        if (selectedCampaign && ownerId && ownerId !== "todos" && ownerId !== "") {
+            handleCampaignClick(selectedCampaign);
+        }
+    }, [dateRange]);
+
+    const formatCurrency = (value: number) => {
+        return new Intl.NumberFormat('pt-BR', {
+            style: 'currency',
+            currency: 'BRL'
+        }).format(value);
+    };
+
+    const formatPercent = (value: number) => {
+        return `${value.toFixed(2)}%`;
+    };
+
+    if (!ownerId || ownerId === "" || ownerId === "todos") {
+        return (
+            <div className="flex flex-col items-center justify-center py-20 gap-4 text-center">
+                <BarChart3 className="h-16 w-16 text-muted-foreground/20" />
+                <div className="space-y-2">
+                    <h3 className="text-xl font-semibold">Seleção Necessária</h3>
+                    <p className="text-muted-foreground max-w-xs">
+                        Por favor, selecione um cliente específico no topo da página para visualizar as métricas do Mercado Livre.
+                    </p>
+                </div>
+            </div>
+        );
+    }
+
+
+
+    return (
+        <div className="space-y-8 animate-in fade-in duration-500">
+            {/* Header / Date Filter */}
+            <div className="rounded-xl border bg-card text-card-foreground shadow-sm p-4">
+                <div className="flex flex-col md:flex-row items-center justify-between gap-4">
+                    <div className="flex items-center gap-2">
+                        <Calendar className="h-5 w-5 text-primary" />
+                        <h2 className="text-lg font-semibold">Período de Análise</h2>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-4">
+                        <Popover>
+                            <PopoverTrigger asChild>
+                                <Button variant="outline" className="justify-start text-left font-normal w-[280px] h-12">
+                                    <div className="flex flex-col items-start overflow-hidden">
+                                        <span className="text-xs text-muted-foreground">Período selecionado</span>
+                                        <span className="font-medium truncate">
+                                            {selectedPeriod === 'custom' ? 'Personalizado' : `Últimos ${selectedPeriod} dias`}
+                                        </span>
+                                    </div>
+                                    <ChevronDown className="ml-auto h-4 w-4 opacity-50" />
+                                </Button>
+                            </PopoverTrigger>
+                            <PopoverContent className="w-[300px] p-0" align="end">
+                                <div className="flex flex-col">
+                                    {[90, 60, 30, 15, 7].map((days) => (
+                                        <button
+                                            key={days}
+                                            onClick={() => handlePeriodChange(days.toString())}
+                                            className={`flex flex-col items-start px-4 py-3 hover:bg-accent transition-colors border-l-4 text-left ${selectedPeriod === days.toString() ? "border-primary bg-primary/5" : "border-transparent"
+                                                }`}
+                                        >
+                                            <div className="flex items-center justify-between w-full">
+                                                <span className={`text-base font-medium ${selectedPeriod === days.toString() ? "text-primary" : ""}`}>
+                                                    últimos {days} dias
+                                                </span>
+                                                {selectedPeriod === days.toString() && <Check className="h-4 w-4 text-primary" />}
+                                            </div>
+                                            <span className="text-sm text-muted-foreground mt-0.5">
+                                                {getPeriodDatesLabel(days)}
+                                            </span>
+                                        </button>
+                                    ))}
+                                    <button
+                                        onClick={() => setSelectedPeriod('custom')}
+                                        className={`flex flex-col items-start px-4 py-3 hover:bg-accent transition-colors border-l-4 text-left ${selectedPeriod === 'custom' ? "border-primary bg-primary/5" : "border-transparent"
+                                            }`}
+                                    >
+                                        <div className="flex items-center justify-between w-full">
+                                            <span className={`text-base font-medium ${selectedPeriod === 'custom' ? "text-primary" : ""}`}>
+                                                Personalizado
+                                            </span>
+                                            {selectedPeriod === 'custom' && <Check className="h-4 w-4 text-primary" />}
+                                        </div>
+                                        <span className="text-sm text-muted-foreground mt-0.5">
+                                            Escolha o intervalo de datas
+                                        </span>
+                                    </button>
+                                </div>
+                            </PopoverContent>
+                        </Popover>
+
+                        {selectedPeriod === 'custom' && (
+                            <div className="flex items-center gap-2 animate-in fade-in slide-in-from-right-4">
+                                <Input
+                                    type="date"
+                                    className="w-[140px]"
+                                    value={dateRange.start}
+                                    onChange={(e) => handleCustomDateChange('start', e.target.value)}
+                                />
+                                <span className="text-muted-foreground">até</span>
+                                <Input
+                                    type="date"
+                                    className="w-[140px]"
+                                    value={dateRange.end}
+                                    onChange={(e) => handleCustomDateChange('end', e.target.value)}
+                                />
+                                <Button onClick={() => fetchMetrics()} disabled={loading} size="sm">
+                                    <ArrowUpRight className="h-4 w-4" />
+                                </Button>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            </div>
+
+            {/* Global Summary Cards */}
+            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+                {loading ? (
+                    Array.from({ length: 4 }).map((_, i) => (
+                        <Card key={i} className="bg-card shadow-sm">
+                            <CardHeader className="flex flex-row items-center justify-between pb-2">
+                                <Skeleton className="h-4 w-24" />
+                                <Skeleton className="h-4 w-4 rounded-full" />
+                            </CardHeader>
+                            <CardContent>
+                                <Skeleton className="h-8 w-32 mb-2" />
+                                <Skeleton className="h-3 w-48" />
+                            </CardContent>
+                        </Card>
+                    ))
+                ) : data && (
+                    <>
+                        <Card className="bg-gradient-to-br from-white to-blue-50/50 border-blue-100 shadow-sm hover:shadow-md transition-all">
+                            <CardHeader className="flex flex-row items-center justify-between pb-2">
+                                <CardTitle className="text-sm font-medium text-muted-foreground">Vendas Totais (Ads)</CardTitle>
+                                <DollarSign className="h-4 w-4 text-blue-600" />
+                            </CardHeader>
+                            <CardContent>
+                                <div className="text-2xl font-bold text-blue-900">{formatCurrency(data.summary.total_amount)}</div>
+                                <div className="flex items-center mt-1 text-xs text-blue-600">
+                                    <ShoppingBag className="h-3 w-3 mr-1" />
+                                    <span>{data.summary.units_quantity} unidades vendidas</span>
+                                </div>
+                            </CardContent>
+                        </Card>
+
+                        <Card className="bg-gradient-to-br from-white to-orange-50/50 border-orange-100 shadow-sm hover:shadow-md transition-all">
+                            <CardHeader className="flex flex-row items-center justify-between pb-2">
+                                <CardTitle className="text-sm font-medium text-muted-foreground">Investimento</CardTitle>
+                                <TrendingUp className="h-4 w-4 text-orange-600" />
+                            </CardHeader>
+                            <CardContent>
+                                <div className="text-2xl font-bold text-orange-900">{formatCurrency(data.summary.cost)}</div>
+                                <div className="flex items-center mt-1 text-xs text-orange-600">
+                                    <Target className="h-3 w-3 mr-1" />
+                                    <span>ACOS: {Number(data.summary.cost > 0 ? (data.summary.cost / data.summary.total_amount) * 100 : 0).toFixed(2)}%</span>
+                                </div>
+                            </CardContent>
+                        </Card>
+
+                        <Card className="bg-gradient-to-br from-white to-purple-50/50 border-purple-100 shadow-sm hover:shadow-md transition-all">
+                            <CardHeader className="flex flex-row items-center justify-between pb-2">
+                                <CardTitle className="text-sm font-medium text-muted-foreground">ROAS</CardTitle>
+                                <BarChart3 className="h-4 w-4 text-purple-600" />
+                            </CardHeader>
+                            <CardContent>
+                                <div className="text-2xl font-bold text-purple-900">{Number(data.summary.roas).toFixed(2)}x</div>
+                                <div className="flex items-center mt-1 text-xs text-purple-600">
+                                    <span>Retorno sobre Ads</span>
+                                </div>
+                            </CardContent>
+                        </Card>
+
+                        <Card className="bg-gradient-to-br from-white to-emerald-50/50 border-emerald-100 shadow-sm hover:shadow-md transition-all">
+                            <CardHeader className="flex flex-row items-center justify-between pb-2">
+                                <CardTitle className="text-sm font-medium text-muted-foreground">Alcance & Cliques</CardTitle>
+                                <Eye className="h-4 w-4 text-emerald-600" />
+                            </CardHeader>
+                            <CardContent>
+                                <div className="text-2xl font-bold text-emerald-900">{data.summary.clicks.toLocaleString()}</div>
+                                <div className="flex items-center mt-1 text-xs text-emerald-600">
+                                    <MousePointer2 className="h-3 w-3 mr-1" />
+                                    <span>{data.summary.prints.toLocaleString()} impressões (CTR {Number(data.summary.ctr).toFixed(2)}%)</span>
+                                </div>
+                            </CardContent>
+                        </Card>
+                    </>
+                )}
+            </div>
+
+            {/* Chart Section */}
+            <Card className="shadow-sm">
+                <CardHeader>
+                    <CardTitle>Desempenho Diário</CardTitle>
+                    <CardDescription>Comparativo de Vendas vs Investimento no período</CardDescription>
+                </CardHeader>
+                <CardContent>
+                    <div className="h-[400px] w-full">
+                        {loading ? (
+                            <div className="w-full h-full flex flex-col gap-4 p-4">
+                                <div className="flex justify-between items-end h-full gap-2">
+                                    {Array.from({ length: 12 }).map((_, i) => (
+                                        <Skeleton
+                                            key={i}
+                                            className="w-full bg-muted/40 rounded-t-sm"
+                                            style={{ height: `${Math.random() * 60 + 20}%` }}
+                                        />
+                                    ))}
+                                </div>
+                                <div className="flex justify-between">
+                                    {Array.from({ length: 12 }).map((_, i) => (
+                                        <Skeleton key={i} className="h-3 w-8" />
+                                    ))}
+                                </div>
+                            </div>
+                        ) : data && data.daily_data && data.daily_data.length > 0 ? (
+                            <ResponsiveContainer width="100%" height="100%">
+                                <AreaChart data={data.daily_data} margin={{ top: 10, right: 30, left: 0, bottom: 0 }}>
+                                    <defs>
+                                        <linearGradient id="colorSales" x1="0" y1="0" x2="0" y2="1">
+                                            <stop offset="5%" stopColor="#10b981" stopOpacity={0.1} />
+                                            <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
+                                        </linearGradient>
+                                        <linearGradient id="colorCost" x1="0" y1="0" x2="0" y2="1">
+                                            <stop offset="5%" stopColor="#f97316" stopOpacity={0.1} />
+                                            <stop offset="95%" stopColor="#f97316" stopOpacity={0} />
+                                        </linearGradient>
+                                    </defs>
+                                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f0f0f0" />
+                                    <XAxis
+                                        dataKey="date"
+                                        fontSize={12}
+                                        tickLine={false}
+                                        axisLine={false}
+                                        tickFormatter={(value) => {
+                                            const date = new Date(value + 'T12:00:00'); // Fix TZ
+                                            return date.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+                                        }}
+                                    />
+                                    <YAxis fontSize={12} tickLine={false} axisLine={false} tickFormatter={(value) => `R$${value}`} />
+                                    <Tooltip
+                                        formatter={(value: number) => formatCurrency(value)}
+                                        labelFormatter={(label) => new Date(label + 'T12:00:00').toLocaleDateString('pt-BR')}
+                                        contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }}
+                                    />
+                                    <Legend verticalAlign="top" height={36} />
+                                    <Area
+                                        type="monotone"
+                                        dataKey="total_amount"
+                                        name="Vendas (Ads)"
+                                        stroke="#10b981"
+                                        fillOpacity={1}
+                                        fill="url(#colorSales)"
+                                        strokeWidth={2}
+                                    />
+                                    <Area
+                                        type="monotone"
+                                        dataKey="cost"
+                                        name="Investimento"
+                                        stroke="#f97316"
+                                        fillOpacity={1}
+                                        fill="url(#colorCost)"
+                                        strokeWidth={2}
+                                    />
+                                </AreaChart>
+                            </ResponsiveContainer>
+                        ) : (
+                            <div className="h-full flex flex-col items-center justify-center text-muted-foreground bg-slate-50 rounded-lg border-2 border-dashed">
+                                <BarChart3 className="h-8 w-8 mb-2 opacity-50" />
+                                <p>Dados gráficos indisponíveis para este período</p>
+                            </div>
+                        )}
+                    </div>
+                </CardContent>
+            </Card>
+
+            {/* Campaigns or Ads List */}
+            <div>
+                <div className="flex items-center justify-between mb-4">
+                    <h3 className="text-lg font-semibold flex items-center gap-2">
+                        {selectedCampaign ? (
+                            <>
+                                <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => setSelectedCampaign(null)}
+                                    className="mr-2"
+                                >
+                                    <ChevronLeft className="h-4 w-4 mr-1" />
+                                    Voltar
+                                </Button>
+                                Anúncios da Campanha
+                            </>
+                        ) : (
+                            <>
+                                <Target className="h-5 w-5 text-primary" />
+                                Campanhas Ativas
+                            </>
+                        )}
+                        {!loading && !loadingAds && data && (
+                            <Badge variant="secondary" className="ml-2">
+                                {selectedCampaign ? ads.length : data.campaigns.length}
+                            </Badge>
+                        )}
+                        {(loading || loadingAds) && <Skeleton className="h-6 w-12 ml-2 rounded-full" />}
+                    </h3>
+                </div>
+
+                {selectedCampaign ? (
+                    <Card className="overflow-hidden border-none shadow-none bg-transparent">
+                        {loadingAds ? (
+                            <div className="space-y-4">
+                                {Array.from({ length: 5 }).map((_, i) => (
+                                    <Skeleton key={i} className="h-24 w-full rounded-lg" />
+                                ))}
+                            </div>
+                        ) : ads.length > 0 ? (
+                            <div className="rounded-xl border bg-card shadow-sm overflow-hidden">
+                                <div className="overflow-x-auto scrollbar-thin scrollbar-thumb-slate-200 scrollbar-track-transparent">
+                                    <Table className="border-collapse min-w-[1200px]">
+                                        <TableHeader className="bg-slate-50/80 border-b">
+                                            <TableRow className="hover:bg-transparent">
+                                                <TableHead className="w-[400px] text-slate-700 font-semibold border-r px-4 py-3">Produto</TableHead>
+                                                <TableHead className="w-[120px] text-right text-slate-700 font-semibold border-r px-4 py-3">Impressões</TableHead>
+                                                <TableHead className="w-[100px] text-right text-slate-700 font-semibold border-r px-4 py-3">ROAS</TableHead>
+                                                <TableHead className="w-[100px] text-right text-slate-700 font-semibold border-r px-4 py-3">Cliques</TableHead>
+                                                <TableHead className="w-[120px] text-right text-slate-700 font-semibold border-r px-4 py-3">CPC</TableHead>
+                                                <TableHead className="w-[120px] text-right text-slate-700 font-semibold border-r px-4 py-3">Vendas</TableHead>
+                                                <TableHead className="w-[150px] text-right text-slate-700 font-semibold border-r px-4 py-3">Receita Ads</TableHead>
+                                                <TableHead className="w-[150px] text-right text-slate-700 font-semibold border-r px-4 py-3">Investimento</TableHead>
+                                                <TableHead className="w-[120px] text-right text-slate-700 font-semibold border-r px-4 py-3 text-orange-600">ACOS</TableHead>
+                                                <TableHead className="w-[120px] text-right text-slate-700 font-semibold px-4 py-3 text-emerald-600">TACOS</TableHead>
+                                            </TableRow>
+                                        </TableHeader>
+                                        <TableBody>
+                                            {ads.map((ad) => (
+                                                <TableRow key={ad.item_id} className="hover:bg-blue-50/30 transition-colors border-b last:border-0 group h-16">
+                                                    <TableCell className="py-2 border-r px-4">
+                                                        <div className="flex items-center gap-3">
+                                                            {ad.thumbnail && (
+                                                                <div className="shrink-0">
+                                                                    <img
+                                                                        src={ad.thumbnail}
+                                                                        alt=""
+                                                                        className="h-[48px] w-[48px] rounded border bg-white object-contain p-0.5"
+                                                                    />
+                                                                </div>
+                                                            )}
+                                                            <div className="flex flex-col min-w-0">
+                                                                <span className="text-[10px] font-bold text-slate-400 mb-0.5">#{ad.item_id}</span>
+                                                                <a
+                                                                    href={ad.permalink}
+                                                                    target="_blank"
+                                                                    rel="noopener noreferrer"
+                                                                    className="text-[13px] font-semibold text-slate-700 hover:text-blue-600 transition-colors leading-tight"
+                                                                    title={ad.title}
+                                                                >
+                                                                    {ad.title}
+                                                                </a>
+                                                            </div>
+                                                        </div>
+                                                    </TableCell>
+                                                    <TableCell className="text-right border-r px-4 text-slate-600 font-medium whitespace-nowrap">
+                                                        {ad.metrics.prints.toLocaleString()}
+                                                    </TableCell>
+                                                    <TableCell className="text-right border-r px-4 font-bold text-slate-900 whitespace-nowrap">
+                                                        {ad.metrics.roas > 0 ? `${Number(ad.metrics.roas).toFixed(2)}x` : "-"}
+                                                    </TableCell>
+                                                    <TableCell className="text-right border-r px-4 font-medium text-blue-600 whitespace-nowrap">
+                                                        {ad.metrics.clicks}
+                                                    </TableCell>
+                                                    <TableCell className="text-right border-r px-4 text-slate-600 font-medium whitespace-nowrap">
+                                                        {formatCurrency(ad.metrics.cpc)}
+                                                    </TableCell>
+                                                    <TableCell className="text-right border-r px-4 whitespace-nowrap">
+                                                        <div className="flex flex-col items-end">
+                                                            <span className="font-bold text-slate-900">{ad.metrics.units_quantity}</span>
+                                                        </div>
+                                                    </TableCell>
+                                                    <TableCell className="text-right border-r px-4 font-bold text-slate-900 whitespace-nowrap">
+                                                        <div className="flex flex-col items-end">
+                                                            <span>{formatCurrency(ad.metrics.total_amount)}</span>
+                                                        </div>
+                                                    </TableCell>
+                                                    <TableCell className="text-right border-r px-4 font-bold text-slate-900 whitespace-nowrap">
+                                                        {formatCurrency(ad.metrics.cost)}
+                                                    </TableCell>
+                                                    <TableCell className="text-right border-r px-4 text-orange-600 font-bold whitespace-nowrap">
+                                                        {Number(ad.metrics.total_amount > 0 ? (ad.metrics.cost / ad.metrics.total_amount) * 100 : 0).toFixed(2)}%
+                                                    </TableCell>
+                                                    <TableCell className="text-right px-4 text-emerald-600 font-bold whitespace-nowrap">
+                                                        {calculateTACOS(ad).toFixed(2)}%
+                                                    </TableCell>
+                                                </TableRow>
+                                            ))}
+                                        </TableBody>
+                                    </Table>
+                                </div>
+                            </div>
+                        ) : (
+                            <div className="text-center py-12 bg-muted/30 rounded-lg border-2 border-dashed">
+                                <p className="text-muted-foreground font-medium">Nenhum anúncio encontrado para esta campanha.</p>
+                            </div>
+                        )}
+                    </Card>
+                ) : (
+                    <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+                        {loading ? (
+                            Array.from({ length: 6 }).map((_, i) => (
+                                <Card key={i} className="overflow-hidden">
+                                    <div className="h-1 bg-muted" />
+                                    <CardHeader className="pb-2">
+                                        <div className="flex justify-between items-start">
+                                            <Skeleton className="h-5 w-32" />
+                                            <Skeleton className="h-5 w-16 rounded-full" />
+                                        </div>
+                                        <Skeleton className="h-3 w-20 mt-1" />
+                                    </CardHeader>
+                                    <CardContent>
+                                        <div className="grid grid-cols-2 gap-y-4 gap-x-2">
+                                            {Array.from({ length: 4 }).map((_, j) => (
+                                                <div key={j}>
+                                                    <Skeleton className="h-3 w-16 mb-1" />
+                                                    <Skeleton className="h-4 w-20" />
+                                                </div>
+                                            ))}
+                                        </div>
+                                        <div className="mt-4 pt-3 border-t flex justify-between">
+                                            <Skeleton className="h-3 w-20" />
+                                            <Skeleton className="h-3 w-24" />
+                                        </div>
+                                    </CardContent>
+                                </Card>
+                            ))
+                        ) : data && data.campaigns.length > 0 ? (
+                            data.campaigns.map((campaign) => (
+                                <Card
+                                    key={campaign.id}
+                                    className="overflow-hidden hover:border-primary cursor-pointer transition-all hover:shadow-md group active:scale-[0.98]"
+                                    onClick={() => handleCampaignClick(campaign.id)}
+                                >
+                                    <div className="h-1 bg-gradient-to-r from-blue-500 to-purple-500" />
+                                    <CardHeader className="pb-2">
+                                        <div className="flex justify-between items-start">
+                                            <CardTitle className="text-base font-medium line-clamp-1" title={campaign.name}>
+                                                {campaign.name}
+                                            </CardTitle>
+                                            <Badge variant={campaign.status === 'active' ? 'default' : 'secondary'} className="capitalize">
+                                                {campaign.status}
+                                            </Badge>
+                                        </div>
+                                        <CardDescription className="text-xs">
+                                            ID: {campaign.id}
+                                        </CardDescription>
+                                    </CardHeader>
+                                    <CardContent>
+                                        <div className="grid grid-cols-2 gap-y-4 gap-x-2 text-sm">
+                                            <div>
+                                                <p className="text-muted-foreground text-xs mb-1">Investimento</p>
+                                                <p className="font-semibold">{formatCurrency(campaign.metrics.cost)}</p>
+                                            </div>
+                                            <div>
+                                                <p className="text-muted-foreground text-xs mb-1">Vendas</p>
+                                                <p className="font-semibold">{formatCurrency(campaign.metrics.total_amount)}</p>
+                                            </div>
+                                            <div>
+                                                <p className="text-muted-foreground text-xs mb-1">ROAS</p>
+                                                <p className="font-semibold text-purple-600">
+                                                    {Number(campaign.metrics.cost > 0 ? (campaign.metrics.total_amount / campaign.metrics.cost) : 0).toFixed(2)}x
+                                                </p>
+                                            </div>
+                                            <div>
+                                                <p className="text-muted-foreground text-xs mb-1">ACOS</p>
+                                                <p className="font-semibold text-orange-600">
+                                                    {Number(campaign.metrics.total_amount > 0 ? (campaign.metrics.cost / campaign.metrics.total_amount) * 100 : 0).toFixed(2)}%
+                                                </p>
+                                            </div>
+                                        </div>
+
+                                        <div className="mt-4 pt-3 border-t flex justify-between items-center text-xs text-muted-foreground">
+                                            <span>{campaign.metrics.clicks} cliques</span>
+                                            <span>CTR {Number(campaign.metrics.ctr).toFixed(2)}%</span>
+                                        </div>
+                                    </CardContent>
+                                </Card>
+                            ))
+                        ) : (
+                            <div className="col-span-full text-center py-12 bg-muted/30 rounded-lg">
+                                <p className="text-muted-foreground">Nenhuma campanha ativa encontrada para o período selecionado.</p>
+                            </div>
+                        )}
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+}

@@ -1,0 +1,78 @@
+import { apiGet } from "@/lib/api";
+
+export interface MLAdsMetrics {
+    clicks: number;
+    prints: number;
+    cost: number;
+    cpc: number;
+    ctr: number;
+    total_amount: number;
+    direct_amount: number;
+    indirect_amount: number;
+    units_quantity: number;
+    roas: number;
+    cvr: number;
+}
+
+export interface MLCampaign {
+    id: string;
+    name: string;
+    status: string;
+    budget: number;
+    metrics: MLAdsMetrics;
+}
+
+export interface MLDailyMetric {
+    date: string;
+    clicks: number;
+    prints: number;
+    cost: number;
+    total_amount: number;
+}
+
+export interface MLAd {
+    item_id: string;
+    title: string;
+    status: string;
+    thumbnail: string;
+    permalink: string;
+    metrics: MLAdsMetrics & {
+        organic_units_amount: number;
+        organic_units_quantity: number;
+    };
+}
+
+export interface MLMetricsData {
+    summary: MLAdsMetrics;
+    campaigns: MLCampaign[];
+    daily_data: MLDailyMetric[];
+}
+
+export const getMLMetrics = async (dateFrom: string, dateTo: string, ownerId?: string): Promise<MLMetricsData> => {
+    const params = new URLSearchParams({
+        date_from: dateFrom,
+        date_to: dateTo
+    });
+
+    if (ownerId) {
+        params.append("owner_id", ownerId);
+    }
+
+    const response = await apiGet(`/api/ml/metrics?${params.toString()}`);
+    return response;
+};
+
+export const getMLAdsMetrics = async (dateFrom: string, dateTo: string, ownerId: string, campaignId?: string): Promise<MLAd[]> => {
+    const params = new URLSearchParams({
+        date_from: dateFrom,
+        date_to: dateTo,
+        owner_id: ownerId
+    });
+
+    if (campaignId) {
+        params.append("campaign_id", campaignId);
+    }
+
+    const response = await apiGet(`/api/ml/metrics/ads?${params.toString()}`);
+    return response;
+};
