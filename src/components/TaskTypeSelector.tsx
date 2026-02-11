@@ -12,19 +12,17 @@ interface TaskTypeSelectorProps {
 }
 
 export function TaskTypeSelector({ open, onOpenChange, onSelectAnuncio, onSelectPesquisa, isMarketResearchEnabled = true }: TaskTypeSelectorProps) {
-  const getNextTuesday = () => {
+  const getNextAvailability = () => {
     const now = new Date();
-    // 0 = Sunday, 1 = Monday, 2 = Tuesday, ...
     const today = now.getDay();
-    // If today is Tuesday (2), daysUntilTuesday is 7 (next week), unless we want to unlock today if enabled.
-    // Assuming logic here implies "next availability date" when currently disabled.
-    // Logic: (2 - today + 7) % 7 || 7
-    let daysUntilTuesday = (2 - today + 7) % 7;
-    if (daysUntilTuesday === 0) daysUntilTuesday = 7; // If today is Tuesday, next one is in 7 days
+    // Target is Friday (5)
+    // If disabled, today is 1 (Mon), 2 (Tue), 3 (Wed) or 4 (Thu)
 
-    const nextTuesday = new Date(now);
-    nextTuesday.setDate(now.getDate() + daysUntilTuesday);
-    return nextTuesday.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+    let daysUntilFriday = (5 - today + 7) % 7;
+
+    const nextFriday = new Date(now);
+    nextFriday.setDate(now.getDate() + daysUntilFriday);
+    return nextFriday.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
   };
 
   return (
@@ -73,7 +71,7 @@ export function TaskTypeSelector({ open, onOpenChange, onSelectAnuncio, onSelect
               <div className="text-sm text-muted-foreground">
                 {isMarketResearchEnabled
                   ? "Criar tarefa de pesquisa"
-                  : `Disponível apenas às terças-feiras. Próxima liberação: ${getNextTuesday()}`
+                  : `Disponível de sexta a domingo. Próxima liberação: ${getNextAvailability()}`
                 }
               </div>
             </div>

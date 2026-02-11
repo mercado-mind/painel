@@ -151,7 +151,8 @@ export default function Dashboard() {
 
   const checkMarketResearchAvailability = () => {
     const day = new Date().getDay();
-    setIsMarketResearchEnabled(day === 2);
+    // 0 = Sunday, 5 = Friday, 6 = Saturday
+    setIsMarketResearchEnabled(day === 5 || day === 6 || day === 0);
   };
 
   useEffect(() => {

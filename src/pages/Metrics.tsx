@@ -26,6 +26,31 @@ export default function Metrics() {
         }
     }, [user, authLoading, navigate]);
 
+    // Auto-load client's account
+    useEffect(() => {
+        const loadClientAccount = async () => {
+            if (role === "cliente" && user && !selectedOwnerId) {
+                try {
+                    const { apiRequest } = await import("@/lib/api");
+                    const data = await apiRequest("/api/ml/accounts");
+                    const accounts = data?.accounts || [];
+
+                    if (accounts.length > 0) {
+                        const ownerId = accounts[0].owner_id;
+                        setSelectedOwnerId(ownerId);
+                        localStorage.setItem("selectedOwnerId", ownerId);
+                    }
+                } catch (error) {
+                    console.error("Error loading client account:", error);
+                }
+            }
+        };
+
+        if (role && user) {
+            loadClientAccount();
+        }
+    }, [role, user, selectedOwnerId]);
+
     const handleAccountChange = (ownerId: string) => {
         setSelectedOwnerId(ownerId);
         localStorage.setItem("selectedOwnerId", ownerId);
@@ -61,10 +86,12 @@ export default function Metrics() {
                                 <h1 className="text-lg font-semibold">Métricas</h1>
                             </div>
                             <div className="flex items-center gap-2">
-                                <AccountSwitcher
-                                    onAccountChange={handleAccountChange}
-                                    currentOwnerId={selectedOwnerId}
-                                />
+                                {(role === "admin" || role === "funcionario") && (
+                                    <AccountSwitcher
+                                        onAccountChange={handleAccountChange}
+                                        currentOwnerId={selectedOwnerId}
+                                    />
+                                )}
                                 {role === "admin" && (
                                     <Button variant="outline" size="sm" onClick={() => navigate("/admin")}>
                                         Painel Admin
