@@ -608,8 +608,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                             data.campaigns.map((campaign) => (
                                 <Card
                                     key={campaign.id}
-                                    className="overflow-hidden hover:border-primary cursor-pointer transition-all hover:shadow-md group active:scale-[0.98]"
-                                    onClick={() => handleCampaignClick(campaign.id)}
+                                    className="overflow-hidden transition-all hover:shadow-md"
                                 >
                                     <div className="h-1 bg-gradient-to-r from-blue-500 to-purple-500" />
                                     <CardHeader className="pb-2">
