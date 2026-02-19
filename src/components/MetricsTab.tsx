@@ -16,6 +16,7 @@ import {
     Area
 } from "recharts";
 import { getMLMetrics, MLMetricsData, MLAd, getMLAdsMetrics } from "@/services/metricsService";
+import { apiGet } from "@/lib/api";
 import {
     Table,
     TableBody,
@@ -41,10 +42,25 @@ import {
     ExternalLink,
     HelpCircle,
     ChevronDown,
-    MoreVertical
+    MoreVertical,
+    AlertTriangle,
+    CheckCircle2,
+    FileText
 } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
+
+interface PlanKpis {
+    has_plan: boolean;
+    plan_id?: string;
+    month_year?: string;
+    status?: string;
+    kpis: {
+        investimento_ads: number | null;
+        roas_desejado: number | null;
+        meta_faturamento: number | null;
+    };
+}
 
 interface MetricsTabProps {
     ownerId?: string;
@@ -62,6 +78,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
     const [selectedCampaign, setSelectedCampaign] = useState<string | null>(null);
     const [ads, setAds] = useState<MLAd[]>([]);
     const [loadingAds, setLoadingAds] = useState(false);
+    const [planKpis, setPlanKpis] = useState<PlanKpis | null>(null);
 
     const fetchMetrics = useCallback(async (overriddenRange?: { start: string, end: string }) => {
         if (!ownerId || ownerId === "" || ownerId === "todos") return;
@@ -157,11 +174,28 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
     };
 
 
+    // Buscar KPIs do plano de ação
+    const fetchPlanKpis = useCallback(async () => {
+        if (!ownerId || ownerId === "" || ownerId === "todos") {
+            setPlanKpis(null);
+            return;
+        }
+        try {
+            const kpiData = await apiGet(`/api/plans-action/kpis?owner_id=${ownerId}`);
+            setPlanKpis(kpiData);
+        } catch (error) {
+            console.warn("Erro ao buscar KPIs do plano:", error);
+            setPlanKpis(null);
+        }
+    }, [ownerId]);
+
     useEffect(() => {
         if (ownerId && ownerId !== "todos" && ownerId !== "") {
             fetchMetrics();
+            fetchPlanKpis();
         } else {
             setData(null);
+            setPlanKpis(null);
         }
     }, [ownerId]);
 
@@ -181,6 +215,54 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
 
     const formatPercent = (value: number) => {
         return `${value.toFixed(2)}%`;
+    };
+
+    // Helper para calcular indicador visual de progresso do plano
+    const getPlanIndicator = (actual: number, planned: number | null, type: 'cost' | 'roas' | 'faturamento') => {
+        if (planned === null || planned === 0) return null;
+        const percent = (actual / planned) * 100;
+
+        if (type === 'cost') {
+            // Para investimento: >100% = alerta (gastou demais), 85-100% = atenção, <85% = ok
+            let color = 'bg-emerald-500';
+            let textColor = 'text-emerald-600';
+            let icon = <CheckCircle2 className="h-3 w-3" />;
+            let label = 'Dentro do plano';
+
+            if (percent >= 100) {
+                color = 'bg-red-500';
+                textColor = 'text-red-600';
+                icon = <AlertTriangle className="h-3 w-3" />;
+                label = 'Acima do planejado';
+            } else if (percent >= 85) {
+                color = 'bg-amber-500';
+                textColor = 'text-amber-600';
+                icon = <AlertTriangle className="h-3 w-3" />;
+                label = 'Próximo do limite';
+            }
+
+            return { percent: Math.min(percent, 100), color, textColor, icon, label };
+        } else {
+            // Para ROAS e Faturamento: >100% = ótimo (superou meta), 70-100% = atenção, <70% = alerta
+            let color = 'bg-red-500';
+            let textColor = 'text-red-600';
+            let icon = <AlertTriangle className="h-3 w-3" />;
+            let label = type === 'roas' ? 'Abaixo da meta' : 'Abaixo do faturamento';
+
+            if (percent >= 100) {
+                color = 'bg-emerald-500';
+                textColor = 'text-emerald-600';
+                icon = <CheckCircle2 className="h-3 w-3" />;
+                label = type === 'roas' ? 'Meta atingida' : 'Faturamento atingido';
+            } else if (percent >= 70) {
+                color = 'bg-amber-500';
+                textColor = 'text-amber-600';
+                icon = <AlertTriangle className="h-3 w-3" />;
+                label = type === 'roas' ? 'Próximo da meta' : 'Próximo do faturamento';
+            }
+
+            return { percent: Math.min(percent, 100), color, textColor, icon, label };
+        }
     };
 
     if (!ownerId || ownerId === "" || ownerId === "todos") {
@@ -313,6 +395,33 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                                     <ShoppingBag className="h-3 w-3 mr-1" />
                                     <span>{data.summary.units_quantity} unidades vendidas</span>
                                 </div>
+                                {planKpis?.has_plan && planKpis.kpis.meta_faturamento !== null && (() => {
+                                    const indicator = getPlanIndicator(data.summary.total_amount, planKpis.kpis.meta_faturamento, 'faturamento');
+                                    if (!indicator) return null;
+                                    return (
+                                        <div className="mt-3 pt-2 border-t border-blue-100/50 space-y-1.5">
+                                            <div className="flex items-center justify-between text-xs">
+                                                <span className={`flex items-center gap-1 font-medium ${indicator.textColor}`}>
+                                                    {indicator.icon}
+                                                    {indicator.label}
+                                                </span>
+                                                <span className="text-muted-foreground">
+                                                    {formatCurrency(data.summary.total_amount)} / {formatCurrency(planKpis.kpis.meta_faturamento!)}
+                                                </span>
+                                            </div>
+                                            <div className="h-1.5 w-full bg-blue-100 rounded-full overflow-hidden">
+                                                <div
+                                                    className={`h-full rounded-full transition-all duration-500 ${indicator.color}`}
+                                                    style={{ width: `${indicator.percent}%` }}
+                                                />
+                                            </div>
+                                            <p className="text-[10px] text-muted-foreground flex items-center gap-1">
+                                                <FileText className="h-2.5 w-2.5" />
+                                                Meta {planKpis.month_year}
+                                            </p>
+                                        </div>
+                                    );
+                                })()}
                             </CardContent>
                         </Card>
 
@@ -327,6 +436,33 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                                     <Target className="h-3 w-3 mr-1" />
                                     <span>ACOS: {Number(data.summary.cost > 0 ? (data.summary.cost / data.summary.total_amount) * 100 : 0).toFixed(2)}%</span>
                                 </div>
+                                {planKpis?.has_plan && planKpis.kpis.investimento_ads !== null && (() => {
+                                    const indicator = getPlanIndicator(data.summary.cost, planKpis.kpis.investimento_ads, 'cost');
+                                    if (!indicator) return null;
+                                    return (
+                                        <div className="mt-3 pt-2 border-t border-orange-100/50 space-y-1.5">
+                                            <div className="flex items-center justify-between text-xs">
+                                                <span className={`flex items-center gap-1 font-medium ${indicator.textColor}`}>
+                                                    {indicator.icon}
+                                                    {indicator.label}
+                                                </span>
+                                                <span className="text-muted-foreground">
+                                                    {formatCurrency(data.summary.cost)} / {formatCurrency(planKpis.kpis.investimento_ads!)}
+                                                </span>
+                                            </div>
+                                            <div className="h-1.5 w-full bg-orange-100 rounded-full overflow-hidden">
+                                                <div
+                                                    className={`h-full rounded-full transition-all duration-500 ${indicator.color}`}
+                                                    style={{ width: `${indicator.percent}%` }}
+                                                />
+                                            </div>
+                                            <p className="text-[10px] text-muted-foreground flex items-center gap-1">
+                                                <FileText className="h-2.5 w-2.5" />
+                                                Plano {planKpis.month_year}
+                                            </p>
+                                        </div>
+                                    );
+                                })()}
                             </CardContent>
                         </Card>
 
@@ -340,6 +476,34 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                                 <div className="flex items-center mt-1 text-xs text-purple-600">
                                     <span>Retorno sobre Ads</span>
                                 </div>
+                                {planKpis?.has_plan && planKpis.kpis.roas_desejado !== null && (() => {
+                                    const actualRoas = Number(data.summary.roas);
+                                    const indicator = getPlanIndicator(actualRoas, planKpis.kpis.roas_desejado, 'roas');
+                                    if (!indicator) return null;
+                                    return (
+                                        <div className="mt-3 pt-2 border-t border-purple-100/50 space-y-1.5">
+                                            <div className="flex items-center justify-between text-xs">
+                                                <span className={`flex items-center gap-1 font-medium ${indicator.textColor}`}>
+                                                    {indicator.icon}
+                                                    {indicator.label}
+                                                </span>
+                                                <span className="text-muted-foreground">
+                                                    {actualRoas.toFixed(2)}x / {planKpis.kpis.roas_desejado!.toFixed(2)}x
+                                                </span>
+                                            </div>
+                                            <div className="h-1.5 w-full bg-purple-100 rounded-full overflow-hidden">
+                                                <div
+                                                    className={`h-full rounded-full transition-all duration-500 ${indicator.color}`}
+                                                    style={{ width: `${indicator.percent}%` }}
+                                                />
+                                            </div>
+                                            <p className="text-[10px] text-muted-foreground flex items-center gap-1">
+                                                <FileText className="h-2.5 w-2.5" />
+                                                Plano {planKpis.month_year}
+                                            </p>
+                                        </div>
+                                    );
+                                })()}
                             </CardContent>
                         </Card>
 

@@ -19,6 +19,7 @@ import { toast } from "sonner";
 import { TrendingUp, FileText, Calendar, RefreshCw, Plus } from "lucide-react";
 import { CreateTaskDialog } from "@/components/CreateTaskDialog";
 import CreateMarketResearchDialog from "@/components/CreateMarketResearchDialog";
+import CreateGeneralTaskDialog from "@/components/CreateGeneralTaskDialog";
 import { MarketResearchTab } from "@/components/MarketResearchTab";
 
 interface Task {
@@ -145,6 +146,7 @@ export default function Dashboard() {
   const [marketResearchTypeSelectorOpen, setMarketResearchTypeSelectorOpen] = useState(false);
   const [createAnuncioOpen, setCreateAnuncioOpen] = useState(false);
   const [createMarketResearchOpen, setCreateMarketResearchOpen] = useState(false);
+  const [createGeneralOpen, setCreateGeneralOpen] = useState(false);
   const [selectedResearchType, setSelectedResearchType] = useState<"catalogo" | "individual" | "marca">("catalogo");
   const [calculatedTotals, setCalculatedTotals] = useState<any>(null);
   const [isMarketResearchEnabled, setIsMarketResearchEnabled] = useState(false);
@@ -181,13 +183,15 @@ export default function Dashboard() {
   }, [dashboardData, role]);
 
   useEffect(() => {
-    if (role === "cliente" && dashboardData && tasks.length > 0) {
+    if (role === "cliente" && dashboardData) {
       const { cutoffTimestamp, currentPeriodStart, nextReset } = getCutoffDate(
         dashboardData.clientData.data_inicio,
         dashboardData.clientData.format_contrat,
         dashboardData.clientData.data_conclusao
       );
-      setResetInfo({ currentPeriodStart: currentPeriodStart.toLocaleDateString('pt-BR'), nextReset: nextReset.toLocaleDateString('pt-BR') });
+      if (dashboardData.clientData.data_inicio) {
+        setResetInfo({ currentPeriodStart: currentPeriodStart.toLocaleDateString('pt-BR'), nextReset: nextReset.toLocaleDateString('pt-BR') });
+      }
       const baseTasks = showAllTasks ? tasks : tasks.filter(t => parseInt(t.date_created) >= cutoffTimestamp);
       const anunciosCriados = baseTasks.filter(t => t.list?.name === "Demanda Anúncio").length * 3;
       const pesquisaFeita = baseTasks.filter(t => t.tags?.some(tag => tag.name.toLowerCase().includes("pesquisa de mercado")))
@@ -210,9 +214,13 @@ export default function Dashboard() {
   }, [dashboardData, role, tasks, showAllTasks]);
 
   useEffect(() => {
-    if (role !== "cliente" || !dashboardData || tasks.length === 0) { if (role === "cliente") setFilteredTasks([]); return; }
-    const { cutoffTimestamp } = getCutoffDate(dashboardData.clientData.data_inicio);
-    let visible = [];
+    if (role !== "cliente" || !dashboardData) { if (role === "cliente") setFilteredTasks([]); return; }
+    const { cutoffTimestamp } = getCutoffDate(
+      dashboardData.clientData.data_inicio,
+      dashboardData.clientData.format_contrat,
+      dashboardData.clientData.data_conclusao
+    );
+    let visible: Task[] = [];
     if (!showAllTasks && !dateFilter.start && !dateFilter.end) visible = tasks.filter(t => parseInt(t.date_created) >= cutoffTimestamp);
     else if (dateFilter.start || dateFilter.end) visible = tasks.filter(t => {
       const d = new Date(parseInt(t.date_created));
@@ -250,8 +258,13 @@ export default function Dashboard() {
       const res = await apiGet("/api/clickup/folders");
       const folder = res?.folders?.find((f: any) => f.id === client.list_id);
       if (folder) {
-        setDemandaAnuncioListId(folder.lists.find((l: any) => l.name === "Demanda Anúncio")?.id || null);
-        setDemandaGeraisListId(folder.lists.find((l: any) => l.name === "Demanda Gerais")?.id || null);
+        const adsListId = folder.lists.find((l: any) => l.name.includes("Demanda Anúncio"))?.id || null;
+        const geralListId = folder.lists.find((l: any) => l.name.includes("Gerais"))?.id || null;
+
+        console.log(`[Dashboard] Listas encontradas - Anúncio: ${adsListId}, Gerais: ${geralListId}`);
+
+        setDemandaAnuncioListId(adsListId);
+        setDemandaGeraisListId(geralListId);
       }
     } catch (e) { }
   };
@@ -482,11 +495,11 @@ export default function Dashboard() {
                   <TabsTrigger value="pesquisa">Pesquisa de Mercado</TabsTrigger>
                 </TabsList>
                 <TabsContent value="todas">
-                  {selectedClientId && tasks.length > 0 && (
+                  {selectedClientId && (
                     <Card className="mb-6">
                       <CardHeader className="flex flex-row items-center justify-between">
-                        <CardTitle className="text-base">{showAllTasks ? "Filtrar por Período" : "Todas as Tarefas"}</CardTitle>
-                        <Button variant={showAllTasks ? "default" : "outline"} size="sm" onClick={toggleShowAllTasks}>{showAllTasks ? "Voltar" : "Ver Todas as Tarefas"}</Button>
+                        <CardTitle className="text-base">{showAllTasks ? "Filtrar por Período" : "Tarefas do Ciclo Atual"}</CardTitle>
+                        <Button variant={showAllTasks ? "default" : "outline"} size="sm" onClick={toggleShowAllTasks}>{showAllTasks ? "Voltar ao Ciclo" : "Ver Todas as Tarefas"}</Button>
                       </CardHeader>
                       {showAllTasks && (
                         <CardContent>
@@ -521,7 +534,7 @@ export default function Dashboard() {
                           </Card>
                         ))}
                       </div>
-                    ) : <Card><CardContent className="p-6 text-center text-muted-foreground">Nenhuma tarefa encontrada.</CardContent></Card>)}
+                    ) : <Card><CardContent className="p-6 text-center text-muted-foreground">{!showAllTasks ? "Nenhuma tarefa encontrada neste período." : "Nenhuma tarefa encontrada."}</CardContent></Card>)}
                 </TabsContent>
                 <TabsContent value="pesquisa">
                   <MarketResearchTab tasks={tasks} dataInicio={clientData.data_inicio} />
@@ -530,10 +543,29 @@ export default function Dashboard() {
             </>
           )}
         </main>
-        <TaskTypeSelector open={taskTypeSelectorOpen} onOpenChange={setTaskTypeSelectorOpen} onSelectAnuncio={() => setCreateAnuncioOpen(true)} onSelectPesquisa={() => setMarketResearchTypeSelectorOpen(true)} isMarketResearchEnabled={isMarketResearchEnabled} />
+        <TaskTypeSelector
+          open={taskTypeSelectorOpen}
+          onOpenChange={setTaskTypeSelectorOpen}
+          onSelectAnuncio={() => setCreateAnuncioOpen(true)}
+          onSelectPesquisa={() => setMarketResearchTypeSelectorOpen(true)}
+          onSelectGeral={() => setCreateGeneralOpen(true)}
+          isMarketResearchEnabled={isMarketResearchEnabled}
+        />
         <MarketResearchTypeSelector open={marketResearchTypeSelectorOpen} onOpenChange={setMarketResearchTypeSelectorOpen} onSelectType={t => { setSelectedResearchType(t); setCreateMarketResearchOpen(true); }} />
         {demandaAnuncioListId && <CreateTaskDialog listId={demandaAnuncioListId} onTaskCreated={() => loadTasksForClient(clients.find(c => c.id === selectedClientId), showAllTasks)} open={createAnuncioOpen} onOpenChange={setCreateAnuncioOpen} />}
         {demandaGeraisListId && <CreateMarketResearchDialog listId={demandaGeraisListId} onTaskCreated={() => loadTasksForClient(clients.find(c => c.id === selectedClientId), showAllTasks)} open={createMarketResearchOpen} onOpenChange={setCreateMarketResearchOpen} researchType={selectedResearchType} />}
+        {demandaGeraisListId && (
+          <CreateGeneralTaskDialog
+            listId={demandaGeraisListId}
+            owner_id={selectedClientId}
+            onTaskCreated={() => {
+              if (role === "cliente") refetchDashboard();
+              else loadTasksForClient(clients.find(c => c.id === selectedClientId), showAllTasks);
+            }}
+            open={createGeneralOpen}
+            onOpenChange={setCreateGeneralOpen}
+          />
+        )}
       </div>
     </SidebarProvider>
   );

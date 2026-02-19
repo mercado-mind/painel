@@ -1,6 +1,6 @@
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { Package, Search, Lock } from "lucide-react";
+import { Package, Search, Lock, FileText } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 
 interface TaskTypeSelectorProps {
@@ -8,10 +8,18 @@ interface TaskTypeSelectorProps {
   onOpenChange: (open: boolean) => void;
   onSelectAnuncio: () => void;
   onSelectPesquisa: () => void;
+  onSelectGeral: () => void;
   isMarketResearchEnabled?: boolean;
 }
 
-export function TaskTypeSelector({ open, onOpenChange, onSelectAnuncio, onSelectPesquisa, isMarketResearchEnabled = true }: TaskTypeSelectorProps) {
+export function TaskTypeSelector({
+  open,
+  onOpenChange,
+  onSelectAnuncio,
+  onSelectPesquisa,
+  onSelectGeral,
+  isMarketResearchEnabled = true
+}: TaskTypeSelectorProps) {
   const getNextAvailability = () => {
     const now = new Date();
     const today = now.getDay();
@@ -34,21 +42,22 @@ export function TaskTypeSelector({ open, onOpenChange, onSelectAnuncio, onSelect
         <div className="grid gap-4 py-4">
           <Button
             variant="outline"
-            className="h-auto justify-start gap-4 p-6"
+            className="h-auto justify-start gap-4 p-6 hover:border-blue-500 hover:bg-blue-50/50 transition-colors"
             onClick={() => {
               onOpenChange(false);
               onSelectAnuncio();
             }}
           >
-            <Package className="h-8 w-8 shrink-0" />
+            <Package className="h-8 w-8 shrink-0 text-blue-600" />
             <div className="text-left flex-1">
               <div className="font-semibold text-base mb-1">Anúncio</div>
               <div className="text-sm text-muted-foreground">Criar tarefa de anúncio</div>
             </div>
           </Button>
+
           <Button
             variant="outline"
-            className="h-auto justify-start gap-4 p-6"
+            className="h-auto justify-start gap-4 p-6 hover:border-emerald-500 hover:bg-emerald-50/50 transition-colors"
             onClick={() => {
               if (isMarketResearchEnabled) {
                 onOpenChange(false);
@@ -57,7 +66,7 @@ export function TaskTypeSelector({ open, onOpenChange, onSelectAnuncio, onSelect
             }}
             disabled={!isMarketResearchEnabled}
           >
-            <Search className={`h-8 w-8 shrink-0 ${!isMarketResearchEnabled ? 'opacity-40' : ''}`} />
+            <Search className={`h-8 w-8 shrink-0 ${!isMarketResearchEnabled ? 'opacity-40' : 'text-emerald-600'}`} />
             <div className="text-left flex-1">
               <div className="flex items-center gap-2 mb-1">
                 <span className="font-semibold text-base">Pesquisa de Mercado</span>
@@ -74,6 +83,21 @@ export function TaskTypeSelector({ open, onOpenChange, onSelectAnuncio, onSelect
                   : `Disponível de sexta a domingo. Próxima liberação: ${getNextAvailability()}`
                 }
               </div>
+            </div>
+          </Button>
+
+          <Button
+            variant="outline"
+            className="h-auto justify-start gap-4 p-6 hover:border-blue-500 hover:bg-blue-50/50 transition-colors"
+            onClick={() => {
+              onOpenChange(false);
+              onSelectGeral();
+            }}
+          >
+            <FileText className="h-8 w-8 shrink-0 text-blue-600" />
+            <div className="text-left flex-1">
+              <div className="font-semibold text-base mb-1">Gerais</div>
+              <div className="text-sm text-muted-foreground">Demandas gerais do dia a dia</div>
             </div>
           </Button>
         </div>

@@ -1,0 +1,446 @@
+[
+  {
+    "id": "9f75be7f-3ac8-4336-9410-7bfe9e4ca4bf",
+    "title": "OBJETIVO DO MÊS",
+    "fields": [
+      {
+        "id": "4213173e-68ae-4b05-8179-be67e5b2ccf9",
+        "label": "Estratégia Principal",
+        "options": [
+          "Aumentar faturamento mantendo investimento",
+          "Aumentar faturamento investindo mais",
+          "Melhorar ROAS",
+          "Melhorar conversão",
+          "Aumentar visitas",
+          "Validar novos produtos",
+          "Giro de estoque parado"
+        ],
+        "field_type": "select",
+        "is_required": false,
+        "placeholder": "",
+        "display_order": 1
+      },
+      {
+        "id": "c002f547-419d-459f-90dc-c5bacc0f51f2",
+        "label": "Objetivo principal do mês",
+        "options": [],
+        "field_type": "textarea",
+        "is_required": false,
+        "placeholder": "",
+        "display_order": 2
+      }
+    ],
+    "display_order": 1
+  },
+  {
+    "id": "230872bb-5fc4-43ba-9481-213a70a31cb0",
+    "title": "INVESTIMENTO E ROAS",
+    "fields": [
+      {
+        "id": "f051db9a-90b3-45e4-a00d-1383d129645f",
+        "label": "Investimento atual mensal (Valor em R$)",
+        "options": [],
+        "field_type": "number",
+        "is_required": false,
+        "placeholder": "",
+        "display_order": 1
+      },
+      {
+        "id": "2a956f4a-e462-4009-86e1-be5e322c722a",
+        "label": "Decisão de investimento",
+        "options": [
+          "Manter",
+          "Aumentar",
+          "Reduzir"
+        ],
+        "field_type": "select",
+        "is_required": false,
+        "placeholder": "",
+        "display_order": 2
+      },
+      {
+        "id": "355cbfbb-338e-4639-80ae-0d01858c0e7f",
+        "label": "Novo investimento definido (Valor em R$ - Se a decisão for aumentar ou reduzir)",
+        "options": [],
+        "field_type": "number",
+        "is_required": false,
+        "placeholder": "",
+        "display_order": 3
+      },
+      {
+        "id": "9074e159-d74c-4122-be66-7145d1d84e91",
+        "label": "Impacto esperado no ROAS",
+        "options": [
+          "Manter",
+          "Cair temporariamente",
+          "Melhorar"
+        ],
+        "field_type": "select",
+        "is_required": false,
+        "placeholder": "",
+        "display_order": 4
+      },
+      {
+        "id": "49bdb7e5-4802-47f6-b1b2-5b561b61b0dd",
+        "label": "ROAS alvo",
+        "options": [],
+        "field_type": "text",
+        "is_required": false,
+        "placeholder": "",
+        "display_order": 5
+      }
+    ],
+    "display_order": 2
+  },
+  {
+    "id": "4e0399db-59d7-46e8-ad52-fb3cc9ae521d",
+    "title": "META DE FATURAMENTO",
+    "fields": [
+      {
+        "id": "c140597d-f7cc-4410-8b3a-fa8f8f7de146",
+        "label": "Faturamento último mês (Valor em R$)",
+        "options": [],
+        "field_type": "text",
+        "is_required": false,
+        "placeholder": "",
+        "display_order": 1
+      },
+      {
+        "id": "8035fa51-7ac0-4969-a0e7-c8de7cb41fc1",
+        "label": "Meta de faturamento do mês (Valor em R$)",
+        "options": [],
+        "field_type": "text",
+        "is_required": false,
+        "placeholder": "",
+        "display_order": 2
+      },
+      {
+        "id": "a907ac27-c642-45ce-9152-b248cd228e0f",
+        "label": "Tipo de meta",
+        "options": [
+          "Conservadora",
+          "Realista",
+          "Agressiva"
+        ],
+        "field_type": "select",
+        "is_required": false,
+        "placeholder": "",
+        "display_order": 3
+      }
+    ],
+    "display_order": 3
+  },
+  {
+    "id": "82072cb5-dd88-47ec-8986-9f5850b2eb7a",
+    "title": "PRODUTOS FOCO",
+    "fields": [
+      {
+        "id": "417d0037-3917-4de0-900a-0f697e56de5b",
+        "label": "Produto foco 1",
+        "options": [],
+        "field_type": "text",
+        "is_required": false,
+        "placeholder": "",
+        "display_order": 1
+      },
+      {
+        "id": "b2eba5ed-5cdf-430d-ae10-32ac926e0d22",
+        "label": "Produto foco 2",
+        "options": [],
+        "field_type": "text",
+        "is_required": false,
+        "placeholder": "",
+        "display_order": 2
+      },
+      {
+        "id": "5fbd67dc-c892-45fd-a50b-b66000f42c24",
+        "label": "Produto foco 3",
+        "options": [],
+        "field_type": "text",
+        "is_required": false,
+        "placeholder": "",
+        "display_order": 3
+      },
+      {
+        "id": "d4d82d4f-af07-41ef-89af-d347a5376c5d",
+        "label": "Critérios de escolha",
+        "options": [
+          "Já vendem bem",
+          "Boa margem",
+          "Estoque alto",
+          "Potencial de escala",
+          "Estratégia comercial"
+        ],
+        "field_type": "checkbox",
+        "is_required": false,
+        "placeholder": "",
+        "display_order": 4
+      }
+    ],
+    "display_order": 4
+  },
+  {
+    "id": "af416921-20af-4f45-bf69-8856afd2d36e",
+    "title": "ESTRATÉGIA DE ATAQUE",
+    "fields": [
+      {
+        "id": "4d8a9aab-2002-4cfa-b8e5-68ed0500d60f",
+        "label": "Estratégias",
+        "options": [
+          "Escalar produtos campeões",
+          "Criar kits / combos",
+          "Diferenciar da concorrência",
+          "Trabalhar ticket médio maior",
+          "Criar variações estratégicas",
+          "Reposicionar preço"
+        ],
+        "field_type": "checkbox",
+        "is_required": false,
+        "placeholder": "",
+        "display_order": 1
+      },
+      {
+        "id": "8a166150-91f7-4e5d-9544-d73e7236062b",
+        "label": "Descrição da estratégia",
+        "options": [],
+        "field_type": "textarea",
+        "is_required": false,
+        "placeholder": "",
+        "display_order": 2
+      }
+    ],
+    "display_order": 5
+  },
+  {
+    "id": "00222e78-fa2d-449a-9022-1dd8009e1dfa",
+    "title": "CONVERSÃO",
+    "fields": [
+      {
+        "id": "3b8c2da3-d2e6-4848-bd66-4478d5f1d5d9",
+        "label": "Onde melhorar",
+        "options": [
+          "Imagens",
+          "Título",
+          "Descrição",
+          "Prova social",
+          "Preço",
+          "Variações"
+        ],
+        "field_type": "checkbox",
+        "is_required": false,
+        "placeholder": "",
+        "display_order": 1
+      },
+      {
+        "id": "41a840b8-6196-40be-aa2c-598368822870",
+        "label": "Conversão atual (%)",
+        "options": [],
+        "field_type": "text",
+        "is_required": false,
+        "placeholder": "",
+        "display_order": 2
+      },
+      {
+        "id": "41e5ac90-c495-404b-be1e-9cc67636683d",
+        "label": "Conversão meta (%)",
+        "options": [],
+        "field_type": "text",
+        "is_required": false,
+        "placeholder": "",
+        "display_order": 3
+      }
+    ],
+    "display_order": 6
+  },
+  {
+    "id": "476ad7c6-9e24-4213-a876-50b16a077578",
+    "title": "VISITAS E TRÁFEGO",
+    "fields": [
+      {
+        "id": "485266ee-2803-446c-b839-3a0b32ba1877",
+        "label": "Decisão única",
+        "options": [
+          "Aumentar visitas mantendo conversão",
+          "Manter visitas e melhorar conversão",
+          "Aumentar visitas mesmo com ROAS menor"
+        ],
+        "field_type": "select",
+        "is_required": false,
+        "placeholder": "",
+        "display_order": 1
+      },
+      {
+        "id": "a512d00f-759b-4d20-8b27-2111055ee874",
+        "label": "Ações",
+        "options": [
+          "Mais investimento",
+          "Melhor distribuição",
+          "Novos anúncios",
+          "Escala gradual"
+        ],
+        "field_type": "checkbox",
+        "is_required": false,
+        "placeholder": "",
+        "display_order": 2
+      }
+    ],
+    "display_order": 7
+  },
+  {
+    "id": "083f1a19-8201-4e56-b292-2083033e6f99",
+    "title": "PUBLICIDADE",
+    "fields": [
+      {
+        "id": "4fddc186-58ff-4751-bbde-2853b8e529ad",
+        "label": "Foco da campanha",
+        "options": [
+          "Foco em poucos produtos",
+          "Distribuir orçamento",
+          "Testar novos produtos",
+          "Escalar vencedores"
+        ],
+        "field_type": "checkbox",
+        "is_required": false,
+        "placeholder": "",
+        "display_order": 1
+      },
+      {
+        "id": "8a58fa29-d1c5-479a-8ef4-b63432e104e9",
+        "label": "Produtos que receberão mais mídia",
+        "options": [],
+        "field_type": "textarea",
+        "is_required": false,
+        "placeholder": "",
+        "display_order": 2
+      }
+    ],
+    "display_order": 8
+  },
+  {
+    "id": "51f129f5-fb4b-4a3a-b348-b8af50b592c9",
+    "title": "CRITÉRIO DE SUCESSO",
+    "fields": [
+      {
+        "id": "0d148ec8-deb6-4e9c-bae7-e0b13ffad130",
+        "label": "Indicadores",
+        "options": [
+          "Meta de faturamento",
+          "ROAS",
+          "Conversão",
+          "Validação",
+          "Preparação para escala"
+        ],
+        "field_type": "checkbox",
+        "is_required": false,
+        "placeholder": "",
+        "display_order": 1
+      },
+      {
+        "id": "f645b222-1bf3-4233-8147-fb4d6fc35d40",
+        "label": "Principal indicador de sucesso",
+        "options": [],
+        "field_type": "textarea",
+        "is_required": false,
+        "placeholder": "",
+        "display_order": 2
+      }
+    ],
+    "display_order": 9
+  },
+  {
+    "id": "8f733dc9-7968-400d-802a-dde656a82084",
+    "title": "COMBINADOS OPERACIONAIS",
+    "fields": [
+      {
+        "id": "3a1aa2e1-a68c-46cc-a7a3-33a12f6e8757",
+        "label": "Combinações",
+        "options": [
+          "Aprovação de preços",
+          "Liberação de estoque",
+          "Kits / combos",
+          "Ajustes comerciais"
+        ],
+        "field_type": "checkbox",
+        "is_required": false,
+        "placeholder": "",
+        "display_order": 1
+      }
+    ],
+    "display_order": 10
+  }
+]
+
+
+TABELA PLAN_DATA
+
+create table public.plans_action (
+  id uuid not null default extensions.uuid_generate_v4 (),
+  owner_id text not null,
+  month_year text not null,
+  status text null default 'rascunho'::text,
+  plan_data jsonb not null default '{}'::jsonb,
+  summary jsonb null default '{}'::jsonb,
+  created_by uuid null,
+  created_at timestamp with time zone null default timezone ('utc'::text, now()),
+  updated_at timestamp with time zone null default timezone ('utc'::text, now()),
+  template_id uuid null,
+  constraint plans_action_pkey primary key (id),
+  constraint plans_action_created_by_fkey foreign KEY (created_by) references auth.users (id),
+  constraint plans_action_template_id_fkey foreign KEY (template_id) references plan_templates (id) on delete set null
+) TABLESPACE pg_default;
+
+create index IF not exists idx_plans_owner_id on public.plans_action using btree (owner_id) TABLESPACE pg_default;
+
+create index IF not exists idx_plans_status on public.plans_action using btree (status) TABLESPACE pg_default;
+
+create index IF not exists idx_plans_action_template_id on public.plans_action using btree (template_id) TABLESPACE pg_default;
+
+
+
+
+## Formato do Plano de ação
+
+{
+  "0d148ec8-deb6-4e9c-bae7-e0b13ffad130": [
+    "Meta de faturamento"
+  ],
+  "2a956f4a-e462-4009-86e1-be5e322c722a": "Aumentar",
+  "355cbfbb-338e-4639-80ae-0d01858c0e7f": "300",
+  "3a1aa2e1-a68c-46cc-a7a3-33a12f6e8757": [
+    "Aprovação de preços"
+  ],
+  "3b8c2da3-d2e6-4848-bd66-4478d5f1d5d9": [
+    "Imagens"
+  ],
+  "417d0037-3917-4de0-900a-0f697e56de5b": "Controle Remoto Para Smart Tv - https://www.mercadolivre.com.br/controle-remoto-para-smart-tv-lg-an-mr19ba-thinq-ai-magic-diggicom/p/MLB56952771?conversao=220.70#polycard_client=search-desktop&search_layout=grid&position=7&type=product&tracking_id=65e29bf1-6b44-4418-aaa1-50fca35005ef&wid=MLB4256101661&sid=search",
+  "41a840b8-6196-40be-aa2c-598368822870": "0",
+  "41e5ac90-c495-404b-be1e-9cc67636683d": "4",
+  "4213173e-68ae-4b05-8179-be67e5b2ccf9": "Aumentar faturamento investindo mais",
+  "485266ee-2803-446c-b839-3a0b32ba1877": "Aumentar visitas mesmo com ROAS menor",
+  "49bdb7e5-4802-47f6-b1b2-5b561b61b0dd": "5",
+  "4d8a9aab-2002-4cfa-b8e5-68ed0500d60f": [
+    "Criar kits / combos",
+    "Criar variações estratégicas"
+  ],
+  "4fddc186-58ff-4751-bbde-2853b8e529ad": [
+    "Testar novos produtos"
+  ],
+  "5fbd67dc-c892-45fd-a50b-b66000f42c24": "Controle Remoto Para Tv Samsung Smart - https://www.mercadolivre.com.br/controle-remoto-para-tv-samsung-smart-hub-universal/p/MLB49746338?pdp_filters=item_id%3AMLB4912076178&conversao=7.33#is_advertising=true&searchVariation=MLB49746338&backend_model=search-backend&position=1&search_layout=grid&type=pad&tracking_id=14da0a0c-b27b-4475-9a04-e08bf71c0d12&ad_domain=VQCATCORE_LST&ad_position=1&ad_click_id=MjIwMWRjNWEtYjY5Ni00ZmYwLTgwNDgtMzY0MDhiNjk5ZjFk",
+  "8035fa51-7ac0-4969-a0e7-c8de7cb41fc1": "2.000",
+  "8a166150-91f7-4e5d-9544-d73e7236062b": "iremos trabalhar com os itens que mais vendem na categoria, precisamos comprar esses produtos, criar os anuncios e depois criar o catalogo deles.",
+  "8a58fa29-d1c5-479a-8ef4-b63432e104e9": "os produtos novos curva A da categoria",
+  "9074e159-d74c-4122-be66-7145d1d84e91": "Manter",
+  "a512d00f-759b-4d20-8b27-2111055ee874": [
+    "Mais investimento",
+    "Novos anúncios"
+  ],
+  "a907ac27-c642-45ce-9152-b248cd228e0f": "Conservadora",
+  "b2eba5ed-5cdf-430d-ae10-32ac926e0d22": "Controle Remoto Para Smart Tv Samsung 4k - https://www.mercadolivre.com.br/controle-remoto-para-smart-tv-samsung-4k-com-pilhas-e-teclas-netflix-prime-video/p/MLB62143380?pdp_filters=item_id%3AMLB4306521863&conversao=19.75#is_advertising=true&searchVariation=MLB62143380&backend_model=search-backend&position=2&search_layout=grid&type=pad&tracking_id=bd4caf2c-22b0-44ef-b1bc-08623b2ea6ac&ad_domain=VQCATCORE_LST&ad_position=2&ad_click_id=YTkxZDVmYWUtMWQxOS00OTFjLTk2YWUtNThhYThjM2Y0ODkz",
+  "c002f547-419d-459f-90dc-c5bacc0f51f2": "Deixar os anúncios em 100% de qualidade, com o flex ativo, clips, preço de atacado, promoção, entrar em todos os catalogos de todos os produtos da loja (fazer isso assim que os anuncios estiver com os pontos alto).\nTrazer 4 novos produtos.",
+  "c140597d-f7cc-4410-8b3a-fa8f8f7de146": "0",
+  "d4d82d4f-af07-41ef-89af-d347a5376c5d": [
+    "Já vendem bem"
+  ],
+  "f051db9a-90b3-45e4-a00d-1383d129645f": "0",
+  "f645b222-1bf3-4233-8147-fb4d6fc35d40": "Todas as tarefas concluidas e a conta pronta para crescimento nos próximos meses"
+}

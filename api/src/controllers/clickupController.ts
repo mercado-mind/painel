@@ -119,6 +119,64 @@ export class ClickUpController {
         }
     }
 
+    async createGeneralTask(req: AuthenticatedRequest, res: Response) {
+        try {
+            console.log("[ClickUpController] createGeneralTask chamado");
+            const files = (req.files as any) || [];
+            const { listId, name, description, owner_id } = req.body;
+            console.log("[ClickUpController] Dados recebidos:", { listId, name, owner_id });
+
+            if (!listId || !name) {
+                console.warn("[ClickUpController] ListId ou Name ausentes");
+                return res.status(400).json({ error: "listId e name são obrigatórios" });
+            }
+
+            // 1. Buscar nome do cliente para o prefixo
+            let clientPrefix = "(Cliente)";
+            if (owner_id) {
+                const { data: account } = await supabase
+                    .from('ml_tokens')
+                    .select('client_name')
+                    .eq('owner_id', owner_id)
+                    .maybeSingle();
+
+                if (account?.client_name) {
+                    clientPrefix = `(${account.client_name})`;
+                }
+            }
+
+            // 2. Calcular Due Date (3 dias úteis para frente)
+            const dueDate = new Date();
+            let addedDays = 0;
+            while (addedDays < 3) {
+                dueDate.setDate(dueDate.getDate() + 1);
+                // 0 = Domingo, 6 = Sábado. Se não for FDS, conta como dia útil.
+                if (dueDate.getDay() !== 0 && dueDate.getDay() !== 6) {
+                    addedDays++;
+                }
+            }
+
+            // Transformar em timestamp milissegundos (formato ClickUp)
+            const dueTimestamp = dueDate.getTime();
+
+            const taskPayload: any = {
+                name: `${clientPrefix} ${name}`,
+                description: description || "",
+                assignees: [106049124], // Responsável fixo solicitado
+                due_date: dueTimestamp,
+                // Sem tags conforme solicitado
+            };
+
+            const result = await ClickUpService.createTask(listId, taskPayload, files);
+            console.log("[ClickUpController] Tarefa geral criada com sucesso");
+            return res.json(result);
+
+        } catch (error: any) {
+            console.error("[ClickUpController] Erro create general task:", error);
+            return res.status(500).json({ error: error.message || "Erro ao criar demanda geral" });
+        }
+    }
+
     async createMarketResearchTask(req: AuthenticatedRequest, res: Response) {
         try {
             const files = (req.files as any) || [];

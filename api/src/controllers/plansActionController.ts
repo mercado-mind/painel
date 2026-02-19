@@ -256,6 +256,7 @@ export class PlansActionController {
     async getById(req: AuthenticatedRequest, res: Response) {
         try {
             const { id } = req.params;
+            console.log("[PlansAction] getById chamado com ID:", id);
             const userId = req.user!.id;
 
             const { data: roleData } = await supabase
@@ -504,6 +505,112 @@ export class PlansActionController {
         } catch (error: unknown) {
             const msg = error instanceof Error ? error.message : "Erro desconhecido";
             return res.status(500).json({ error: msg });
+        }
+    }
+
+    // --- KPIs para o painel de métricas ---
+
+    /**
+     * GET /api/plans-action/kpis?owner_id=X
+     * Retorna os KPIs do plano de ação do mês atual para vincular com métricas reais
+     */
+    async getKpis(req: AuthenticatedRequest, res: Response) {
+        try {
+            const ownerIdParam = req.query.owner_id as string;
+            if (!ownerIdParam) return res.status(400).json({ error: "owner_id é obrigatório" });
+
+            const now = new Date();
+            const monthYear = `${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
+            console.log(`[KPIs] Buscando para: ${ownerIdParam} no mês: ${monthYear}`);
+
+            const { data: account } = await supabase
+                .from('ml_tokens')
+                .select('ml_user_id')
+                .eq('owner_id', ownerIdParam)
+                .maybeSingle();
+
+            let query = supabase.from('plans_action').select('*, template_id').eq('month_year', monthYear);
+            if (account?.ml_user_id) {
+                query = query.or(`owner_id.eq."${ownerIdParam}",owner_id.eq."${account.ml_user_id}"`);
+            } else {
+                query = query.eq('owner_id', ownerIdParam);
+            }
+
+            const { data: plans, error: planError } = await query;
+            if (planError) throw planError;
+
+            if (!plans || plans.length === 0) {
+                console.log(`[KPIs] Nenhum plano encontrado para ${ownerIdParam} em ${monthYear}`);
+                return res.json({ has_plan: false, kpis: {} });
+            }
+
+            const plan = plans[0];
+            const planData = plan.plan_data || {};
+            console.log(`[KPIs] Plano encontrado: ${plan.id}. Status: ${plan.status}`);
+
+            let structure: any[] = [];
+            if (plan.template_id) {
+                const { data: template } = await supabase.from('plan_templates').select('structure').eq('id', plan.template_id).single();
+                if (template?.structure) structure = template.structure;
+            }
+
+            const kpis: Record<string, number | null> = {};
+
+            // Log de todos os campos disponíveis para debug
+            console.log("[KPIs] Analisando campos da estrutura:");
+            const allFields: any[] = [];
+            structure.forEach((s: any) => s.fields?.forEach((f: any) => allFields.push(f)));
+            allFields.forEach(f => console.log(`   - Campo: "${f.label}" (ID: ${f.id})`));
+
+            const kpiMatchRules = [
+                { key: 'investimento_ads', keywords: [['investimento', 'definido'], ['investimento', 'valor'], ['investimento']] },
+                { key: 'roas_desejado', keywords: [['roas', 'alvo'], ['roas', 'meta'], ['roas']] },
+                { key: 'meta_faturamento', keywords: [['meta', 'faturamento'], ['faturamento', 'mês']] }
+            ];
+
+            for (const rule of kpiMatchRules) {
+                // Busca flexível: tenta encontrar o melhor campo que combine com as keywords
+                let field = null;
+                for (const kwSet of rule.keywords) {
+                    field = allFields.find(f => {
+                        const labelLower = (f.label || "").toLowerCase();
+                        return kwSet.every(kw => labelLower.includes(kw));
+                    });
+                    if (field) break;
+                }
+
+                if (field) {
+                    const rawValue = planData[field.id];
+
+                    if (rawValue !== undefined && rawValue !== '' && rawValue !== null) {
+                        // Trata se o valor for array ou string
+                        const valString = Array.isArray(rawValue) ? String(rawValue[0]) : String(rawValue);
+                        // Limpeza robusta: remove R$, pontos de milhar e troca vírgula por ponto
+                        const cleanVal = valString.replace('R$', '').replace(/\./g, '').replace(',', '.').trim();
+                        const val = parseFloat(cleanVal);
+
+                        kpis[rule.key] = isNaN(val) ? null : val;
+                        console.log(`[KPIs] ✅ Mapeado: "${field.label}" -> ${kpis[rule.key]}`);
+                    } else {
+                        kpis[rule.key] = null;
+                        console.log(`[KPIs] ⚠️ Campo "${field.label}" encontrado, mas está vazio no plano.`);
+                    }
+                } else {
+                    kpis[rule.key] = null;
+                    console.log(`[KPIs] ❌ Não encontrou campo para regra: ${rule.key}`);
+                }
+            }
+
+            return res.json({
+                has_plan: true,
+                plan_id: plan.id,
+                month_year: plan.month_year,
+                status: plan.status,
+                kpis,
+            });
+        } catch (error: unknown) {
+            console.error("[PlansAction] Erro ao buscar KPIs:", error);
+            return res.status(500).json({ error: "Erro ao buscar KPIs" });
         }
     }
 }

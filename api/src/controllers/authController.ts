@@ -95,34 +95,68 @@ export class AuthController {
             const userData = await userResponse.json();
 
             // Encriptar tokens
-            // Como estamos no Node, usamos nossa lib crypto, não RPC
             const encryptedAccess = encrypt(tokenData.access_token);
             const encryptedRefresh = encrypt(tokenData.refresh_token);
 
             const expiresAt = new Date(Date.now() + tokenData.expires_in * 1000);
+            const mlUserId = userData.id.toString();
 
-            // Salvar no Banco
-            // Precisamos ver se o registro já existe para preservar o owner_id se o state for genérico
-            // mas aqui o state É o owner_id enviado no init.
+            console.log("=== ML OAuth Callback - Saving to DB ===");
+            console.log("ownerId (from state):", ownerId);
+            console.log("mlUserId:", mlUserId);
+            console.log("userData.nickname:", userData.nickname);
 
-            const { error: dbError } = await supabase
+            // Verificar se já existe um registro com este ml_user_id
+            const { data: existingRecord, error: lookupError } = await supabase
                 .from("ml_tokens")
-                .upsert({
-                    owner_id: ownerId,
-                    ml_user_id: userData.id.toString(),
-                    access_token: encryptedAccess,
-                    refresh_token: encryptedRefresh,
-                    expires_at: expiresAt.toISOString(),
-                    ml_user_data: userData,
-                    updated_at: new Date().toISOString()
-                }, {
-                    onConflict: 'ml_user_id'
-                });
+                .select("id, owner_id, ml_user_id")
+                .eq("ml_user_id", mlUserId)
+                .maybeSingle();
 
-            if (dbError) {
-                console.error("DB Error:", dbError);
+            if (lookupError) {
+                console.error("DB Lookup Error:", lookupError);
                 return res.redirect(`${frontendUrl}/obrigado?auth=failed_db`);
             }
+
+            let dbError: any = null;
+
+            if (existingRecord) {
+                // Registro já existe — atualizar preservando o owner_id original
+                console.log("Existing record found, updating:", existingRecord.id, "owner_id:", existingRecord.owner_id);
+                const { error } = await supabase
+                    .from("ml_tokens")
+                    .update({
+                        access_token: encryptedAccess,
+                        refresh_token: encryptedRefresh,
+                        expires_at: expiresAt.toISOString(),
+                        ml_user_data: userData,
+                        updated_at: new Date().toISOString()
+                    })
+                    .eq("id", existingRecord.id);
+                dbError = error;
+            } else {
+                // Registro não existe — inserir novo
+                console.log("No existing record, inserting new with owner_id:", ownerId);
+                const { error } = await supabase
+                    .from("ml_tokens")
+                    .insert({
+                        owner_id: ownerId,
+                        ml_user_id: mlUserId,
+                        access_token: encryptedAccess,
+                        refresh_token: encryptedRefresh,
+                        expires_at: expiresAt.toISOString(),
+                        ml_user_data: userData,
+                        updated_at: new Date().toISOString()
+                    });
+                dbError = error;
+            }
+
+            if (dbError) {
+                console.error("DB Error:", JSON.stringify(dbError));
+                return res.redirect(`${frontendUrl}/obrigado?auth=failed_db`);
+            }
+
+            console.log("=== ML OAuth - Token saved successfully ===");
 
             // Sucesso
             res.redirect(`${frontendUrl}/obrigado?auth=success`);

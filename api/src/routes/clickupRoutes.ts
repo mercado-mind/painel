@@ -20,5 +20,6 @@ router.post("/tasks", (req, res) => controller.getTasks(req as AuthenticatedRequ
 
 router.post("/create-task", upload.array("files"), (req, res) => controller.createTask(req as AuthenticatedRequest, res));
 router.post("/create-market-research", upload.array("files"), (req, res) => controller.createMarketResearchTask(req as AuthenticatedRequest, res));
+router.post("/create-general-task", upload.array("files"), (req, res) => controller.createGeneralTask(req as AuthenticatedRequest, res));
 
 export default router;
