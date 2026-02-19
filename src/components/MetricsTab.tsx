@@ -206,6 +206,52 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
         }
     }, [dateRange]);
 
+    // Função para calcular KPIs proporcionais ao período selecionado
+    const getScaledKpis = () => {
+        if (!planKpis?.has_plan || !planKpis.month_year) return null;
+
+        const start = new Date(dateRange.start + 'T00:00:00');
+        const end = new Date(dateRange.end + 'T23:59:59');
+
+        // 1. Verificar se start e end estão no mesmo mês e ano
+        const startMonth = start.getMonth() + 1;
+        const startYear = start.getFullYear();
+        const endMonth = end.getMonth() + 1;
+        const endYear = end.getFullYear();
+
+        if (startMonth !== endMonth || startYear !== endYear) {
+            return null; // Período cruza meses ou anos
+        }
+
+        // 2. Verificar se o mês do filtro coincide com o mês do plano
+        const filterMonthYear = `${String(startMonth).padStart(2, '0')}/${startYear}`;
+        if (filterMonthYear !== planKpis.month_year) {
+            return null; // Mês diferente do plano atual carregado
+        }
+
+        // 3. Calcular dias totais no mês e dias selecionados
+        const totalDaysInMonth = new Date(startYear, startMonth, 0).getDate();
+        const diffTime = Math.abs(end.getTime() - start.getTime());
+        const selectedDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+
+        // 4. Escalar KPIs lineares (Faturamento e Investimento)
+        // ROAS é uma taxa, não escala por tempo
+        const scaleFactor = selectedDays / totalDaysInMonth;
+
+        return {
+            is_scaled: selectedDays < totalDaysInMonth,
+            days: selectedDays,
+            total_days: totalDaysInMonth,
+            kpis: {
+                meta_faturamento: planKpis.kpis.meta_faturamento ? planKpis.kpis.meta_faturamento * scaleFactor : null,
+                investimento_ads: planKpis.kpis.investimento_ads ? planKpis.kpis.investimento_ads * scaleFactor : null,
+                roas_desejado: planKpis.kpis.roas_desejado // ROAS mantém o alvo fixo
+            }
+        };
+    };
+
+    const scaledPlan = getScaledKpis();
+
     const formatCurrency = (value: number) => {
         return new Intl.NumberFormat('pt-BR', {
             style: 'currency',
@@ -395,8 +441,8 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                                     <ShoppingBag className="h-3 w-3 mr-1" />
                                     <span>{data.summary.units_quantity} unidades vendidas</span>
                                 </div>
-                                {planKpis?.has_plan && planKpis.kpis.meta_faturamento !== null && (() => {
-                                    const indicator = getPlanIndicator(data.summary.total_amount, planKpis.kpis.meta_faturamento, 'faturamento');
+                                {scaledPlan && scaledPlan.kpis.meta_faturamento !== null && (() => {
+                                    const indicator = getPlanIndicator(data.summary.total_amount, scaledPlan.kpis.meta_faturamento, 'faturamento');
                                     if (!indicator) return null;
                                     return (
                                         <div className="mt-3 pt-2 border-t border-blue-100/50 space-y-1.5">
@@ -406,7 +452,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                                                     {indicator.label}
                                                 </span>
                                                 <span className="text-muted-foreground">
-                                                    {formatCurrency(data.summary.total_amount)} / {formatCurrency(planKpis.kpis.meta_faturamento!)}
+                                                    {formatCurrency(data.summary.total_amount)} / {formatCurrency(scaledPlan.kpis.meta_faturamento!)}
                                                 </span>
                                             </div>
                                             <div className="h-1.5 w-full bg-blue-100 rounded-full overflow-hidden">
@@ -415,10 +461,17 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                                                     style={{ width: `${indicator.percent}%` }}
                                                 />
                                             </div>
-                                            <p className="text-[10px] text-muted-foreground flex items-center gap-1">
-                                                <FileText className="h-2.5 w-2.5" />
-                                                Meta {planKpis.month_year}
-                                            </p>
+                                            <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+                                                <p className="flex items-center gap-1">
+                                                    <FileText className="h-2.5 w-2.5" />
+                                                    Meta {planKpis!.month_year}
+                                                </p>
+                                                {scaledPlan.is_scaled && (
+                                                    <span className="bg-blue-50 px-1 rounded border border-blue-100 italic">
+                                                        Meta {scaledPlan.days}d proporcional
+                                                    </span>
+                                                )}
+                                            </div>
                                         </div>
                                     );
                                 })()}
@@ -436,8 +489,8 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                                     <Target className="h-3 w-3 mr-1" />
                                     <span>ACOS: {Number(data.summary.cost > 0 ? (data.summary.cost / data.summary.total_amount) * 100 : 0).toFixed(2)}%</span>
                                 </div>
-                                {planKpis?.has_plan && planKpis.kpis.investimento_ads !== null && (() => {
-                                    const indicator = getPlanIndicator(data.summary.cost, planKpis.kpis.investimento_ads, 'cost');
+                                {scaledPlan && scaledPlan.kpis.investimento_ads !== null && (() => {
+                                    const indicator = getPlanIndicator(data.summary.cost, scaledPlan.kpis.investimento_ads, 'cost');
                                     if (!indicator) return null;
                                     return (
                                         <div className="mt-3 pt-2 border-t border-orange-100/50 space-y-1.5">
@@ -447,7 +500,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                                                     {indicator.label}
                                                 </span>
                                                 <span className="text-muted-foreground">
-                                                    {formatCurrency(data.summary.cost)} / {formatCurrency(planKpis.kpis.investimento_ads!)}
+                                                    {formatCurrency(data.summary.cost)} / {formatCurrency(scaledPlan.kpis.investimento_ads!)}
                                                 </span>
                                             </div>
                                             <div className="h-1.5 w-full bg-orange-100 rounded-full overflow-hidden">
@@ -456,10 +509,17 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                                                     style={{ width: `${indicator.percent}%` }}
                                                 />
                                             </div>
-                                            <p className="text-[10px] text-muted-foreground flex items-center gap-1">
-                                                <FileText className="h-2.5 w-2.5" />
-                                                Plano {planKpis.month_year}
-                                            </p>
+                                            <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+                                                <p className="flex items-center gap-1">
+                                                    <FileText className="h-2.5 w-2.5" />
+                                                    Plano {planKpis!.month_year}
+                                                </p>
+                                                {scaledPlan.is_scaled && (
+                                                    <span className="bg-orange-50 px-1 rounded border border-orange-100 italic">
+                                                        Meta {scaledPlan.days}d proporcional
+                                                    </span>
+                                                )}
+                                            </div>
                                         </div>
                                     );
                                 })()}
@@ -476,9 +536,9 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                                 <div className="flex items-center mt-1 text-xs text-purple-600">
                                     <span>Retorno sobre Ads</span>
                                 </div>
-                                {planKpis?.has_plan && planKpis.kpis.roas_desejado !== null && (() => {
+                                {scaledPlan && scaledPlan.kpis.roas_desejado !== null && (() => {
                                     const actualRoas = Number(data.summary.roas);
-                                    const indicator = getPlanIndicator(actualRoas, planKpis.kpis.roas_desejado, 'roas');
+                                    const indicator = getPlanIndicator(actualRoas, scaledPlan.kpis.roas_desejado, 'roas');
                                     if (!indicator) return null;
                                     return (
                                         <div className="mt-3 pt-2 border-t border-purple-100/50 space-y-1.5">
@@ -488,7 +548,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                                                     {indicator.label}
                                                 </span>
                                                 <span className="text-muted-foreground">
-                                                    {actualRoas.toFixed(2)}x / {planKpis.kpis.roas_desejado!.toFixed(2)}x
+                                                    {actualRoas.toFixed(2)}x / {scaledPlan.kpis.roas_desejado!.toFixed(2)}x
                                                 </span>
                                             </div>
                                             <div className="h-1.5 w-full bg-purple-100 rounded-full overflow-hidden">
@@ -499,7 +559,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                                             </div>
                                             <p className="text-[10px] text-muted-foreground flex items-center gap-1">
                                                 <FileText className="h-2.5 w-2.5" />
-                                                Plano {planKpis.month_year}
+                                                Alvo {planKpis!.month_year}
                                             </p>
                                         </div>
                                     );

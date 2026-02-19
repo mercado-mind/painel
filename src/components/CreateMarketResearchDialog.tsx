@@ -14,11 +14,12 @@ interface CreateMarketResearchDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   researchType: ResearchType;
+  ownerId?: string;
 }
 
 type ResearchType = "catalogo" | "individual" | "marca";
 
-export default function CreateMarketResearchDialog({ listId, onTaskCreated, open, onOpenChange, researchType }: CreateMarketResearchDialogProps) {
+export default function CreateMarketResearchDialog({ listId, onTaskCreated, open, onOpenChange, researchType, ownerId }: CreateMarketResearchDialogProps) {
   const [loading, setLoading] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
   const { toast } = useToast();
@@ -87,6 +88,9 @@ export default function CreateMarketResearchDialog({ listId, onTaskCreated, open
     try {
       const formDataToSend = new FormData();
       formDataToSend.append('listId', listId);
+      if (ownerId) {
+        formDataToSend.append('owner_id', ownerId);
+      }
 
       // Set the task name based on research type
       let taskName = "";

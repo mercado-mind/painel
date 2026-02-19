@@ -13,9 +13,10 @@ interface CreateTaskDialogProps {
   onTaskCreated?: () => void;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  ownerId?: string;
 }
 
-export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange }: CreateTaskDialogProps) {
+export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange, ownerId }: CreateTaskDialogProps) {
   const [loading, setLoading] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
 
@@ -52,6 +53,9 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange }: 
     try {
       const formDataToSend = new FormData();
       formDataToSend.append("listId", listId);
+      if (ownerId) {
+        formDataToSend.append("owner_id", ownerId);
+      }
       formDataToSend.append("name", `Criação de anúncio - ${formData.name}`);
       formDataToSend.append("description", formData.description);
       formDataToSend.append("tempoGarantia", formData.tempoGarantia);

@@ -552,8 +552,8 @@ export default function Dashboard() {
           isMarketResearchEnabled={isMarketResearchEnabled}
         />
         <MarketResearchTypeSelector open={marketResearchTypeSelectorOpen} onOpenChange={setMarketResearchTypeSelectorOpen} onSelectType={t => { setSelectedResearchType(t); setCreateMarketResearchOpen(true); }} />
-        {demandaAnuncioListId && <CreateTaskDialog listId={demandaAnuncioListId} onTaskCreated={() => loadTasksForClient(clients.find(c => c.id === selectedClientId), showAllTasks)} open={createAnuncioOpen} onOpenChange={setCreateAnuncioOpen} />}
-        {demandaGeraisListId && <CreateMarketResearchDialog listId={demandaGeraisListId} onTaskCreated={() => loadTasksForClient(clients.find(c => c.id === selectedClientId), showAllTasks)} open={createMarketResearchOpen} onOpenChange={setCreateMarketResearchOpen} researchType={selectedResearchType} />}
+        {demandaAnuncioListId && <CreateTaskDialog listId={demandaAnuncioListId} ownerId={selectedClientId} onTaskCreated={() => loadTasksForClient(clients.find(c => c.id === selectedClientId), showAllTasks)} open={createAnuncioOpen} onOpenChange={setCreateAnuncioOpen} />}
+        {demandaGeraisListId && <CreateMarketResearchDialog listId={demandaGeraisListId} ownerId={selectedClientId} onTaskCreated={() => loadTasksForClient(clients.find(c => c.id === selectedClientId), showAllTasks)} open={createMarketResearchOpen} onOpenChange={setCreateMarketResearchOpen} researchType={selectedResearchType} />}
         {demandaGeraisListId && (
           <CreateGeneralTaskDialog
             listId={demandaGeraisListId}

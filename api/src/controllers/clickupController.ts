@@ -40,6 +40,18 @@ export class ClickUpController {
         }
     }
 
+    private addBusinessDays(days: number): number {
+        const d = new Date();
+        let added = 0;
+        while (added < days) {
+            d.setDate(d.getDate() + 1);
+            if (d.getDay() !== 0 && d.getDay() !== 6) {
+                added++;
+            }
+        }
+        return d.getTime();
+    }
+
     async createTask(req: AuthenticatedRequest, res: Response) {
         try {
             const files = (req.files as any) || []; // Type assertion for Multer files
@@ -53,14 +65,32 @@ export class ClickUpController {
                 flexAtivo,
                 linkReferencia,
                 precoCusto,
-                qntdEstoque
+                qntdEstoque,
+                owner_id
             } = body;
 
             if (!listId || !name) {
                 return res.status(400).json({ error: "listId e name são obrigatórios" });
             }
 
-            // Construir custom fields (manter IDs hardcoded como na edge function)
+            // 1. Buscar nome do cliente para o prefixo
+            let clientPrefix = "";
+            if (owner_id) {
+                const { data: accounts } = await supabase
+                    .from('ml_tokens')
+                    .select('client_name')
+                    .or(`owner_id.eq."${owner_id}",id.eq."${owner_id}"`);
+
+                if (accounts && accounts.length > 0 && accounts[0].client_name) {
+                    clientPrefix = `${accounts[0].client_name} - `;
+                }
+            }
+
+            // 2. Calcular Vencimentos
+            const due3Days = this.addBusinessDays(3);
+            const due5Days = this.addBusinessDays(5);
+
+            // 3. Construir custom fields
             const customFields = [];
 
             if (tempoGarantia) {
@@ -91,8 +121,6 @@ export class ClickUpController {
                 });
             }
 
-
-
             if (qntdEstoque) {
                 customFields.push({
                     id: "2e6732d5-c3a7-4533-9e22-86ea81548bcd",
@@ -101,16 +129,37 @@ export class ClickUpController {
             }
 
             const taskPayload: any = {
-                name,
+                name: `${clientPrefix}${name}`,
                 description: description || "",
-                assignees: [106047129], // Hardcoded assignee from edge function
+                assignees: [106047129, 106049124], // Responsáveis na tarefa pai para visibilidade
+                due_date: due5Days
             };
 
             if (customFields.length > 0) {
                 taskPayload.custom_fields = customFields;
             }
 
+            // Criar Tarefa Pai (com arquivos)
             const result = await ClickUpService.createTask(listId, taskPayload, files);
+            const parentTaskId = result.task.id;
+
+            // 4. Criar Subtarefas (sem arquivos)
+            // Subtarefa 1: Imagem (3 dias)
+            await ClickUpService.createTask(listId, {
+                name: "Criação de imagem",
+                parent: parentTaskId,
+                due_date: due3Days,
+                assignees: [106047129, 106049124]
+            }, []);
+
+            // Subtarefa 2: Anúncio (5 dias)
+            await ClickUpService.createTask(listId, {
+                name: "Criação de anúncio",
+                parent: parentTaskId,
+                due_date: due5Days,
+                assignees: [106049124]
+            }, []);
+
             return res.json(result);
 
         } catch (error: any) {
@@ -132,16 +181,15 @@ export class ClickUpController {
             }
 
             // 1. Buscar nome do cliente para o prefixo
-            let clientPrefix = "(Cliente)";
+            let clientPrefix = "";
             if (owner_id) {
-                const { data: account } = await supabase
+                const { data: accounts } = await supabase
                     .from('ml_tokens')
                     .select('client_name')
-                    .eq('owner_id', owner_id)
-                    .maybeSingle();
+                    .or(`owner_id.eq."${owner_id}",id.eq."${owner_id}"`);
 
-                if (account?.client_name) {
-                    clientPrefix = `(${account.client_name})`;
+                if (accounts && accounts.length > 0 && accounts[0].client_name) {
+                    clientPrefix = `${accounts[0].client_name} - `;
                 }
             }
 
@@ -160,7 +208,7 @@ export class ClickUpController {
             const dueTimestamp = dueDate.getTime();
 
             const taskPayload: any = {
-                name: `${clientPrefix} ${name}`,
+                name: `${clientPrefix}${name}`,
                 description: description || "",
                 assignees: [106049124], // Responsável fixo solicitado
                 due_date: dueTimestamp,
@@ -189,12 +237,35 @@ export class ClickUpController {
                 researchType,
                 quantidade,
                 linkReferencia,
-                precoCusto
+                precoCusto,
+                owner_id
             } = body;
 
             if (!listId || !name || !researchType) {
                 return res.status(400).json({ error: "listId, name e researchType são obrigatórios" });
             }
+
+            // 1. Buscar nome do cliente para o prefixo (Cliente)
+            let clientPrefix = "";
+            if (owner_id) {
+                const { data: accounts } = await supabase
+                    .from('ml_tokens')
+                    .select('client_name')
+                    .or(`owner_id.eq."${owner_id}",id.eq."${owner_id}"`);
+
+                if (accounts && accounts.length > 0 && accounts[0].client_name) {
+                    clientPrefix = `${accounts[0].client_name} - `;
+                }
+            }
+
+            // 2. Calcular Due Date (Sempre na próxima sexta-feira)
+            const dueDate = new Date();
+            // Começamos a contar a partir de amanhã para que, se hoje for sexta, a entrega seja na próxima semana
+            dueDate.setDate(dueDate.getDate() + 1);
+            while (dueDate.getDay() !== 5) { // 5 = Sexta-feira
+                dueDate.setDate(dueDate.getDate() + 1);
+            }
+            const dueTimestamp = dueDate.getTime();
 
             const customFields = [];
 
@@ -211,8 +282,9 @@ export class ClickUpController {
             }
 
             const taskPayload: any = {
-                name,
+                name: `${clientPrefix}${name}`,
                 description: description || "",
+                due_date: dueTimestamp,
                 assignees: [106049124], // Novo ID para pesquisa de mercado (106049124)
                 tags: ["pesquisa de mercado"],
             };
