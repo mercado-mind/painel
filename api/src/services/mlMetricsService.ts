@@ -166,7 +166,10 @@ export class MLMetricsService {
         try {
             const url = `${this.BASE_URL}/advertising/advertisers?product_id=PADS`;
             const response = await axios.get(url, {
-                headers: { 'Authorization': `Bearer ${accessToken}` }
+                headers: {
+                    'Authorization': `Bearer ${accessToken}`,
+                    'api-version': '2'
+                }
             });
 
             if (response.data && response.data.advertisers && response.data.advertisers.length > 0) {
@@ -192,6 +195,7 @@ export class MLMetricsService {
         const response = await axios.get(url, {
             headers: {
                 'Authorization': `Bearer ${accessToken}`,
+                'api-version': '2',
                 'Accept': 'application/json'
             },
             params: {
@@ -215,6 +219,7 @@ export class MLMetricsService {
         const response = await axios.get(url, {
             headers: {
                 'Authorization': `Bearer ${accessToken}`,
+                'api-version': '2',
                 'Accept': 'application/json'
             },
             params: {
