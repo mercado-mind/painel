@@ -45,8 +45,40 @@ export class MLAccountController {
                 throw new Error("Falha ao consultar banco de dados");
             }
 
+            // 3. Buscar e-mails do Supabase Auth para exibir o e-mail real do usuário
+            // Isso evita mostrar apenas o e-mail do Mercado Livre que pode ser diferente
+            let accountsWithAuthEmail = accounts || [];
+
+            try {
+                // Buscar todos os usuários e roles para mapear os e-mails
+                // Nota: listUsers tem paginação, perPage: 1000 deve cobrir a maioria dos casos de uso atuais
+                const { data: authUsers } = await supabase.auth.admin.listUsers({
+                    perPage: 1000
+                });
+
+                const { data: clientRoles } = await supabase
+                    .from('user_roles')
+                    .select('user_id, linked_owner_id')
+                    .eq('role', 'cliente');
+
+                if (authUsers?.users && clientRoles) {
+                    accountsWithAuthEmail = (accounts || []).map(acc => {
+                        const role = clientRoles.find(r => r.linked_owner_id === acc.owner_id);
+                        const authUser = role ? authUsers.users.find(u => u.id === role.user_id) : null;
+
+                        return {
+                            ...acc,
+                            auth_email: authUser?.email || acc.ml_user_data?.email || null
+                        };
+                    });
+                }
+            } catch (authErr) {
+                console.error("Erro ao buscar e-mails do Auth:", authErr);
+                // Mantém accounts originais se falhar a busca do auth
+            }
+
             return res.json({
-                accounts: accounts || []
+                accounts: accountsWithAuthEmail
             });
 
         } catch (error: unknown) {

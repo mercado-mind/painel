@@ -32,6 +32,7 @@ interface Client {
   owner_id: string;
   ml_user_id: string;
   ml_user_data: any;
+  auth_email: string | null;
   client_name: string | null;
   tax_rate: number | null;
   data_inicio: string | null;
@@ -108,7 +109,7 @@ export function Clientes() {
   const handleEdit = (client: Client) => {
     setSelectedClient(client);
     setEditName(client.client_name || client.ml_user_data?.nickname || "");
-    setEditEmail(client.ml_user_data?.email || "");
+    setEditEmail(client.auth_email || client.ml_user_data?.email || "");
     setEditTaxRate(client.tax_rate?.toString() || "0");
     setEditReuniones(client.reunioes?.toString() || "0");
     setEditAnuncios(client.anuncios?.toString() || "0");
@@ -419,7 +420,7 @@ export function Clientes() {
                       )}
                     </TableCell>
                     <TableCell>{client.ml_user_id}</TableCell>
-                    <TableCell>{client.ml_user_data?.email || "N/A"}</TableCell>
+                    <TableCell>{client.auth_email || client.ml_user_data?.email || "N/A"}</TableCell>
                     <TableCell>{client.tax_rate?.toFixed(2) || "0.00"}%</TableCell>
                     <TableCell>
                       {client.data_inicio
