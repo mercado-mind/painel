@@ -8,7 +8,7 @@ import { apiGet, apiPost, apiPut } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
-import { Loader2, LogOut, DollarSign, Package, Search, AlertTriangle, RefreshCw, MoreVertical, CheckCircle2, ShoppingBag, Layers, ExternalLink, BarChart3 } from "lucide-react";
+import { Loader2, LogOut, DollarSign, Package, Search, AlertTriangle, RefreshCw, MoreVertical, CheckCircle2, ShoppingBag, Layers, ExternalLink, BarChart3, Tag, Filter, Database, ChevronDown } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Input } from "@/components/ui/input";
@@ -107,6 +107,7 @@ export default function ClientePricing() {
   const [performanceData, setPerformanceData] = useState<any>(null);
   const [loadingPerformance, setLoadingPerformance] = useState(false);
   const [itemScores, setItemScores] = useState<Record<string, number>>({});
+  const [activeFilters, setActiveFilters] = useState<string[]>([]);
 
   // Only clientes can access pricing
   useEffect(() => {
@@ -152,23 +153,68 @@ export default function ClientePricing() {
     return () => clearTimeout(handler);
   }, [searchQuery, linkedOwnerId]);
 
-  // Local filter by title or item_id
+  // Local filter by search and category
   const filteredListings = listings.filter(item => {
-    if (!searchQuery.trim()) return true;
+    // 1. Search Filter
+    let matchesSearch = true;
+    if (searchQuery.trim()) {
+      const query = searchQuery.toLowerCase();
+      matchesSearch = (
+        skuMatchIds.has(item.id) ||
+        item.title?.toLowerCase().includes(query) ||
+        item.id?.toLowerCase().includes(query)
+      );
+    }
+    if (!matchesSearch) return false;
 
-    const query = searchQuery.toLowerCase();
+    // 2. Multiple Category Filters (AND logic)
+    if (activeFilters.length === 0) return true;
 
-    // Check if it matches SKU (from remote search)
-    if (skuMatchIds.has(item.id)) return true;
-
-    // Check if it matches title
-    if (item.title?.toLowerCase().includes(query)) return true;
-
-    // Check if it matches item_id (MLB code)
-    if (item.id?.toLowerCase().includes(query)) return true;
-
-    return false;
+    return activeFilters.every(filterId => {
+      switch (filterId) {
+        case "ativos":
+          return item.status === 'active';
+        case "pausados":
+          return item.status === 'paused' || item.status === 'under_review';
+        case "baixo-estoque":
+          return (item.available_quantity || 0) < 5;
+        case "precificados":
+          return itemPricingData[item.id]?.cost_price !== undefined;
+        case "nao-precificados":
+          return itemPricingData[item.id]?.cost_price === undefined;
+        case "alertas":
+          return (itemScores[item.id] !== undefined && itemScores[item.id] < 60);
+        default:
+          return true;
+      }
+    });
   });
+
+  const filterOptions = [
+    { id: "ativos", label: "Ativos", icon: Tag },
+    { id: "pausados", label: "Pausados", icon: Filter },
+    { id: "baixo-estoque", label: "Baixo Estoque", icon: Package },
+    { id: "alertas", label: "Alertas", icon: AlertTriangle },
+    { id: "precificados", label: "Precificados", icon: DollarSign },
+    { id: "nao-precificados", label: "Não Precificados", icon: AlertTriangle },
+  ];
+
+  const toggleFilter = (filterId: string) => {
+    setActiveFilters(prev => {
+      if (prev.includes(filterId)) {
+        return prev.filter(id => id !== filterId);
+      }
+      if (prev.length >= 3) {
+        toast({
+          title: "Limite de filtros",
+          description: "Você pode selecionar no máximo 3 filtros simultâneos.",
+          variant: "destructive"
+        });
+        return prev;
+      }
+      return [...prev, filterId];
+    });
+  };
 
   // Load scores for items (sample the first few to avoid heavy load, or fetch all if not too many)
   useEffect(() => {
@@ -498,7 +544,7 @@ export default function ClientePricing() {
   };
 
   return (
-    <>
+    <TooltipProvider delayDuration={100}>
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
 
         <div className="flex-1 flex flex-col">
@@ -571,66 +617,103 @@ export default function ClientePricing() {
 
           <div className="flex-1 px-6 py-8 space-y-6">
             {/* High Level Stats */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              <Card className="bg-white border-slate-200 shadow-sm overflow-hidden">
-                <CardContent className="p-6">
-                  <div className="flex items-center gap-4">
-                    <div className="p-3 bg-blue-50 rounded-xl">
-                      <ShoppingBag className="h-6 w-6 text-blue-600" />
+            {/* High Level Stats */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <Card className="bg-white border-slate-200 shadow-sm overflow-hidden h-20">
+                <CardContent className="p-4 h-full flex items-center">
+                  <div className="flex items-center gap-3">
+                    <div className="p-2 bg-blue-50 rounded-lg">
+                      <ShoppingBag className="h-5 w-5 text-blue-600" />
                     </div>
                     <div>
-                      <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">Total de Anúncios</p>
-                      <p className="text-3xl font-black text-slate-900">{listings.length}</p>
+                      <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Total de Anúncios</p>
+                      <p className="text-xl font-black text-slate-900 leading-none">{listings.length}</p>
                     </div>
                   </div>
                 </CardContent>
               </Card>
 
-              <Card className="bg-white border-slate-200 shadow-sm overflow-hidden">
-                <CardContent className="p-6">
-                  <div className="flex items-center gap-4">
-                    <div className="p-3 bg-emerald-50 rounded-xl">
-                      <Package className="h-6 w-6 text-emerald-600" />
+              <Card className="bg-white border-slate-200 shadow-sm overflow-hidden h-20">
+                <CardContent className="p-4 h-full flex items-center">
+                  <div className="flex items-center gap-3">
+                    <div className="p-2 bg-emerald-50 rounded-lg">
+                      <Package className="h-5 w-5 text-emerald-600" />
                     </div>
                     <div>
-                      <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">Itens Ativos</p>
-                      <p className="text-3xl font-black text-slate-900">{listings.filter(i => i.status === 'active').length}+</p>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-
-              <Card className="bg-white border-slate-200 shadow-sm overflow-hidden">
-                <CardContent className="p-6">
-                  <div className="flex items-center gap-4">
-                    <div className="p-3 bg-purple-50 rounded-xl">
-                      <Layers className="h-6 w-6 text-purple-600" />
-                    </div>
-                    <div>
-                      <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">Variações</p>
-                      <p className="text-3xl font-black text-slate-900">
-                        {listings.reduce((acc, item: any) => acc + (item.variations?.length || 0), 0) || '-'}
-                      </p>
+                      <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Itens Ativos</p>
+                      <p className="text-xl font-black text-slate-900 leading-none">{listings.filter(i => i.status === 'active').length}+</p>
                     </div>
                   </div>
                 </CardContent>
               </Card>
             </div>
 
-            {/* Search */}
-            <div className="relative">
-              <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-slate-400" />
-              <Input
-                placeholder="Pesquisar por SKU, nome ou MLB..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-10 h-14 bg-white border-slate-200 shadow-sm rounded-xl focus:ring-blue-500"
-              />
-              {skuLoading && (
-                <div className="absolute right-3 top-1/2 transform -translate-y-1/2">
-                  <Loader2 className="h-5 w-5 animate-spin text-slate-400" />
-                </div>
-              )}
+            {/* Search and Filter */}
+            <div className="flex flex-col md:flex-row gap-3">
+              <div className="relative flex-1">
+                <Search className="absolute left-4 top-1/2 transform -translate-y-1/2 h-5 w-5 text-slate-400" />
+                <Input
+                  placeholder="Buscar título ou ID..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="pl-12 h-12 bg-white border-slate-200 shadow-sm rounded-xl focus:ring-blue-600 focus:border-blue-600 transition-all text-sm font-medium"
+                />
+                {skuLoading && (
+                  <div className="absolute right-4 top-1/2 transform -translate-y-1/2">
+                    <Loader2 className="h-4 w-4 animate-spin text-slate-400" />
+                  </div>
+                )}
+              </div>
+
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline" className={`h-12 px-6 rounded-xl border-slate-200 bg-white shadow-sm flex items-center gap-3 font-bold transition-all ${activeFilters.length > 0 ? "text-blue-600 border-blue-100 bg-blue-50/30" : "text-slate-600 hover:bg-slate-50"}`}>
+                    <Filter className="h-4 w-4" />
+                    <span className="text-sm">
+                      {activeFilters.length === 0
+                        ? "Filtros"
+                        : `${activeFilters.length} ${activeFilters.length === 1 ? "Filtro" : "Filtros"}`}
+                    </span>
+                    <ChevronDown className="h-4 w-4 opacity-50 ml-1" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-64 p-1.5 rounded-xl border-slate-100 shadow-xl overflow-hidden">
+                  <div className="px-3 py-2 border-b border-slate-100 mb-1 flex items-center justify-between">
+                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Filtrar por (Máx 3)</span>
+                    {activeFilters.length > 0 && (
+                      <button
+                        onClick={() => setActiveFilters([])}
+                        className="text-[10px] font-bold text-blue-600 hover:underline"
+                      >
+                        Limpar
+                      </button>
+                    )}
+                  </div>
+                  {filterOptions.map((opt) => {
+                    const Icon = opt.icon;
+                    const isActive = activeFilters.includes(opt.id);
+                    return (
+                      <DropdownMenuItem
+                        key={opt.id}
+                        onSelect={(e) => {
+                          e.preventDefault(); // Keep menu open for multi-select
+                          toggleFilter(opt.id);
+                        }}
+                        className={`flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer transition-all ${isActive
+                            ? "bg-blue-50 text-blue-600 font-bold"
+                            : "text-slate-600 hover:bg-slate-50 font-medium"
+                          }`}
+                      >
+                        <div className={`p-1.5 rounded-md ${isActive ? "bg-blue-100 text-blue-600" : "bg-slate-100 text-slate-500"}`}>
+                          <Icon className="h-4 w-4" />
+                        </div>
+                        <span className="text-sm flex-1">{opt.label}</span>
+                        {isActive && <CheckCircle2 className="h-4 w-4 text-blue-600" />}
+                      </DropdownMenuItem>
+                    );
+                  })}
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
 
             {isInitialLoad && pricingLoading ? (
@@ -723,12 +806,43 @@ export default function ClientePricing() {
                           </TableCell>
                           <TableCell className="text-right">
                             {itemPricingData[item.id]?.profit_margin !== undefined ? (
-                              <Badge className={`text-xs font-bold shadow-none ${itemPricingData[item.id].profit_margin > 0
-                                ? 'bg-emerald-50 text-emerald-600 border-emerald-100'
-                                : 'bg-red-50 text-red-600 border-red-100'
-                                }`}>
-                                {itemPricingData[item.id].profit_margin.toFixed(2)}%
-                              </Badge>
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <Badge className={`text-xs font-bold shadow-none cursor-help transition-all hover:scale-105 ${itemPricingData[item.id].profit_margin > 0
+                                    ? 'bg-emerald-50 text-emerald-600 border-emerald-100'
+                                    : 'bg-red-50 text-red-600 border-red-100'
+                                    }`}>
+                                    {itemPricingData[item.id].profit_margin.toFixed(2)}%
+                                  </Badge>
+                                </TooltipTrigger>
+                                <TooltipContent side="left" className="p-0 border-none shadow-2xl rounded-2xl overflow-hidden min-w-[200px]">
+                                  <div className="bg-[#124675] p-3 text-white border-b border-white/10">
+                                    <p className="text-[10px] font-bold uppercase tracking-wider opacity-70">Estrutura de Preço</p>
+                                    <p className="font-bold text-sm truncate">{item.title}</p>
+                                  </div>
+                                  <div className="bg-white p-4 space-y-3">
+                                    <div className="flex items-center justify-between gap-8">
+                                      <span className="text-xs font-medium text-slate-500">Custo do Produto</span>
+                                      <span className="text-xs font-bold text-slate-900">
+                                        {itemPricingData[item.id].cost_price ? `R$ ${itemPricingData[item.id].cost_price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}` : '-'}
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center justify-between gap-8">
+                                      <span className="text-xs font-medium text-slate-500">Preço Final</span>
+                                      <span className="text-xs font-bold text-slate-900">
+                                        {itemPricingData[item.id].final_price ? `R$ ${itemPricingData[item.id].final_price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}` : '-'}
+                                      </span>
+                                    </div>
+                                    <div className="h-px bg-slate-100" />
+                                    <div className="flex items-center justify-between gap-8">
+                                      <span className="text-xs font-bold text-emerald-600">Lucro Bruto</span>
+                                      <span className="text-xs font-black text-emerald-600">
+                                        {itemPricingData[item.id].profit ? `R$ ${itemPricingData[item.id].profit.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}` : '-'}
+                                      </span>
+                                    </div>
+                                  </div>
+                                </TooltipContent>
+                              </Tooltip>
                             ) : (
                               <span className="text-slate-300 text-xs">—</span>
                             )}
@@ -1018,6 +1132,6 @@ export default function ClientePricing() {
           </Dialog>
         </div>
       </div>
-    </>
+    </TooltipProvider>
   );
 }
