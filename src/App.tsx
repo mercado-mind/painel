@@ -8,6 +8,7 @@ import Login from "./pages/Login";
 import Admin from "./pages/Admin";
 import Dashboard from "./pages/Dashboard";
 import ClientePricing from "./pages/ClientePricing";
+import ClienteOverview from "./pages/ClienteOverview";
 import Log from "./pages/Log";
 import Obrigado from "./pages/Obrigado";
 import MlbCallback from "./pages/MlbCallback";
@@ -23,6 +24,8 @@ import TemplateEditor from "./pages/TemplateEditor";
 import NotFound from "./pages/NotFound";
 import { MarketResearchDetails } from "./components/MarketResearchDetails";
 
+import { Layout } from "./components/Layout";
+
 const queryClient = new QueryClient();
 
 const App = () => (
@@ -31,29 +34,32 @@ const App = () => (
       <Toaster />
       <Sonner />
       <BrowserRouter>
-        <Routes>
-          <Route path="/" element={<Index />} />
-          <Route path="/login" element={<Login />} />
-          <Route path="/admin" element={<Admin />} />
-          <Route path="/dashboard" element={<Dashboard />} />
-          <Route path="/metrics" element={<Metrics />} />
-          <Route path="/pricing" element={<ClientePricing />} />
-          <Route path="/log" element={<Log />} />
-          <Route path="/autorizar-ml" element={<AutorizarML />} />
-          <Route path="/forgot-password" element={<ForgotPassword />} />
-          <Route path="/reset-password" element={<ResetPassword />} />
-          <Route path="/obrigado" element={<Obrigado />} />
-          <Route path="/mlb/callback" element={<MlbCallback />} />
-          <Route path="/planos" element={<PlanosAcao />} />
-          <Route path="/planos/config" element={<PlanStructure />} />
-          <Route path="/planos/templates" element={<Templates />} />
-          <Route path="/planos/templates/novo" element={<TemplateEditor />} />
-          <Route path="/planos/templates/:id" element={<TemplateEditor />} />
-          <Route path="/planos/:id" element={<PlanEditor />} />
-          <Route path="/pesquisa-mercado/:id" element={<MarketResearchDetails />} />
-          {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
-          <Route path="*" element={<NotFound />} />
-        </Routes>
+        <Layout>
+          <Routes>
+            <Route path="/" element={<Index />} />
+            <Route path="/login" element={<Login />} />
+            <Route path="/admin" element={<Admin />} />
+            <Route path="/dashboard" element={<Dashboard />} />
+            <Route path="/metrics" element={<Metrics />} />
+            <Route path="/pricing" element={<ClientePricing />} />
+            <Route path="/overview" element={<ClienteOverview />} />
+            <Route path="/log" element={<Log />} />
+            <Route path="/autorizar-ml" element={<AutorizarML />} />
+            <Route path="/forgot-password" element={<ForgotPassword />} />
+            <Route path="/reset-password" element={<ResetPassword />} />
+            <Route path="/obrigado" element={<Obrigado />} />
+            <Route path="/mlb/callback" element={<MlbCallback />} />
+            <Route path="/planos" element={<PlanosAcao />} />
+            <Route path="/planos/config" element={<PlanStructure />} />
+            <Route path="/planos/templates" element={<Templates />} />
+            <Route path="/planos/templates/novo" element={<TemplateEditor />} />
+            <Route path="/planos/templates/:id" element={<TemplateEditor />} />
+            <Route path="/planos/:id" element={<PlanEditor />} />
+            <Route path="/pesquisa-mercado/:id" element={<MarketResearchDetails />} />
+            {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
+            <Route path="*" element={<NotFound />} />
+          </Routes>
+        </Layout>
       </BrowserRouter>
     </TooltipProvider>
   </QueryClientProvider>

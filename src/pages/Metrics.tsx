@@ -1,6 +1,5 @@
 import { useState, useEffect } from "react";
-import { AppSidebar } from "@/components/AppSidebar";
-import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
+import { SidebarTrigger } from "@/components/ui/sidebar";
 import { AccountSwitcher } from "@/components/AccountSwitcher";
 import { MetricsTab } from "@/components/MetricsTab";
 import { useAuth } from "@/hooks/useAuth";
@@ -65,52 +64,41 @@ export default function Metrics() {
         navigate("/login");
     };
 
-    if (authLoading) {
-        return (
-            <div className="min-h-screen flex items-center justify-center">
-                <Loader2 className="h-8 w-8 animate-spin text-primary" />
-            </div>
-        );
-    }
-
     return (
-        <SidebarProvider>
-            <div className="flex min-h-screen w-full bg-background">
-                <AppSidebar />
-                <div className="flex-1 flex flex-col">
-                    {/* Header */}
-                    <div className="border-b bg-card/50 backdrop-blur-sm sticky top-0 z-50 shadow-soft">
-                        <div className="px-6 py-4 flex items-center justify-between">
-                            <div className="flex items-center gap-3">
-                                <SidebarTrigger />
-                                <h1 className="text-lg font-semibold">Métricas</h1>
-                            </div>
-                            <div className="flex items-center gap-2">
-                                {(role === "admin" || role === "funcionario") && (
-                                    <AccountSwitcher
-                                        onAccountChange={handleAccountChange}
-                                        currentOwnerId={selectedOwnerId}
-                                    />
-                                )}
-                                {role === "admin" && (
-                                    <Button variant="outline" size="sm" onClick={() => navigate("/admin")}>
-                                        Painel Admin
-                                    </Button>
-                                )}
-                                <Button variant="outline" size="sm" onClick={handleLogout} className="hover:bg-destructive hover:text-destructive-foreground transition-colors">
-                                    <LogOut className="mr-2 h-4 w-4" />
-                                    Sair
+        <>
+            <div className="flex-1 flex flex-col">
+                {/* Header */}
+                <div className="border-b bg-card/50 backdrop-blur-sm sticky top-0 z-50 shadow-soft">
+                    <div className="px-6 py-4 flex items-center justify-between">
+                        <div className="flex items-center gap-3">
+                            <SidebarTrigger />
+                            <h1 className="text-lg font-semibold">Métricas</h1>
+                        </div>
+                        <div className="flex items-center gap-2">
+                            {(role === "admin" || role === "funcionario") && (
+                                <AccountSwitcher
+                                    onAccountChange={handleAccountChange}
+                                    currentOwnerId={selectedOwnerId}
+                                />
+                            )}
+                            {role === "admin" && (
+                                <Button variant="outline" size="sm" onClick={() => navigate("/admin")}>
+                                    Painel Admin
                                 </Button>
-                            </div>
+                            )}
+                            <Button variant="outline" size="sm" onClick={handleLogout} className="hover:bg-destructive hover:text-destructive-foreground transition-colors">
+                                <LogOut className="mr-2 h-4 w-4" />
+                                Sair
+                            </Button>
                         </div>
                     </div>
+                </div>
 
-                    {/* Content */}
-                    <div className="flex-1 p-6">
-                        <MetricsTab ownerId={selectedOwnerId || ""} />
-                    </div>
+                {/* Content */}
+                <div className="flex-1 p-6">
+                    <MetricsTab ownerId={selectedOwnerId || ""} />
                 </div>
             </div>
-        </SidebarProvider>
+        </>
     );
 }

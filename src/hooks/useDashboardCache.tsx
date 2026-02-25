@@ -132,12 +132,22 @@ export const useDashboardCache = (userId: string | null, role: string | null, en
       }
 
 
-      return {
+      const result = {
         tasks: tasks,
         clientData,
         demandaAnuncioListId: demandaAnuncioList?.id || null,
         demandaGeraisListId: demandaGeraisList?.id || null,
       };
+
+      // Store in localStorage
+      localStorage.setItem(`dashboard_cache_${userId}`, JSON.stringify(result));
+
+      return result;
+    },
+    placeholderData: (previousData) => {
+      if (previousData) return previousData;
+      const cached = localStorage.getItem(`dashboard_cache_${userId}`);
+      return cached ? JSON.parse(cached) : undefined;
     },
     enabled: enabled && !!userId && role === "cliente",
     staleTime: 5 * 60 * 1000, // 5 minutes

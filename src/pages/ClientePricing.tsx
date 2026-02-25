@@ -8,13 +8,26 @@ import { apiGet, apiPost, apiPut } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
-import { Loader2, LogOut, DollarSign, Package, Search, AlertTriangle, RefreshCw } from "lucide-react";
+import { Loader2, LogOut, DollarSign, Package, Search, AlertTriangle, RefreshCw, MoreVertical, CheckCircle2, ShoppingBag, Layers, ExternalLink, BarChart3 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
-import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
-import { AppSidebar } from "@/components/AppSidebar";
+import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   Dialog,
   DialogContent,
@@ -39,6 +52,11 @@ interface ListingItem {
   status?: string;
   sku?: string;
   permalink?: string;
+  available_quantity?: number;
+  performance?: {
+    score: number;
+    level: string;
+  };
 }
 
 export default function ClientePricing() {
@@ -83,6 +101,12 @@ export default function ClientePricing() {
   // Inline price editing
   const [editingPriceItemId, setEditingPriceItemId] = useState<string | null>(null);
   const [editingPriceValue, setEditingPriceValue] = useState("");
+
+  // Performance (Quality) dialog states
+  const [performanceDialogOpen, setPerformanceDialogOpen] = useState(false);
+  const [performanceData, setPerformanceData] = useState<any>(null);
+  const [loadingPerformance, setLoadingPerformance] = useState(false);
+  const [itemScores, setItemScores] = useState<Record<string, number>>({});
 
   // Only clientes can access pricing
   useEffect(() => {
@@ -146,6 +170,19 @@ export default function ClientePricing() {
     return false;
   });
 
+  // Load scores for items (sample the first few to avoid heavy load, or fetch all if not too many)
+  useEffect(() => {
+    if (filteredListings.length > 0 && linkedOwnerId) {
+      // Fetch scores for current page items (limit to first 20 for performance)
+      const itemsToFetch = filteredListings.slice(0, 20);
+      itemsToFetch.forEach(item => {
+        if (itemScores[item.id] === undefined) {
+          fetchItemScore(item.id);
+        }
+      });
+    }
+  }, [filteredListings.length, linkedOwnerId]);
+
   const loadItemPricingData = async () => {
     if (!linkedOwnerId) return;
 
@@ -207,6 +244,47 @@ export default function ClientePricing() {
     }
 
     setPricingDialogOpen(true);
+  };
+
+  const openPerformanceDialog = async (item: ListingItem) => {
+    setSelectedItem(item);
+    setPerformanceData(null);
+    setLoadingPerformance(true);
+    setPerformanceDialogOpen(true);
+
+    try {
+      const data = await apiGet(`/api/ml/listings/performance/${item.id}`, {
+        owner_id: linkedOwnerId
+      });
+      setPerformanceData(data);
+      // Update score in itemScores if available
+      if (data.score !== undefined) {
+        setItemScores(prev => ({ ...prev, [item.id]: data.score }));
+      }
+    } catch (error: any) {
+      console.error("Error fetching performance:", error);
+      toast({
+        title: "Erro ao buscar qualidade",
+        description: error.message || "Não foi possível carregar os dados de qualidade",
+        variant: "destructive"
+      });
+    } finally {
+      setLoadingPerformance(false);
+    }
+  };
+
+  const fetchItemScore = async (itemId: string) => {
+    if (itemScores[itemId] !== undefined) return;
+    try {
+      const data = await apiGet(`/api/ml/listings/performance/${itemId}`, {
+        owner_id: linkedOwnerId
+      });
+      if (data.score !== undefined) {
+        setItemScores(prev => ({ ...prev, [itemId]: data.score }));
+      }
+    } catch (e) {
+      // Silently fail for individual row scores
+    }
   };
 
   const handleCalculatePricing = async () => {
@@ -419,18 +497,9 @@ export default function ClientePricing() {
     }
   };
 
-  if (authLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
-      </div>
-    );
-  }
-
   return (
-    <SidebarProvider>
-      <div className="min-h-screen flex w-full bg-background">
-        <AppSidebar />
+    <>
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
 
         <div className="flex-1 flex flex-col">
           <div className="border-b bg-card/50 backdrop-blur-sm sticky top-0 z-50 shadow-soft">
@@ -438,7 +507,7 @@ export default function ClientePricing() {
               <div className="flex items-center gap-3">
                 <SidebarTrigger />
                 <div>
-                  <h1 className="text-xl font-semibold">Precificação</h1>
+                  <h1 className="text-xl font-semibold">Meus Anúncios</h1>
                   {currentAccount && (
                     <p className="text-sm text-muted-foreground">
                       Conta: {currentAccount.client_name || 'Sem nome'}
@@ -500,261 +569,228 @@ export default function ClientePricing() {
             </DialogContent>
           </Dialog>
 
-          <div className="flex-1 px-6 py-8 space-y-8">
-            {currentAccount && (
-              <Card className="mb-6">
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2">
-                    <DollarSign className="h-5 w-5" />
-                    Informações da Conta
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <p className="text-sm text-muted-foreground">Alíquota de Imposto</p>
-                      <p className="text-2xl font-bold">{currentAccount.tax_rate || 0}%</p>
+          <div className="flex-1 px-6 py-8 space-y-6">
+            {/* High Level Stats */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              <Card className="bg-white border-slate-200 shadow-sm overflow-hidden">
+                <CardContent className="p-6">
+                  <div className="flex items-center gap-4">
+                    <div className="p-3 bg-blue-50 rounded-xl">
+                      <ShoppingBag className="h-6 w-6 text-blue-600" />
                     </div>
                     <div>
-                      <p className="text-sm text-muted-foreground">Total de Anúncios</p>
-                      <p className="text-2xl font-bold">{listings.length}</p>
+                      <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">Total de Anúncios</p>
+                      <p className="text-3xl font-black text-slate-900">{listings.length}</p>
                     </div>
                   </div>
                 </CardContent>
               </Card>
-            )}
 
-            {/* Search by SKU */}
-            <Card className="mb-6">
-              <CardContent className="pt-6">
-                <div className="relative">
-                  <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                  <Input
-                    placeholder="Pesquisar por SKU, nome ou MLB..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className="pl-10"
-                  />
-                  {skuLoading && (
-                    <Loader2 className="absolute right-3 top-1/2 transform -translate-y-1/2 h-4 w-4 animate-spin text-muted-foreground" />
-                  )}
+              <Card className="bg-white border-slate-200 shadow-sm overflow-hidden">
+                <CardContent className="p-6">
+                  <div className="flex items-center gap-4">
+                    <div className="p-3 bg-emerald-50 rounded-xl">
+                      <Package className="h-6 w-6 text-emerald-600" />
+                    </div>
+                    <div>
+                      <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">Itens Ativos</p>
+                      <p className="text-3xl font-black text-slate-900">{listings.filter(i => i.status === 'active').length}+</p>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+
+              <Card className="bg-white border-slate-200 shadow-sm overflow-hidden">
+                <CardContent className="p-6">
+                  <div className="flex items-center gap-4">
+                    <div className="p-3 bg-purple-50 rounded-xl">
+                      <Layers className="h-6 w-6 text-purple-600" />
+                    </div>
+                    <div>
+                      <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">Variações</p>
+                      <p className="text-3xl font-black text-slate-900">
+                        {listings.reduce((acc, item: any) => acc + (item.variations?.length || 0), 0) || '-'}
+                      </p>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            </div>
+
+            {/* Search */}
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-slate-400" />
+              <Input
+                placeholder="Pesquisar por SKU, nome ou MLB..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="pl-10 h-14 bg-white border-slate-200 shadow-sm rounded-xl focus:ring-blue-500"
+              />
+              {skuLoading && (
+                <div className="absolute right-3 top-1/2 transform -translate-y-1/2">
+                  <Loader2 className="h-5 w-5 animate-spin text-slate-400" />
                 </div>
-                {searchQuery && filteredListings.length > 0 && (
-                  <p className="text-sm text-muted-foreground mt-2">
-                    {filteredListings.length} anúncio(s) encontrado(s)
-                  </p>
-                )}
-              </CardContent>
-            </Card>
+              )}
+            </div>
 
             {isInitialLoad && pricingLoading ? (
-              <div className="flex flex-col items-center justify-center py-12">
-                <Loader2 className="h-12 w-12 animate-spin text-primary mb-4" />
-                <p className="text-muted-foreground">Carregando anúncios...</p>
+              <div className="flex flex-col items-center justify-center py-20 bg-white rounded-2xl border border-dashed border-slate-300">
+                <Loader2 className="h-10 w-10 animate-spin text-blue-600 mb-4" />
+                <p className="text-slate-500 font-medium">Carregando anúncios do Mercado Livre...</p>
               </div>
             ) : filteredListings.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-12 text-muted-foreground">
-                <Package className="h-12 w-12 mb-4" />
-                <p>Nenhum anúncio encontrado</p>
+              <div className="flex flex-col items-center justify-center py-20 bg-white rounded-2xl border border-dashed border-slate-300">
+                <Package className="h-12 w-12 text-slate-300 mb-4" />
+                <p className="text-slate-500 font-medium">Nenhum anúncio encontrado</p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {filteredListings.map((item) => (
-                  <Card key={item.id} className="overflow-hidden relative">
-                    {/* Status color bar */}
-                    <div className={`absolute left-0 top-0 bottom-0 w-1 ${item.status === 'active' ? 'bg-green-500' :
-                      item.status === 'paused' ? 'bg-yellow-500' :
-                        item.status === 'closed' ? 'bg-red-500' :
-                          'bg-gray-300'
-                      }`} />
-
-                    <CardContent className="p-4 pl-5">
-                      <div className="flex gap-3">
-                        {item.thumbnail && (
-                          <img
-                            src={item.thumbnail}
-                            alt={item.title}
-                            className="w-20 h-20 object-cover rounded"
-                          />
-                        )}
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-start justify-between gap-2 mb-1">
-                            {item.permalink ? (
-                              <a
-                                href={item.permalink}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="font-medium text-sm line-clamp-2 hover:text-primary underline"
-                              >
-                                {item.title}
-                              </a>
-                            ) : (
-                              <h3 className="font-medium text-sm line-clamp-2">{item.title}</h3>
-                            )}
-                            <Badge
-                              variant={item.status === 'active' ? 'default' : 'secondary'}
-                              className={
-                                item.status === 'active' ? 'bg-green-600 hover:bg-green-700' :
-                                  item.status === 'paused' ? 'bg-yellow-600 hover:bg-yellow-700' :
-                                    ''
-                              }
-                            >
-                              {item.status === 'active' ? 'Ativo' :
-                                item.status === 'paused' ? 'Pausado' :
-                                  item.status}
-                            </Badge>
-                          </div>
-                          <p className="text-xs text-muted-foreground mt-1">SKU: {item.sku || 'N/A'}</p>
-                          <p className="text-xs text-muted-foreground">MLB: {item.id}</p>
-
-                          <div className="flex flex-wrap gap-3 items-center mt-2">
-                            {item.price && (
-                              <div className="flex items-center gap-1">
-                                <span className="text-xs text-muted-foreground">Preço:</span>
-                                <span className="text-sm font-bold text-primary">R$ {item.price.toFixed(2)}</span>
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                <div className="overflow-x-auto">
+                  <Table className="w-full">
+                    <TableHeader className="bg-slate-50/50">
+                      <TableRow className="hover:bg-transparent border-slate-100">
+                        <TableHead className="py-4 px-6 text-[11px] font-bold text-slate-500 uppercase tracking-wider">Produto</TableHead>
+                        <TableHead className="text-center text-[11px] font-bold text-slate-500 uppercase tracking-wider">Status</TableHead>
+                        <TableHead className="text-center text-[11px] font-bold text-slate-500 uppercase tracking-wider">Score</TableHead>
+                        <TableHead className="text-right text-[11px] font-bold text-slate-500 uppercase tracking-wider">Preço</TableHead>
+                        <TableHead className="text-right text-[11px] font-bold text-slate-500 uppercase tracking-wider">Estoque</TableHead>
+                        <TableHead className="text-right text-[11px] font-bold text-slate-500 uppercase tracking-wider">Margem</TableHead>
+                        <TableHead className="text-right text-[11px] font-bold text-slate-500 uppercase tracking-wider px-6">Ações</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {filteredListings.map((item) => (
+                        <TableRow key={item.id} className="hover:bg-slate-50/50 transition-colors border-slate-100">
+                          <TableCell className="py-4 px-6">
+                            <div className="flex items-center gap-4">
+                              <div className="h-12 w-12 rounded-lg border border-slate-100 p-0.5 bg-white shrink-0 overflow-hidden">
+                                <img
+                                  src={item.thumbnail}
+                                  alt=""
+                                  className="h-full w-full object-contain"
+                                />
                               </div>
-                            )}
-
-                            {itemPricingData[item.id] && (
-                              <>
-                                <div className="flex items-center gap-1">
-                                  <span className="text-xs text-muted-foreground">Preço Final:</span>
-                                  {editingPriceItemId === item.id ? (
-                                    <div className="flex items-center gap-1">
-                                      <Input
-                                        type="number"
-                                        step="0.01"
-                                        value={editingPriceValue}
-                                        onChange={(e) => setEditingPriceValue(e.target.value)}
-                                        className="h-6 w-20 text-xs"
-                                        autoFocus
-                                        onKeyDown={(e) => {
-                                          if (e.key === 'Enter') {
-                                            handleQuickUpdatePrice(item, editingPriceValue);
-                                          } else if (e.key === 'Escape') {
-                                            setEditingPriceItemId(null);
-                                          }
-                                        }}
-                                      />
-                                      <Button
-                                        size="sm"
-                                        variant="ghost"
-                                        className="h-6 w-6 p-0"
-                                        onClick={() => handleQuickUpdatePrice(item, editingPriceValue)}
-                                      >
-                                        ✓
-                                      </Button>
-                                      <Button
-                                        size="sm"
-                                        variant="ghost"
-                                        className="h-6 w-6 p-0"
-                                        onClick={() => setEditingPriceItemId(null)}
-                                      >
-                                        ✕
-                                      </Button>
-                                    </div>
-                                  ) : (
-                                    <div className="flex items-center gap-1">
-                                      <span
-                                        className={`text-sm font-bold cursor-pointer hover:text-primary transition-colors ${item.price &&
-                                          Math.abs(itemPricingData[item.id].final_price - item.price) > 0.01
-                                          ? 'text-yellow-600'
-                                          : 'text-green-600'
-                                          }`}
-                                        onClick={() => {
-                                          setEditingPriceItemId(item.id);
-                                          setEditingPriceValue(itemPricingData[item.id].final_price?.toString() || "");
-                                        }}
-                                        title="Clique para editar"
-                                      >
-                                        R$ {itemPricingData[item.id].final_price?.toFixed(2)}
-                                      </span>
-                                      {item.price &&
-                                        Math.abs(itemPricingData[item.id].final_price - item.price) > 0.01 && (
-                                          <TooltipProvider>
-                                            <Tooltip>
-                                              <TooltipTrigger asChild>
-                                                <AlertTriangle className="w-3 h-3 text-yellow-600" />
-                                              </TooltipTrigger>
-                                              <TooltipContent>
-                                                <p>Preço diferente do atual: R$ {item.price.toFixed(2)}</p>
-                                              </TooltipContent>
-                                            </Tooltip>
-                                          </TooltipProvider>
-                                        )}
-                                    </div>
-                                  )}
+                              <div className="min-w-0 flex flex-col gap-0.5">
+                                <span className="font-bold text-slate-900 text-[13px] line-clamp-1 leading-tight">{item.title}</span>
+                                <div className="flex items-center gap-2">
+                                  <span className="text-[10px] font-bold text-slate-400 uppercase">{item.id}</span>
+                                  <span className="text-[10px] font-bold text-slate-400">•</span>
+                                  <span className="text-[10px] font-bold text-slate-400 uppercase">{item.sku || 'SEM SKU'}</span>
+                                  <span className="text-[10px] font-bold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded uppercase tracking-tight">GOLD SPECIAL</span>
                                 </div>
-
-                                <div className="flex items-center gap-1">
-                                  <span className="text-xs text-muted-foreground">Custo:</span>
-                                  <span className="text-sm font-medium">
-                                    R$ {itemPricingData[item.id].cost_price?.toFixed(2) || '0.00'}
-                                  </span>
-                                </div>
-
-                                {itemPricingData[item.id].shipping_cost !== null && itemPricingData[item.id].shipping_cost !== undefined && (
-                                  <div className="flex items-center gap-1">
-                                    <span className="text-xs text-muted-foreground">Frete:</span>
-                                    <span className="text-sm font-medium">
-                                      R$ {itemPricingData[item.id].shipping_cost?.toFixed(2) || '0.00'}
-                                    </span>
-                                  </div>
-                                )}
-
-                                {itemPricingData[item.id].profit !== null && itemPricingData[item.id].profit !== undefined && (
-                                  <div className="flex items-center gap-1">
-                                    <span className="text-xs text-muted-foreground">Margem R$:</span>
-                                    <span className={`text-sm font-semibold ${itemPricingData[item.id].profit > 0 ? 'text-green-600' : 'text-orange-600'
-                                      }`}>
-                                      R$ {itemPricingData[item.id].profit.toFixed(2)}
-                                    </span>
-                                  </div>
-                                )}
-
-                                {itemPricingData[item.id].profit_margin !== null && itemPricingData[item.id].profit_margin !== undefined && (
-                                  <div className="flex items-center gap-1">
-                                    <span className="text-xs text-muted-foreground">Margem %:</span>
-                                    <span className={`text-sm font-semibold ${itemPricingData[item.id].profit_margin > 10 ? 'text-green-600' : 'text-orange-600'
-                                      }`}>
-                                      {itemPricingData[item.id].profit_margin.toFixed(1)}%
-                                    </span>
-                                  </div>
-                                )}
-                              </>
+                              </div>
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-center">
+                            <Badge
+                              className={`rounded-md px-2 py-0.5 text-[10px] font-black uppercase border-none shadow-none ${item.status === 'active'
+                                ? 'bg-emerald-100 text-emerald-700'
+                                : 'bg-orange-100 text-orange-700'
+                                }`}
+                            >
+                              {item.status === 'active' ? 'Ativo' : 'Pausado'}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="text-center">
+                            {itemScores[item.id] !== undefined ? (
+                              <Badge className={`text-xs font-bold shadow-none ${itemScores[item.id] >= 70
+                                ? 'bg-emerald-50 text-emerald-600 border-emerald-100'
+                                : itemScores[item.id] >= 40
+                                  ? 'bg-yellow-50 text-yellow-600 border-yellow-100'
+                                  : 'bg-red-50 text-red-600 border-red-100'
+                                }`}>
+                                {itemScores[item.id]}%
+                              </Badge>
+                            ) : (
+                              <span className="text-slate-300 text-xs">—</span>
                             )}
-                          </div>
-                        </div>
-                      </div>
-                      <Button
-                        onClick={() => openPricingDialog(item)}
-                        className="w-full mt-4"
-                        size="sm"
-                      >
-                        <Package className="h-4 w-4 mr-2" />
-                        Precificar
-                      </Button>
-                    </CardContent>
-                  </Card>
-                ))}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <span className="font-bold text-slate-900 text-sm">
+                              {item.price ? `R$ ${item.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}` : '-'}
+                            </span>
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <div className="flex flex-col items-end">
+                              <span className={`font-bold text-sm ${(item.available_quantity || 0) < 5
+                                ? 'text-red-600'
+                                : 'text-slate-900'
+                                }`}>{item.available_quantity || 0}</span>
+                              {(item.available_quantity || 0) < 5 && (
+                                <span className="text-[9px] font-black text-red-600 uppercase tracking-tighter">Baixo</span>
+                              )}
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-right">
+                            {itemPricingData[item.id]?.profit_margin !== undefined ? (
+                              <Badge className={`text-xs font-bold shadow-none ${itemPricingData[item.id].profit_margin > 0
+                                ? 'bg-emerald-50 text-emerald-600 border-emerald-100'
+                                : 'bg-red-50 text-red-600 border-red-100'
+                                }`}>
+                                {itemPricingData[item.id].profit_margin.toFixed(2)}%
+                              </Badge>
+                            ) : (
+                              <span className="text-slate-300 text-xs">—</span>
+                            )}
+                          </TableCell>
+                          <TableCell className="text-right px-6">
+                            <div className="flex items-center justify-end gap-2">
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="h-8 rounded-lg text-xs font-bold text-blue-600 bg-blue-50 border-blue-100 hover:bg-blue-100 hover:text-blue-700 transition-all border shadow-none px-4"
+                                onClick={() => openPerformanceDialog(item)}
+                              >
+                                Detalhes
+                              </Button>
+                              <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
+                                  <Button variant="ghost" size="sm" className="h-8 w-8 p-0 text-slate-400 hover:text-slate-600">
+                                    <MoreVertical className="h-4 w-4" />
+                                  </Button>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent align="end" className="w-48 rounded-xl shadow-lg border-slate-100">
+                                  <DropdownMenuItem
+                                    className="text-xs font-bold text-slate-600 focus:bg-slate-50 focus:text-blue-600 cursor-pointer py-2.5 px-3"
+                                    onClick={() => openPricingDialog(item)}
+                                  >
+                                    <DollarSign className="h-3.5 w-3.5 mr-2" />
+                                    Precificação
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                    className="text-xs font-bold text-slate-600 focus:bg-slate-50 focus:text-blue-600 cursor-pointer py-2.5 px-3"
+                                    onClick={() => window.open(item.permalink, '_blank')}
+                                  >
+                                    <ExternalLink className="h-3.5 w-3.5 mr-2" />
+                                    Ver no Mercado Livre
+                                  </DropdownMenuItem>
+                                </DropdownMenuContent>
+                              </DropdownMenu>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
               </div>
             )}
           </div>
 
           {/* Pricing Dialog */}
           <Dialog open={pricingDialogOpen} onOpenChange={setPricingDialogOpen}>
-            <DialogContent className="max-w-2xl">
-              <DialogHeader>
-                <DialogTitle>Precificar Anúncio</DialogTitle>
-                <DialogDescription>
+            <DialogContent className="max-w-lg">
+              <DialogHeader className="pb-2">
+                <DialogTitle className="text-base">Precificar Anúncio</DialogTitle>
+                <DialogDescription className="text-xs line-clamp-1">
                   {selectedItem?.title}
                 </DialogDescription>
               </DialogHeader>
 
-              <div className="space-y-4">
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="cost">Custo (R$)</Label>
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <Label htmlFor="cost" className="text-xs">Custo (R$)</Label>
                     <Input
                       id="cost"
                       type="number"
@@ -762,10 +798,11 @@ export default function ClientePricing() {
                       value={pricingCost}
                       onChange={(e) => setPricingCost(e.target.value)}
                       placeholder="0.00"
+                      className="h-9"
                     />
                   </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="price">Preço de Venda (R$)</Label>
+                  <div className="space-y-1">
+                    <Label htmlFor="price" className="text-xs">Preço de Venda (R$)</Label>
                     <Input
                       id="price"
                       type="number"
@@ -773,6 +810,7 @@ export default function ClientePricing() {
                       value={pricingFinalPrice}
                       onChange={(e) => setPricingFinalPrice(e.target.value)}
                       placeholder="0.00"
+                      className="h-9"
                     />
                   </div>
                 </div>
@@ -780,11 +818,11 @@ export default function ClientePricing() {
                 <Button
                   onClick={handleCalculatePricing}
                   disabled={calculatingPricing || !pricingCost || !pricingFinalPrice}
-                  className="w-full"
+                  className="w-full h-9 text-sm"
                 >
                   {calculatingPricing ? (
                     <>
-                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
                       Calculando...
                     </>
                   ) : (
@@ -793,29 +831,29 @@ export default function ClientePricing() {
                 </Button>
 
                 {pricingResult && (
-                  <div className="space-y-3">
+                  <div className="space-y-2">
                     {/* Custos Section */}
-                    <div className="space-y-2 p-4 rounded-lg bg-muted/50">
-                      <div className="flex justify-between items-center text-sm">
+                    <div className="space-y-1 p-3 rounded-lg bg-muted/50">
+                      <div className="flex justify-between items-center text-xs">
                         <span className="text-muted-foreground">Custo do produto</span>
                         <span className="font-medium">R$ {parseFloat(pricingCost).toFixed(2)}</span>
                       </div>
-                      <div className="flex justify-between items-center text-sm">
+                      <div className="flex justify-between items-center text-xs">
                         <span className="text-muted-foreground">Taxa ML</span>
                         <span className="font-medium">R$ {pricingResult.ml_fee?.toFixed(2) || '0.00'}</span>
                       </div>
-                      <div className="flex justify-between items-center text-sm">
+                      <div className="flex justify-between items-center text-xs">
                         <span className="text-muted-foreground">Imposto ({currentAccount?.tax_rate || 0}%)</span>
                         <span className="font-medium">R$ {pricingResult.tax_amount?.toFixed(2) || '0.00'}</span>
                       </div>
-                      <div className="flex justify-between items-center text-sm">
+                      <div className="flex justify-between items-center text-xs">
                         <span className="text-muted-foreground">Frete</span>
                         <span className="font-medium">R$ {pricingResult.shipping_cost?.toFixed(2) || '0.00'}</span>
                       </div>
-                      <div className="border-t pt-2 mt-2">
+                      <div className="border-t pt-1.5 mt-1.5">
                         <div className="flex justify-between items-center">
-                          <span className="text-base font-semibold text-destructive">Custos totais</span>
-                          <span className="font-bold text-destructive text-lg">
+                          <span className="text-sm font-semibold text-destructive">Custos totais</span>
+                          <span className="font-bold text-destructive">
                             R$ {(parseFloat(pricingCost) + (pricingResult.ml_fee || 0) + (pricingResult.tax_amount || 0) + (pricingResult.shipping_cost || 0)).toFixed(2)}
                           </span>
                         </div>
@@ -823,21 +861,21 @@ export default function ClientePricing() {
                     </div>
 
                     {/* Margem Section */}
-                    <div className="space-y-2 p-4 rounded-lg bg-muted/50">
-                      <div className="flex justify-between items-center text-sm">
+                    <div className="space-y-1 p-3 rounded-lg bg-muted/50">
+                      <div className="flex justify-between items-center text-xs">
                         <span className="text-muted-foreground">Preço de venda</span>
                         <span className="font-medium">R$ {parseFloat(pricingFinalPrice).toFixed(2)}</span>
                       </div>
-                      <div className="border-t pt-2 mt-2">
-                        <div className="flex justify-between items-center mb-2">
-                          <span className="text-base font-semibold text-green-600">Margem de contribuição</span>
-                          <span className="font-bold text-green-600 text-lg">
+                      <div className="border-t pt-1.5 mt-1.5">
+                        <div className="flex justify-between items-center">
+                          <span className="text-sm font-semibold text-green-600">Margem de contribuição</span>
+                          <span className="font-bold text-green-600">
                             R$ {pricingResult.profit?.toFixed(2) || '0.00'}
                           </span>
                         </div>
-                        <div className="flex justify-between items-center">
-                          <span className="text-sm text-muted-foreground">Margem %</span>
-                          <span className={`text-base font-semibold ${(pricingResult.profit_margin || 0) > 10 ? 'text-green-600' : 'text-orange-600'}`}>
+                        <div className="flex justify-between items-center mt-1">
+                          <span className="text-xs text-muted-foreground">Margem %</span>
+                          <span className={`text-sm font-semibold ${(pricingResult.profit_margin || 0) > 10 ? 'text-green-600' : 'text-orange-600'}`}>
                             {pricingResult.profit_margin?.toFixed(1) || '0.0'}%
                           </span>
                         </div>
@@ -847,17 +885,18 @@ export default function ClientePricing() {
                 )}
               </div>
 
-              <DialogFooter>
-                <Button variant="outline" onClick={() => setPricingDialogOpen(false)}>
+              <DialogFooter className="pt-2">
+                <Button variant="outline" size="sm" onClick={() => setPricingDialogOpen(false)}>
                   Cancelar
                 </Button>
                 <Button
+                  size="sm"
                   onClick={handleSavePricing}
                   disabled={savingPricing || !pricingResult}
                 >
                   {savingPricing ? (
                     <>
-                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
                       Salvando...
                     </>
                   ) : (
@@ -867,8 +906,118 @@ export default function ClientePricing() {
               </DialogFooter>
             </DialogContent>
           </Dialog>
+
+          {/* Performance (Quality) Dialog */}
+          <Dialog open={performanceDialogOpen} onOpenChange={setPerformanceDialogOpen}>
+            <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl border-none shadow-2xl p-0">
+              <div className="bg-gradient-to-br from-blue-600 to-indigo-700 p-8 text-white relative overflow-hidden">
+                <div className="absolute top-0 right-0 p-8 opacity-10">
+                  <BarChart3 className="h-24 w-24" />
+                </div>
+                <Badge className="bg-white/20 text-white border-white/30 mb-4 hover:bg-white/30 backdrop-blur-sm shadow-none">
+                  Qualidade do Anúncio
+                </Badge>
+                <DialogTitle className="text-3xl font-black mb-2 leading-tight">
+                  {selectedItem?.title}
+                </DialogTitle>
+                <div className="flex items-center gap-4 mt-6">
+                  <div className="flex flex-col">
+                    <span className="text-blue-100 text-[10px] font-bold uppercase tracking-wider mb-1">Score Atual</span>
+                    <div className="flex items-end gap-1">
+                      <span className="text-4xl font-black">{performanceData?.score ?? '--'}</span>
+                      <span className="text-xl font-bold mb-1">%</span>
+                    </div>
+                  </div>
+                  <div className="w-px h-10 bg-white/20" />
+                  <div className="flex flex-col">
+                    <span className="text-blue-100 text-[10px] font-bold uppercase tracking-wider mb-1">Nível</span>
+                    <span className="text-xl font-black uppercase tracking-tight">{performanceData?.level_wording ?? performanceData?.level ?? '--'}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-8">
+                {loadingPerformance ? (
+                  <div className="flex flex-col items-center justify-center py-12">
+                    <Loader2 className="h-10 w-10 animate-spin text-blue-600 mb-4" />
+                    <p className="text-slate-500 font-bold uppercase text-[11px] tracking-widest">Analisando detalhes...</p>
+                  </div>
+                ) : performanceData ? (
+                  <div className="space-y-8">
+                    {/* Objetivos Pendentes */}
+                    <div>
+                      <h4 className="text-slate-900 font-black text-lg mb-4 flex items-center gap-2">
+                        <AlertTriangle className="h-5 w-5 text-orange-500" />
+                        O que você precisa melhorar
+                      </h4>
+                      <div className="grid gap-3">
+                        {performanceData.buckets?.map((bucket: any) => (
+                          bucket.variables?.filter((v: any) => v.status === 'PENDING').map((variable: any) => (
+                            variable.rules?.filter((r: any) => r.status === 'PENDING').map((rule: any) => (
+                              <Card key={rule.key} className="border-slate-100 bg-slate-50/50 hover:bg-white hover:border-blue-100 transition-all cursor-default overflow-hidden group">
+                                <CardContent className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                                  <div className="flex flex-col gap-1">
+                                    <span className="text-[10px] font-black text-blue-600 uppercase tracking-tighter">{bucket.title} — {variable.title}</span>
+                                    <p className="text-slate-700 font-bold text-sm leading-snug group-hover:text-slate-900">{rule.wordings?.title}</p>
+                                  </div>
+                                  <Button
+                                    size="sm"
+                                    className="h-9 px-4 rounded-xl bg-white text-blue-600 border border-blue-100 hover:bg-blue-600 hover:text-white hover:border-blue-600 transition-all font-bold text-xs shadow-sm"
+                                    onClick={() => window.open(rule.wordings?.link, '_blank')}
+                                  >
+                                    <ExternalLink className="h-3 w-3 mr-2" />
+                                    {rule.wordings?.label || 'Resolver agora'}
+                                  </Button>
+                                </CardContent>
+                              </Card>
+                            ))
+                          ))
+                        ))}
+                        {(!performanceData.buckets || performanceData.buckets.every((b: any) => b.status === 'COMPLETED')) && (
+                          <div className="bg-emerald-50 border border-emerald-100 p-6 rounded-2xl flex flex-col items-center text-center">
+                            <CheckCircle2 className="h-12 w-12 text-emerald-500 mb-3" />
+                            <p className="text-emerald-900 font-black text-lg">Seu anúncio é impecável!</p>
+                            <p className="text-emerald-700 text-sm font-medium">Todos os objetivos de qualidade foram atingidos.</p>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Objetivos Concluídos (Resumo) */}
+                    <div className="pt-6 border-t border-slate-100">
+                      <h4 className="text-slate-400 font-black text-[11px] uppercase tracking-widest mb-4">Objetivos Concluídos</h4>
+                      <div className="flex flex-wrap gap-2">
+                        {performanceData.buckets?.map((bucket: any) => (
+                          bucket.variables?.filter((v: any) => v.status === 'COMPLETED').map((variable: any) => (
+                            <Badge key={variable.key} className="bg-slate-100 text-slate-500 border-none shadow-none font-bold py-1 px-3">
+                              <CheckCircle2 className="h-3 w-3 mr-2 text-emerald-500" />
+                              {variable.title}
+                            </Badge>
+                          ))
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="text-center py-12">
+                    <p className="text-slate-400 font-bold">Nenhum dado detalhado encontrado para este anúncio.</p>
+                  </div>
+                )}
+              </div>
+
+              <DialogFooter className="p-6 bg-slate-50 border-t border-slate-100 rounded-b-2xl">
+                <Button
+                  variant="ghost"
+                  onClick={() => setPerformanceDialogOpen(false)}
+                  className="font-bold text-slate-500 hover:text-slate-900"
+                >
+                  Fechar Painel
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
         </div>
       </div>
-    </SidebarProvider>
+    </>
   );
 }

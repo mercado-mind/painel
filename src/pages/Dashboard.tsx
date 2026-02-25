@@ -2,8 +2,7 @@ import { TaskTypeSelector } from "@/components/TaskTypeSelector";
 import { MarketResearchTypeSelector } from "@/components/MarketResearchTypeSelector";
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { AppSidebar } from "@/components/AppSidebar";
-import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
+import { SidebarTrigger } from "@/components/ui/sidebar";
 import { useAuth } from "@/hooks/useAuth";
 import { useDashboardCache } from "@/hooks/useDashboardCache";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -378,183 +377,183 @@ export default function Dashboard() {
   const formatDate = (t: string | null) => t ? new Date(parseInt(t)).toLocaleDateString("pt-BR") : "-";
 
   return (
-    <SidebarProvider>
-      <div className="flex min-h-screen w-full">
-        <AppSidebar />
-        <main className="flex-1 p-6">
-          {role === "cliente" && dashboardLoading && (
-            <div className="flex items-center justify-center h-[calc(100vh-3rem)]">
-              <div className="text-center space-y-4">
-                <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto"></div>
-                <p className="text-muted-foreground">Carregando seus dados...</p>
+    <>
+      <main className="flex-1 p-6 overflow-auto">
+        {role === "cliente" && dashboardLoading && (
+          <div className="flex items-center justify-center h-[calc(100vh-3rem)]">
+            <div className="text-center space-y-4">
+              <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto"></div>
+              <p className="text-muted-foreground">Carregando seus dados...</p>
+            </div>
+          </div>
+        )}
+        {(role !== "cliente" || !dashboardLoading) && (
+          <>
+            <div className="mb-6 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-4"><SidebarTrigger /><h1 className="text-lg font-semibold">{role === "cliente" ? "Tarefas" : "Dashboard"}</h1></div>
+              <div className="flex items-center gap-2">
+                {selectedClientId && selectedClientId !== "todos" && demandaAnuncioListId && (
+                  <>
+                    <Button variant="default" size="sm" onClick={() => setTaskTypeSelectorOpen(true)}><Plus className="h-4 w-4 mr-2" />Criar tarefa</Button>
+                    <Button variant="outline" size="sm" onClick={() => {
+                      if (role === "cliente") refetchDashboard();
+                      else loadTasksForClient(clients.find(c => c.id === selectedClientId), showAllTasks);
+                      toast.success("Tarefas recarregadas");
+                    }}><RefreshCw className="h-4 w-4 mr-2" />Recarregar</Button>
+                  </>
+                )}
+                {selectedClientId === "todos" && role !== "cliente" && (
+                  <Button variant="outline" size="sm" onClick={() => { loadAllClientsTasksWithClients(clients); toast.success("Tarefas recarregadas"); }}><RefreshCw className="h-4 w-4 mr-2" />Recarregar</Button>
+                )}
               </div>
             </div>
-          )}
-          {(role !== "cliente" || !dashboardLoading) && (
-            <>
-              <div className="mb-6 flex items-center justify-between gap-4">
-                <div className="flex items-center gap-4"><SidebarTrigger /></div>
-                <div className="flex items-center gap-2">
-                  {selectedClientId && selectedClientId !== "todos" && demandaAnuncioListId && (
-                    <>
-                      <Button variant="default" size="sm" onClick={() => setTaskTypeSelectorOpen(true)}><Plus className="h-4 w-4 mr-2" />Criar tarefa</Button>
-                      <Button variant="outline" size="sm" onClick={() => {
-                        if (role === "cliente") refetchDashboard();
-                        else loadTasksForClient(clients.find(c => c.id === selectedClientId), showAllTasks);
-                        toast.success("Tarefas recarregadas");
-                      }}><RefreshCw className="h-4 w-4 mr-2" />Recarregar</Button>
-                    </>
-                  )}
-                  {selectedClientId === "todos" && role !== "cliente" && (
-                    <Button variant="outline" size="sm" onClick={() => { loadAllClientsTasksWithClients(clients); toast.success("Tarefas recarregadas"); }}><RefreshCw className="h-4 w-4 mr-2" />Recarregar</Button>
-                  )}
-                </div>
-              </div>
 
-              {role !== "cliente" && (
-                <Card className="mb-6">
-                  <CardHeader><CardTitle>Selecionar Cliente</CardTitle></CardHeader>
-                  <CardContent>
-                    <Select value={selectedClientId} onValueChange={handleClientChange}>
-                      <SelectTrigger className="w-full"><SelectValue placeholder="Selecione um cliente" /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="todos">Todos os Clientes</SelectItem>
-                        {clients.map(c => <SelectItem key={c.id} value={c.id}>{c.client_name}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
-                  </CardContent>
-                </Card>
-              )}
+            {role !== "cliente" && (
+              <Card className="mb-6">
+                <CardHeader><CardTitle>Selecionar Cliente</CardTitle></CardHeader>
+                <CardContent>
+                  <Select value={selectedClientId} onValueChange={handleClientChange}>
+                    <SelectTrigger className="w-full"><SelectValue placeholder="Selecione um cliente" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="todos">Todos os Clientes</SelectItem>
+                      {clients.map(c => <SelectItem key={c.id} value={c.id}>{c.client_name}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </CardContent>
+              </Card>
+            )}
 
-              {selectedClientId && (
-                <>
-                  {clientData.data_inicio && resetInfo && (
-                    <Card className="mb-4 border-primary/20 bg-primary/5">
-                      <CardContent className="p-4">
-                        <div className="flex items-center gap-2 text-sm">
-                          <Calendar className="h-4 w-4 text-primary" />
-                          <div className="flex-1"><p className="font-medium">Período Atual de Contabilização</p><p className="text-muted-foreground">De {resetInfo.currentPeriodStart} até {resetInfo.nextReset}</p></div>
-                        </div>
-                      </CardContent>
-                    </Card>
-                  )}
-                  <div className="grid gap-4 md:grid-cols-2 mb-6">
-                    <Card>
-                      <CardHeader className="pb-2"><CardTitle className="text-sm font-medium">Anúncios</CardTitle></CardHeader>
-                      <CardContent>
-                        {((showAllTasks && calculatedTotals) || selectedClientId === "todos") ? (
-                          <>
-                            <div className="text-sm text-muted-foreground mb-1">Total Esperado: <strong>{selectedClientId === "todos" ? clientData.anuncios : calculatedTotals?.anuncios}</strong></div>
-                            <div className="text-2xl font-bold">{metrics.anunciosCriados} / {selectedClientId === "todos" ? clientData.anuncios : calculatedTotals?.anuncios}</div>
-                            <Progress value={Math.min(100, (metrics.anunciosCriados / (selectedClientId === "todos" ? clientData.anuncios : (calculatedTotals?.anuncios || 1))) * 100)} className="mt-2" />
-                          </>
-                        ) : (
-                          <>
-                            <div className="text-2xl font-bold">{metrics.anunciosCriados} / {clientData.anuncios}</div>
-                            <Progress value={Math.min(100, (metrics.anunciosCriados / (clientData.anuncios || 1)) * 100)} className="mt-2" />
-                            <p className="text-xs text-muted-foreground mt-2">{clientData.anuncios - metrics.anunciosCriados} restantes</p>
-                          </>
-                        )}
-                      </CardContent>
-                    </Card>
-                    <Card>
-                      <CardHeader className="pb-2"><CardTitle className="text-sm font-medium">Pesquisa de Mercado</CardTitle></CardHeader>
-                      <CardContent>
-                        {((showAllTasks && calculatedTotals) || selectedClientId === "todos") ? (
-                          <>
-                            <div className="text-sm text-muted-foreground mb-1">Total Esperado: <strong>{selectedClientId === "todos" ? clientData.pesquisa_mercado : calculatedTotals?.pesquisaMercado}</strong></div>
-                            <div className="text-2xl font-bold">{metrics.pesquisaFeita} / {selectedClientId === "todos" ? clientData.pesquisa_mercado : calculatedTotals?.pesquisaMercado}</div>
-                            <Progress value={Math.min(100, (metrics.pesquisaFeita / (selectedClientId === "todos" ? clientData.pesquisa_mercado : (calculatedTotals?.pesquisaMercado || 1))) * 100)} className="mt-2" />
-                          </>
-                        ) : (
-                          <>
-                            <div className="text-2xl font-bold">{metrics.pesquisaFeita} / {clientData.pesquisa_mercado}</div>
-                            <Progress value={Math.min(100, (metrics.pesquisaFeita / (clientData.pesquisa_mercado || 1)) * 100)} className="mt-2" />
-                            <p className="text-xs text-muted-foreground mt-2">{clientData.pesquisa_mercado - metrics.pesquisaFeita} restantes</p>
-                          </>
-                        )}
-                      </CardContent>
-                    </Card>
-                  </div>
-                  <Card className="mb-6">
-                    <CardHeader><CardTitle className="text-base">Resumo de Tarefas</CardTitle></CardHeader>
-                    <CardContent>
-                      <div className="grid grid-cols-3 gap-4">
-                        <div className="text-center"><p className="text-2xl font-bold text-primary">{taskCounts.total}</p><p className="text-xs text-muted-foreground">Total</p></div>
-                        <div className="text-center"><p className="text-2xl font-bold text-green-600">{taskCounts.completed}</p><p className="text-xs text-muted-foreground">Concluídas</p></div>
-                        <div className="text-center"><p className="text-2xl font-bold text-orange-600">{taskCounts.open}</p><p className="text-xs text-muted-foreground">Em Aberto</p></div>
+            {selectedClientId && (
+              <>
+                {clientData.data_inicio && resetInfo && (
+                  <Card className="mb-4 border-primary/20 bg-primary/5">
+                    <CardContent className="p-4">
+                      <div className="flex items-center gap-2 text-sm">
+                        <Calendar className="h-4 w-4 text-primary" />
+                        <div className="flex-1"><p className="font-medium">Período Atual de Contabilização</p><p className="text-muted-foreground">De {resetInfo.currentPeriodStart} até {resetInfo.nextReset}</p></div>
                       </div>
                     </CardContent>
                   </Card>
-                </>
-              )}
-
-              <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-                <TabsList className="mb-4">
-                  <TabsTrigger value="todas">Todas as Tarefas</TabsTrigger>
-                  <TabsTrigger value="pesquisa">Pesquisa de Mercado</TabsTrigger>
-                </TabsList>
-                <TabsContent value="todas">
-                  {selectedClientId && (
-                    <Card className="mb-6">
-                      <CardHeader className="flex flex-row items-center justify-between">
-                        <CardTitle className="text-base">{showAllTasks ? "Filtrar por Período" : "Tarefas do Ciclo Atual"}</CardTitle>
-                        <Button variant={showAllTasks ? "default" : "outline"} size="sm" onClick={toggleShowAllTasks}>{showAllTasks ? "Voltar ao Ciclo" : "Ver Todas as Tarefas"}</Button>
-                      </CardHeader>
-                      {showAllTasks && (
-                        <CardContent>
-                          <div className="grid gap-4 md:grid-cols-2">
-                            <div className="space-y-2"><Label>Data Inicial</Label><Input type="date" value={dateFilter.start} onChange={e => setDateFilter(p => ({ ...p, start: e.target.value }))} /></div>
-                            <div className="space-y-2"><Label>Data Final</Label><Input type="date" value={dateFilter.end} onChange={e => setDateFilter(p => ({ ...p, end: e.target.value }))} /></div>
-                          </div>
-                        </CardContent>
+                )}
+                <div className="grid gap-4 md:grid-cols-2 mb-6">
+                  <Card>
+                    <CardHeader className="pb-2"><CardTitle className="text-sm font-medium">Anúncios</CardTitle></CardHeader>
+                    <CardContent>
+                      {((showAllTasks && calculatedTotals) || selectedClientId === "todos") ? (
+                        <>
+                          <div className="text-sm text-muted-foreground mb-1">Total Esperado: <strong>{selectedClientId === "todos" ? clientData.anuncios : calculatedTotals?.anuncios}</strong></div>
+                          <div className="text-2xl font-bold">{metrics.anunciosCriados} / {selectedClientId === "todos" ? clientData.anuncios : calculatedTotals?.anuncios}</div>
+                          <Progress value={Math.min(100, (metrics.anunciosCriados / (selectedClientId === "todos" ? clientData.anuncios : (calculatedTotals?.anuncios || 1))) * 100)} className="mt-2" />
+                        </>
+                      ) : (
+                        <>
+                          <div className="text-2xl font-bold">{metrics.anunciosCriados} / {clientData.anuncios}</div>
+                          <Progress value={Math.min(100, (metrics.anunciosCriados / (clientData.anuncios || 1)) * 100)} className="mt-2" />
+                          <p className="text-xs text-muted-foreground mt-2">{clientData.anuncios - metrics.anunciosCriados} restantes</p>
+                        </>
                       )}
-                    </Card>
-                  )}
-                  {loading ? <div className="space-y-4">{[1, 2, 3].map(i => <Card key={i}><CardContent className="p-6"><Skeleton className="h-6 w-3/4 mb-2" /><Skeleton className="h-4 w-1/2" /></CardContent></Card>)}</div>
-                    : (filteredTasks.filter(t => !t.tags?.some(tag => tag.name.toLowerCase().includes("pesquisa de mercado"))).length > 0 ? (
-                      <div className="grid gap-3">
-                        {filteredTasks.filter(t => !t.tags?.some(tag => tag.name.toLowerCase().includes("pesquisa de mercado"))).map(task => (
-                          <Card key={task.id} className="hover:shadow-md transition-shadow">
-                            <CardContent className="p-4">
-                              <div className="flex items-start justify-between gap-4 mb-3">
-                                <div className="flex-1">
-                                  <h3 className="font-medium text-sm leading-tight mb-2">{task.name}</h3>
-                                  <div className="flex flex-wrap items-center gap-2"><Badge variant="outline" className="text-xs">{task.list?.name}</Badge><Badge variant="secondary" className="text-xs">ID: {task.id}</Badge></div>
-                                </div>
-                                {task.status ? <Badge style={{ backgroundColor: task.status.color, color: '#fff' }}>{task.status.status}</Badge> : <Badge variant="outline">Sem status</Badge>}
+                    </CardContent>
+                  </Card>
+                  <Card>
+                    <CardHeader className="pb-2"><CardTitle className="text-sm font-medium">Pesquisa de Mercado</CardTitle></CardHeader>
+                    <CardContent>
+                      {((showAllTasks && calculatedTotals) || selectedClientId === "todos") ? (
+                        <>
+                          <div className="text-sm text-muted-foreground mb-1">Total Esperado: <strong>{selectedClientId === "todos" ? clientData.pesquisa_mercado : calculatedTotals?.pesquisaMercado}</strong></div>
+                          <div className="text-2xl font-bold">{metrics.pesquisaFeita} / {selectedClientId === "todos" ? clientData.pesquisa_mercado : calculatedTotals?.pesquisaMercado}</div>
+                          <Progress value={Math.min(100, (metrics.pesquisaFeita / (selectedClientId === "todos" ? clientData.pesquisa_mercado : (calculatedTotals?.pesquisaMercado || 1))) * 100)} className="mt-2" />
+                        </>
+                      ) : (
+                        <>
+                          <div className="text-2xl font-bold">{metrics.pesquisaFeita} / {clientData.pesquisa_mercado}</div>
+                          <Progress value={Math.min(100, (metrics.pesquisaFeita / (clientData.pesquisa_mercado || 1)) * 100)} className="mt-2" />
+                          <p className="text-xs text-muted-foreground mt-2">{clientData.pesquisa_mercado - metrics.pesquisaFeita} restantes</p>
+                        </>
+                      )}
+                    </CardContent>
+                  </Card>
+                </div>
+                <Card className="mb-6">
+                  <CardHeader><CardTitle className="text-base">Resumo de Tarefas</CardTitle></CardHeader>
+                  <CardContent>
+                    <div className="grid grid-cols-3 gap-4">
+                      <div className="text-center"><p className="text-2xl font-bold text-primary">{taskCounts.total}</p><p className="text-xs text-muted-foreground">Total</p></div>
+                      <div className="text-center"><p className="text-2xl font-bold text-green-600">{taskCounts.completed}</p><p className="text-xs text-muted-foreground">Concluídas</p></div>
+                      <div className="text-center"><p className="text-2xl font-bold text-orange-600">{taskCounts.open}</p><p className="text-xs text-muted-foreground">Em Aberto</p></div>
+                    </div>
+                  </CardContent>
+                </Card>
+              </>
+            )}
+
+            <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+              <TabsList className="mb-4">
+                <TabsTrigger value="todas">Todas as Tarefas</TabsTrigger>
+                <TabsTrigger value="pesquisa">Pesquisa de Mercado</TabsTrigger>
+              </TabsList>
+              <TabsContent value="todas">
+                {selectedClientId && (
+                  <Card className="mb-6">
+                    <CardHeader className="flex flex-row items-center justify-between">
+                      <CardTitle className="text-base">{showAllTasks ? "Filtrar por Período" : "Tarefas do Ciclo Atual"}</CardTitle>
+                      <Button variant={showAllTasks ? "default" : "outline"} size="sm" onClick={toggleShowAllTasks}>{showAllTasks ? "Voltar ao Ciclo" : "Ver Todas as Tarefas"}</Button>
+                    </CardHeader>
+                    {showAllTasks && (
+                      <CardContent>
+                        <div className="grid gap-4 md:grid-cols-2">
+                          <div className="space-y-2"><Label>Data Inicial</Label><Input type="date" value={dateFilter.start} onChange={e => setDateFilter(p => ({ ...p, start: e.target.value }))} /></div>
+                          <div className="space-y-2"><Label>Data Final</Label><Input type="date" value={dateFilter.end} onChange={e => setDateFilter(p => ({ ...p, end: e.target.value }))} /></div>
+                        </div>
+                      </CardContent>
+                    )}
+                  </Card>
+                )}
+                {loading ? <div className="space-y-4">{[1, 2, 3].map(i => <Card key={i}><CardContent className="p-6"><Skeleton className="h-6 w-3/4 mb-2" /><Skeleton className="h-4 w-1/2" /></CardContent></Card>)}</div>
+                  : (filteredTasks.filter(t => !t.tags?.some(tag => tag.name.toLowerCase().includes("pesquisa de mercado"))).length > 0 ? (
+                    <div className="grid gap-3">
+                      {filteredTasks.filter(t => !t.tags?.some(tag => tag.name.toLowerCase().includes("pesquisa de mercado"))).map(task => (
+                        <Card key={task.id} className="hover:shadow-md transition-shadow">
+                          <CardContent className="p-4">
+                            <div className="flex items-start justify-between gap-4 mb-3">
+                              <div className="flex-1">
+                                <h3 className="font-medium text-sm leading-tight mb-2">{task.name}</h3>
+                                <div className="flex flex-wrap items-center gap-2"><Badge variant="outline" className="text-xs">{task.list?.name}</Badge><Badge variant="secondary" className="text-xs">ID: {task.id}</Badge></div>
                               </div>
-                              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
-                                <div><p className="text-muted-foreground mb-1">Criação</p><p className="font-medium">{formatDate(task.date_created)}</p></div>
-                                <div><p className="text-muted-foreground mb-1">Entrega</p><p className="font-medium">{formatDate(task.due_date)}</p></div>
-                                <div><p className="text-muted-foreground mb-1">Conclusão</p><p className="font-medium">{formatDate(task.date_done)}</p></div>
-                                <div><p className="text-muted-foreground mb-1">Responsável</p><p className="font-medium">{task.assignees?.[0]?.username || "-"}</p></div>
-                              </div>
-                            </CardContent>
-                          </Card>
-                        ))}
-                      </div>
-                    ) : <Card><CardContent className="p-6 text-center text-muted-foreground">{!showAllTasks ? "Nenhuma tarefa encontrada neste período." : "Nenhuma tarefa encontrada."}</CardContent></Card>)}
-                </TabsContent>
-                <TabsContent value="pesquisa">
-                  <MarketResearchTab tasks={tasks} dataInicio={clientData.data_inicio} />
-                </TabsContent>
-              </Tabs>
-            </>
-          )}
-        </main>
-        <TaskTypeSelector
-          open={taskTypeSelectorOpen}
-          onOpenChange={setTaskTypeSelectorOpen}
-          onSelectAnuncio={() => setCreateAnuncioOpen(true)}
-          onSelectPesquisa={() => setMarketResearchTypeSelectorOpen(true)}
-          onSelectGeral={() => setCreateGeneralOpen(true)}
-          isMarketResearchEnabled={isMarketResearchEnabled}
-        />
-        <MarketResearchTypeSelector open={marketResearchTypeSelectorOpen} onOpenChange={setMarketResearchTypeSelectorOpen} onSelectType={t => { setSelectedResearchType(t); setCreateMarketResearchOpen(true); }} />
-        {demandaAnuncioListId && <CreateTaskDialog listId={demandaAnuncioListId} ownerId={selectedClientId} onTaskCreated={() => loadTasksForClient(clients.find(c => c.id === selectedClientId), showAllTasks)} open={createAnuncioOpen} onOpenChange={setCreateAnuncioOpen} />}
-        {demandaGeraisListId && <CreateMarketResearchDialog listId={demandaGeraisListId} ownerId={selectedClientId} onTaskCreated={() => loadTasksForClient(clients.find(c => c.id === selectedClientId), showAllTasks)} open={createMarketResearchOpen} onOpenChange={setCreateMarketResearchOpen} researchType={selectedResearchType} />}
-        {demandaGeraisListId && (
+                              {task.status ? <Badge style={{ backgroundColor: task.status.color, color: '#fff' }}>{task.status.status}</Badge> : <Badge variant="outline">Sem status</Badge>}
+                            </div>
+                            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                              <div><p className="text-muted-foreground mb-1">Criação</p><p className="font-medium">{formatDate(task.date_created)}</p></div>
+                              <div><p className="text-muted-foreground mb-1">Entrega</p><p className="font-medium">{formatDate(task.due_date)}</p></div>
+                              <div><p className="text-muted-foreground mb-1">Conclusão</p><p className="font-medium">{formatDate(task.date_done)}</p></div>
+                              <div><p className="text-muted-foreground mb-1">Responsável</p><p className="font-medium">{task.assignees?.[0]?.username || "-"}</p></div>
+                            </div>
+                          </CardContent>
+                        </Card>
+                      ))}
+                    </div>
+                  ) : <Card><CardContent className="p-6 text-center text-muted-foreground">{!showAllTasks ? "Nenhuma tarefa encontrada neste período." : "Nenhuma tarefa encontrada."}</CardContent></Card>)}
+              </TabsContent>
+              <TabsContent value="pesquisa">
+                <MarketResearchTab tasks={tasks} dataInicio={clientData.data_inicio} />
+              </TabsContent>
+            </Tabs>
+          </>
+        )}
+      </main>
+
+      <TaskTypeSelector
+        open={taskTypeSelectorOpen}
+        onOpenChange={setTaskTypeSelectorOpen}
+        onSelectAnuncio={() => setCreateAnuncioOpen(true)}
+        onSelectPesquisa={() => setMarketResearchTypeSelectorOpen(true)}
+        onSelectGeral={() => setCreateGeneralOpen(true)}
+        isMarketResearchEnabled={isMarketResearchEnabled}
+      />
+      <MarketResearchTypeSelector open={marketResearchTypeSelectorOpen} onOpenChange={setMarketResearchTypeSelectorOpen} onSelectType={t => { setSelectedResearchType(t); setCreateMarketResearchOpen(true); }} />
+      {demandaAnuncioListId && <CreateTaskDialog listId={demandaAnuncioListId} ownerId={selectedClientId} onTaskCreated={() => loadTasksForClient(clients.find(c => c.id === selectedClientId), showAllTasks)} open={createAnuncioOpen} onOpenChange={setCreateAnuncioOpen} />}
+      {demandaGeraisListId && <CreateMarketResearchDialog listId={demandaGeraisListId} ownerId={selectedClientId} onTaskCreated={() => loadTasksForClient(clients.find(c => c.id === selectedClientId), showAllTasks)} open={createMarketResearchOpen} onOpenChange={setCreateMarketResearchOpen} researchType={selectedResearchType} />}
+      {
+        demandaGeraisListId && (
           <CreateGeneralTaskDialog
             listId={demandaGeraisListId}
             owner_id={selectedClientId}
@@ -565,8 +564,8 @@ export default function Dashboard() {
             open={createGeneralOpen}
             onOpenChange={setCreateGeneralOpen}
           />
-        )}
-      </div>
-    </SidebarProvider>
+        )
+      }
+    </>
   );
 }

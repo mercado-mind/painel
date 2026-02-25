@@ -12,6 +12,7 @@ interface ListingItem {
   status?: string;
   sku?: string;
   permalink?: string;
+  available_quantity?: number;
 }
 
 interface PricingData {
@@ -111,12 +112,22 @@ export const usePricingCache = (userId: string | null, role: string | null, enab
         pricingMap[item.item_id] = item;
       });
 
-      return {
+      const result = {
         listings: itemsWithPrices,
         linkedOwnerId,
         currentAccount,
         itemPricingData: pricingMap,
       };
+
+      // Store in localStorage for faster subsequent loads
+      localStorage.setItem(`pricing_cache_${userId}`, JSON.stringify(result));
+
+      return result;
+    },
+    placeholderData: (previousData) => {
+      if (previousData) return previousData;
+      const cached = localStorage.getItem(`pricing_cache_${userId}`);
+      return cached ? JSON.parse(cached) : undefined;
     },
     enabled: enabled && !!userId && role === "cliente",
     staleTime: 5 * 60 * 1000, // 5 minutes

@@ -20,7 +20,6 @@ import { Loader2, ShoppingBag, CheckCircle, XCircle, AlertCircle, LogOut, Copy, 
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
-import { AppSidebar } from "@/components/AppSidebar";
 import { AccountSwitcher } from "@/components/AccountSwitcher";
 import { AnunciosPromocoes } from "@/components/AnunciosPromocoes";
 import { Clientes } from "@/components/Clientes";
@@ -376,9 +375,8 @@ const Index = () => {
   const currentTab = searchParams.get("tab") || "operador";
 
   return (
-    <SidebarProvider>
-      <div className="min-h-screen flex w-full bg-background">
-        <AppSidebar />
+    <>
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
 
         <div className="flex-1 flex flex-col">
           <div className="border-b bg-card/50 backdrop-blur-sm sticky top-0 z-50 shadow-soft">
@@ -785,7 +783,7 @@ const Index = () => {
           </div>
         </div>
       </div>
-    </SidebarProvider>
+    </>
   );
 };
 

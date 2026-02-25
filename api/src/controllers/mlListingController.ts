@@ -132,6 +132,7 @@ export class MLListingController {
                             date_created: itemData.date_created,
                             catalog_listing: itemData.catalog_listing || false,
                             permalink: itemData.permalink || `https://produto.mercadolivre.com.br/MLB-${itemData.id}`,
+                            available_quantity: itemData.available_quantity ?? 0,
                         });
                     } catch (error: any) {
                         console.error(`Erro ao processar item:`, error.message);
@@ -317,6 +318,68 @@ export class MLListingController {
             return res.status(err.response?.status || 500).json({
                 error: errorMessage,
                 details: mlData
+            });
+        }
+    }
+
+    /**
+     * GET /api/ml/listings/performance/:itemId
+     * Busca a qualidade de um anúncio
+     */
+    async getItemPerformance(req: AuthenticatedRequest, res: Response) {
+        try {
+            const userId = req.user!.id;
+            const itemId = req.params.itemId;
+            const ownerId = req.query.owner_id as string;
+
+            if (!ownerId || !itemId) {
+                return res.status(400).json({ error: "owner_id e itemId são obrigatórios" });
+            }
+
+            const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
+
+            const response = await axios.get(`https://api.mercadolibre.com/item/${itemId}/performance`, {
+                headers: { Authorization: `Bearer ${accessToken}` }
+            });
+
+            return res.json(response.data);
+
+        } catch (error: any) {
+            console.error("[MLListingController] Erro ao buscar performance:", error.response?.data || error.message);
+            return res.status(error.response?.status || 500).json({
+                error: "Erro ao buscar qualidade do anúncio",
+                details: error.response?.data
+            });
+        }
+    }
+
+    /**
+     * GET /api/ml/listings/experience/:itemId
+     * Busca a experiência de compra de um anúncio
+     */
+    async getItemExperience(req: AuthenticatedRequest, res: Response) {
+        try {
+            const userId = req.user!.id;
+            const itemId = req.params.itemId;
+            const ownerId = req.query.owner_id as string;
+
+            if (!ownerId || !itemId) {
+                return res.status(400).json({ error: "owner_id e itemId são obrigatórios" });
+            }
+
+            const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
+
+            const response = await axios.get(`https://api.mercadolibre.com/reputation/items/${itemId}/purchase_experience/integrators`, {
+                headers: { Authorization: `Bearer ${accessToken}` }
+            });
+
+            return res.json(response.data);
+
+        } catch (error: any) {
+            console.error("[MLListingController] Erro ao buscar experiência:", error.response?.data || error.message);
+            return res.status(error.response?.status || 500).json({
+                error: "Erro ao buscar experiência de compra",
+                details: error.response?.data
             });
         }
     }

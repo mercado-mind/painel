@@ -30,6 +30,12 @@ router.post("/listings/duplicate", (req, res) => listingController.duplicateItem
 // GET /api/ml/listings/details/:itemId
 router.get("/listings/details/:itemId", (req, res) => listingController.getItemDetails(req as AuthenticatedRequest, res));
 
+// GET /api/ml/listings/performance/:itemId
+router.get("/listings/performance/:itemId", (req, res) => listingController.getItemPerformance(req as AuthenticatedRequest, res));
+
+// GET /api/ml/listings/experience/:itemId
+router.get("/listings/experience/:itemId", (req, res) => listingController.getItemExperience(req as AuthenticatedRequest, res));
+
 // PUT /api/ml/listings/:itemId - Editar anúncio
 router.put("/listings/:itemId", (req, res) => listingController.editItem(req as AuthenticatedRequest, res));
 
