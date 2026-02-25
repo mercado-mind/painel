@@ -1,7 +1,6 @@
 import { useState, useEffect } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { SidebarProvider } from "@/components/ui/sidebar";
-import { AppSidebar } from "@/components/AppSidebar";
+import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -146,10 +145,9 @@ export default function PlanEditor() {
 
     if (structure.length === 0) {
         return (
-            <SidebarProvider>
+            <>
                 <div className="flex min-h-screen w-full bg-[#f8fafc]">
-                    <AppSidebar />
-                    <main className="flex-1 p-4 md:p-8 flex items-center justify-center">
+                    <div className="flex-1 p-4 md:p-8 flex items-center justify-center">
                         <Card className="max-w-md w-full text-center p-8 space-y-6">
                             <div className="p-4 bg-primary/10 rounded-full w-fit mx-auto">
                                 <Layout className="h-10 w-10 text-primary" />
@@ -164,9 +162,9 @@ export default function PlanEditor() {
                                 Configurar Estratégia Padrão
                             </Button>
                         </Card>
-                    </main>
+                    </div>
                 </div>
-            </SidebarProvider>
+            </>
         );
     }
 
@@ -266,10 +264,9 @@ export default function PlanEditor() {
     };
 
     return (
-        <SidebarProvider>
+        <>
             <div className="flex min-h-screen w-full bg-[#f8fafc]">
-                <AppSidebar />
-                <main className="flex-1 p-4 md:p-8">
+                <div className="flex-1 p-4 md:p-8">
                     <div className="max-w-4xl mx-auto space-y-6">
                         <header className="flex items-center justify-between">
                             <Button variant="ghost" onClick={() => navigate("/planos")} className="text-slate-500 hover:text-slate-900">
@@ -378,8 +375,8 @@ export default function PlanEditor() {
                             </div>
                         </div>
                     </div>
-                </main>
+                </div>
             </div>
-        </SidebarProvider>
+        </>
     );
 }

@@ -1,7 +1,6 @@
 import { useState, useEffect } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { SidebarProvider } from "@/components/ui/sidebar";
-import { AppSidebar } from "@/components/AppSidebar";
+import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -300,10 +299,9 @@ export default function TemplateEditor() {
     }
 
     return (
-        <SidebarProvider>
+        <>
             <div className="flex min-h-screen w-full bg-gradient-to-br from-slate-50 to-slate-100">
-                <AppSidebar />
-                <main className="flex-1 p-4 md:p-8 overflow-y-auto">
+                <div className="flex-1 p-4 md:p-8 overflow-y-auto">
                     <div className="max-w-5xl mx-auto space-y-6">
                         <div className="flex items-center justify-between">
                             <Button variant="ghost" onClick={() => navigate("/planos/templates")} className="gap-2">
@@ -468,131 +466,131 @@ export default function TemplateEditor() {
                             </Button>
                         </div>
                     </div>
-                </main>
-            </div>
 
-            {/* Section Dialog */}
-            <Dialog open={isSectionDialogOpen} onOpenChange={setIsSectionDialogOpen}>
-                <DialogContent>
-                    <DialogHeader>
-                        <DialogTitle>{editingSection ? "Editar Seção" : "Nova Seção"}</DialogTitle>
-                        <DialogDescription>
-                            Defina o título da seção do formulário
-                        </DialogDescription>
-                    </DialogHeader>
-                    <div className="space-y-4 py-4">
-                        <div className="space-y-2">
-                            <Label>Título da Seção *</Label>
-                            <Input
-                                value={sectionTitle}
-                                onChange={(e) => setSectionTitle(e.target.value)}
-                                placeholder="Ex: Objetivos Estratégicos"
-                            />
-                        </div>
-                    </div>
-                    <DialogFooter>
-                        <Button variant="outline" onClick={() => setIsSectionDialogOpen(false)}>Cancelar</Button>
-                        <Button onClick={saveSectionDialog}>Salvar</Button>
-                    </DialogFooter>
-                </DialogContent>
-            </Dialog>
-
-            {/* Field Dialog */}
-            <Dialog open={isFieldDialogOpen} onOpenChange={setIsFieldDialogOpen}>
-                <DialogContent className="max-w-2xl">
-                    <DialogHeader>
-                        <DialogTitle>{editingField?.field ? "Editar Campo" : "Novo Campo"}</DialogTitle>
-                        <DialogDescription>
-                            Configure as propriedades do campo
-                        </DialogDescription>
-                    </DialogHeader>
-                    <div className="space-y-4 py-4">
-                        <div className="grid grid-cols-2 gap-4">
-                            <div className="space-y-2">
-                                <Label>Rótulo do Campo *</Label>
-                                <Input
-                                    value={fieldLabel}
-                                    onChange={(e) => setFieldLabel(e.target.value)}
-                                    placeholder="Ex: Meta de Faturamento"
-                                />
+                    {/* Section Dialog */}
+                    <Dialog open={isSectionDialogOpen} onOpenChange={setIsSectionDialogOpen}>
+                        <DialogContent>
+                            <DialogHeader>
+                                <DialogTitle>{editingSection ? "Editar Seção" : "Nova Seção"}</DialogTitle>
+                                <DialogDescription>
+                                    Defina o título da seção do formulário
+                                </DialogDescription>
+                            </DialogHeader>
+                            <div className="space-y-4 py-4">
+                                <div className="space-y-2">
+                                    <Label>Título da Seção *</Label>
+                                    <Input
+                                        value={sectionTitle}
+                                        onChange={(e) => setSectionTitle(e.target.value)}
+                                        placeholder="Ex: Objetivos Estratégicos"
+                                    />
+                                </div>
                             </div>
-                            <div className="space-y-2">
-                                <Label>Tipo de Campo *</Label>
-                                <Select value={fieldType} onValueChange={(v) => setFieldType(v as Field['field_type'])}>
-                                    <SelectTrigger>
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="text">Texto</SelectItem>
-                                        <SelectItem value="number">Número</SelectItem>
-                                        <SelectItem value="textarea">Área de Texto</SelectItem>
-                                        <SelectItem value="select">Seleção</SelectItem>
-                                        <SelectItem value="checkbox">Checkbox</SelectItem>
-                                    </SelectContent>
-                                </Select>
+                            <DialogFooter>
+                                <Button variant="outline" onClick={() => setIsSectionDialogOpen(false)}>Cancelar</Button>
+                                <Button onClick={saveSectionDialog}>Salvar</Button>
+                            </DialogFooter>
+                        </DialogContent>
+                    </Dialog>
+
+                    {/* Field Dialog */}
+                    <Dialog open={isFieldDialogOpen} onOpenChange={setIsFieldDialogOpen}>
+                        <DialogContent className="max-w-2xl">
+                            <DialogHeader>
+                                <DialogTitle>{editingField?.field ? "Editar Campo" : "Novo Campo"}</DialogTitle>
+                                <DialogDescription>
+                                    Configure as propriedades do campo
+                                </DialogDescription>
+                            </DialogHeader>
+                            <div className="space-y-4 py-4">
+                                <div className="grid grid-cols-2 gap-4">
+                                    <div className="space-y-2">
+                                        <Label>Rótulo do Campo *</Label>
+                                        <Input
+                                            value={fieldLabel}
+                                            onChange={(e) => setFieldLabel(e.target.value)}
+                                            placeholder="Ex: Meta de Faturamento"
+                                        />
+                                    </div>
+                                    <div className="space-y-2">
+                                        <Label>Tipo de Campo *</Label>
+                                        <Select value={fieldType} onValueChange={(v) => setFieldType(v as Field['field_type'])}>
+                                            <SelectTrigger>
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="text">Texto</SelectItem>
+                                                <SelectItem value="number">Número</SelectItem>
+                                                <SelectItem value="textarea">Área de Texto</SelectItem>
+                                                <SelectItem value="select">Seleção</SelectItem>
+                                                <SelectItem value="checkbox">Checkbox</SelectItem>
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                </div>
+
+                                <div className="space-y-2">
+                                    <Label>Placeholder (Opcional)</Label>
+                                    <Input
+                                        value={fieldPlaceholder}
+                                        onChange={(e) => setFieldPlaceholder(e.target.value)}
+                                        placeholder="Texto de ajuda no campo"
+                                    />
+                                </div>
+
+                                {(fieldType === 'select' || fieldType === 'checkbox') && (
+                                    <div className="space-y-2">
+                                        <Label>Opções (uma por linha) *</Label>
+                                        <Textarea
+                                            value={fieldOptions}
+                                            onChange={(e) => setFieldOptions(e.target.value)}
+                                            placeholder="Opção 1&#10;Opção 2&#10;Opção 3"
+                                            rows={5}
+                                        />
+                                    </div>
+                                )}
+
+                                <div className="flex items-center space-x-2">
+                                    <input
+                                        type="checkbox"
+                                        id="field-required"
+                                        checked={fieldRequired}
+                                        onChange={(e) => setFieldRequired(e.target.checked)}
+                                        className="rounded"
+                                    />
+                                    <Label htmlFor="field-required" className="cursor-pointer">
+                                        Campo obrigatório
+                                    </Label>
+                                </div>
                             </div>
-                        </div>
+                            <DialogFooter>
+                                <Button variant="outline" onClick={() => setIsFieldDialogOpen(false)}>Cancelar</Button>
+                                <Button onClick={saveFieldDialog}>Salvar Campo</Button>
+                            </DialogFooter>
+                        </DialogContent>
+                    </Dialog>
 
-                        <div className="space-y-2">
-                            <Label>Placeholder (Opcional)</Label>
-                            <Input
-                                value={fieldPlaceholder}
-                                onChange={(e) => setFieldPlaceholder(e.target.value)}
-                                placeholder="Texto de ajuda no campo"
-                            />
-                        </div>
-
-                        {(fieldType === 'select' || fieldType === 'checkbox') && (
-                            <div className="space-y-2">
-                                <Label>Opções (uma por linha) *</Label>
-                                <Textarea
-                                    value={fieldOptions}
-                                    onChange={(e) => setFieldOptions(e.target.value)}
-                                    placeholder="Opção 1&#10;Opção 2&#10;Opção 3"
-                                    rows={5}
-                                />
-                            </div>
-                        )}
-
-                        <div className="flex items-center space-x-2">
-                            <input
-                                type="checkbox"
-                                id="field-required"
-                                checked={fieldRequired}
-                                onChange={(e) => setFieldRequired(e.target.checked)}
-                                className="rounded"
-                            />
-                            <Label htmlFor="field-required" className="cursor-pointer">
-                                Campo obrigatório
-                            </Label>
-                        </div>
-                    </div>
-                    <DialogFooter>
-                        <Button variant="outline" onClick={() => setIsFieldDialogOpen(false)}>Cancelar</Button>
-                        <Button onClick={saveFieldDialog}>Salvar Campo</Button>
-                    </DialogFooter>
-                </DialogContent>
-            </Dialog>
-
-            {/* Delete Confirmation */}
-            <AlertDialog open={!!deleteTarget} onOpenChange={() => setDeleteTarget(null)}>
-                <AlertDialogContent>
-                    <AlertDialogHeader>
-                        <AlertDialogTitle>Confirmar exclusão</AlertDialogTitle>
-                        <AlertDialogDescription>
-                            {deleteTarget?.type === 'section'
-                                ? "Esta ação excluirá a seção e todos os seus campos. Deseja continuar?"
-                                : "Esta ação excluirá este campo. Deseja continuar?"}
-                        </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                        <AlertDialogCancel>Cancelar</AlertDialogCancel>
-                        <AlertDialogAction onClick={handleDelete} className="bg-red-600 hover:bg-red-700">
-                            Excluir
-                        </AlertDialogAction>
-                    </AlertDialogFooter>
-                </AlertDialogContent>
-            </AlertDialog>
-        </SidebarProvider>
+                    {/* Delete Confirmation */}
+                    <AlertDialog open={!!deleteTarget} onOpenChange={() => setDeleteTarget(null)}>
+                        <AlertDialogContent>
+                            <AlertDialogHeader>
+                                <AlertDialogTitle>Confirmar exclusão</AlertDialogTitle>
+                                <AlertDialogDescription>
+                                    {deleteTarget?.type === 'section'
+                                        ? "Esta ação excluirá a seção e todos os seus campos. Deseja continuar?"
+                                        : "Esta ação excluirá este campo. Deseja continuar?"}
+                                </AlertDialogDescription>
+                            </AlertDialogHeader>
+                            <AlertDialogFooter>
+                                <AlertDialogCancel>Cancelar</AlertDialogCancel>
+                                <AlertDialogAction onClick={handleDelete} className="bg-red-600 hover:bg-red-700">
+                                    Excluir
+                                </AlertDialogAction>
+                            </AlertDialogFooter>
+                        </AlertDialogContent>
+                    </AlertDialog>
+                </div >
+            </div >
+        </>
     );
 }

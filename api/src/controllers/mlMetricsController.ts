@@ -15,25 +15,43 @@ export class MLMetricsController {
 
             // 1. Obter tokens válidos
             let targetId = owner_id as string;
+            const { supabase } = await import("../config/supabase");
+            const { data: roleData } = await supabase
+                .from('user_roles')
+                .select('role, linked_owner_id')
+                .eq('user_id', req.user!.id)
+                .single();
 
-            if (targetId === "todos") {
-                return res.status(400).json({ error: "Por favor, selecione um cliente específico para visualizar as métricas." });
+            const isStaff = roleData?.role === 'admin' || roleData?.role === 'funcionario';
+
+            // se for cliente, ele SÓ pode ver as contas vinculadas a ele
+            if (roleData?.role === 'cliente') {
+                if (!roleData.linked_owner_id) {
+                    return res.status(403).json({ error: "Você não tem nenhuma conta vinculada." });
+                }
+
+                // Se o targetId foi fornecido manualmente ou veio do localStorage do admin anterior
+                if (targetId && targetId !== roleData.linked_owner_id) {
+                    // Verificar se o targetId fornecido é na verdade um ID (UUID) de uma conta que pertence ao linked_owner_id
+                    const { data: checkToken } = await supabase
+                        .from('ml_tokens')
+                        .select('id')
+                        .eq('owner_id', roleData.linked_owner_id)
+                        .or(`id.eq.${targetId},owner_id.eq.${targetId}`)
+                        .limit(1);
+
+                    if (!checkToken || checkToken.length === 0) {
+                        console.warn(`[Security] Client ${req.user!.id} tried to access ${targetId} but only has access to ${roleData.linked_owner_id}`);
+                        // Forçar o targetId correto para o cliente
+                        targetId = roleData.linked_owner_id;
+                    }
+                } else if (!targetId) {
+                    targetId = roleData.linked_owner_id;
+                }
             }
 
-            // Se não houver targetId, tentar resolver para o cliente logado
-            if (!targetId) {
-                const { supabase } = await import("../config/supabase");
-                const { data: roleData } = await supabase
-                    .from('user_roles')
-                    .select('role, linked_owner_id')
-                    .eq('user_id', req.user!.id)
-                    .single();
-
-                if (roleData?.role === 'cliente' && roleData.linked_owner_id) {
-                    targetId = roleData.linked_owner_id;
-                } else {
-                    targetId = req.user!.id;
-                }
+            if (!targetId || targetId === "todos") {
+                return res.status(400).json({ error: "Por favor, selecione um cliente específico para visualizar as métricas." });
             }
 
             const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken(req.user!.id, targetId);
@@ -45,9 +63,6 @@ export class MLMetricsController {
                 date_from as string,
                 date_to as string
             );
-
-            // 3. Opcional: Buscar dados de Billing se necessário
-            // const billing = await MLMetricsService.getBillingMetrics(accessToken, mlUserId);
 
             return res.json(metrics);
         } catch (error: any) {
@@ -68,6 +83,36 @@ export class MLMetricsController {
             }
 
             let targetId = owner_id as string;
+
+            const { supabase } = await import("../config/supabase");
+            const { data: roleData } = await supabase
+                .from('user_roles')
+                .select('role, linked_owner_id')
+                .eq('user_id', req.user!.id)
+                .single();
+
+            if (roleData?.role === 'cliente') {
+                if (!roleData.linked_owner_id) {
+                    return res.status(403).json({ error: "Acesso negado." });
+                }
+
+                // Forçar o dono correto se houver tentativa de ver outro
+                if (targetId && targetId !== roleData.linked_owner_id) {
+                    const { data: checkToken } = await supabase
+                        .from('ml_tokens')
+                        .select('id')
+                        .eq('owner_id', roleData.linked_owner_id)
+                        .or(`id.eq.${targetId},owner_id.eq.${targetId}`)
+                        .limit(1);
+
+                    if (!checkToken || checkToken.length === 0) {
+                        targetId = roleData.linked_owner_id;
+                    }
+                } else if (!targetId) {
+                    targetId = roleData.linked_owner_id;
+                }
+            }
+
             if (!targetId || targetId === "todos") {
                 return res.status(400).json({ error: "Selecione um cliente para ver os anúncios." });
             }

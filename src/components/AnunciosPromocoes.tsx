@@ -172,7 +172,8 @@ export function AnunciosPromocoes({
         user_id: session.user.id,
         user_name: userData?.user_name || session.user.email || 'Usuário',
         action_type: actionType,
-        action_details: actionDetails
+        action_details: actionDetails,
+        created_at: new Date().toISOString()
       });
     } catch (error) {
       console.error('Error logging action:', error);

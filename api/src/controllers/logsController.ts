@@ -120,7 +120,8 @@ export class LogsController {
                     user_id: user.id,
                     user_name: userData?.user_name || 'Usuário',
                     action_type,
-                    action_details: action_details || {}
+                    action_details: action_details || {},
+                    created_at: new Date().toISOString()
                 })
                 .select()
                 .single();

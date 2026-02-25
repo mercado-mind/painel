@@ -148,7 +148,7 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId }: AccountSwit
           <ChevronDown className="h-3 w-3 opacity-50" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-[220px]">
+      <DropdownMenuContent align="end" className="w-[220px] max-h-[300px] overflow-y-auto overflow-x-hidden">
         <DropdownMenuLabel className="text-xs">Contas</DropdownMenuLabel>
         <DropdownMenuSeparator />
         {accounts.map((account) => (

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Package, Settings, ScrollText, Activity, LayoutDashboard, DollarSign, BarChart3, Home, ClipboardList } from "lucide-react";
+import { Package, Settings, ScrollText, Activity, LayoutDashboard, DollarSign, BarChart3, Home, ClipboardList, Users } from "lucide-react";
 import { NavLink, useLocation } from "react-router-dom";
 import {
   Sidebar,
@@ -18,16 +18,17 @@ import { cn } from "@/lib/utils";
 type UserRole = "admin" | "funcionario" | "cliente" | null;
 
 const allItems = [
-  // Admin/Funcionário items
-  { title: "Operador", url: "/?tab=operador", icon: Package, value: "operador", roles: ["admin", "funcionario"] },
-  { title: "Clientes", url: "/?tab=clientes", icon: Settings, value: "clientes", roles: ["admin", "funcionario"] },
-  // Cliente items (ordem visual no sidebar)
+  // Admin/Funcionário Specific items
+  { title: "Anúncios", url: "/?tab=operador", icon: Package, value: "operador", roles: ["admin", "funcionario"] },
+  { title: "Clientes", url: "/?tab=clientes", icon: Users, value: "clientes", roles: ["admin", "funcionario"] },
+
+  // Cliente Specific items
   { title: "Visão Geral", url: "/overview", icon: Home, value: "overview", roles: ["cliente"] },
   { title: "Meus Anúncios", url: "/pricing", icon: Package, value: "pricing", roles: ["cliente"] },
+
   // Shared items
+  { title: "Tarefas", url: "/dashboard", icon: ClipboardList, value: "dashboard", roles: ["admin", "funcionario", "cliente"] },
   { title: "Métricas", url: "/metrics", icon: BarChart3, value: "metrics", roles: ["admin", "funcionario", "cliente"] },
-  { title: "Tarefas", url: "/dashboard", icon: ClipboardList, value: "dashboard", roles: ["cliente"] },
-  { title: "Dashboard", url: "/dashboard", icon: LayoutDashboard, value: "dashboard", roles: ["admin", "funcionario"] },
   { title: "Plano de Ação", url: "/planos", icon: Activity, value: "planos", roles: ["admin", "funcionario", "cliente"] },
   { title: "Logs", url: "/log", icon: ScrollText, value: "log", roles: ["admin", "funcionario"] },
 ];

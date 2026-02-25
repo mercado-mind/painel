@@ -1,7 +1,5 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { SidebarProvider } from "@/components/ui/sidebar";
-import { AppSidebar } from "@/components/AppSidebar";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -78,10 +76,9 @@ export default function Templates() {
     }
 
     return (
-        <SidebarProvider>
+        <>
             <div className="flex min-h-screen w-full bg-[#f8fafc]">
-                <AppSidebar />
-                <main className="flex-1 p-4 md:p-8 overflow-y-auto">
+                <div className="flex-1 p-4 md:p-8 overflow-y-auto">
                     <div className="max-w-6xl mx-auto space-y-8">
                         <div className="flex items-center justify-between">
                             <Button variant="ghost" onClick={() => navigate("/planos")} className="gap-2">
@@ -178,8 +175,9 @@ export default function Templates() {
                             </div>
                         )}
                     </div>
-                </main>
+                </div>
             </div>
+
 
             <AlertDialog open={!!deleteId} onOpenChange={() => setDeleteId(null)}>
                 <AlertDialogContent>
@@ -198,6 +196,6 @@ export default function Templates() {
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>
-        </SidebarProvider>
+        </>
     );
 }

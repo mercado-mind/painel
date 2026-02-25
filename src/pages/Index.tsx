@@ -28,13 +28,14 @@ import { useListingsCache } from "@/hooks/useListingsCache";
 interface ListingItem {
   id: string;
   title: string;
-  price?: number;
-  thumbnail?: string;
-  status?: string;
+  price: number;
+  status: string;
+  thumbnail: string;
+  permalink: string;
   sku?: string;
-  date_created?: string;
   catalog_listing?: boolean;
-  permalink?: string;
+  date_created?: string;
+  original_price?: number;
 }
 
 interface Campaign {
@@ -108,7 +109,7 @@ const Index = () => {
     invalidateListings
   } = useListingsCache(selectedOwnerId, !!user && !!selectedOwnerId);
 
-  const listings = data?.items || [];
+  const listings = (data?.items as any) || [];
   const pricingData = data?.pricing || {};
 
 
@@ -383,10 +384,11 @@ const Index = () => {
             <div className="px-6 py-4 flex items-center justify-between">
               <div className="flex items-center gap-3">
                 <SidebarTrigger />
+                <h1 className="text-lg font-semibold">Anúncios</h1>
                 {authStatus === "success" && (
-                  <div className="flex items-center gap-2 text-green-600">
+                  <div className="flex items-center gap-2 text-green-600 ml-2">
                     <CheckCircle className="h-5 w-5" />
-                    <span className="font-medium">Conectado com sucesso</span>
+                    <span className="font-medium">Conectado</span>
                   </div>
                 )}
               </div>
@@ -464,10 +466,10 @@ const Index = () => {
                     </Card>
                   ) : (
                     <AnunciosPromocoes
-                      listings={listings}
+                      listings={listings as any}
                       pricingData={pricingData}
                       selectedOwnerId={selectedOwnerId}
-                      onRefresh={refetchListings}
+                      onRefresh={async () => { await refetchListings(); }}
                     />
                   )
                 )}

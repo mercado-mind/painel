@@ -5,14 +5,14 @@ import { supabase } from "@/integrations/supabase/client";
 interface ListingItem {
   id: string;
   title: string;
-  price?: number;
+  price: number;
+  thumbnail: string;
+  status: string;
+  permalink: string;
   original_price?: number | null;
-  thumbnail?: string;
-  status?: string;
   sku?: string;
   date_created?: string;
   catalog_listing?: boolean;
-  permalink?: string;
 }
 
 interface PriceResponseItem {

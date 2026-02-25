@@ -1,6 +1,5 @@
 import { useState, useEffect } from "react";
-import { SidebarProvider } from "@/components/ui/sidebar";
-import { AppSidebar } from "@/components/AppSidebar";
+import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -175,10 +174,9 @@ export default function PlanStructure() {
     }
 
     return (
-        <SidebarProvider>
+        <>
             <div className="flex min-h-screen w-full bg-[#f8fafc]">
-                <AppSidebar />
-                <main className="flex-1 p-4 md:p-8">
+                <div className="flex-1 p-4 md:p-8">
                     <div className="max-w-5xl mx-auto space-y-8">
                         <header className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                             <div className="space-y-1">
@@ -319,8 +317,8 @@ export default function PlanStructure() {
                             </div>
                         )}
                     </div>
-                </main>
+                </div>
             </div>
-        </SidebarProvider>
+        </>
     );
 }

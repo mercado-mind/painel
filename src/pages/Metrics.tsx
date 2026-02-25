@@ -56,6 +56,7 @@ export default function Metrics() {
     };
 
     const handleLogout = async () => {
+        localStorage.removeItem("selectedOwnerId");
         await signOut();
         toast({
             title: "Desconectado",

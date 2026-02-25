@@ -31,7 +31,9 @@ export class MLTokenService {
             query = query.eq('owner_id', userId);
         }
 
-        const { data: accounts, error } = await query.limit(1);
+        const { data: accounts, error } = await query
+            .order('updated_at', { ascending: false })
+            .limit(1);
 
         if (error) throw new Error(`Erro ao buscar conta ML: ${error.message}`);
         if (!accounts || accounts.length === 0) throw new Error("Nenhuma conta do Mercado Livre vinculada encontrada.");
