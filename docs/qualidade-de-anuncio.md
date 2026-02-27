@@ -289,3 +289,260 @@ Erro	Mensagem	Motivo
 403	You do not have permission to access this resource	Problemas de permissões no access_token
 404	Not found item performance	Dados de desempenho não gerados
 500	We are presenting problems. We will solve them as soon as possible.	Error interno no servidor
+
+## Exemplo de Retorno Real (Capturado em 27/02/2026, 14:51:38)
+
+```json
+{
+    "entity_type": "USER_PRODUCT",
+    "entity_id": "MLBU2965823382",
+    "score": 50,
+    "level": "medium",
+    "calculated_at": "2026-02-25T21:42:03.852Z",
+    "buckets": [
+        {
+            "key": "USER_PRODUCT",
+            "type": "USER_PRODUCT",
+            "status": "PENDING",
+            "score": 73.3945,
+            "title": "Dados do produto",
+            "calculated_at": "2026-02-25T21:42:03Z",
+            "variables": [
+                {
+                    "key": "UP_GTIN",
+                    "status": "COMPLETED",
+                    "score": 100,
+                    "calculated_at": "2026-02-25T21:42:03Z",
+                    "title": "Indique o código universal do seu produto para não perder exposição",
+                    "rules": [
+                        {
+                            "key": "UP_HAS_GTIN",
+                            "status": "COMPLETED",
+                            "progress": 1,
+                            "mode": "OPPORTUNITY",
+                            "calculated_at": "2026-02-23T20:45:10Z",
+                            "wordings": {
+                                "title": "Certifique-se de preencher o código pertencente a este produto para ocupar os primeiros lugares nos resultados de busca.",
+                                "label": "Preencher código",
+                                "link": "https://www.mercadolivre.com.br/publicaciones/MLBU2965823382/modificar/omni/variation/dominio/universal-code-default?item_id=MLB5259491182"
+                            }
+                        }
+                    ]
+                },
+                {
+                    "key": "UP_STOCK_AVAILABILITY_TIME",
+                    "status": "COMPLETED",
+                    "score": 100,
+                    "calculated_at": "2026-02-25T21:42:03Z",
+                    "title": "Exclua o tempo de disponibilidade para que seu anúncio seja mais competitivo",
+                    "rules": [
+                        {
+                            "key": "UP_BEST_STOCK_AVAILABILITY_TIME",
+                            "status": "COMPLETED",
+                            "progress": 1,
+                            "mode": "OPPORTUNITY",
+                            "calculated_at": "2026-02-23T20:45:10Z",
+                            "wordings": {
+                                "title": "Exclua o tempo de disponibilidade para deixar seu anúncio mais competitivo.",
+                                "label": "Remover prazo",
+                                "link": "https://www.mercadolivre.com.br/publicaciones/MLBU2965823382/modificar/omni/variation/dominio/stock-availability-default?item_id=MLB5259491182"
+                            }
+                        }
+                    ]
+                },
+                {
+                    "key": "UP_PICTURES",
+                    "status": "COMPLETED",
+                    "score": 100,
+                    "calculated_at": "2026-02-25T21:42:03Z",
+                    "title": "Melhore as fotos para ter mais visitas",
+                    "rules": [
+                        {
+                            "key": "UP_PICTURES_QUANTITY_MIN",
+                            "status": "COMPLETED",
+                            "progress": 1,
+                            "mode": "OPPORTUNITY",
+                            "calculated_at": "2026-02-23T20:45:10Z",
+                            "wordings": {
+                                "title": "Adicione mais fotos para mostrar seu produto em diferentes ângulos, carregue pelo menos 3.",
+                                "label": "Adicionar fotos",
+                                "link": "https://www.mercadolivre.com.br/publicaciones/MLBU2965823382/modificar/omni/variation/dominio/picture-uploader-default"
+                            }
+                        }
+                    ]
+                },
+                {
+                    "key": "UP_TECHNICAL_SPECIFICATIONS_MAIN",
+                    "status": "COMPLETED",
+                    "score": 100,
+                    "calculated_at": "2026-02-25T21:42:03Z",
+                    "title": "Corrija as características para receber menos perguntas e devoluções",
+                    "rules": [
+                        {
+                            "key": "UP_TS_MAIN_QUANTITY",
+                            "status": "COMPLETED",
+                            "progress": 1,
+                            "mode": "OPPORTUNITY",
+                            "calculated_at": "2026-02-23T20:45:10Z",
+                            "wordings": {
+                                "title": "Preencha as características principais",
+                                "label": "Preencher",
+                                "link": "https://www.mercadolivre.com.br/publicaciones/MLBU2965823382/modificar/omni/variation/dominio/techspecs-primary?item_id=MLB5259491182"
+                            }
+                        }
+                    ]
+                },
+                {
+                    "key": "UP_SHORTS",
+                    "status": "PENDING",
+                    "score": 0,
+                    "calculated_at": "2026-02-25T21:42:03Z",
+                    "title": "Inclua clips para não perder vendas",
+                    "rules": [
+                        {
+                            "key": "UP_HAS_SHORTS",
+                            "status": "COMPLETED",
+                            "progress": 1,
+                            "mode": "OPPORTUNITY",
+                            "calculated_at": "2026-02-25T21:42:03Z",
+                            "wordings": {
+                                "title": "Crie vídeos de até um minuto em formato vertical",
+                                "label": "Incluir clip",
+                                "link": "https://www.mercadolivre.com.br/video/creator/upload?user_product_id=MLBU2965823382&item_id=MLB5259491182&item_syi=MLB5259491182&origin=quality#origin=quality"
+                            }
+                        },
+                        {
+                            "key": "UP_SHORTS_REJECTED",
+                            "status": "PENDING",
+                            "progress": 1,
+                            "mode": "WARNING",
+                            "calculated_at": "2026-02-25T21:42:03Z",
+                            "wordings": {
+                                "title": "Adicione um novo vídeo que cumpra os requisitos para que possamos anunciá-lo.",
+                                "label": "Adicionar",
+                                "link": "https://www.mercadolivre.com.br/video/creator/upload?item_id=MLB5259491182#origin=quality"
+                            }
+                        }
+                    ]
+                },
+                {
+                    "key": "UP_TITLE",
+                    "status": "COMPLETED",
+                    "score": 100,
+                    "calculated_at": "2026-02-25T21:42:03Z",
+                    "title": "Edite o título ou use nossa recomendação para atrair mais compradores",
+                    "rules": [
+                        {
+                            "key": "UP_TITLE_LENGTH_MIN",
+                            "status": "COMPLETED",
+                            "progress": 1,
+                            "mode": "OPPORTUNITY",
+                            "calculated_at": "2026-02-23T20:45:10Z",
+                            "wordings": {
+                                "title": "Inclua mais detalhes. O título deve ter até 3 palavras.",
+                                "label": "Adicionar detalhes",
+                                "link": "https://www.mercadolivre.com.br/publicaciones/MLBU2965823382/modificar/omni/variation/dominio/title-default?item_id=MLB5259491182"
+                            }
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "key": "MLB5259491182",
+            "type": "ITEM",
+            "status": "PENDING",
+            "score": 16.000002,
+            "title": "Condições de venda",
+            "calculated_at": "2026-02-25T21:42:03Z",
+            "variables": [
+                {
+                    "key": "UP_FREE_SHIPPING",
+                    "status": "COMPLETED",
+                    "score": 100,
+                    "calculated_at": "2026-02-25T21:42:03Z",
+                    "title": "Ofereça frete grátis para que seu anúncio seja mais competitivo",
+                    "rules": [
+                        {
+                            "key": "UP_HAS_FREE_SHIPPING",
+                            "status": "COMPLETED",
+                            "progress": 1,
+                            "mode": "OPPORTUNITY",
+                            "calculated_at": "2026-02-23T20:45:10Z",
+                            "wordings": {
+                                "title": "Ofereça frete grátis para que seu anúncio seja mais competitivo",
+                                "label": "Oferecer frete",
+                                "link": "https://www.mercadolivre.com.br/syi/core/modify?taskId=shipping_task&itemId=MLB5259491182"
+                            }
+                        }
+                    ]
+                },
+                {
+                    "key": "UP_PROMOTIONS",
+                    "status": "PENDING",
+                    "score": 0,
+                    "calculated_at": "2026-02-25T21:42:03Z",
+                    "title": "Participe de uma promoção para receber mais visitas",
+                    "rules": [
+                        {
+                            "key": "UP_HAS_PROMOTIONS",
+                            "status": "PENDING",
+                            "progress": 0,
+                            "mode": "OPPORTUNITY",
+                            "calculated_at": "2026-02-23T20:45:11Z",
+                            "wordings": {
+                                "title": "Participe de uma promoção para receber mais visitas",
+                                "label": "Participar",
+                                "link": "https://www.mercadolivre.com.br/anuncios/lista/promos?search=MLB5259491182"
+                            }
+                        }
+                    ]
+                },
+                {
+                    "key": "UP_PRICE",
+                    "status": "PENDING",
+                    "score": 0,
+                    "calculated_at": "2026-02-25T21:42:03Z",
+                    "title": "Baixe o preço para recuperar a exposição do seu anúncio",
+                    "rules": [
+                        {
+                            "key": "UP_PRICE_PER_QUANTITY",
+                            "status": "PENDING",
+                            "progress": 0,
+                            "mode": "OPPORTUNITY",
+                            "calculated_at": "2026-02-23T20:45:11Z",
+                            "wordings": {
+                                "title": "Adicione preços de atacado",
+                                "label": "Adicionar preços de atacado",
+                                "link": "https://www.mercadolivre.com.br/syi/core/modify?taskId=prices_task&itemId=MLB5259491182"
+                            }
+                        }
+                    ]
+                },
+                {
+                    "key": "UP_FINANCING",
+                    "status": "PENDING",
+                    "score": 0,
+                    "calculated_at": "2026-02-25T21:42:03Z",
+                    "title": "Ofereça parcelamento sem juros para que seu anúncio seja mais competitivo",
+                    "rules": [
+                        {
+                            "key": "UP_LISTING_TYPE_PREMIUM",
+                            "status": "PENDING",
+                            "progress": 0,
+                            "mode": "OPPORTUNITY",
+                            "calculated_at": "2026-02-23T20:45:11Z",
+                            "wordings": {
+                                "title": "Ofereça parcelamento sem juros para que seu anúncio seja mais competitivo.",
+                                "label": "Incluir parcelas",
+                                "link": "https://www.mercadolivre.com.br/syi/core/modify?taskId=listing_types_task&itemId=MLB5259491182"
+                            }
+                        }
+                    ]
+                }
+            ]
+        }
+    ],
+    "level_wording": "Satisfatória"
+}
+```
