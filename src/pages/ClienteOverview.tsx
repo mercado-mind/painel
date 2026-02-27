@@ -13,7 +13,7 @@ import { useToast } from "@/hooks/use-toast";
 import {
     Loader2, LogOut, Package, AlertTriangle, CheckCircle2, BarChart3,
     ClipboardList, ShoppingBag, RefreshCw, DollarSign, TrendingUp, FileWarning,
-    ExternalLink
+    ExternalLink, Activity
 } from "lucide-react";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 
@@ -88,6 +88,10 @@ export default function ClienteOverview() {
     // Quality alerts — items with pending improvements
     const [pendingActions, setPendingActions] = useState<PendingAction[]>([]);
     const [qualityLoading, setQualityLoading] = useState(false);
+
+    // Robot alerts - From the new DB table
+    const [robotAlerts, setRobotAlerts] = useState<any[]>([]);
+    const [robotLoading, setRobotLoading] = useState(false);
 
     // Dialog state for quality detail
     const [selectedItem, setSelectedItem] = useState<PendingAction | null>(null);
@@ -179,6 +183,23 @@ export default function ClienteOverview() {
 
         fetchQualityData();
     }, [pricingData?.listings?.length, pricingData?.linkedOwnerId]);
+
+    // Fetch Robot Alerts
+    useEffect(() => {
+        const fetchRobotAlerts = async () => {
+            if (!user?.id) return;
+            setRobotLoading(true);
+            try {
+                const data = await apiGet('/api/ml/robot/alerts');
+                setRobotAlerts(data || []);
+            } catch (err) {
+                console.error("Erro ao buscar alertas do robô:", err);
+            }
+            setRobotLoading(false);
+        };
+
+        fetchRobotAlerts();
+    }, [user?.id]);
 
     const handleLogout = async () => {
         await signOut();
@@ -349,7 +370,41 @@ export default function ClienteOverview() {
                                         </CardContent>
                                     </Card>
                                 ) : (
-                                    <div className="grid gap-4 lg:grid-cols-2">
+                                    <div className="grid gap-4 lg:grid-cols-3">
+                                        {/* Robot Alerts */}
+                                        <Card className="border-none shadow-md bg-white">
+                                            <CardHeader className="pb-3">
+                                                <CardTitle className="flex items-center gap-2 text-sm font-bold text-blue-700">
+                                                    <Activity className="h-4 w-4" />
+                                                    Alertas do Robô ({robotAlerts.length})
+                                                </CardTitle>
+                                            </CardHeader>
+                                            <CardContent className="pt-0 space-y-2 max-h-[280px] overflow-y-auto">
+                                                {robotLoading ? (
+                                                    <div className="flex items-center justify-center py-8">
+                                                        <Loader2 className="h-5 w-5 animate-spin text-slate-300" />
+                                                    </div>
+                                                ) : robotAlerts.length === 0 ? (
+                                                    <div className="text-center py-8 text-slate-400">
+                                                        <Activity className="h-8 w-8 mx-auto mb-2 opacity-20" />
+                                                        <p className="text-[10px]">Nenhum alerta recente</p>
+                                                    </div>
+                                                ) : (
+                                                    robotAlerts.map((alert) => (
+                                                        <div
+                                                            key={alert.id}
+                                                            className="p-3 rounded-lg bg-blue-50/50 border border-blue-100/50 hover:bg-blue-50 transition-colors"
+                                                        >
+                                                            <p className="text-[11px] font-bold text-blue-900">{alert.title}</p>
+                                                            <p className="text-[10px] text-blue-700 mt-1 line-clamp-2">{alert.message}</p>
+                                                            <p className="text-[9px] text-blue-400 mt-2">
+                                                                {new Date(alert.created_at).toLocaleDateString()} {new Date(alert.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                                            </p>
+                                                        </div>
+                                                    ))
+                                                )}
+                                            </CardContent>
+                                        </Card>
                                         {/* Low Stock Alerts */}
                                         {lowStockItems.length > 0 && (
                                             <Card className="border-none shadow-md bg-white">

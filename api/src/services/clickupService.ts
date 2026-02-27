@@ -15,7 +15,7 @@ export interface ClickUpTask {
 
 export class ClickUpService {
     private static getHeaders() {
-        const apiKey = process.env.CHAVE_CLICKUP;
+        const apiKey = process.env.CHAVE_CLICKUP?.replace(/['"\r\n]+/g, '').trim();
         if (!apiKey) {
             throw new Error("CHAVE_CLICKUP not configured");
         }
@@ -113,7 +113,7 @@ export class ClickUpService {
             const response = await axios.get(url, { headers: this.getHeaders() });
             return response.data.tasks || [];
         } catch (error: any) {
-            console.error(`[ClickUpService] Error fetching tasks for list ${listId}:`, error.message);
+            console.error(`[ClickUpService] Error fetching tasks for list ${listId}:`, error.response?.data || error.message);
             // If error (e.g. list not found), return empty to handle gracefully in bulk ops
             return [];
         }
@@ -150,5 +150,51 @@ export class ClickUpService {
 
         console.log(`[ClickUpService] Total tasks fetched: ${allTasks.length}`);
         return allTasks;
+    }
+
+    static async getTask(taskId: string): Promise<ClickUpTask | null> {
+        try {
+            console.log(`[ClickUpService] Fetching task ${taskId}`);
+            const response = await axios.get(
+                `https://api.clickup.com/api/v2/task/${taskId}`,
+                { headers: this.getHeaders() }
+            );
+            return response.data;
+        } catch (error: any) {
+            console.error(`[ClickUpService] Error fetching task ${taskId}:`, error.message);
+            return null;
+        }
+    }
+
+    static async postComment(taskId: string, comment: string, notifyAll: boolean = true) {
+        try {
+            console.log(`[ClickUpService] Posting comment to task ${taskId}`);
+            await axios.post(
+                `https://api.clickup.com/api/v2/task/${taskId}/comment`,
+                {
+                    comment_text: comment,
+                    notify_all: notifyAll
+                },
+                { headers: this.getHeaders() }
+            );
+            return { success: true };
+        } catch (error: any) {
+            console.error(`[ClickUpService] Error posting comment to task ${taskId}:`, error.message);
+            throw error;
+        }
+    }
+
+    static async getFolderLists(folderId: string): Promise<any[]> {
+        try {
+            console.log(`[ClickUpService] Fetching lists for folder ${folderId}`);
+            const response = await axios.get(
+                `https://api.clickup.com/api/v2/folder/${folderId}/list`,
+                { headers: this.getHeaders() }
+            );
+            return response.data.lists || [];
+        } catch (error: any) {
+            console.error(`[ClickUpService] Error fetching lists for folder ${folderId}:`, error.message);
+            return [];
+        }
     }
 }

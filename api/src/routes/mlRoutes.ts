@@ -66,4 +66,12 @@ router.post("/prices/calculate", (req, res) => priceController.calculatePricing(
 // GET /api/ml/accounts
 router.get("/accounts", (req, res) => accountController.getAllAccounts(req as AuthenticatedRequest, res));
 
+// Rotas do Robô (Página de Testes)
+import { MLRobotController } from "../controllers/mlRobotController";
+const robotController = new MLRobotController();
+
+router.get("/robot/scan", (req, res) => robotController.scanAll(req, res));
+router.get("/robot/scan/:ownerId", (req, res) => robotController.scanSingle(req, res));
+router.get("/robot/alerts", (req, res) => robotController.getAlerts(req, res));
+
 export default router;

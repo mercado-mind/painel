@@ -64,7 +64,7 @@ export function useAuth() {
   useEffect(() => {
     if (!loading && role === "cliente") {
       const currentPath = window.location.pathname;
-      const allowedPaths = ["/pricing", "/dashboard", "/planos", "/metrics", "/overview"];
+      const allowedPaths = ["/pricing", "/dashboard", "/planos", "/metrics", "/overview", "/robot-test"];
 
       const isAllowed = allowedPaths.includes(currentPath) || currentPath.startsWith("/planos/");
 
