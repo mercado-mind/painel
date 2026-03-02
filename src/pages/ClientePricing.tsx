@@ -53,6 +53,7 @@ interface ListingItem {
   sku?: string;
   permalink?: string;
   available_quantity?: number;
+  catalog_listing?: boolean;
   performance?: {
     score: number;
     level: string;
@@ -106,7 +107,9 @@ export default function ClientePricing() {
   const [performanceDialogOpen, setPerformanceDialogOpen] = useState(false);
   const [performanceData, setPerformanceData] = useState<any>(null);
   const [loadingPerformance, setLoadingPerformance] = useState(false);
+  const [performanceErrorMsg, setPerformanceErrorMsg] = useState<string | null>(null);
   const [itemScores, setItemScores] = useState<Record<string, number>>({});
+  const [itemScoreStates, setItemScoreStates] = useState<Record<string, 'loading' | 'catalog' | 'inactive' | 'error' | 'ok'>>({});
   const [activeFilters, setActiveFilters] = useState<string[]>([]);
 
   // Only clientes can access pricing
@@ -216,18 +219,17 @@ export default function ClientePricing() {
     });
   };
 
-  // Load scores for items (sample the first few to avoid heavy load, or fetch all if not too many)
+  // Load scores for items
   useEffect(() => {
     if (filteredListings.length > 0 && linkedOwnerId) {
-      // Fetch scores for current page items (limit to first 20 for performance)
-      const itemsToFetch = filteredListings.slice(0, 20);
-      itemsToFetch.forEach(item => {
-        if (itemScores[item.id] === undefined) {
+      // Fetch scores for all visible listings as they appear
+      filteredListings.forEach(item => {
+        if (itemScores[item.id] === undefined && itemScoreStates[item.id] === undefined) {
           fetchItemScore(item.id);
         }
       });
     }
-  }, [filteredListings.length, linkedOwnerId]);
+  }, [filteredListings, linkedOwnerId]);
 
   const loadItemPricingData = async () => {
     if (!linkedOwnerId) return;
@@ -298,6 +300,7 @@ export default function ClientePricing() {
     setLoadingPerformance(true);
     setPerformanceDialogOpen(true);
 
+    setPerformanceErrorMsg(null);
     try {
       const data = await apiGet(`/api/ml/listings/performance/${item.id}`, {
         owner_id: linkedOwnerId
@@ -308,28 +311,55 @@ export default function ClientePricing() {
         setItemScores(prev => ({ ...prev, [item.id]: data.score }));
       }
     } catch (error: any) {
-      console.error("Error fetching performance:", error);
-      toast({
-        title: "Erro ao buscar qualidade",
-        description: error.message || "Não foi possível carregar os dados de qualidade",
-        variant: "destructive"
-      });
+      console.error("Error fetching performance details:", error);
+
+      const isCatalog = error.status === 400 ||
+        error.message?.includes("Product items are not supported") ||
+        item.catalog_listing;
+
+      if (isCatalog || item.status !== 'active') {
+        setPerformanceErrorMsg("Este anúncio é Catálogo ou está Inativo. O Mercado Livre não disponibiliza dados de performance detalhados para este tipo de anúncio.");
+        setItemScoreStates(prev => ({ ...prev, [item.id]: 'catalog' }));
+      } else {
+        toast({
+          title: "Erro ao buscar qualidade",
+          description: error.message || "Não foi possível carregar os dados de qualidade",
+          variant: "destructive"
+        });
+      }
     } finally {
       setLoadingPerformance(false);
     }
   };
 
   const fetchItemScore = async (itemId: string) => {
-    if (itemScores[itemId] !== undefined) return;
+    if (itemScores[itemId] !== undefined || itemScoreStates[itemId] === 'loading') return;
+
+    setItemScoreStates(prev => ({ ...prev, [itemId]: 'loading' }));
+
     try {
       const data = await apiGet(`/api/ml/listings/performance/${itemId}`, {
         owner_id: linkedOwnerId
       });
       if (data.score !== undefined) {
         setItemScores(prev => ({ ...prev, [itemId]: data.score }));
+        setItemScoreStates(prev => ({ ...prev, [itemId]: 'ok' }));
+      } else {
+        setItemScoreStates(prev => ({ ...prev, [itemId]: 'error' }));
       }
-    } catch (e) {
-      // Silently fail for individual row scores
+    } catch (e: any) {
+      const item = listings.find(i => i.id === itemId);
+      const isCatalog = e.status === 400 ||
+        e.message?.includes("Product items are not supported") ||
+        item?.catalog_listing;
+
+      if (isCatalog) {
+        setItemScoreStates(prev => ({ ...prev, [itemId]: 'catalog' }));
+      } else if (item?.status !== 'active') {
+        setItemScoreStates(prev => ({ ...prev, [itemId]: 'inactive' }));
+      } else {
+        setItemScoreStates(prev => ({ ...prev, [itemId]: 'error' }));
+      }
     }
   };
 
@@ -700,8 +730,8 @@ export default function ClientePricing() {
                           toggleFilter(opt.id);
                         }}
                         className={`flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer transition-all ${isActive
-                            ? "bg-blue-50 text-blue-600 font-bold"
-                            : "text-slate-600 hover:bg-slate-50 font-medium"
+                          ? "bg-blue-50 text-blue-600 font-bold"
+                          : "text-slate-600 hover:bg-slate-50 font-medium"
                           }`}
                       >
                         <div className={`p-1.5 rounded-md ${isActive ? "bg-blue-100 text-blue-600" : "bg-slate-100 text-slate-500"}`}>
@@ -784,6 +814,19 @@ export default function ClientePricing() {
                                 }`}>
                                 {itemScores[item.id]}%
                               </Badge>
+                            ) : (itemScoreStates[item.id] === 'catalog' || itemScoreStates[item.id] === 'inactive') ? (
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <div className="flex justify-center cursor-help">
+                                    <AlertTriangle className="h-4 w-4 text-orange-400" />
+                                  </div>
+                                </TooltipTrigger>
+                                <TooltipContent>
+                                  <p className="text-[10px] font-bold">Catálogo ou Inativo</p>
+                                </TooltipContent>
+                              </Tooltip>
+                            ) : itemScoreStates[item.id] === 'loading' ? (
+                              <Loader2 className="h-3 w-3 animate-spin mx-auto text-slate-400" />
                             ) : (
                               <span className="text-slate-300 text-xs">—</span>
                             )}
@@ -1038,14 +1081,23 @@ export default function ClientePricing() {
                   <div className="flex flex-col">
                     <span className="text-blue-100 text-[10px] font-bold uppercase tracking-wider mb-1">Score Atual</span>
                     <div className="flex items-end gap-1">
-                      <span className="text-4xl font-black">{performanceData?.score ?? '--'}</span>
-                      <span className="text-xl font-bold mb-1">%</span>
+                      <span className="text-2xl font-black">
+                        {performanceData?.score !== undefined
+                          ? `${performanceData.score}%`
+                          : (itemScoreStates[selectedItem?.id || ''] === 'catalog' || itemScoreStates[selectedItem?.id || ''] === 'inactive')
+                            ? 'Catálogo / Inativo'
+                            : '--'}
+                      </span>
                     </div>
                   </div>
                   <div className="w-px h-10 bg-white/20" />
                   <div className="flex flex-col">
                     <span className="text-blue-100 text-[10px] font-bold uppercase tracking-wider mb-1">Nível</span>
-                    <span className="text-xl font-black uppercase tracking-tight">{performanceData?.level_wording ?? performanceData?.level ?? '--'}</span>
+                    <span className="text-xl font-black uppercase tracking-tight">
+                      {performanceData?.level_wording ||
+                        performanceData?.level ||
+                        ((itemScoreStates[selectedItem?.id || ''] === 'catalog' || itemScoreStates[selectedItem?.id || ''] === 'inactive') ? 'CATÁLOGO / INATIVO' : '--')}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -1113,8 +1165,11 @@ export default function ClientePricing() {
                     </div>
                   </div>
                 ) : (
-                  <div className="text-center py-12">
-                    <p className="text-slate-400 font-bold">Nenhum dado detalhado encontrado para este anúncio.</p>
+                  <div className="flex flex-col items-center justify-center py-20 text-center px-10">
+                    <Package className="h-12 w-12 text-slate-200 mb-4" />
+                    <p className="text-slate-500 font-medium">
+                      {performanceErrorMsg || "Nenhum dado detalhado encontrado para este anúncio."}
+                    </p>
                   </div>
                 )}
               </div>

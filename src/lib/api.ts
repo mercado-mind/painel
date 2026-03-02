@@ -45,7 +45,11 @@ export async function apiRequest(endpoint: string, options: RequestInit = {}) {
 
     if (!response.ok) {
         const errorBody = await response.json().catch(() => ({}));
-        throw new Error(errorBody.error || errorBody.message || 'Erro na requisição API');
+        const message = errorBody.error || errorBody.message || 'Erro na requisição API';
+        const error: any = new Error(message);
+        error.status = response.status;
+        error.data = errorBody;
+        throw error;
     }
 
     return response.json();
