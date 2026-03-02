@@ -31,6 +31,11 @@ export interface RobotScanResult {
         data?: any;
         error?: string;
     };
+    fullInventory: {
+        status: 'success' | 'error';
+        data?: any;
+        error?: string;
+    };
 }
 
 export class MLRobotService {
@@ -90,7 +95,8 @@ export class MLRobotService {
             moderations: { status: 'success', data: [] },
             competition: { status: 'success', data: [] },
             quality: { status: 'success', data: [] },
-            categoryCheck: { status: 'success', data: [] }
+            categoryCheck: { status: 'success', data: [] },
+            fullInventory: { status: 'success', data: [] }
         };
 
         const fetchAllIds = async (params: any) => {
@@ -263,7 +269,52 @@ export class MLRobotService {
             result.categoryCheck.status = 'error';
         }
 
-        // 6. Lógica de Robô Automática
+        // 6. Estoque Parado no FULL (Fulfillment)
+        try {
+            const fullResponse = await axios.get(
+                `https://api.mercadolibre.com/users/${mlUserId}/items/search`,
+                {
+                    params: {
+                        status: 'active',
+                        logistic_type: 'fulfillment',
+                        limit: 50
+                    },
+                    headers: { Authorization: `Bearer ${accessToken}` }
+                }
+            );
+
+            const fullIds = fullResponse.data.results || [];
+            const lowHealthItems = [];
+
+            if (fullIds.length > 0) {
+                // Pegar os detalhes (Título e Saúde) em lotes de 20
+                for (let i = 0; i < fullIds.length; i += 20) {
+                    const chunk = fullIds.slice(i, i + 20);
+                    const itemsDetails = await axios.get(`https://api.mercadolibre.com/items?ids=${chunk.join(',')}&attributes=id,title,health,sold_quantity`, {
+                        headers: { Authorization: `Bearer ${accessToken}` }
+                    });
+
+                    itemsDetails.data.forEach((item: any) => {
+                        const health = item.body.health || 0;
+                        // Notificar apenas se a saúde estiver ABAIXO DE 30% conforme solicitado pelo usuário
+                        if (health < 0.3) {
+                            lowHealthItems.push({
+                                itemId: item.body.id,
+                                title: item.body.title,
+                                health: (health * 100).toFixed(0),
+                                total_sold: item.body.sold_quantity
+                            });
+                        }
+                    });
+                    if (i + 20 < fullIds.length) await new Promise(r => setTimeout(r, 400));
+                }
+            }
+            result.fullInventory.data = lowHealthItems;
+        } catch (err: any) {
+            result.fullInventory.status = 'error';
+        }
+
+        // 7. Lógica de Robô Automática
         try {
             const { data: account } = await supabase
                 .from('ml_tokens')
@@ -395,6 +446,34 @@ export class MLRobotService {
                 descMap
             );
         }
+
+        // 6. Estoque Parado no FULL
+        if (result.fullInventory.status === 'success' && result.fullInventory.data?.length > 0) {
+            const lowHealthItems = result.fullInventory.data;
+            const itemIds = lowHealthItems.map((i: any) => i.itemId);
+            const descMap = new Map<string, string>();
+
+            lowHealthItems.forEach((i: any) => {
+                descMap.set(i.itemId,
+                    `Este item está no Mercado Envios FULL mas possui um giro de estoque muito baixo.\n` +
+                    `Título: ${i.title}\n` +
+                    `Saúde do Anúncio: ${i.health}%\n` +
+                    `Vendas Históricas: ${i.total_sold}\n` +
+                    `Atenção: Saúde abaixo de 30% no FULL pode gerar taxas de armazenamento prolongado e prejudicar a relevância da conta. Considere realizar uma promoção ou retirar parte do estoque.`
+                );
+            });
+
+            await this.handleErrorGroup(
+                ownerId,
+                mlUserId,
+                listId,
+                'FULL_INVENTORY_LOW_HEALTH',
+                'Estoque Parado no FULL',
+                itemIds,
+                CAUA_ID,
+                descMap
+            );
+        }
     }
 
     private static async handleErrorGroup(
@@ -441,24 +520,44 @@ export class MLRobotService {
 
             const dbTaskMap = new Map(existingTasks?.map(t => [t.mlb_id, t]));
             const newTasksToDb = [];
+            const upDatedTasksToDb = [];
             const newAlertsToDb = [];
 
+            const sevenDaysAgo = new Date();
+            sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
+
             for (const mlbId of itemIds) {
-                const dbEntry = dbTaskMap.get(mlbId);
+                const dbEntry: any = dbTaskMap.get(mlbId);
                 const clickupTask = tasksByMlb.get(mlbId);
 
-                // Só cria se não existir no banco OU se a tarefa no ClickUp foi deletada/sumiu
-                if (!dbEntry) {
-                    try {
-                        const customDescription = descriptionsMap?.get(mlbId) || `Identificado pelo robô: ${parentTaskName}`;
-                        const subResult = await ClickUpService.createTask(listId, {
-                            name: `MLB: ${mlbId}`,
-                            parent: parentTask.id,
-                            assignees: [responsibleId],
-                            description: customDescription
-                        }, []);
+                // 1. Verificação de Tarefa Aberta no ClickUp (Prioridade Máxima)
+                if (clickupTask && !['complete', 'closed', 'concluido'].includes(clickupTask.status?.status.toLowerCase() || '')) {
+                    console.log(`[Robot] Pulando ${mlbId} (${errorType}): Tarefa já está ABERTA no ClickUp.`);
+                    continue;
+                }
 
-                        if (subResult.task) {
+                // 2. Lógica de Soneca (7 dias) para tarefas Concluídas/Deletadas
+                if (dbEntry) {
+                    const lastUpdate = new Date(dbEntry.updated_at || dbEntry.created_at);
+                    if (lastUpdate > sevenDaysAgo) {
+                        console.log(`[Robot] Pulando ${mlbId} (${errorType}): Em período de SONECA (7 dias).`);
+                        continue;
+                    }
+                }
+
+                // Se chegou aqui, ou não existe no banco ou a soneca de 7 dias expirou ou a tarefa antiga foi concluída
+                try {
+                    const customDescription = descriptionsMap?.get(mlbId) || `Identificado pelo robô: ${parentTaskName}`;
+                    const subResult = await ClickUpService.createTask(listId, {
+                        name: `MLB: ${mlbId}`,
+                        parent: parentTask.id,
+                        assignees: [responsibleId],
+                        description: customDescription
+                    }, []);
+
+                    if (subResult.task) {
+                        if (!dbEntry) {
+                            // Novo registro
                             newTasksToDb.push({
                                 owner_id: ownerId,
                                 ml_user_id: mlUserId,
@@ -467,21 +566,34 @@ export class MLRobotService {
                                 clickup_task_id: subResult.task.id,
                                 last_status: subResult.task.status?.status || 'to do'
                             });
-
-                            newAlertsToDb.push({
-                                owner_id: ownerId,
-                                mlb_id: mlbId,
-                                title: `Robô: ${parentTaskName}`,
-                                message: customDescription,
-                                type: 'warning'
+                        } else {
+                            // Atualiza registro existente (reseta soneca)
+                            upDatedTasksToDb.push({
+                                id: dbEntry.id,
+                                clickup_task_id: subResult.task.id,
+                                last_status: subResult.task.status?.status || 'to do',
+                                updated_at: new Date().toISOString()
                             });
                         }
-                        await new Promise(r => setTimeout(r, 400));
-                    } catch (err) { }
-                }
+
+                        newAlertsToDb.push({
+                            owner_id: ownerId,
+                            mlb_id: mlbId,
+                            title: `Robô: ${parentTaskName}`,
+                            message: customDescription,
+                            type: 'warning'
+                        });
+                    }
+                    await new Promise(r => setTimeout(r, 400));
+                } catch (err) { }
             }
 
             if (newTasksToDb.length > 0) await supabase.from('ml_robot_tasks').insert(newTasksToDb);
+            if (upDatedTasksToDb.length > 0) {
+                for (const update of upDatedTasksToDb) {
+                    await supabase.from('ml_robot_tasks').update(update).eq('id', update.id);
+                }
+            }
             if (newAlertsToDb.length > 0) await supabase.from('ml_robot_alerts').insert(newAlertsToDb);
 
         } catch (err: any) {

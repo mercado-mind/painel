@@ -98,7 +98,7 @@ serve(async (req) => {
     const taskPayload: any = {
       name: name,
       description: description || "",
-      assignees: [106047129],
+      assignees: [106048501],
       tags: ["pesquisa de mercado"]
     };
 

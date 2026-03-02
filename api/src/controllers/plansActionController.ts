@@ -143,7 +143,7 @@ export class PlansActionController {
                     month_year,
                     plan_data,
                     template_id,
-                    status: status || 'rascunho',
+                    status: status || 'aprovado',
                     created_by: userId
                 })
                 .select()

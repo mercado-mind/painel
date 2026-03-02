@@ -131,7 +131,7 @@ export class ClickUpController {
             const taskPayload: any = {
                 name: `${clientPrefix}${name}`,
                 description: description || "",
-                assignees: [106047129, 106049124], // Responsáveis na tarefa pai para visibilidade
+                assignees: [106048501, 106049124], // Responsáveis na tarefa pai para visibilidade
                 due_date: due5Days
             };
 
@@ -149,7 +149,7 @@ export class ClickUpController {
                 name: "Criação de imagem",
                 parent: parentTaskId,
                 due_date: due3Days,
-                assignees: [106047129, 106049124]
+                assignees: [106048501, 106049124]
             }, []);
 
             // Subtarefa 2: Anúncio (5 dias)

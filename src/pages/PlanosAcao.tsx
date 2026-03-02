@@ -112,7 +112,7 @@ export default function PlanosAcao() {
             await apiPost("/api/plans-action", {
                 owner_id: selectedClient,
                 month_year: selectedMonth,
-                status: 'rascunho',
+                status: 'aprovado',
                 template_id: selectedTemplate,
                 plan_data: template ? template.plan_data : {}
             });

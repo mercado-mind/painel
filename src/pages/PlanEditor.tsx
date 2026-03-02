@@ -98,7 +98,8 @@ export default function PlanEditor() {
             };
 
             if (isFinal) {
-                updatePayload.status = role === 'cliente' ? 'aprovado' : 'aguardando_aprovacao';
+                // Removido 'aguardando_aprovacao'. Agora o plano é aprovado direto ao finalizar.
+                updatePayload.status = 'aprovado';
             }
 
             await apiPut(`/api/plans-action/${id}`, updatePayload);
