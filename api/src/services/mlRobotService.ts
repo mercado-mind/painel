@@ -36,6 +36,11 @@ export interface RobotScanResult {
         data?: any;
         error?: string;
     };
+    pricingCheck: {
+        status: 'success' | 'error';
+        data?: any;
+        error?: string;
+    };
 }
 
 export class MLRobotService {
@@ -96,7 +101,8 @@ export class MLRobotService {
             competition: { status: 'success', data: [] },
             quality: { status: 'success', data: [] },
             categoryCheck: { status: 'success', data: [] },
-            fullInventory: { status: 'success', data: [] }
+            fullInventory: { status: 'success', data: [] },
+            pricingCheck: { status: 'success', data: [] }
         };
 
         const fetchAllIds = async (params: any) => {
@@ -314,7 +320,64 @@ export class MLRobotService {
             result.fullInventory.status = 'error';
         }
 
-        // 7. Lógica de Robô Automática
+        // 7. Divergência de Preço (DB vs ML)
+        try {
+            const { data: pricingData } = await supabase
+                .from('item_pricing')
+                .select('item_id, final_price')
+                .eq('owner_id', ownerId);
+
+            if (pricingData && pricingData.length > 0) {
+                const priceDivergences: any[] = [];
+                // Processar em lotes para evitar excesso de chamadas
+                // Limitamos a 50 itens mais recentes/relevantes (ou todos se for pequeno)
+                const itemsToScan = pricingData.slice(0, 100);
+
+                for (let i = 0; i < itemsToScan.length; i += 10) {
+                    const chunk = itemsToScan.slice(i, i + 10);
+                    const mlPrices = await Promise.all(chunk.map(async (p) => {
+                        try {
+                            const priceResponse = await axios.get(
+                                `https://api.mercadolibre.com/items/${p.item_id}/prices`,
+                                { headers: { Authorization: `Bearer ${accessToken}` } }
+                            );
+
+                            // Pegar o menor preço ativo (incluindo promoções reais que o usuário vê)
+                            const prices = priceResponse.data?.prices
+                                ?.map((pr: any) => pr.amount)
+                                .filter((amount: number) => typeof amount === 'number' && amount > 0) || [];
+
+                            const currentBestPrice = prices.length > 0 ? Math.min(...prices) : null;
+
+                            return {
+                                itemId: p.item_id,
+                                dbPrice: p.final_price,
+                                mlPrice: currentBestPrice
+                            };
+                        } catch (e) { return null; }
+                    }));
+
+                    mlPrices.forEach(res => {
+                        if (res && res.mlPrice !== null) {
+                            // Só notifica se a diferença for MAIOR que R$ 3,00 (conforme solicitado pelo usuário)
+                            if (Math.abs(res.mlPrice - res.dbPrice) > 3.00) {
+                                priceDivergences.push(res);
+                            }
+                        }
+                    });
+                    // Delay pequeno entre lotes
+                    await new Promise(r => setTimeout(r, 300));
+                }
+                result.pricingCheck.data = priceDivergences;
+            } else {
+                result.pricingCheck.data = [];
+            }
+        } catch (err: any) {
+            result.pricingCheck.status = 'error';
+            result.pricingCheck.error = err.message;
+        }
+
+        // 8. Lógica de Robô Automática
         try {
             const { data: account } = await supabase
                 .from('ml_tokens')
@@ -469,6 +532,33 @@ export class MLRobotService {
                 listId,
                 'FULL_INVENTORY_LOW_HEALTH',
                 'Estoque Parado no FULL',
+                itemIds,
+                CAUA_ID,
+                descMap
+            );
+        }
+
+        // 7. Divergência de Preço
+        if (result.pricingCheck.status === 'success' && result.pricingCheck.data?.length > 0) {
+            const divergences = result.pricingCheck.data;
+            const itemIds = divergences.map((d: any) => d.itemId);
+            const descMap = new Map<string, string>();
+
+            divergences.forEach((d: any) => {
+                descMap.set(d.itemId,
+                    `O preço do anúncio no Mercado Livre diverge do preço calculado no sistema.\n` +
+                    `Preço no Sistema: R$ ${d.dbPrice.toFixed(2)}\n` +
+                    `Preço Atual no ML: R$ ${d.mlPrice.toFixed(2)}\n` +
+                    `Atenção: Se o item estiver em promoção, o robô considera o menor preço da promoção como o preço atual. Verifique se esta alteração foi planejada.`
+                );
+            });
+
+            await this.handleErrorGroup(
+                ownerId,
+                mlUserId,
+                listId,
+                'PRICE_DIVERGENCE',
+                'Preço Divergente do Calculado',
                 itemIds,
                 CAUA_ID,
                 descMap
