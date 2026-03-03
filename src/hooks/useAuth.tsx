@@ -20,11 +20,18 @@ export function useAuth() {
 
         if (session?.user) {
           setTimeout(async () => {
-            const { data: roleData } = await supabase
-              .from("user_roles")
-              .select("role")
+            const { data: roleData } = await (supabase
+              .from("user_roles") as any)
+              .select("role, is_active")
               .eq("user_id", session.user.id)
               .single();
+
+            if (roleData?.is_active === false && roleData.role !== 'admin') {
+              console.warn("Usuário inativo detectado no onAuthStateChange");
+              await supabase.auth.signOut();
+              navigate("/login");
+              return;
+            }
 
             setRole(roleData?.role as UserRole || null);
             setLoading(false);
@@ -41,11 +48,18 @@ export function useAuth() {
       setUser(session?.user ?? null);
 
       if (session?.user) {
-        const { data: roleData } = await supabase
-          .from("user_roles")
-          .select("role")
+        const { data: roleData } = await (supabase
+          .from("user_roles") as any)
+          .select("role, is_active")
           .eq("user_id", session.user.id)
           .single();
+
+        if (roleData?.is_active === false && roleData.role !== 'admin') {
+          console.warn("Usuário inativo detectado no getSession");
+          await supabase.auth.signOut();
+          navigate("/login");
+          return;
+        }
 
         setRole(roleData?.role as UserRole || null);
       }

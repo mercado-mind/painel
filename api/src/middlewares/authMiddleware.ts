@@ -28,11 +28,23 @@ export const authenticateUser = async (req: AuthenticatedRequest, res: Response,
             return res.status(401).json({ error: "Sessão inválida ou expirada" });
         }
 
+        // Check if user is active in user_roles
+        const { data: roleData } = await (supabase
+            .from('user_roles') as any)
+            .select('role, is_active')
+            .eq('user_id', user.id)
+            .maybeSingle();
+
+        if (roleData && roleData.is_active === false && roleData.role !== 'admin') {
+            console.warn(`❌ Bloqueando acesso API de usuário inativo: ${user.email}`);
+            return res.status(403).json({ error: "Sua conta está inativa. Entre em contato com o suporte." });
+        }
+
         // Adicionar usuário e token à requisição
         req.user = {
             id: user.id,
             email: user.email,
-            role: user.role
+            role: roleData?.role || user.role
         };
         req.token = token;
 

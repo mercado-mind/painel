@@ -42,6 +42,9 @@ interface ClientData {
   data_inicio: string | null;
   data_conclusao: string | null;
   format_contrat: string | null;
+  plano: string | null;
+  is_active?: boolean;
+  market_research_extra_access?: boolean;
 }
 
 interface DashboardData {

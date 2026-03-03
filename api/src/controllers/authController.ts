@@ -187,6 +187,21 @@ export class AuthController {
             }
 
             console.log("Login success for:", email);
+
+            // Check if user is active
+            const { data: roleData } = await (supabase
+                .from('user_roles') as any)
+                .select('role, is_active')
+                .eq('user_id', data.user!.id)
+                .maybeSingle();
+
+            if (roleData && roleData.is_active === false && roleData.role !== 'admin') {
+                console.warn(`❌ Bloqueando login de usuário inativo: ${email}`);
+                // Sign out immediately from Supabase to invalidate the session just created
+                await supabaseAnon.auth.signOut();
+                return res.status(403).json({ error: "Sua conta está inativa. Entre em contato com o suporte." });
+            }
+
             return res.json(data);
         } catch (error: any) {
             console.error("Login Error:", error);
@@ -520,7 +535,9 @@ export class AuthController {
                 format_contrat,
                 list_id,
                 data_inicio,
-                data_conclusao
+                data_conclusao,
+                is_active,
+                market_research_extra_access
             } = req.body;
 
             if (!owner_id) {
@@ -550,7 +567,7 @@ export class AuthController {
             // Get the user_id associated with this owner_id
             const { data: tokenData } = await supabase
                 .from('ml_tokens')
-                .select('owner_id')
+                .select('owner_id, tax_rate')
                 .eq('owner_id', owner_id)
                 .single();
 
@@ -590,11 +607,11 @@ export class AuthController {
                     throw mlError;
                 }
 
-                // Se a taxa de imposto mudou, recalcular todas as precificações salvos
-                if (tax_rate !== undefined) {
+                // Se a taxa de imposto mudou (valor enviado é diferente do atual), recalcular
+                if (tax_rate !== undefined && tax_rate !== tokenData.tax_rate) {
                     try {
-                        console.log(`[AuthController] Tax rate updated to ${tax_rate}. Triggering recalculation for owner ${owner_id}`);
-                        await MLPriceService.recalculateAllForOwner(owner_id, tax_rate);
+                        console.log(`[AuthController] Tax rate changed from ${tokenData.tax_rate} to ${tax_rate}. Triggering recalculation for owner ${owner_id}`);
+                        await (MLPriceService as any).recalculateAllForOwner(owner_id, tax_rate);
                     } catch (recalcError) {
                         console.error("[AuthController] Erro ao recalcular precificações após mudar taxa:", recalcError);
                         // Não travamos a resposta principal se o recalculo falhar, mas logamos
@@ -602,15 +619,22 @@ export class AuthController {
                 }
             }
 
-            // Update user_roles table if user_name is provided
-            if (roleData && user_name !== undefined) {
-                const { error: roleError } = await supabase
-                    .from('user_roles')
-                    .update({ user_name })
-                    .eq('user_id', roleData.user_id);
+            // Update user_roles table if user_name, is_active, or market_research_extra_access is provided
+            if (roleData) {
+                const roleUpdates: any = {};
+                if (user_name !== undefined) roleUpdates.user_name = user_name;
+                if (is_active !== undefined) roleUpdates.is_active = is_active;
+                if (market_research_extra_access !== undefined) roleUpdates.market_research_extra_access = market_research_extra_access;
 
-                if (roleError) {
-                    console.error("Error updating user_roles:", roleError);
+                if (Object.keys(roleUpdates).length > 0) {
+                    const { error: roleError } = await supabase
+                        .from('user_roles')
+                        .update(roleUpdates)
+                        .eq('user_id', roleData.user_id);
+
+                    if (roleError) {
+                        console.error("Error updating user_roles:", roleError);
+                    }
                 }
             }
 

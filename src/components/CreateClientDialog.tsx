@@ -298,18 +298,20 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
               />
             </div>
 
-            <div className="space-y-2">
-              <Label htmlFor="pesquisaMercado">Quantidade de Pesquisa de Mercado</Label>
-              <Input
-                id="pesquisaMercado"
-                type="number"
-                min="0"
-                placeholder="0"
-                value={formData.pesquisaMercado}
-                onChange={(e) => setFormData({ ...formData, pesquisaMercado: e.target.value })}
-                disabled={loading}
-              />
-            </div>
+            {formData.plano !== "Publicidade" && (
+              <div className="space-y-2">
+                <Label htmlFor="pesquisaMercado">Quantidade de Pesquisa de Mercado</Label>
+                <Input
+                  id="pesquisaMercado"
+                  type="number"
+                  min="0"
+                  placeholder="0"
+                  value={formData.pesquisaMercado}
+                  onChange={(e) => setFormData({ ...formData, pesquisaMercado: e.target.value })}
+                  disabled={loading}
+                />
+              </div>
+            )}
 
             <div className="space-y-2">
               <Label htmlFor="plano">Plano Escolhido</Label>

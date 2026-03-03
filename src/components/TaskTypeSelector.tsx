@@ -10,6 +10,7 @@ interface TaskTypeSelectorProps {
   onSelectPesquisa: () => void;
   onSelectGeral: () => void;
   isMarketResearchEnabled?: boolean;
+  plano?: string | null;
 }
 
 export function TaskTypeSelector({
@@ -18,7 +19,8 @@ export function TaskTypeSelector({
   onSelectAnuncio,
   onSelectPesquisa,
   onSelectGeral,
-  isMarketResearchEnabled = true
+  isMarketResearchEnabled = true,
+  plano
 }: TaskTypeSelectorProps) {
   const getNextAvailability = () => {
     const now = new Date();
@@ -55,36 +57,38 @@ export function TaskTypeSelector({
             </div>
           </Button>
 
-          <Button
-            variant="outline"
-            className="h-auto justify-start gap-4 p-6 hover:border-emerald-500 hover:bg-emerald-50/50 transition-colors"
-            onClick={() => {
-              if (isMarketResearchEnabled) {
-                onOpenChange(false);
-                onSelectPesquisa();
-              }
-            }}
-            disabled={!isMarketResearchEnabled}
-          >
-            <Search className={`h-8 w-8 shrink-0 ${!isMarketResearchEnabled ? 'opacity-40' : 'text-emerald-600'}`} />
-            <div className="text-left flex-1">
-              <div className="flex items-center gap-2 mb-1">
-                <span className="font-semibold text-base">Pesquisa de Mercado</span>
-                {!isMarketResearchEnabled && (
-                  <Badge variant="secondary" className="text-xs bg-muted">
-                    <Lock className="h-3 w-3 mr-1" />
-                    Bloqueado
-                  </Badge>
-                )}
-              </div>
-              <div className="text-sm text-muted-foreground">
-                {isMarketResearchEnabled
-                  ? "Criar tarefa de pesquisa"
-                  : `Disponível de sexta a domingo. Próxima liberação: ${getNextAvailability()}`
+          {plano?.toLowerCase() !== "publicidade" && (
+            <Button
+              variant="outline"
+              className="h-auto justify-start gap-4 p-6 hover:border-emerald-500 hover:bg-emerald-50/50 transition-colors"
+              onClick={() => {
+                if (isMarketResearchEnabled) {
+                  onOpenChange(false);
+                  onSelectPesquisa();
                 }
+              }}
+              disabled={!isMarketResearchEnabled}
+            >
+              <Search className={`h-8 w-8 shrink-0 ${!isMarketResearchEnabled ? 'opacity-40' : 'text-emerald-600'}`} />
+              <div className="text-left flex-1">
+                <div className="flex items-center gap-2 mb-1">
+                  <span className="font-semibold text-base">Pesquisa de Mercado</span>
+                  {!isMarketResearchEnabled && (
+                    <Badge variant="secondary" className="text-xs bg-muted">
+                      <Lock className="h-3 w-3 mr-1" />
+                      Bloqueado
+                    </Badge>
+                  )}
+                </div>
+                <div className="text-sm text-muted-foreground">
+                  {isMarketResearchEnabled
+                    ? "Criar tarefa de pesquisa"
+                    : `Disponível de sexta a domingo. Próxima liberação: ${getNextAvailability()}`
+                  }
+                </div>
               </div>
-            </div>
-          </Button>
+            </Button>
+          )}
 
           <Button
             variant="outline"

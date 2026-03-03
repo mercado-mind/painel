@@ -8,6 +8,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
+import { Switch } from "@/components/ui/switch";
 import {
   Table,
   TableBody,
@@ -43,6 +45,8 @@ interface Client {
   plano: string | null;
   format_contrat: string | null;
   list_id: string | null;
+  is_active?: boolean;
+  market_research_extra_access?: boolean;
 }
 
 export function Clientes() {
@@ -62,6 +66,8 @@ export function Clientes() {
   const [editFormatContrat, setEditFormatContrat] = useState("mensal");
   const [editDataInicio, setEditDataInicio] = useState("");
   const [editDataConclusao, setEditDataConclusao] = useState("");
+  const [editIsActive, setEditIsActive] = useState(true);
+  const [editExtraAccess, setEditExtraAccess] = useState(false);
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
@@ -118,6 +124,8 @@ export function Clientes() {
     setEditFormatContrat(client.format_contrat || "mensal");
     setEditDataInicio(client.data_inicio || "");
     setEditDataConclusao(client.data_conclusao || "");
+    setEditIsActive(client.is_active !== false);
+    setEditExtraAccess(client.market_research_extra_access === true);
     setEditDialogOpen(true);
   };
 
@@ -148,6 +156,8 @@ export function Clientes() {
         format_contrat: editFormatContrat,
         data_inicio: editDataInicio || null,
         data_conclusao: editFormatContrat === 'mensal' ? null : (editDataConclusao || null),
+        is_active: editIsActive,
+        market_research_extra_access: editExtraAccess
       });
 
       if (data.error) throw new Error(data.error);
@@ -400,6 +410,7 @@ export function Clientes() {
                   <TableHead>Data Fim</TableHead>
                   <TableHead>Anúncios</TableHead>
                   <TableHead>Pesquisa</TableHead>
+                  <TableHead>Status</TableHead>
                   <TableHead className="text-right">Ações</TableHead>
                 </TableRow>
               </TableHeader>
@@ -434,6 +445,11 @@ export function Clientes() {
                     </TableCell>
                     <TableCell>{client.anuncios || 0}</TableCell>
                     <TableCell>{client.pesquisa_mercado || 0}</TableCell>
+                    <TableCell>
+                      <Badge className={client.is_active !== false ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-700"}>
+                        {client.is_active !== false ? "Ativo" : "Inativo"}
+                      </Badge>
+                    </TableCell>
                     <TableCell className="text-right">
                       <div className="flex items-center justify-end gap-2">
                         <Button
@@ -563,18 +579,20 @@ export function Clientes() {
               />
             </div>
 
-            <div className="space-y-2">
-              <Label htmlFor="pesquisaMercado">Quantidade de Pesquisa de Mercado</Label>
-              <Input
-                id="pesquisaMercado"
-                type="number"
-                min="0"
-                value={editPesquisaMercado}
-                onChange={(e) => setEditPesquisaMercado(e.target.value)}
-                placeholder="0"
-                disabled={saving}
-              />
-            </div>
+            {editPlano !== "Publicidade" && (
+              <div className="space-y-2">
+                <Label htmlFor="pesquisaMercado">Quantidade de Pesquisa de Mercado</Label>
+                <Input
+                  id="pesquisaMercado"
+                  type="number"
+                  min="0"
+                  value={editPesquisaMercado}
+                  onChange={(e) => setEditPesquisaMercado(e.target.value)}
+                  placeholder="0"
+                  disabled={saving}
+                />
+              </div>
+            )}
 
             <div className="space-y-2">
               <Label htmlFor="plano">Plano Escolhido</Label>
@@ -628,6 +646,34 @@ export function Clientes() {
                 />
               </div>
             )}
+
+            <div className="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-6 pt-6 border-t mt-4">
+              <div className="flex items-center justify-between space-x-4 border p-4 rounded-xl bg-slate-50/50">
+                <div className="space-y-1">
+                  <Label htmlFor="is-active" className="text-sm font-bold text-slate-800">Conta Ativa</Label>
+                  <p className="text-xs text-muted-foreground leading-relaxed">O cliente poderá realizar login normalmente no sistema.</p>
+                </div>
+                <Switch
+                  id="is-active"
+                  checked={editIsActive}
+                  onCheckedChange={setEditIsActive}
+                  disabled={saving}
+                />
+              </div>
+
+              <div className="flex items-center justify-between space-x-4 border p-4 rounded-xl bg-slate-50/50">
+                <div className="space-y-1">
+                  <Label htmlFor="extra-access" className="text-sm font-bold text-slate-800">Forçar Pesquisa</Label>
+                  <p className="text-xs text-muted-foreground leading-relaxed">Liberação manual ignorando as regras de dia e horário.</p>
+                </div>
+                <Switch
+                  id="extra-access"
+                  checked={editExtraAccess}
+                  onCheckedChange={setEditExtraAccess}
+                  disabled={saving}
+                />
+              </div>
+            </div>
           </div>
 
           <DialogFooter>

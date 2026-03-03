@@ -133,7 +133,7 @@ export default function Dashboard() {
   const [filteredTasks, setFilteredTasks] = useState<Task[]>([]);
   const [dateFilter, setDateFilter] = useState({ start: "", end: "" });
   const [loading, setLoading] = useState(false);
-  const [clientData, setClientData] = useState<any>({ anuncios: 0, pesquisa_mercado: 0, data_inicio: null, format_contrat: null });
+  const [clientData, setClientData] = useState<any>({ anuncios: 0, pesquisa_mercado: 0, data_inicio: null, format_contrat: null, plano: null });
   const [metrics, setMetrics] = useState({ anunciosCriados: 0, pesquisaFeita: 0 });
   const [resetInfo, setResetInfo] = useState<{ currentPeriodStart: string; nextReset: string; } | null>(null);
   const [showAllTasks, setShowAllTasks] = useState(false);
@@ -150,7 +150,11 @@ export default function Dashboard() {
   const [calculatedTotals, setCalculatedTotals] = useState<any>(null);
   const [isMarketResearchEnabled, setIsMarketResearchEnabled] = useState(false);
 
-  const checkMarketResearchAvailability = () => {
+  const checkMarketResearchAvailability = (extraAccess?: boolean) => {
+    if (extraAccess) {
+      setIsMarketResearchEnabled(true);
+      return;
+    }
     const day = new Date().getDay();
     // 0 = Sunday, 5 = Friday, 6 = Saturday
     setIsMarketResearchEnabled(day === 5 || day === 6 || day === 0);
@@ -159,11 +163,22 @@ export default function Dashboard() {
   useEffect(() => {
     if (!authLoading && user) {
       loadClients();
-      checkMarketResearchAvailability();
-      const interval = setInterval(checkMarketResearchAvailability, 60 * 60 * 1000);
-      return () => clearInterval(interval);
+      checkMarketResearchAvailability(clientData.market_research_extra_access);
+      const interval = setInterval(() => checkMarketResearchAvailability(clientData.market_research_extra_access), 60 * 60 * 1000);
+
+      const handleUpdate = () => {
+        console.log("Dashboard: Detecção de atualização de clientes, recarregando...");
+        loadClients();
+        if (role === 'cliente') refetchDashboard();
+      };
+
+      window.addEventListener('clients-updated', handleUpdate);
+      return () => {
+        clearInterval(interval);
+        window.removeEventListener('clients-updated', handleUpdate);
+      };
     }
-  }, [authLoading, user]);
+  }, [authLoading, user, clientData.market_research_extra_access, role]);
 
   useEffect(() => {
     if (role === "cliente" && dashboardData) {
@@ -175,6 +190,8 @@ export default function Dashboard() {
         pesquisa_mercado: dashboardData.clientData?.pesquisa_mercado || 0,
         data_inicio: dashboardData.clientData?.data_inicio || null,
         format_contrat: dashboardData.clientData?.format_contrat || 'mensal',
+        market_research_extra_access: dashboardData.clientData?.market_research_extra_access || false,
+        plano: dashboardData.clientData?.plano || null,
       });
       setDemandaAnuncioListId(dashboardData.demandaAnuncioListId);
       setDemandaGeraisListId(dashboardData.demandaGeraisListId);
@@ -242,7 +259,14 @@ export default function Dashboard() {
         else if (selectedClientId) {
           const client = valid.find((c: any) => c.id === selectedClientId);
           if (client) {
-            setClientData({ anuncios: client.anuncios || 0, pesquisa_mercado: client.pesquisa_mercado || 0, data_inicio: client.data_inicio || null, format_contrat: client.format_contrat || 'mensal' });
+            setClientData({
+              anuncios: client.anuncios || 0,
+              pesquisa_mercado: client.pesquisa_mercado || 0,
+              data_inicio: client.data_inicio || null,
+              format_contrat: client.format_contrat || 'mensal',
+              market_research_extra_access: client.market_research_extra_access || false,
+              plano: client.plano || null,
+            });
             loadDemandaAnuncioListForClient(client);
             loadTasksForClient(client, false);
           }
@@ -346,7 +370,14 @@ export default function Dashboard() {
     else {
       const c = clients.find(c => c.id === id);
       if (c) {
-        setClientData({ anuncios: c.anuncios || 0, pesquisa_mercado: c.pesquisa_mercado || 0, data_inicio: c.data_inicio || null, format_contrat: c.format_contrat || 'mensal' });
+        setClientData({
+          anuncios: c.anuncios || 0,
+          pesquisa_mercado: c.pesquisa_mercado || 0,
+          data_inicio: c.data_inicio || null,
+          format_contrat: c.format_contrat || 'mensal',
+          market_research_extra_access: c.market_research_extra_access || false,
+          plano: c.plano || null,
+        });
         loadDemandaAnuncioListForClient(c);
         loadTasksForClient(c, false);
       }
@@ -548,6 +579,7 @@ export default function Dashboard() {
         onSelectPesquisa={() => setMarketResearchTypeSelectorOpen(true)}
         onSelectGeral={() => setCreateGeneralOpen(true)}
         isMarketResearchEnabled={isMarketResearchEnabled}
+        plano={clientData.plano}
       />
       <MarketResearchTypeSelector open={marketResearchTypeSelectorOpen} onOpenChange={setMarketResearchTypeSelectorOpen} onSelectType={t => { setSelectedResearchType(t); setCreateMarketResearchOpen(true); }} />
       {demandaAnuncioListId && <CreateTaskDialog listId={demandaAnuncioListId} ownerId={selectedClientId} onTaskCreated={() => loadTasksForClient(clients.find(c => c.id === selectedClientId), showAllTasks)} open={createAnuncioOpen} onOpenChange={setCreateAnuncioOpen} />}

@@ -23,7 +23,7 @@ export class MLAccountController {
             let query = supabase
                 .from('ml_tokens')
                 // Selecionar todos os campos necessários em uma única chamada
-                .select('id, owner_id, ml_user_id, ml_user_data, client_name, tax_rate, expires_at, created_at, data_inicio, data_conclusao, anuncios, pesquisa_mercado, list_id');
+                .select('id, owner_id, ml_user_id, ml_user_data, client_name, tax_rate, expires_at, created_at, data_inicio, data_conclusao, anuncios, pesquisa_mercado, list_id, plano, reunioes, format_contrat');
 
             // 2. Aplicar filtros baseados na role
             if (roleData && ['admin', 'funcionario'].includes(roleData.role)) {
@@ -58,7 +58,7 @@ export class MLAccountController {
 
                 const { data: clientRoles } = await supabase
                     .from('user_roles')
-                    .select('user_id, linked_owner_id')
+                    .select('user_id, linked_owner_id, is_active, market_research_extra_access')
                     .eq('role', 'cliente');
 
                 if (authUsers?.users && clientRoles) {
@@ -68,7 +68,9 @@ export class MLAccountController {
 
                         return {
                             ...acc,
-                            auth_email: authUser?.email || acc.ml_user_data?.email || null
+                            auth_email: authUser?.email || acc.ml_user_data?.email || null,
+                            is_active: role?.is_active ?? true,
+                            market_research_extra_access: role?.market_research_extra_access ?? false
                         };
                     });
                 }
