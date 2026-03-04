@@ -412,9 +412,9 @@ export class MLPriceService {
      * já que apenas o componente do imposto mudou.
      */
     static async recalculateAllForOwner(ownerId: string, newTaxRate: number) {
-        console.log(`[MLPriceService] recalculateAllForOwner: ownerId=${ownerId}, newTaxRate=${newTaxRate}`);
+        console.log(`[MLPriceService] recalculateAllForOwner (Full): ownerId=${ownerId}, newTaxRate=${newTaxRate}`);
 
-        // 1. Buscar todos os itens de precificação do owner
+        // 1. Buscar todos os itens de precificação do owner (apenas os que já estão precificados)
         const { data: items, error: fetchError } = await supabase
             .from('item_pricing')
             .select('*')
@@ -425,59 +425,73 @@ export class MLPriceService {
             throw fetchError;
         }
 
-        console.log(`[MLPriceService] Itens encontrados no banco para owner ${ownerId}: ${items?.length || 0}`);
-
         if (!items || items.length === 0) {
             console.log("[MLPriceService] Nenhum item para recalcular.");
             return { count: 0 };
         }
 
-        console.log(`[MLPriceService] Recalculando ${items.length} itens...`);
+        console.log(`[MLPriceService] Recalculando ${items.length} itens (Processamento Completo via API ML)...`);
 
-        // 2. Processar recalculos
-        const updates = items.map(item => {
-            const finalPrice = Number(item.final_price || 0);
-            const costPrice = Number(item.cost_price || 0);
-            const mlFee = Number(item.ml_fee || 0);
-            const shippingCost = Number(item.shipping_cost || 0);
-            const rate = Number(newTaxRate);
+        // 2. Processar recalculos em lotes para não sobrecarregar a API do ML
+        const batchSize = 5;
+        let processedCount = 0;
 
-            // Novo imposto
-            const taxAmount = (finalPrice * rate) / 100;
+        for (let i = 0; i < items.length; i += batchSize) {
+            const batch = items.slice(i, i + batchSize);
+            console.log(`[MLPriceService] Lote ${Math.floor(i / batchSize) + 1}/${Math.ceil(items.length / batchSize)} - Processando ${batch.length} itens...`);
 
-            // Novo lucro
-            const totalCosts = costPrice + mlFee + taxAmount + shippingCost;
-            const profit = finalPrice - totalCosts;
-            const profitMargin = finalPrice > 0 ? (profit / finalPrice) * 100 : 0;
+            const batchPromises = batch.map(async (item) => {
+                try {
+                    // Chama o método de cálculo completo que faz todas as requisições ao ML
+                    // Usamos ownerId como userId também para o TokenService
+                    const calculated = await this.calculatePricing(
+                        ownerId,
+                        ownerId,
+                        item.item_id,
+                        Number(item.final_price),
+                        Number(item.cost_price)
+                    );
 
-            if (items.length < 10) {
-                console.log(`[MLPriceService] Item ${item.item_id}: Price=${finalPrice}, NewTax=${taxAmount.toFixed(2)}, NewProfit=${profit.toFixed(2)}`);
+                    return {
+                        owner_id: ownerId,
+                        item_id: item.item_id,
+                        cost_price: calculated.cost_price,
+                        final_price: calculated.promotional_price,
+                        ml_fee: calculated.ml_fee,
+                        shipping_cost: calculated.shipping_cost,
+                        tax_amount: calculated.tax_amount,
+                        profit: calculated.profit,
+                        profit_margin: calculated.profit_margin,
+                        updated_at: new Date().toISOString()
+                    };
+                } catch (err) {
+                    console.error(`[MLPriceService] Falha no recalculo completo para item ${item.item_id}:`, err);
+                    return null;
+                }
+            });
+
+            const batchResults = await Promise.all(batchPromises);
+            const validResults = batchResults.filter(r => r !== null);
+
+            if (validResults.length > 0) {
+                const { error: upsertError } = await supabase
+                    .from('item_pricing')
+                    .upsert(validResults, { onConflict: 'item_id,owner_id' });
+
+                if (upsertError) {
+                    console.error("[MLPriceService] Erro ao salvar lote no item_pricing:", upsertError);
+                } else {
+                    processedCount += validResults.length;
+                }
             }
 
-            return {
-                id: item.id, // ID interno (PK)
-                owner_id: item.owner_id,
-                item_id: item.item_id,
-                tax_amount: parseFloat(taxAmount.toFixed(2)),
-                profit: parseFloat(profit.toFixed(2)),
-                profit_margin: parseFloat(profitMargin.toFixed(2)),
-                updated_at: new Date().toISOString()
-            };
-        });
-
-        // 3. Salvar em lote (upsert)
-        console.log(`[MLPriceService] Salvando ${updates.length} itens recalculados...`);
-        // O Supabase permite upsert de um array
-        const { error: updateError } = await supabase
-            .from('item_pricing')
-            .upsert(updates, { onConflict: 'item_id,owner_id' });
-
-        if (updateError) {
-            console.error("[MLPriceService] Erro ao salvar recalculos em lote:", updateError);
-            throw updateError;
+            // Delay de 500ms entre lotes para respeitar rate limits (especialmente para frete)
+            if (i + batchSize < items.length) {
+                await new Promise(resolve => setTimeout(resolve, 500));
+            }
         }
 
-        console.log(`[MLPriceService] Sucesso: ${items.length} itens recalculados e salvos.`);
-        return { count: items.length };
+        console.log(`[MLPriceService] Recalculo finalizado. Itens processados com sucesso: ${processedCount}/${items.length}`);
+        return { count: processedCount };
     }
 }
