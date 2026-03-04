@@ -184,11 +184,12 @@ export class MLPriceService {
         const itemData = itemResponse.data;
         const categoryId = itemData.category_id;
         const listingTypeId = itemData.listing_type_id;
+        const isFreeShipping = itemData.shipping?.free_shipping === true;
 
         // Prioridade para tax_rate: token > account > 0
         const taxRate = tokenResponse.data?.tax_rate ?? accountResponse.data?.tax_rate ?? 0;
 
-        console.log(`[MLPriceService] Dados iniciais: Category=${categoryId}, ListingType=${listingTypeId}, TaxRate=${taxRate}`);
+        console.log(`[MLPriceService] Dados iniciais: Item=${itemId}, Category=${categoryId}, ListingType=${listingTypeId}, TaxRate=${taxRate}, Price=${promotionalPrice}, FreeShipping=${isFreeShipping}`);
 
         // 2. Buscar taxas do Mercado Livre (Listing Prices API)
         const feesResponse = await axios.get(
@@ -204,44 +205,61 @@ export class MLPriceService {
         const percentageFee = feeObj?.sale_fee_details?.percentage_fee ?? 0;
         const rawGrossAmount = feeObj?.sale_fee_details?.gross_amount ?? feeObj?.sale_fee_amount ?? 0;
 
-        console.log(`[MLPriceService] Fees API Result:`, JSON.stringify(feeObj?.sale_fee_details || feeObj));
+        console.log(`[MLPriceService] Fees API Result for ${itemId}:`, JSON.stringify(feeObj?.sale_fee_details || feeObj));
 
-        // 3. Buscar custos de frete
+        // 3. Buscar custos de frete (Sempre consulta o endpoint, conforme solicitado)
         let shippingCost = 0;
-        if (promotionalPrice >= 79) {
-            // For prices >= 79, call shipping API using user's endpoint
-            try {
-                const shippingResponse = await axios.get(
-                    `https://api.mercadolibre.com/users/${mlUserId}/shipping_options/free?item_id=${itemId}&item_price=${promotionalPrice}`,
-                    {
-                        headers: { Authorization: `Bearer ${accessToken}` }
-                    }
-                );
+        let shippingRawData: any = null;
+        console.log(`[MLPriceService] Buscando custo de frete para item ${itemId} (Preço: ${promotionalPrice})...`);
 
-                const shippingData = shippingResponse.data;
-                if (Array.isArray(shippingData) && shippingData.length > 0) {
-                    const first = shippingData[0];
-                    shippingCost = first?.coverage?.all_country?.list_cost ?? first?.list_cost ?? first?.cost ?? 0;
-                } else {
-                    shippingCost = shippingData?.coverage?.all_country?.list_cost ?? shippingData?.list_cost ?? shippingData?.cost ?? 0;
+        try {
+            const shippingResponse = await axios.get(
+                `https://api.mercadolibre.com/users/${mlUserId}/shipping_options/free?item_id=${itemId}&item_price=${promotionalPrice}`,
+                {
+                    headers: { Authorization: `Bearer ${accessToken}` }
                 }
-            } catch (shippingError) {
-                console.warn('[MLPriceService] Error fetching shipping cost:', shippingError);
+            );
+
+            shippingRawData = shippingResponse.data;
+            console.log(`[MLPriceService] Shipping API Result for ${itemId}:`, JSON.stringify(shippingRawData));
+
+            if (Array.isArray(shippingRawData) && shippingRawData.length > 0) {
+                const first = shippingRawData[0];
+                shippingCost = first?.coverage?.all_country?.list_cost ?? first?.list_cost ?? first?.cost ?? 0;
+            } else if (shippingRawData) {
+                shippingCost = shippingRawData?.coverage?.all_country?.list_cost ?? shippingRawData?.list_cost ?? shippingRawData?.cost ?? 0;
             }
-        } else {
-            // For prices < 79, use fixed_fee from listing_prices
-            shippingCost = feeObj?.sale_fee_details?.fixed_fee ?? 0;
+        } catch (shippingError: any) {
+            console.error(`[MLPriceService] Error fetching shipping cost for ${itemId}:`);
+            if (shippingError.response) {
+                console.error(`- Status: ${shippingError.response.status}`);
+                console.error(`- Data: ${JSON.stringify(shippingError.response.data)}`);
+                shippingRawData = shippingError.response.data;
+            } else {
+                console.error(`- Message: ${shippingError.message}`);
+                shippingRawData = { error: shippingError.message };
+            }
         }
 
-        console.log(`[MLPriceService] Shipping Cost: ${shippingCost}`);
+        // Se o frete da API veio zerado e o preço é menor que 79, 
+        // verificamos se existe a taxa fixa (fixed_fee) do Mercado Livre para itens baratos
+        if (shippingCost === 0 && promotionalPrice < 79) {
+            const fixedFee = feeObj?.sale_fee_details?.fixed_fee ?? 0;
+            if (fixedFee > 0) {
+                console.log(`[MLPriceService] API de frete retornou 0, usando fixed_fee das taxas: ${fixedFee}`);
+                shippingCost = fixedFee;
+            }
+        }
+
+        console.log(`[MLPriceService] Final Shipping Cost for ${itemId}: ${shippingCost}`);
 
         // 4. Calcular Comissão (ML Fee)
+        // O rawGrossAmount retornado pela API de taxas já é o valor da comissão.
+        // Não devemos subtrair o frete, caso contrário o valor zera no frontend.
         let mlFeeAmount = 0;
-        if (promotionalPrice >= 79 && percentageFee > 0) {
-            mlFeeAmount = (promotionalPrice * percentageFee) / 100;
-        } else {
-            mlFeeAmount = Math.max(0, rawGrossAmount - shippingCost);
-        }
+
+        const calculatedFee = percentageFee > 0 ? (promotionalPrice * percentageFee) / 100 : 0;
+        mlFeeAmount = Math.max(calculatedFee, rawGrossAmount);
 
         // 5. Calcular Impostos
         const taxAmount = (promotionalPrice * taxRate) / 100;
@@ -260,6 +278,7 @@ export class MLPriceService {
             tax_rate: taxRate,
             tax_amount: parseFloat(taxAmount.toFixed(2)),
             shipping_cost: parseFloat(shippingCost.toFixed(2)),
+            shipping_data: shippingRawData,
             profit: parseFloat(profit.toFixed(2)),
             profit_margin: parseFloat(profitMargin.toFixed(2)),
             listing_type_id: listingTypeId,
