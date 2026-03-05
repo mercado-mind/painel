@@ -96,6 +96,9 @@ export default function ClienteOverview() {
     // Dialog state for quality detail
     const [selectedItem, setSelectedItem] = useState<PendingAction | null>(null);
 
+    // Dialog state for robot alert detail
+    const [selectedRobotAlert, setSelectedRobotAlert] = useState<any | null>(null);
+
     // Only clientes
     useEffect(() => {
         if (!authLoading && role !== "cliente") {
@@ -390,18 +393,50 @@ export default function ClienteOverview() {
                                                         <p className="text-[10px]">Nenhum alerta recente</p>
                                                     </div>
                                                 ) : (
-                                                    robotAlerts.map((alert) => (
-                                                        <div
-                                                            key={alert.id}
-                                                            className="p-3 rounded-lg bg-blue-50/50 border border-blue-100/50 hover:bg-blue-50 transition-colors"
-                                                        >
-                                                            <p className="text-[11px] font-bold text-blue-900">{alert.title}</p>
-                                                            <p className="text-[10px] text-blue-700 mt-1 line-clamp-2">{alert.message}</p>
-                                                            <p className="text-[9px] text-blue-400 mt-2">
-                                                                {new Date(alert.created_at).toLocaleDateString()} {new Date(alert.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                                                            </p>
-                                                        </div>
-                                                    ))
+                                                    robotAlerts.map((alert) => {
+                                                        const messageLines = alert.message?.split('\n') || [];
+                                                        const quickInfo = messageLines[0];
+
+                                                        // Try to find the associated product
+                                                        const product = pricingData?.listings?.find((l) => l.id === alert.mlb_id);
+
+                                                        return (
+                                                            <div
+                                                                key={alert.id}
+                                                                className="p-3 rounded-lg bg-blue-50/50 border border-blue-100/50 hover:bg-blue-100/80 hover:border-blue-200 transition-all cursor-pointer group"
+                                                                onClick={() => setSelectedRobotAlert(alert)}
+                                                            >
+                                                                <div className="flex items-start gap-3">
+                                                                    {product?.thumbnail && (
+                                                                        <div className="h-10 w-10 rounded-lg overflow-hidden bg-white border border-blue-100 flex-shrink-0">
+                                                                            <img
+                                                                                src={product.thumbnail.replace('http://', 'https://')}
+                                                                                alt=""
+                                                                                className="h-full w-full object-contain"
+                                                                            />
+                                                                        </div>
+                                                                    )}
+                                                                    <div className="flex-1 min-w-0">
+                                                                        <div className="flex items-center justify-between gap-2">
+                                                                            <p className="text-[11px] font-bold text-blue-900 group-hover:text-blue-800 flex-1 truncate">{alert.title}</p>
+                                                                            <ExternalLink className="h-3 w-3 text-blue-400 opacity-0 group-hover:opacity-100 transition-opacity" />
+                                                                        </div>
+                                                                        <p className="text-[10px] font-medium text-blue-700 mt-0.5 line-clamp-2">{quickInfo}</p>
+                                                                        <div className="flex items-center justify-between mt-2">
+                                                                            <p className="text-[9px] text-blue-400 font-medium">
+                                                                                {new Date(alert.created_at).toLocaleDateString()} {new Date(alert.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                                                            </p>
+                                                                            {alert.mlb_id && (
+                                                                                <span className="text-[9px] bg-blue-100 text-blue-600 px-1.5 py-0.5 rounded font-bold">
+                                                                                    {alert.mlb_id}
+                                                                                </span>
+                                                                            )}
+                                                                        </div>
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+                                                        );
+                                                    })
                                                 )}
                                             </CardContent>
                                         </Card>
@@ -419,7 +454,7 @@ export default function ClienteOverview() {
                                                         <div
                                                             key={item.id}
                                                             className="flex items-center gap-3 p-2.5 rounded-lg bg-red-50/50 hover:bg-red-50 transition-colors cursor-pointer"
-                                                            onClick={() => navigate('/pricing')}
+                                                            onClick={() => navigate(`/pricing?itemId=${item.id}`)}
                                                         >
                                                             <div className="h-10 w-10 rounded-lg overflow-hidden bg-white border border-red-100 flex-shrink-0">
                                                                 <img
@@ -547,14 +582,14 @@ export default function ClienteOverview() {
                 </div>
             </div>
 
-            {/* Quality Detail Dialog */}
+            {/* Quality Detail Modal */}
             <Dialog open={!!selectedItem} onOpenChange={(open) => !open && setSelectedItem(null)}>
                 <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
                     {selectedItem && (
                         <>
                             <DialogHeader>
-                                <div className="flex items-start gap-3">
-                                    <div className="h-14 w-14 rounded-xl overflow-hidden bg-slate-100 border border-slate-200 flex-shrink-0">
+                                <div className="flex items-start gap-4">
+                                    <div className="h-20 w-20 rounded-xl overflow-hidden bg-slate-100 border border-slate-200 flex-shrink-0">
                                         <img
                                             src={selectedItem.thumbnail?.replace('http://', 'https://') || ''}
                                             alt=""
@@ -562,74 +597,150 @@ export default function ClienteOverview() {
                                         />
                                     </div>
                                     <div className="flex-1 min-w-0">
-                                        <DialogTitle className="text-sm font-bold text-slate-900 leading-snug">
+                                        <DialogTitle className="text-base font-bold text-slate-900 leading-snug">
                                             {selectedItem.title}
                                         </DialogTitle>
-                                        <div className="flex items-center gap-2 mt-1.5">
-                                            <Badge className={`border-none text-[10px] font-black shadow-none ${selectedItem.score < 40
-                                                ? 'bg-red-100 text-red-700'
-                                                : selectedItem.score < 70
-                                                    ? 'bg-yellow-100 text-yellow-700'
-                                                    : 'bg-emerald-100 text-emerald-700'
-                                                }`}>
-                                                Score: {selectedItem.score}%
+                                        <div className="flex items-center gap-2 mt-2">
+                                            <Badge className={`border-none text-[10px] font-black h-5 px-3 uppercase tracking-wider ${selectedItem.score < 40 ? 'bg-red-100 text-red-700' : selectedItem.score < 70 ? 'bg-yellow-100 text-yellow-700' : 'bg-green-100 text-green-700'}`}>
+                                                Qualidade: {selectedItem.score}%
                                             </Badge>
                                         </div>
                                     </div>
                                 </div>
                             </DialogHeader>
 
-                            <div className="space-y-4 mt-4">
-                                <p className="text-xs text-slate-500 font-medium">
-                                    {selectedItem.pendingBuckets.length} {selectedItem.pendingBuckets.length === 1 ? 'categoria precisa' : 'categorias precisam'} de atenção:
-                                </p>
-
-                                {selectedItem.pendingBuckets.map((bucket) => (
-                                    <div key={bucket.key} className="rounded-xl border border-orange-200 bg-orange-50/30 overflow-hidden">
-                                        <div className="px-4 py-2.5 bg-orange-100/50 border-b border-orange-200">
-                                            {bucketLabel(bucket.key) && (
-                                                <p className="text-xs font-bold text-orange-800">{bucketLabel(bucket.key)}</p>
-                                            )}
+                            <div className="space-y-4 py-4">
+                                {selectedItem.pendingBuckets.map((bucket: any, idx: number) => (
+                                    <div key={idx} className="bg-slate-50 border border-slate-100 rounded-2xl overflow-hidden">
+                                        <div className="px-4 py-2 border-b border-slate-100 bg-white">
+                                            <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{bucketLabel(bucket.key)}</span>
                                         </div>
-                                        <div className="p-3 space-y-2">
-                                            {bucket.variables.map((variable) => (
-                                                <div key={variable.key} className="space-y-1.5">
-                                                    {variable.rules.map((rule) => (
-                                                        <div
-                                                            key={rule.key}
-                                                            className="flex items-start gap-3 p-2.5 rounded-lg bg-white border border-slate-100"
-                                                        >
-                                                            <div className="flex-1 min-w-0">
-                                                                <p className="text-xs font-semibold text-slate-700">{variable.title}</p>
-                                                                {rule.description && (
-                                                                    <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">{rule.description}</p>
+                                        <div className="p-4 space-y-4">
+                                            {bucket.variables.map((v: any) => (
+                                                <div key={v.key} className="space-y-2">
+                                                    <p className="text-xs font-bold text-slate-700">{v.title}</p>
+                                                    <div className="grid gap-2">
+                                                        {v.rules.map((r: any) => (
+                                                            <div key={r.key} className="flex items-start justify-between gap-4 p-3 rounded-xl bg-orange-50 border border-orange-100">
+                                                                <div className="min-w-0">
+                                                                    <p className="text-xs font-bold text-orange-800 leading-snug">{r.description || r.label}</p>
+                                                                </div>
+                                                                {r.link && (
+                                                                    <Button
+                                                                        variant="ghost"
+                                                                        size="sm"
+                                                                        className="h-8 w-8 hover:bg-orange-100 transition-colors p-0 text-orange-600 shrink-0"
+                                                                        onClick={() => window.open(r.link, '_blank')}
+                                                                    >
+                                                                        <ExternalLink className="h-4 w-4" />
+                                                                    </Button>
                                                                 )}
                                                             </div>
-                                                            {rule.link && (
-                                                                <a
-                                                                    href={rule.link}
-                                                                    target="_blank"
-                                                                    rel="noopener noreferrer"
-                                                                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-[11px] font-bold hover:bg-blue-700 transition-colors flex-shrink-0 no-underline"
-                                                                    onClick={(e) => e.stopPropagation()}
-                                                                >
-                                                                    {rule.label}
-                                                                    <ExternalLink className="h-3 w-3" />
-                                                                </a>
-                                                            )}
-                                                        </div>
-                                                    ))}
+                                                        ))}
+                                                    </div>
                                                 </div>
                                             ))}
-                                            {bucket.variables.length === 0 && (
-                                                <p className="text-[11px] text-slate-400 italic px-1">Informações pendentes não detalhadas.</p>
-                                            )}
                                         </div>
                                     </div>
                                 ))}
                             </div>
                         </>
                     )}
+                </DialogContent>
+            </Dialog>
+
+            {/* Robot Alert Detail Modal */}
+            <Dialog open={!!selectedRobotAlert} onOpenChange={(open) => !open && setSelectedRobotAlert(null)}>
+                <DialogContent className="max-w-lg">
+                    {selectedRobotAlert && (() => {
+                        const product = pricingData?.listings?.find((l) => l.id === selectedRobotAlert.mlb_id);
+                        const messageLines = selectedRobotAlert.message?.split('\n') || [];
+
+                        return (
+                            <>
+                                <DialogHeader>
+                                    <div className="flex items-center gap-3 mb-2">
+                                        <div className="bg-blue-100 p-2 rounded-xl">
+                                            <Activity className="h-5 w-5 text-blue-600" />
+                                        </div>
+                                        <div>
+                                            <DialogTitle className="text-base font-bold text-slate-900">
+                                                {selectedRobotAlert.title}
+                                            </DialogTitle>
+                                            <p className="text-[11px] text-slate-500 font-medium">
+                                                Identificado em {new Date(selectedRobotAlert.created_at).toLocaleDateString()} às {new Date(selectedRobotAlert.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                            </p>
+                                        </div>
+                                    </div>
+                                </DialogHeader>
+
+                                <div className="space-y-4 py-1">
+                                    {/* Product Context if available */}
+                                    {product && (
+                                        <div className="flex items-center gap-3 p-2 rounded-xl bg-slate-50 border border-slate-100">
+                                            <div className="h-12 w-12 rounded-lg overflow-hidden bg-white border border-slate-200 flex-shrink-0">
+                                                <img
+                                                    src={product.thumbnail?.replace('http://', 'https://') || ''}
+                                                    alt=""
+                                                    className="h-full w-full object-contain"
+                                                />
+                                            </div>
+                                            <div className="min-w-0">
+                                                <p className="text-[11px] font-bold text-slate-800 line-clamp-1 leading-tight">{product.title}</p>
+                                                <p className="text-[9px] text-slate-500 mt-0.5 font-mono uppercase tracking-wider">{product.id}</p>
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {/* Diagnosis Section */}
+                                    <div className="space-y-2">
+                                        <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">Diagnóstico do Robô</h4>
+                                        <div className="rounded-xl bg-blue-50/50 border border-blue-100 p-4 space-y-3">
+                                            {messageLines.map((line: string, i: number) => {
+                                                if (!line.trim()) return null;
+                                                const isHeader = i === 0;
+                                                const isPriceInfo = line.includes('Preço');
+                                                const isAction = line.includes('Atenção') || line.includes('Verifique') || line.includes('Considere');
+
+                                                return (
+                                                    <p
+                                                        key={i}
+                                                        className={`text-xs leading-normal ${isHeader ? 'font-bold text-blue-900 border-b border-blue-100 pb-2' :
+                                                            isAction ? 'text-blue-800 font-semibold bg-blue-100/50 -mx-1.5 px-1.5 py-1 rounded-lg' :
+                                                                isPriceInfo ? 'text-blue-700 font-medium' :
+                                                                    'text-blue-700/80'
+                                                            }`}
+                                                    >
+                                                        {line}
+                                                    </p>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+
+                                    {/* Action Buttons */}
+                                    <div className="flex gap-3 pt-1">
+                                        <Button
+                                            className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold h-10 text-xs"
+                                            onClick={() => {
+                                                navigate(`/pricing?itemId=${selectedRobotAlert.mlb_id}`);
+                                                setSelectedRobotAlert(null);
+                                            }}
+                                        >
+                                            Ir para Meus Anúncios
+                                        </Button>
+                                        <Button
+                                            variant="outline"
+                                            className="flex-1 font-bold h-10 border-slate-200 text-slate-600 text-xs"
+                                            onClick={() => setSelectedRobotAlert(null)}
+                                        >
+                                            Entendi
+                                        </Button>
+                                    </div>
+                                </div>
+                            </>
+                        );
+                    })()}
                 </DialogContent>
             </Dialog>
         </>

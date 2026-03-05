@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { usePricingCache } from "@/hooks/usePricingCache";
 import { supabase } from "@/integrations/supabase/client";
@@ -63,6 +63,7 @@ interface ListingItem {
 export default function ClientePricing() {
   const { user, role, loading: authLoading, signOut } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { toast } = useToast();
 
   // Use pricing cache
@@ -129,6 +130,14 @@ export default function ClientePricing() {
       setIsInitialLoad(false);
     }
   }, [pricingData, role]);
+
+  // Handle itemId from search params
+  useEffect(() => {
+    const itemId = searchParams.get("itemId");
+    if (itemId) {
+      setSearchQuery(itemId);
+    }
+  }, [searchParams]);
 
   // Remote SKU search (debounced)
   useEffect(() => {
