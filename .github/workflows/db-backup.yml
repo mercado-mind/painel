@@ -12,15 +12,25 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Run Backup Script
+      - name: Force IPv4 Resolution
         run: |
-          node scripts/backup-db.cjs
-        env:
-          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          # Resolve o IP IPv4 do Pooler correto (us-west-2, onde o projeto realmente está)
+          POOLER_IP=$(dig +short aws-0-us-west-2.pooler.supabase.com | grep -E '^[0-9.]+$' | head -n1)
+          echo "Pooler IPv4: $POOLER_IP"
+          # Mapeia no /etc/hosts para forçar o sistema a usar IPv4
+          echo "$POOLER_IP aws-0-us-west-2.pooler.supabase.com" | sudo tee -a /etc/hosts
+
+      - name: Create Backup (pg_dump)
+        run: |
+          mkdir -p backups
+          export PGPASSWORD='${{ secrets.DB_PASSWORD }}'
+          # Porta 5432 = Session Mode (suporta pg_dump)
+          # Usuário postgres.PROJECT_ID = formato obrigatório do Pooler
+          pg_dump -h aws-0-us-west-2.pooler.supabase.com -p 5432 -U postgres.dhgvskszxuhtbjldbkel -d postgres -F c -f backups/db_backup_$(date +%Y%m%d_%H%M%S).dump
 
       - name: Upload Backup Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: database-backup
-          path: backups/*.sql
+          name: database-backup-${{ github.run_id }}
+          path: backups/*.dump
           retention-days: 7
