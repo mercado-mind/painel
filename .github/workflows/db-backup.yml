@@ -13,18 +13,23 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Setup Supabase CLI
-        uses: supabase/setup-supabase@v1
-        with:
-          next: true
-
-      - name: Create Backup via CLI
+      - name: Create Backup
         run: |
           mkdir -p backups
-          # Usando o project-ref e a senha separada para evitar erros de caracteres especiais na URL
-          supabase db dump --project-ref dhgvskszxuhtbjldbkel -f backups/db_backup_$(date +%Y%m%d_%H%M%S).sql --db-url "postgresql://postgres:${{ secrets.DB_PASSWORD }}@db.dhgvskszxuhtbjldbkel.supabase.co:5432/postgres"
-        env:
-          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          
+          # 1. Descobrir dinamicamente um IP IPv4 do Pooler da Supabase
+          # O host do projeto resolve para IPv6, mas o pooler regional tem IPv4
+          POOLER_IP=$(dig +short aws-0-sa-east-1.pooler.supabase.com | grep -E '^[0-9.]+$' | head -n1)
+          echo "Forçando conexão IPv4 via IP: $POOLER_IP"
+
+          # 2. Configurar a senha para o pg_dump de forma segura
+          export PGPASSWORD='${{ secrets.DB_PASSWORD }}'
+
+          # 3. Executar o pg_dump
+          # host: Usamos o nome do projeto para o certificado SSL/SNI funcionar
+          # hostaddr: Passamos o IP real para o GitHub não tentar usar IPv6
+          # user: O formato postgres.dhgvskszxuhtbjldbkel é obrigatório no pooler
+          pg_dump "host=db.dhgvskszxuhtbjldbkel.supabase.co hostaddr=$POOLER_IP port=6543 user=postgres.dhgvskszxuhtbjldbkel dbname=postgres" -F c -f backups/db_backup_$(date +%Y%m%d_%H%M%S).dump
         
       - name: Upload Backup Artifact
         uses: actions/upload-artifact@v4
