@@ -13,23 +13,23 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      - name: Force IPv4 via /etc/hosts
+        run: |
+          # 1. Descobrir o IP IPv4 do Pooler regional de São Paulo
+          POOLER_IP=$(dig +short aws-0-sa-east-1.pooler.supabase.com | grep -E '^[0-9.]+$' | head -n1)
+          # 2. Mapear o host do projeto para este IP IPv4 no arquivo de hosts do sistema
+          # Isso "engana" o pg_dump para usar IPv4 mas mantendo o nome do host (essencial para o Supabase)
+          echo "$POOLER_IP db.dhgvskszxuhtbjldbkel.supabase.co" | sudo tee -a /etc/hosts
+          echo "Mapeamento concluído: db.dhgvskszxuhtbjldbkel.supabase.co -> $POOLER_IP"
+
       - name: Create Backup
         run: |
           mkdir -p backups
-          
-          # 1. Descobrir dinamicamente um IP IPv4 do Pooler da Supabase
-          # O host do projeto resolve para IPv6, mas o pooler regional tem IPv4
-          POOLER_IP=$(dig +short aws-0-sa-east-1.pooler.supabase.com | grep -E '^[0-9.]+$' | head -n1)
-          echo "Forçando conexão IPv4 via IP: $POOLER_IP"
-
-          # 2. Configurar a senha para o pg_dump de forma segura
           export PGPASSWORD='${{ secrets.DB_PASSWORD }}'
-
-          # 3. Executar o pg_dump
-          # host: Usamos o nome do projeto para o certificado SSL/SNI funcionar
-          # hostaddr: Passamos o IP real para o GitHub não tentar usar IPv6
-          # user: O formato postgres.dhgvskszxuhtbjldbkel é obrigatório no pooler
-          pg_dump "host=db.dhgvskszxuhtbjldbkel.supabase.co hostaddr=$POOLER_IP port=6543 user=postgres.dhgvskszxuhtbjldbkel dbname=postgres" -F c -f backups/db_backup_$(date +%Y%m%d_%H%M%S).dump
+          
+          # Agora o comando pg_dump funciona de forma "normal", mas o sistema vai usar IPv4 por baixo dos panos
+          # Usamos a porta 6543 e o usuário com prefixo postgres. para identificar o projeto
+          pg_dump -h db.dhgvskszxuhtbjldbkel.supabase.co -p 6543 -U postgres.dhgvskszxuhtbjldbkel -d postgres -F c -f backups/db_backup_$(date +%Y%m%d_%H%M%S).dump
         
       - name: Upload Backup Artifact
         uses: actions/upload-artifact@v4
