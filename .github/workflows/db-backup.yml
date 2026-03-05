@@ -13,18 +13,17 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Install PostgreSQL Client
+      - name: Install Supabase CLI
         run: |
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client
+          npm install -g supabase
 
-      - name: Create Backup
+      - name: Create Backup via CLI
         run: |
           mkdir -p backups
-          export PGPASSWORD='${{ secrets.DB_PASSWORD }}'
-          # Forçando o uso de IPv4 usando o IP direto do Pooler de São Paulo (aws-0-sa-east-1)
-          # Isso evita o erro 'Network is unreachable' do GitHub Actions com nomes DNS que resolvem para IPv6
-          pg_dump "host=15.228.243.204 port=6543 user=postgres.dhgvskszxuhtbjldbkel dbname=postgres" -F c -f backups/db_backup_$(date +%Y%m%d_%H%M%S).dump
+          # O CLI usa o ID do projeto e o Access Token para autenticar via API
+          supabase db dump --project-ref dhgvskszxuhtbjldbkel -f backups/db_backup_$(date +%Y%m%d_%H%M%S).sql --db-url "postgresql://postgres:${{ secrets.DB_PASSWORD }}@db.dhgvskszxuhtbjldbkel.supabase.co:5432/postgres"
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         
       - name: Upload Backup Artifact
         uses: actions/upload-artifact@v4
