@@ -21,10 +21,9 @@ jobs:
       - name: Create Backup
         run: |
           mkdir -p backups
-          # Substitua [PROJECT_REF] pelo seu ID do Supabase (dhgvskszxuhtbjldbkel)
-          # A senha deve estar configurada nos Secrets do GitHub como DB_PASSWORD
           export PGPASSWORD='${{ secrets.DB_PASSWORD }}'
-          pg_dump -h db.dhgvskszxuhtbjldbkel.supabase.co -U postgres -d postgres -F c -f backups/db_backup_$(date +%Y%m%d_%H%M%S).dump
+          # Usando o Pooler (porta 6543) que suporta IPv4 para evitar erro 'Network is unreachable' no GitHub Actions
+          pg_dump -h aws-0-sa-east-1.pooler.supabase.com -p 6543 -U postgres.dhgvskszxuhtbjldbkel -d postgres -F c -f backups/db_backup_$(date +%Y%m%d_%H%M%S).dump
         
       - name: Upload Backup Artifact
         uses: actions/upload-artifact@v4
