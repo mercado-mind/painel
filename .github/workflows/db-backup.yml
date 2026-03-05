@@ -2,9 +2,8 @@ name: Daily Database Backup
 
 on:
   schedule:
-    # Roda todos os dias às 00:00 UTC (21:00 BRT)
     - cron: '0 0 * * *'
-  workflow_dispatch: # Permite rodar manualmente
+  workflow_dispatch:
 
 jobs:
   backup:
@@ -13,27 +12,34 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Force IPv4 via /etc/hosts
+      - name: Install Supabase CLI (Manual)
         run: |
-          # 1. Descobrir o IP IPv4 do Pooler regional de São Paulo
-          POOLER_IP=$(dig +short aws-0-sa-east-1.pooler.supabase.com | grep -E '^[0-9.]+$' | head -n1)
-          # 2. Mapear o host do projeto para este IP IPv4 no arquivo de hosts do sistema
-          # Isso "engana" o pg_dump para usar IPv4 mas mantendo o nome do host (essencial para o Supabase)
-          echo "$POOLER_IP db.dhgvskszxuhtbjldbkel.supabase.co" | sudo tee -a /etc/hosts
-          echo "Mapeamento concluído: db.dhgvskszxuhtbjldbkel.supabase.co -> $POOLER_IP"
+          # Baixa a versão estável direto do GitHub da Supabase (sem depender de Actions)
+          curl -L "https://github.com/supabase/cli/releases/download/v1.150.0/supabase_1.150.0_linux_amd64.tar.gz" | tar -xz
+          sudo mv supabase /usr/local/bin/
+          supabase --version
 
-      - name: Create Backup
+      - name: Create Backup via CLI
         run: |
           mkdir -p backups
-          export PGPASSWORD='${{ secrets.DB_PASSWORD }}'
           
-          # Agora o comando pg_dump funciona de forma "normal", mas o sistema vai usar IPv4 por baixo dos panos
-          # Usamos a porta 6543 e o usuário com prefixo postgres. para identificar o projeto
-          pg_dump -h db.dhgvskszxuhtbjldbkel.supabase.co -p 6543 -U postgres.dhgvskszxuhtbjldbkel -d postgres -F c -f backups/db_backup_$(date +%Y%m%d_%H%M%S).dump
-        
+          # Usamos o Node para montar a URL de conexão escapando os caracteres especiais da senha (+ e @)
+          # Isso é o que faltava para o 'Tenant not found' parar de acontecer
+          DB_URL=$(node -e "
+            const pass = encodeURIComponent(process.env.DB_PASSWORD);
+            const project = 'dhgvskszxuhtbjldbkel';
+            console.log(\`postgresql://postgres:\${pass}@db.\${project}.supabase.co:5432/postgres\`);
+          ")
+          
+          # O CLI da Supabase é inteligente: se o host direto falhar, ele tenta rotas alternativas
+          supabase db dump --project-ref dhgvskszxuhtbjldbkel --db-url "$DB_URL" -f backups/db_backup_$(date +%Y%m%d_%H%M%S).sql
+        env:
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+
       - name: Upload Backup Artifact
         uses: actions/upload-artifact@v4
         with:
           name: supabase-backup-${{ github.run_id }}
-          path: backups/*.dump
-          retention-days: 7 # Mantém por 7 dias no GitHub
+          path: backups/*.sql
+          retention-days: 7
