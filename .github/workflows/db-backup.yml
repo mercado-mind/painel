@@ -29,11 +29,13 @@ jobs:
         run: |
           mkdir -p backups
           export PGPASSWORD='${{ secrets.DB_PASSWORD }}'
-          /usr/lib/postgresql/17/bin/pg_dump -h aws-0-us-west-2.pooler.supabase.com -p 5432 -U postgres.dhgvskszxuhtbjldbkel -d postgres -F c -f backups/db_backup_$(date +%Y%m%d_%H%M%S).dump
+          DATA=$(date +%d-%m-%y)
+          echo "DATA=$DATA" >> $GITHUB_ENV
+          /usr/lib/postgresql/17/bin/pg_dump -h aws-0-us-west-2.pooler.supabase.com -p 5432 -U postgres.dhgvskszxuhtbjldbkel -d postgres -F c -f backups/backup_${DATA}.dump
 
       - name: Upload Backup Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: database-backup-${{ github.run_id }}
+          name: backup-${{ env.DATA }}
           path: backups/*.dump
           retention-days: 7
