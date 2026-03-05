@@ -18,11 +18,18 @@ jobs:
           echo "Pooler IPv4: $POOLER_IP"
           echo "$POOLER_IP aws-0-us-west-2.pooler.supabase.com" | sudo tee -a /etc/hosts
 
+      - name: Install PostgreSQL 17 Client
+        run: |
+          sudo sh -c 'echo "deb http://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" > /etc/apt/sources.list.d/pgdg.list'
+          wget -qO- https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo tee /etc/apt/trusted.gpg.d/pgdg.asc
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-17
+
       - name: Create Backup
         run: |
           mkdir -p backups
           export PGPASSWORD='${{ secrets.DB_PASSWORD }}'
-          pg_dump -h aws-0-us-west-2.pooler.supabase.com -p 5432 -U postgres.dhgvskszxuhtbjldbkel -d postgres -F c -f backups/db_backup_$(date +%Y%m%d_%H%M%S).dump
+          /usr/lib/postgresql/17/bin/pg_dump -h aws-0-us-west-2.pooler.supabase.com -p 5432 -U postgres.dhgvskszxuhtbjldbkel -d postgres -F c -f backups/db_backup_$(date +%Y%m%d_%H%M%S).dump
 
       - name: Upload Backup Artifact
         uses: actions/upload-artifact@v4
