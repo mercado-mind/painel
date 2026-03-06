@@ -1,5 +1,6 @@
 import { supabase } from "../config/supabase";
 import { AsaasService } from "./asaasService";
+import { EmailService } from "./emailService";
 
 export class SubscriptionService {
     /**
@@ -18,9 +19,34 @@ export class SubscriptionService {
             throw error;
         }
 
-        // Se não existe registro, retorna um objeto padrão "free"
+        // Se não existe registro, cria um registro padrão "free" no banco e envia e-mail de Boas-vindas
         if (!data) {
-            console.log(`[SubscriptionService] Nenhum registro encontrado para ${userId}. Retornando padrão Free.`);
+            console.log(`[SubscriptionService] Nenhum registro encontrado para ${userId}. Criando padrão Free.`);
+            const { data: newData, error: insertError } = await supabase
+                .from("subscriptions")
+                .insert({
+                    user_id: userId,
+                    tier: 'free',
+                    status: 'active',
+                    updated_at: new Date().toISOString()
+                })
+                .select("*")
+                .single();
+
+            if (!insertError) {
+                // Enviar e-mail de Boas-vindas
+                try {
+                    const { data: authUser } = await supabase.auth.admin.getUserById(userId);
+                    if (authUser?.user?.email) {
+                        const name = authUser.user.user_metadata?.name || authUser.user.email.split('@')[0];
+                        await EmailService.sendWelcomeEmail(authUser.user.email, name);
+                    }
+                } catch (emailErr) {
+                    console.error("[SubscriptionService] Erro ao enviar e-mail de Boas-vindas:", emailErr);
+                }
+                return newData;
+            }
+
             return { user_id: userId, tier: 'free', status: 'active' };
         }
 
@@ -48,6 +74,17 @@ export class SubscriptionService {
                             updated_at: new Date().toISOString()
                         })
                         .eq("user_id", userId);
+
+                    // Se acabamos de ativar, enviar e-mail (fallback caso o webhook falhe ou no dev local)
+                    try {
+                        const { data: authUser } = await supabase.auth.admin.getUserById(userId);
+                        if (authUser?.user?.email) {
+                            const name = authUser.user.user_metadata?.name || authUser.user.email.split('@')[0];
+                            await EmailService.sendSubscriptionConfirmed(authUser.user.email, name);
+                        }
+                    } catch (emailErr) {
+                        console.error("[SubscriptionService] Erro ao enviar e-mail de confirmação no sync proativo:", emailErr);
+                    }
 
                     // Recarregar os dados após o update
                     const { data: updatedData } = await supabase
@@ -141,20 +178,84 @@ export class SubscriptionService {
                         tier: 'pro',
                         status: 'active',
                         current_period_end: nextDueDate,
+                        billing_failure_date: null, // Limpa qualquer marcação de falha
                         updated_at: new Date().toISOString()
                     })
                     .eq("user_id", userId);
+
+                // Enviar e-mail de Confirmação de Assinatura
+                try {
+                    const { data: authUser } = await supabase.auth.admin.getUserById(userId);
+                    if (authUser?.user?.email) {
+                        const name = authUser.user.user_metadata?.name || authUser.user.email.split('@')[0];
+                        await EmailService.sendSubscriptionConfirmed(authUser.user.email, name);
+                    }
+                } catch (emailErr) {
+                    console.error("[SubscriptionService] Erro ao enviar e-mail de confirmação:", emailErr);
+                }
                 break;
 
             case 'PAYMENT_OVERDUE':
-                console.log(`[SubscriptionService] Marcando assinatura como atrasada para usuário ${userId}`);
-                await this.updateSubscriptionStatus(userId, 'pro', 'past_due');
+                console.log(`[SubscriptionService] Falha de pagamento detectada para usuário ${userId}`);
+                // Marcamos a data da primeira falha para contar os 5 dias de graça
+                const { data: currentSub } = await supabase
+                    .from("subscriptions")
+                    .select("billing_failure_date")
+                    .eq("user_id", userId)
+                    .single();
+
+                await supabase
+                    .from("subscriptions")
+                    .update({
+                        status: 'past_due',
+                        billing_failure_date: currentSub?.billing_failure_date || new Date().toISOString(),
+                        updated_at: new Date().toISOString()
+                    })
+                    .eq("user_id", userId);
+
+                // Enviar e-mail de Falha no Pagamento (Recuperação)
+                try {
+                    const { data: authUser } = await supabase.auth.admin.getUserById(userId);
+                    if (authUser?.user?.email) {
+                        const name = authUser.user.user_metadata?.name || authUser.user.email.split('@')[0];
+                        const gracePeriodExpiry = new Date(new Date().getTime() + 5 * 24 * 60 * 60 * 1000).toLocaleDateString('pt-BR');
+                        await EmailService.sendPaymentFailed(authUser.user.email, name, gracePeriodExpiry);
+                    }
+                } catch (emailErr) {
+                    console.error("[SubscriptionService] Erro ao enviar e-mail de falha:", emailErr);
+                }
                 break;
 
+            case 'PAYMENT_REFUNDED':
+            case 'PAYMENT_CHARGEBACK_REQUESTED':
             case 'SUBSCRIPTION_DELETED':
             case 'SUBSCRIPTION_CANCELLED':
-                console.log(`[SubscriptionService] Cancelando assinatura para usuário ${userId}`);
-                await this.updateSubscriptionStatus(userId, 'pro', 'canceled');
+                console.log(`[SubscriptionService] Bloqueando acesso por cancelamento/reembolso: ${event} para ${userId}`);
+                // Para cancelamento, mantemos o tier Pro se ainda estiver no prazo (current_period_end)
+                // Mas para Estorno/Chargeback, bloqueamos imediatamente
+                const isRefund = event.includes('REFUND') || event.includes('CHARGEBACK');
+
+                await supabase
+                    .from("subscriptions")
+                    .update({
+                        status: 'canceled',
+                        tier: isRefund ? 'free' : undefined, // Se for estorno, volta pro free na hora
+                        updated_at: new Date().toISOString()
+                    })
+                    .eq("user_id", userId);
+
+                // Enviar e-mail de Encerramento (se for reembolso ou expiração total)
+                if (isRefund || (event === 'SUBSCRIPTION_DELETED' && !isRefund)) {
+                    try {
+                        const { data: authUser } = await supabase.auth.admin.getUserById(userId);
+                        if (authUser?.user?.email) {
+                            const name = authUser.user.user_metadata?.name || authUser.user.email.split('@')[0];
+                            await EmailService.sendAccessExpired(authUser.user.email, name);
+                        }
+                    } catch (emailErr) {
+                        console.error("[SubscriptionService] Erro ao enviar e-mail de expiração:", emailErr);
+                    }
+                }
                 break;
         }
     }
@@ -239,11 +340,12 @@ export class SubscriptionService {
      */
     static async getBillingInfo(userId: string) {
         const sub = await this.getUserSubscription(userId);
-        if (!sub || !sub.asaas_subscription_id) {
+        if (!sub || !sub.asaas_customer_id) {
             return { subscription: sub, invoices: [] };
         }
 
-        const invoices = await AsaasService.getSubscriptionPayments(sub.asaas_subscription_id);
+        // Buscamos as cobranças pelo ID do CLIENTE, para pegar o histórico total (assinaturas passadas e atual)
+        const invoices = await AsaasService.getCustomerPayments(sub.asaas_customer_id);
 
         return {
             subscription: sub,
@@ -289,5 +391,45 @@ export class SubscriptionService {
         }
 
         return subResponse;
+    }
+
+    /**
+     * Cancela a assinatura (Interrompe renovação no Asaas)
+     */
+    static async cancelSubscription(userId: string) {
+        const sub = await this.getUserSubscription(userId);
+        if (!sub || !sub.asaas_subscription_id) {
+            throw new Error("Assinatura não encontrada para cancelamento");
+        }
+
+        console.log(`[SubscriptionService] Solicitando cancelamento da assinatura ${sub.asaas_subscription_id} para o usuário ${userId}`);
+
+        // 1. Deletar no Asaas para parar cobranças futuras
+        await AsaasService.deleteSubscription(sub.asaas_subscription_id);
+
+        // 2. No nosso banco, NÃO mudamos o tier para free imediatamente.
+        // Apenas registramos que o status é canceled. 
+        // A lógica de acesso (useAuth/Settings) vai permitir acesso se status === 'canceled' && current_period_end > hoje
+        await supabase
+            .from("subscriptions")
+            .update({
+                status: 'canceled',
+                updated_at: new Date().toISOString()
+            })
+            .eq("user_id", userId);
+
+        // Enviar e-mail de Confirmação de Cancelamento
+        try {
+            const { data: authUser } = await supabase.auth.admin.getUserById(userId);
+            if (authUser?.user?.email) {
+                const name = authUser.user.user_metadata?.name || authUser.user.email.split('@')[0];
+                const accessUntil = sub.current_period_end ? new Date(sub.current_period_end).toLocaleDateString('pt-BR') : 'o fim do ciclo';
+                await EmailService.sendSubscriptionCancelled(authUser.user.email, name, accessUntil);
+            }
+        } catch (emailErr) {
+            console.error("[SubscriptionService] Erro ao enviar e-mail de cancelamento manual:", emailErr);
+        }
+
+        return { success: true, message: "Assinatura cancelada. Você terá acesso até o fim do período pago." };
     }
 }

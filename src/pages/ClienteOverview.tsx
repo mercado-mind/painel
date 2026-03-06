@@ -143,6 +143,14 @@ export default function ClienteOverview() {
         return value.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
     };
 
+    if (authLoading) {
+        return (
+            <div className="flex-1 flex items-center justify-center min-h-screen bg-slate-50">
+                <RefreshCw className="h-8 w-8 animate-spin text-blue-500" />
+            </div>
+        );
+    }
+
     return (
         <>
             <div className="flex-1 flex flex-col p-6 space-y-8 bg-slate-50/50 min-h-screen">
@@ -167,9 +175,8 @@ export default function ClienteOverview() {
                 {/* Content */}
                 <div className="flex-1 space-y-6 max-w-7xl mx-auto w-full">
                     {isLoading ? (
-                        <div className="flex flex-col items-center justify-center h-[400px] space-y-4">
-                            <Loader2 className="h-12 w-12 animate-spin text-blue-600" />
-                            <p className="text-sm text-slate-500">Carregando dados da conta...</p>
+                        <div className="flex-1 flex items-center justify-center h-[400px]">
+                            <RefreshCw className="h-8 w-8 animate-spin text-blue-500" />
                         </div>
                     ) : (
                         <>

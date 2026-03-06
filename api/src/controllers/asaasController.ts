@@ -84,4 +84,17 @@ export class AsaasController {
             res.status(500).json({ error: error.message });
         }
     }
+
+    /**
+     * Cancela a assinatura (Interrompe renovação)
+     */
+    async cancelSubscription(req: any, res: Response) {
+        try {
+            const userId = req.user.id;
+            const result = await SubscriptionService.cancelSubscription(userId);
+            res.json(result);
+        } catch (error: any) {
+            res.status(500).json({ error: error.message });
+        }
+    }
 }

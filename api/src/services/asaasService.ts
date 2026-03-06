@@ -124,7 +124,35 @@ export class AsaasService {
             const response = await this.api.post(`/subscriptions/${id}`, data);
             return response.data;
         } catch (error: any) {
-            console.error("[AsaasService] Erro ao atualizar assinatura:", error.response?.data || error.message);
+            const asaasError = error.response?.data?.errors?.[0]?.description || error.response?.data?.error || error.message;
+            console.error("[AsaasService] Erro ao atualizar assinatura:", asaasError);
+            throw new Error(asaasError);
+        }
+    }
+
+    /**
+     * Cancela uma assinatura no Asaas
+     */
+    static async deleteSubscription(id: string) {
+        try {
+            const response = await this.api.delete(`/subscriptions/${id}`);
+            return response.data;
+        } catch (error: any) {
+            const asaasError = error.response?.data?.errors?.[0]?.description || error.response?.data?.error || error.message;
+            console.error("[AsaasService] Erro ao cancelar assinatura no Asaas:", asaasError);
+            throw new Error(asaasError);
+        }
+    }
+
+    /**
+     * Busca todas as cobranças de um cliente (Histórico Geral)
+     */
+    static async getCustomerPayments(customerId: string) {
+        try {
+            const response = await this.api.get(`/payments?customer=${customerId}`);
+            return response.data;
+        } catch (error: any) {
+            console.error("[AsaasService] Erro ao buscar histórico de pagamentos:", error.response?.data || error.message);
             throw error;
         }
     }

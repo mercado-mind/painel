@@ -3,6 +3,7 @@ import { supabase, supabaseAnon } from "../config/supabase";
 import { encrypt } from "../utils/crypto";
 import { AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { MLPriceService } from "../services/mlPriceService";
+import { EmailService } from "../services/emailService";
 
 export class AuthController {
 
@@ -157,6 +158,17 @@ export class AuthController {
             }
 
             console.log("=== ML OAuth - Token saved successfully ===");
+
+            // Enviar e-mail de Conta ML Conectada
+            try {
+                const { data: authUser } = await supabase.auth.admin.getUserById(ownerId);
+                if (authUser?.user?.email) {
+                    const name = authUser.user.user_metadata?.name || authUser.user.email.split('@')[0];
+                    await EmailService.sendMLAccountConnected(authUser.user.email, name, userData.nickname);
+                }
+            } catch (emailErr) {
+                console.error("[AuthController] Erro ao enviar e-mail de conta conectada:", emailErr);
+            }
 
             // Sucesso
             res.redirect(`${frontendUrl}/obrigado?auth=success`);
@@ -449,6 +461,13 @@ export class AuthController {
             }
 
             console.log("User created successfully:", authData.user.id);
+
+            // Enviar e-mail de Boas-vindas
+            try {
+                await EmailService.sendWelcomeEmail(email, userName || email.split('@')[0]);
+            } catch (emailErr) {
+                console.error("[AuthController] Erro ao enviar boas-vindas para funcionário/cliente:", emailErr);
+            }
 
             // Prepare role data
             const roleInsertData: any = {

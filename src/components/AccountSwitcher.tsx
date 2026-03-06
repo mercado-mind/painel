@@ -10,7 +10,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { supabase } from "@/integrations/supabase/client";
 import { invokeFunction } from "@/lib/supabaseClient";
-import { Check, ChevronDown, User } from "lucide-react";
+import { Check, ChevronDown, User, RefreshCw } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
@@ -135,7 +135,8 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId: propOwnerId, 
 
   if (loading) {
     return (
-      <Button variant="outline" size="sm" disabled className={variant === 'sidebar' ? "w-full bg-transparent border-none text-white/50" : ""}>
+      <Button variant="outline" size="sm" disabled className={cn("gap-2", variant === 'sidebar' ? "w-full bg-transparent border-none text-white/50" : "")}>
+        <RefreshCw className="h-4 w-4 animate-spin" />
         Carregando...
       </Button>
     );

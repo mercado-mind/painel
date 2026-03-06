@@ -37,14 +37,35 @@ export function useAuth() {
 
             setRole(roleData?.role as UserRole || null);
 
-            // Buscar tier da tabela subscriptions (sem filtrar por active para permitir trialing)
+            // Buscar tier da tabela subscriptions 
             const { data: subData } = await (supabase as any)
               .from("subscriptions")
-              .select("tier, status")
+              .select("tier, status, current_period_end, billing_failure_date")
               .eq("user_id", session.user.id)
               .single();
 
-            const isPro = subData?.tier === 'pro' && (subData?.status === 'active' || subData?.status === 'trialing');
+            let isPro = false;
+            if (subData?.tier === 'pro') {
+              const now = new Date();
+              const periodEnd = subData.current_period_end ? new Date(subData.current_period_end) : null;
+              const failureDate = subData.billing_failure_date ? new Date(subData.billing_failure_date) : null;
+
+              // Lógica CTO: Ativo se:
+              // 1. Status 'active' ou 'trialing'
+              // 2. Status 'canceled' mas ainda dentro do prazo pago
+              // 3. Status 'past_due' mas dentro da tolerância de 5 dias
+              const isActive = subData.status === 'active' || subData.status === 'trialing';
+              const isCanceledButValid = subData.status === 'canceled' && periodEnd && periodEnd > now;
+
+              let isGracePeriod = false;
+              if (subData.status === 'past_due' && failureDate) {
+                const diffDays = Math.floor((now.getTime() - failureDate.getTime()) / (1000 * 60 * 60 * 24));
+                isGracePeriod = diffDays <= 5;
+              }
+
+              isPro = isActive || isCanceledButValid || isGracePeriod;
+            }
+
             setTier(isPro ? "pro" : "free");
 
             setLoading(false);
@@ -76,15 +97,31 @@ export function useAuth() {
 
         setRole(roleData?.role as UserRole || null);
 
-        // Buscar tier da tabela subscriptions (sem filtrar por active para permitir trialing)
+        // Buscar tier da tabela subscriptions 
         const { data: subData } = await (supabase as any)
           .from("subscriptions")
-          .select("tier, status")
+          .select("tier, status, current_period_end, billing_failure_date")
           .eq("user_id", session.user.id)
           .single();
 
-        // Consideramos PRO se o tier for pro e o status for active ou trialing
-        const isPro = subData?.tier === 'pro' && (subData?.status === 'active' || subData?.status === 'trialing');
+        let isPro = false;
+        if (subData?.tier === 'pro') {
+          const now = new Date();
+          const periodEnd = subData.current_period_end ? new Date(subData.current_period_end) : null;
+          const failureDate = subData.billing_failure_date ? new Date(subData.billing_failure_date) : null;
+
+          const isActive = subData.status === 'active' || subData.status === 'trialing';
+          const isCanceledButValid = subData.status === 'canceled' && periodEnd && periodEnd > now;
+
+          let isGracePeriod = false;
+          if (subData.status === 'past_due' && failureDate) {
+            const diffDays = Math.floor((now.getTime() - failureDate.getTime()) / (1000 * 60 * 60 * 24));
+            isGracePeriod = diffDays <= 5;
+          }
+
+          isPro = isActive || isCanceledButValid || isGracePeriod;
+        }
+
         setTier(isPro ? "pro" : "free");
       }
       setLoading(false);

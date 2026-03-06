@@ -32,6 +32,17 @@ import {
     TableHeader,
     TableRow,
 } from "@/components/ui/table";
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Zap, Rocket, BarChart3, Clock, XCircle } from "lucide-react";
 
 interface MLAccount {
     owner_id: string;
@@ -51,6 +62,7 @@ export default function Settings() {
     const [savingTax, setSavingTax] = useState<string | null>(null);
     const [loadingBilling, setLoadingBilling] = useState(false);
     const [isUpdatingCard, setIsUpdatingCard] = useState(false);
+    const [isCancellationModalOpen, setIsCancellationModalOpen] = useState(false);
     const [cardFormData, setCardFormData] = useState({
         name: "",
         cpfCnpj: "",
@@ -214,6 +226,23 @@ export default function Settings() {
         }
     };
 
+    const handleCancelSubscription = async () => {
+        try {
+            setLoadingBilling(true);
+            await apiPost("/api/asaas/cancel-subscription", {});
+            toast({
+                title: "Cancelamento solicitado",
+                description: "Sua renovação foi interrompida. O acesso continuará ativo até o fim do período pago."
+            });
+            setIsCancellationModalOpen(false);
+            fetchBillingInfo();
+        } catch (error: any) {
+            toast({ title: "Erro ao cancelar", description: error.message, variant: "destructive" });
+        } finally {
+            setLoadingBilling(false);
+        }
+    };
+
     const getAccountName = (account: MLAccount) => {
         if (!account) return "Conta Desconhecida";
         return account.client_name || account.ml_user_data?.nickname || `Conta ${account.ml_user_id}`;
@@ -235,6 +264,29 @@ export default function Settings() {
                     <p className="text-sm text-muted-foreground">Gerencie sua conta, integrações e faturamento</p>
                 </div>
             </div>
+
+            {/* Banner de Aviso de Pagamento Atrasado (CTO: Grace Period) */}
+            {billingInfo?.subscription?.status === 'past_due' && (
+                <div className="bg-red-50 border-l-4 border-red-500 p-4 rounded-r-xl flex items-center justify-between animate-in fade-in slide-in-from-top-4 duration-500">
+                    <div className="flex items-center gap-3">
+                        <AlertCircle className="h-5 w-5 text-red-600" />
+                        <div>
+                            <p className="text-red-800 font-bold">Problema no faturamento detectado!</p>
+                            <p className="text-red-700 text-sm">
+                                Tivemos um erro na sua última cobrança. Você tem <span className="font-bold underline">5 dias de carência</span> para regularizar antes do bloqueio total.
+                            </p>
+                        </div>
+                    </div>
+                    <Button
+                        variant="destructive"
+                        size="sm"
+                        className="font-bold"
+                        onClick={() => setIsUpdatingCard(true)}
+                    >
+                        Atualizar Cartão
+                    </Button>
+                </div>
+            )}
 
             <Tabs defaultValue="geral" className="space-y-6">
                 <TabsList className="bg-white border p-1 rounded-xl w-fit">
@@ -541,20 +593,150 @@ export default function Settings() {
                                     </CardHeader>
                                     <CardContent className="space-y-4">
                                         <div className="space-y-1">
-                                            <p className="text-xs font-bold uppercase text-slate-400">Próxima Cobrança</p>
-                                            <p className="text-2xl font-black text-slate-900">
-                                                {billingInfo?.subscription?.current_period_end
-                                                    ? new Date(billingInfo.subscription.current_period_end).toLocaleDateString('pt-BR')
-                                                    : "---"}
-                                            </p>
+                                            {!(billingInfo?.subscription?.status === 'canceled' && billingInfo?.subscription?.current_period_end && new Date(billingInfo.subscription.current_period_end) < new Date()) ? (
+                                                <>
+                                                    <p className="text-xs font-bold uppercase text-slate-400">
+                                                        {billingInfo?.subscription?.status === 'canceled'
+                                                            ? "Acesso garantido até"
+                                                            : "Próxima cobrança"}
+                                                    </p>
+                                                    <p className="text-2xl font-black text-slate-900">
+                                                        {billingInfo?.subscription?.current_period_end
+                                                            ? new Date(billingInfo.subscription.current_period_end).toLocaleDateString('pt-BR')
+                                                            : "---"}
+                                                    </p>
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <p className="text-xs font-bold uppercase text-red-500 flex items-center gap-1">
+                                                        <XCircle className="h-3 w-3" />
+                                                        Acesso PRO Encerrado
+                                                    </p>
+                                                    <p className="text-sm text-slate-500 font-medium leading-relaxed mt-1">
+                                                        Seu período de acesso completo finalizou. Suas ferramentas estão no modo limitado.
+                                                    </p>
+                                                </>
+                                            )}
                                         </div>
-                                        <div className={`p-3 rounded-lg flex items-center gap-2 ${billingInfo?.subscription?.status === 'active' ? 'bg-emerald-50 text-emerald-600' : 'bg-red-50 text-red-600'}`}>
-                                            <CheckCircle2 className="h-4 w-4" />
-                                            <span className="text-xs font-bold uppercase">Assinatura Ativa</span>
+
+                                        <div className="space-y-3">
+                                            {billingInfo?.subscription?.status === 'active' && (
+                                                <div className="p-3 rounded-lg flex items-center gap-2 bg-emerald-50 text-emerald-600">
+                                                    <CheckCircle2 className="h-4 w-4" />
+                                                    <span className="text-xs font-bold uppercase">Assinatura Ativa</span>
+                                                </div>
+                                            )}
+
+                                            {billingInfo?.subscription?.status === 'past_due' && (
+                                                <div className="p-3 rounded-lg flex items-center gap-2 bg-red-50 text-red-600">
+                                                    <AlertCircle className="h-4 w-4" />
+                                                    <span className="text-xs font-bold uppercase">Pagamento Pendente</span>
+                                                </div>
+                                            )}
+
+                                            {billingInfo?.subscription?.status === 'canceled' && (
+                                                <div className={`p-3 rounded-lg flex items-center gap-2 ${billingInfo?.subscription?.current_period_end && new Date(billingInfo.subscription.current_period_end) < new Date() ? 'bg-slate-100 text-slate-600' : 'bg-orange-50 text-orange-600'}`}>
+                                                    {billingInfo?.subscription?.current_period_end && new Date(billingInfo.subscription.current_period_end) < new Date() ? (
+                                                        <>
+                                                            <XCircle className="h-4 w-4" />
+                                                            <span className="text-xs font-bold uppercase">Assinatura Encerrada</span>
+                                                        </>
+                                                    ) : (
+                                                        <>
+                                                            <Calendar className="h-4 w-4" />
+                                                            <span className="text-xs font-bold uppercase">Cancelamento Agendado</span>
+                                                        </>
+                                                    )}
+                                                </div>
+                                            )}
+
+                                            {billingInfo?.subscription?.status === 'canceled' && billingInfo?.subscription?.current_period_end && new Date(billingInfo.subscription.current_period_end) < new Date() && (
+                                                <Button
+                                                    className="w-full bg-slate-900 hover:bg-slate-800 text-white font-black py-6 rounded-xl shadow-lg transition-all hover:scale-[1.02] active:scale-[0.98]"
+                                                    onClick={() => window.location.href = '/checkout'}
+                                                >
+                                                    REATIVAR PLANO PRO
+                                                </Button>
+                                            )}
+
+                                            {billingInfo?.subscription?.status === 'active' && (
+                                                <Button
+                                                    variant="ghost"
+                                                    className="w-full text-slate-400 hover:text-red-500 text-xs font-medium"
+                                                    onClick={() => setIsCancellationModalOpen(true)}
+                                                    disabled={loadingBilling}
+                                                >
+                                                    {loadingBilling ? "Processando..." : "Cancelar Renovação Automática"}
+                                                </Button>
+                                            )}
                                         </div>
                                     </CardContent>
                                 </Card>
                             </div>
+
+                            {/* Modal de Cancelamento (Retenção - CTO Strategy) */}
+                            <AlertDialog open={isCancellationModalOpen} onOpenChange={setIsCancellationModalOpen}>
+                                <AlertDialogContent className="max-w-md p-0 overflow-hidden border-none shadow-2xl rounded-2xl">
+                                    <div className="bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 p-6 text-white relative">
+                                        <div className="absolute top-4 right-4 opacity-10">
+                                            <XCircle className="h-16 w-16" />
+                                        </div>
+
+                                        <AlertDialogHeader className="space-y-3">
+                                            <div className="h-10 w-10 bg-red-500/20 rounded-xl flex items-center justify-center border border-red-500/30">
+                                                <AlertCircle className="h-5 w-5 text-red-400" />
+                                            </div>
+                                            <div>
+                                                <AlertDialogTitle className="text-xl font-black text-white leading-tight">
+                                                    Deseja perder suas vantagens?
+                                                </AlertDialogTitle>
+                                                <AlertDialogDescription className="text-slate-400 mt-1 text-xs font-medium">
+                                                    Ao cancelar, você perderá ferramentas essenciais para seu lucro.
+                                                </AlertDialogDescription>
+                                            </div>
+                                        </AlertDialogHeader>
+
+                                        <div className="mt-5 space-y-3">
+                                            <p className="text-[9px] font-black uppercase tracking-[0.2em] text-slate-500">Benefícios Pro que serão perdidos:</p>
+
+                                            <div className="grid grid-cols-2 gap-2">
+                                                <div className="flex items-center gap-2 p-2 rounded-lg bg-white/5 border border-white/10 hover:bg-white/10 transition-colors">
+                                                    <BarChart3 className="h-3.5 w-3.5 text-blue-400" />
+                                                    <span className="text-[11px] font-bold text-slate-200">Ads Ilimitados</span>
+                                                </div>
+                                                <div className="flex items-center gap-2 p-2 rounded-lg bg-white/5 border border-white/10 hover:bg-white/10 transition-colors">
+                                                    <Zap className="h-3.5 w-3.5 text-emerald-400" />
+                                                    <span className="text-[11px] font-bold text-slate-200">Tempo Real</span>
+                                                </div>
+                                                <div className="flex items-center gap-2 p-2 rounded-lg bg-white/5 border border-white/10 hover:bg-white/10 transition-colors">
+                                                    <Rocket className="h-3.5 w-3.5 text-purple-400" />
+                                                    <span className="text-[11px] font-bold text-slate-200">Estratégias</span>
+                                                </div>
+                                                <div className="flex items-center gap-2 p-2 rounded-lg bg-white/5 border border-white/10 hover:bg-white/10 transition-colors">
+                                                    <Clock className="h-3.5 w-3.5 text-orange-400" />
+                                                    <span className="text-[11px] font-bold text-slate-200">Previsões</span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <AlertDialogFooter className="p-4 bg-white flex-col sm:flex-col gap-2">
+                                        <AlertDialogAction
+                                            className="w-full bg-slate-900 hover:bg-slate-800 text-white font-black py-5 rounded-lg shadow-lg"
+                                            onClick={() => setIsCancellationModalOpen(false)}
+                                        >
+                                            CONTINUAR SENDO PRO
+                                        </AlertDialogAction>
+                                        <AlertDialogCancel
+                                            className="w-full border-none text-slate-400 hover:text-red-500 font-bold py-1 bg-transparent transition-colors text-[11px]"
+                                            onClick={handleCancelSubscription}
+                                            disabled={loadingBilling}
+                                        >
+                                            {loadingBilling ? "Processando..." : "Sim, desejo cancelar mesmo assim"}
+                                        </AlertDialogCancel>
+                                    </AlertDialogFooter>
+                                </AlertDialogContent>
+                            </AlertDialog>
 
                             {/* Histórico de Faturas */}
                             <Card className="border-none shadow-sm">
