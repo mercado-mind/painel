@@ -48,8 +48,8 @@ export function UpgradeModal({ open, onClose, feature }: UpgradeModalProps) {
                 <Button
                     className="w-full h-12 text-base font-bold bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white shadow-lg"
                     onClick={() => {
-                        // TODO: Redirecionar para página de checkout/Asaas
-                        window.open("https://mercadomind.com.br", "_blank");
+                        onClose();
+                        window.location.href = "/checkout";
                     }}
                 >
                     <Zap className="h-5 w-5 mr-2" />

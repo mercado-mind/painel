@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { usePricingCache } from "@/hooks/usePricingCache";
+import { useScoresCache, ScoresMap, StatesMap } from "@/hooks/useScoresCache";
 import { supabase } from "@/integrations/supabase/client";
 import { invokeFunction } from "@/lib/supabaseClient";
 import { apiGet, apiPost, apiPut } from "@/lib/api";
@@ -111,8 +112,17 @@ export default function ClientePricing() {
   const [performanceData, setPerformanceData] = useState<any>(null);
   const [loadingPerformance, setLoadingPerformance] = useState(false);
   const [performanceErrorMsg, setPerformanceErrorMsg] = useState<string | null>(null);
-  const [itemScores, setItemScores] = useState<Record<string, number>>({});
-  const [itemScoreStates, setItemScoreStates] = useState<Record<string, 'loading' | 'catalog' | 'inactive' | 'error' | 'ok'>>({});
+
+  // Use Scores Cache
+  const { data: scoresData = { scores: {}, states: {} }, isLoading: scoresLoading } = useScoresCache(
+    linkedOwnerId,
+    listings,
+    role === "cliente"
+  );
+
+  const itemScores = scoresData.scores;
+  const itemScoreStates = scoresData.states;
+
   const [activeFilters, setActiveFilters] = useState<string[]>([]);
 
   // Only clientes can access pricing
@@ -230,17 +240,7 @@ export default function ClientePricing() {
     });
   };
 
-  // Load scores for items
-  useEffect(() => {
-    if (filteredListings.length > 0 && linkedOwnerId) {
-      // Fetch scores for all visible listings as they appear
-      filteredListings.forEach(item => {
-        if (itemScores[item.id] === undefined && itemScoreStates[item.id] === undefined) {
-          fetchItemScore(item.id);
-        }
-      });
-    }
-  }, [filteredListings, linkedOwnerId]);
+  // Scores are handled by useScoresCache hook automatically
 
   const loadItemPricingData = async () => {
     if (!linkedOwnerId) return;
@@ -317,10 +317,6 @@ export default function ClientePricing() {
         owner_id: linkedOwnerId
       });
       setPerformanceData(data);
-      // Update score in itemScores if available
-      if (data.score !== undefined) {
-        setItemScores(prev => ({ ...prev, [item.id]: data.score }));
-      }
     } catch (error: any) {
       console.error("Error fetching performance details:", error);
 
@@ -330,7 +326,6 @@ export default function ClientePricing() {
 
       if (isCatalog || item.status !== 'active') {
         setPerformanceErrorMsg("Este anúncio é Catálogo ou está Inativo. O Mercado Livre não disponibiliza dados de performance detalhados para este tipo de anúncio.");
-        setItemScoreStates(prev => ({ ...prev, [item.id]: 'catalog' }));
       } else {
         toast({
           title: "Erro ao buscar qualidade",
@@ -343,36 +338,8 @@ export default function ClientePricing() {
     }
   };
 
-  const fetchItemScore = async (itemId: string) => {
-    if (itemScores[itemId] !== undefined || itemScoreStates[itemId] === 'loading') return;
-
-    setItemScoreStates(prev => ({ ...prev, [itemId]: 'loading' }));
-
-    try {
-      const data = await apiGet(`/api/ml/listings/performance/${itemId}`, {
-        owner_id: linkedOwnerId
-      });
-      if (data.score !== undefined) {
-        setItemScores(prev => ({ ...prev, [itemId]: data.score }));
-        setItemScoreStates(prev => ({ ...prev, [itemId]: 'ok' }));
-      } else {
-        setItemScoreStates(prev => ({ ...prev, [itemId]: 'error' }));
-      }
-    } catch (e: any) {
-      const item = listings.find(i => i.id === itemId);
-      const isCatalog = e.status === 400 ||
-        e.message?.includes("Product items are not supported") ||
-        item?.catalog_listing;
-
-      if (isCatalog) {
-        setItemScoreStates(prev => ({ ...prev, [itemId]: 'catalog' }));
-      } else if (item?.status !== 'active') {
-        setItemScoreStates(prev => ({ ...prev, [itemId]: 'inactive' }));
-      } else {
-        setItemScoreStates(prev => ({ ...prev, [itemId]: 'error' }));
-      }
-    }
-  };
+  // performance fetching logic remains in openPerformanceDialog for details if needed
+  // fetchItemScore was replaced by the useScoresCache hook
 
   const handleCalculatePricing = async () => {
     if (!selectedItem || !pricingCost || !pricingFinalPrice) {
@@ -592,15 +559,7 @@ export default function ClientePricing() {
           <div className="border-b bg-card/50 backdrop-blur-sm sticky top-0 z-50 shadow-soft">
             <div className="px-6 py-4 flex items-center justify-between">
               <div className="flex items-center gap-3">
-                <SidebarTrigger />
-                <div>
-                  <h1 className="text-xl font-semibold">Meus Anúncios</h1>
-                  {currentAccount && (
-                    <p className="text-sm text-muted-foreground">
-                      Conta: {currentAccount.client_name || 'Sem nome'}
-                    </p>
-                  )}
-                </div>
+                <h1 className="text-xl font-bold">Meus Anúncios</h1>
               </div>
               <div className="flex items-center gap-2">
                 <Button
@@ -613,16 +572,10 @@ export default function ClientePricing() {
                       description: "Os dados foram atualizados com sucesso"
                     });
                   }}
+                  className="font-bold h-9 bg-white border-slate-200"
                 >
                   <RefreshCw className="mr-2 h-4 w-4" />
                   Recarregar
-                </Button>
-                <Button variant="outline" size="sm" onClick={handleUpdateTaxRate}>
-                  Alterar Imposto
-                </Button>
-                <Button variant="outline" size="sm" onClick={signOut} className="hover:bg-destructive hover:text-destructive-foreground transition-colors">
-                  <LogOut className="mr-2 h-4 w-4" />
-                  Sair
                 </Button>
               </div>
             </div>

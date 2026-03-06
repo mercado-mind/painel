@@ -8,15 +8,12 @@ import { LogOut, Loader2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useToast } from "@/hooks/use-toast";
 
+import { useAccountSelection } from "@/hooks/useAccountSelection";
+
 export default function Metrics() {
     const { user, role, loading: authLoading, signOut } = useAuth();
     const navigate = useNavigate();
-    const { toast } = useToast();
-
-    // State for selected owner
-    const [selectedOwnerId, setSelectedOwnerId] = useState<string | null>(
-        localStorage.getItem("selectedOwnerId")
-    );
+    const { selectedOwnerId, setSelectedAccount } = useAccountSelection();
 
     // Redirect if not logged in
     useEffect(() => {
@@ -25,46 +22,6 @@ export default function Metrics() {
         }
     }, [user, authLoading, navigate]);
 
-    // Auto-load client's account
-    useEffect(() => {
-        const loadClientAccount = async () => {
-            if (role === "cliente" && user && !selectedOwnerId) {
-                try {
-                    const { apiRequest } = await import("@/lib/api");
-                    const data = await apiRequest("/api/ml/accounts");
-                    const accounts = data?.accounts || [];
-
-                    if (accounts.length > 0) {
-                        const ownerId = accounts[0].owner_id;
-                        setSelectedOwnerId(ownerId);
-                        localStorage.setItem("selectedOwnerId", ownerId);
-                    }
-                } catch (error) {
-                    console.error("Error loading client account:", error);
-                }
-            }
-        };
-
-        if (role && user) {
-            loadClientAccount();
-        }
-    }, [role, user, selectedOwnerId]);
-
-    const handleAccountChange = (ownerId: string) => {
-        setSelectedOwnerId(ownerId);
-        localStorage.setItem("selectedOwnerId", ownerId);
-    };
-
-    const handleLogout = async () => {
-        localStorage.removeItem("selectedOwnerId");
-        await signOut();
-        toast({
-            title: "Desconectado",
-            description: "Você foi desconectado com sucesso",
-        });
-        navigate("/login");
-    };
-
     return (
         <>
             <div className="flex-1 flex flex-col">
@@ -72,25 +29,7 @@ export default function Metrics() {
                 <div className="border-b bg-card/50 backdrop-blur-sm sticky top-0 z-50 shadow-soft">
                     <div className="px-6 py-4 flex items-center justify-between">
                         <div className="flex items-center gap-3">
-                            <SidebarTrigger />
-                            <h1 className="text-lg font-semibold">Métricas</h1>
-                        </div>
-                        <div className="flex items-center gap-2">
-                            {(role === "admin" || role === "funcionario") && (
-                                <AccountSwitcher
-                                    onAccountChange={handleAccountChange}
-                                    currentOwnerId={selectedOwnerId}
-                                />
-                            )}
-                            {role === "admin" && (
-                                <Button variant="outline" size="sm" onClick={() => navigate("/admin")}>
-                                    Painel Admin
-                                </Button>
-                            )}
-                            <Button variant="outline" size="sm" onClick={handleLogout} className="hover:bg-destructive hover:text-destructive-foreground transition-colors">
-                                <LogOut className="mr-2 h-4 w-4" />
-                                Sair
-                            </Button>
+                            <h1 className="text-xl font-bold">Métricas</h1>
                         </div>
                     </div>
                 </div>

@@ -270,7 +270,7 @@ export default function PlanStructure() {
                                                                 <SelectContent>
                                                                     <SelectItem value="both">Ambos</SelectItem>
                                                                     <SelectItem value="publicidade">Publicidade</SelectItem>
-                                                                    <SelectItem value="gestao">Gestão</SelectItem>
+                                                                    <SelectItem value="gestao">Pro</SelectItem>
                                                                 </SelectContent>
                                                             </Select>
                                                         </div>

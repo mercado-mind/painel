@@ -9,6 +9,7 @@ dotenv.config({ path: path.join(__dirname, "../../.env") });
 dotenv.config({ path: path.join(__dirname, "../../.env.local") });
 
 console.log("[API] Inicializando com CHAVE_CLICKUP:", process.env.CHAVE_CLICKUP ? "CONFIGURADA" : "AUSENTE");
+console.log("[API] Inicializando com ASAAS_API_KEY:", process.env.ASAAS_API_KEY ? "CONFIGURADA" : "AUSENTE");
 
 import express from "express";
 import cors from "cors";
@@ -19,6 +20,7 @@ import marketResearchRoutes from "./routes/marketResearchRoutes";
 import logsRoutes from "./routes/logsRoutes";
 import webhookRoutes from "./routes/webhookRoutes";
 import plansActionRoutes from "./routes/plansActionRoutes";
+import asaasRoutes from "./routes/asaasRoutes";
 
 const app = express();
 const port = process.env.PORT || 3000;
@@ -40,6 +42,7 @@ app.use("/api/ml", mlRoutes);
 app.use("/api/clickup", clickupRoutes);
 app.use("/api/market-research", marketResearchRoutes);
 app.use("/api/logs", logsRoutes);
+app.use("/api/asaas", asaasRoutes);
 
 app.get("/", (req, res) => {
     res.send("🚀 Painel API rodando!");

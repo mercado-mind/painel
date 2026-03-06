@@ -129,26 +129,20 @@ export default function Admin() {
   }
 
   return (
-    <div className="min-h-screen bg-background p-4">
-      <div className="container max-w-2xl mx-auto py-8">
-        <Button
-          variant="ghost"
-          onClick={() => navigate("/")}
-          className="mb-6"
-        >
-          <ArrowLeft className="mr-2 h-4 w-4" />
-          Voltar ao Dashboard
-        </Button>
+    <div className="min-h-screen bg-slate-50/50 p-6">
+      <div className="container max-w-2xl mx-auto">
+        <div className="mb-6">
+          <h1 className="text-2xl font-bold text-slate-900">Painel de Administração</h1>
+          <p className="text-sm text-slate-500">Cadastre novos funcionários ou clientes no sistema</p>
+        </div>
 
-        <Card>
+        <Card className="border-none shadow-md">
           <CardHeader>
-            <CardTitle>Painel de Administração</CardTitle>
-            <CardDescription>
-              Cadastre novos funcionários ou clientes no sistema
-            </CardDescription>
+            <CardTitle className="text-lg">Cadastrar Usuário</CardTitle>
           </CardHeader>
           <CardContent>
             <form onSubmit={handleCreateEmployee} className="space-y-4">
+              {/* Form fields remain the same */}
               <div className="space-y-2">
                 <Label htmlFor="email">E-mail</Label>
                 <Input
@@ -237,7 +231,7 @@ export default function Admin() {
 
               <Button
                 type="submit"
-                className="w-full"
+                className="w-full bg-blue-600 hover:bg-blue-700 font-bold h-11"
                 disabled={loading}
               >
                 {loading ? (
@@ -250,17 +244,6 @@ export default function Admin() {
                 )}
               </Button>
             </form>
-
-            <div className="mt-6 pt-6 border-t space-y-4">
-
-              <Button
-                variant="outline"
-                onClick={signOut}
-                className="w-full"
-              >
-                Sair da conta
-              </Button>
-            </div>
           </CardContent>
         </Card>
       </div>

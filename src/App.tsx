@@ -21,6 +21,8 @@ import PlanEditor from "./pages/PlanEditor";
 import PlanStructure from "./pages/PlanStructure";
 import Templates from "./pages/Templates";
 import TemplateEditor from "./pages/TemplateEditor";
+import Settings from "./pages/Settings";
+import Checkout from "./pages/Checkout";
 import NotFound from "./pages/NotFound";
 import { MarketResearchDetails } from "./components/MarketResearchDetails";
 
@@ -56,6 +58,8 @@ const App = () => (
             <Route path="/planos/templates/:id" element={<TemplateEditor />} />
             <Route path="/planos/:id" element={<PlanEditor />} />
             <Route path="/pesquisa-mercado/:id" element={<MarketResearchDetails />} />
+            <Route path="/settings" element={<Settings />} />
+            <Route path="/checkout" element={<Checkout />} />
             {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
             <Route path="*" element={<NotFound />} />
           </Routes>

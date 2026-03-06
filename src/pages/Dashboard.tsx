@@ -421,7 +421,7 @@ export default function Dashboard() {
         {(role !== "cliente" || !dashboardLoading) && (
           <>
             <div className="mb-6 flex items-center justify-between gap-4">
-              <div className="flex items-center gap-4"><SidebarTrigger /><h1 className="text-lg font-semibold">Tarefas</h1></div>
+              <div className="flex items-center gap-4"><h1 className="text-lg font-bold">Tarefas</h1></div>
               <div className="flex items-center gap-2">
                 {selectedClientId && selectedClientId !== "todos" && demandaAnuncioListId && (
                   <>

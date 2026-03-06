@@ -44,7 +44,7 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
     reunioes: "0",
     anuncios: "0",
     pesquisaMercado: "0",
-    plano: "Gestão",
+    plano: "Pro",
     formatContrat: "mensal",
     dataInicio: "",
     dataConclusao: "",
@@ -146,7 +146,7 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
         reunioes: "0",
         anuncios: "0",
         pesquisaMercado: "0",
-        plano: "Gestão",
+        plano: "Pro",
         formatContrat: "mensal",
         dataInicio: "",
         dataConclusao: "",
@@ -324,7 +324,7 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="Gestão">Gestão</SelectItem>
+                  <SelectItem value="Pro">Pro</SelectItem>
                   <SelectItem value="Publicidade">Publicidade</SelectItem>
                   <SelectItem value="Pesquisa de mercado">Pesquisa de mercado</SelectItem>
                 </SelectContent>

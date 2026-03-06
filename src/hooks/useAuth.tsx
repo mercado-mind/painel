@@ -37,14 +37,15 @@ export function useAuth() {
 
             setRole(roleData?.role as UserRole || null);
 
-            // Buscar tier da tabela subscriptions
-            const { data: subData } = await (supabase
-              .from("subscriptions") as any)
-              .select("tier")
+            // Buscar tier da tabela subscriptions (sem filtrar por active para permitir trialing)
+            const { data: subData } = await (supabase as any)
+              .from("subscriptions")
+              .select("tier, status")
               .eq("user_id", session.user.id)
-              .eq("status", "active")
               .single();
-            setTier((subData?.tier as SubscriptionTier) || "free");
+
+            const isPro = subData?.tier === 'pro' && (subData?.status === 'active' || subData?.status === 'trialing');
+            setTier(isPro ? "pro" : "free");
 
             setLoading(false);
           }, 0);
@@ -75,14 +76,16 @@ export function useAuth() {
 
         setRole(roleData?.role as UserRole || null);
 
-        // Buscar tier da tabela subscriptions
-        const { data: subData } = await (supabase
-          .from("subscriptions") as any)
-          .select("tier")
+        // Buscar tier da tabela subscriptions (sem filtrar por active para permitir trialing)
+        const { data: subData } = await (supabase as any)
+          .from("subscriptions")
+          .select("tier, status")
           .eq("user_id", session.user.id)
-          .eq("status", "active")
           .single();
-        setTier((subData?.tier as SubscriptionTier) || "free");
+
+        // Consideramos PRO se o tier for pro e o status for active ou trialing
+        const isPro = subData?.tier === 'pro' && (subData?.status === 'active' || subData?.status === 'trialing');
+        setTier(isPro ? "pro" : "free");
       }
       setLoading(false);
     });
@@ -99,7 +102,7 @@ export function useAuth() {
   useEffect(() => {
     if (!loading && role === "cliente") {
       const currentPath = window.location.pathname;
-      const allowedPaths = ["/pricing", "/dashboard", "/planos", "/metrics", "/overview", "/robot-test"];
+      const allowedPaths = ["/pricing", "/dashboard", "/planos", "/metrics", "/overview", "/robot-test", "/settings", "/checkout"];
 
       const isAllowed = allowedPaths.includes(currentPath) || currentPath.startsWith("/planos/");
 

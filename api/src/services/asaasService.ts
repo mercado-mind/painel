@@ -1,0 +1,131 @@
+import axios from "axios";
+
+export class AsaasService {
+    private static getConfiguration() {
+        const apiKey = process.env.ASAAS_API_KEY || '';
+        if (!apiKey) {
+            console.warn("[AsaasService] ASAAS_API_KEY não encontrada no process.env!");
+        }
+        const isSandbox = apiKey.startsWith('$aact_hmlg');
+        const baseURL = isSandbox
+            ? 'https://sandbox.asaas.com/api/v3'
+            : 'https://api.asaas.com/v3';
+
+        return { apiKey, baseURL };
+    }
+
+    private static get api() {
+        const { apiKey, baseURL } = this.getConfiguration();
+        return axios.create({
+            baseURL,
+            headers: {
+                'access_token': apiKey,
+                'Content-Type': 'application/json'
+            }
+        });
+    }
+
+    /**
+     * Busca um cliente pelo email ou CPF/CNPJ
+     */
+    static async findCustomer(query: string) {
+        try {
+            const response = await this.api.get(`/customers?email=${encodeURIComponent(query)}`);
+            if (response.data.data && response.data.data.length > 0) {
+                return response.data.data[0];
+            }
+            return null;
+        } catch (error: any) {
+            console.error("[AsaasService] Erro ao buscar cliente:", error.response?.data || error.message);
+            throw error;
+        }
+    }
+
+    /**
+     * Cria um novo cliente no Asaas
+     */
+    static async createCustomer(data: { name: string, email: string, cpfCnpj: string, phone?: string }) {
+        try {
+            const response = await this.api.post('/customers', data);
+            return response.data;
+        } catch (error: any) {
+            console.error("[AsaasService] Erro ao criar cliente:", error.response?.data || error.message);
+            throw error;
+        }
+    }
+
+    /**
+     * Cria uma assinatura recorrente
+     */
+    static async createSubscription(data: {
+        customer: string,
+        billingType: 'CREDIT_CARD' | 'PIX' | 'BOLETO' | 'UNDEFINED',
+        nextDueDate: string,
+        value: number,
+        cycle: 'MONTHLY' | 'YEARLY',
+        description: string,
+        creditCard?: any,
+        creditCardHolderInfo?: any,
+        remoteIp?: string
+    }) {
+        try {
+            const response = await this.api.post('/subscriptions', data);
+            return response.data;
+        } catch (error: any) {
+            console.error("[AsaasService] Erro ao criar assinatura:", error.response?.data || error.message);
+            throw error;
+        }
+    }
+
+    /**
+     * Busca detalhes de uma assinatura
+     */
+    static async getSubscription(id: string) {
+        try {
+            const response = await this.api.get(`/subscriptions/${id}`);
+            return response.data;
+        } catch (error: any) {
+            console.error("[AsaasService] Erro ao buscar assinatura:", error.response?.data || error.message);
+            throw error;
+        }
+    }
+
+    /**
+     * Busca cobranças de uma assinatura
+     */
+    static async getSubscriptionPayments(id: string) {
+        try {
+            const response = await this.api.get(`/subscriptions/${id}/payments`);
+            return response.data;
+        } catch (error: any) {
+            console.error("[AsaasService] Erro ao buscar pagamentos da assinatura:", error.response?.data || error.message);
+            throw error;
+        }
+    }
+
+    /**
+     * Busca o QR Code de um pagamento PIX
+     */
+    static async getPaymentPixQrCode(paymentId: string) {
+        try {
+            const response = await this.api.get(`/payments/${paymentId}/pixQrCode`);
+            return response.data;
+        } catch (error: any) {
+            console.error("[AsaasService] Erro ao buscar QR Code PIX:", error.response?.data || error.message);
+            throw error;
+        }
+    }
+
+    /**
+     * Atualiza os dados de uma assinatura (incluindo cartão)
+     */
+    static async updateSubscription(id: string, data: any) {
+        try {
+            const response = await this.api.post(`/subscriptions/${id}`, data);
+            return response.data;
+        } catch (error: any) {
+            console.error("[AsaasService] Erro ao atualizar assinatura:", error.response?.data || error.message);
+            throw error;
+        }
+    }
+}

@@ -153,7 +153,7 @@ export const useDashboardCache = (userId: string | null, role: string | null, en
       return cached ? JSON.parse(cached) : undefined;
     },
     enabled: enabled && !!userId && role === "cliente",
-    staleTime: 5 * 60 * 1000, // 5 minutes
+    staleTime: 15 * 60 * 1000, // 15 minutes
     gcTime: 30 * 60 * 1000, // 30 minutes
     retry: 1,
   });

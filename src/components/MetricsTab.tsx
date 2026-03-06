@@ -16,6 +16,7 @@ import {
     Area
 } from "recharts";
 import { getMLMetrics, MLMetricsData, MLAd, getMLAdsMetrics } from "@/services/metricsService";
+import { useMetricsCache, useAdsMetricsCache, usePlanKpisCache } from "@/hooks/useMetricsCache";
 import { apiGet } from "@/lib/api";
 import {
     Table,
@@ -67,8 +68,6 @@ interface MetricsTabProps {
 }
 
 export function MetricsTab({ ownerId }: MetricsTabProps) {
-    const [loading, setLoading] = useState(false);
-    const [data, setData] = useState<MLMetricsData | null>(null);
     const [selectedPeriod, setSelectedPeriod] = useState("30");
     const [dateRange, setDateRange] = useState({
         start: new Date(new Date().setDate(new Date().getDate() - 30)).toISOString().split('T')[0],
@@ -76,25 +75,29 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
     });
 
     const [selectedCampaign, setSelectedCampaign] = useState<string | null>(null);
-    const [ads, setAds] = useState<MLAd[]>([]);
-    const [loadingAds, setLoadingAds] = useState(false);
-    const [planKpis, setPlanKpis] = useState<PlanKpis | null>(null);
 
-    const fetchMetrics = useCallback(async (overriddenRange?: { start: string, end: string }) => {
-        if (!ownerId || ownerId === "" || ownerId === "todos") return;
+    // Using new Cache Hooks
+    const { data, isLoading: loading, refetch: refetchMetrics } = useMetricsCache(
+        dateRange.start,
+        dateRange.end,
+        ownerId || null,
+        !!ownerId && ownerId !== "todos"
+    );
 
-        setLoading(true);
-        try {
-            const range = overriddenRange || dateRange;
-            const metrics = await getMLMetrics(range.start, range.end, ownerId);
-            setData(metrics);
-        } catch (error: any) {
-            console.error("Error fetching metrics:", error);
-            toast.error(error.message || "Erro ao carregar métricas do Mercado Livre");
-        } finally {
-            setLoading(false);
-        }
-    }, [ownerId, dateRange]);
+    const { data: ads = [], isLoading: loadingAds } = useAdsMetricsCache(
+        dateRange.start,
+        dateRange.end,
+        ownerId || null,
+        selectedCampaign,
+        !!ownerId && !!selectedCampaign
+    );
+
+    const { data: planKpis = null } = usePlanKpisCache(
+        ownerId || null,
+        !!ownerId && ownerId !== "todos"
+    );
+
+    // Removed manual fetchMetrics, React Query handles it via keys
 
     const handlePeriodChange = (days: string) => {
         setSelectedPeriod(days);
@@ -110,7 +113,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                 end: end.toISOString().split('T')[0]
             };
             setDateRange(newRange);
-            fetchMetrics(newRange);
+            // fetchMetrics will trigger via React Query Key change
         }
     };
 
@@ -147,20 +150,9 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
         setDateRange(newRange);
     };
 
-    const handleCampaignClick = async (campaignId: string) => {
-        if (!ownerId || ownerId === "todos") return;
-
+    const handleCampaignClick = (campaignId: string) => {
         setSelectedCampaign(campaignId);
-        setLoadingAds(true);
-        try {
-            const adsData = await getMLAdsMetrics(dateRange.start, dateRange.end, ownerId, campaignId);
-            setAds(adsData);
-        } catch (error: any) {
-            console.error("Error fetching ads:", error);
-            toast.error(error.message || "Erro ao carregar anúncios da campanha");
-        } finally {
-            setLoadingAds(false);
-        }
+        // Ads will be fetched automatically by hook when campaignId changes
     };
 
     const calculateTACOS = (ad: MLAd) => {
@@ -174,37 +166,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
     };
 
 
-    // Buscar KPIs do plano de ação
-    const fetchPlanKpis = useCallback(async () => {
-        if (!ownerId || ownerId === "" || ownerId === "todos") {
-            setPlanKpis(null);
-            return;
-        }
-        try {
-            const kpiData = await apiGet(`/api/plans-action/kpis?owner_id=${ownerId}`);
-            setPlanKpis(kpiData);
-        } catch (error) {
-            console.warn("Erro ao buscar KPIs do plano:", error);
-            setPlanKpis(null);
-        }
-    }, [ownerId]);
-
-    useEffect(() => {
-        if (ownerId && ownerId !== "todos" && ownerId !== "") {
-            fetchMetrics();
-            fetchPlanKpis();
-        } else {
-            setData(null);
-            setPlanKpis(null);
-        }
-    }, [ownerId]);
-
-    // Reload ads when dateRange changes and a campaign is selected
-    useEffect(() => {
-        if (selectedCampaign && ownerId && ownerId !== "todos" && ownerId !== "") {
-            handleCampaignClick(selectedCampaign);
-        }
-    }, [dateRange]);
+    // Removed redundant useEffects as React Query handles the fetching logic based on inputs
 
     // Função para calcular KPIs proporcionais ao período selecionado
     const getScaledKpis = () => {
@@ -404,7 +366,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                                     value={dateRange.end}
                                     onChange={(e) => handleCustomDateChange('end', e.target.value)}
                                 />
-                                <Button onClick={() => fetchMetrics()} disabled={loading} size="sm">
+                                <Button onClick={() => refetchMetrics()} disabled={loading} size="sm">
                                     <ArrowUpRight className="h-4 w-4" />
                                 </Button>
                             </div>

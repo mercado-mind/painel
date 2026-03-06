@@ -3,6 +3,8 @@ import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { usePricingCache } from "@/hooks/usePricingCache";
 import { useDashboardCache } from "@/hooks/useDashboardCache";
+import { useQualityCache, PendingAction, PendingBucket, PendingVariable } from "@/hooks/useQualityCache";
+import { useRobotAlertsCache } from "@/hooks/useRobotAlertsCache";
 import { apiGet } from "@/lib/api";
 import { getMLMetrics } from "@/services/metricsService";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -17,33 +19,9 @@ import {
 } from "lucide-react";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { UpgradeOverlay, UpgradeModal } from "@/components/UpgradePrompt";
+import { useAccountSelection } from "@/hooks/useAccountSelection";
 
-interface PendingVariable {
-    key: string;
-    title: string;
-    status: string;
-    rules: {
-        key: string;
-        status: string;
-        label: string;
-        link: string;
-        description: string;
-    }[];
-}
 
-interface PendingBucket {
-    key: string;
-    title: string;
-    variables: PendingVariable[];
-}
-
-interface PendingAction {
-    itemId: string;
-    title: string;
-    thumbnail: string;
-    pendingBuckets: PendingBucket[];
-    score: number;
-}
 
 const bucketLabel = (key: string) => {
     const map: Record<string, string> = {
@@ -88,13 +66,21 @@ export default function ClienteOverview() {
     const [todayRevenue, setTodayRevenue] = useState<number | null>(null);
     const [metricsLoading, setMetricsLoading] = useState(false);
 
-    // Quality alerts — items with pending improvements
-    const [pendingActions, setPendingActions] = useState<PendingAction[]>([]);
-    const [qualityLoading, setQualityLoading] = useState(false);
+    // Quality alerts — items with pending improvements (using cache)
+    const { data: pendingActions = [], isLoading: qualityLoading } = useQualityCache(
+        user?.id || null,
+        role,
+        pricingData?.listings || [],
+        pricingData?.linkedOwnerId || null,
+        role === "cliente"
+    );
 
-    // Robot alerts - From the new DB table
-    const [robotAlerts, setRobotAlerts] = useState<any[]>([]);
-    const [robotLoading, setRobotLoading] = useState(false);
+    // Robot alerts (using cache)
+    const { data: robotAlerts = [], isLoading: robotLoading } = useRobotAlertsCache(
+        user?.id || null,
+        role,
+        role === "cliente"
+    );
 
     // Dialog state for quality detail
     const [selectedItem, setSelectedItem] = useState<PendingAction | null>(null);
@@ -109,7 +95,6 @@ export default function ClienteOverview() {
         }
     }, [authLoading, role, navigate]);
 
-    // Fetch today's metrics
     useEffect(() => {
         const fetchTodayMetrics = async () => {
             if (!pricingData?.linkedOwnerId) return;
@@ -129,83 +114,6 @@ export default function ClienteOverview() {
 
         fetchTodayMetrics();
     }, [pricingData?.linkedOwnerId]);
-
-    // Fetch quality data for items (skip USER_PRODUCT entities)
-    useEffect(() => {
-        const fetchQualityData = async () => {
-            if (!pricingData?.listings || !pricingData.linkedOwnerId) return;
-            setQualityLoading(true);
-            const pending: PendingAction[] = [];
-            const batch = pricingData.listings.filter(l => l.status === "active").slice(0, 20);
-
-            await Promise.allSettled(
-                batch.map(async (item) => {
-                    try {
-                        const data = await apiGet(`/api/ml/listings/performance/${item.id}?owner_id=${pricingData.linkedOwnerId}`);
-
-                        if (data?.buckets) {
-                            const pendingBuckets: PendingBucket[] = data.buckets
-                                .filter((b: any) => b.status === "PENDING")
-                                .map((b: any) => ({
-                                    key: b.key,
-                                    title: b.title || b.key,
-                                    variables: (b.variables || [])
-                                        .filter((v: any) => v.status === "PENDING")
-                                        .map((v: any) => ({
-                                            key: v.key,
-                                            title: v.title || v.key,
-                                            status: v.status,
-                                            rules: (v.rules || [])
-                                                .filter((r: any) => r.status === "PENDING")
-                                                .map((r: any) => ({
-                                                    key: r.key,
-                                                    status: r.status,
-                                                    label: r.wordings?.label || "Corrigir",
-                                                    link: r.wordings?.link || "",
-                                                    description: r.wordings?.title || "",
-                                                })),
-                                        })),
-                                }));
-
-                            if (pendingBuckets.length > 0) {
-                                pending.push({
-                                    itemId: item.id,
-                                    title: item.title,
-                                    thumbnail: item.thumbnail || "",
-                                    pendingBuckets,
-                                    score: data.score || 0,
-                                });
-                            }
-                        }
-                    } catch {
-                        // skip items with errors
-                    }
-                })
-            );
-
-            setPendingActions(pending.sort((a, b) => a.score - b.score));
-            setQualityLoading(false);
-        };
-
-        fetchQualityData();
-    }, [pricingData?.listings?.length, pricingData?.linkedOwnerId]);
-
-    // Fetch Robot Alerts
-    useEffect(() => {
-        const fetchRobotAlerts = async () => {
-            if (!user?.id) return;
-            setRobotLoading(true);
-            try {
-                const data = await apiGet('/api/ml/robot/alerts');
-                setRobotAlerts(data || []);
-            } catch (err) {
-                console.error("Erro ao buscar alertas do robô:", err);
-            }
-            setRobotLoading(false);
-        };
-
-        fetchRobotAlerts();
-    }, [user?.id]);
 
     const handleLogout = async () => {
         await signOut();
@@ -237,34 +145,27 @@ export default function ClienteOverview() {
 
     return (
         <>
-            <div className="flex-1 flex flex-col overflow-hidden">
-                {/* Header */}
-                <div className="border-b bg-white/80 backdrop-blur-sm sticky top-0 z-50 shadow-sm">
-                    <div className="px-6 py-4 flex items-center justify-between">
-                        <div className="flex items-center gap-3">
-                            <SidebarTrigger />
-                            <h1 className="text-lg font-bold text-slate-900">Visão Geral</h1>
-                        </div>
-                        <div className="flex items-center gap-2">
-                            <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => { refetchPricing(); }}
-                                className="text-xs"
-                            >
-                                <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
-                                Atualizar
-                            </Button>
-                            <Button variant="outline" size="sm" onClick={handleLogout} className="hover:bg-destructive hover:text-destructive-foreground transition-colors">
-                                <LogOut className="mr-2 h-4 w-4" />
-                                Sair
-                            </Button>
-                        </div>
+            <div className="flex-1 flex flex-col p-6 space-y-8 bg-slate-50/50 min-h-screen">
+                <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                        <h1 className="text-2xl font-bold text-slate-900">Visão Geral</h1>
+                    </div>
+
+                    <div className="flex items-center gap-3">
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            className="gap-2 h-10 px-4 bg-white border-slate-200 text-slate-600 font-bold hover:bg-slate-50 shadow-sm"
+                            onClick={() => window.location.reload()}
+                        >
+                            <RefreshCw className="h-4 w-4" />
+                            Atualizar
+                        </Button>
                     </div>
                 </div>
 
                 {/* Content */}
-                <div className="flex-1 p-6 space-y-6 max-w-7xl mx-auto w-full">
+                <div className="flex-1 space-y-6 max-w-7xl mx-auto w-full">
                     {isLoading ? (
                         <div className="flex flex-col items-center justify-center h-[400px] space-y-4">
                             <Loader2 className="h-12 w-12 animate-spin text-blue-600" />
@@ -273,7 +174,7 @@ export default function ClienteOverview() {
                     ) : (
                         <>
                             {/* Overview Cards */}
-                            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                            <div className={`grid gap-4 ${tier === 'full' ? 'grid-cols-2 lg:grid-cols-4' : 'grid-cols-2 lg:grid-cols-3'}`}>
                                 {/* Today's Ad Investment */}
                                 <Card className="border-none shadow-md bg-white hover:shadow-lg transition-shadow">
                                     <CardContent className="p-5">
@@ -338,25 +239,28 @@ export default function ClienteOverview() {
                                     </CardContent>
                                 </Card>
 
-                                {/* Pending Tasks */}
-                                <Card className="border-none shadow-md bg-white hover:shadow-lg transition-shadow">
-                                    <CardContent className="p-5">
-                                        <div className="flex items-center justify-between mb-3">
-                                            <div className={`h-10 w-10 rounded-xl flex items-center justify-center ${openTasks.length > 0 ? 'bg-orange-50' : 'bg-emerald-50'
-                                                }`}>
-                                                <ClipboardList className={`h-5 w-5 ${openTasks.length > 0 ? 'text-orange-600' : 'text-emerald-600'
-                                                    }`} />
+                                {/* Pending Tasks - Only for Gestão (Full) */}
+                                {tier === 'full' && (
+                                    <Card className="border-none shadow-md bg-white hover:shadow-lg transition-shadow">
+                                        <CardContent className="p-5">
+                                            <div className="flex items-center justify-between mb-3">
+                                                <div className={`h-10 w-10 rounded-xl flex items-center justify-center ${openTasks.length > 0 ? 'bg-orange-50' : 'bg-emerald-50'
+                                                    }`}>
+                                                    <ClipboardList className={`h-5 w-5 ${openTasks.length > 0 ? 'text-orange-600' : 'text-emerald-600'
+                                                        }`} />
+                                                </div>
+                                                <Badge className="bg-slate-50 text-slate-500 border-none text-[10px] font-bold shadow-none">
+                                                    {tasks.length} total
+                                                </Badge>
                                             </div>
-                                            <Badge className="bg-slate-50 text-slate-500 border-none text-[10px] font-bold shadow-none">
-                                                {tasks.length} total
-                                            </Badge>
-                                        </div>
-                                        <p className={`text-2xl font-black ${openTasks.length > 0 ? 'text-orange-600' : 'text-emerald-600'}`}>
-                                            {openTasks.length}
-                                        </p>
-                                        <p className="text-xs font-medium text-slate-500 mt-0.5">Tarefas Pendentes</p>
-                                    </CardContent>
-                                </Card>
+                                            <p className={`text-2xl font-black ${openTasks.length > 0 ? 'text-orange-600' : 'text-emerald-700'
+                                                }`}>
+                                                {openTasks.length}
+                                            </p>
+                                            <p className="text-xs font-medium text-slate-500 mt-0.5">Tarefas Pendentes</p>
+                                        </CardContent>
+                                    </Card>
+                                )}
                             </div>
 
                             {/* Alerts Section */}
@@ -559,7 +463,7 @@ export default function ClienteOverview() {
                             {/* Quick Actions */}
                             <div className="space-y-4">
                                 <h2 className="text-sm font-bold text-slate-700 uppercase tracking-wider">Acesso Rápido</h2>
-                                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                                <div className="grid grid-cols-2 gap-3">
                                     <Button
                                         variant="outline"
                                         className="h-auto py-4 flex flex-col items-center gap-2 bg-white border-slate-200 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-700 transition-all shadow-sm"
@@ -575,22 +479,6 @@ export default function ClienteOverview() {
                                     >
                                         <BarChart3 className="h-5 w-5" />
                                         <span className="text-xs font-bold">Métricas</span>
-                                    </Button>
-                                    <Button
-                                        variant="outline"
-                                        className="h-auto py-4 flex flex-col items-center gap-2 bg-white border-slate-200 hover:bg-orange-50 hover:border-orange-200 hover:text-orange-700 transition-all shadow-sm"
-                                        onClick={() => navigate('/dashboard')}
-                                    >
-                                        <ClipboardList className="h-5 w-5" />
-                                        <span className="text-xs font-bold">Tarefas</span>
-                                    </Button>
-                                    <Button
-                                        variant="outline"
-                                        className="h-auto py-4 flex flex-col items-center gap-2 bg-white border-slate-200 hover:bg-emerald-50 hover:border-emerald-200 hover:text-emerald-700 transition-all shadow-sm"
-                                        onClick={() => navigate('/planos')}
-                                    >
-                                        <CheckCircle2 className="h-5 w-5" />
-                                        <span className="text-xs font-bold">Plano de Ação</span>
                                     </Button>
                                 </div>
                             </div>
@@ -761,7 +649,6 @@ export default function ClienteOverview() {
                 </DialogContent>
             </Dialog>
 
-            {/* Upgrade Modal */}
             <UpgradeModal
                 open={showUpgradeModal}
                 onClose={() => setShowUpgradeModal(false)}

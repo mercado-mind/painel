@@ -1,5 +1,19 @@
 import { useEffect, useState } from "react";
-import { Package, Settings, ScrollText, Activity, LayoutDashboard, DollarSign, BarChart3, Home, ClipboardList, Users } from "lucide-react";
+import {
+  Package,
+  Settings,
+  ScrollText,
+  Activity,
+  LayoutDashboard,
+  DollarSign,
+  BarChart3,
+  Home,
+  ClipboardList,
+  Users,
+  LogOut,
+  ChevronLeft,
+  ChevronRight
+} from "lucide-react";
 import { NavLink, useLocation } from "react-router-dom";
 import {
   Sidebar,
@@ -10,10 +24,15 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  SidebarFooter,
+  SidebarHeader,
   useSidebar,
 } from "@/components/ui/sidebar";
 import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
+import { AccountSwitcher } from "./AccountSwitcher";
+import { useAccountSelection } from "@/hooks/useAccountSelection";
+import { Button } from "./ui/button";
 
 type UserRole = "admin" | "funcionario" | "cliente" | null;
 
@@ -30,15 +49,18 @@ const allItems = [
   { title: "Tarefas", url: "/dashboard", icon: ClipboardList, value: "dashboard", roles: ["admin", "funcionario", "cliente"], requiredTier: "full" },
   { title: "Métricas", url: "/metrics", icon: BarChart3, value: "metrics", roles: ["admin", "funcionario", "cliente"] },
   { title: "Plano de Ação", url: "/planos", icon: Activity, value: "planos", roles: ["admin", "funcionario", "cliente"], requiredTier: "full" },
+  { title: "Configurações", url: "/settings", icon: Settings, value: "settings", roles: ["cliente"] },
   { title: "Logs", url: "/log", icon: ScrollText, value: "log", roles: ["admin", "funcionario"] },
 ];
 
 export function AppSidebar() {
-  const { state } = useSidebar();
-  const { role, tier, loading } = useAuth();
+
+  const { state, toggleSidebar } = useSidebar();
+  const { role, tier, loading, signOut } = useAuth();
   const location = useLocation();
   const searchParams = new URLSearchParams(location.search);
   const currentTab = searchParams.get("tab") || "operador";
+  const { selectedOwnerId, setSelectedAccount } = useAccountSelection();
 
   // State to persist role and avoid "white screen" menu during navigation
   const [activeRole, setActiveRole] = useState<UserRole>(() => {
@@ -70,6 +92,7 @@ export function AppSidebar() {
     if (value === "dashboard") return location.pathname === "/dashboard";
     if (value === "metrics") return location.pathname === "/metrics";
     if (value === "pricing") return location.pathname === "/pricing";
+    if (value === "settings") return location.pathname === "/settings";
     if (value === "planos") return location.pathname === "/planos" || location.pathname.startsWith("/planos/");
     return currentTab === value;
   };
@@ -80,33 +103,54 @@ export function AppSidebar() {
     <Sidebar
       className={cn(
         "border-r transition-all duration-300",
-        isCollapsed ? "w-14" : "w-64",
-        "bg-[#124675] text-slate-100" // New requested color
+        isCollapsed ? "w-16" : "w-64",
+        "bg-[#124675] text-slate-100"
       )}
       collapsible="icon"
     >
-      <SidebarContent className="bg-[#124675] border-none pt-4">
-        {/* Mercado Mind Branding */}
-        <div className={cn(
-          "flex items-center gap-3 px-4 mb-8 transition-all duration-300 overflow-hidden",
-          isCollapsed && "px-1 justify-center"
-        )}>
-          <div className="h-9 w-9 flex-shrink-0">
-            <img src="/favicon.png" alt="Mercado Mind" className="h-full w-full object-contain" />
-          </div>
-          {!isCollapsed && (
-            <span className="font-black text-xl tracking-tighter text-white whitespace-nowrap">
+      <SidebarHeader className="bg-[#124675] border-none pt-6 px-4">
+        <div className="flex items-center justify-between">
+          <div className={cn(
+            "flex items-center gap-3 transition-all duration-300 overflow-hidden",
+            isCollapsed && "hidden"
+          )}>
+            <div className="h-8 w-8 flex-shrink-0">
+              <img src="/favicon.png" alt="Mercado Mind" className="h-full w-full object-contain" />
+            </div>
+            <span className="font-black text-lg tracking-tighter text-white whitespace-nowrap">
               Mercado <span className="text-blue-300">Mind</span>
             </span>
-          )}
+          </div>
+
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={toggleSidebar}
+            className="text-white hover:bg-white/10 h-8 w-8 ml-auto"
+          >
+            {isCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
+          </Button>
         </div>
 
-        <SidebarGroup>
-          {/* Menu Principal Label Removed as requested */}
-          {/* <div className={cn("h-6 mb-4 mt-2", isCollapsed ? "opacity-0" : "opacity-100")} /> */}
+        {/* Account Switcher - For all roles when not collapsed */}
+        {!isCollapsed && activeRole && (
+          <div className="mt-6">
+            <p className="text-[10px] font-bold text-blue-300 uppercase tracking-widest px-1 mb-2">Conta Ativa</p>
+            <div className="bg-white/5 rounded-xl p-1 border border-white/10">
+              <AccountSwitcher
+                onAccountChange={setSelectedAccount}
+                currentOwnerId={selectedOwnerId}
+                variant="sidebar"
+              />
+            </div>
+          </div>
+        )}
+      </SidebarHeader>
 
+      <SidebarContent className="bg-[#124675] border-none pt-4">
+        <SidebarGroup>
           <SidebarGroupContent>
-            <SidebarMenu className="gap-2">
+            <SidebarMenu className="gap-1.5">
               {items.map((item) => {
                 const active = isActive(item.value);
                 return (
@@ -115,7 +159,7 @@ export function AppSidebar() {
                       asChild
                       isActive={active}
                       className={cn(
-                        "flex items-center gap-3 px-3 py-6 rounded-xl transition-all duration-200",
+                        "flex items-center gap-3 px-3 py-5 rounded-xl transition-all duration-200",
                         active
                           ? "bg-white text-[#124675] shadow-lg"
                           : "text-slate-300 hover:bg-white/5 hover:text-white"
@@ -124,7 +168,7 @@ export function AppSidebar() {
                       <NavLink to={item.url} className="w-full">
                         <item.icon className={cn("h-5 w-5", active ? "text-[#124675]" : "text-slate-300")} />
                         {!isCollapsed && (
-                          <span className="font-semibold text-sm tracking-tight ml-1">
+                          <span className="font-bold text-[13px] tracking-tight">
                             {item.title}
                           </span>
                         )}
@@ -137,6 +181,24 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
       </SidebarContent>
+
+      <SidebarFooter className="bg-[#124675] border-none p-4">
+        <SidebarMenu>
+          <SidebarMenuItem>
+            <SidebarMenuButton
+              onClick={signOut}
+              className="flex items-center gap-3 px-3 py-5 rounded-xl text-slate-300 hover:bg-red-500/10 hover:text-red-400 transition-all duration-200"
+            >
+              <LogOut className="h-5 w-5" />
+              {!isCollapsed && (
+                <span className="font-bold text-[13px] tracking-tight">
+                  Sair do Painel
+                </span>
+              )}
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        </SidebarMenu>
+      </SidebarFooter>
     </Sidebar>
   );
 }

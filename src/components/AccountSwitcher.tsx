@@ -12,6 +12,9 @@ import { supabase } from "@/integrations/supabase/client";
 import { invokeFunction } from "@/lib/supabaseClient";
 import { Check, ChevronDown, User } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { cn } from "@/lib/utils";
+
+import { useAccountSelection } from "@/hooks/useAccountSelection";
 
 interface MLAccount {
   owner_id: string;
@@ -22,11 +25,16 @@ interface MLAccount {
 }
 
 interface AccountSwitcherProps {
-  onAccountChange: (ownerId: string) => void;
-  currentOwnerId: string | null;
+  onAccountChange?: (ownerId: string) => void;
+  currentOwnerId?: string | null;
+  variant?: 'default' | 'sidebar';
 }
 
-export function AccountSwitcher({ onAccountChange, currentOwnerId }: AccountSwitcherProps) {
+export function AccountSwitcher({ onAccountChange, currentOwnerId: propOwnerId, variant = 'default' }: AccountSwitcherProps) {
+  const { selectedOwnerId, setSelectedAccount } = useAccountSelection();
+  const currentOwnerId = propOwnerId || selectedOwnerId;
+  const handleChange = onAccountChange || setSelectedAccount;
+
   const [accounts, setAccounts] = useState<MLAccount[]>([]);
   const [loading, setLoading] = useState(true);
   const { toast } = useToast();
@@ -127,7 +135,7 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId }: AccountSwit
 
   if (loading) {
     return (
-      <Button variant="outline" size="sm" disabled>
+      <Button variant="outline" size="sm" disabled className={variant === 'sidebar' ? "w-full bg-transparent border-none text-white/50" : ""}>
         Carregando...
       </Button>
     );
@@ -140,28 +148,40 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId }: AccountSwit
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="sm" className="gap-2 h-9">
-          <User className="h-4 w-4" />
-          <span className="max-w-[120px] truncate text-sm">
-            {currentAccount ? getAccountName(currentAccount) : "Conta"}
-          </span>
-          <ChevronDown className="h-3 w-3 opacity-50" />
+        <Button
+          variant={variant === 'sidebar' ? "ghost" : "outline"}
+          size="sm"
+          className={cn(
+            "gap-2 h-9",
+            variant === 'sidebar' ? "w-full justify-between px-2 text-white hover:bg-white/10 hover:text-white border-none" : "max-w-[180px]"
+          )}
+        >
+          <div className="flex items-center gap-2 truncate">
+            <User className={cn("h-4 w-4 flex-shrink-0", variant === 'sidebar' ? "text-blue-300" : "text-slate-400")} />
+            <span className="truncate text-sm font-bold">
+              {currentAccount ? getAccountName(currentAccount) : "Selecionar Conta"}
+            </span>
+          </div>
+          <ChevronDown className="h-3 w-3 opacity-50 flex-shrink-0" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-[220px] max-h-[300px] overflow-y-auto overflow-x-hidden">
-        <DropdownMenuLabel className="text-xs">Contas</DropdownMenuLabel>
+      <DropdownMenuContent align={variant === 'sidebar' ? "start" : "end"} className="w-[220px] max-h-[300px] overflow-y-auto overflow-x-hidden">
+        <DropdownMenuLabel className="text-xs font-bold uppercase tracking-widest text-slate-400">Suas Contas</DropdownMenuLabel>
         <DropdownMenuSeparator />
         {accounts.map((account) => (
           <DropdownMenuItem
             key={account.owner_id}
-            onClick={() => onAccountChange(account.owner_id)}
-            className="flex items-center justify-between cursor-pointer py-2"
+            onClick={() => handleChange(account.owner_id)}
+            className="flex items-center justify-between cursor-pointer py-2 px-3 focus:bg-blue-50"
           >
-            <span className="font-medium text-sm truncate max-w-[150px]">
+            <span className={cn(
+              "font-bold text-sm truncate max-w-[160px]",
+              currentOwnerId === account.owner_id ? "text-blue-600" : "text-slate-700"
+            )}>
               {getAccountName(account)}
             </span>
             {currentOwnerId === account.owner_id && (
-              <Check className="h-3 w-3 text-primary flex-shrink-0" />
+              <Check className="h-4 w-4 text-blue-600 flex-shrink-0" />
             )}
           </DropdownMenuItem>
         ))}
