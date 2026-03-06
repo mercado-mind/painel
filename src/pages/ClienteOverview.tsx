@@ -16,6 +16,7 @@ import {
     ExternalLink, Activity
 } from "lucide-react";
 import { SidebarTrigger } from "@/components/ui/sidebar";
+import { UpgradeOverlay, UpgradeModal } from "@/components/UpgradePrompt";
 
 interface PendingVariable {
     key: string;
@@ -63,7 +64,9 @@ const bucketLabel = (key: string) => {
 };
 
 export default function ClienteOverview() {
-    const { user, role, loading: authLoading, signOut } = useAuth();
+    const { user, role, tier, loading: authLoading, signOut } = useAuth();
+    const [showUpgradeModal, setShowUpgradeModal] = useState(false);
+    const [upgradeFeature, setUpgradeFeature] = useState<string | undefined>();
     const navigate = useNavigate();
     const { toast } = useToast();
 
@@ -375,7 +378,14 @@ export default function ClienteOverview() {
                                 ) : (
                                     <div className="grid gap-4 lg:grid-cols-3">
                                         {/* Robot Alerts */}
-                                        <Card className="border-none shadow-md bg-white">
+                                        <Card className="border-none shadow-md bg-white relative overflow-hidden">
+                                            {tier === 'free' && (
+                                                <UpgradeOverlay
+                                                    count={robotAlerts.length}
+                                                    message="Veja os alertas do robô"
+                                                    onClick={() => { setUpgradeFeature('Alertas do Robô'); setShowUpgradeModal(true); }}
+                                                />
+                                            )}
                                             <CardHeader className="pb-3">
                                                 <CardTitle className="flex items-center gap-2 text-sm font-bold text-blue-700">
                                                     <Activity className="h-4 w-4" />
@@ -484,7 +494,14 @@ export default function ClienteOverview() {
                                                 </CardContent>
                                             </Card>
                                         ) : pendingActions.length > 0 && (
-                                            <Card className="border-none shadow-md bg-white">
+                                            <Card className="border-none shadow-md bg-white relative overflow-hidden">
+                                                {tier === 'free' && (
+                                                    <UpgradeOverlay
+                                                        count={pendingActions.length}
+                                                        message="Veja as melhorias de qualidade"
+                                                        onClick={() => { setUpgradeFeature('Alertas de Qualidade'); setShowUpgradeModal(true); }}
+                                                    />
+                                                )}
                                                 <CardHeader className="pb-3">
                                                     <CardTitle className="flex items-center gap-2 text-sm font-bold text-orange-700">
                                                         <FileWarning className="h-4 w-4" />
@@ -743,6 +760,13 @@ export default function ClienteOverview() {
                     })()}
                 </DialogContent>
             </Dialog>
+
+            {/* Upgrade Modal */}
+            <UpgradeModal
+                open={showUpgradeModal}
+                onClose={() => setShowUpgradeModal(false)}
+                feature={upgradeFeature}
+            />
         </>
     );
 }

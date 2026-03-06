@@ -11,6 +11,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Loader2, LogOut, DollarSign, Package, Search, AlertTriangle, RefreshCw, MoreVertical, CheckCircle2, ShoppingBag, Layers, ExternalLink, BarChart3, Tag, Filter, Database, ChevronDown } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SidebarTrigger } from "@/components/ui/sidebar";
+import { UpgradeModal } from "@/components/UpgradePrompt";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -61,10 +62,11 @@ interface ListingItem {
 }
 
 export default function ClientePricing() {
-  const { user, role, loading: authLoading, signOut } = useAuth();
+  const { user, role, tier, loading: authLoading, signOut } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { toast } = useToast();
+  const [showUpgradeModal, setShowUpgradeModal] = useState(false);
 
   // Use pricing cache
   const { data: pricingData, isLoading: pricingLoading, refetchPricing } = usePricingCache(
@@ -905,7 +907,13 @@ export default function ClientePricing() {
                                 variant="outline"
                                 size="sm"
                                 className="h-8 rounded-lg text-xs font-bold text-blue-600 bg-blue-50 border-blue-100 hover:bg-blue-100 hover:text-blue-700 transition-all border shadow-none px-4"
-                                onClick={() => openPerformanceDialog(item)}
+                                onClick={() => {
+                                  if (tier === 'free') {
+                                    setShowUpgradeModal(true);
+                                  } else {
+                                    openPerformanceDialog(item);
+                                  }
+                                }}
                               >
                                 Detalhes
                               </Button>
@@ -1196,6 +1204,12 @@ export default function ClientePricing() {
           </Dialog>
         </div>
       </div>
+      {/* Upgrade Modal */}
+      <UpgradeModal
+        open={showUpgradeModal}
+        onClose={() => setShowUpgradeModal(false)}
+        feature="Detalhes do Score"
+      />
     </TooltipProvider>
   );
 }

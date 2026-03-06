@@ -27,15 +27,15 @@ const allItems = [
   { title: "Meus Anúncios", url: "/pricing", icon: Package, value: "pricing", roles: ["cliente"] },
 
   // Shared items
-  { title: "Tarefas", url: "/dashboard", icon: ClipboardList, value: "dashboard", roles: ["admin", "funcionario", "cliente"] },
+  { title: "Tarefas", url: "/dashboard", icon: ClipboardList, value: "dashboard", roles: ["admin", "funcionario", "cliente"], requiredTier: "full" },
   { title: "Métricas", url: "/metrics", icon: BarChart3, value: "metrics", roles: ["admin", "funcionario", "cliente"] },
-  { title: "Plano de Ação", url: "/planos", icon: Activity, value: "planos", roles: ["admin", "funcionario", "cliente"] },
+  { title: "Plano de Ação", url: "/planos", icon: Activity, value: "planos", roles: ["admin", "funcionario", "cliente"], requiredTier: "full" },
   { title: "Logs", url: "/log", icon: ScrollText, value: "log", roles: ["admin", "funcionario"] },
 ];
 
 export function AppSidebar() {
   const { state } = useSidebar();
-  const { role, loading } = useAuth();
+  const { role, tier, loading } = useAuth();
   const location = useLocation();
   const searchParams = new URLSearchParams(location.search);
   const currentTab = searchParams.get("tab") || "operador";
@@ -52,10 +52,17 @@ export function AppSidebar() {
     }
   }, [role]);
 
-  // Filter items based on user role (use activeRole to prevent flickering)
-  const items = allItems.filter(item =>
-    activeRole && item.roles.includes(activeRole)
-  );
+  // Filter items based on user role AND tier
+  const items = allItems.filter(item => {
+    // Primeiro: verifica se o role tem acesso
+    if (!activeRole || !item.roles.includes(activeRole)) return false;
+    // Segundo: se o item exige um tier específico, verifica
+    // Admin e funcionário sempre passam (eles não têm tier)
+    if (item.requiredTier && activeRole === 'cliente') {
+      return tier === item.requiredTier;
+    }
+    return true;
+  });
 
   const isActive = (value: string) => {
     if (value === "log") return location.pathname === "/log";

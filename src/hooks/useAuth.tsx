@@ -4,11 +4,13 @@ import { supabase } from "@/integrations/supabase/client";
 import type { User, Session } from "@supabase/supabase-js";
 
 type UserRole = "admin" | "funcionario" | "cliente" | null;
+type SubscriptionTier = "free" | "pro" | "full" | null;
 
 export function useAuth() {
   const [user, setUser] = useState<User | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [role, setRole] = useState<UserRole>(null);
+  const [tier, setTier] = useState<SubscriptionTier>(null);
   const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
 
@@ -34,6 +36,16 @@ export function useAuth() {
             }
 
             setRole(roleData?.role as UserRole || null);
+
+            // Buscar tier da tabela subscriptions
+            const { data: subData } = await (supabase
+              .from("subscriptions") as any)
+              .select("tier")
+              .eq("user_id", session.user.id)
+              .eq("status", "active")
+              .single();
+            setTier((subData?.tier as SubscriptionTier) || "free");
+
             setLoading(false);
           }, 0);
         } else {
@@ -62,6 +74,15 @@ export function useAuth() {
         }
 
         setRole(roleData?.role as UserRole || null);
+
+        // Buscar tier da tabela subscriptions
+        const { data: subData } = await (supabase
+          .from("subscriptions") as any)
+          .select("tier")
+          .eq("user_id", session.user.id)
+          .eq("status", "active")
+          .single();
+        setTier((subData?.tier as SubscriptionTier) || "free");
       }
       setLoading(false);
     });
@@ -93,5 +114,5 @@ export function useAuth() {
     return role && allowedRoles.includes(role);
   };
 
-  return { user, session, role, loading, signOut, hasAccess };
+  return { user, session, role, tier, loading, signOut, hasAccess };
 }
