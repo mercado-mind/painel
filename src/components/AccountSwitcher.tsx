@@ -143,7 +143,12 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId: propOwnerId, 
   }
 
   if (accounts.length === 0) {
-    return null;
+    return (
+      <Button variant={variant === 'sidebar' ? "ghost" : "outline"} size="sm" disabled className={cn("gap-2", variant === 'sidebar' ? "w-full justify-start px-2 text-white/50 border-none" : "")}>
+        <User className="h-4 w-4" />
+        Nenhuma conta Full
+      </Button>
+    );
   }
 
   return (
@@ -167,7 +172,7 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId: propOwnerId, 
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align={variant === 'sidebar' ? "start" : "end"} className="w-[220px] max-h-[300px] overflow-y-auto overflow-x-hidden">
-        <DropdownMenuLabel className="text-xs font-bold uppercase tracking-widest text-slate-400">Suas Contas</DropdownMenuLabel>
+        <DropdownMenuLabel className="text-xs font-bold uppercase tracking-widest text-slate-400">Sua Conta</DropdownMenuLabel>
         <DropdownMenuSeparator />
         {accounts.map((account) => (
           <DropdownMenuItem

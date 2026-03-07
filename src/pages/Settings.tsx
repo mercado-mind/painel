@@ -294,10 +294,12 @@ export default function Settings() {
                         <SettingsIcon className="h-4 w-4 mr-2" />
                         Geral
                     </TabsTrigger>
-                    <TabsTrigger value="faturamento" className="rounded-lg px-6 py-2.5 data-[state=active]:bg-slate-900 data-[state=active]:text-white transition-all">
-                        <Receipt className="h-4 w-4 mr-2" />
-                        Faturamento
-                    </TabsTrigger>
+                    {tier !== 'full' && (
+                        <TabsTrigger value="faturamento" className="rounded-lg px-6 py-2.5 data-[state=active]:bg-slate-900 data-[state=active]:text-white transition-all">
+                            <Receipt className="h-4 w-4 mr-2" />
+                            Faturamento
+                        </TabsTrigger>
+                    )}
                 </TabsList>
 
                 <TabsContent value="geral" className="space-y-8 max-w-5xl outline-none">
@@ -348,11 +350,13 @@ export default function Settings() {
                                         <ShieldCheck className="h-5 w-5 text-blue-400" />
                                         <span className="text-sm font-bold uppercase tracking-widest text-slate-400">Plano Atual</span>
                                     </div>
-                                    <h3 className="text-3xl font-black">{tier === 'free' ? 'Plano Free' : 'Plano Pro'}</h3>
+                                    <h3 className="text-3xl font-black">{tier === 'free' ? 'Plano Free' : tier === 'full' ? 'Plano Gestão' : 'Plano Pro'}</h3>
                                     <p className="text-slate-400 text-sm max-w-md">
                                         {tier === 'free'
                                             ? 'Você está no plano gratuito com limites de acesso a tarefas e planos de ação.'
-                                            : 'Você tem acesso ilimitado a todas as ferramentas de gestão e automação.'}
+                                            : tier === 'full'
+                                                ? 'Você é um cliente da nossa gestão e tem acesso total as ferramentas.'
+                                                : 'Você tem acesso ilimitado a todas as ferramentas de gestão e automação.'}
                                     </p>
                                 </div>
                                 <Badge className={`px-4 py-2 text-sm font-black uppercase tracking-tighter shadow-lg ${tier === 'free' ? 'bg-slate-700 text-slate-100' : 'bg-emerald-500 text-white border-none'}`}>

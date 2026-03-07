@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Activity, Plus, FileText, Calendar, User, Search, Loader2, Settings, Trash2 } from "lucide-react";
+import { Activity, Plus, FileText, Calendar, User, Search, RefreshCw, Settings, Trash2 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { apiGet, apiPost, apiDelete } from "@/lib/api";
 import { toast } from "sonner";
@@ -183,15 +183,7 @@ export default function PlanosAcao() {
                 <div className="max-w-6xl mx-auto space-y-8">
                     <header className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                         <div className="space-y-1">
-                            <div className="flex items-center gap-3">
-                                <div className="p-2 bg-primary/10 rounded-lg">
-                                    <Activity className="h-6 w-6 text-primary" />
-                                </div>
-                                <h1 className="text-3xl font-bold tracking-tight text-slate-900">Plano de Ação</h1>
-                            </div>
-                            <p className="text-slate-500 text-lg">
-                                Gestão estratégica e planejamento mensal de performance.
-                            </p>
+                            <h1 className="text-2xl font-bold text-slate-900">Plano de Ação</h1>
                         </div>
 
                         {(role === 'admin' || role === 'funcionario') && (
@@ -279,7 +271,7 @@ export default function PlanosAcao() {
                                         <div className="flex justify-end gap-3 mt-4">
                                             <Button variant="outline" onClick={() => setIsCreateDialogOpen(false)}>Cancelar</Button>
                                             <Button onClick={handleCreatePlan} disabled={creating}>
-                                                {creating ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                                                {creating ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : null}
                                                 Criar Plano
                                             </Button>
                                         </div>
@@ -290,8 +282,8 @@ export default function PlanosAcao() {
                     </header>
 
                     {loading ? (
-                        <div className="flex h-64 items-center justify-center">
-                            <Loader2 className="h-8 w-8 animate-spin text-primary opacity-50" />
+                        <div className="flex-1 flex items-center justify-center py-24">
+                            <RefreshCw className="h-8 w-8 animate-spin text-blue-500" />
                         </div>
                     ) : plans.length === 0 ? (
                         <Card className="border-dashed border-2 bg-transparent">

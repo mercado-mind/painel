@@ -3,8 +3,13 @@ import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import type { User, Session } from "@supabase/supabase-js";
 
-type UserRole = "admin" | "funcionario" | "cliente" | null;
+type UserRole = "admin" | "funcionario" | "cliente" | "cliente_asaas" | null;
 type SubscriptionTier = "free" | "pro" | "full" | null;
+
+// Helper para verificar se é qualquer tipo de cliente (gestão ou SaaS)
+export function isCliente(role: UserRole): boolean {
+  return role === 'cliente' || role === 'cliente_asaas';
+}
 
 export function useAuth() {
   const [user, setUser] = useState<User | null>(null);
@@ -44,8 +49,8 @@ export function useAuth() {
               .eq("user_id", session.user.id)
               .single();
 
-            let isPro = false;
-            if (subData?.tier === 'pro') {
+            let currentTier: SubscriptionTier = "free";
+            if (subData?.tier === 'pro' || subData?.tier === 'full') {
               const now = new Date();
               const periodEnd = subData.current_period_end ? new Date(subData.current_period_end) : null;
               const failureDate = subData.billing_failure_date ? new Date(subData.billing_failure_date) : null;
@@ -54,6 +59,7 @@ export function useAuth() {
               // 1. Status 'active' ou 'trialing'
               // 2. Status 'canceled' mas ainda dentro do prazo pago
               // 3. Status 'past_due' mas dentro da tolerância de 5 dias
+              // 4. Clientes 'full' (gestão) geralmente são 'active' direto no banco
               const isActive = subData.status === 'active' || subData.status === 'trialing';
               const isCanceledButValid = subData.status === 'canceled' && periodEnd && periodEnd > now;
 
@@ -63,10 +69,12 @@ export function useAuth() {
                 isGracePeriod = diffDays <= 5;
               }
 
-              isPro = isActive || isCanceledButValid || isGracePeriod;
+              if (isActive || isCanceledButValid || isGracePeriod) {
+                currentTier = subData.tier as SubscriptionTier;
+              }
             }
 
-            setTier(isPro ? "pro" : "free");
+            setTier(currentTier);
 
             setLoading(false);
           }, 0);
@@ -104,8 +112,8 @@ export function useAuth() {
           .eq("user_id", session.user.id)
           .single();
 
-        let isPro = false;
-        if (subData?.tier === 'pro') {
+        let currentTier: SubscriptionTier = "free";
+        if (subData?.tier === 'pro' || subData?.tier === 'full') {
           const now = new Date();
           const periodEnd = subData.current_period_end ? new Date(subData.current_period_end) : null;
           const failureDate = subData.billing_failure_date ? new Date(subData.billing_failure_date) : null;
@@ -119,10 +127,12 @@ export function useAuth() {
             isGracePeriod = diffDays <= 5;
           }
 
-          isPro = isActive || isCanceledButValid || isGracePeriod;
+          if (isActive || isCanceledButValid || isGracePeriod) {
+            currentTier = subData.tier as SubscriptionTier;
+          }
         }
 
-        setTier(isPro ? "pro" : "free");
+        setTier(currentTier);
       }
       setLoading(false);
     });
@@ -131,24 +141,48 @@ export function useAuth() {
   }, []);
 
   const signOut = async () => {
+    localStorage.removeItem("app_sidebar_role");
     await supabase.auth.signOut();
     navigate("/login");
   };
 
   // Auto-redirect clients to allowed pages only
   useEffect(() => {
-    if (!loading && role === "cliente") {
+    if (!loading && isCliente(role)) {
       const currentPath = window.location.pathname;
-      const allowedPaths = ["/pricing", "/dashboard", "/planos", "/metrics", "/overview", "/robot-test", "/settings", "/checkout"];
 
-      const isAllowed = allowedPaths.includes(currentPath) || currentPath.startsWith("/planos/");
+      // Controle de acesso por tier (Gestão = 'full')
+      const restrictedTierPaths = ["/dashboard", "/planos"];
+      const isRestrictedForTier = restrictedTierPaths.some(p => currentPath === p || currentPath.startsWith(p + "/"));
+
+      if (isRestrictedForTier && tier !== 'full') {
+        console.log("Redirecionando por restrição de tier:", currentPath);
+        navigate("/overview", { replace: true });
+        return;
+      }
+
+      const allowedPaths = [
+        "/pricing",
+        "/dashboard",
+        "/planos",
+        "/metrics",
+        "/overview",
+        "/robot-test",
+        "/settings",
+        "/checkout",
+        "/autorizar-ml",
+        "/mlb/callback"
+      ];
+      const isAllowed = allowedPaths.includes(currentPath) ||
+        currentPath.startsWith("/planos/") ||
+        currentPath.startsWith("/pesquisa-mercado/");
 
       if (!isAllowed) {
-        console.log("Redirecting cliente to /pricing from:", currentPath);
+        console.log("Redirecionando por restrição de role:", currentPath);
         navigate("/pricing", { replace: true });
       }
     }
-  }, [loading, role, navigate]);
+  }, [loading, role, tier, navigate]);
 
   const hasAccess = (allowedRoles: UserRole[]) => {
     return role && allowedRoles.includes(role);

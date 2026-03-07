@@ -36,8 +36,9 @@ export class AsaasService {
             }
             return null;
         } catch (error: any) {
-            console.error("[AsaasService] Erro ao buscar cliente:", error.response?.data || error.message);
-            throw error;
+            const asaasError = error.response?.data?.errors?.[0]?.description || error.response?.data?.error || error.message;
+            console.error("[AsaasService] Erro ao buscar cliente:", asaasError);
+            throw new Error(asaasError);
         }
     }
 
@@ -49,8 +50,9 @@ export class AsaasService {
             const response = await this.api.post('/customers', data);
             return response.data;
         } catch (error: any) {
-            console.error("[AsaasService] Erro ao criar cliente:", error.response?.data || error.message);
-            throw error;
+            const asaasError = error.response?.data?.errors?.[0]?.description || error.response?.data?.error || error.message;
+            console.error("[AsaasService] Erro ao criar cliente:", asaasError);
+            throw new Error(asaasError);
         }
     }
 
@@ -72,8 +74,9 @@ export class AsaasService {
             const response = await this.api.post('/subscriptions', data);
             return response.data;
         } catch (error: any) {
-            console.error("[AsaasService] Erro ao criar assinatura:", error.response?.data || error.message);
-            throw error;
+            const asaasError = error.response?.data?.errors?.[0]?.description || error.response?.data?.error || error.message;
+            console.error("[AsaasService] Erro ao criar assinatura:", asaasError);
+            throw new Error(asaasError);
         }
     }
 
@@ -85,8 +88,9 @@ export class AsaasService {
             const response = await this.api.get(`/subscriptions/${id}`);
             return response.data;
         } catch (error: any) {
-            console.error("[AsaasService] Erro ao buscar assinatura:", error.response?.data || error.message);
-            throw error;
+            const asaasError = error.response?.data?.errors?.[0]?.description || error.response?.data?.error || error.message;
+            console.error("[AsaasService] Erro ao buscar assinatura:", asaasError);
+            throw new Error(asaasError);
         }
     }
 
@@ -98,8 +102,9 @@ export class AsaasService {
             const response = await this.api.get(`/subscriptions/${id}/payments`);
             return response.data;
         } catch (error: any) {
-            console.error("[AsaasService] Erro ao buscar pagamentos da assinatura:", error.response?.data || error.message);
-            throw error;
+            const asaasError = error.response?.data?.errors?.[0]?.description || error.response?.data?.error || error.message;
+            console.error("[AsaasService] Erro ao buscar pagamentos da assinatura:", asaasError);
+            throw new Error(asaasError);
         }
     }
 
@@ -111,8 +116,9 @@ export class AsaasService {
             const response = await this.api.get(`/payments/${paymentId}/pixQrCode`);
             return response.data;
         } catch (error: any) {
-            console.error("[AsaasService] Erro ao buscar QR Code PIX:", error.response?.data || error.message);
-            throw error;
+            const asaasError = error.response?.data?.errors?.[0]?.description || error.response?.data?.error || error.message;
+            console.error("[AsaasService] Erro ao buscar QR Code PIX:", asaasError);
+            throw new Error(asaasError);
         }
     }
 
@@ -152,8 +158,9 @@ export class AsaasService {
             const response = await this.api.get(`/payments?customer=${customerId}`);
             return response.data;
         } catch (error: any) {
-            console.error("[AsaasService] Erro ao buscar histórico de pagamentos:", error.response?.data || error.message);
-            throw error;
+            const asaasError = error.response?.data?.errors?.[0]?.description || error.response?.data?.error || error.message;
+            console.error("[AsaasService] Erro ao buscar histórico de pagamentos:", asaasError);
+            throw new Error(asaasError);
         }
     }
 }

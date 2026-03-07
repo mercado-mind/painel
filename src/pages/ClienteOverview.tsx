@@ -48,17 +48,26 @@ export default function ClienteOverview() {
     const navigate = useNavigate();
     const { toast } = useToast();
 
+    const { selectedOwnerId } = useAccountSelection();
+
+    // Determine which owner ID to use based on role
+    const effectiveOwnerId = (role === 'admin' || role === 'funcionario')
+        ? selectedOwnerId
+        : null;
+
     // Reuse existing cache hooks
     const { data: pricingData, isLoading: pricingLoading, refetchPricing } = usePricingCache(
         user?.id || null,
         role,
-        role === "cliente"
+        true,
+        effectiveOwnerId
     );
 
     const { data: dashboardData, isLoading: dashboardLoading } = useDashboardCache(
         user?.id || null,
         role,
-        role === "cliente"
+        (role === "cliente" || role === "cliente_asaas" || !!effectiveOwnerId),
+        effectiveOwnerId
     );
 
     // Today's metrics (ads investment & revenue)
@@ -72,14 +81,14 @@ export default function ClienteOverview() {
         role,
         pricingData?.listings || [],
         pricingData?.linkedOwnerId || null,
-        role === "cliente"
+        role === "cliente" || role === "cliente_asaas"
     );
 
     // Robot alerts (using cache)
     const { data: robotAlerts = [], isLoading: robotLoading } = useRobotAlertsCache(
         user?.id || null,
         role,
-        role === "cliente"
+        role === "cliente" || role === "cliente_asaas"
     );
 
     // Dialog state for quality detail
@@ -90,7 +99,7 @@ export default function ClienteOverview() {
 
     // Only clientes
     useEffect(() => {
-        if (!authLoading && role !== "cliente") {
+        if (!authLoading && role !== "cliente" && role !== "cliente_asaas" && role !== "admin" && role !== "funcionario") {
             navigate("/");
         }
     }, [authLoading, role, navigate]);
@@ -470,7 +479,7 @@ export default function ClienteOverview() {
                             {/* Quick Actions */}
                             <div className="space-y-4">
                                 <h2 className="text-sm font-bold text-slate-700 uppercase tracking-wider">Acesso Rápido</h2>
-                                <div className="grid grid-cols-2 gap-3">
+                                <div className={`grid grid-cols-2 ${tier === 'full' ? 'lg:grid-cols-4' : 'lg:grid-cols-2'} gap-3`}>
                                     <Button
                                         variant="outline"
                                         className="h-auto py-4 flex flex-col items-center gap-2 bg-white border-slate-200 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-700 transition-all shadow-sm"
@@ -479,6 +488,7 @@ export default function ClienteOverview() {
                                         <Package className="h-5 w-5" />
                                         <span className="text-xs font-bold">Meus Anúncios</span>
                                     </Button>
+
                                     <Button
                                         variant="outline"
                                         className="h-auto py-4 flex flex-col items-center gap-2 bg-white border-slate-200 hover:bg-purple-50 hover:border-purple-200 hover:text-purple-700 transition-all shadow-sm"
@@ -487,6 +497,27 @@ export default function ClienteOverview() {
                                         <BarChart3 className="h-5 w-5" />
                                         <span className="text-xs font-bold">Métricas</span>
                                     </Button>
+
+                                    {tier === 'full' && (
+                                        <>
+                                            <Button
+                                                variant="outline"
+                                                className="h-auto py-4 flex flex-col items-center gap-2 bg-white border-slate-200 hover:bg-emerald-50 hover:border-emerald-200 hover:text-emerald-700 transition-all shadow-sm"
+                                                onClick={() => navigate('/dashboard')}
+                                            >
+                                                <ClipboardList className="h-5 w-5" />
+                                                <span className="text-xs font-bold">Tarefas</span>
+                                            </Button>
+                                            <Button
+                                                variant="outline"
+                                                className="h-auto py-4 flex flex-col items-center gap-2 bg-white border-slate-200 hover:bg-orange-50 hover:border-orange-200 hover:text-orange-700 transition-all shadow-sm"
+                                                onClick={() => navigate('/planos')}
+                                            >
+                                                <Activity className="h-5 w-5" />
+                                                <span className="text-xs font-bold">Plano de Ação</span>
+                                            </Button>
+                                        </>
+                                    )}
                                 </div>
                             </div>
                         </>

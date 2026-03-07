@@ -19,8 +19,11 @@ export class AuthController {
             const frontendUrl = process.env.FRONTEND_URL || "http://localhost:5173";
 
             // URL de callback desta API
-            const apiUrl = process.env.API_URL || 'https://painel.mercadomind.com.br/api';
-            const redirectUriBackend = `${apiUrl}/auth/ml/callback`;
+            const apiUrl = process.env.API_URL || 'https://painel.mercadomind.com.br';
+            const apiBase = apiUrl.endsWith('/api') ? apiUrl : `${apiUrl}/api`;
+            const redirectUriBackend = `${apiBase}/auth/ml/callback`;
+
+            console.log(`[ML OAuth Init] Redirecting to backend callback: ${redirectUriBackend}`);
 
             // O frontend estava montando a URL direto.
             // Se formos usar o redirect_uri apontando para o backend, o backend precisa estar acessível publicamente (ngrok ou deploy).
@@ -45,10 +48,12 @@ export class AuthController {
     async handleMLCallback(req: Request, res: Response) {
         try {
             const { code, state, error } = req.query;
-            const frontendUrl = process.env.FRONTEND_URL || "http://localhost:5173";
+
+            // Usar estritamente o que está no .env do ambiente
+            const frontendUrl = process.env.FRONTEND_URL || "https://painel.mercadomind.com.br";
 
             if (error) {
-                console.error("OAuth error:", error);
+                console.error("[ML OAuth] Erro do Mercado Livre:", error);
                 return res.redirect(`${frontendUrl}/obrigado?auth=failed`);
             }
 
@@ -58,11 +63,12 @@ export class AuthController {
 
             const ownerId = String(state);
 
-            // Trocar code por token
+            // 1. Obter tokens (Usando URLs do .env)
             const clientId = process.env.ML_CLIENT_ID;
             const clientSecret = process.env.ML_CLIENT_SECRET;
-            const apiUrl = process.env.API_URL || 'https://painel.mercadomind.com.br/api';
-            const redirectUriBackend = `${apiUrl}/auth/ml/callback`;
+            const apiUrl = process.env.API_URL || "https://painel.mercadomind.com.br";
+            const apiBase = apiUrl.endsWith('/api') ? apiUrl : `${apiUrl}/api`;
+            const redirectUriBackend = `${apiBase}/auth/ml/callback`;
 
             const tokenResponse = await fetch("https://api.mercadolibre.com/oauth/token", {
                 method: "POST",
@@ -78,107 +84,163 @@ export class AuthController {
 
             if (!tokenResponse.ok) {
                 const errText = await tokenResponse.text();
-                console.error("Token exchange failed:", errText);
+                console.error("[ML OAuth] Falha no Token Exchange:", errText);
                 return res.redirect(`${frontendUrl}/obrigado?auth=failed_exchange`);
             }
 
             const tokenData = await tokenResponse.json();
 
-            // Pegar info do usuário
+            // 2. Buscar dados do vendedor
             const userResponse = await fetch("https://api.mercadolibre.com/users/me", {
                 headers: { Authorization: `Bearer ${tokenData.access_token}` },
             });
-
-            if (!userResponse.ok) {
-                return res.redirect(`${frontendUrl}/obrigado?auth=failed_user_info`);
-            }
-
             const userData = await userResponse.json();
-
-            // Encriptar tokens
-            const encryptedAccess = encrypt(tokenData.access_token);
-            const encryptedRefresh = encrypt(tokenData.refresh_token);
-
-            const expiresAt = new Date(Date.now() + tokenData.expires_in * 1000);
             const mlUserId = userData.id.toString();
 
-            console.log("=== ML OAuth Callback - Saving to DB ===");
-            console.log("ownerId (from state):", ownerId);
-            console.log("mlUserId:", mlUserId);
-            console.log("userData.nickname:", userData.nickname);
+            // 3. Preparar e Salvar Tokens
+            const encryptedAccess = encrypt(tokenData.access_token);
+            const encryptedRefresh = encrypt(tokenData.refresh_token);
+            const expiresAt = new Date(Date.now() + tokenData.expires_in * 1000);
 
-            // Verificar se já existe um registro com este ml_user_id
-            const { data: existingRecord, error: lookupError } = await supabase
+            const { data: existingToken } = await supabase
                 .from("ml_tokens")
-                .select("id, owner_id, ml_user_id")
+                .select("id")
                 .eq("ml_user_id", mlUserId)
                 .maybeSingle();
 
-            if (lookupError) {
-                console.error("DB Lookup Error:", lookupError);
-                return res.redirect(`${frontendUrl}/obrigado?auth=failed_db`);
-            }
-
-            let dbError: any = null;
-
-            if (existingRecord) {
-                // Registro já existe — atualizar preservando o owner_id original
-                console.log("Existing record found, updating:", existingRecord.id, "owner_id:", existingRecord.owner_id);
-                const { error } = await supabase
-                    .from("ml_tokens")
-                    .update({
-                        access_token: encryptedAccess,
-                        refresh_token: encryptedRefresh,
-                        expires_at: expiresAt.toISOString(),
-                        ml_user_data: userData,
-                        updated_at: new Date().toISOString()
-                    })
-                    .eq("id", existingRecord.id);
-                dbError = error;
+            if (existingToken) {
+                await supabase.from("ml_tokens").update({
+                    owner_id: ownerId,
+                    access_token: encryptedAccess,
+                    refresh_token: encryptedRefresh,
+                    expires_at: expiresAt.toISOString(),
+                    ml_user_data: userData,
+                    updated_at: new Date().toISOString()
+                }).eq("id", existingToken.id);
             } else {
-                // Registro não existe — inserir novo
-                console.log("No existing record, inserting new with owner_id:", ownerId);
-                const { error } = await supabase
-                    .from("ml_tokens")
-                    .insert({
-                        owner_id: ownerId,
-                        ml_user_id: mlUserId,
-                        access_token: encryptedAccess,
-                        refresh_token: encryptedRefresh,
-                        expires_at: expiresAt.toISOString(),
-                        ml_user_data: userData,
-                        updated_at: new Date().toISOString()
-                    });
-                dbError = error;
+                await supabase.from("ml_tokens").insert({
+                    owner_id: ownerId,
+                    ml_user_id: mlUserId,
+                    access_token: encryptedAccess,
+                    refresh_token: encryptedRefresh,
+                    expires_at: expiresAt.toISOString(),
+                    ml_user_data: userData,
+                    updated_at: new Date().toISOString()
+                });
             }
 
-            if (dbError) {
-                console.error("DB Error:", JSON.stringify(dbError));
-                return res.redirect(`${frontendUrl}/obrigado?auth=failed_db`);
+            // 4. Vínculo Automático para Clientes SaaS
+            const { data: roleData } = await supabase
+                .from('user_roles')
+                .select('role')
+                .eq('user_id', ownerId)
+                .maybeSingle();
+
+            if (roleData?.role === 'cliente') {
+                await supabase
+                    .from('user_roles')
+                    .update({ linked_owner_id: ownerId })
+                    .eq('user_id', ownerId);
             }
 
-            console.log("=== ML OAuth - Token saved successfully ===");
+            return res.redirect(`${frontendUrl}/obrigado?auth=success`);
 
-            // Enviar e-mail de Conta ML Conectada
-            try {
-                const { data: authUser } = await supabase.auth.admin.getUserById(ownerId);
-                if (authUser?.user?.email) {
-                    const name = authUser.user.user_metadata?.name || authUser.user.email.split('@')[0];
-                    await EmailService.sendMLAccountConnected(authUser.user.email, name, userData.nickname);
-                }
-            } catch (emailErr) {
-                console.error("[AuthController] Erro ao enviar e-mail de conta conectada:", emailErr);
-            }
-
-            // Sucesso
-            res.redirect(`${frontendUrl}/obrigado?auth=success`);
-
-        } catch (error) {
-            console.error("Callback error:", error);
-            const frontendUrl = process.env.FRONTEND_URL || "http://localhost:5173";
-            res.redirect(`${frontendUrl}/obrigado?auth=error`);
+        } catch (error: any) {
+            console.error("[ML OAuth] Erro Crítico:", error);
+            const frontendUrl = process.env.FRONTEND_URL || "https://painel.mercadomind.com.br";
+            return res.redirect(`${frontendUrl}/obrigado?auth=error`);
         }
     }
+
+    // POST /api/auth/register
+    async register(req: Request, res: Response) {
+        try {
+            const { email, password, name, phone } = req.body;
+
+            if (!email || !password || !name) {
+                return res.status(400).json({ error: "Email, senha e nome são obrigatórios" });
+            }
+
+            console.log("Registering new user:", email);
+
+            // 1. Criar usuário no Supabase Auth
+            // Usamos o supabaseAnon para permitir o fluxo de confirmação de e-mail padrão do Supabase
+            // ou supabase.auth.admin se quisermos criar sem confirmação.
+            // O usuário pediu o e-mail de confirmação, então vamos usar o supabaseAnon.signUp
+            const { data: authData, error: authError } = await supabaseAnon.auth.signUp({
+                email,
+                password,
+                options: {
+                    data: {
+                        name: name,
+                        phone: phone
+                    }
+                }
+            });
+
+            if (authError) {
+                console.error("Auth Register error:", authError);
+                return res.status(400).json({ error: authError.message });
+            }
+
+            if (!authData.user) {
+                return res.status(500).json({ error: "Erro ao criar usuário" });
+            }
+
+            const userId = authData.user.id;
+
+            // 2. Criar role de cliente
+            const { error: roleError } = await supabase
+                .from("user_roles")
+                .insert({
+                    user_id: userId,
+                    role: 'cliente',
+                    user_name: name,
+                    phone: phone // Salva no banco para fácil visualização
+                });
+
+            if (roleError) {
+                console.error("Register Role error:", roleError);
+            }
+
+            // 3. Criar registro em ml_tokens (necessário para o owner_id)
+            const { error: mlError } = await supabase
+                .from("ml_tokens")
+                .insert({
+                    owner_id: userId,
+                    client_name: name,
+                });
+
+            if (mlError) {
+                console.error("Register ML Token error:", mlError);
+            }
+
+            // A assinatura FREE é criada automaticamente pelo SubscriptionService.getUserSubscription
+            // na primeira vez que o usuário loga ou acessa algo, mas vamos garantir aqui também
+            const { error: subError } = await supabase
+                .from("subscriptions")
+                .insert({
+                    user_id: userId,
+                    tier: 'free',
+                    status: 'active'
+                });
+
+            if (subError) {
+                console.error("Register Subscription error:", subError);
+            }
+
+            return res.json({
+                success: true,
+                message: "Cadastro realizado com sucesso! Verifique seu e-mail para confirmar a conta.",
+                user: authData.user
+            });
+
+        } catch (error: any) {
+            console.error("Register Error:", error);
+            res.status(500).json({ error: "Internal Server Error" });
+        }
+    }
+
     // POST /api/auth/login
     async login(req: Request, res: Response) {
         try {
@@ -699,9 +761,9 @@ export class AuthController {
                 return res.status(400).json({ error: 'owner_id é obrigatório' });
             }
 
-            console.log(`Deleting client ${owner_id}`);
+            console.log(`[DeleteClient] Iniciando exclusão cascata para owner_id: ${owner_id}`);
 
-            // Validate user has admin or funcionario role
+            // 1. Validar se o executor tem permissão (admin ou funcionario)
             const { data: userRoleData, error: userRoleError } = await supabase
                 .from('user_roles')
                 .select('role')
@@ -709,92 +771,105 @@ export class AuthController {
                 .single();
 
             if (userRoleError || !userRoleData || !['admin', 'funcionario'].includes(userRoleData.role)) {
-                console.error("User role validation failed", { userRoleError, userRoleData });
-                return res.status(403).json({ error: 'Forbidden: Admin or Funcionário role required' });
+                return res.status(403).json({ error: 'Proibido: Acesso exclusivo para Admin ou Funcionário' });
             }
 
-            // Get the auth user associated with this owner_id (cliente)
-            const { data: roleData } = await supabase
+            // 2. Identificar o ID do usuário no Supabase Auth
+            let authUserId: string | null = null;
+
+            // Tentar encontrar por linked_owner_id (fluxo antigo ou vinculado)
+            const { data: roleByLinked } = await supabase
                 .from('user_roles')
                 .select('user_id')
                 .eq('linked_owner_id', owner_id)
                 .eq('role', 'cliente')
                 .maybeSingle();
 
-            // Start cascade deletion
-            console.log("Starting cascade deletion...");
-
-            // 1. Delete from item_pricing
-            const { error: pricingError } = await supabase
-                .from('item_pricing')
-                .delete()
-                .eq('owner_id', owner_id);
-
-            if (pricingError) {
-                console.error("Error deleting item_pricing:", pricingError);
+            if (roleByLinked) {
+                authUserId = roleByLinked.user_id;
             } else {
-                console.log("✓ Deleted from item_pricing");
-            }
-
-            // 2. Delete from action_logs
-            const { error: logsError } = await supabase
-                .from('action_logs')
-                .delete()
-                .eq('owner_id', owner_id);
-
-            if (logsError) {
-                console.error("Error deleting action_logs:", logsError);
-            } else {
-                console.log("✓ Deleted from action_logs");
-            }
-
-            // 3. Delete from ml_tokens
-            const { error: tokensError } = await supabase
-                .from('ml_tokens')
-                .delete()
-                .eq('owner_id', owner_id);
-
-            if (tokensError) {
-                console.error("Error deleting ml_tokens:", tokensError);
-                throw tokensError;
-            } else {
-                console.log("✓ Deleted from ml_tokens");
-            }
-
-            // 4. Delete from user_roles (cliente)
-            if (roleData) {
-                const { error: roleError } = await supabase
-                    .from('user_roles')
-                    .delete()
-                    .eq('user_id', roleData.user_id);
-
-                if (roleError) {
-                    console.error("Error deleting user_roles:", roleError);
-                } else {
-                    console.log("✓ Deleted from user_roles");
+                // Tentar ver se o owner_id é um UUID válido que existe no Auth
+                try {
+                    const { data: authUser } = await supabase.auth.admin.getUserById(owner_id);
+                    if (authUser?.user) {
+                        authUserId = owner_id;
+                    }
+                } catch (e) {
+                    // Não é um UUID ou não existe
                 }
 
-                // 5. Delete auth user
-                const { error: authError } = await supabase.auth.admin.deleteUser(roleData.user_id);
+                if (!authUserId) {
+                    // Tentar encontrar por user_id em user_roles diretamente
+                    const { data: roleByUserId } = await supabase
+                        .from('user_roles')
+                        .select('user_id')
+                        .eq('user_id', owner_id)
+                        .maybeSingle();
+                    if (roleByUserId) authUserId = roleByUserId.user_id;
+                }
+            }
 
+            console.log(`[DeleteClient] ID de autenticação identificado: ${authUserId || 'Nenhum'}`);
+
+            // 3. Deletar Dados em Cascata (Ordem: Tabelas dependentes primeiro)
+
+            // item_pricing
+            await supabase.from('item_pricing').delete().eq('owner_id', owner_id);
+            console.log("✓ item_pricing limpo");
+
+            // action_logs
+            await supabase.from('action_logs').delete().eq('owner_id', owner_id);
+            console.log("✓ action_logs limpos");
+
+            // plans_action
+            await supabase.from('plans_action').delete().eq('owner_id', owner_id);
+            console.log("✓ plans_action limpos");
+
+            // market_research (se existir coluna owner_id)
+            try {
+                await supabase.from('market_research').delete().eq('owner_id', owner_id);
+                console.log("✓ market_research limpo");
+            } catch (e) {
+                console.warn("! Erro ao limpar market_research (coluna pode não existir)");
+            }
+
+            // subscriptions
+            if (authUserId) {
+                await supabase.from('subscriptions').delete().eq('user_id', authUserId);
+                console.log("✓ subscriptions limpas");
+            }
+
+            // ml_tokens
+            await supabase.from('ml_tokens').delete().eq('owner_id', owner_id);
+            console.log("✓ ml_tokens excluído");
+
+            // user_roles e auth final
+            if (authUserId) {
+                // user_roles
+                await supabase.from('user_roles').delete().eq('user_id', authUserId);
+                console.log("✓ user_roles excluído");
+
+                // Supabase Auth (O usuário real)
+                const { error: authError } = await supabase.auth.admin.deleteUser(authUserId);
                 if (authError) {
-                    console.error("Error deleting auth user:", authError);
+                    console.error("! Erro ao excluir usuário no Auth:", authError);
                 } else {
-                    console.log("✓ Deleted auth user");
+                    console.log("✓ Usuário removido do Supabase Authentication");
                 }
+            } else {
+                // Se não achamos authUserId, ainda tentamos limpar user_roles pelo owner_id caso coincidam
+                await supabase.from('user_roles').delete().eq('linked_owner_id', owner_id);
             }
-
-            console.log("Cascade deletion completed successfully");
 
             return res.json({
                 success: true,
-                message: 'Cliente excluído com sucesso'
+                message: 'Cliente e todos os dados vinculados foram excluídos com sucesso.'
             });
 
         } catch (error: any) {
-            console.error("=== ERROR IN DELETE-CLIENT ===");
+            console.error("=== ERRO NA EXCLUSÃO DE CLIENTE ===");
             console.error(error);
-            return res.status(500).json({ error: error.message || "Erro interno do servidor" });
+            return res.status(500).json({ error: error.message || "Erro interno ao processar exclusão" });
         }
     }
 }

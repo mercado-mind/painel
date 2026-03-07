@@ -44,6 +44,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { useAccountSelection } from "@/hooks/useAccountSelection";
 
 interface ListingItem {
   id: string;
@@ -56,30 +57,33 @@ interface ListingItem {
   permalink?: string;
   available_quantity?: number;
   catalog_listing?: boolean;
-  performance?: {
-    score: number;
-    level: string;
-  };
 }
 
 export default function ClientePricing() {
   const { user, role, tier, loading: authLoading, signOut } = useAuth();
+  const { selectedOwnerId } = useAccountSelection();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
   const { toast } = useToast();
-  const [showUpgradeModal, setShowUpgradeModal] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  // Use pricing cache
+  // Determine which owner ID to use based on role
+  const effectiveOwnerId = (role === 'admin' || role === 'funcionario')
+    ? selectedOwnerId
+    : null;
+
   const { data: pricingData, isLoading: pricingLoading, refetchPricing } = usePricingCache(
     user?.id || null,
     role,
-    role === "cliente"
+    true,
+    effectiveOwnerId
   );
+
 
   const [listings, setListings] = useState<ListingItem[]>([]);
   const [linkedOwnerId, setLinkedOwnerId] = useState<string | null>(null);
   const [currentAccount, setCurrentAccount] = useState<any>(null);
   const [isInitialLoad, setIsInitialLoad] = useState(true);
+  const [showUpgradeModal, setShowUpgradeModal] = useState(false);
 
   // Pricing dialog states
   const [pricingDialogOpen, setPricingDialogOpen] = useState(false);
@@ -117,7 +121,7 @@ export default function ClientePricing() {
   const { data: scoresData = { scores: {}, states: {} }, isLoading: scoresLoading } = useScoresCache(
     linkedOwnerId,
     listings,
-    role === "cliente"
+    role === "cliente" || role === "cliente_asaas"
   );
 
   const itemScores = scoresData.scores;
@@ -127,14 +131,14 @@ export default function ClientePricing() {
 
   // Only clientes can access pricing
   useEffect(() => {
-    if (!authLoading && role !== "cliente") {
+    if (!authLoading && role !== "cliente" && role !== "cliente_asaas") {
       navigate("/");
     }
   }, [authLoading, role, navigate]);
 
   // Load data from cache
   useEffect(() => {
-    if (role === "cliente" && pricingData) {
+    if ((role === "cliente" || role === "cliente_asaas") && pricingData) {
       setListings(pricingData.listings);
       setLinkedOwnerId(pricingData.linkedOwnerId);
       setCurrentAccount(pricingData.currentAccount);

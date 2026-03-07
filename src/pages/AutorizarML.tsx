@@ -1,15 +1,23 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { ExternalLink, Shield } from "lucide-react";
+import { useAuth } from "@/hooks/useAuth";
 
 export default function AutorizarML() {
+  const { user } = useAuth();
+
   const handleAuthorize = async () => {
     try {
-      // Usar variável de ambiente para a URL da API, fallback para produção
-      // Em produção, isso deve apontar para o domínio real do backend
-      const apiUrl = import.meta.env.VITE_API_URL || "https://painel.mercadomind.com.br";
+      // Usar variável de ambiente ou detectar automaticamente se é ambiente local
+      const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+      const apiUrl = import.meta.env.VITE_API_URL || (isLocal ? "http://localhost:3000" : "https://painel.mercadomind.com.br");
 
-      const response = await fetch(`${apiUrl}/api/auth/ml/init`);
+      const url = new URL(`${apiUrl}/api/auth/ml/init`);
+      if (user?.id) {
+        url.searchParams.append("owner_id", user.id);
+      }
+
+      const response = await fetch(url.toString());
       if (!response.ok) throw new Error("Falha ao iniciar autenticação");
 
       const data = await response.json();

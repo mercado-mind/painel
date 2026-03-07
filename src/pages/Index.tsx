@@ -24,6 +24,7 @@ import { AccountSwitcher } from "@/components/AccountSwitcher";
 import { AnunciosPromocoes } from "@/components/AnunciosPromocoes";
 import { Clientes } from "@/components/Clientes";
 import { useListingsCache } from "@/hooks/useListingsCache";
+import { useAccountSelection } from "@/hooks/useAccountSelection";
 
 interface ListingItem {
   id: string;
@@ -67,10 +68,12 @@ const Index = () => {
   const navigate = useNavigate();
 
   useEffect(() => {
-    if (!authLoading && !user) {
+    if (!authLoading && user && (role === "cliente" || role === "cliente_asaas")) {
+      navigate("/pricing", { replace: true });
+    } else if (!authLoading && !user) {
       navigate("/login");
     }
-  }, [user, authLoading, navigate]);
+  }, [user, role, authLoading, navigate]);
 
   const [authStatus, setAuthStatus] = useState<"not_connected" | "success" | "failed">("not_connected");
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
@@ -94,9 +97,7 @@ const Index = () => {
     newTitle: string;
   }>({ open: false, attributes: [], itemId: "", newTitle: "" });
   const [manualAttributeValues, setManualAttributeValues] = useState<Record<string, string>>({});
-  const [selectedOwnerId, setSelectedOwnerId] = useState<string | null>(
-    localStorage.getItem("selectedOwnerId")
-  );
+  const { selectedOwnerId, setSelectedAccount } = useAccountSelection();
   const { toast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -178,13 +179,11 @@ const Index = () => {
   };
 
   const handleAccountChange = (ownerId: string) => {
-    setSelectedOwnerId(ownerId);
-    localStorage.setItem("selectedOwnerId", ownerId);
+    setSelectedAccount(ownerId);
 
     // Reset data for new account
     setItemPromotions(new Map());
     setAuthStatus("not_connected");
-    // Removed invalidateListings() to keep cache for fast switching
   };
 
   const handleLogout = async () => {
@@ -393,10 +392,6 @@ const Index = () => {
                 )}
               </div>
               <div className="flex items-center gap-2">
-                <AccountSwitcher
-                  onAccountChange={handleAccountChange}
-                  currentOwnerId={selectedOwnerId}
-                />
                 {role === "admin" && (
                   <Button variant="outline" size="sm" onClick={() => navigate("/admin")}>
                     Painel Admin
@@ -411,32 +406,32 @@ const Index = () => {
           </div>
 
           <div className="flex-1 px-6 py-8 space-y-8">
-            {!selectedOwnerId && (
-              <Card className="overflow-hidden shadow-medium">
-                <CardHeader className="bg-gradient-to-r from-primary/5 to-primary/10 border-b">
-                  <CardTitle className="flex items-center gap-2">
-                    <User className="h-5 w-5 text-primary" />
-                    Selecione uma Conta
-                  </CardTitle>
-                  <CardDescription>Selecione uma conta de cliente para gerenciar</CardDescription>
-                </CardHeader>
-                <CardContent className="p-6">
-                  <div className="space-y-4 animate-fade-in">
-                    <div className="flex items-center gap-3 text-muted-foreground">
-                      <AlertCircle className="h-5 w-5" />
-                      <span className="font-medium">Nenhuma conta selecionada</span>
-                    </div>
-                    <p className="text-sm text-muted-foreground">
-                      Use o seletor de contas no topo para escolher qual cliente gerenciar.
-                    </p>
-                  </div>
-                </CardContent>
-              </Card>
-            )}
+            {currentTab === "clientes" && <Clientes />}
 
-            {selectedOwnerId && (
+            {currentTab === "operador" && (
               <>
-                {currentTab === "operador" && (
+                {!selectedOwnerId ? (
+                  <Card className="overflow-hidden shadow-medium">
+                    <CardHeader className="bg-gradient-to-r from-primary/5 to-primary/10 border-b">
+                      <CardTitle className="flex items-center gap-2">
+                        <User className="h-5 w-5 text-primary" />
+                        Selecione uma Conta
+                      </CardTitle>
+                      <CardDescription>Selecione uma conta de cliente para gerenciar</CardDescription>
+                    </CardHeader>
+                    <CardContent className="p-6">
+                      <div className="space-y-4 animate-fade-in">
+                        <div className="flex items-center gap-3 text-muted-foreground">
+                          <AlertCircle className="h-5 w-5" />
+                          <span className="font-medium">Nenhuma conta selecionada</span>
+                        </div>
+                        <p className="text-sm text-muted-foreground">
+                          Use o seletor de contas no topo para escolher qual cliente gerenciar.
+                        </p>
+                      </div>
+                    </CardContent>
+                  </Card>
+                ) : (
                   isLoadingListings ? (
                     <div className="flex flex-col items-center justify-center h-[500px] space-y-4">
                       <Loader2 className="h-12 w-12 animate-spin text-primary" />
@@ -473,8 +468,6 @@ const Index = () => {
                     />
                   )
                 )}
-
-                {currentTab === "clientes" && <Clientes />}
               </>
             )}
 

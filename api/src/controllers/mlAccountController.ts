@@ -20,22 +20,45 @@ export class MLAccountController {
                 .eq('user_id', userId)
                 .single();
 
-            let query = supabase
-                .from('ml_tokens')
-                // Selecionar todos os campos necessários em uma única chamada
-                .select('id, owner_id, ml_user_id, ml_user_data, client_name, tax_rate, expires_at, created_at, data_inicio, data_conclusao, anuncios, pesquisa_mercado, list_id, plano, reunioes, format_contrat');
+            let query: any;
 
             // 2. Aplicar filtros baseados na role
             if (roleData && ['admin', 'funcionario'].includes(roleData.role)) {
-                // Admin e funcionario veem tudo, sem filtro adicional
-            } else if (roleData && roleData.role === 'cliente') {
-                if (!roleData.linked_owner_id) {
+                // Admin/funcionário veem apenas contas de clientes de gestão (role = 'cliente')
+                // Passo 1: buscar todos os linked_owner_id dos clientes de gestão
+                const { data: managementRoles } = await supabase
+                    .from('user_roles')
+                    .select('linked_owner_id')
+                    .eq('role', 'cliente');
+
+                const managementOwnerIds = (managementRoles || [])
+                    .map((r: any) => r.linked_owner_id)
+                    .filter((id: string | null) => !!id);
+
+                // Passo 2: filtrar ml_tokens por esses IDs
+                query = supabase
+                    .from('ml_tokens')
+                    .select('*');
+
+                if (managementOwnerIds.length > 0) {
+                    query = query.in('owner_id', managementOwnerIds);
+                } else {
+                    // Se não houver clientes de gestão, retorna vazio
                     return res.json({ accounts: [] });
                 }
-                query = query.eq('owner_id', roleData.linked_owner_id);
+            } else if (roleData && (roleData.role === 'cliente' || roleData.role === 'cliente_asaas')) {
+                // Cliente de gestão ou SaaS vê apenas sua própria conta
+                const ownerId = roleData.linked_owner_id || userId;
+                query = supabase
+                    .from('ml_tokens')
+                    .select('*')
+                    .eq('owner_id', ownerId);
             } else {
-                // Fallback para usuário comum ou sem role definida (ver apenas suas próprias contas)
-                query = query.eq('owner_id', userId);
+                // Fallback
+                query = supabase
+                    .from('ml_tokens')
+                    .select('*')
+                    .eq('owner_id', userId);
             }
 
             const { data: accounts, error } = await query;
@@ -59,10 +82,10 @@ export class MLAccountController {
                 const { data: clientRoles } = await supabase
                     .from('user_roles')
                     .select('user_id, linked_owner_id, is_active, market_research_extra_access')
-                    .eq('role', 'cliente');
+                    .in('role', ['cliente', 'cliente_asaas']);
 
                 if (authUsers?.users && clientRoles) {
-                    accountsWithAuthEmail = (accounts || []).map(acc => {
+                    accountsWithAuthEmail = (accounts || []).map((acc: any) => {
                         const role = clientRoles.find(r => r.linked_owner_id === acc.owner_id);
                         const authUser = role ? authUsers.users.find(u => u.id === role.user_id) : null;
 
