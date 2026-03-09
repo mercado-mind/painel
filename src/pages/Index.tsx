@@ -68,7 +68,7 @@ const Index = () => {
   const navigate = useNavigate();
 
   useEffect(() => {
-    if (!authLoading && user && (role === "cliente" || role === "cliente_asaas")) {
+    if (!authLoading && user && (role === "cliente" || role === "cliente_saas")) {
       navigate("/pricing", { replace: true });
     } else if (!authLoading && !user) {
       navigate("/login");

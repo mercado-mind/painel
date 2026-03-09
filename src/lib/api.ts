@@ -3,9 +3,21 @@ import { supabase } from "@/integrations/supabase/client";
 const API_BASE_URL = import.meta.env.VITE_API_URL ||
     (import.meta.env.PROD ? "" : "http://localhost:3000");
 
+// Função auxiliar para pegar a sessão do localStorage sem chamar o Supabase
+function getLocalSession() {
+    try {
+        const sessionStr = localStorage.getItem('mm_session');
+        if (!sessionStr) return null;
+        return JSON.parse(sessionStr);
+    } catch (e) {
+        console.error("Erro ao ler sessão do localStorage:", e);
+        return null;
+    }
+}
+
 export async function apiRequest(endpoint: string, options: RequestInit = {}) {
-    let sessionData = await supabase.auth.getSession();
-    let accessToken = sessionData.data.session?.access_token;
+    const session = getLocalSession();
+    let accessToken = session?.access_token;
 
     const headers = {
         'Content-Type': 'application/json',
@@ -23,25 +35,8 @@ export async function apiRequest(endpoint: string, options: RequestInit = {}) {
         headers,
     });
 
-    // Se receber 401, tentar renovar o token e tentar novamente
-    if (response.status === 401) {
-        console.warn('⚠️ Recebido 401, tentando renovar sessão...');
-        const { data, error } = await supabase.auth.refreshSession();
-
-        if (!error && data.session) {
-            console.log('✅ Sessão renovada com sucesso');
-            accessToken = data.session.access_token;
-            (headers as any)['Authorization'] = `Bearer ${accessToken}`;
-
-            // Re-tentar a requisição original
-            response = await fetch(url, {
-                ...options,
-                headers,
-            });
-        } else {
-            console.error('❌ Falha ao renovar sessão:', error);
-        }
-    }
+    // Se receber 401, a sessão no backend expirou. 
+    // Como queremos tudo pelo backend, o redirecionamento para login será feito pelo useAuth ao detectar erro no /me
 
     if (!response.ok) {
         const errorBody = await response.json().catch(() => ({}));
@@ -85,17 +80,21 @@ export async function apiDelete(endpoint: string, body?: any) {
     });
 }
 
+export async function apiPatch(endpoint: string, body?: any) {
+    return apiRequest(endpoint, {
+        method: 'PATCH',
+        body: body ? JSON.stringify(body) : undefined,
+    });
+}
+
 export async function apiPostMultipart(endpoint: string, formData: FormData) {
-    let sessionData = await supabase.auth.getSession();
-    let accessToken = sessionData.data.session?.access_token;
+    const session = getLocalSession();
+    let accessToken = session?.access_token;
 
     const headers: any = {};
     if (accessToken) {
         headers['Authorization'] = `Bearer ${accessToken}`;
     }
-
-    // Note: Do NOT set Content-Type header when sending FormData, 
-    // the browser sets it automatically with the boundary.
 
     const url = `${API_BASE_URL}${endpoint.startsWith('/') ? endpoint : '/' + endpoint}`;
 
@@ -104,24 +103,6 @@ export async function apiPostMultipart(endpoint: string, formData: FormData) {
         headers,
         body: formData,
     });
-
-    if (response.status === 401) {
-        console.warn('⚠️ Recebido 401 em multipart, tentando renovar sessão...');
-        const { data, error } = await supabase.auth.refreshSession();
-
-        if (!error && data.session) {
-            console.log('✅ Sessão renovada com sucesso');
-            accessToken = data.session.access_token;
-            headers['Authorization'] = `Bearer ${accessToken}`;
-
-            // Re-tentar a requisição original
-            response = await fetch(url, {
-                method: 'POST',
-                headers,
-                body: formData,
-            });
-        }
-    }
 
     if (!response.ok) {
         const errorBody = await response.json().catch(() => ({}));

@@ -4,6 +4,7 @@ import { encrypt } from "../utils/crypto";
 import { AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { MLPriceService } from "../services/mlPriceService";
 import { EmailService } from "../services/emailService";
+import { MLTokenService } from "../services/mlTokenService";
 
 export class AuthController {
 
@@ -152,6 +153,65 @@ export class AuthController {
         }
     }
 
+    // GET /api/auth/me
+    async getMe(req: AuthenticatedRequest, res: Response) {
+        try {
+            const userId = req.user?.id;
+            if (!userId) {
+                return res.status(401).json({ error: "Não autenticado" });
+            }
+
+            const { data: roleData, error } = await (supabase
+                .from('user_roles') as any)
+                .select('role, user_name, is_active, linked_owner_id')
+                .eq('user_id', userId)
+                .maybeSingle();
+
+            if (error) {
+                console.error("Error fetching user role:", error);
+                return res.status(500).json({ error: "Erro ao buscar dados do usuário" });
+            }
+
+            // Buscar tier da tabela subscriptions
+            const { data: subData } = await (supabase as any)
+                .from("subscriptions")
+                .select("tier, status, current_period_end, billing_failure_date")
+                .eq("user_id", userId)
+                .maybeSingle();
+
+            let currentTier = "free";
+            if (subData?.tier === 'pro' || subData?.tier === 'full') {
+                const now = new Date();
+                const periodEnd = subData.current_period_end ? new Date(subData.current_period_end) : null;
+                const failureDate = subData.billing_failure_date ? new Date(subData.billing_failure_date) : null;
+
+                const isActive = subData.status === 'active' || subData.status === 'trialing';
+                const isCanceledButValid = subData.status === 'canceled' && periodEnd && periodEnd > now;
+
+                let isGracePeriod = false;
+                if (subData.status === 'past_due' && failureDate) {
+                    const diffDays = Math.floor((now.getTime() - failureDate.getTime()) / (1000 * 60 * 60 * 24));
+                    isGracePeriod = diffDays <= 5;
+                }
+
+                if (isActive || isCanceledButValid || isGracePeriod) {
+                    currentTier = subData.tier;
+                }
+            }
+
+            return res.json({
+                user: req.user,
+                roleData: {
+                    ...(roleData || {}),
+                    tier: currentTier
+                }
+            });
+        } catch (error: any) {
+            console.error("GetMe Error:", error);
+            res.status(500).json({ error: "Internal Server Error" });
+        }
+    }
+
     // POST /api/auth/register
     async register(req: Request, res: Response) {
         try {
@@ -189,12 +249,12 @@ export class AuthController {
 
             const userId = authData.user.id;
 
-            // 2. Criar role de cliente
+            // 2. Criar role de cliente_saas
             const { error: roleError } = await supabase
                 .from("user_roles")
                 .insert({
                     user_id: userId,
-                    role: 'cliente',
+                    role: 'cliente_saas',
                     user_name: name,
                     phone: phone // Salva no banco para fácil visualização
                 });
@@ -265,7 +325,7 @@ export class AuthController {
             // Check if user is active
             const { data: roleData } = await (supabase
                 .from('user_roles') as any)
-                .select('role, is_active')
+                .select('role, is_active, user_name')
                 .eq('user_id', data.user!.id)
                 .maybeSingle();
 
@@ -276,7 +336,41 @@ export class AuthController {
                 return res.status(403).json({ error: "Sua conta está inativa. Entre em contato com o suporte." });
             }
 
-            return res.json(data);
+            // Buscar tier da tabela subscriptions
+            const { data: subData } = await (supabase as any)
+                .from("subscriptions")
+                .select("tier, status, current_period_end, billing_failure_date")
+                .eq("user_id", data.user!.id)
+                .maybeSingle();
+
+            let currentTier = "free";
+            if (subData?.tier === 'pro' || subData?.tier === 'full') {
+                const now = new Date();
+                const periodEnd = subData.current_period_end ? new Date(subData.current_period_end) : null;
+                const failureDate = subData.billing_failure_date ? new Date(subData.billing_failure_date) : null;
+
+                const isActive = subData.status === 'active' || subData.status === 'trialing';
+                const isCanceledButValid = subData.status === 'canceled' && periodEnd && periodEnd > now;
+
+                let isGracePeriod = false;
+                if (subData.status === 'past_due' && failureDate) {
+                    const diffDays = Math.floor((now.getTime() - failureDate.getTime()) / (1000 * 60 * 60 * 24));
+                    isGracePeriod = diffDays <= 5;
+                }
+
+                if (isActive || isCanceledButValid || isGracePeriod) {
+                    currentTier = subData.tier;
+                }
+            }
+
+            // Retorna session + user + roleData + tier para o frontend não precisar consultar Supabase diretamente
+            return res.json({
+                ...data,
+                roleData: {
+                    ...(roleData || {}),
+                    tier: currentTier
+                }
+            });
         } catch (error: any) {
             console.error("Login Error:", error);
             res.status(500).json({ error: "Internal Server Error" });
@@ -618,7 +712,12 @@ export class AuthController {
                 data_inicio,
                 data_conclusao,
                 is_active,
-                market_research_extra_access
+                market_research_extra_access,
+                health_threshold,
+                experience_threshold,
+                low_stock_threshold,
+                is_robot_active,
+                extra_cost
             } = req.body;
 
             if (!owner_id) {
@@ -637,7 +736,7 @@ export class AuthController {
                 const hasAccess = Array.isArray(roles) && roles.some((r: any) =>
                     r.role === 'admin' ||
                     r.role === 'funcionario' ||
-                    (r.role === 'cliente' && r.linked_owner_id === owner_id)
+                    (['cliente', 'cliente_saas'].includes(r.role) && r.linked_owner_id === owner_id)
                 );
 
                 if (!hasAccess) {
@@ -648,7 +747,7 @@ export class AuthController {
             // Get the user_id associated with this owner_id
             const { data: tokenData } = await supabase
                 .from('ml_tokens')
-                .select('owner_id, tax_rate')
+                .select('owner_id, tax_rate, extra_cost')
                 .eq('owner_id', owner_id)
                 .single();
 
@@ -661,7 +760,7 @@ export class AuthController {
                 .from('user_roles')
                 .select('user_id, user_name')
                 .eq('linked_owner_id', owner_id)
-                .eq('role', 'cliente')
+                .in('role', ['cliente', 'cliente_saas'])
                 .maybeSingle();
 
             // Update ml_tokens table
@@ -676,6 +775,11 @@ export class AuthController {
             if (list_id !== undefined) mlTokenUpdates.list_id = list_id;
             if (data_inicio !== undefined) mlTokenUpdates.data_inicio = data_inicio;
             if (data_conclusao !== undefined) mlTokenUpdates.data_conclusao = data_conclusao;
+            if (data_conclusao !== undefined) mlTokenUpdates.data_conclusao = data_conclusao;
+            if (health_threshold !== undefined) mlTokenUpdates.health_threshold = health_threshold;
+            if (experience_threshold !== undefined) mlTokenUpdates.experience_threshold = experience_threshold;
+            if (low_stock_threshold !== undefined) mlTokenUpdates.low_stock_threshold = low_stock_threshold;
+            if (is_robot_active !== undefined) mlTokenUpdates.is_robot_active = is_robot_active;
 
             if (Object.keys(mlTokenUpdates).length > 0) {
                 const { error: mlError } = await supabase
@@ -688,14 +792,13 @@ export class AuthController {
                     throw mlError;
                 }
 
-                // Se a taxa de imposto mudou (valor enviado é diferente do atual), recalcular
+                // Se a taxa de imposto mudou, recalcular
                 if (tax_rate !== undefined && tax_rate !== tokenData.tax_rate) {
                     try {
                         console.log(`[AuthController] Tax rate changed from ${tokenData.tax_rate} to ${tax_rate}. Triggering recalculation for owner ${owner_id}`);
                         await (MLPriceService as any).recalculateAllForOwner(owner_id, tax_rate);
                     } catch (recalcError) {
                         console.error("[AuthController] Erro ao recalcular precificações após mudar taxa:", recalcError);
-                        // Não travamos a resposta principal se o recalculo falhar, mas logamos
                     }
                 }
             }
@@ -782,7 +885,7 @@ export class AuthController {
                 .from('user_roles')
                 .select('user_id')
                 .eq('linked_owner_id', owner_id)
-                .eq('role', 'cliente')
+                .in('role', ['cliente', 'cliente_saas'])
                 .maybeSingle();
 
             if (roleByLinked) {

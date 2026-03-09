@@ -33,6 +33,7 @@ interface ColumnMapping {
   id: string;
   final_price: string;
   cost_price: string;
+  extra_cost: string;
 }
 
 interface IdType {
@@ -48,6 +49,7 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
     id: "",
     final_price: "",
     cost_price: "",
+    extra_cost: "",
   });
   const [idType, setIdType] = useState<IdType["type"]>("SKU");
   const [processing, setProcessing] = useState(false);
@@ -127,6 +129,7 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
       const idIndex = columns.indexOf(mapping.id);
       const finalPriceIndex = columns.indexOf(mapping.final_price);
       const costPriceIndex = columns.indexOf(mapping.cost_price);
+      const extraCostIndex = mapping.extra_cost ? columns.indexOf(mapping.extra_cost) : -1;
 
       const items = sheetData
         .filter((row) => {
@@ -141,9 +144,11 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
           // Clean and parse price values - handle both comma and dot as decimal separator
           const finalPriceStr = String(row[finalPriceIndex]).trim().replace(/\s/g, '').replace(',', '.');
           const costPriceStr = String(row[costPriceIndex]).trim().replace(/\s/g, '').replace(',', '.');
+          const extraCostStr = extraCostIndex !== -1 ? String(row[extraCostIndex] || '0').trim().replace(/\s/g, '').replace(',', '.') : '0';
 
           const finalPrice = parseFloat(finalPriceStr);
           const costPrice = parseFloat(costPriceStr);
+          const extraCost = parseFloat(extraCostStr) || 0;
 
           console.log("Item processado:", {
             id,
@@ -159,6 +164,7 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
             id,
             final_price: finalPrice,
             cost_price: costPrice,
+            extra_cost: extraCost,
           };
         })
         .filter(item => !isNaN(item.final_price) && !isNaN(item.cost_price)); // Remove items with invalid prices
@@ -218,7 +224,7 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
     setStep(1);
     setFile(null);
     setColumns([]);
-    setMapping({ id: "", final_price: "", cost_price: "" });
+    setMapping({ id: "", final_price: "", cost_price: "", extra_cost: "" });
     setIdType("SKU");
     setSheetData([]);
     setSkusNotFound([]);
@@ -327,6 +333,26 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
               </Select>
             </div>
 
+            <div className="space-y-2">
+              <Label>Coluna do Custo Extra (Opcional)</Label>
+              <Select
+                value={mapping.extra_cost}
+                onValueChange={(value) => setMapping({ ...mapping, extra_cost: value })}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="Selecione a coluna (opcional)" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">Nenhuma</SelectItem>
+                  {columns.map((col) => (
+                    <SelectItem key={col} value={col}>
+                      {col}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
             <p className="text-sm text-muted-foreground">
               * Campos obrigatórios
             </p>
@@ -353,6 +379,11 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
                 <p>
                   <span className="font-medium">Preço de Custo:</span> {mapping.cost_price}
                 </p>
+                {mapping.extra_cost && mapping.extra_cost !== 'none' && (
+                  <p>
+                    <span className="font-medium">Custo Extra:</span> {mapping.extra_cost}
+                  </p>
+                )}
                 <p>
                   <span className="font-medium">Total de linhas:</span> {sheetData.length}
                 </p>

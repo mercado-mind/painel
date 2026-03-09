@@ -41,6 +41,21 @@ export interface RobotScanResult {
         data?: any;
         error?: string;
     };
+    purchaseExperience: {
+        status: 'success' | 'error';
+        data?: any;
+        error?: string;
+    };
+}
+
+export interface HealthData {
+    itemId: string;
+    healthScore: number;
+    healthLevel: string;
+    healthPendingTitles: string[];
+    experienceColor: string;
+    experienceValue: number;
+    experienceSummary: string;
 }
 
 export class MLRobotService {
@@ -58,30 +73,54 @@ export class MLRobotService {
 
         const { data: accounts, error } = await supabase
             .from('ml_tokens')
-            .select('id, owner_id, ml_user_id, list_id');
+            .select('id, owner_id, ml_user_id, list_id, plano, health_threshold, experience_threshold, low_stock_threshold, is_robot_active');
 
         if (error) {
             console.error("Erro ao buscar contas para varredura:", error);
             throw error;
         }
 
+        // Buscar roles e status de atividade de todos os owners
+        const ownerIds = (accounts || []).map(a => a.owner_id).filter(Boolean);
+        const { data: userRoles } = await supabase
+            .from('user_roles')
+            .select('user_id, role, is_active')
+            .in('user_id', ownerIds);
+
+        const roleMap = new Map((userRoles || []).map((r: any) => [r.user_id, r]));
+
         const results: RobotScanResult[] = [];
 
         for (const account of (accounts || [])) {
+            const userRole = roleMap.get(account.owner_id);
+
+            // Pular usuários inativos ou sem role
+            if (!userRole || userRole.is_active === false) {
+                console.log(`[Robot] Pulando ${account.owner_id}: Usuário inativo ou sem role.`);
+                continue;
+            }
+
             try {
-                await new Promise(resolve => setTimeout(resolve, 1000));
-                const clientResult = await this.scanSingleClient(account.owner_id);
-
-                if (account.list_id) {
-                    const folderLists = await ClickUpService.getFolderLists(account.list_id);
-                    const targetList = folderLists.find((l: any) =>
-                        l.name.toLowerCase().includes('gerais')
-                    );
-
-                    if (targetList) {
-                        await this.processRobotLogic(clientResult, targetList.id);
-                    }
+                // Pular se o robô estiver desativado para esta conta específica
+                if (account.is_robot_active === false) {
+                    console.log(`[Robot] Pulando ${account.owner_id} (${account.ml_user_id}): Robô desativado na configuração da conta.`);
+                    continue;
                 }
+
+                await new Promise(resolve => setTimeout(resolve, 1000));
+
+                // Determinar se é Gestão: role = 'cliente' + plano = 'Gestão'
+                const isGestao = userRole.role === 'cliente' && account.plano === 'Gestão';
+
+                const clientResult = await MLRobotService.scanSingleClient(
+                    account.owner_id,
+                    isGestao,
+                    account.list_id,
+                    {
+                        health: account.health_threshold ?? 60,
+                        experience: account.experience_threshold ?? 100
+                    }
+                );
                 results.push(clientResult);
             } catch (err: any) {
                 console.error(`❌ Erro ao processar cliente ${account.owner_id}:`, err.message);
@@ -90,7 +129,12 @@ export class MLRobotService {
         return results;
     }
 
-    static async scanSingleClient(ownerId: string): Promise<RobotScanResult> {
+    static async scanSingleClient(
+        ownerId: string,
+        isGestao?: boolean,
+        listId?: string | null,
+        thresholds: { health: number, experience: number } = { health: 60, experience: 100 }
+    ): Promise<RobotScanResult> {
         const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken("", ownerId);
 
         const result: RobotScanResult = {
@@ -102,7 +146,8 @@ export class MLRobotService {
             quality: { status: 'success', data: [] },
             categoryCheck: { status: 'success', data: [] },
             fullInventory: { status: 'success', data: [] },
-            pricingCheck: { status: 'success', data: [] }
+            pricingCheck: { status: 'success', data: [] },
+            purchaseExperience: { status: 'success', data: [] }
         };
 
         const fetchAllIds = async (params: any) => {
@@ -141,7 +186,7 @@ export class MLRobotService {
             const moderatedIds = await fetchAllIds({ status: 'under_review' });
             const pausedIds = await fetchAllIds({ status: 'paused' });
             const issuesIds = await fetchAllIds({ status: 'active', tags: 'poor_quality_thumbnail' });
-            const potentialItemIds = [...new Set([...moderatedIds, ...pausedIds, ...issuesIds])].slice(0, 50);
+            const potentialItemIds = Array.from(new Set([...moderatedIds, ...pausedIds, ...issuesIds])).slice(0, 50);
 
             const stats = [];
             for (let i = 0; i < potentialItemIds.length; i += 5) {
@@ -182,8 +227,9 @@ export class MLRobotService {
         // 4. Qualidade de Anúncio (Performance)
         try {
             const activeIds = await fetchAllIds({ status: 'active' });
-            const sampleIds = activeIds.slice(0, 30); // Analisar os 30 mais recentes por vez para performance
+            const sampleIds = activeIds.slice(0, 30); // Analisar os 30 mais recentes por vez para cache e performance
             const qualityIssues: any[] = [];
+            const healthCacheItems: HealthData[] = [];
 
             for (let i = 0; i < sampleIds.length; i += 5) {
                 const chunk = sampleIds.slice(i, i + 5);
@@ -193,29 +239,81 @@ export class MLRobotService {
                     }).then(r => ({ itemId, performance: r.data })).catch(() => null)
                 ));
 
+                // Novo: Consultar Experiência de Compra em paralelo para esses mesmos itens
+                const expRes = await Promise.all(chunk.map(itemId =>
+                    axios.get(`https://api.mercadolibre.com/reputation/items/${itemId}/purchase_experience/integrators`, {
+                        headers: { Authorization: `Bearer ${accessToken}` }
+                    }).then(r => ({ itemId, exp: r.data })).catch(() => null)
+                ));
+
+                const expMap = new Map(expRes.filter(Boolean).map((e: any) => [e.itemId, e.exp]));
+
                 res.forEach(item => {
                     if (!item) return;
-                    const pendingVars = [];
-                    for (const bucket of (item.performance.buckets || [])) {
+                    const performance = item.performance;
+                    const itemId = item.itemId;
+                    const expData = expMap.get(itemId);
+
+                    const pendingVars: any[] = [];
+                    const allPendingTitles: string[] = [];
+
+                    for (const bucket of (performance.buckets || [])) {
                         for (const variable of (bucket.variables || [])) {
-                            if (this.QUALITY_KEYS.includes(variable.key) && variable.status !== 'COMPLETED') {
-                                pendingVars.push({
-                                    key: variable.key,
-                                    title: variable.title,
-                                    score: variable.score
-                                });
+                            if (variable.status !== 'COMPLETED') {
+                                allPendingTitles.push(variable.title);
+
+                                // Apenas gerar Alerta/Tarefa se estiver na nossa lista QUALITY_KEYS
+                                if (this.QUALITY_KEYS.includes(variable.key)) {
+                                    pendingVars.push({
+                                        key: variable.key,
+                                        title: variable.title,
+                                        score: variable.score
+                                    });
+                                }
                             }
                         }
                     }
-                    if (pendingVars.length > 0) {
+
+                    // Preparar dados de cache de saúde completo
+                    healthCacheItems.push({
+                        itemId,
+                        healthScore: performance.score || 0,
+                        healthLevel: performance.level_wording || performance.level || 'Básica',
+                        healthPendingTitles: allPendingTitles,
+                        experienceColor: expData?.reputation?.color || 'gray',
+                        experienceValue: expData?.reputation?.value || 0,
+                        experienceSummary: expData?.metrics_details?.problems?.[0]?.level_three?.title?.text || expData?.title?.text || 'Sem problemas identificados'
+                    });
+
+                    // Lógica de Alerta de Qualidade: Respeitar threshold de saúde
+                    const currentScore = performance.score || 0;
+                    if (pendingVars.length > 0 && currentScore < thresholds.health) {
                         qualityIssues.push({
-                            itemId: item.itemId,
-                            pendingVariables: pendingVars
+                            itemId,
+                            pendingVariables: pendingVars,
+                            score: currentScore
+                        });
+                    }
+
+                    // Lógica de Alerta de Experiência: Respeitar threshold de experiência
+                    const expValue = expData?.reputation?.value ?? 100;
+                    if (expData && expValue < thresholds.experience) {
+                        result.purchaseExperience.data.push({
+                            itemId,
+                            color: expData.reputation.color,
+                            value: expValue,
+                            summary: expData.metrics_details?.problems?.[0]?.level_three?.title?.text || expData.title?.text
                         });
                     }
                 });
-                await new Promise(r => setTimeout(r, 200));
+                await new Promise(r => setTimeout(r, 400));
             }
+
+            // Salvar no banco o cache de saúde atualizado
+            if (healthCacheItems.length > 0) {
+                await MLRobotService.updateHealthCache(ownerId, healthCacheItems);
+            }
+
             result.quality.data = qualityIssues;
         } catch (err: any) {
             result.quality.status = 'error';
@@ -290,7 +388,7 @@ export class MLRobotService {
             );
 
             const fullIds = fullResponse.data.results || [];
-            const lowHealthItems = [];
+            const lowHealthItems: any[] = [];
 
             if (fullIds.length > 0) {
                 // Pegar os detalhes (Título e Saúde) em lotes de 20
@@ -302,7 +400,7 @@ export class MLRobotService {
 
                     itemsDetails.data.forEach((item: any) => {
                         const health = item.body.health || 0;
-                        // Notificar apenas se a saúde estiver ABAIXO DE 30% conforme solicitado pelo usuário
+                        // Notificar apenas se a saúde estiver ABAIXO DE 30% conforme solicitado pelo usuário (Fixo do Robô)
                         if (health < 0.3) {
                             lowHealthItems.push({
                                 itemId: item.body.id,
@@ -378,28 +476,78 @@ export class MLRobotService {
         }
 
         // 8. Lógica de Robô Automática
+        // Determinar isGestao e listId se não foram passados como parâmetros (chamada isolada via scanSingle)
         try {
-            const { data: account } = await supabase
-                .from('ml_tokens')
-                .select('list_id')
-                .eq('owner_id', ownerId)
-                .single();
+            let resolvedIsGestao = isGestao;
+            let resolvedListId = listId;
 
-            if (account?.list_id) {
-                const folderLists = await ClickUpService.getFolderLists(account.list_id);
+            if (resolvedIsGestao === undefined) {
+                // Buscar informações para determinar se é Gestão
+                const { data: account } = await supabase
+                    .from('ml_tokens')
+                    .select('list_id, plano')
+                    .eq('owner_id', ownerId)
+                    .single();
+
+                const { data: userRole } = await supabase
+                    .from('user_roles')
+                    .select('role, is_active')
+                    .eq('user_id', ownerId)
+                    .single();
+
+                // Não processar se usuário inativo
+                if (userRole?.is_active === false) {
+                    console.log(`[Robot] Pulando processamento de ${ownerId}: Usuário inativo.`);
+                    return result;
+                }
+
+                resolvedIsGestao = userRole?.role === 'cliente' && account?.plano === 'Gestão';
+                resolvedListId = account?.list_id || null;
+            }
+
+            // Processar lógica do robô (ClickUp + Alert para Gestão, ou só Alert para demais)
+            let targetListId: string | null = null;
+            if (resolvedIsGestao && resolvedListId) {
+                const folderLists = await ClickUpService.getFolderLists(resolvedListId);
                 const targetList = folderLists.find((l: any) =>
                     l.name.toLowerCase().includes('gerais')
                 );
-                if (targetList) {
-                    await this.processRobotLogic(result, targetList.id);
-                }
+                targetListId = targetList?.id || null;
             }
-        } catch (err: any) { }
+
+            await MLRobotService.processRobotLogic(result, targetListId, resolvedIsGestao || false);
+        } catch (err: any) {
+            console.error(`[Robot] Erro no processamento de ${ownerId}:`, err.message);
+        }
 
         return result;
     }
 
-    private static async processRobotLogic(result: RobotScanResult, listId: string) {
+    private static async updateHealthCache(ownerId: string, items: HealthData[]) {
+        try {
+            const rows = items.map(item => ({
+                item_id: item.itemId,
+                owner_id: ownerId,
+                health_score: item.healthScore,
+                health_level: item.healthLevel,
+                health_pending_titles: item.healthPendingTitles,
+                experience_color: item.experienceColor,
+                experience_value: item.experienceValue,
+                experience_summary: item.experienceSummary,
+                last_updated: new Date().toISOString()
+            }));
+
+            const { error } = await supabase
+                .from('ml_item_health_cache')
+                .upsert(rows, { onConflict: 'item_id, owner_id' });
+
+            if (error) console.error("[RobotCache] Erro ao salvar health cache:", error.message);
+        } catch (err) {
+            console.error("[RobotCache] Erro fatal no cache:", err);
+        }
+    }
+
+    private static async processRobotLogic(result: RobotScanResult, listId: string | null, isGestao: boolean) {
         const { ownerId, mlUserId } = result;
         const CAUA_ID = 106049124;
 
@@ -407,7 +555,7 @@ export class MLRobotService {
         if (result.catalog.status === 'success' && result.catalog.data?.items?.length > 0) {
             const desc = "Item elegível para catálogo. Verifique as condições para migrar e ganhar exposição.";
             const descMap = new Map<string, string>(result.catalog.data.items.map((id: string) => [id, desc]));
-            await this.handleErrorGroup(ownerId, mlUserId, listId, 'CATALOG_ELIGIBILITY', 'Elegíveis para catálogo', result.catalog.data.items, CAUA_ID, descMap);
+            await MLRobotService.handleErrorGroup(ownerId, mlUserId, listId, 'CATALOG_ELIGIBILITY', 'Elegíveis para catálogo', result.catalog.data.items, CAUA_ID, isGestao, descMap);
         }
 
         // 2. Moderações
@@ -415,7 +563,7 @@ export class MLRobotService {
             const moderatedIds = result.moderations.data.details.map((d: any) => d.itemId);
             const desc = "O anúncio sofreu uma moderação ou foi pausado. Verifique os motivos no Mercado Livre e corrija.";
             const descMap = new Map<string, string>(moderatedIds.map((id: string) => [id, desc]));
-            await this.handleErrorGroup(ownerId, mlUserId, listId, 'MODERATION', 'Moderações/Pausados', moderatedIds, CAUA_ID, descMap);
+            await MLRobotService.handleErrorGroup(ownerId, mlUserId, listId, 'MODERATION', 'Moderações/Pausados', moderatedIds, CAUA_ID, isGestao, descMap);
         }
 
         // 3. Competição (Preço a ganhar)
@@ -436,7 +584,7 @@ export class MLRobotService {
                     descMap.set(r.itemId, `O anúncio está perdendo no catálogo.\nPreço Atual: R$ ${currentPrice}\nPreço para Ganhar: R$ ${priceToWin}\nVerifique e ajuste o preço para recuperar a primeira posição.`);
                 });
 
-                await this.handleErrorGroup(ownerId, mlUserId, listId, 'COMPETITION', 'Perdendo no catálogo', losingIds, CAUA_ID, descMap);
+                await MLRobotService.handleErrorGroup(ownerId, mlUserId, listId, 'COMPETITION', 'Perdendo no catálogo', losingIds, CAUA_ID, isGestao, descMap);
             }
         }
 
@@ -465,10 +613,10 @@ export class MLRobotService {
             for (const key of Object.keys(qualityGroups)) {
                 const group = qualityGroups[key];
                 if (group.items.length > 0) {
-                    const uniqueItemIds = [...new Set(group.items.map(i => i.id))];
+                    const uniqueItemIds = Array.from(new Set(group.items.map(i => i.id)));
                     const descriptionsMap = new Map<string, string>(group.items.map(i => [i.id, i.description]));
 
-                    await this.handleErrorGroup(
+                    await MLRobotService.handleErrorGroup(
                         ownerId,
                         mlUserId,
                         listId,
@@ -476,6 +624,7 @@ export class MLRobotService {
                         group.name,
                         uniqueItemIds,
                         CAUA_ID,
+                        isGestao,
                         descriptionsMap
                     );
                 }
@@ -498,7 +647,7 @@ export class MLRobotService {
                 );
             });
 
-            await this.handleErrorGroup(
+            await MLRobotService.handleErrorGroup(
                 ownerId,
                 mlUserId,
                 listId,
@@ -506,6 +655,7 @@ export class MLRobotService {
                 'Categorias Divergentes',
                 itemIds,
                 CAUA_ID,
+                isGestao,
                 descMap
             );
         }
@@ -526,7 +676,7 @@ export class MLRobotService {
                 );
             });
 
-            await this.handleErrorGroup(
+            await MLRobotService.handleErrorGroup(
                 ownerId,
                 mlUserId,
                 listId,
@@ -534,10 +684,10 @@ export class MLRobotService {
                 'Estoque Parado no FULL',
                 itemIds,
                 CAUA_ID,
+                isGestao,
                 descMap
             );
         }
-
         // 7. Divergência de Preço
         if (result.pricingCheck.status === 'success' && result.pricingCheck.data?.length > 0) {
             const divergences = result.pricingCheck.data;
@@ -553,7 +703,7 @@ export class MLRobotService {
                 );
             });
 
-            await this.handleErrorGroup(
+            await MLRobotService.handleErrorGroup(
                 ownerId,
                 mlUserId,
                 listId,
@@ -561,6 +711,36 @@ export class MLRobotService {
                 'Preço Divergente do Calculado',
                 itemIds,
                 CAUA_ID,
+                isGestao,
+                descMap
+            );
+        }
+
+        // 8. Experiência de Compra
+        if (result.purchaseExperience.status === 'success' && result.purchaseExperience.data?.length > 0) {
+            const expIssues = result.purchaseExperience.data;
+            const itemIds = expIssues.map((i: any) => i.itemId);
+            const descMap = new Map<string, string>();
+
+            expIssues.forEach((i: any) => {
+                descMap.set(i.itemId,
+                    `Problema na Experiência de Compra (Saúde da Reputação do Item).\n` +
+                    `Status: ${i.summary}\n` +
+                    `Valor: ${i.value}%\n` +
+                    `Cor: ${i.color}\n` +
+                    `Atenção: A experiência que sua publicação oferece afeta a exposição dos seus anúncios e pode levar a pausas automáticas pelo Mercado Livre.`
+                );
+            });
+
+            await MLRobotService.handleErrorGroup(
+                ownerId,
+                mlUserId,
+                listId,
+                'PURCHASE_EXPERIENCE_ISSUE',
+                'Problemas de Experiência de Compra',
+                itemIds,
+                CAUA_ID,
+                isGestao,
                 descMap
             );
         }
@@ -569,39 +749,53 @@ export class MLRobotService {
     private static async handleErrorGroup(
         ownerId: string,
         mlUserId: string,
-        listId: string,
+        listId: string | null,
         errorType: string,
         parentTaskName: string,
         itemIds: string[],
         responsibleId: number,
+        isGestao: boolean,
         descriptionsMap?: Map<string, string>
     ) {
         try {
-            const allTasksInList = await ClickUpService.getAllTasksFromLists([listId]);
+            // ============================================
+            // CLICKUP: Só para Gestão (plano = 'Gestão')
+            // ============================================
+            let allTasksInList: ClickUpTask[] = [];
             const tasksByMlb = new Map<string, ClickUpTask>();
-            allTasksInList.forEach(t => {
-                const mlb = t.name.startsWith('MLB: ') ? t.name.replace('MLB: ', '') : null;
-                if (mlb && t.parent) {
-                    tasksByMlb.set(mlb, t);
+            let parentTask: ClickUpTask | undefined;
+
+            if (isGestao && listId) {
+                allTasksInList = await ClickUpService.getAllTasksFromLists([listId]);
+                allTasksInList.forEach(t => {
+                    const mlb = t.name.startsWith('MLB: ') ? t.name.replace('MLB: ', '') : null;
+                    if (mlb && t.parent) {
+                        tasksByMlb.set(mlb, t);
+                    }
+                });
+
+                parentTask = allTasksInList.find(t =>
+                    t.name.includes(parentTaskName) &&
+                    !['complete', 'closed', 'concluido'].includes(t.status?.status.toLowerCase() || '')
+                );
+
+                if (!parentTask) {
+                    const parentResult = await ClickUpService.createTask(listId, {
+                        name: `[ROBÔ] ${parentTaskName}`,
+                        description: `O robô identificou pendências de: ${parentTaskName}`,
+                        assignees: [responsibleId]
+                    }, []);
+                    parentTask = parentResult.task;
                 }
-            });
 
-            let parentTask = allTasksInList.find(t =>
-                t.name.includes(parentTaskName) &&
-                !['complete', 'closed', 'concluido'].includes(t.status?.status.toLowerCase() || '')
-            );
-
-            if (!parentTask) {
-                const parentResult = await ClickUpService.createTask(listId, {
-                    name: `[ROBÔ] ${parentTaskName}`,
-                    description: `O robô identificou pendências de: ${parentTaskName}`,
-                    assignees: [responsibleId]
-                }, []);
-                parentTask = parentResult.task;
+                if (!parentTask) {
+                    console.error(`[RobotLogic] Falha ao criar/encontrar parentTask para ${parentTaskName}. Continuando apenas com alerts.`);
+                }
             }
 
-            if (!parentTask) return;
-
+            // ============================================
+            // TRACKING: Consulta ml_robot_tasks (para soneca) — TODOS os usuários
+            // ============================================
             const { data: existingTasks } = await supabase
                 .from('ml_robot_tasks')
                 .select('*')
@@ -609,24 +803,56 @@ export class MLRobotService {
                 .eq('error_type', errorType);
 
             const dbTaskMap = new Map(existingTasks?.map(t => [t.mlb_id, t]));
-            const newTasksToDb = [];
-            const upDatedTasksToDb = [];
-            const newAlertsToDb = [];
+
+            // ============================================
+            // Para NÃO-Gestão: verificar alertas não lidos existentes (evitar duplicidade)
+            // ============================================
+            const existingUnreadAlerts = new Map<string, any>();
+            if (!isGestao) {
+                const alertTitle = `Robô: ${parentTaskName}`;
+                const { data: unreadAlerts } = await supabase
+                    .from('ml_robot_alerts')
+                    .select('*')
+                    .eq('owner_id', ownerId)
+                    .eq('is_read', false)
+                    .eq('title', alertTitle);
+
+                (unreadAlerts || []).forEach((a: any) => {
+                    if (a.mlb_id) existingUnreadAlerts.set(a.mlb_id, a);
+                });
+            }
+
+            const newTasksToDb: any[] = [];
+            const updatedTasksToDb: any[] = [];
+            const newAlertsToDb: any[] = [];
 
             const sevenDaysAgo = new Date();
             sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
 
             for (const mlbId of itemIds) {
                 const dbEntry: any = dbTaskMap.get(mlbId);
-                const clickupTask = tasksByMlb.get(mlbId);
 
-                // 1. Verificação de Tarefa Aberta no ClickUp (Prioridade Máxima)
-                if (clickupTask && !['complete', 'closed', 'concluido'].includes(clickupTask.status?.status.toLowerCase() || '')) {
-                    console.log(`[Robot] Pulando ${mlbId} (${errorType}): Tarefa já está ABERTA no ClickUp.`);
-                    continue;
+                // ============================================
+                // VERIFICAÇÃO 1: Tarefa/Alerta ainda aberto?
+                // ============================================
+                if (isGestao && listId) {
+                    // Gestão: verificar se tarefa está aberta no ClickUp
+                    const clickupTask = tasksByMlb.get(mlbId);
+                    if (clickupTask && !['complete', 'closed', 'concluido'].includes(clickupTask.status?.status.toLowerCase() || '')) {
+                        console.log(`[Robot] Pulando ${mlbId} (${errorType}): Tarefa já está ABERTA no ClickUp.`);
+                        continue;
+                    }
+                } else {
+                    // Não-Gestão: verificar se já existe alerta não lido
+                    if (existingUnreadAlerts.has(mlbId)) {
+                        console.log(`[Robot] Pulando ${mlbId} (${errorType}): Alerta ainda não foi concluído pelo usuário.`);
+                        continue;
+                    }
                 }
 
-                // 2. Lógica de Soneca (7 dias) para tarefas Concluídas/Deletadas
+                // ============================================
+                // VERIFICAÇÃO 2: Soneca de 7 dias
+                // ============================================
                 if (dbEntry) {
                     const lastUpdate = new Date(dbEntry.updated_at || dbEntry.created_at);
                     if (lastUpdate > sevenDaysAgo) {
@@ -635,52 +861,80 @@ export class MLRobotService {
                     }
                 }
 
-                // Se chegou aqui, ou não existe no banco ou a soneca de 7 dias expirou ou a tarefa antiga foi concluída
-                try {
-                    const customDescription = descriptionsMap?.get(mlbId) || `Identificado pelo robô: ${parentTaskName}`;
-                    const subResult = await ClickUpService.createTask(listId, {
-                        name: `MLB: ${mlbId}`,
-                        parent: parentTask.id,
-                        assignees: [responsibleId],
-                        description: customDescription
-                    }, []);
+                // ============================================
+                // AÇÃO: Se chegou aqui, precisa criar alerta (e tarefa se Gestão)
+                // ============================================
+                const customDescription = descriptionsMap?.get(mlbId) || `Identificado pelo robô: ${parentTaskName}`;
 
-                    if (subResult.task) {
-                        if (!dbEntry) {
-                            // Novo registro
-                            newTasksToDb.push({
-                                owner_id: ownerId,
-                                ml_user_id: mlUserId,
-                                mlb_id: mlbId,
-                                error_type: errorType,
-                                clickup_task_id: subResult.task.id,
-                                last_status: subResult.task.status?.status || 'to do'
-                            });
-                        } else {
-                            // Atualiza registro existente (reseta soneca)
-                            upDatedTasksToDb.push({
-                                id: dbEntry.id,
-                                clickup_task_id: subResult.task.id,
-                                last_status: subResult.task.status?.status || 'to do',
-                                updated_at: new Date().toISOString()
-                            });
+                if (isGestao && listId && parentTask) {
+                    // GESTÃO: Criar tarefa no ClickUp + rastrear no banco
+                    try {
+                        const subResult = await ClickUpService.createTask(listId, {
+                            name: `MLB: ${mlbId}`,
+                            parent: parentTask.id,
+                            assignees: [responsibleId],
+                            description: customDescription
+                        }, []);
+
+                        if (subResult.task) {
+                            if (!dbEntry) {
+                                newTasksToDb.push({
+                                    owner_id: ownerId,
+                                    ml_user_id: mlUserId,
+                                    mlb_id: mlbId,
+                                    error_type: errorType,
+                                    clickup_task_id: subResult.task.id,
+                                    last_status: subResult.task.status?.status || 'to do'
+                                });
+                            } else {
+                                updatedTasksToDb.push({
+                                    id: dbEntry.id,
+                                    clickup_task_id: subResult.task.id,
+                                    last_status: subResult.task.status?.status || 'to do',
+                                    updated_at: new Date().toISOString()
+                                });
+                            }
                         }
-
-                        newAlertsToDb.push({
+                        await new Promise(r => setTimeout(r, 400));
+                    } catch (err) {
+                        console.error(`[RobotLogic] Erro ao criar tarefa ClickUp para ${mlbId}:`, err);
+                    }
+                } else {
+                    // NÃO-GESTÃO: Apenas rastrear no ml_robot_tasks (para soneca), sem ClickUp
+                    if (!dbEntry) {
+                        newTasksToDb.push({
                             owner_id: ownerId,
+                            ml_user_id: mlUserId,
                             mlb_id: mlbId,
-                            title: `Robô: ${parentTaskName}`,
-                            message: customDescription,
-                            type: 'warning'
+                            error_type: errorType,
+                            clickup_task_id: 'alert_only',  // Marcador, pois a coluna é NOT NULL
+                            last_status: 'alert_only'
+                        });
+                    } else {
+                        updatedTasksToDb.push({
+                            id: dbEntry.id,
+                            last_status: 'alert_only',
+                            updated_at: new Date().toISOString()
                         });
                     }
-                    await new Promise(r => setTimeout(r, 400));
-                } catch (err) { }
+                }
+
+                // ALERTA: Criado para TODOS (Gestão e não-Gestão)
+                newAlertsToDb.push({
+                    owner_id: ownerId,
+                    mlb_id: mlbId,
+                    title: `Robô: ${parentTaskName}`,
+                    message: customDescription,
+                    type: 'warning'
+                });
             }
 
+            // ============================================
+            // PERSISTÊNCIA: Salvar tudo no banco
+            // ============================================
             if (newTasksToDb.length > 0) await supabase.from('ml_robot_tasks').insert(newTasksToDb);
-            if (upDatedTasksToDb.length > 0) {
-                for (const update of upDatedTasksToDb) {
+            if (updatedTasksToDb.length > 0) {
+                for (const update of updatedTasksToDb) {
                     await supabase.from('ml_robot_tasks').update(update).eq('id', update.id);
                 }
             }

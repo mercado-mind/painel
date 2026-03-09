@@ -111,6 +111,7 @@ export function AnunciosPromocoes({
   const [pricingDialogOpen, setPricingDialogOpen] = useState(false);
   const [selectedItemForPricing, setSelectedItemForPricing] = useState<ListingItem | null>(null);
   const [pricingCost, setPricingCost] = useState("");
+  const [pricingExtraCost, setPricingExtraCost] = useState("");
   const [pricingProductPrice, setPricingProductPrice] = useState("");
   const [calculatingPricing, setCalculatingPricing] = useState(false);
   const [savingPricing, setSavingPricing] = useState(false);
@@ -131,6 +132,7 @@ export function AnunciosPromocoes({
   const [skuPricingSelectedItems, setSkuPricingSelectedItems] = useState<Set<string>>(new Set());
   const [skuPricingMainItem, setSkuPricingMainItem] = useState<string | null>(null);
   const [skuPricingCost, setSkuPricingCost] = useState("");
+  const [skuPricingExtraCost, setSkuPricingExtraCost] = useState("");
   const [skuPricingFinalPrice, setSkuPricingFinalPrice] = useState("");
   const [skuPricingCalculating, setSkuPricingCalculating] = useState(false);
   const [skuPricingResult, setSkuPricingResult] = useState<any>(null);
@@ -307,6 +309,7 @@ export function AnunciosPromocoes({
     setSelectedItemForPricing(item);
     const existingPricing = pricingData[item.id];
     setPricingCost(existingPricing?.cost_price?.toString() || "");
+    setPricingExtraCost((existingPricing as any)?.extra_cost?.toString() || "0");
     setPricingProductPrice(item.price?.toString() || "");
     setPricingProfit(existingPricing?.profit || 0);
     setPricingMargin(null); // Reset margin to hide results initially as requested
@@ -321,6 +324,7 @@ export function AnunciosPromocoes({
         owner_id: selectedOwnerId,
         item_id: selectedItemForPricing.id,
         cost_price: parseFloat(pricingCost),
+        extra_cost: parseFloat(pricingExtraCost || "0"),
         promotional_price: parseFloat(pricingProductPrice)
       });
 
@@ -348,6 +352,7 @@ export function AnunciosPromocoes({
         owner_id: selectedOwnerId,
         item_id: selectedItemForPricing.id,
         cost_price: parseFloat(pricingCost),
+        extra_cost: parseFloat(pricingExtraCost || "0"),
         final_price: parseFloat(pricingProductPrice),
         profit: pricingProfit,
         profit_margin: pricingMargin
@@ -434,6 +439,7 @@ export function AnunciosPromocoes({
         owner_id: selectedOwnerId,
         item_id: skuPricingMainItem,
         cost_price: parseFloat(skuPricingCost),
+        extra_cost: parseFloat(skuPricingExtraCost || "0"),
         promotional_price: parseFloat(skuPricingFinalPrice)
       });
       setSkuPricingResult(data);
@@ -455,6 +461,7 @@ export function AnunciosPromocoes({
       const items = Array.from(skuPricingSelectedItems).map(id => ({
         id,
         cost_price: parseFloat(skuPricingCost),
+        extra_cost: parseFloat(skuPricingExtraCost || "0"),
         final_price: parseFloat(skuPricingFinalPrice)
       }));
 
@@ -896,6 +903,19 @@ export function AnunciosPromocoes({
             </div>
 
             <div>
+              <Label htmlFor="pricingExtraCost" className="text-sm">Custo Extra (R$)</Label>
+              <Input
+                id="pricingExtraCost"
+                type="number"
+                step="0.01"
+                value={pricingExtraCost}
+                onChange={(e) => setPricingExtraCost(e.target.value)}
+                placeholder="0.00"
+                className="text-sm"
+              />
+            </div>
+
+            <div>
               <Label htmlFor="pricingProductPrice" className="text-sm">Preço do produto</Label>
               <Input
                 id="pricingProductPrice"
@@ -925,6 +945,10 @@ export function AnunciosPromocoes({
                     <span className="font-medium">R$ {parseFloat(pricingCost).toFixed(2)}</span>
                   </div>
                   <div className="flex justify-between items-center text-xs sm:text-sm">
+                    <span className="text-muted-foreground">Custo Extra</span>
+                    <span className="font-medium">R$ {parseFloat(pricingExtraCost || "0").toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between items-center text-xs sm:text-sm">
                     <span className="text-muted-foreground">Taxa ML</span>
                     <span className="font-medium">R$ {pricingMlFee.toFixed(2)}</span>
                   </div>
@@ -940,7 +964,7 @@ export function AnunciosPromocoes({
                     <div className="flex justify-between items-center">
                       <span className="text-sm sm:text-base font-semibold text-red-500">Custos totais</span>
                       <span className="font-bold text-red-500 text-base sm:text-lg">
-                        R$ {(parseFloat(pricingCost) + pricingMlFee + pricingTaxAmount + pricingShippingCost).toFixed(2)}
+                        R$ {(parseFloat(pricingCost) + parseFloat(pricingExtraCost || "0") + pricingMlFee + pricingTaxAmount + pricingShippingCost).toFixed(2)}
                       </span>
                     </div>
                   </div>
@@ -1117,6 +1141,20 @@ export function AnunciosPromocoes({
                       className="h-11"
                     />
                   </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="skuPricingExtraCost">Custo Extra (R$)</Label>
+                    <Input
+                      id="skuPricingExtraCost"
+                      type="number"
+                      step="0.01"
+                      value={skuPricingExtraCost}
+                      onChange={e => setSkuPricingExtraCost(e.target.value)}
+                      placeholder="0.00"
+                      className="h-11"
+                    />
+                  </div>
+
                   <div className="space-y-2">
                     <Label htmlFor="skuPricingPrice">Preço de venda</Label>
                     <Input
@@ -1146,6 +1184,10 @@ export function AnunciosPromocoes({
                       <div className="flex justify-between items-center text-muted-foreground">
                         <span>Custo do produto</span>
                         <span className="font-semibold text-foreground">R$ {(parseFloat(skuPricingCost) || 0).toFixed(2)}</span>
+                      </div>
+                      <div className="flex justify-between items-center text-muted-foreground">
+                        <span>Custo Extra</span>
+                        <span className="font-semibold text-foreground">R$ {(parseFloat(skuPricingExtraCost) || 0).toFixed(2)}</span>
                       </div>
                       <div className="flex justify-between items-center text-muted-foreground">
                         <span>Taxa ML</span>
@@ -1287,6 +1329,6 @@ export function AnunciosPromocoes({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </div >
   );
 }

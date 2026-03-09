@@ -1,0 +1,32 @@
+TABLE: market_research
+COLS: ["id","clickup_task_id","query","url","timestamp","specialist_review","research_data","created_at","updated_at","mm_ref"]
+
+TABLE: item_pricing_pesquisa
+COLS: ["id","clickup_task_id","mlb","title","url","images","input_data","fees_data","shipping_data","result_data","created_at","mm_ref"]
+
+TABLE: subscriptions
+COLS: ["id","user_id","tier","status","asaas_customer_id","asaas_subscription_id","current_period_end","created_at","updated_at","card_last_digits","card_brand","customer_name","customer_phone","billing_failure_date","cancel_at_period_end"]
+
+TABLE: ml_robot_tasks
+COLS: ["id","owner_id","ml_user_id","mlb_id","error_type","clickup_task_id","last_status","created_at","updated_at"]
+
+TABLE: plans_action
+COLS: ["id","owner_id","month_year","status","plan_data","summary","created_by","created_at","updated_at","template_id"]
+
+TABLE: action_logs
+COLS: ["id","owner_id","user_id","user_name","action_type","action_details","created_at"]
+
+TABLE: item_pricing
+COLS: ["id","item_id","owner_id","cost_price","final_price","created_at","updated_at","ml_fee","tax_amount","profit","profit_margin","shipping_cost"]
+
+TABLE: ml_tokens
+COLS: ["id","access_token","refresh_token","expires_at","created_at","updated_at","owner_id","ml_user_id","ml_user_data","client_name","tax_rate","reunioes","anuncios","pesquisa_mercado","plano","list_id","data_inicio","data_conclusao","format_contrat"]
+
+TABLE: ml_robot_alerts
+COLS: ["id","owner_id","mlb_id","title","message","type","is_read","created_at"]
+
+TABLE: user_roles
+COLS: ["id","user_id","role","created_at","linked_owner_id","user_name","is_active","market_research_extra_access","last_status_change_at","phone"]
+
+TABLE: plan_templates
+COLS: ["id","name","description","structure","plan_data","created_by","created_at","updated_at"]

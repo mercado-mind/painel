@@ -60,7 +60,7 @@ interface ListingItem {
 }
 
 export default function ClientePricing() {
-  const { user, role, tier, loading: authLoading, signOut } = useAuth();
+  const { user, role, roleData, tier, loading: authLoading, signOut } = useAuth();
   const { selectedOwnerId } = useAccountSelection();
   const navigate = useNavigate();
   const { toast } = useToast();
@@ -73,7 +73,7 @@ export default function ClientePricing() {
 
   const { data: pricingData, isLoading: pricingLoading, refetchPricing } = usePricingCache(
     user?.id || null,
-    role,
+    roleData,
     true,
     effectiveOwnerId
   );
@@ -89,6 +89,7 @@ export default function ClientePricing() {
   const [pricingDialogOpen, setPricingDialogOpen] = useState(false);
   const [selectedItem, setSelectedItem] = useState<ListingItem | null>(null);
   const [pricingCost, setPricingCost] = useState("");
+  const [pricingExtraCost, setPricingExtraCost] = useState("");
   const [pricingFinalPrice, setPricingFinalPrice] = useState("");
   const [pricingResult, setPricingResult] = useState<any>(null);
   const [calculatingPricing, setCalculatingPricing] = useState(false);
@@ -121,7 +122,7 @@ export default function ClientePricing() {
   const { data: scoresData = { scores: {}, states: {} }, isLoading: scoresLoading } = useScoresCache(
     linkedOwnerId,
     listings,
-    role === "cliente" || role === "cliente_asaas"
+    role === "cliente" || role === "cliente_saas"
   );
 
   const itemScores = scoresData.scores;
@@ -131,14 +132,14 @@ export default function ClientePricing() {
 
   // Only clientes can access pricing
   useEffect(() => {
-    if (!authLoading && role !== "cliente" && role !== "cliente_asaas") {
+    if (!authLoading && role !== "cliente" && role !== "cliente_saas") {
       navigate("/");
     }
   }, [authLoading, role, navigate]);
 
   // Load data from cache
   useEffect(() => {
-    if ((role === "cliente" || role === "cliente_asaas") && pricingData) {
+    if ((role === "cliente" || role === "cliente_saas") && pricingData) {
       setListings(pricingData.listings);
       setLinkedOwnerId(pricingData.linkedOwnerId);
       setCurrentAccount(pricingData.currentAccount);
@@ -265,19 +266,11 @@ export default function ClientePricing() {
 
   const logAction = async (actionType: string, actionDetails: any) => {
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session || !linkedOwnerId) return;
+      if (!linkedOwnerId || !roleData) return;
 
-      const { data: userData } = await supabase
-        .from('user_roles')
-        .select('user_name')
-        .eq('user_id', session.user.id)
-        .single();
-
-      await supabase.from('action_logs').insert({
+      await apiPost('/api/logs', {
         owner_id: linkedOwnerId,
-        user_id: session.user.id,
-        user_name: userData?.user_name || session.user.email || 'Usuário',
+        user_name: roleData.user_name || 'Usuário',
         action_type: actionType,
         action_details: actionDetails
       });
@@ -290,6 +283,7 @@ export default function ClientePricing() {
   const openPricingDialog = async (item: ListingItem) => {
     setSelectedItem(item);
     setPricingCost("");
+    setPricingExtraCost("0");
     setPricingFinalPrice("");
     setPricingResult(null);
 
@@ -300,6 +294,7 @@ export default function ClientePricing() {
 
       if (data) {
         setPricingCost(data.cost_price?.toString() || "");
+        setPricingExtraCost(data.extra_cost?.toString() || "0");
         setPricingFinalPrice(data.final_price?.toString() || "");
       }
     } catch (error) {
@@ -361,7 +356,8 @@ export default function ClientePricing() {
         item_id: selectedItem.id,
         owner_id: linkedOwnerId,
         promotional_price: parseFloat(pricingFinalPrice),
-        cost_price: parseFloat(pricingCost)
+        cost_price: parseFloat(pricingCost),
+        extra_cost: parseFloat(pricingExtraCost || "0")
       });
 
       setPricingResult(data);
@@ -391,6 +387,7 @@ export default function ClientePricing() {
         owner_id: linkedOwnerId,
         item_id: selectedItem.id,
         cost_price: parseFloat(pricingCost),
+        extra_cost: parseFloat(pricingExtraCost || "0"),
         final_price: parseFloat(pricingFinalPrice),
         ml_fee: pricingResult.ml_fee,
         tax_amount: pricingResult.tax_amount,
@@ -502,20 +499,14 @@ export default function ClientePricing() {
   };
 
   const handleConfirmTaxUpdate = async () => {
-    if (!linkedOwnerId) {
-      toast({
-        title: "Conta não vinculada",
-        description: "Não foi possível identificar a conta vinculada.",
-        variant: "destructive",
-      });
-      return;
-    }
+    if (!linkedOwnerId) return;
 
-    const value = parseFloat(taxInput.replace(',', '.'));
-    if (Number.isNaN(value) || value < 0 || value > 100) {
+    const taxValue = parseFloat(taxInput.replace(',', '.'));
+
+    if (Number.isNaN(taxValue) || taxValue < 0 || taxValue > 100) {
       toast({
         title: "Valor inválido",
-        description: "Informe um percentual entre 0 e 100.",
+        description: "Informe um percentual de imposto entre 0 e 100.",
         variant: "destructive",
       });
       return;
@@ -525,20 +516,21 @@ export default function ClientePricing() {
       setSavingTax(true);
       const data = await apiPut('/api/auth/update-client', {
         owner_id: linkedOwnerId,
-        tax_rate: value,
+        tax_rate: taxValue,
       });
+
       if (data.error) throw new Error(data.error);
 
       await logAction('aliquota_alterada', {
-        account_name: currentAccount.client_name,
-        ml_user_id: currentAccount.ml_user_id,
-        old_tax_rate: currentAccount.tax_rate || 0,
-        new_tax_rate: value,
+        account_name: currentAccount?.client_name,
+        ml_user_id: currentAccount?.ml_user_id,
+        old_tax_rate: currentAccount?.tax_rate || 0,
+        new_tax_rate: taxValue,
       });
 
       toast({
-        title: "Alíquota atualizada",
-        description: `Nova alíquota: ${value}%`,
+        title: "Custos atualizados",
+        description: "A margem de lucro de todos os seus anúncios será recalculada.",
       });
 
       setTaxDialogOpen(false);
@@ -588,20 +580,22 @@ export default function ClientePricing() {
           <Dialog open={taxDialogOpen} onOpenChange={setTaxDialogOpen}>
             <DialogContent>
               <DialogHeader>
-                <DialogTitle>Alterar Imposto</DialogTitle>
-                <DialogDescription>Defina a alíquota de imposto (0 a 100%).</DialogDescription>
+                <DialogTitle>Configurações de Imposto</DialogTitle>
+                <DialogDescription>Ajuste a alíquota de imposto para recalcular suas margens.</DialogDescription>
               </DialogHeader>
-              <div className="space-y-2">
-                <Label htmlFor="taxRate">Alíquota (%)</Label>
-                <Input
-                  id="taxRate"
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  max="100"
-                  value={taxInput}
-                  onChange={(e) => setTaxInput(e.target.value)}
-                />
+              <div className="py-4">
+                <div className="space-y-2">
+                  <Label htmlFor="taxRate">Alíquota de Imposto (%)</Label>
+                  <Input
+                    id="taxRate"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    max="100"
+                    value={taxInput}
+                    onChange={(e) => setTaxInput(e.target.value)}
+                  />
+                </div>
               </div>
               <DialogFooter>
                 <Button variant="outline" onClick={() => setTaxDialogOpen(false)} disabled={savingTax}>Cancelar</Button>
@@ -919,9 +913,9 @@ export default function ClientePricing() {
               </DialogHeader>
 
               <div className="space-y-3">
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-3 gap-3">
                   <div className="space-y-1">
-                    <Label htmlFor="cost" className="text-xs">Custo (R$)</Label>
+                    <Label htmlFor="cost" className="text-[10px] uppercase font-bold text-slate-500">Custo UN (R$)</Label>
                     <Input
                       id="cost"
                       type="number"
@@ -929,11 +923,23 @@ export default function ClientePricing() {
                       value={pricingCost}
                       onChange={(e) => setPricingCost(e.target.value)}
                       placeholder="0.00"
-                      className="h-9"
+                      className="h-9 font-bold"
                     />
                   </div>
                   <div className="space-y-1">
-                    <Label htmlFor="price" className="text-xs">Preço de Venda (R$)</Label>
+                    <Label htmlFor="extraCost" className="text-[10px] uppercase font-bold text-slate-500">Extra (R$)</Label>
+                    <Input
+                      id="extraCost"
+                      type="number"
+                      step="0.01"
+                      value={pricingExtraCost}
+                      onChange={(e) => setPricingExtraCost(e.target.value)}
+                      placeholder="0.00"
+                      className="h-9 font-bold border-orange-100 focus:ring-orange-500"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="price" className="text-[10px] uppercase font-bold text-slate-500">Venda (R$)</Label>
                     <Input
                       id="price"
                       type="number"
@@ -941,7 +947,7 @@ export default function ClientePricing() {
                       value={pricingFinalPrice}
                       onChange={(e) => setPricingFinalPrice(e.target.value)}
                       placeholder="0.00"
-                      className="h-9"
+                      className="h-9 font-bold border-blue-100 focus:ring-blue-500"
                     />
                   </div>
                 </div>
@@ -966,26 +972,30 @@ export default function ClientePricing() {
                     {/* Custos Section */}
                     <div className="space-y-1 p-3 rounded-lg bg-muted/50">
                       <div className="flex justify-between items-center text-xs">
-                        <span className="text-muted-foreground">Custo do produto</span>
-                        <span className="font-medium">R$ {parseFloat(pricingCost).toFixed(2)}</span>
+                        <span className="text-muted-foreground font-medium">Custo do produto</span>
+                        <span className="font-bold">R$ {parseFloat(pricingCost).toFixed(2)}</span>
                       </div>
                       <div className="flex justify-between items-center text-xs">
-                        <span className="text-muted-foreground">Taxa ML</span>
-                        <span className="font-medium">R$ {pricingResult.ml_fee?.toFixed(2) || '0.00'}</span>
+                        <span className="text-muted-foreground font-medium">Custo Extra</span>
+                        <span className="font-bold text-orange-600">R$ {parseFloat(pricingExtraCost || "0").toFixed(2)}</span>
                       </div>
                       <div className="flex justify-between items-center text-xs">
-                        <span className="text-muted-foreground">Imposto ({currentAccount?.tax_rate || 0}%)</span>
-                        <span className="font-medium">R$ {pricingResult.tax_amount?.toFixed(2) || '0.00'}</span>
+                        <span className="text-muted-foreground font-medium">Taxa ML</span>
+                        <span className="font-bold">R$ {pricingResult.ml_fee?.toFixed(2) || '0.00'}</span>
                       </div>
                       <div className="flex justify-between items-center text-xs">
-                        <span className="text-muted-foreground">Frete</span>
-                        <span className="font-medium">R$ {pricingResult.shipping_cost?.toFixed(2) || '0.00'}</span>
+                        <span className="text-muted-foreground font-medium">Imposto ({currentAccount?.tax_rate || 0}%)</span>
+                        <span className="font-bold">R$ {pricingResult.tax_amount?.toFixed(2) || '0.00'}</span>
+                      </div>
+                      <div className="flex justify-between items-center text-xs">
+                        <span className="text-muted-foreground font-medium">Frete</span>
+                        <span className="font-bold">R$ {pricingResult.shipping_cost?.toFixed(2) || '0.00'}</span>
                       </div>
                       <div className="border-t pt-1.5 mt-1.5">
                         <div className="flex justify-between items-center">
                           <span className="text-sm font-semibold text-destructive">Custos totais</span>
                           <span className="font-bold text-destructive">
-                            R$ {(parseFloat(pricingCost) + (pricingResult.ml_fee || 0) + (pricingResult.tax_amount || 0) + (pricingResult.shipping_cost || 0)).toFixed(2)}
+                            R$ {(parseFloat(pricingCost) + parseFloat(pricingExtraCost || "0") + (pricingResult.ml_fee || 0) + (pricingResult.tax_amount || 0) + (pricingResult.shipping_cost || 0)).toFixed(2)}
                           </span>
                         </div>
                       </div>

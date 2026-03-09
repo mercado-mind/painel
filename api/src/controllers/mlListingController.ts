@@ -324,7 +324,7 @@ export class MLListingController {
 
     /**
      * GET /api/ml/listings/performance/:itemId
-     * Busca a qualidade de um anúncio
+     * Busca a qualidade de um anúncio (Prioriza Cache)
      */
     async getItemPerformance(req: AuthenticatedRequest, res: Response) {
         try {
@@ -336,8 +336,36 @@ export class MLListingController {
                 return res.status(400).json({ error: "owner_id e itemId são obrigatórios" });
             }
 
-            const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
+            // 1. Tentar buscar do Cache primeiro
+            const { supabase } = await import("../config/supabase");
+            const { data: cacheData } = await supabase
+                .from('ml_item_health_cache')
+                .select('*')
+                .eq('owner_id', ownerId)
+                .eq('item_id', itemId)
+                .single();
 
+            if (cacheData) {
+                // Formatar para manter compatibilidade com o que o front espera (Bucket structure básica)
+                return res.json({
+                    id: itemId,
+                    score: cacheData.health_score,
+                    level: cacheData.health_level,
+                    is_cached: true,
+                    last_updated: cacheData.last_updated,
+                    buckets: [
+                        {
+                            variables: cacheData.health_pending_titles.map((title: string) => ({
+                                title,
+                                status: 'PENDING'
+                            }))
+                        }
+                    ]
+                });
+            }
+
+            // 2. Fallback: API Real se não houver cache
+            const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
             const response = await axios.get(`https://api.mercadolibre.com/item/${itemId}/performance`, {
                 headers: { Authorization: `Bearer ${accessToken}` }
             });
@@ -355,7 +383,7 @@ export class MLListingController {
 
     /**
      * GET /api/ml/listings/experience/:itemId
-     * Busca a experiência de compra de um anúncio
+     * Busca a experiência de compra de um anúncio (Prioriza Cache)
      */
     async getItemExperience(req: AuthenticatedRequest, res: Response) {
         try {
@@ -367,8 +395,38 @@ export class MLListingController {
                 return res.status(400).json({ error: "owner_id e itemId são obrigatórios" });
             }
 
-            const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
+            // 1. Tentar buscar do Cache primeiro
+            const { supabase } = await import("../config/supabase");
+            const { data: cacheData } = await supabase
+                .from('ml_item_health_cache')
+                .select('*')
+                .eq('owner_id', ownerId)
+                .eq('item_id', itemId)
+                .single();
 
+            if (cacheData && cacheData.experience_color) {
+                return res.json({
+                    id: itemId,
+                    is_cached: true,
+                    last_updated: cacheData.last_updated,
+                    reputation: {
+                        color: cacheData.experience_color,
+                        value: cacheData.experience_value
+                    },
+                    metrics_details: {
+                        problems: [
+                            {
+                                level_three: {
+                                    title: { text: cacheData.experience_summary }
+                                }
+                            }
+                        ]
+                    }
+                });
+            }
+
+            // 2. Fallback: API Real se não houver cache
+            const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
             const response = await axios.get(`https://api.mercadolibre.com/reputation/items/${itemId}/purchase_experience/integrators`, {
                 headers: { Authorization: `Bearer ${accessToken}` }
             });

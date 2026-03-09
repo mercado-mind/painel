@@ -115,7 +115,7 @@ export class MLPriceController {
     async calculatePricing(req: AuthenticatedRequest, res: Response) {
         try {
             const userId = req.user!.id;
-            const { owner_id, item_id, promotional_price, cost_price } = req.body;
+            const { owner_id, item_id, promotional_price, cost_price, extra_cost } = req.body;
 
             if (!owner_id || !item_id || promotional_price === undefined || cost_price === undefined) {
                 return res.status(400).json({ error: 'owner_id, item_id, promotional_price e cost_price são obrigatórios' });
@@ -128,7 +128,8 @@ export class MLPriceController {
                 owner_id,
                 item_id,
                 parseFloat(promotional_price),
-                parseFloat(cost_price)
+                parseFloat(cost_price),
+                parseFloat(extra_cost || 0)
             );
 
             return res.json(result);

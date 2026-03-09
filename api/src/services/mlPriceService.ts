@@ -160,7 +160,7 @@ export class MLPriceService {
     /**
      * Calcula a precificação individual de um item (Migrado da Edge Function)
      */
-    static async calculatePricing(userId: string, ownerId: string, itemId: string, promotionalPrice: number, costPrice: number) {
+    static async calculatePricing(userId: string, ownerId: string, itemId: string, promotionalPrice: number, costPrice: number, extraCost: number = 0) {
         const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken(userId, ownerId);
 
         // 1. Buscar detalhes do item e alíquota
@@ -189,7 +189,7 @@ export class MLPriceService {
         // Prioridade para tax_rate: token > account > 0
         const taxRate = tokenResponse.data?.tax_rate ?? accountResponse.data?.tax_rate ?? 0;
 
-        console.log(`[MLPriceService] Dados iniciais: Item=${itemId}, Category=${categoryId}, ListingType=${listingTypeId}, TaxRate=${taxRate}, Price=${promotionalPrice}, FreeShipping=${isFreeShipping}`);
+        console.log(`[MLPriceService] Dados iniciais: Item=${itemId}, Category=${categoryId}, ListingType=${listingTypeId}, TaxRate=${taxRate}, Price=${promotionalPrice}, FreeShipping=${isFreeShipping}, ExtraCost=${extraCost}`);
 
         // 2. Buscar taxas do Mercado Livre (Listing Prices API)
         const feesResponse = await axios.get(
@@ -264,8 +264,8 @@ export class MLPriceService {
         // 5. Calcular Impostos
         const taxAmount = (promotionalPrice * taxRate) / 100;
 
-        // 6. Calcular Lucro
-        const totalCosts = (costPrice || 0) + mlFeeAmount + taxAmount + shippingCost;
+        // 6. Calcular Lucro (Incluindo custo extra)
+        const totalCosts = (costPrice || 0) + mlFeeAmount + taxAmount + shippingCost + extraCost;
         const profit = promotionalPrice - totalCosts;
         const profitMargin = promotionalPrice > 0 ? (profit / promotionalPrice) * 100 : 0;
 
@@ -277,6 +277,7 @@ export class MLPriceService {
             ml_fee: parseFloat(mlFeeAmount.toFixed(2)),
             tax_rate: taxRate,
             tax_amount: parseFloat(taxAmount.toFixed(2)),
+            extra_cost: extraCost,
             shipping_cost: parseFloat(shippingCost.toFixed(2)),
             shipping_data: shippingRawData,
             profit: parseFloat(profit.toFixed(2)),
@@ -311,7 +312,7 @@ export class MLPriceService {
                 for (const itemId of itemIds) {
                     try {
                         // 1. Calcular precificação completa (busca taxas e frete do ML)
-                        const calculated = await this.calculatePricing(userId, ownerId, itemId, item.final_price, item.cost_price);
+                        const calculated = await this.calculatePricing(userId, ownerId, itemId, item.final_price, item.cost_price, item.extra_cost || 0);
 
                         // 2. Salvar no Banco (item_pricing) com todas as métricas preenchidas
                         const { error: upsertError } = await supabase
@@ -320,6 +321,7 @@ export class MLPriceService {
                                 owner_id: ownerId,
                                 item_id: itemId,
                                 cost_price: calculated.cost_price,
+                                extra_cost: calculated.extra_cost,
                                 final_price: calculated.promotional_price,
                                 ml_fee: calculated.ml_fee,
                                 shipping_cost: calculated.shipping_cost,
@@ -355,18 +357,19 @@ export class MLPriceService {
      * 3. Atualiza no banco local (item_pricing)
      */
     static async updateListingPrice(userId: string, ownerId: string, itemId: string, newPrice: number) {
-        // 1. Buscar item_pricing atual para pegar o custo
+        // 1. Buscar item_pricing atual para pegar o custo e custo extra
         const { data: currentPricing } = await supabase
             .from('item_pricing')
-            .select('cost_price')
+            .select('cost_price, extra_cost')
             .eq('owner_id', ownerId)
             .eq('item_id', itemId)
-            .maybeSingle(); // Use maybeSingle to avoid errors if not found
+            .maybeSingle();
 
         const costPrice = currentPricing?.cost_price || 0;
+        const extraCost = currentPricing?.extra_cost || 0;
 
         // 2. Calcular novas métricas
-        const calculated = await this.calculatePricing(userId, ownerId, itemId, newPrice, costPrice);
+        const calculated = await this.calculatePricing(userId, ownerId, itemId, newPrice, costPrice, extraCost);
 
         // 3. Salvar no Banco (item_pricing) PRIMEIRO
         // Assim garantimos que o custo/margem calculados fiquem salvos mesmo se o ML bloquear o preço
@@ -376,6 +379,7 @@ export class MLPriceService {
                 owner_id: ownerId,
                 item_id: itemId,
                 cost_price: calculated.cost_price,
+                extra_cost: calculated.extra_cost,
                 final_price: calculated.promotional_price,
                 ml_fee: calculated.ml_fee,
                 shipping_cost: calculated.shipping_cost,
@@ -449,7 +453,8 @@ export class MLPriceService {
                         ownerId,
                         item.item_id,
                         Number(item.final_price),
-                        Number(item.cost_price)
+                        Number(item.cost_price),
+                        Number(item.extra_cost || 0)
                     );
 
                     return {
@@ -462,6 +467,7 @@ export class MLPriceService {
                         tax_amount: calculated.tax_amount,
                         profit: calculated.profit,
                         profit_margin: calculated.profit_margin,
+                        extra_cost: calculated.extra_cost,
                         updated_at: new Date().toISOString()
                     };
                 } catch (err) {

@@ -1,5 +1,6 @@
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
+import { AuthProvider } from "./hooks/useAuth";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
@@ -36,34 +37,36 @@ const App = () => (
       <Toaster />
       <Sonner />
       <BrowserRouter>
-        <Layout>
-          <Routes>
-            <Route path="/" element={<Index />} />
-            <Route path="/login" element={<Login />} />
-            <Route path="/admin" element={<Admin />} />
-            <Route path="/dashboard" element={<Dashboard />} />
-            <Route path="/metrics" element={<Metrics />} />
-            <Route path="/pricing" element={<ClientePricing />} />
-            <Route path="/overview" element={<ClienteOverview />} />
-            <Route path="/log" element={<Log />} />
-            <Route path="/autorizar-ml" element={<AutorizarML />} />
-            <Route path="/forgot-password" element={<ForgotPassword />} />
-            <Route path="/reset-password" element={<ResetPassword />} />
-            <Route path="/obrigado" element={<Obrigado />} />
-            <Route path="/mlb/callback" element={<MlbCallback />} />
-            <Route path="/planos" element={<PlanosAcao />} />
-            <Route path="/planos/config" element={<PlanStructure />} />
-            <Route path="/planos/templates" element={<Templates />} />
-            <Route path="/planos/templates/novo" element={<TemplateEditor />} />
-            <Route path="/planos/templates/:id" element={<TemplateEditor />} />
-            <Route path="/planos/:id" element={<PlanEditor />} />
-            <Route path="/pesquisa-mercado/:id" element={<MarketResearchDetails />} />
-            <Route path="/settings" element={<Settings />} />
-            <Route path="/checkout" element={<Checkout />} />
-            {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
-            <Route path="*" element={<NotFound />} />
-          </Routes>
-        </Layout>
+        <AuthProvider>
+          <Layout>
+            <Routes>
+              <Route path="/" element={<Index />} />
+              <Route path="/login" element={<Login />} />
+              <Route path="/admin" element={<Admin />} />
+              <Route path="/dashboard" element={<Dashboard />} />
+              <Route path="/metrics" element={<Metrics />} />
+              <Route path="/pricing" element={<ClientePricing />} />
+              <Route path="/overview" element={<ClienteOverview />} />
+              <Route path="/log" element={<Log />} />
+              <Route path="/autorizar-ml" element={<AutorizarML />} />
+              <Route path="/forgot-password" element={<ForgotPassword />} />
+              <Route path="/reset-password" element={<ResetPassword />} />
+              <Route path="/obrigado" element={<Obrigado />} />
+              <Route path="/mlb/callback" element={<MlbCallback />} />
+              <Route path="/planos" element={<PlanosAcao />} />
+              <Route path="/planos/config" element={<PlanStructure />} />
+              <Route path="/planos/templates" element={<Templates />} />
+              <Route path="/planos/templates/novo" element={<TemplateEditor />} />
+              <Route path="/planos/templates/:id" element={<TemplateEditor />} />
+              <Route path="/planos/:id" element={<PlanEditor />} />
+              <Route path="/pesquisa-mercado/:id" element={<MarketResearchDetails />} />
+              <Route path="/settings" element={<Settings />} />
+              <Route path="/checkout" element={<Checkout />} />
+              {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
+              <Route path="*" element={<NotFound />} />
+            </Routes>
+          </Layout>
+        </AuthProvider>
       </BrowserRouter>
     </TooltipProvider>
   </QueryClientProvider>

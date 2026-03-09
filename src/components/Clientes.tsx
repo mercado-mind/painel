@@ -62,7 +62,7 @@ export function Clientes() {
   const [editReuniones, setEditReuniones] = useState("");
   const [editAnuncios, setEditAnuncios] = useState("");
   const [editPesquisaMercado, setEditPesquisaMercado] = useState("");
-  const [editPlano, setEditPlano] = useState("Pro");
+  const [editPlano, setEditPlano] = useState("Gestão");
   const [editFormatContrat, setEditFormatContrat] = useState("mensal");
   const [editDataInicio, setEditDataInicio] = useState("");
   const [editDataConclusao, setEditDataConclusao] = useState("");
@@ -120,7 +120,7 @@ export function Clientes() {
     setEditReuniones(client.reunioes?.toString() || "0");
     setEditAnuncios(client.anuncios?.toString() || "0");
     setEditPesquisaMercado(client.pesquisa_mercado?.toString() || "0");
-    setEditPlano(client.plano || "Pro");
+    setEditPlano(client.plano || "Gestão");
     setEditFormatContrat(client.format_contrat || "mensal");
     setEditDataInicio(client.data_inicio || "");
     setEditDataConclusao(client.data_conclusao || "");
@@ -603,7 +603,7 @@ export function Clientes() {
                 className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
                 disabled={saving}
               >
-                <option value="Pro">Pro</option>
+                <option value="Gestão">Gestão</option>
                 <option value="Publicidade">Publicidade</option>
                 <option value="Pesquisa de mercado">Pesquisa de mercado</option>
               </select>

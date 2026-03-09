@@ -44,6 +44,7 @@ router.use(authenticateUser);
 
 // Alertas do robô (precisa de auth pois é do frontend do cliente)
 router.get("/robot/alerts", (req, res) => robotController.getAlerts(req, res));
+router.patch("/robot/alerts/:id", (req, res) => robotController.markAlertRead(req, res));
 
 // Rota de Métricas
 router.get("/metrics", (req, res) => metricsController.getMetrics(req as AuthenticatedRequest, res));

@@ -58,30 +58,16 @@ const fetchRealPrices = async (items: ListingItem[], ownerId: string) => {
   }
 };
 
-export const usePricingCache = (userId: string | null, role: any, enabled: boolean = true, ownerId?: string | null) => {
+export const usePricingCache = (userId: string | null, roleData: any, enabled: boolean = true, ownerId?: string | null) => {
   const queryClient = useQueryClient(); // Keep queryClient for invalidate/refetch
+  const role = roleData?.role || null;
 
   const query = useQuery<PricingData | null>({
     queryKey: ["pricing", userId, role, ownerId],
     queryFn: async (): Promise<PricingData | null> => {
       if (!userId) return null;
 
-      let linkedOwnerId: string | null = ownerId || null;
-
-      if (!linkedOwnerId && (role === "cliente" || role === "cliente_asaas")) {
-        const { data: roleData, error: roleError } = await supabase
-          .from('user_roles')
-          .select('linked_owner_id')
-          .eq('user_id', userId)
-          .in('role', ['cliente', 'cliente_asaas'] as any)
-          .single();
-
-        if (roleError || !roleData?.linked_owner_id) {
-          console.error("Error fetching linked owner ID:", roleError);
-          return null;
-        }
-        linkedOwnerId = roleData.linked_owner_id;
-      }
+      let linkedOwnerId: string | null = ownerId || (roleData?.linked_owner_id as string) || null;
 
       if (!linkedOwnerId) return null;
 
@@ -134,7 +120,7 @@ export const usePricingCache = (userId: string | null, role: any, enabled: boole
       const cached = localStorage.getItem(`pricing_cache_${userId}`);
       return cached ? JSON.parse(cached) : undefined;
     },
-    enabled: enabled && !!userId && (!!ownerId || role === "cliente" || role === "cliente_asaas"),
+    enabled: enabled && !!userId && (!!ownerId || role === "cliente" || role === "cliente_saas"),
     staleTime: 30 * 60 * 1000, // 30 minutes - Prevent constant reloading when changing pages
     gcTime: 60 * 60 * 1000, // 60 minutes
     retry: 1,

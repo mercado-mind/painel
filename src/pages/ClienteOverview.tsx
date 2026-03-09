@@ -42,7 +42,7 @@ const bucketLabel = (key: string) => {
 };
 
 export default function ClienteOverview() {
-    const { user, role, tier, loading: authLoading, signOut } = useAuth();
+    const { user, role, roleData, tier, loading: authLoading, signOut } = useAuth();
     const [showUpgradeModal, setShowUpgradeModal] = useState(false);
     const [upgradeFeature, setUpgradeFeature] = useState<string | undefined>();
     const navigate = useNavigate();
@@ -58,15 +58,15 @@ export default function ClienteOverview() {
     // Reuse existing cache hooks
     const { data: pricingData, isLoading: pricingLoading, refetchPricing } = usePricingCache(
         user?.id || null,
-        role,
+        roleData,
         true,
         effectiveOwnerId
     );
 
     const { data: dashboardData, isLoading: dashboardLoading } = useDashboardCache(
         user?.id || null,
-        role,
-        (role === "cliente" || role === "cliente_asaas" || !!effectiveOwnerId),
+        roleData,
+        (role === "cliente" || role === "cliente_saas" || !!effectiveOwnerId),
         effectiveOwnerId
     );
 
@@ -81,14 +81,14 @@ export default function ClienteOverview() {
         role,
         pricingData?.listings || [],
         pricingData?.linkedOwnerId || null,
-        role === "cliente" || role === "cliente_asaas"
+        role === "cliente" || role === "cliente_saas"
     );
 
     // Robot alerts (using cache)
-    const { data: robotAlerts = [], isLoading: robotLoading } = useRobotAlertsCache(
+    const { data: robotAlerts = [], isLoading: robotLoading, markAlertAsRead } = useRobotAlertsCache(
         user?.id || null,
         role,
-        role === "cliente" || role === "cliente_asaas"
+        role === "cliente" || role === "cliente_saas"
     );
 
     // Dialog state for quality detail
@@ -96,10 +96,11 @@ export default function ClienteOverview() {
 
     // Dialog state for robot alert detail
     const [selectedRobotAlert, setSelectedRobotAlert] = useState<any | null>(null);
+    const [dismissingAlert, setDismissingAlert] = useState(false);
 
     // Only clientes
     useEffect(() => {
-        if (!authLoading && role !== "cliente" && role !== "cliente_asaas" && role !== "admin" && role !== "funcionario") {
+        if (!authLoading && role !== "cliente" && role !== "cliente_saas" && role !== "admin" && role !== "funcionario") {
             navigate("/");
         }
     }, [authLoading, role, navigate]);
@@ -137,7 +138,8 @@ export default function ClienteOverview() {
 
     // Derived data
     const listings = pricingData?.listings || [];
-    const lowStockItems = listings.filter((l) => (l.available_quantity || 0) < 5 && l.status === "active");
+    const stockThreshold = pricingData?.currentAccount?.low_stock_threshold ?? 5;
+    const lowStockItems = listings.filter((l) => (l.available_quantity || 0) < stockThreshold && l.status === "active");
 
     // Task counts from dashboard
     const tasks = dashboardData?.tasks || [];
@@ -251,7 +253,7 @@ export default function ClienteOverview() {
                                         <p className={`text-2xl font-black ${lowStockItems.length > 0 ? 'text-red-600' : 'text-slate-900'}`}>
                                             {lowStockItems.length}
                                         </p>
-                                        <p className="text-xs font-medium text-slate-500 mt-0.5">Estoque Baixo (&lt; 5)</p>
+                                        <p className="text-xs font-medium text-slate-500 mt-0.5">Estoque Baixo (&lt; {stockThreshold})</p>
                                     </CardContent>
                                 </Card>
 
@@ -662,22 +664,55 @@ export default function ClienteOverview() {
                                     </div>
 
                                     {/* Action Buttons */}
-                                    <div className="flex gap-3 pt-1">
-                                        <Button
-                                            className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold h-10 text-xs"
-                                            onClick={() => {
-                                                navigate(`/pricing?itemId=${selectedRobotAlert.mlb_id}`);
-                                                setSelectedRobotAlert(null);
-                                            }}
-                                        >
-                                            Ir para Meus Anúncios
-                                        </Button>
+                                    <div className="flex flex-col gap-2 pt-1">
+                                        <div className="flex gap-3">
+                                            <Button
+                                                className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold h-10 text-xs"
+                                                onClick={() => {
+                                                    navigate(`/pricing?itemId=${selectedRobotAlert.mlb_id}`);
+                                                    setSelectedRobotAlert(null);
+                                                }}
+                                            >
+                                                Ir para Meus Anúncios
+                                            </Button>
+                                            <Button
+                                                variant="outline"
+                                                className="flex-1 font-bold h-10 border-slate-200 text-slate-600 text-xs"
+                                                onClick={() => setSelectedRobotAlert(null)}
+                                            >
+                                                Entendi
+                                            </Button>
+                                        </div>
                                         <Button
                                             variant="outline"
-                                            className="flex-1 font-bold h-10 border-slate-200 text-slate-600 text-xs"
-                                            onClick={() => setSelectedRobotAlert(null)}
+                                            className="w-full font-bold h-10 border-emerald-200 text-emerald-700 hover:bg-emerald-50 hover:border-emerald-300 text-xs gap-2"
+                                            disabled={dismissingAlert}
+                                            onClick={async () => {
+                                                try {
+                                                    setDismissingAlert(true);
+                                                    await markAlertAsRead(selectedRobotAlert.id);
+                                                    toast({
+                                                        title: "Alerta concluído",
+                                                        description: "O alerta foi marcado como concluído e não aparecerá mais.",
+                                                    });
+                                                    setSelectedRobotAlert(null);
+                                                } catch (err) {
+                                                    toast({
+                                                        title: "Erro",
+                                                        description: "Não foi possível concluir o alerta. Tente novamente.",
+                                                        variant: "destructive",
+                                                    });
+                                                } finally {
+                                                    setDismissingAlert(false);
+                                                }
+                                            }}
                                         >
-                                            Entendi
+                                            {dismissingAlert ? (
+                                                <Loader2 className="h-4 w-4 animate-spin" />
+                                            ) : (
+                                                <CheckCircle2 className="h-4 w-4" />
+                                            )}
+                                            {dismissingAlert ? 'Concluindo...' : 'Marcar como Concluído'}
                                         </Button>
                                     </div>
                                 </div>

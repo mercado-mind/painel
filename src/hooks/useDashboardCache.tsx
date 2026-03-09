@@ -54,30 +54,16 @@ interface DashboardData {
   demandaGeraisListId: string | null;
 }
 
-export const useDashboardCache = (userId: string | null, role: any, enabled: boolean = true, ownerId?: string | null) => {
+export const useDashboardCache = (userId: string | null, roleData: any, enabled: boolean = true, ownerId?: string | null) => {
   const queryClient = useQueryClient();
+  const role = roleData?.role || null;
 
   const query = useQuery<DashboardData | null>({
     queryKey: ["dashboard", userId, role, ownerId],
     queryFn: async (): Promise<DashboardData | null> => {
       if (!userId) return null;
 
-      let linkedOwnerId: string | null = ownerId || null;
-
-      if (!linkedOwnerId && (role === "cliente" || role === "cliente_asaas")) {
-        const { data: roleData, error: roleError } = await supabase
-          .from('user_roles')
-          .select('linked_owner_id')
-          .eq('user_id', userId)
-          .in('role', ['cliente', 'cliente_asaas'] as any)
-          .single();
-
-        if (roleError || !roleData?.linked_owner_id) {
-          console.error("Error fetching linked owner ID:", roleError);
-          return null;
-        }
-        linkedOwnerId = roleData.linked_owner_id;
-      }
+      let linkedOwnerId: string | null = ownerId || (roleData?.linked_owner_id as string) || null;
 
       if (!linkedOwnerId) return null;
 
@@ -157,7 +143,7 @@ export const useDashboardCache = (userId: string | null, role: any, enabled: boo
       const cached = localStorage.getItem(`dashboard_cache_${userId}`);
       return cached ? JSON.parse(cached) : undefined;
     },
-    enabled: enabled && !!userId && (!!ownerId || role === "cliente" || role === "cliente_asaas"),
+    enabled: enabled && !!userId && (!!ownerId || role === "cliente" || role === "cliente_saas"),
     staleTime: 15 * 60 * 1000, // 15 minutes
     gcTime: 30 * 60 * 1000, // 30 minutes
     retry: 1,

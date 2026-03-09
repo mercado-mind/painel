@@ -41,8 +41,8 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId: propOwnerId, 
 
   useEffect(() => {
     const checkAuthAndFetch = async () => {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (session) {
+      const sessionStr = localStorage.getItem('mm_session');
+      if (sessionStr) {
         fetchAccounts();
       } else {
         setLoading(false);
@@ -55,7 +55,8 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId: propOwnerId, 
   useEffect(() => {
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        fetchAccounts();
+        const sessionStr = localStorage.getItem('mm_session');
+        if (sessionStr) fetchAccounts();
       }
     };
 
@@ -75,8 +76,8 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId: propOwnerId, 
 
   const fetchAccounts = async () => {
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) {
+      const sessionStr = localStorage.getItem('mm_session');
+      if (!sessionStr) {
         setAccounts([]);
         setLoading(false);
         return;
@@ -89,8 +90,8 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId: propOwnerId, 
       setAccounts(accounts);
 
       // Se houver contas e nenhuma selecionada, seleciona a primeira
-      if (accounts.length > 0 && !currentOwnerId) {
-        onAccountChange(accounts[0].owner_id);
+      if (accounts.length > 0 && !currentOwnerId && handleChange) {
+        handleChange(accounts[0].owner_id);
       }
     } catch (error: any) {
       if (

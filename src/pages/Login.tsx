@@ -20,21 +20,30 @@ export default function Login() {
 
   useEffect(() => {
     const checkAuth = async () => {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (session) {
-        const { data: roleData } = await supabase
-          .from("user_roles")
-          .select("role")
-          .eq("user_id", session.user.id)
-          .single();
+      const sessionStr = localStorage.getItem('mm_session');
+      if (!sessionStr) return;
 
-        if (roleData?.role === "admin" || roleData?.role === "funcionario") {
-          navigate("/");
-        } else if (roleData?.role === "cliente" || roleData?.role === "cliente_asaas") {
-          navigate("/pricing");
+      try {
+        const session = JSON.parse(sessionStr);
+        const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
+        const response = await fetch(`${apiUrl}/api/auth/me`, {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`
+          }
+        });
+
+        if (response.ok) {
+          const data = await response.json();
+          const roleData = data.roleData;
+
+          if (roleData?.role === "admin" || roleData?.role === "funcionario") {
+            navigate("/");
+          } else if (roleData?.role === "cliente" || roleData?.role === "cliente_saas") {
+            navigate("/pricing");
+          }
         }
+      } catch (error) {
+        console.error("Erro ao verificar sessão no backend:", error);
       }
     };
     checkAuth();
@@ -46,51 +55,43 @@ export default function Login() {
 
     try {
       const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
-
       const response = await fetch(`${apiUrl}/api/auth/login`, {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ email, password })
+        body: JSON.stringify({ email, password }),
       });
+
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.error || "Erro ao fazer login");
+      }
 
       const data = await response.json();
 
-      if (!response.ok) {
-        throw new Error(data.error || "Erro ao fazer login");
-      }
-
       if (data.session) {
-        const { error: sessionError } = await supabase.auth.setSession({
-          access_token: data.session.access_token,
-          refresh_token: data.session.refresh_token,
-        });
-        if (sessionError) console.error("Erro ao setar sessão local:", sessionError);
+        // Salva a sessão no formato manual para evitar chamadas do Supabase SDK
+        localStorage.setItem('mm_session', JSON.stringify(data.session));
       }
 
-      if (data.user) {
-        const { data: roleData, error: roleError } = await supabase
-          .from("user_roles")
-          .select("role, user_name")
-          .eq("user_id", data.user.id)
-          .single();
+      const roleData = data.roleData;
 
-        if (roleError || !roleData) {
-          await supabase.auth.signOut();
-          toast.error("Usuário sem permissão de acesso");
-          return;
-        }
-
-        toast.success("Login realizado com sucesso!");
-
-        if (roleData.role === "admin" || roleData.role === "funcionario") {
-          navigate("/");
-        } else if (roleData.role === "cliente" || roleData.role === "cliente_asaas") {
-          navigate("/pricing");
-        }
+      if (roleData?.is_active === false && roleData.role !== 'admin') {
+        toast.error("Sua conta está inativa. Entre em contato com o suporte.");
+        return;
       }
+
+      if (roleData?.role === "admin" || roleData?.role === "funcionario") {
+        navigate("/");
+      } else if (roleData?.role === "cliente" || roleData?.role === "cliente_saas") {
+        navigate("/pricing");
+      } else {
+        toast.error("Você não tem permissão para acessar o painel.");
+      }
+
     } catch (error: any) {
+      console.error("Erro no login:", error);
       toast.error(error.message || "Erro ao fazer login");
     } finally {
       setLoading(false);

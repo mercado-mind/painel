@@ -23,9 +23,10 @@ export class MLMetricsController {
                 .single();
 
             const isStaff = roleData?.role === 'admin' || roleData?.role === 'funcionario';
+            const isAnyClient = roleData?.role === 'cliente' || roleData?.role === 'cliente_saas';
 
             // se for cliente, ele SÓ pode ver as contas vinculadas a ele
-            if (roleData?.role === 'cliente') {
+            if (isAnyClient) {
                 if (!roleData.linked_owner_id) {
                     return res.status(403).json({ error: "Você não tem nenhuma conta vinculada." });
                 }
@@ -91,7 +92,7 @@ export class MLMetricsController {
                 .eq('user_id', req.user!.id)
                 .single();
 
-            if (roleData?.role === 'cliente') {
+            if (roleData?.role === 'cliente' || roleData?.role === 'cliente_saas') {
                 if (!roleData.linked_owner_id) {
                     return res.status(403).json({ error: "Acesso negado." });
                 }

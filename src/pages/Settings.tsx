@@ -21,7 +21,8 @@ import {
     Wallet,
     Calendar,
     Download,
-    CreditCard as CardIcon
+    CreditCard as CardIcon,
+    Package
 } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
@@ -50,6 +51,10 @@ interface MLAccount {
     ml_user_data: any;
     client_name?: string | null;
     tax_rate?: number | null;
+    health_threshold?: number | null;
+    experience_threshold?: number | null;
+    low_stock_threshold?: number | null;
+    is_robot_active?: boolean;
 }
 
 export default function Settings() {
@@ -63,6 +68,8 @@ export default function Settings() {
     const [loadingBilling, setLoadingBilling] = useState(false);
     const [isUpdatingCard, setIsUpdatingCard] = useState(false);
     const [isCancellationModalOpen, setIsCancellationModalOpen] = useState(false);
+    const [savingConfig, setSavingConfig] = useState<string | null>(null);
+    const [accountConfigs, setAccountConfigs] = useState<Record<string, any>>({});
     const [cardFormData, setCardFormData] = useState({
         name: "",
         cpfCnpj: "",
@@ -109,12 +116,20 @@ export default function Settings() {
             const accountsList = data?.accounts || [];
             setAccounts(accountsList);
 
-            // Initialize tax rates state
+            // Initialize tax rates and configs state
             const rates: Record<string, string> = {};
-            accountsList.forEach((acc: MLAccount) => {
+            const configs: Record<string, any> = {};
+            accountsList.forEach((acc: any) => {
                 rates[acc.owner_id] = (acc.tax_rate ?? 0).toString();
+                configs[acc.owner_id] = {
+                    health_threshold: acc.health_threshold ?? 60,
+                    experience_threshold: acc.experience_threshold ?? 100,
+                    low_stock_threshold: acc.low_stock_threshold ?? 5,
+                    is_robot_active: acc.is_robot_active ?? true
+                };
             });
             setTaxRates(rates);
+            setAccountConfigs(configs);
         } catch (error) {
             console.error("Error fetching accounts:", error);
             toast({
@@ -155,6 +170,7 @@ export default function Settings() {
 
     const handleUpdateTaxRate = async (ownerId: string) => {
         const value = parseFloat(taxRates[ownerId]?.replace(',', '.') || '0');
+
         if (Number.isNaN(value) || value < 0 || value > 100) {
             toast({
                 title: "Valor inválido",
@@ -183,6 +199,30 @@ export default function Settings() {
             });
         } finally {
             setSavingTax(null);
+        }
+    };
+
+    const handleUpdateAccountConfig = async (ownerId: string) => {
+        const config = accountConfigs[ownerId];
+        try {
+            setSavingConfig(ownerId);
+            await apiPut('/api/auth/update-client', {
+                owner_id: ownerId,
+                ...config
+            });
+
+            toast({
+                title: "Configuração Salva",
+                description: "As preferências da conta foram atualizadas",
+            });
+        } catch (error: any) {
+            toast({
+                title: "Erro ao salvar",
+                description: error.message,
+                variant: "destructive",
+            });
+        } finally {
+            setSavingConfig(null);
         }
     };
 
@@ -417,33 +457,111 @@ export default function Settings() {
                                                 </Button>
                                             </div>
 
-                                            <div className="pt-4 border-t border-slate-50 flex flex-col md:flex-row md:items-end gap-4">
-                                                <div className="flex-1 space-y-1.5">
-                                                    <div className="flex items-center gap-2">
-                                                        <Percent className="h-3.5 w-3.5 text-slate-400" />
-                                                        <Label className="text-slate-500 text-[11px] font-black uppercase tracking-wider">Alíquota de Imposto (%)</Label>
-                                                    </div>
-                                                    <div className="flex gap-2">
+                                            <div className="pt-4 border-t border-slate-50 space-y-6">
+                                                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                                                    {/* Alíquota de Imposto */}
+                                                    <div className="space-y-1.5">
+                                                        <div className="flex items-center gap-2">
+                                                            <Percent className="h-3.5 w-3.5 text-slate-400" />
+                                                            <Label className="text-slate-500 text-[11px] font-black uppercase tracking-wider">Imposto (%)</Label>
+                                                        </div>
                                                         <Input
                                                             value={account?.owner_id ? (taxRates[account.owner_id] || "") : ""}
                                                             onChange={(e) => account?.owner_id && setTaxRates(prev => ({ ...prev, [account.owner_id]: e.target.value }))}
-                                                            className="max-w-[150px] font-bold"
+                                                            className="font-bold"
                                                             placeholder="Ex: 12.5"
                                                         />
+                                                    </div>
+
+                                                    {/* Limite de Estoque */}
+                                                    <div className="space-y-1.5">
+                                                        <div className="flex items-center gap-2">
+                                                            <Package className="h-3.5 w-3.5 text-slate-400" />
+                                                            <Label className="text-slate-500 text-[11px] font-black uppercase tracking-wider">Estoque Baixo (&lt;)</Label>
+                                                        </div>
+                                                        <Input
+                                                            type="number"
+                                                            value={accountConfigs[account.owner_id]?.low_stock_threshold || ""}
+                                                            onChange={(e) => setAccountConfigs(prev => ({
+                                                                ...prev,
+                                                                [account.owner_id]: { ...prev[account.owner_id], low_stock_threshold: parseInt(e.target.value) }
+                                                            }))}
+                                                            className="font-bold"
+                                                            placeholder="Ex: 5"
+                                                        />
+                                                    </div>
+
+                                                    {/* Robô: Qualidade */}
+                                                    <div className="space-y-1.5">
+                                                        <div className="flex items-center gap-2">
+                                                            <ShieldCheck className="h-3.5 w-3.5 text-slate-400" />
+                                                            <Label className="text-slate-500 text-[11px] font-black uppercase tracking-wider">Robô Qualidade (&lt;%)</Label>
+                                                        </div>
+                                                        <Input
+                                                            type="number"
+                                                            value={accountConfigs[account.owner_id]?.health_threshold || ""}
+                                                            onChange={(e) => setAccountConfigs(prev => ({
+                                                                ...prev,
+                                                                [account.owner_id]: { ...prev[account.owner_id], health_threshold: parseInt(e.target.value) }
+                                                            }))}
+                                                            className="font-bold"
+                                                            placeholder="Ex: 60"
+                                                        />
+                                                    </div>
+
+                                                    {/* Robô: Experiência */}
+                                                    <div className="space-y-1.5">
+                                                        <div className="flex items-center gap-2">
+                                                            <Zap className="h-3.5 w-3.5 text-slate-400" />
+                                                            <Label className="text-slate-500 text-[11px] font-black uppercase tracking-wider">Robô Exp. (&lt;%)</Label>
+                                                        </div>
+                                                        <Input
+                                                            type="number"
+                                                            value={accountConfigs[account.owner_id]?.experience_threshold || ""}
+                                                            onChange={(e) => setAccountConfigs(prev => ({
+                                                                ...prev,
+                                                                [account.owner_id]: { ...prev[account.owner_id], experience_threshold: parseInt(e.target.value) }
+                                                            }))}
+                                                            className="font-bold"
+                                                            placeholder="Ex: 100"
+                                                        />
+                                                    </div>
+                                                </div>
+
+                                                <div className="flex items-center justify-between gap-4 pt-2">
+                                                    <div className="flex items-center gap-3">
+                                                        <div className="flex items-center space-x-2">
+                                                            <input
+                                                                type="checkbox"
+                                                                id={`robot-active-${account.owner_id}`}
+                                                                checked={accountConfigs[account.owner_id]?.is_robot_active}
+                                                                onChange={(e) => setAccountConfigs(prev => ({
+                                                                    ...prev,
+                                                                    [account.owner_id]: { ...prev[account.owner_id], is_robot_active: e.target.checked }
+                                                                }))}
+                                                                className="h-4 w-4 rounded border-slate-300 text-slate-900 focus:ring-slate-900"
+                                                            />
+                                                            <Label htmlFor={`robot-active-${account.owner_id}`} className="text-xs font-bold text-slate-700 cursor-pointer">
+                                                                Robô ML Ativado
+                                                            </Label>
+                                                        </div>
+                                                    </div>
+
+                                                    <div className="flex gap-2">
                                                         <Button
-                                                            size="sm"
-                                                            className="bg-blue-600 hover:bg-blue-700 h-10 px-4 font-bold"
-                                                            onClick={() => account?.owner_id && handleUpdateTaxRate(account.owner_id)}
-                                                            disabled={account?.owner_id ? savingTax === account.owner_id : true}
+                                                            className="bg-slate-900 hover:bg-slate-800 h-9 px-6 font-bold text-xs"
+                                                            onClick={async () => {
+                                                                await handleUpdateTaxRate(account.owner_id);
+                                                                await handleUpdateAccountConfig(account.owner_id);
+                                                            }}
+                                                            disabled={savingTax === account.owner_id || savingConfig === account.owner_id}
                                                         >
-                                                            {account?.owner_id && savingTax === account.owner_id ? (
-                                                                <RefreshCw className="h-4 w-4 animate-spin" />
-                                                            ) : "Salvar"}
+                                                            {(savingTax === account.owner_id || savingConfig === account.owner_id) ? (
+                                                                <RefreshCw className="h-3 w-3 animate-spin mr-2" />
+                                                            ) : null}
+                                                            Salvar Configurações
                                                         </Button>
                                                     </div>
-                                                    <p className="text-[10px] text-slate-400 mt-1 font-medium italic">
-                                                        * Esta alíquota será usada como padrão nos cálculos de precificação para esta conta.
-                                                    </p>
                                                 </div>
                                             </div>
                                         </div>

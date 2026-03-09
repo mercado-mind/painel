@@ -34,21 +34,21 @@ import { AccountSwitcher } from "./AccountSwitcher";
 import { useAccountSelection } from "@/hooks/useAccountSelection";
 import { Button } from "./ui/button";
 
-type UserRole = "admin" | "funcionario" | "cliente" | "cliente_asaas" | null;
+type UserRole = "admin" | "funcionario" | "cliente" | "cliente_saas" | null;
 
 const allItems = [
   { title: "Anúncios", url: "/?tab=operador", icon: Package, value: "operador", roles: ["admin", "funcionario"] },
   { title: "Clientes", url: "/?tab=clientes", icon: Users, value: "clientes", roles: ["admin", "funcionario"] },
 
   // Cliente Specific items
-  { title: "Visão Geral", url: "/overview", icon: Home, value: "overview", roles: ["cliente", "cliente_asaas"] },
-  { title: "Meus Anúncios", url: "/pricing", icon: Package, value: "pricing", roles: ["cliente", "cliente_asaas"] },
+  { title: "Visão Geral", url: "/overview", icon: Home, value: "overview", roles: ["cliente", "cliente_saas"] },
+  { title: "Meus Anúncios", url: "/pricing", icon: Package, value: "pricing", roles: ["cliente", "cliente_saas"] },
 
   // Shared items
-  { title: "Tarefas", url: "/dashboard", icon: ClipboardList, value: "dashboard", roles: ["admin", "funcionario", "cliente", "cliente_asaas"], requiredTier: "full" },
-  { title: "Métricas", url: "/metrics", icon: BarChart3, value: "metrics", roles: ["admin", "funcionario", "cliente", "cliente_asaas"] },
-  { title: "Plano de Ação", url: "/planos", icon: Activity, value: "planos", roles: ["admin", "funcionario", "cliente", "cliente_asaas"], requiredTier: "full" },
-  { title: "Configurações", url: "/settings", icon: Settings, value: "settings", roles: ["cliente", "cliente_asaas"] },
+  { title: "Tarefas", url: "/dashboard", icon: ClipboardList, value: "dashboard", roles: ["admin", "funcionario", "cliente", "cliente_saas"], requiredTier: "full" },
+  { title: "Métricas", url: "/metrics", icon: BarChart3, value: "metrics", roles: ["admin", "funcionario", "cliente", "cliente_saas"] },
+  { title: "Plano de Ação", url: "/planos", icon: Activity, value: "planos", roles: ["admin", "funcionario", "cliente", "cliente_saas"], requiredTier: "full" },
+  { title: "Configurações", url: "/settings", icon: Settings, value: "settings", roles: ["cliente", "cliente_saas"] },
   { title: "Logs", url: "/log", icon: ScrollText, value: "log", roles: ["admin", "funcionario"] },
 ];
 
@@ -80,7 +80,7 @@ export function AppSidebar() {
     if (!activeRole || !item.roles.includes(activeRole)) return false;
     // Segundo: se o item exige um tier específico, verifica
     // Admin e funcionário sempre passam (eles não têm tier)
-    if (item.requiredTier && (activeRole === 'cliente' || activeRole === 'cliente_asaas')) {
+    if (item.requiredTier && (activeRole === 'cliente' || activeRole === 'cliente_saas')) {
       return tier === item.requiredTier;
     }
     return true;

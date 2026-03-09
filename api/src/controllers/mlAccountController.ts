@@ -25,7 +25,6 @@ export class MLAccountController {
             // 2. Aplicar filtros baseados na role
             if (roleData && ['admin', 'funcionario'].includes(roleData.role)) {
                 // Admin/funcionário veem apenas contas de clientes de gestão (role = 'cliente')
-                // Passo 1: buscar todos os linked_owner_id dos clientes de gestão
                 const { data: managementRoles } = await supabase
                     .from('user_roles')
                     .select('linked_owner_id')
@@ -38,26 +37,24 @@ export class MLAccountController {
                 // Passo 2: filtrar ml_tokens por esses IDs
                 query = supabase
                     .from('ml_tokens')
-                    .select('*');
+                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active');
 
                 if (managementOwnerIds.length > 0) {
                     query = query.in('owner_id', managementOwnerIds);
                 } else {
-                    // Se não houver clientes de gestão, retorna vazio
                     return res.json({ accounts: [] });
                 }
-            } else if (roleData && (roleData.role === 'cliente' || roleData.role === 'cliente_asaas')) {
-                // Cliente de gestão ou SaaS vê apenas sua própria conta
+            } else if (roleData && (roleData.role === 'cliente' || roleData.role === 'cliente_saas')) {
+                // Ao ser cliente, vê sua própria conta
                 const ownerId = roleData.linked_owner_id || userId;
                 query = supabase
                     .from('ml_tokens')
-                    .select('*')
+                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active')
                     .eq('owner_id', ownerId);
             } else {
-                // Fallback
                 query = supabase
                     .from('ml_tokens')
-                    .select('*')
+                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active')
                     .eq('owner_id', userId);
             }
 
@@ -68,42 +65,49 @@ export class MLAccountController {
                 throw new Error("Falha ao consultar banco de dados");
             }
 
-            // 3. Buscar e-mails do Supabase Auth para exibir o e-mail real do usuário
-            // Isso evita mostrar apenas o e-mail do Mercado Livre que pode ser diferente
-            let accountsWithAuthEmail = accounts || [];
+            // 3. Buscar informações adicionais de roles
+            let finalAccounts = [];
 
-            try {
-                // Buscar todos os usuários e roles para mapear os e-mails
-                // Nota: listUsers tem paginação, perPage: 1000 deve cobrir a maioria dos casos de uso atuais
-                const { data: authUsers } = await supabase.auth.admin.listUsers({
-                    perPage: 1000
-                });
+            const { data: clientRoles } = await supabase
+                .from('user_roles')
+                .select('user_id, linked_owner_id, is_active, market_research_extra_access')
+                .eq('role', 'cliente');
 
-                const { data: clientRoles } = await supabase
-                    .from('user_roles')
-                    .select('user_id, linked_owner_id, is_active, market_research_extra_access')
-                    .in('role', ['cliente', 'cliente_asaas']);
+            const { data: authUsers } = await supabase.auth.admin.listUsers({
+                perPage: 1000
+            });
 
-                if (authUsers?.users && clientRoles) {
-                    accountsWithAuthEmail = (accounts || []).map((acc: any) => {
-                        const role = clientRoles.find(r => r.linked_owner_id === acc.owner_id);
-                        const authUser = role ? authUsers.users.find(u => u.id === role.user_id) : null;
+            finalAccounts = (accounts || []).map((acc: any) => {
+                const role = clientRoles?.find(r => r.linked_owner_id === acc.owner_id);
+                const authUser = (role && authUsers?.users) ? authUsers.users.find(u => u.id === role.user_id) : null;
 
-                        return {
-                            ...acc,
-                            auth_email: authUser?.email || acc.ml_user_data?.email || null,
-                            is_active: role?.is_active ?? true,
-                            market_research_extra_access: role?.market_research_extra_access ?? false
-                        };
-                    });
-                }
-            } catch (authErr) {
-                console.error("Erro ao buscar e-mails do Auth:", authErr);
-                // Mantém accounts originais se falhar a busca do auth
-            }
+                // Limpar ml_user_data para conter apenas o básico
+                const mlUserData = acc.ml_user_data ? {
+                    nickname: acc.ml_user_data.nickname,
+                    first_name: acc.ml_user_data.first_name,
+                    last_name: acc.ml_user_data.last_name,
+                    email: acc.ml_user_data.email
+                } : null;
+
+                return {
+                    owner_id: acc.owner_id,
+                    ml_user_id: acc.ml_user_id,
+                    client_name: acc.client_name,
+                    tax_rate: acc.tax_rate,
+                    ml_user_data: mlUserData,
+                    auth_email: authUser?.email || acc.ml_user_data?.email || null,
+                    is_active: role?.is_active ?? true,
+                    market_research_extra_access: role?.market_research_extra_access ?? false,
+                    health_threshold: acc.health_threshold,
+                    experience_threshold: acc.experience_threshold,
+                    low_stock_threshold: acc.low_stock_threshold,
+                    is_robot_active: acc.is_robot_active,
+                    extra_cost: acc.extra_cost
+                };
+            });
 
             return res.json({
-                accounts: accountsWithAuthEmail
+                accounts: finalAccounts
             });
 
         } catch (error: unknown) {

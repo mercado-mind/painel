@@ -51,7 +51,7 @@ export class PlansActionController {
                 .select('*')
                 .order('created_at', { ascending: false });
 
-            if (roleData?.role === 'cliente') {
+            if (roleData?.role === 'cliente' || roleData?.role === 'cliente_saas') {
                 if (!roleData.linked_owner_id) {
                     return res.json([]);
                 }
@@ -185,7 +185,7 @@ export class PlansActionController {
             }
 
             // Validar acesso: admin ou o dono do plano (vincular via owner_id ou ml_user_id)
-            if (roleData?.role === 'cliente') {
+            if (roleData?.role === 'cliente' || roleData?.role === 'cliente_saas') {
                 const { data: account } = await supabase
                     .from('ml_tokens')
                     .select('ml_user_id')
@@ -273,7 +273,7 @@ export class PlansActionController {
 
             if (error) throw error;
 
-            if (roleData?.role === 'cliente') {
+            if (roleData?.role === 'cliente' || roleData?.role === 'cliente_saas') {
                 const { data: account } = await supabase
                     .from('ml_tokens')
                     .select('ml_user_id')

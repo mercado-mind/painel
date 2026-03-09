@@ -125,7 +125,7 @@ export default function Dashboard() {
   const { data: dashboardData, isLoading: dashboardLoading, refetchDashboard } = useDashboardCache(
     user?.id || null,
     role,
-    role === "cliente" || role === "cliente_asaas"
+    role === "cliente" || role === "cliente_saas"
   );
 
   const [clients, setClients] = useState<any[]>([]);
@@ -169,7 +169,7 @@ export default function Dashboard() {
       const handleUpdate = () => {
         console.log("Dashboard: Detecção de atualização de clientes, recarregando...");
         loadClients();
-        if (role === 'cliente' || role === 'cliente_asaas') refetchDashboard();
+        if (role === 'cliente' || role === 'cliente_saas') refetchDashboard();
       };
 
       window.addEventListener('clients-updated', handleUpdate);
@@ -181,7 +181,7 @@ export default function Dashboard() {
   }, [authLoading, user, clientData.market_research_extra_access, role]);
 
   useEffect(() => {
-    if ((role === "cliente" || role === "cliente_asaas") && dashboardData) {
+    if ((role === "cliente" || role === "cliente_saas") && dashboardData) {
       setTasks(dashboardData.tasks);
       if (dashboardData.clientData?.owner_id) setSelectedClientId(dashboardData.clientData.owner_id);
       setShowAllTasks(false);
@@ -199,7 +199,7 @@ export default function Dashboard() {
   }, [dashboardData, role]);
 
   useEffect(() => {
-    if ((role === "cliente" || role === "cliente_asaas") && dashboardData) {
+    if ((role === "cliente" || role === "cliente_saas") && dashboardData) {
       const { cutoffTimestamp, currentPeriodStart, nextReset } = getCutoffDate(
         dashboardData.clientData.data_inicio,
         dashboardData.clientData.format_contrat,
@@ -230,7 +230,7 @@ export default function Dashboard() {
   }, [dashboardData, role, tasks, showAllTasks]);
 
   useEffect(() => {
-    if ((role !== "cliente" && role !== "cliente_asaas") || !dashboardData) { if (role === "cliente" || role === "cliente_asaas") setFilteredTasks([]); return; }
+    if ((role !== "cliente" && role !== "cliente_saas") || !dashboardData) { if (role === "cliente" || role === "cliente_saas") setFilteredTasks([]); return; }
     const { cutoffTimestamp } = getCutoffDate(
       dashboardData.clientData.data_inicio,
       dashboardData.clientData.format_contrat,
@@ -395,7 +395,7 @@ export default function Dashboard() {
   };
 
   useEffect(() => {
-    if (role === "cliente" || role === "cliente_asaas") return;
+    if (role === "cliente" || role === "cliente_saas") return;
     if (!dateFilter.start && !dateFilter.end) { setFilteredTasks(tasks); return; }
     setFilteredTasks(tasks.filter(t => {
       const d = new Date(parseInt(t.date_created));
@@ -410,7 +410,7 @@ export default function Dashboard() {
   return (
     <>
       <main className="flex-1 p-6 overflow-auto">
-        {(role === "cliente" || role === "cliente_asaas") && dashboardLoading && (
+        {(role === "cliente" || role === "cliente_saas") && dashboardLoading && (
           <div className="flex items-center justify-center h-[calc(100vh-3rem)]">
             <div className="text-center space-y-4">
               <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto"></div>
@@ -427,7 +427,7 @@ export default function Dashboard() {
                   <>
                     <Button variant="default" size="sm" onClick={() => setTaskTypeSelectorOpen(true)}><Plus className="h-4 w-4 mr-2" />Criar tarefa</Button>
                     <Button variant="outline" size="sm" onClick={() => {
-                      if (role === "cliente" || role === "cliente_asaas") refetchDashboard();
+                      if (role === "cliente" || role === "cliente_saas") refetchDashboard();
                       else loadTasksForClient(clients.find(c => c.id === selectedClientId), showAllTasks);
                       toast.success("Tarefas recarregadas");
                     }}><RefreshCw className="h-4 w-4 mr-2" />Recarregar</Button>
@@ -590,7 +590,7 @@ export default function Dashboard() {
             listId={demandaGeraisListId}
             owner_id={selectedClientId}
             onTaskCreated={() => {
-              if (role === "cliente" || role === "cliente_asaas") refetchDashboard();
+              if (role === "cliente" || role === "cliente_saas") refetchDashboard();
               else loadTasksForClient(clients.find(c => c.id === selectedClientId), showAllTasks);
             }}
             open={createGeneralOpen}

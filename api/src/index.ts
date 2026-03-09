@@ -1,12 +1,7 @@
-import dotenv from "dotenv";
-import path from "path";
+import "./config/env";
 
 // 1. Carregar variáveis de ambiente IMEDIATAMENTE no topo
-// Tentar carregar da pasta api/
-dotenv.config();
-// Tentar carregar da pasta raiz do projeto (painel/) saindo de api/src/
-dotenv.config({ path: path.join(__dirname, "../../.env") });
-dotenv.config({ path: path.join(__dirname, "../../.env.local") });
+// Padrão de prioridade: .env.local (root) > .env (root) > .env (api)
 
 console.log("[API] Inicializando com CHAVE_CLICKUP:", process.env.CHAVE_CLICKUP ? "CONFIGURADA" : "AUSENTE");
 console.log("[API] Inicializando com ASAAS_API_KEY:", process.env.ASAAS_API_KEY ? "CONFIGURADA" : "AUSENTE");
