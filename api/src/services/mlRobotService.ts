@@ -778,19 +778,6 @@ export class MLRobotService {
                     t.name.includes(parentTaskName) &&
                     !['complete', 'closed', 'concluido'].includes(t.status?.status.toLowerCase() || '')
                 );
-
-                if (!parentTask) {
-                    const parentResult = await ClickUpService.createTask(listId, {
-                        name: `[ROBÔ] ${parentTaskName}`,
-                        description: `O robô identificou pendências de: ${parentTaskName}`,
-                        assignees: [responsibleId]
-                    }, []);
-                    parentTask = parentResult.task;
-                }
-
-                if (!parentTask) {
-                    console.error(`[RobotLogic] Falha ao criar/encontrar parentTask para ${parentTaskName}. Continuando apenas com alerts.`);
-                }
             }
 
             // ============================================
@@ -866,38 +853,66 @@ export class MLRobotService {
                 // ============================================
                 const customDescription = descriptionsMap?.get(mlbId) || `Identificado pelo robô: ${parentTaskName}`;
 
-                if (isGestao && listId && parentTask) {
-                    // GESTÃO: Criar tarefa no ClickUp + rastrear no banco
-                    try {
-                        const subResult = await ClickUpService.createTask(listId, {
-                            name: `MLB: ${mlbId}`,
-                            parent: parentTask.id,
-                            assignees: [responsibleId],
-                            description: customDescription
-                        }, []);
-
-                        if (subResult.task) {
-                            if (!dbEntry) {
-                                newTasksToDb.push({
-                                    owner_id: ownerId,
-                                    ml_user_id: mlUserId,
-                                    mlb_id: mlbId,
-                                    error_type: errorType,
-                                    clickup_task_id: subResult.task.id,
-                                    last_status: subResult.task.status?.status || 'to do'
-                                });
-                            } else {
-                                updatedTasksToDb.push({
-                                    id: dbEntry.id,
-                                    clickup_task_id: subResult.task.id,
-                                    last_status: subResult.task.status?.status || 'to do',
-                                    updated_at: new Date().toISOString()
-                                });
-                            }
+                if (isGestao && listId) {
+                    // Se ainda não temos uma parentTask (não encontrada aberta e não criada neste loop), criamos agora
+                    if (!parentTask) {
+                        try {
+                            const parentResult = await ClickUpService.createTask(listId, {
+                                name: `[ROBÔ] ${parentTaskName}`,
+                                description: `O robô identificou pendências de: ${parentTaskName}`,
+                                assignees: [responsibleId]
+                            }, []);
+                            parentTask = parentResult.task;
+                        } catch (err) {
+                            console.error(`[RobotLogic] Falha ao criar parentTask para ${parentTaskName}:`, err);
                         }
-                        await new Promise(r => setTimeout(r, 400));
-                    } catch (err) {
-                        console.error(`[RobotLogic] Erro ao criar tarefa ClickUp para ${mlbId}:`, err);
+                    }
+
+                    if (parentTask) {
+                        // GESTÃO: Criar tarefa no ClickUp + rastrear no banco
+                        try {
+                            const subResult = await ClickUpService.createTask(listId, {
+                                name: `MLB: ${mlbId}`,
+                                parent: parentTask.id,
+                                assignees: [responsibleId],
+                                description: customDescription
+                            }, []);
+
+                            if (subResult.task) {
+                                if (!dbEntry) {
+                                    newTasksToDb.push({
+                                        owner_id: ownerId,
+                                        ml_user_id: mlUserId,
+                                        mlb_id: mlbId,
+                                        error_type: errorType,
+                                        clickup_task_id: subResult.task.id,
+                                        last_status: subResult.task.status?.status || 'to do'
+                                    });
+                                } else {
+                                    updatedTasksToDb.push({
+                                        id: dbEntry.id,
+                                        clickup_task_id: subResult.task.id,
+                                        last_status: subResult.task.status?.status || 'to do',
+                                        updated_at: new Date().toISOString()
+                                    });
+                                }
+                            }
+                            await new Promise(r => setTimeout(r, 400));
+                        } catch (err) {
+                            console.error(`[RobotLogic] Erro ao criar tarefa ClickUp para ${mlbId}:`, err);
+                        }
+                    } else {
+                        // Caso falhe a criação da Parent Task, rastrear apenas alerta para não perder o registro
+                        if (!dbEntry) {
+                            newTasksToDb.push({
+                                owner_id: ownerId,
+                                ml_user_id: mlUserId,
+                                mlb_id: mlbId,
+                                error_type: errorType,
+                                clickup_task_id: 'alert_only',
+                                last_status: 'alert_only'
+                            });
+                        }
                     }
                 } else {
                     // NÃO-GESTÃO: Apenas rastrear no ml_robot_tasks (para soneca), sem ClickUp

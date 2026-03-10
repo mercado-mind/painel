@@ -1,0 +1,78 @@
+import axios from 'axios';
+import Bottleneck from 'bottleneck';
+import axiosRetry from 'axios-retry';
+
+// --- CONFIGURAÇÃO DO LIMITADOR (BOTTLENECK) ---
+// O Vercel Serverless Functions pode criar "múltiplas instâncias" temporárias,
+// mas para um MVP, a maioria das requisições vão bater no mesmo warm container durante um lote.
+// Estamos configurando para respeitar um limite seguro do ML (ex: max 3 requests/seg)
+const limiter = new Bottleneck({
+    maxConcurrent: 3, // Máximo de 3 requisições simultâneas
+    minTime: 333      // Tempo mínimo entre cada requisição (1000ms / 3 = 333ms)
+});
+
+// Tratamento de Eventos do Bottleneck para Log
+limiter.on("error", (err) => {
+    console.error("[MLApiClient] Erro no Bottleneck de requisições ML:", err);
+});
+
+// --- CLIENTE AXIOS BASE ---
+const mlClient = axios.create({
+    baseURL: 'https://api.mercadolibre.com',
+    timeout: 15000 // 15s timeout
+});
+
+// --- CONFIGURAÇÃO DE RETRY (AUTO-RETENTATIVA) ---
+// Se tomarmos um erro de rede, 5xx ou o temido 429 (Rate Limit)...
+axiosRetry(mlClient, {
+    retries: 3, // Tenta até 3 vezes antes de jogar o erro pra frente
+    retryCondition: (error) => {
+        // Tenta de novo se for erro de rede (sem resposta), Erro no Servidor (5xx) ou Rate Limit (429)
+        const isNetworkError = !error.response;
+        const isRateLimit = error.response?.status === 429;
+        const isServerError = error.response?.status ? error.response.status >= 500 : false;
+        
+        if (isRateLimit) console.warn("[MLApiClient] ⚠️ Rate Limit MBL (429) batido! Sistema vai pausar e tentar de novo.");
+        
+        return isNetworkError || isRateLimit || isServerError;
+    },
+    // Backoff Exponencial: 1a tent -> 1s | 2a -> 2s | 3a -> 4s
+    retryDelay: (retryCount) => {
+        return axiosRetry.exponentialDelay(retryCount);
+    }
+});
+
+/**
+ * Cliente Wrapper para chamadas ao Mercado Livre.
+ * TODAS e quaisquer consultas para a API do ML devem passar por ele usando `.schedule`.
+ * Isso garante que passaremos pela Fila (Bottleneck) + Auto-Retentativa (Axios-Retry).
+ */
+export const MLApiClient = {
+    /**
+     * Faz um requisição GET "estrangulada" (throttled) via Bottleneck.
+     */
+    get: async (url: string, config?: any) => {
+        return limiter.schedule(() => mlClient.get(url, config));
+    },
+
+    /**
+     * Faz um requisição POST "estrangulada" (throttled) via Bottleneck.
+     */
+    post: async (url: string, data?: any, config?: any) => {
+        return limiter.schedule(() => mlClient.post(url, data, config));
+    },
+
+    /**
+     * Faz um requisição PUT "estrangulada" (throttled) via Bottleneck.
+     */
+    put: async (url: string, data?: any, config?: any) => {
+        return limiter.schedule(() => mlClient.put(url, data, config));
+    },
+
+    /**
+     * Faz um requisição DELETE "estrangulada" (throttled) via Bottleneck.
+     */
+    delete: async (url: string, config?: any) => {
+        return limiter.schedule(() => mlClient.delete(url, config));
+    }
+};

@@ -360,6 +360,7 @@ export default function ClientePricing() {
         extra_cost: parseFloat(pricingExtraCost || "0")
       });
 
+      console.log("[ClientePricing] Resultado do cálculo recebido:", data);
       setPricingResult(data);
 
       toast({
@@ -381,11 +382,19 @@ export default function ClientePricing() {
   const handleSavePricing = async () => {
     if (!selectedItem || !pricingResult) return;
 
+    console.log("[ClientePricing] Enviando para salvamento:", {
+      owner_id: linkedOwnerId,
+      item_id: selectedItem.id,
+      ...pricingResult
+    });
     setSavingPricing(true);
     try {
       await apiPost('/api/ml/pricing', {
         owner_id: linkedOwnerId,
         item_id: selectedItem.id,
+        title: pricingResult.title,
+        category_id: pricingResult.category_id,
+        listing_type_id: pricingResult.listing_type_id,
         cost_price: parseFloat(pricingCost),
         extra_cost: parseFloat(pricingExtraCost || "0"),
         final_price: parseFloat(pricingFinalPrice),

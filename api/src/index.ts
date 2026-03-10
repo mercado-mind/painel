@@ -16,9 +16,13 @@ import logsRoutes from "./routes/logsRoutes";
 import webhookRoutes from "./routes/webhookRoutes";
 import plansActionRoutes from "./routes/plansActionRoutes";
 import asaasRoutes from "./routes/asaasRoutes";
+import { globalLimiter } from "./middlewares/rateLimiter";
 
 const app = express();
 const port = process.env.PORT || 3000;
+
+// Apply global rate limiting to all requests
+app.use(globalLimiter);
 
 app.use(cors({
     origin: '*',

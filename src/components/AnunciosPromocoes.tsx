@@ -117,9 +117,7 @@ export function AnunciosPromocoes({
   const [savingPricing, setSavingPricing] = useState(false);
   const [pricingProfit, setPricingProfit] = useState<number>(0);
   const [pricingMargin, setPricingMargin] = useState<number | null>(null);
-  const [pricingMlFee, setPricingMlFee] = useState(0);
-  const [pricingTaxAmount, setPricingTaxAmount] = useState(0);
-  const [pricingShippingCost, setPricingShippingCost] = useState(0);
+  const [pricingResult, setPricingResult] = useState<any>(null);
 
   const [currentAccount, setCurrentAccount] = useState<any>(null);
 
@@ -313,6 +311,7 @@ export function AnunciosPromocoes({
     setPricingProductPrice(item.price?.toString() || "");
     setPricingProfit(existingPricing?.profit || 0);
     setPricingMargin(null); // Reset margin to hide results initially as requested
+    setPricingResult(null);
     setPricingDialogOpen(true);
   };
 
@@ -328,11 +327,9 @@ export function AnunciosPromocoes({
         promotional_price: parseFloat(pricingProductPrice)
       });
 
+      setPricingResult(data);
       setPricingProfit(data.profit);
       setPricingMargin(data.profit_margin);
-      setPricingMlFee(data.ml_fee);
-      setPricingTaxAmount(data.tax_amount);
-      setPricingShippingCost(data.shipping_cost);
     } catch (error: any) {
       toast({
         title: "Erro ao calcular precificação",
@@ -345,17 +342,24 @@ export function AnunciosPromocoes({
   };
 
   const handleSavePricing = async () => {
-    if (!selectedItemForPricing || pricingMargin === null) return;
+    if (!selectedItemForPricing || pricingMargin === null || !pricingResult) return;
     setSavingPricing(true);
     try {
       await apiPost("/api/ml/pricing", {
         owner_id: selectedOwnerId,
         item_id: selectedItemForPricing.id,
+        title: pricingResult.title,
+        category_id: pricingResult.category_id,
+        listing_type_id: pricingResult.listing_type_id,
         cost_price: parseFloat(pricingCost),
         extra_cost: parseFloat(pricingExtraCost || "0"),
         final_price: parseFloat(pricingProductPrice),
+        ml_fee: pricingResult.ml_fee,
+        tax_amount: pricingResult.tax_amount,
+        shipping_cost: pricingResult.shipping_cost,
         profit: pricingProfit,
-        profit_margin: pricingMargin
+        profit_margin: pricingMargin,
+        updated_at: new Date().toISOString()
       });
       toast({ title: "Precificação salva com sucesso" });
       setPricingDialogOpen(false);
@@ -950,21 +954,21 @@ export function AnunciosPromocoes({
                   </div>
                   <div className="flex justify-between items-center text-xs sm:text-sm">
                     <span className="text-muted-foreground">Taxa ML</span>
-                    <span className="font-medium">R$ {pricingMlFee.toFixed(2)}</span>
+                    <span className="font-medium">R$ {pricingResult?.ml_fee?.toFixed(2) || '0.00'}</span>
                   </div>
                   <div className="flex justify-between items-center text-xs sm:text-sm">
                     <span className="text-muted-foreground">Imposto ({currentAccount?.tax_rate || 0}%)</span>
-                    <span className="font-medium">R$ {pricingTaxAmount.toFixed(2)}</span>
+                    <span className="font-medium">R$ {pricingResult?.tax_amount?.toFixed(2) || '0.00'}</span>
                   </div>
                   <div className="flex justify-between items-center text-xs sm:text-sm">
                     <span className="text-muted-foreground">Frete</span>
-                    <span className="font-medium">R$ {pricingShippingCost.toFixed(2)}</span>
+                    <span className="font-medium">R$ {pricingResult?.shipping_cost?.toFixed(2) || '0.00'}</span>
                   </div>
                   <div className="border-t pt-2 mt-2">
                     <div className="flex justify-between items-center">
                       <span className="text-sm sm:text-base font-semibold text-red-500">Custos totais</span>
                       <span className="font-bold text-red-500 text-base sm:text-lg">
-                        R$ {(parseFloat(pricingCost) + parseFloat(pricingExtraCost || "0") + pricingMlFee + pricingTaxAmount + pricingShippingCost).toFixed(2)}
+                        R$ {(parseFloat(pricingCost) + parseFloat(pricingExtraCost || "0") + (pricingResult?.ml_fee || 0) + (pricingResult?.tax_amount || 0) + (pricingResult?.shipping_cost || 0)).toFixed(2)}
                       </span>
                     </div>
                   </div>

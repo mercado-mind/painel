@@ -745,14 +745,15 @@ export class AuthController {
             }
 
             // Get the user_id associated with this owner_id
-            const { data: tokenData } = await supabase
+            const { data: tokenData, error: tokenError } = await supabase
                 .from('ml_tokens')
-                .select('owner_id, tax_rate, extra_cost')
+                .select('owner_id, tax_rate')
                 .eq('owner_id', owner_id)
                 .single();
 
-            if (!tokenData) {
-                return res.status(404).json({ error: 'Cliente não encontrado' });
+            if (tokenError || !tokenData) {
+                console.error("[AuthController] Erro ao buscar ml_tokens para updateClient:", tokenError);
+                return res.status(404).json({ error: 'Cliente não encontrado', details: tokenError?.message });
             }
 
             // Find the auth user associated with this owner
@@ -796,9 +797,12 @@ export class AuthController {
                 if (tax_rate !== undefined && tax_rate !== tokenData.tax_rate) {
                     try {
                         console.log(`[AuthController] Tax rate changed from ${tokenData.tax_rate} to ${tax_rate}. Triggering recalculation for owner ${owner_id}`);
-                        await (MLPriceService as any).recalculateAllForOwner(owner_id, tax_rate);
-                    } catch (recalcError) {
-                        console.error("[AuthController] Erro ao recalcular precificações após mudar taxa:", recalcError);
+                        // Roda de forma assíncrona (em background) para que erros de Token ML não bloqueiem a edição do cliente
+                        (MLPriceService as any).recalculateAllForOwner(owner_id, tax_rate).catch((recalcError: any) => {
+                            console.error("[AuthController/Background] Erro ao recalcular precificações após mudar taxa:", recalcError.message);
+                        });
+                    } catch (err: any) {
+                        console.error("[AuthController] Falha ao iniciar recalculo:", err.message);
                     }
                 }
             }

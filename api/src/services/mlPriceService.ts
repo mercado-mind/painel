@@ -1,6 +1,6 @@
-import axios from "axios";
 import { MLTokenService } from "./mlTokenService";
 import { supabase } from "../config/supabase";
+import { MLApiClient } from './mlApiClient';
 
 interface ItemPrice {
     item_id: string;
@@ -17,8 +17,8 @@ export class MLPriceService {
 
         console.log(`🔍 Buscando preço do item: ${itemId}`);
 
-        const priceResponse = await axios.get(
-            `https://api.mercadolibre.com/items/${itemId}/prices`,
+        const priceResponse = await MLApiClient.get(
+            `/items/${itemId}/prices`,
             {
                 headers: { Authorization: `Bearer ${accessToken}` }
             }
@@ -77,8 +77,8 @@ export class MLPriceService {
         // Buscar todos os preços em paralelo
         const pricePromises = itemIds.map(async (itemId) => {
             try {
-                const priceResponse = await axios.get(
-                    `https://api.mercadolibre.com/items/${itemId}/prices`,
+                const priceResponse = await MLApiClient.get(
+                    `/items/${itemId}/prices`,
                     {
                         headers: { Authorization: `Bearer ${accessToken}` }
                     }
@@ -134,8 +134,8 @@ export class MLPriceService {
     static async searchItemsBySKU(mlUserId: string, accessToken: string, sku: string): Promise<string[]> {
         try {
             // Try with quotes first for exact match
-            let searchUrl = `https://api.mercadolibre.com/users/${mlUserId}/items/search?seller_sku="${encodeURIComponent(sku)}"`;
-            let response = await axios.get(searchUrl, {
+            let searchUrl = `/users/${mlUserId}/items/search?seller_sku="${encodeURIComponent(sku)}"`;
+            let response = await MLApiClient.get(searchUrl, {
                 headers: { 'Authorization': `Bearer ${accessToken}` }
             });
 
@@ -143,8 +143,8 @@ export class MLPriceService {
 
             if (results.length === 0) {
                 // Try without quotes
-                searchUrl = `https://api.mercadolibre.com/users/${mlUserId}/items/search?seller_sku=${encodeURIComponent(sku)}`;
-                response = await axios.get(searchUrl, {
+                searchUrl = `/users/${mlUserId}/items/search?seller_sku=${encodeURIComponent(sku)}`;
+                response = await MLApiClient.get(searchUrl, {
                     headers: { 'Authorization': `Bearer ${accessToken}` }
                 });
                 results = response.data.results || [];
@@ -161,83 +161,105 @@ export class MLPriceService {
      * Calcula a precificação individual de um item (Migrado da Edge Function)
      */
     static async calculatePricing(userId: string, ownerId: string, itemId: string, promotionalPrice: number, costPrice: number, extraCost: number = 0) {
+        console.log(`[MLPriceService] 🔍 Iniciando cálculo: Item=${itemId}, Preço=${promotionalPrice}, Custo=${costPrice}, Extra=${extraCost}`);
+
+        // 1. Verificar cache local primeiro
+        const { data: cached } = await supabase
+            .from('item_pricing')
+            .select('category_id, listing_type_id, title, shipping_cost, updated_at, final_price, ml_fee')
+            .eq('owner_id', ownerId)
+            .eq('item_id', itemId)
+            .maybeSingle();
+
+        const isPriceSame = cached?.final_price === Number(promotionalPrice);
+        const isCache24hFresh = cached?.updated_at ? (new Date().getTime() - new Date(cached.updated_at).getTime()) < 24 * 60 * 60 * 1000 : false;
+        const isCache48hFresh = cached?.updated_at ? (new Date().getTime() - new Date(cached.updated_at).getTime()) < 48 * 60 * 60 * 1000 : false;
+        
+        let categoryId = cached?.category_id;
+        let listingTypeId = cached?.listing_type_id;
+        let title = cached?.title;
+        let shippingCost = (isPriceSame && isCache24hFresh && cached?.shipping_cost !== null) ? Number(cached.shipping_cost) : null;
+        let mlFeeAmount = (isPriceSame && isCache48hFresh && cached?.ml_fee !== null) ? Number(cached.ml_fee) : null;
+
         const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken(userId, ownerId);
 
-        // 1. Buscar detalhes do item e alíquota
-        // Tentamos buscar tax_rate de ml_tokens (como no original) e ml_accounts (como fallback)
-        const [itemResponse, tokenResponse, accountResponse] = await Promise.all([
-            axios.get(`https://api.mercadolibre.com/items/${itemId}`, {
-                headers: { Authorization: `Bearer ${accessToken}` }
-            }),
-            supabase.from('ml_tokens')
-                .select('tax_rate')
-                .eq('owner_id', ownerId)
-                .order('created_at', { ascending: false })
-                .limit(1)
-                .single(),
-            supabase.from('ml_accounts')
-                .select('tax_rate')
-                .eq('owner_id', ownerId)
-                .single()
-        ]);
-
-        const itemData = itemResponse.data;
-        const categoryId = itemData.category_id;
-        const listingTypeId = itemData.listing_type_id;
-        const isFreeShipping = itemData.shipping?.free_shipping === true;
-
-        // Prioridade para tax_rate: token > account > 0
-        const taxRate = tokenResponse.data?.tax_rate ?? accountResponse.data?.tax_rate ?? 0;
-
-        console.log(`[MLPriceService] Dados iniciais: Item=${itemId}, Category=${categoryId}, ListingType=${listingTypeId}, TaxRate=${taxRate}, Price=${promotionalPrice}, FreeShipping=${isFreeShipping}, ExtraCost=${extraCost}`);
-
-        // 2. Buscar taxas do Mercado Livre (Listing Prices API)
-        const feesResponse = await axios.get(
-            `https://api.mercadolibre.com/sites/MLB/listing_prices?price=${promotionalPrice}&category_id=${categoryId}&listing_type_id=${listingTypeId}`,
-            {
-                headers: { Authorization: `Bearer ${accessToken}` }
-            }
-        );
-
-        const feesData = feesResponse.data;
-        const feeObj = Array.isArray(feesData) ? feesData[0] : feesData;
-
-        const percentageFee = feeObj?.sale_fee_details?.percentage_fee ?? 0;
-        const rawGrossAmount = feeObj?.sale_fee_details?.gross_amount ?? feeObj?.sale_fee_amount ?? 0;
-
-        console.log(`[MLPriceService] Fees API Result for ${itemId}:`, JSON.stringify(feeObj?.sale_fee_details || feeObj));
-
-        // 3. Buscar custos de frete (Sempre consulta o endpoint, conforme solicitado)
-        let shippingCost = 0;
-        let shippingRawData: any = null;
-        console.log(`[MLPriceService] Buscando custo de frete para item ${itemId} (Preço: ${promotionalPrice})...`);
-
-        try {
-            const shippingResponse = await axios.get(
-                `https://api.mercadolibre.com/users/${mlUserId}/shipping_options/free?item_id=${itemId}&item_price=${promotionalPrice}`,
-                {
+        // 2. Buscar detalhes do item (Título/Categoria) se não estiverem no cache
+        if (!categoryId || !listingTypeId || !title) {
+            console.log(`[MLPriceService] 📦 Detalhes não encontrados no cache para ${itemId}. Buscando na API do ML...`);
+            try {
+                const itemResponse = await MLApiClient.get(`/items/${itemId}`, {
                     headers: { Authorization: `Bearer ${accessToken}` }
-                }
-            );
-
-            shippingRawData = shippingResponse.data;
-            console.log(`[MLPriceService] Shipping API Result for ${itemId}:`, JSON.stringify(shippingRawData));
-
-            if (Array.isArray(shippingRawData) && shippingRawData.length > 0) {
-                const first = shippingRawData[0];
-                shippingCost = first?.coverage?.all_country?.list_cost ?? first?.list_cost ?? first?.cost ?? 0;
-            } else if (shippingRawData) {
-                shippingCost = shippingRawData?.coverage?.all_country?.list_cost ?? shippingRawData?.list_cost ?? shippingRawData?.cost ?? 0;
+                });
+                categoryId = itemResponse.data.category_id;
+                listingTypeId = itemResponse.data.listing_type_id;
+                title = itemResponse.data.title;
+            } catch (err: any) {
+                console.error(`[MLPriceService] ❌ Erro ao buscar detalhes do item ${itemId}:`, err.message);
+                throw new Error(`Não foi possível obter detalhes do item no ML: ${err.message}`);
             }
-        } catch (shippingError: any) {
-            console.error(`[MLPriceService] Error fetching shipping cost for ${itemId}:`);
-            if (shippingError.response) {
-                console.error(`- Status: ${shippingError.response.status}`);
-                console.error(`- Data: ${JSON.stringify(shippingError.response.data)}`);
-                shippingRawData = shippingError.response.data;
-            } else {
-                console.error(`- Message: ${shippingError.message}`);
-                shippingRawData = { error: shippingError.message };
+        }
+
+        // 3. Buscar TaxRate (SEMPRE das configurações globais conforme solicitado)
+        console.log(`[MLPriceService] 📑 Buscando alíquota de imposto global...`);
+        const [tokenRes, accountRes] = await Promise.all([
+            supabase.from('ml_tokens').select('tax_rate').eq('owner_id', ownerId).order('created_at', { ascending: false }).limit(1).maybeSingle(),
+            supabase.from('ml_accounts').select('tax_rate').eq('owner_id', ownerId).maybeSingle()
+        ]);
+        const taxRate = tokenRes.data?.tax_rate ?? accountRes.data?.tax_rate ?? 0;
+
+        console.log(`[MLPriceService] 📊 Dados base: Category=${categoryId}, TaxRate=${taxRate}, Title=${title}`);
+
+        // 4. Buscar taxas do Mercado Livre (Listing Prices API) se não estiver em cache
+        let feeObj: any = null;
+        if (mlFeeAmount === null) {
+            console.log(`[MLPriceService] 💸 Taxa ML não está em cache ou o preço mudou. Buscando na API...`);
+            try {
+                const feesResponse = await MLApiClient.get(
+                    `/sites/MLB/listing_prices?price=${promotionalPrice}&category_id=${categoryId}&listing_type_id=${listingTypeId}`,
+                    { headers: { Authorization: `Bearer ${accessToken}` } }
+                );
+
+                const feesData = feesResponse.data;
+                feeObj = Array.isArray(feesData) ? feesData[0] : feesData;
+                
+                const percentageFee = feeObj?.sale_fee_details?.percentage_fee ?? 0;
+                const rawGrossAmount = feeObj?.sale_fee_details?.gross_amount ?? feeObj?.sale_fee_amount ?? 0;
+
+                const calculatedFee = percentageFee > 0 ? (promotionalPrice * percentageFee) / 100 : 0;
+                mlFeeAmount = Math.max(calculatedFee, rawGrossAmount);
+                console.log(`[MLPriceService] Fees API Result for ${itemId}:`, JSON.stringify(feeObj?.sale_fee_details || feeObj));
+            } catch (err: any) {
+                console.warn(`[MLPriceService] ⚠️ Erro ao buscar taxas no ML: ${err.message}`);
+                mlFeeAmount = 0;
+            }
+        }
+
+        // 5. Buscar custos de frete
+        let shippingRawData: any = null;
+        
+        if (shippingCost === null) {
+            console.log(`[MLPriceService] 🚚 Frete não está em cache ou preço mudou. Buscando na API...`);
+            try {
+                const shippingResponse = await MLApiClient.get(
+                    `/users/${mlUserId}/shipping_options/free?item_id=${itemId}&item_price=${promotionalPrice}`,
+                    {
+                        headers: { Authorization: `Bearer ${accessToken}` }
+                    }
+                );
+
+                shippingRawData = shippingResponse.data;
+                const shippingDataArr = Array.isArray(shippingRawData) ? shippingRawData : [shippingRawData];
+                
+                if (shippingDataArr.length > 0 && shippingDataArr[0]) {
+                    const first = shippingDataArr[0];
+                    shippingCost = first?.coverage?.all_country?.list_cost ?? first?.list_cost ?? first?.cost ?? 0;
+                } else {
+                    shippingCost = 0;
+                }
+            } catch (shippingError: any) {
+                console.warn(`[MLPriceService] ⚠️ Erro ao buscar frete (usando 0): ${shippingError.message}`);
+                shippingRawData = shippingError.response?.data || { error: shippingError.message };
+                shippingCost = 0;
             }
         }
 
@@ -246,45 +268,43 @@ export class MLPriceService {
         if (shippingCost === 0 && promotionalPrice < 79) {
             const fixedFee = feeObj?.sale_fee_details?.fixed_fee ?? 0;
             if (fixedFee > 0) {
-                console.log(`[MLPriceService] API de frete retornou 0, usando fixed_fee das taxas: ${fixedFee}`);
+                console.log(`[MLPriceService] ℹ️ Frete 0 mas item < 79. Usando fixed_fee como custo de envio: ${fixedFee}`);
                 shippingCost = fixedFee;
             }
         }
 
         console.log(`[MLPriceService] Final Shipping Cost for ${itemId}: ${shippingCost}`);
 
-        // 4. Calcular Comissão (ML Fee)
-        // O rawGrossAmount retornado pela API de taxas já é o valor da comissão.
-        // Não devemos subtrair o frete, caso contrário o valor zera no frontend.
-        let mlFeeAmount = 0;
-
-        const calculatedFee = percentageFee > 0 ? (promotionalPrice * percentageFee) / 100 : 0;
-        mlFeeAmount = Math.max(calculatedFee, rawGrossAmount);
+        // A Comissão (ML Fee) já foi calculada ou obtida do cache acima.
 
         // 5. Calcular Impostos
         const taxAmount = (promotionalPrice * taxRate) / 100;
 
         // 6. Calcular Lucro (Incluindo custo extra)
-        const totalCosts = (costPrice || 0) + mlFeeAmount + taxAmount + shippingCost + extraCost;
+        const totalCosts = (costPrice || 0) + mlFeeAmount + taxAmount + (shippingCost || 0) + extraCost;
         const profit = promotionalPrice - totalCosts;
         const profitMargin = promotionalPrice > 0 ? (profit / promotionalPrice) * 100 : 0;
 
-        return {
+        const pricingResult = {
             item_id: itemId,
-            title: itemData.title,
-            promotional_price: promotionalPrice,
-            cost_price: costPrice || 0,
-            ml_fee: parseFloat(mlFeeAmount.toFixed(2)),
-            tax_rate: taxRate,
-            tax_amount: parseFloat(taxAmount.toFixed(2)),
-            extra_cost: extraCost,
-            shipping_cost: parseFloat(shippingCost.toFixed(2)),
-            shipping_data: shippingRawData,
-            profit: parseFloat(profit.toFixed(2)),
-            profit_margin: parseFloat(profitMargin.toFixed(2)),
+            title: title || "Sem título",
+            promotional_price: Number(promotionalPrice),
+            cost_price: Number(costPrice || 0),
+            ml_fee: Number(mlFeeAmount.toFixed(2)),
+            tax_rate: Number(taxRate),
+            tax_amount: Number(taxAmount.toFixed(2)),
+            extra_cost: Number(extraCost || 0),
+            shipping_cost: Number((shippingCost || 0).toFixed(2)),
+            profit: Number(profit.toFixed(2)),
+            profit_margin: Number(profitMargin.toFixed(2)),
             listing_type_id: listingTypeId,
-            total_cost: parseFloat(totalCosts.toFixed(2))
+            category_id: categoryId,
+            total_cost: Number(totalCosts.toFixed(2))
         };
+
+        console.log(`[MLPriceService] ✅ Cálculo finalizado para ${itemId}: Lucro=R$ ${pricingResult.profit}, Frete=R$ ${pricingResult.shipping_cost}, Imposto=R$ ${pricingResult.tax_amount}`);
+
+        return pricingResult;
     }
 
     /**
@@ -311,10 +331,10 @@ export class MLPriceService {
                 let processedCount = 0;
                 for (const itemId of itemIds) {
                     try {
-                        // 1. Calcular precificação completa (busca taxas e frete do ML)
+                        // 1. Calcular precificação completa (apenas cálculo)
                         const calculated = await this.calculatePricing(userId, ownerId, itemId, item.final_price, item.cost_price, item.extra_cost || 0);
 
-                        // 2. Salvar no Banco (item_pricing) com todas as métricas preenchidas
+                        // 2. Salvar no Banco EXPLICITAMENTE aqui no processamento em massa
                         const { error: upsertError } = await supabase
                             .from('item_pricing')
                             .upsert({
@@ -328,6 +348,9 @@ export class MLPriceService {
                                 tax_amount: calculated.tax_amount,
                                 profit: calculated.profit,
                                 profit_margin: calculated.profit_margin,
+                                category_id: calculated.category_id,
+                                listing_type_id: calculated.listing_type_id,
+                                title: calculated.title,
                                 updated_at: new Date().toISOString()
                             }, {
                                 onConflict: 'item_id,owner_id'
@@ -335,6 +358,9 @@ export class MLPriceService {
 
                         if (!upsertError) {
                             processedCount++;
+                            console.log(`[MLPriceService] 💾 Item ${itemId} salvo em massa com sucesso.`);
+                        } else {
+                            console.error(`[MLPriceService] ❌ Erro ao salvar item ${itemId}:`, upsertError.message);
                         }
                     } catch (calcErr) {
                         console.error(`[MLPriceService] Error calculating pricing for item ${itemId}:`, calcErr);
@@ -357,6 +383,7 @@ export class MLPriceService {
      * 3. Atualiza no banco local (item_pricing)
      */
     static async updateListingPrice(userId: string, ownerId: string, itemId: string, newPrice: number) {
+        console.log(`[MLPriceService] 🚀 updateListingPrice iniciado para item ${itemId}`);
         // 1. Buscar item_pricing atual para pegar o custo e custo extra
         const { data: currentPricing } = await supabase
             .from('item_pricing')
@@ -371,8 +398,7 @@ export class MLPriceService {
         // 2. Calcular novas métricas
         const calculated = await this.calculatePricing(userId, ownerId, itemId, newPrice, costPrice, extraCost);
 
-        // 3. Salvar no Banco (item_pricing) PRIMEIRO
-        // Assim garantimos que o custo/margem calculados fiquem salvos mesmo se o ML bloquear o preço
+        // 3. Salvar no Banco (item_pricing) EXPLICITAMENTE
         const { error: upsertError } = await supabase
             .from('item_pricing')
             .upsert({
@@ -386,14 +412,18 @@ export class MLPriceService {
                 tax_amount: calculated.tax_amount,
                 profit: calculated.profit,
                 profit_margin: calculated.profit_margin,
+                category_id: calculated.category_id,
+                listing_type_id: calculated.listing_type_id,
+                title: calculated.title,
                 updated_at: new Date().toISOString()
             }, {
                 onConflict: 'item_id,owner_id'
             });
 
         if (upsertError) {
-            console.error("[MLPriceService] Erro ao salvar precificação no banco local:", upsertError);
-            // Prosseguimos para tentar atualizar o ML, pois o cálculo foi feito
+            console.error(`[MLPriceService] ❌ Erro ao salvar no banco local para ${itemId}:`, upsertError.message);
+        } else {
+            console.log(`[MLPriceService] 💾 Dados salvos com sucesso no banco: Lucro R$ ${calculated.profit}, Imposto R$ ${calculated.tax_amount}`);
         }
 
         // 4. Tentar atualizar no Mercado Livre
@@ -468,6 +498,9 @@ export class MLPriceService {
                         profit: calculated.profit,
                         profit_margin: calculated.profit_margin,
                         extra_cost: calculated.extra_cost,
+                        category_id: calculated.category_id,
+                        listing_type_id: calculated.listing_type_id,
+                        title: calculated.title,
                         updated_at: new Date().toISOString()
                     };
                 } catch (err) {
@@ -477,19 +510,37 @@ export class MLPriceService {
             });
 
             const batchResults = await Promise.all(batchPromises);
-            const validResults = batchResults.filter(r => r !== null);
+                const validResults = batchResults.filter(r => r !== null);
 
-            if (validResults.length > 0) {
-                const { error: upsertError } = await supabase
-                    .from('item_pricing')
-                    .upsert(validResults, { onConflict: 'item_id,owner_id' });
+                if (validResults.length > 0) {
+                    // Mapear resultados para o formato do banco (sem shipping_data)
+                    const upsertData = validResults.map((r: any) => ({
+                        owner_id: ownerId,
+                        item_id: r.item_id,
+                        cost_price: r.cost_price,
+                        final_price: r.final_price,
+                        ml_fee: r.ml_fee,
+                        shipping_cost: r.shipping_cost,
+                        tax_amount: r.tax_amount,
+                        profit: r.profit,
+                        profit_margin: r.profit_margin,
+                        extra_cost: r.extra_cost,
+                        category_id: r.category_id,
+                        listing_type_id: r.listing_type_id,
+                        title: r.title,
+                        updated_at: new Date().toISOString()
+                    }));
 
-                if (upsertError) {
-                    console.error("[MLPriceService] Erro ao salvar lote no item_pricing:", upsertError);
-                } else {
-                    processedCount += validResults.length;
+                    const { error: upsertError } = await supabase
+                        .from('item_pricing')
+                        .upsert(upsertData, { onConflict: 'item_id,owner_id' });
+
+                    if (upsertError) {
+                        console.error("[MLPriceService] Erro ao salvar lote recalculo:", upsertError.message);
+                    } else {
+                        processedCount += validResults.length;
+                    }
                 }
-            }
 
             // Delay de 500ms entre lotes para respeitar rate limits (especialmente para frete)
             if (i + batchSize < items.length) {

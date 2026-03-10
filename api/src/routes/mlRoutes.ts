@@ -6,6 +6,7 @@ import { MLPriceController } from "../controllers/mlPriceController";
 import { MLMetricsController } from "../controllers/mlMetricsController";
 import { MLRobotController } from "../controllers/mlRobotController";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
+import { syncLimiter } from "../middlewares/rateLimiter";
 
 const router = Router();
 const listingController = new MLListingController();
@@ -67,8 +68,8 @@ router.get("/sku/search", (req, res) => skuController.searchBySku(req as Authent
 
 // Rotas de Preços
 router.get("/price/:itemId", (req, res) => priceController.getItemPrice(req as AuthenticatedRequest, res));
-router.post("/prices/batch", (req, res) => priceController.getBatchPrices(req as AuthenticatedRequest, res));
-router.post("/prices/bulk-process", (req, res) => priceController.processBulkPricing(req as AuthenticatedRequest, res));
+router.post("/prices/batch", syncLimiter, (req, res) => priceController.getBatchPrices(req as AuthenticatedRequest, res));
+router.post("/prices/bulk-process", syncLimiter, (req, res) => priceController.processBulkPricing(req as AuthenticatedRequest, res));
 router.post("/prices/calculate", (req, res) => priceController.calculatePricing(req as AuthenticatedRequest, res));
 
 // Rotas de Contas

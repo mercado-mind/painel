@@ -1,5 +1,5 @@
-import axios from "axios";
 import { MLTokenService } from "./mlTokenService";
+import { MLApiClient } from "./mlApiClient";
 
 interface DuplicationOptions {
     owner_id: string;
@@ -21,7 +21,7 @@ export class MLListingService {
     static async getItemDetails(userId: string, ownerId: string, itemId: string) {
         const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
 
-        const response = await axios.get(`https://api.mercadolibre.com/items/${itemId}?include_attributes=all`, {
+        const response = await MLApiClient.get(`/items/${itemId}?include_attributes=all`, {
             headers: { Authorization: `Bearer ${accessToken}` }
         });
 
@@ -116,12 +116,12 @@ export class MLListingService {
         const { accessToken } = await MLTokenService.getValidAccessToken(userId, owner_id);
 
         // 1. Verificar modo da conta e dados do item
-        const userMeResponse = await axios.get("https://api.mercadolibre.com/users/me", {
+        const userMeResponse = await MLApiClient.get("/users/me", {
             headers: { Authorization: `Bearer ${accessToken}` }
         });
         const isCatalogMode = userMeResponse.data.tags?.includes("user_product_seller");
 
-        const itemResponse = await axios.get(`https://api.mercadolibre.com/items/${item_id}?include_attributes=all`, {
+        const itemResponse = await MLApiClient.get(`/items/${item_id}?include_attributes=all`, {
             headers: { Authorization: `Bearer ${accessToken}` }
         });
         const itemData = itemResponse.data;
@@ -132,7 +132,7 @@ export class MLListingService {
         if (cachedCat && (Date.now() - cachedCat.timestamp) < this.CACHE_TTL_MS) {
             categoryData = cachedCat.data;
         } else {
-            const catResp = await axios.get(`https://api.mercadolibre.com/categories/${itemData.category_id}/attributes`, {
+            const catResp = await MLApiClient.get(`/categories/${itemData.category_id}/attributes`, {
                 headers: { Authorization: `Bearer ${accessToken}` }
             });
             categoryData = catResp.data;
@@ -199,15 +199,14 @@ export class MLListingService {
                 value_name: attr.value_name
             }));
 
-        // Injetar GTIN Global se não tiver variações
         if (!hasVariations) {
             if (gtin) {
                 // Prioriza o GTIN manual se fornecido
-                filteredAttributes = filteredAttributes.filter(a => a.id !== 'GTIN' && a.id !== 'EAN');
+                filteredAttributes = filteredAttributes.filter((a: any) => a.id !== 'GTIN' && a.id !== 'EAN');
                 filteredAttributes.push({ id: 'GTIN', value_name: gtin });
             } else if (!ignore_gtin) {
                 // Caso contrário, gera um novo para evitar duplicidade
-                filteredAttributes = filteredAttributes.filter(a => a.id !== 'GTIN' && a.id !== 'EAN');
+                filteredAttributes = filteredAttributes.filter((a: any) => a.id !== 'GTIN' && a.id !== 'EAN');
                 filteredAttributes.push({ id: 'GTIN', value_name: this.generateGTIN13() });
             }
         }
@@ -313,7 +312,7 @@ export class MLListingService {
 
         for (let i = 0; i < 3; i++) {
             try {
-                await axios.post("https://api.mercadolibre.com/items/validate", payload, {
+                await MLApiClient.post("/items/validate", payload, {
                     headers: { Authorization: `Bearer ${accessToken}` }
                 });
                 lastValidationResponse = null;
@@ -419,18 +418,18 @@ export class MLListingService {
 
         // 5. Criação Final
         try {
-            const createResp = await axios.post("https://api.mercadolibre.com/items", payload, {
+            const createResp = await MLApiClient.post("/items", payload, {
                 headers: { Authorization: `Bearer ${accessToken}` }
             });
             const newItem = createResp.data;
 
             // Descrição
-            const descResp = await axios.get(`https://api.mercadolibre.com/items/${item_id}/description`, {
+            const descResp = await MLApiClient.get(`/items/${item_id}/description`, {
                 headers: { Authorization: `Bearer ${accessToken}` }
             }).catch(() => null);
 
             if (descResp?.data?.plain_text) {
-                await axios.post(`https://api.mercadolibre.com/items/${newItem.id}/description`, {
+                await MLApiClient.post(`/items/${newItem.id}/description`, {
                     plain_text: descResp.data.plain_text
                 }, {
                     headers: { Authorization: `Bearer ${accessToken}` }
@@ -449,7 +448,7 @@ export class MLListingService {
                     payload.title = payload.family_name;
                     delete payload.family_name;
                 }
-                const retryResp = await axios.post("https://api.mercadolibre.com/items", payload, {
+                const retryResp = await MLApiClient.post("/items", payload, {
                     headers: { Authorization: `Bearer ${accessToken}` }
                 });
                 return { success: true, new_item_id: retryResp.data.id, permalink: retryResp.data.permalink };
@@ -461,7 +460,7 @@ export class MLListingService {
         const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
 
         try {
-            const response = await axios.put(`https://api.mercadolibre.com/items/${itemId}`, updates, {
+            const response = await MLApiClient.put(`/items/${itemId}`, updates, {
                 headers: { Authorization: `Bearer ${accessToken}` }
             });
 

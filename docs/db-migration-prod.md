@@ -77,3 +77,11 @@ Para garantir que as buscas de cache continuem rápidas mesmo com milhares de an
 CREATE INDEX IF NOT EXISTS idx_ml_health_cache_owner_item ON public.ml_item_health_cache (owner_id, item_id);
 CREATE INDEX IF NOT EXISTS idx_ml_robot_alerts_unread ON public.ml_robot_alerts (owner_id, is_read);
 ```
+
+```sql
+-- Adiciona campos de cache para evitar chamadas redundantes à API do ML
+ALTER TABLE public.item_pricing 
+ADD COLUMN IF NOT EXISTS category_id text,
+ADD COLUMN IF NOT EXISTS listing_type_id text,
+ADD COLUMN IF NOT EXISTS title text;
+```

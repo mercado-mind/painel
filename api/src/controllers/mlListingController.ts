@@ -210,8 +210,13 @@ export class MLListingController {
                 .select()
                 .single();
 
-            if (error) throw error;
+            if (error) {
+                console.error(`[MLListingController] ❌ Erro ao realizar upsert de pricing para ${pricingData.item_id}:`, error.message);
+                throw error;
+            }
 
+            console.log(`[MLListingController] 💾 Salvamento manual concluído para ${pricingData.item_id}.`);
+            console.log(`[MLListingController] 📦 Payload salvo:`, JSON.stringify(pricingData, null, 2));
             return res.json({ result: data });
 
         } catch (error: unknown) {
@@ -290,6 +295,7 @@ export class MLListingController {
 
             // Se for atualização de preço, usar fluxo de precificação completo
             if (updates.price !== undefined) {
+                console.log(`[MLListingController] 💰 Iniciando atualização de preço para ${itemId} (Novo Preço: ${updates.price})`);
                 const { MLPriceService } = await import("../services/mlPriceService");
                 const result = await MLPriceService.updateListingPrice(userId, owner_id, itemId, updates.price);
                 return res.json({ success: true, item: result });
