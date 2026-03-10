@@ -57,30 +57,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setSession(currentSession);
       setUser(currentSession.user || null);
 
-      const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
-      const response = await fetch(`${apiUrl}/api/auth/me`, {
-        headers: {
-          'Authorization': `Bearer ${currentSession.access_token}`
-        }
-      });
+      // Usando apiGet para garantir que, se o token estiver expirado, ele tenta renovar antes!
+      const { apiGet } = await import("@/lib/api");
+      const data = await apiGet('/api/auth/me');
+      
+      const rData = data.roleData;
 
-      if (response.ok) {
-        const data = await response.json();
-        const rData = data.roleData;
+      if (rData?.is_active === false && rData.role !== 'admin') {
+        console.warn("Usuário inativo detectado");
+        signOut();
+        return;
+      }
 
-        if (rData?.is_active === false && rData.role !== 'admin') {
-          console.warn("Usuário inativo detectado");
-          signOut();
-          return;
-        }
-
-        setRole(rData?.role as UserRole || null);
-        setRoleData(rData || null);
-        setTier(rData?.tier as SubscriptionTier || "free");
-      } else if (response.status === 401) {
+      setRole(rData?.role as UserRole || null);
+      setRoleData(rData || null);
+      setTier(rData?.tier as SubscriptionTier || "free");
+      
+    } catch (error: any) {
+      if (error.status === 401) {
         signOut();
       }
-    } catch (error) {
       console.error("Erro ao verificar auth no backend:", error);
     } finally {
       setLoading(false);

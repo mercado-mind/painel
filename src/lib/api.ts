@@ -15,8 +15,34 @@ function getLocalSession() {
     }
 }
 
+// Retorna uma sessão garantidamente válida (no pior caso, tenta revalidar com o refresh_token)
+async function getValidSession() {
+    let session = getLocalSession();
+    
+    // Auto-renovação: Checa se o token está a 5 minutos de expirar (ou já expirou) e tem refresh_token
+    if (session?.expires_at && session?.refresh_token) {
+        const expiresAtMs = session.expires_at * 1000;
+        const isExpired = Date.now() >= (expiresAtMs - 5 * 60 * 1000); // 5 min margin
+        
+        if (isExpired) {
+            console.log("🔄 Renovando sessão JWT expirada ou prestes a expirar...");
+            // SDK com o refresh_token do mm_session
+            const { data, error } = await supabase.auth.refreshSession({ refresh_token: session.refresh_token });
+            
+            if (data?.session && !error) {
+                console.log("✅ Sessão renovada com sucesso pelo frontend!");
+                session = data.session;
+                localStorage.setItem('mm_session', JSON.stringify(session));
+            } else {
+                console.error("❌ Falha ao renovar sessão. Usuário precisa logar novamente.", error);
+            }
+        }
+    }
+    return session;
+}
+
 export async function apiRequest(endpoint: string, options: RequestInit = {}) {
-    const session = getLocalSession();
+    let session = await getValidSession();
     let accessToken = session?.access_token;
 
     const headers = {
@@ -88,7 +114,7 @@ export async function apiPatch(endpoint: string, body?: any) {
 }
 
 export async function apiPostMultipart(endpoint: string, formData: FormData) {
-    const session = getLocalSession();
+    let session = await getValidSession();
     let accessToken = session?.access_token;
 
     const headers: any = {};

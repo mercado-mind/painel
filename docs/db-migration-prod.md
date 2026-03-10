@@ -78,6 +78,50 @@ CREATE INDEX IF NOT EXISTS idx_ml_health_cache_owner_item ON public.ml_item_heal
 CREATE INDEX IF NOT EXISTS idx_ml_robot_alerts_unread ON public.ml_robot_alerts (owner_id, is_read);
 ```
 
+---
+
+## 4. Cache Local de Anúncios e Promoções (`ml_listings`)
+Nova tabela essencial para remover a lentidão extrema do front-end. Ela substituirá o GET direto na API do Mercado Livre durante o carregamento da tela de Anúncios e Promoções, fornecendo os dados a partir de um cache espelhado no banco.
+
+```sql
+create table public.ml_listings (
+  id uuid not null default gen_random_uuid (),
+  owner_id uuid not null references auth.users(id) on delete cascade,
+  item_id text not null,
+  title text null,
+  price numeric null,
+  available_quantity integer null,
+  status text null,
+  permalink text null,
+  thumbnail text null,
+  catalog_listing boolean default false,
+  date_created timestamp with time zone null,
+  last_synced_at timestamp with time zone default now(),
+  
+  constraint ml_listings_pkey primary key (id),
+  constraint ml_listings_item_owner_unique unique (item_id, owner_id)
+);
+
+-- Habilitar RLS e Permissões Básicas
+alter table public.ml_listings enable row level security;
+
+create policy "Users can view their own listings cache"
+  on public.ml_listings for select
+  using (auth.uid() = owner_id);
+
+create policy "Users can update their own listings cache"
+  on public.ml_listings for update
+  using (auth.uid() = owner_id);
+
+create policy "Users can insert their own listings cache"
+  on public.ml_listings for insert
+  with check (auth.uid() = owner_id);
+  
+create policy "Users can delete their own listings cache"
+  on public.ml_listings for delete
+  using (auth.uid() = owner_id);
+```
+
 ```sql
 -- Adiciona campos de cache para evitar chamadas redundantes à API do ML
 ALTER TABLE public.item_pricing 
