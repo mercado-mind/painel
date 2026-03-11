@@ -10,145 +10,37 @@ export class MLListingController {
      * GET /api/ml/listings
      * Busca os anúncios do usuário no Mercado Livre
      */
+    /**
+     * GET /api/ml/listings
+     * Busca os anúncios do usuário (Prioriza Banco de Dados/Cache)
+     */
     async getListings(req: AuthenticatedRequest, res: Response) {
         try {
             const userId = req.user!.id;
             const targetOwnerId = req.query.owner_id as string;
+            const forceSync = req.query.sync === 'true';
 
-            // 1. Obter token válido
-            const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken(userId, targetOwnerId);
-
-            // 2. Buscar IDs de anúncios ativos e pausados
-            const statusesToFetch = ['active', 'paused'];
-            let allItemIds: string[] = [];
-
-            console.log(`🚀 Iniciando busca de anúncios para o usuário ML: ${mlUserId}`);
-
-            for (const status of statusesToFetch) {
-                let offset = 0;
-                const limit = 50;
-                let hasMoreResults = true;
-
-                while (hasMoreResults) {
-                    console.log(`Buscando itens ${status}: offset=${offset}, limit=${limit}`);
-
-                    const searchResponse = await axios.get(
-                        `https://api.mercadolibre.com/users/${mlUserId}/items/search`,
-                        {
-                            params: { status, limit, offset },
-                            headers: { Authorization: `Bearer ${accessToken}` }
-                        }
-                    );
-
-                    const results: string[] = searchResponse.data.results || [];
-
-                    if (results.length === 0) {
-                        hasMoreResults = false;
-                        console.log(`Não há mais itens ${status} no offset ${offset}`);
-                    } else {
-                        allItemIds = [...allItemIds, ...results];
-                        offset += limit;
-                        console.log(`Encontrados ${results.length} itens ${status}, total: ${allItemIds.length}`);
-                    }
-                }
+            if (!targetOwnerId) {
+                return res.status(400).json({ error: "owner_id é obrigatório" });
             }
 
-            console.log(`✅ Total de ${allItemIds.length} IDs encontrados.`);
+            // 1. Verificar se temos anúncios no banco
+            let items = await MLListingService.getListingsFromDb(targetOwnerId);
 
-            if (allItemIds.length === 0) {
-                return res.json({ items: [] });
+            // 2. Se não houver itens ou se for solicitado sync forçado
+            if (items.length === 0 || forceSync) {
+                console.log(`[MLListingController] 🔄 Sincronização necessária para ${targetOwnerId}. ForceSync=${forceSync}`);
+                await MLListingService.syncListings(userId, targetOwnerId);
+                items = await MLListingService.getListingsFromDb(targetOwnerId);
             }
 
-            // 3. Buscar detalhes dos itens em batches de 20 (Multiget) - MUITO MAIS RÁPIDO!
-            const batchSize = 20;
-            const itemBatches: string[] = [];
-
-            for (let i = 0; i < allItemIds.length; i += batchSize) {
-                itemBatches.push(allItemIds.slice(i, i + batchSize).join(','));
-            }
-
-            console.log(`📦 Buscando detalhes em ${itemBatches.length} lotes de até ${batchSize} itens`);
-
-            const itemsDetailsPromises = itemBatches.map(ids =>
-                axios.get(`https://api.mercadolibre.com/items?ids=${ids}&include_attributes=all`, {
-                    headers: { Authorization: `Bearer ${accessToken}` }
-                }).catch((err: Error) => {
-                    console.error(`Erro ao buscar lote:`, err.message);
-                    return { data: [] as any[] };
-                })
-            );
-
-            const itemsResponses = await Promise.all(itemsDetailsPromises);
-
-            // 4. Processar e filtrar os resultados
-            const items: any[] = [];
-
-            for (const response of itemsResponses) {
-                if (!Array.isArray(response.data)) continue;
-
-                for (const itemWrapper of response.data) {
-                    try {
-                        const itemData = itemWrapper.body;
-                        if (!itemData || !itemData.id) continue;
-
-                        let resolvedSku = '';
-
-                        // Extrair SKU - priorizar variações
-                        if (itemData.variations && itemData.variations.length > 0) {
-                            // Pegar apenas o PRIMEIRO SKU das variações
-                            for (const variation of itemData.variations) {
-                                if (variation.attributes && Array.isArray(variation.attributes)) {
-                                    const skuAttr = variation.attributes.find((a: any) => a.id === 'SELLER_SKU');
-                                    if (skuAttr?.value_name) {
-                                        resolvedSku = skuAttr.value_name;
-                                        break;
-                                    }
-                                }
-                            }
-                        } else {
-                            // Sem variações - buscar SKU nos atributos principais
-                            const attrs: any[] = Array.isArray(itemData.attributes) ? itemData.attributes : [];
-                            const skuAttr = attrs.find(
-                                (a) =>
-                                    a?.id?.toUpperCase?.() === 'SELLER_SKU' ||
-                                    a?.name?.toUpperCase?.() === 'SKU'
-                            );
-                            resolvedSku =
-                                skuAttr?.value_name ||
-                                (Array.isArray(skuAttr?.values) ? skuAttr.values[0]?.name : undefined) ||
-                                itemData.seller_custom_field ||
-                                '';
-                        }
-
-                        // Retornar apenas os campos necessários (mesma estrutura da edge function)
-                        items.push({
-                            id: itemData.id,
-                            title: itemData.title,
-                            price: itemData.price,
-                            original_price: itemData.original_price ?? null,
-                            thumbnail: itemData.thumbnail,
-                            status: itemData.status,
-                            sku: resolvedSku || undefined,
-                            date_created: itemData.date_created,
-                            catalog_listing: itemData.catalog_listing || false,
-                            permalink: itemData.permalink || `https://produto.mercadolivre.com.br/MLB-${itemData.id}`,
-                            available_quantity: itemData.available_quantity ?? 0,
-                        });
-                    } catch (error: any) {
-                        console.error(`Erro ao processar item:`, error.message);
-                        // Continua para o próximo item
-                    }
-                }
-            }
-
-            console.log(`✅ Processados ${items.length} itens com sucesso.`);
-
+            console.log(`✅ Retornando ${items.length} anúncios do banco de dados para ${targetOwnerId}.`);
             return res.json({ items });
 
         } catch (error: unknown) {
             const err = error as any;
-            console.error("Erro ao buscar listings ML:", err.response?.data || err.message);
-            return res.status(500).json({ error: "Erro ao buscar anúncios do Mercado Livre" });
+            console.error("Erro ao buscar listings:", err.message);
+            return res.status(500).json({ error: "Erro ao buscar anúncios" });
         }
     }
 

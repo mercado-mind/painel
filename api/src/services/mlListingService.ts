@@ -1,5 +1,6 @@
 import { MLTokenService } from "./mlTokenService";
 import { MLApiClient } from "./mlApiClient";
+import { supabase } from "../config/supabase";
 
 interface DuplicationOptions {
     owner_id: string;
@@ -469,5 +470,156 @@ export class MLListingService {
             console.error("[MLListingService] Erro ao editar item:", error.response?.data || error.message);
             throw error;
         }
+    }
+
+    /**
+     * Sincroniza os anúncios do Mercado Livre para a tabela local ml_listings
+     */
+    static async syncListings(userId: string, ownerId: string) {
+        console.log(`[MLListingService] 🔄 Iniciando sincronização completa de anúncios para ${ownerId}`);
+        const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken(userId, ownerId);
+
+        // 1. Buscar IDs de todos os anúncios (ativos e pausados)
+        const statuses = ['active', 'paused'];
+        let allItemIds: string[] = [];
+
+        for (const status of statuses) {
+            let offset = 0;
+            const limit = 50;
+            let hasMore = true;
+            while (hasMore) {
+                try {
+                    const searchResponse = await MLApiClient.get(
+                        `/users/${mlUserId}/items/search`,
+                        {
+                            params: { status, limit, offset },
+                            headers: { Authorization: `Bearer ${accessToken}` }
+                        }
+                    );
+                    const results = searchResponse.data.results || [];
+                    allItemIds = [...allItemIds, ...results];
+                    
+                    if (results.length < limit || allItemIds.length >= 1000) hasMore = false;
+                    else offset += limit;
+                } catch (err) {
+                    console.error(`[MLListingService] Erro ao buscar IDs ${status}:`, err);
+                    hasMore = false;
+                }
+            }
+        }
+
+        if (allItemIds.length === 0) {
+            console.log(`[MLListingService] ⚠️ Nenhum anúncio encontrado para sincronizar.`);
+            return { count: 0 };
+        }
+
+        console.log(`[MLListingService] 📦 Detalhando ${allItemIds.length} anúncios em batches...`);
+
+        // 2. Buscar detalhes em batches e salvar no banco
+        const batchSize = 20;
+        let syncedCount = 0;
+
+        for (let i = 0; i < allItemIds.length; i += batchSize) {
+            const batchIds = allItemIds.slice(i, i + batchSize).join(',');
+            try {
+                const detailsResponse = await MLApiClient.get(
+                    `/items?ids=${batchIds}&include_attributes=all`,
+                    { headers: { Authorization: `Bearer ${accessToken}` } }
+                );
+
+                const items = detailsResponse.data
+                    .filter((wrapper: any) => wrapper.body && wrapper.body.id)
+                    .map((wrapper: any) => {
+                        const item = wrapper.body;
+                        
+                        let resolvedSku = '';
+                        // Extrair SKU - priorizar variações
+                        if (item.variations && item.variations.length > 0) {
+                            for (const variation of item.variations) {
+                                if (variation.attributes && Array.isArray(variation.attributes)) {
+                                    const skuAttr = variation.attributes.find((a: any) => a.id === 'SELLER_SKU');
+                                    if (skuAttr?.value_name) {
+                                        resolvedSku = skuAttr.value_name;
+                                        break;
+                                    }
+                                }
+                            }
+                        } else {
+                            const attrs: any[] = Array.isArray(item.attributes) ? item.attributes : [];
+                            const skuAttr = attrs.find(
+                                (a) =>
+                                    a?.id?.toUpperCase?.() === 'SELLER_SKU' ||
+                                    a?.name?.toUpperCase?.() === 'SKU'
+                            );
+                            resolvedSku =
+                                skuAttr?.value_name ||
+                                (Array.isArray(skuAttr?.values) ? skuAttr.values[0]?.name : undefined) ||
+                                item.seller_custom_field ||
+                                '';
+                        }
+
+                        return {
+                            owner_id: ownerId,
+                            item_id: item.id,
+                            title: item.title,
+                            price: item.price,
+                            available_quantity: item.available_quantity || 0,
+                            status: item.status,
+                            permalink: item.permalink,
+                            thumbnail: item.thumbnail,
+                            catalog_listing: item.catalog_listing || false,
+                            sku: resolvedSku || null,
+                            date_created: item.date_created,
+                            last_synced_at: new Date().toISOString()
+                        };
+                    });
+
+                if (items.length > 0) {
+                    const { error } = await supabase
+                        .from('ml_listings')
+                        .upsert(items, { onConflict: 'item_id,owner_id' });
+
+                    if (error) throw error;
+                    syncedCount += items.length;
+                }
+                
+                console.log(`[MLListingService] Sincronizados ${syncedCount}/${allItemIds.length}...`);
+            } catch (err: any) {
+                console.error(`[MLListingService] Erro ao sincronizar lote:`, err.message);
+            }
+        }
+
+        console.log(`[MLListingService] ✅ Sincronização finalizada. ${syncedCount} anúncios salvos.`);
+        return { count: syncedCount };
+    }
+
+    /**
+     * Busca os anúncios salvos localmente na tabela ml_listings
+     */
+    static async getListingsFromDb(ownerId: string) {
+        const { data, error } = await supabase
+            .from('ml_listings')
+            .select('*')
+            .eq('owner_id', ownerId)
+            .order('last_synced_at', { ascending: false });
+
+        if (error) {
+            console.error("[MLListingService] Erro ao buscar anúncios do BD:", error.message);
+            throw error;
+        }
+
+        return data.map(item => ({
+            id: item.item_id,
+            title: item.title,
+            price: item.price,
+            available_quantity: item.available_quantity,
+            status: item.status,
+            permalink: item.permalink,
+            thumbnail: item.thumbnail,
+            catalog_listing: item.catalog_listing,
+            sku: item.sku,
+            date_created: item.date_created,
+            last_synced_at: item.last_synced_at
+        }));
     }
 }

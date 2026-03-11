@@ -95,6 +95,7 @@ create table public.ml_listings (
   permalink text null,
   thumbnail text null,
   catalog_listing boolean default false,
+  sku text null,
   date_created timestamp with time zone null,
   last_synced_at timestamp with time zone default now(),
   

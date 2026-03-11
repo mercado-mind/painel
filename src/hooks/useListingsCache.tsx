@@ -100,7 +100,12 @@ export const useListingsCache = (ownerId: string | null, enabled: boolean = true
     queryClient.invalidateQueries({ queryKey: ["listings", ownerId] });
   };
 
-  const refetchListings = () => {
+  const refetchListings = async (forceSync: boolean = false) => {
+    if (forceSync && ownerId) {
+      const { apiRequest } = await import("@/lib/api");
+      // Chama o endpoint com flag de sincronização forçada
+      await apiRequest(`/api/ml/listings?owner_id=${ownerId}&sync=true`);
+    }
     return query.refetch();
   };
 

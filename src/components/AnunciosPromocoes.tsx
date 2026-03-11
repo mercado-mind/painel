@@ -66,7 +66,7 @@ interface PricingInfo {
 interface AnunciosPromocoesProps {
   listings: ListingItem[];
   selectedOwnerId: string;
-  onRefresh: () => Promise<void>;
+  onRefresh: (sync?: boolean) => Promise<any>;
   pricingData: Record<string, PricingInfo>;
 }
 
@@ -614,8 +614,8 @@ export function AnunciosPromocoes({
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
-      await onRefresh();
-      toast({ title: "Atualizado com sucesso" });
+      await onRefresh(true);
+      toast({ title: "Sincronização com Mercado Livre concluída" });
     } catch (error: any) {
       toast({
         title: "Erro ao atualizar",

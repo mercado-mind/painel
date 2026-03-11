@@ -3,7 +3,7 @@ import rateLimit from 'express-rate-limit';
 // Limite Global para proteger a API de DDoS e Spam pesado
 export const globalLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutos
-    max: 300, // Limite de 300 requisições por IP por janela (15 min)
+    max: 1000, // Limite de 1000 requisições por IP por janela (15 min)
     message: { error: "Muitas requisições. Por favor, tente novamente mais tarde." },
     standardHeaders: true, // Retorna os headers de RateLimit
     legacyHeaders: false, // Desabilita os headers X-RateLimit-*

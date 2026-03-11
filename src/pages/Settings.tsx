@@ -70,6 +70,7 @@ export default function Settings() {
     const [isCancellationModalOpen, setIsCancellationModalOpen] = useState(false);
     const [savingConfig, setSavingConfig] = useState<string | null>(null);
     const [accountConfigs, setAccountConfigs] = useState<Record<string, any>>({});
+    const [activeTab, setActiveTab] = useState("geral");
     const [cardFormData, setCardFormData] = useState({
         name: "",
         cpfCnpj: "",
@@ -82,9 +83,14 @@ export default function Settings() {
     useEffect(() => {
         if (!authLoading) {
             fetchAccounts();
-            fetchBillingInfo();
         }
     }, [authLoading, tier]);
+
+    useEffect(() => {
+        if (!authLoading && activeTab === 'faturamento') {
+            fetchBillingInfo();
+        }
+    }, [authLoading, activeTab]);
 
     const fetchBillingInfo = async () => {
         // Permitimos buscar mesmo no free para que o backend faça o sync com Asaas
@@ -328,7 +334,7 @@ export default function Settings() {
                 </div>
             )}
 
-            <Tabs defaultValue="geral" className="space-y-6">
+            <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
                 <TabsList className="bg-white border p-1 rounded-xl w-fit">
                     <TabsTrigger value="geral" className="rounded-lg px-6 py-2.5 data-[state=active]:bg-slate-900 data-[state=active]:text-white transition-all">
                         <SettingsIcon className="h-4 w-4 mr-2" />

@@ -100,15 +100,15 @@ const Index = () => {
   const { selectedOwnerId, setSelectedAccount } = useAccountSelection();
   const { toast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
+  const currentTab = searchParams.get("tab") || "operador";
 
-  // Use cache hook for listings and pricing
   const {
     data,
     isLoading: isLoadingListings,
     isError,
     refetchListings,
     invalidateListings
-  } = useListingsCache(selectedOwnerId, !!user && !!selectedOwnerId);
+  } = useListingsCache(selectedOwnerId, !!user && !!selectedOwnerId && currentTab === "operador");
 
   const listings = (data?.items as any) || [];
   const pricingData = data?.pricing || {};
@@ -372,7 +372,7 @@ const Index = () => {
     }
   };
 
-  const currentTab = searchParams.get("tab") || "operador";
+
 
   return (
     <>
@@ -464,7 +464,7 @@ const Index = () => {
                       listings={listings as any}
                       pricingData={pricingData}
                       selectedOwnerId={selectedOwnerId}
-                      onRefresh={async () => { await refetchListings(); }}
+                      onRefresh={async (sync) => { await refetchListings(sync); }}
                     />
                   )
                 )}
