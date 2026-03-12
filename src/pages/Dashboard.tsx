@@ -180,12 +180,6 @@ export default function Dashboard() {
     }
   }, [authLoading, user, clientData.market_research_extra_access, role]);
 
-  // Reset view when switching clients
-  useEffect(() => {
-    setShowAllTasks(false);
-    setDateFilter({ start: "", end: "" });
-  }, [selectedClientId]);
-
   useEffect(() => {
     if ((role === "cliente" || role === "cliente_saas") && dashboardData) {
       console.log(`[Dashboard-Client] Dashboard data received. Client owner_id: ${dashboardData.clientData?.owner_id || 'EMPTY'}`);
@@ -266,7 +260,7 @@ export default function Dashboard() {
         setClients(valid);
         if (selectedClientId === "todos" && role !== "cliente") loadAllClientsTasksWithClients(valid);
         else if (selectedClientId) {
-          const client = valid.find((c: any) => c.id === selectedClientId);
+          const client = valid.find((c: any) => c.owner_id === selectedClientId);
           if (client) {
             setClientData({
               anuncios: client.anuncios || 0,
@@ -377,7 +371,7 @@ export default function Dashboard() {
     setDemandaGeraisListId(null);
     if (id === "todos") loadAllClientsTasksWithClients(clients);
     else {
-      const c = clients.find(c => c.id === id);
+      const c = clients.find(c => c.owner_id === id);
       if (c) {
         setClientData({
           anuncios: c.anuncios || 0,
@@ -398,7 +392,7 @@ export default function Dashboard() {
     setShowAllTasks(next);
     setDateFilter({ start: "", end: "" });
     if (role !== "cliente" && selectedClientId !== "todos") {
-      const c = clients.find(c => c.id === selectedClientId);
+      const c = clients.find(c => c.owner_id === selectedClientId);
       loadTasksForClient(c, next);
     }
   };
@@ -437,7 +431,7 @@ export default function Dashboard() {
                     <Button variant="default" size="sm" onClick={() => setTaskTypeSelectorOpen(true)}><Plus className="h-4 w-4 mr-2" />Criar tarefa</Button>
                     <Button variant="outline" size="sm" onClick={() => {
                       if (role === "cliente" || role === "cliente_saas") refetchDashboard();
-                      else loadTasksForClient(clients.find(c => c.id === selectedClientId), showAllTasks);
+                      else loadTasksForClient(clients.find(c => c.owner_id === selectedClientId), showAllTasks);
                       toast.success("Tarefas recarregadas");
                     }}><RefreshCw className="h-4 w-4 mr-2" />Recarregar</Button>
                   </>
@@ -456,7 +450,7 @@ export default function Dashboard() {
                     <SelectTrigger className="w-full"><SelectValue placeholder="Selecione um cliente" /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="todos">Todos os Clientes</SelectItem>
-                      {clients.map(c => <SelectItem key={c.id} value={c.id}>{c.client_name}</SelectItem>)}
+                      {clients.map(c => <SelectItem key={c.owner_id} value={c.owner_id}>{c.client_name}</SelectItem>)}
                     </SelectContent>
                   </Select>
                 </CardContent>
@@ -591,8 +585,8 @@ export default function Dashboard() {
         plano={clientData.plano}
       />
       <MarketResearchTypeSelector open={marketResearchTypeSelectorOpen} onOpenChange={setMarketResearchTypeSelectorOpen} onSelectType={t => { setSelectedResearchType(t); setCreateMarketResearchOpen(true); }} />
-      {demandaAnuncioListId && <CreateTaskDialog listId={demandaAnuncioListId} ownerId={selectedClientId} onTaskCreated={() => loadTasksForClient(clients.find(c => c.id === selectedClientId), showAllTasks)} open={createAnuncioOpen} onOpenChange={setCreateAnuncioOpen} />}
-      {demandaGeraisListId && <CreateMarketResearchDialog listId={demandaGeraisListId} ownerId={selectedClientId} onTaskCreated={() => loadTasksForClient(clients.find(c => c.id === selectedClientId), showAllTasks)} open={createMarketResearchOpen} onOpenChange={setCreateMarketResearchOpen} researchType={selectedResearchType} />}
+      {demandaAnuncioListId && <CreateTaskDialog listId={demandaAnuncioListId} ownerId={selectedClientId} onTaskCreated={() => loadTasksForClient(clients.find(c => c.owner_id === selectedClientId), showAllTasks)} open={createAnuncioOpen} onOpenChange={setCreateAnuncioOpen} />}
+      {demandaGeraisListId && <CreateMarketResearchDialog listId={demandaGeraisListId} ownerId={selectedClientId} onTaskCreated={() => loadTasksForClient(clients.find(c => c.owner_id === selectedClientId), showAllTasks)} open={createMarketResearchOpen} onOpenChange={setMarketResearchTypeSelectorOpen} researchType={selectedResearchType} />}
       {
         demandaGeraisListId && (
           <CreateGeneralTaskDialog
@@ -600,7 +594,7 @@ export default function Dashboard() {
             owner_id={selectedClientId}
             onTaskCreated={() => {
               if (role === "cliente" || role === "cliente_saas") refetchDashboard();
-              else loadTasksForClient(clients.find(c => c.id === selectedClientId), showAllTasks);
+              else loadTasksForClient(clients.find(c => c.owner_id === selectedClientId), showAllTasks);
             }}
             open={createGeneralOpen}
             onOpenChange={setCreateGeneralOpen}
