@@ -15,6 +15,7 @@ import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
 import { useAccountSelection } from "@/hooks/useAccountSelection";
+import { useMLAccounts } from "@/hooks/useMLAccounts";
 
 interface MLAccount {
   owner_id: string;
@@ -35,87 +36,15 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId: propOwnerId, 
   const currentOwnerId = propOwnerId || selectedOwnerId;
   const handleChange = onAccountChange || setSelectedAccount;
 
-  const [accounts, setAccounts] = useState<MLAccount[]>([]);
-  const [loading, setLoading] = useState(true);
-  const { toast } = useToast();
+  const { data: accountsData, isLoading: loading } = useMLAccounts();
+  const accounts = accountsData?.accounts || [];
 
   useEffect(() => {
-    const checkAuthAndFetch = async () => {
-      const sessionStr = localStorage.getItem('mm_session');
-      if (sessionStr) {
-        fetchAccounts();
-      } else {
-        setLoading(false);
-      }
-    };
-    checkAuthAndFetch();
-  }, []);
-
-  // Recarregar contas quando a visibilidade da página mudar ou quando clientes forem atualizados
-  useEffect(() => {
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        const sessionStr = localStorage.getItem('mm_session');
-        if (sessionStr) fetchAccounts();
-      }
-    };
-
-    const handleClientsUpdated = () => {
-      console.log('[AccountSwitcher] Clients updated event received, refetching accounts...');
-      fetchAccounts();
-    };
-
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('clients-updated', handleClientsUpdated);
-
-    return () => {
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('clients-updated', handleClientsUpdated);
-    };
-  }, []);
-
-  const fetchAccounts = async () => {
-    try {
-      const sessionStr = localStorage.getItem('mm_session');
-      if (!sessionStr) {
-        setAccounts([]);
-        setLoading(false);
-        return;
-      }
-
-      const { apiRequest } = await import("@/lib/api");
-      const data = await apiRequest("/api/ml/accounts");
-
-      const accounts = data?.accounts || [];
-      setAccounts(accounts);
-
-      // Se houver contas e nenhuma selecionada, seleciona a primeira
-      if (accounts.length > 0 && !currentOwnerId && handleChange) {
-        handleChange(accounts[0].owner_id);
-      }
-    } catch (error: any) {
-      if (
-        error.message?.includes('Sessão expirada') ||
-        error.message?.includes('Não autenticado') ||
-        error.message?.includes('401')
-      ) {
-        setAccounts([]);
-        return;
-      }
-      console.error("[AccountSwitcher] Error fetching accounts:", error);
-      // Apenas mostra toast para erros não relacionados à autenticação
-      if (!error.message?.includes('Sessão') && !error.message?.includes('autenticado')) {
-        toast({
-          title: "Erro",
-          description: "Falha ao carregar contas disponíveis",
-          variant: "destructive",
-        });
-      }
-      setAccounts([]);
-    } finally {
-      setLoading(false);
+    // Se houver contas e nenhuma selecionada, seleciona a primeira
+    if (accounts.length > 0 && !currentOwnerId && handleChange) {
+      handleChange(accounts[0].owner_id);
     }
-  };
+  }, [accounts, currentOwnerId, handleChange]);
 
   const getAccountName = (account: MLAccount) => {
     // Priorizar client_name definido pelo usuário

@@ -78,9 +78,9 @@ export const useDashboardCache = (userId: string | null, roleData: any, enabled:
       }
 
       // Load client data via Backend API
-      const { apiGet, apiPost } = await import("@/lib/api");
+      const { apiGet, apiPost, apiRequest } = await import("@/lib/api");
 
-      const accountsData = await apiGet('/api/ml/accounts');
+      const accountsData = await apiRequest('/api/ml/accounts');
       const clientData = accountsData?.accounts?.find((a: any) => a.owner_id === linkedOwnerId);
 
       console.log(`[useDashboardCache] UserId=${userId}, LinkedOwnerId=${linkedOwnerId}`);

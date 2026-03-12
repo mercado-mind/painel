@@ -18,7 +18,7 @@ export const useSyncStatus = (ownerId: string | null, enabled: boolean = true) =
         refetchInterval: (query) => {
             // Polling only while syncing
             const status = query.state.data?.status;
-            return status === 'syncing' ? 2000 : 15000; // 2s if syncing, 15s if idle
+            return status === 'syncing' ? 2000 : 60000; // 2s if syncing, 60s if idle
         },
         staleTime: 5000,
     });

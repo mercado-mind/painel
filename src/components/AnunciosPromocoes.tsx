@@ -18,6 +18,7 @@ import {
   ShoppingBag
 } from "lucide-react";
 import { useSyncStatus } from "@/hooks/useSyncStatus";
+import { useMLAccounts } from "@/hooks/useMLAccounts";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -145,7 +146,8 @@ export function AnunciosPromocoes({
   const [pricingMargin, setPricingMargin] = useState<number | null>(null);
   const [pricingResult, setPricingResult] = useState<any>(null);
 
-  const [currentAccount, setCurrentAccount] = useState<any>(null);
+  const { data: accountsData } = useMLAccounts();
+  const currentAccount = accountsData?.accounts?.find((a: any) => a.owner_id === selectedOwnerId) || null;
 
   // Bulk pricing by SKU dialog states
   const [skuPricingDialogOpen, setSkuPricingDialogOpen] = useState(false);
@@ -176,11 +178,7 @@ export function AnunciosPromocoes({
     setListingsWithPrices(listings);
   }, [listings]);
 
-  useEffect(() => {
-    if (pricingDialogOpen && selectedOwnerId) {
-      loadCurrentAccount();
-    }
-  }, [pricingDialogOpen, selectedOwnerId]);
+  // Account is now handled by the useMLAccounts hook automatically
 
   const logAction = async (actionType: string, actionDetails: any) => {
     try {
@@ -229,15 +227,7 @@ export function AnunciosPromocoes({
     return () => clearTimeout(handler);
   }, [searchQuery, selectedOwnerId]);
 
-  const loadCurrentAccount = async () => {
-    try {
-      const data = await apiRequest('/api/ml/accounts');
-      const account = data?.accounts?.find((a: any) => a.owner_id === selectedOwnerId) || null;
-      setCurrentAccount(account);
-    } catch (error) {
-      console.error("Error loading account:", error);
-    }
-  };
+  // loadCurrentAccount removed as it's handled by useMLAccounts hook
 
   const filteredListings = listingsWithPrices
     .filter((item) => {

@@ -33,6 +33,8 @@ interface ActionLog {
   created_at: string;
 }
 
+import { useAuth } from "@/hooks/useAuth";
+
 export default function Log() {
   const { toast } = useToast();
   const navigate = useNavigate();
@@ -45,42 +47,14 @@ export default function Log() {
   const [filterName, setFilterName] = useState("");
   const [filterActionType, setFilterActionType] = useState("");
 
+  const { role: authRole, loading: authLoading } = useAuth();
+
   useEffect(() => {
-    checkAuthAndLoadLogs();
-  }, []);
-
-  const checkAuthAndLoadLogs = async () => {
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-
-      if (!session) {
-        navigate("/login");
-        return;
-      }
-
-      const { data: roleData } = await supabase
-        .from("user_roles")
-        .select("role")
-        .eq("user_id", session.user.id)
-        .single();
-
-      if (!roleData || (roleData.role !== "admin" && roleData.role !== "funcionario")) {
-        toast({
-          title: "Acesso negado",
-          description: "Você não tem permissão para acessar esta página",
-          variant: "destructive",
-        });
-        navigate("/");
-        return;
-      }
-
-      setUserRole(roleData.role);
-      await loadLogs();
-    } catch (error) {
-      console.error("Error checking auth:", error);
-      navigate("/login");
+    if (!authLoading && (authRole === "admin" || authRole === "funcionario")) {
+      setUserRole(authRole);
+      loadLogs();
     }
-  };
+  }, [authLoading, authRole]);
 
   const loadLogs = async () => {
     try {

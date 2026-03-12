@@ -39,7 +39,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 "/settings",
                 "/checkout",
                 "/autorizar-ml",
-                "/mlb/callback"
+                "/mlb/callback",
+                "/log"
             ];
             const isAllowed = allowedPaths.includes(currentPath) ||
                 currentPath.startsWith("/planos/") ||

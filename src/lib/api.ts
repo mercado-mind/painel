@@ -41,39 +41,67 @@ async function getValidSession() {
     return session;
 }
 
+// Cache para evitar requisições idênticas simultâneas ou muito próximas (Throttle de 3s para GET)
+const requestCache = new Map<string, { promise: Promise<any>, timestamp: number }>();
+
 export async function apiRequest(endpoint: string, options: RequestInit = {}) {
-    let session = await getValidSession();
-    let accessToken = session?.access_token;
+    const isGet = !options.method || options.method === 'GET';
+    const cacheKey = `${endpoint}`;
 
-    const headers = {
-        'Content-Type': 'application/json',
-        ...options.headers,
-    } as HeadersInit;
-
-    if (accessToken) {
-        (headers as any)['Authorization'] = `Bearer ${accessToken}`;
+    // Se for GET e estiver no cache nos últimos 3 segundos, retorna a mesma promessa/resultado
+    if (isGet) {
+        const cached = requestCache.get(cacheKey);
+        if (cached && (Date.now() - cached.timestamp < 3000)) {
+            return cached.promise;
+        }
     }
 
-    const url = `${API_BASE_URL}${endpoint.startsWith('/') ? endpoint : '/' + endpoint}`;
+    const executeRequest = async () => {
+        let session = await getValidSession();
+        let accessToken = session?.access_token;
 
-    let response = await fetch(url, {
-        ...options,
-        headers,
-    });
+        const headers = {
+            'Content-Type': 'application/json',
+            ...options.headers,
+        } as HeadersInit;
 
-    // Se receber 401, a sessão no backend expirou. 
-    // Como queremos tudo pelo backend, o redirecionamento para login será feito pelo useAuth ao detectar erro no /me
+        if (accessToken) {
+            (headers as any)['Authorization'] = `Bearer ${accessToken}`;
+        }
 
-    if (!response.ok) {
-        const errorBody = await response.json().catch(() => ({}));
-        const message = errorBody.error || errorBody.message || 'Erro na requisição API';
-        const error: any = new Error(message);
-        error.status = response.status;
-        error.data = errorBody;
-        throw error;
+        const url = `${API_BASE_URL}${endpoint.startsWith('/') ? endpoint : '/' + endpoint}`;
+
+        let response = await fetch(url, {
+            ...options,
+            headers,
+        });
+
+        if (!response.ok) {
+            const errorBody = await response.json().catch(() => ({}));
+            const message = errorBody.error || errorBody.message || 'Erro na requisição API';
+            const error: any = new Error(message);
+            error.status = response.status;
+            error.data = errorBody;
+            throw error;
+        }
+
+        return response.json();
+    };
+
+    const promise = executeRequest();
+
+    if (isGet) {
+        requestCache.set(cacheKey, { promise, timestamp: Date.now() });
+        // Limpa o cache após o tempo de vida para não ficar com dados velhos se não for usado
+        setTimeout(() => {
+            const current = requestCache.get(cacheKey);
+            if (current && current.promise === promise) {
+                requestCache.delete(cacheKey);
+            }
+        }, 5000);
     }
 
-    return response.json();
+    return promise;
 }
 
 export async function apiGet(endpoint: string, params?: Record<string, string>) {

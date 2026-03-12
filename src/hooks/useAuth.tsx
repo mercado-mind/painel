@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useState, useCallback } fr
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import type { User, Session } from "@supabase/supabase-js";
+import { useMe } from "./useMe";
 
 type UserRole = "admin" | "funcionario" | "cliente" | "cliente_saas" | null;
 type SubscriptionTier = "free" | "pro" | "full" | null;
@@ -29,6 +30,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
 
+  const { data: authData, isLoading: authQueryLoading, error: authQueryError, refetch } = useMe();
+
   const signOut = useCallback(() => {
     localStorage.removeItem("app_sidebar_role");
     localStorage.removeItem("mm_session");
@@ -41,51 +44,39 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [navigate]);
 
   const refreshAuth = useCallback(async () => {
+    await refetch();
+  }, [refetch]);
+
+  useEffect(() => {
     const sessionStr = localStorage.getItem('mm_session');
     if (!sessionStr) {
-      setUser(null);
-      setSession(null);
-      setRole(null);
-      setRoleData(null);
-      setTier(null);
       setLoading(false);
       return;
     }
 
-    try {
+    if (authData) {
       const currentSession = JSON.parse(sessionStr);
       setSession(currentSession);
       setUser(currentSession.user || null);
 
-      // Usando apiGet para garantir que, se o token estiver expirado, ele tenta renovar antes!
-      const { apiGet } = await import("@/lib/api");
-      const data = await apiGet('/api/auth/me');
-      
-      const rData = data.roleData;
-
+      const rData = authData.roleData;
       if (rData?.is_active === false && rData.role !== 'admin') {
-        console.warn("Usuário inativo detectado");
         signOut();
-        return;
+      } else {
+        setRole(rData?.role as UserRole || null);
+        setRoleData(rData || null);
+        setTier(rData?.tier as SubscriptionTier || "free");
       }
-
-      setRole(rData?.role as UserRole || null);
-      setRoleData(rData || null);
-      setTier(rData?.tier as SubscriptionTier || "free");
-      
-    } catch (error: any) {
-      if (error.status === 401) {
+      setLoading(false);
+    } else if (authQueryError) {
+      if ((authQueryError as any).status === 401) {
         signOut();
       }
-      console.error("Erro ao verificar auth no backend:", error);
-    } finally {
+      setLoading(false);
+    } else if (!authQueryLoading) {
       setLoading(false);
     }
-  }, [signOut]);
-
-  useEffect(() => {
-    refreshAuth();
-  }, [refreshAuth]);
+  }, [authData, authQueryLoading, authQueryError, signOut]);
 
   const hasAccess = useCallback((allowedRoles: UserRole[]) => {
     return role ? allowedRoles.includes(role) : false;
