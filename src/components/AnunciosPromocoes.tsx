@@ -71,13 +71,15 @@ interface AnunciosPromocoesProps {
   selectedOwnerId: string;
   onRefresh: (sync?: boolean) => Promise<any>;
   pricingData: Record<string, PricingInfo>;
+  role?: string;
 }
 
 export function AnunciosPromocoes({
   listings,
   selectedOwnerId,
   onRefresh,
-  pricingData
+  pricingData,
+  role
 }: AnunciosPromocoesProps) {
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -775,12 +777,17 @@ export function AnunciosPromocoes({
 
         <Button
           variant="outline"
-          size="icon"
           onClick={handleRefresh}
-          disabled={refreshing}
-          title="Atualizar anúncios"
+          disabled={refreshing || isSyncing}
+          className="font-black border-blue-200 text-blue-700 hover:bg-blue-50 h-10 px-4"
+          title="Sincronizar com Mercado Livre"
         >
-          {refreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : "⟳"}
+          {refreshing || isSyncing ? (
+            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+          ) : (
+            <RefreshCw className="mr-2 h-4 w-4" />
+          )}
+          SINCRONIZAR
         </Button>
       </div>
 

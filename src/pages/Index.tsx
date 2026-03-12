@@ -451,19 +451,12 @@ const Index = () => {
                         Tentar Novamente
                       </Button>
                     </Card>
-                  ) : listings.length === 0 ? (
-                    <Card className="p-8 text-center">
-                      <Package className="h-16 w-16 text-muted-foreground/50 mx-auto mb-4" />
-                      <h3 className="text-lg font-semibold mb-2">Nenhum anúncio encontrado</h3>
-                      <p className="text-sm text-muted-foreground">
-                        Esta conta não possui anúncios cadastrados no Mercado Livre.
-                      </p>
-                    </Card>
                   ) : (
                     <AnunciosPromocoes
                       listings={listings as any}
                       pricingData={pricingData}
                       selectedOwnerId={selectedOwnerId}
+                      role={role || ""}
                       onRefresh={async (sync) => { await refetchListings(sync); }}
                     />
                   )

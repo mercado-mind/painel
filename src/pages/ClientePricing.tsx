@@ -679,18 +679,16 @@ export default function ClientePricing() {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={async () => {
-                    await refetchPricing();
-                    toast({
-                      title: "Sincronizando...",
-                      description: "Buscando anúncios atualizados do Mercado Livre. Isso pode levar alguns segundos.",
-                    });
-                  }}
-                  disabled={pricingLoading}
-                  className="font-bold h-9 bg-white border-slate-200"
+                  onClick={handleManualSync}
+                  disabled={pricingLoading || isSyncing}
+                  className="font-black h-9 bg-white border-blue-200 text-blue-700 hover:bg-blue-50 px-4"
                 >
-                  <RefreshCw className={`mr-2 h-4 w-4 ${pricingLoading ? 'animate-spin' : ''}`} />
-                  {pricingLoading ? 'Sincronizando...' : 'Recarregar'}
+                  {pricingLoading || isSyncing ? (
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  ) : (
+                    <RefreshCw className="mr-2 h-4 w-4" />
+                  )}
+                  SINCRONIZAR
                 </Button>
               </div>
             </div>

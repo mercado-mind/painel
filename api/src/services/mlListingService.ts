@@ -507,46 +507,58 @@ export class MLListingService {
                     { headers: { Authorization: `Bearer ${accessToken}` } }
                 );
 
-                const items = detailsResponse.data
+                const itemBodies = detailsResponse.data
                     .filter((wrapper: any) => wrapper.body && wrapper.body.id)
-                    .map((wrapper: any) => {
-                        const item = wrapper.body;
-                        let resolvedSku = '';
-                        if (item.variations && item.variations.length > 0) {
-                            for (const variation of item.variations) {
-                                if (variation.attributes && Array.isArray(variation.attributes)) {
-                                    const skuAttr = variation.attributes.find((a: any) => a.id === 'SELLER_SKU');
-                                    if (skuAttr?.value_name) {
-                                        resolvedSku = skuAttr.value_name;
-                                        break;
-                                    }
+                    .map((wrapper: any) => wrapper.body);
+
+                if (itemBodies.length === 0) continue;
+
+                // Buscar preços promocionais (Menor preço das campanhas) em paralelo para o lote
+                const currentBatchIds = itemBodies.map((b: any) => b.id);
+                const { MLPriceService } = await import("./mlPriceService");
+                const promoPrices = await MLPriceService.getMultipleItemPrices(userId, ownerId, currentBatchIds);
+                const priceMap = new Map(promoPrices.filter(p => p.price !== null).map(p => [p.item_id, p.price]));
+
+                const items = itemBodies.map((item: any) => {
+                    let resolvedSku = '';
+                    if (item.variations && item.variations.length > 0) {
+                        for (const variation of item.variations) {
+                            if (variation.attributes && Array.isArray(variation.attributes)) {
+                                const skuAttr = variation.attributes.find((a: any) => a.id === 'SELLER_SKU');
+                                if (skuAttr?.value_name) {
+                                    resolvedSku = skuAttr.value_name;
+                                    break;
                                 }
                             }
-                        } else {
-                            const attrs: any[] = Array.isArray(item.attributes) ? item.attributes : [];
-                            const skuAttr = attrs.find(
-                                (a) =>
-                                    a?.id?.toUpperCase?.() === 'SELLER_SKU' ||
-                                    a?.name?.toUpperCase?.() === 'SKU'
-                            );
-                            resolvedSku = skuAttr?.value_name || (Array.isArray(skuAttr?.values) ? skuAttr.values[0]?.name : undefined) || item.seller_custom_field || '';
                         }
+                    } else {
+                        const attrs: any[] = Array.isArray(item.attributes) ? item.attributes : [];
+                        const skuAttr = attrs.find(
+                            (a) =>
+                                a?.id?.toUpperCase?.() === 'SELLER_SKU' ||
+                                a?.name?.toUpperCase?.() === 'SKU'
+                        );
+                        resolvedSku = skuAttr?.value_name || (Array.isArray(skuAttr?.values) ? skuAttr.values[0]?.name : undefined) || item.seller_custom_field || '';
+                    }
 
-                        return {
-                            owner_id: ownerId,
-                            item_id: item.id,
-                            title: item.title,
-                            price: item.price,
-                            available_quantity: item.available_quantity || 0,
-                            status: item.status,
-                            permalink: item.permalink,
-                            thumbnail: item.thumbnail,
-                            catalog_listing: item.catalog_listing || false,
-                            sku: resolvedSku || null,
-                            date_created: item.date_created,
-                            last_synced_at: new Date().toISOString()
-                        };
-                    });
+                    // Usar o menor preço da campanha encontrada, caso contrário usa o preço base
+                    const lowestPrice = priceMap.get(item.id) || item.price;
+
+                    return {
+                        owner_id: ownerId,
+                        item_id: item.id,
+                        title: item.title,
+                        price: lowestPrice,
+                        available_quantity: item.available_quantity || 0,
+                        status: item.status,
+                        permalink: item.permalink,
+                        thumbnail: item.thumbnail,
+                        catalog_listing: item.catalog_listing || false,
+                        sku: resolvedSku || null,
+                        date_created: item.date_created,
+                        last_synced_at: new Date().toISOString()
+                    };
+                });
 
                 if (items.length > 0) {
                     const { error } = await supabase
@@ -559,6 +571,9 @@ export class MLListingService {
                     await this.updateSyncStatus(ownerId, 'syncing', progress);
                 }
                 console.log(`[MLListingService] Sincronizados ${syncedCount}/${allItemIds.length}...`);
+
+                // Delay de segurança entre lotes para respeitar rate limits da API /prices
+                await new Promise(r => setTimeout(r, 500));
             } catch (err: any) {
                 console.error(`[MLListingService] Erro ao sincronizar lote:`, err.message);
             }
