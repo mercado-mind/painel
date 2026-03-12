@@ -2,6 +2,7 @@ import { Response } from "express";
 import { AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { MLTokenService } from "../services/mlTokenService";
 import { MLListingService } from "../services/mlListingService";
+import { supabase } from "../config/supabase";
 import axios from "axios";
 
 export class MLListingController {
@@ -27,9 +28,10 @@ export class MLListingController {
             // 1. Verificar se temos anúncios no banco
             let items = await MLListingService.getListingsFromDb(targetOwnerId);
 
-            // 2. Se não houver itens ou se for solicitado sync forçado
-            if (items.length === 0 || forceSync) {
-                console.log(`[MLListingController] 🔄 Sincronização necessária para ${targetOwnerId}. ForceSync=${forceSync}`);
+            // 2. Sincronizar apenas se for solicitado sync forçado
+            // Se não houver itens, o frontend decidirá mostrar o botão de primeira sincronização
+            if (forceSync) {
+                console.log(`[MLListingController] 🔄 Sincronização forçada solicitada para ${targetOwnerId}.`);
                 await MLListingService.syncListings(userId, targetOwnerId);
                 items = await MLListingService.getListingsFromDb(targetOwnerId);
             }
@@ -244,7 +246,8 @@ export class MLListingController {
                 .single();
 
             if (cacheData) {
-                // Formatar para manter compatibilidade com o que o front espera (Bucket structure básica)
+                // Se já sabemos que não é suportado (baseado em status ou catálogo)
+                // ou se o cache é recente, retornamos ele.
                 return res.json({
                     id: itemId,
                     score: cacheData.health_score,
@@ -253,16 +256,59 @@ export class MLListingController {
                     last_updated: cacheData.last_updated,
                     buckets: [
                         {
-                            variables: cacheData.health_pending_titles.map((title: string) => ({
-                                title,
-                                status: 'PENDING'
-                            }))
+                            title: "Melhorias Sugeridas",
+                            variables: (cacheData.health_pending_titles || []).map((titleStr: string) => {
+                                let resolvedTitle = titleStr;
+                                let resolvedLink = 'https://www.mercadolivre.com.br/anuncios/lista';
+
+                                try {
+                                    const parsed = JSON.parse(titleStr);
+                                    if (parsed && typeof parsed === 'object') {
+                                        resolvedTitle = parsed.title || titleStr;
+                                        resolvedLink = parsed.link || resolvedLink;
+                                    }
+                                } catch (e) {
+                                    // string simples de versões antigas
+                                }
+
+                                return {
+                                    title: resolvedTitle,
+                                    status: 'PENDING',
+                                    rules: [
+                                        {
+                                            key: resolvedTitle,
+                                            status: 'PENDING',
+                                            wordings: {
+                                                title: resolvedTitle,
+                                                label: 'Ver no ML',
+                                                link: resolvedLink
+                                            }
+                                        }
+                                    ]
+                                };
+                            })
                         }
                     ]
                 });
             }
 
-            // 2. Fallback: API Real se não houver cache
+            // 2. Verificar no banco se o anúncio é elegível para performance
+            const { data: itemInfo } = await supabase
+                .from('ml_listings')
+                .select('status, catalog_listing')
+                .eq('item_id', itemId)
+                .single();
+
+            if (itemInfo) {
+                if (itemInfo.status !== 'active' || itemInfo.catalog_listing) {
+                    return res.status(400).json({
+                        error: "bad_request",
+                        message: "Entity not calculated: Product items or non-active items are not supported"
+                    });
+                }
+            }
+
+            // 3. Fallback: API Real se não houver cache ou for elegível
             const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
             const response = await axios.get(`https://api.mercadolibre.com/item/${itemId}/performance`, {
                 headers: { Authorization: `Bearer ${accessToken}` }
@@ -271,10 +317,22 @@ export class MLListingController {
             return res.json(response.data);
 
         } catch (error: any) {
-            console.error("[MLListingController] Erro ao buscar performance:", error.response?.data || error.message);
-            return res.status(error.response?.status || 500).json({
+            const mlError = error.response?.data;
+            const status = error.response?.status;
+
+            if (status === 400 || status === 404) {
+                // Silenciar erros conhecidos de "não suportado"
+                console.log(`[MLListingController] ℹ️ Performance não suportada para ${req.params.itemId}: ${mlError?.message || error.message}`);
+                return res.status(status).json({
+                    error: "not_supported",
+                    message: mlError?.message || "Este item não suporta dados de performance."
+                });
+            }
+
+            console.error("[MLListingController] Erro ao buscar performance:", mlError || error.message);
+            return res.status(status || 500).json({
                 error: "Erro ao buscar qualidade do anúncio",
-                details: error.response?.data
+                details: mlError
             });
         }
     }
@@ -323,7 +381,23 @@ export class MLListingController {
                 });
             }
 
-            // 2. Fallback: API Real se não houver cache
+            // 2. Verificar no banco se o anúncio é elegível
+            const { data: itemInfo } = await supabase
+                .from('ml_listings')
+                .select('status, catalog_listing')
+                .eq('item_id', itemId)
+                .single();
+
+            if (itemInfo) {
+                if (itemInfo.status !== 'active' || itemInfo.catalog_listing) {
+                    return res.status(400).json({
+                        error: "bad_request",
+                        message: "Entity not calculated: Product items or non-active items are not supported"
+                    });
+                }
+            }
+
+            // 3. Fallback: API Real se não houver cache
             const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
             const response = await axios.get(`https://api.mercadolibre.com/reputation/items/${itemId}/purchase_experience/integrators`, {
                 headers: { Authorization: `Bearer ${accessToken}` }
@@ -332,11 +406,72 @@ export class MLListingController {
             return res.json(response.data);
 
         } catch (error: any) {
-            console.error("[MLListingController] Erro ao buscar experiência:", error.response?.data || error.message);
-            return res.status(error.response?.status || 500).json({
+            const mlError = error.response?.data;
+            const status = error.response?.status;
+
+            if (status === 400 || status === 404) {
+                console.log(`[MLListingController] ℹ️ Experiência não suportada para ${req.params.itemId}: ${mlError?.message || error.message}`);
+                return res.status(status).json({
+                    error: "not_supported",
+                    message: mlError?.message || "Este item não suporta dados de experiência de compra."
+                });
+            }
+
+            console.error("[MLListingController] Erro ao buscar experiência:", mlError || error.message);
+            return res.status(status || 500).json({
                 error: "Erro ao buscar experiência de compra",
-                details: error.response?.data
+                details: mlError
             });
+        }
+    }
+
+    /**
+     * GET /api/ml/sync-status
+     * Retorna o status atual de sincronização da conta
+     */
+    async getSyncStatus(req: AuthenticatedRequest, res: Response) {
+        try {
+            const { owner_id } = req.query;
+            if (!owner_id) return res.status(400).json({ error: "owner_id é obrigatório" });
+
+            const { data, error } = await supabase
+                .from('ml_tokens')
+                .select('sync_status, sync_progress')
+                .eq('owner_id', owner_id)
+                .maybeSingle();
+
+            if (error) throw error;
+
+            return res.json({
+                status: data?.sync_status || 'idle',
+                progress: data?.sync_progress || 0
+            });
+        } catch (error: any) {
+            console.error("[MLListingController] Erro ao buscar status de sync:", error.message);
+            return res.status(500).json({ status: 'error', progress: 0 });
+        }
+    }
+
+    /**
+     * GET /api/ml/listings/health/cache
+     * Retorna o cache de saúde para todos os anúncios de um proprietário
+     */
+    async getHealthCache(req: AuthenticatedRequest, res: Response) {
+        try {
+            const { owner_id } = req.query;
+            if (!owner_id) return res.status(400).json({ error: "owner_id é obrigatório" });
+
+            const { data, error } = await supabase
+                .from('ml_item_health_cache')
+                .select('*')
+                .eq('owner_id', owner_id);
+
+            if (error) throw error;
+
+            return res.json(data || []);
+        } catch (error: any) {
+            console.error("[MLListingController] Erro ao buscar cache de saúde:", error.message);
+            return res.status(500).json({ error: "Erro interno ao buscar cache de saúde" });
         }
     }
 }

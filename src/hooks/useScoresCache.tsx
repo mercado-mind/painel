@@ -23,42 +23,37 @@ export const useScoresCache = (ownerId: string | null, listings: any[], enabled:
             const scores: ScoresMap = {};
             const states: StatesMap = {};
 
-            // We only process active items (inactive don't have scores typically)
-            // Limit to top 100 for performance if list is huge
-            const targetItems = listings.filter(l => l.status === 'active').slice(0, 100);
-
-            // Fetch in batches to avoid overwhelming the API
-            const batchSize = 10;
-            for (let i = 0; i < targetItems.length; i += batchSize) {
-                const batch = targetItems.slice(i, i + batchSize);
-
-                await Promise.allSettled(
-                    batch.map(async (item) => {
-                        try {
-                            const data = await apiGet(`/api/ml/listings/performance/${item.id}?owner_id=${ownerId}`);
-                            if (data && data.score !== undefined) {
-                                scores[item.id] = data.score;
-                                states[item.id] = 'ok';
-                            } else {
-                                states[item.id] = 'error';
-                            }
-                        } catch (e: any) {
-                            const isCatalog = e.status === 400 ||
-                                e.message?.includes("Product items are not supported") ||
-                                item.catalog_listing;
-                            if (isCatalog) {
-                                states[item.id] = 'catalog';
-                            } else if (item.status !== 'active') {
-                                states[item.id] = 'inactive';
-                            } else {
-                                states[item.id] = 'error';
-                            }
+            try {
+                // 1. Buscar todo o cache de saúde de uma só vez (MUITO MAIS RÁPIDO)
+                const cacheData = await apiGet(`/api/ml/listings/health/cache?owner_id=${ownerId}`);
+                
+                if (Array.isArray(cacheData)) {
+                    cacheData.forEach((data: any) => {
+                        if (data.item_id && data.health_score !== undefined) {
+                            scores[data.item_id] = data.health_score;
+                            states[data.item_id] = 'ok';
                         }
-                    })
-                );
-            }
+                    });
+                }
 
-            return { scores, states };
+                // 2. Para itens que não estão no cache, marcar como catalog ou inactive se apropriado
+                listings.forEach(item => {
+                    if (!scores[item.id]) {
+                        if (item.catalog_listing) {
+                            states[item.id] = 'catalog';
+                        } else if (item.status !== 'active') {
+                            states[item.id] = 'inactive';
+                        } else {
+                            states[item.id] = 'error';
+                        }
+                    }
+                });
+
+                return { scores, states };
+            } catch (error) {
+                console.error("Erro ao carregar cache de scores:", error);
+                return { scores: {}, states: {} };
+            }
         },
         enabled: enabled && !!ownerId && !!listings && listings.length > 0,
         staleTime: 20 * 60 * 1000, // 20 minutes

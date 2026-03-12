@@ -31,6 +31,7 @@ export class MLSkuController {
 
             return res.status(200).json({
                 items,
+                item_ids: items.map((i: any) => i.id),
                 count: items.length
             });
 

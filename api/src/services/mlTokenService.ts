@@ -88,70 +88,89 @@ export class MLTokenService {
         }
     }
 
+    // Mapa para evitar múltiplas renovações simultâneas do mesmo token
+    private static refreshPromises = new Map<string, Promise<string>>();
+
     /**
      * Renova o token junto ao Mercado Livre e atualiza no banco
+     * Implementa um bloqueio para evitar múltiplas renovações simultâneas
      */
-    private static async refreshAccessToken(account: MLTokenAccount) {
-        try {
-            let refreshToken: string;
+    private static async refreshAccessToken(account: MLTokenAccount): Promise<string> {
+        // Se já existe uma renovação em curso para esta conta, retorna a promessa existente
+        const existingPromise = this.refreshPromises.get(account.id);
+        if (existingPromise) {
+            console.log(`[MLTokenService] ⌛ Aguardando renovação em curso para ${account.id}...`);
+            return existingPromise;
+        }
 
-            if (account.refresh_token.includes(':')) {
-                try {
-                    refreshToken = decrypt(account.refresh_token);
-                } catch (e) {
+        const refreshPromise = (async () => {
+            try {
+                console.log(`[MLTokenService] 🔄 Renovando token para ${account.id}...`);
+                let refreshToken: string;
+
+                if (account.refresh_token.includes(':')) {
+                    try {
+                        refreshToken = decrypt(account.refresh_token);
+                    } catch (e) {
+                        refreshToken = await this.decryptRemote(account.refresh_token);
+                    }
+                } else {
                     refreshToken = await this.decryptRemote(account.refresh_token);
                 }
-            } else {
-                refreshToken = await this.decryptRemote(account.refresh_token);
+
+                if (!refreshToken) {
+                    throw new Error("Falha ao decriptar refresh_token (resultado vazio).");
+                }
+
+                const response = await axios.post('https://api.mercadolibre.com/oauth/token', {
+                    grant_type: 'refresh_token',
+                    client_id: process.env.ML_CLIENT_ID,
+                    client_secret: process.env.ML_CLIENT_SECRET,
+                    refresh_token: refreshToken
+                }, {
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' }
+                });
+
+                const data = response.data;
+                const newAccessToken = data.access_token;
+                const newRefreshToken = data.refresh_token;
+                const expiresIn = data.expires_in;
+
+                // Calcular nova data de expiração
+                const newExpiresAt = new Date(new Date().getTime() + expiresIn * 1000);
+
+                // Encriptar novos tokens
+                const encryptedAccess = encrypt(newAccessToken);
+                const encryptedRefresh = encrypt(newRefreshToken);
+
+                // Atualizar no banco
+                const { error } = await supabase
+                    .from('ml_tokens')
+                    .update({
+                        access_token: encryptedAccess,
+                        refresh_token: encryptedRefresh,
+                        expires_at: newExpiresAt.toISOString(),
+                        updated_at: new Date().toISOString()
+                    })
+                    .eq('id', account.id);
+
+                if (error) {
+                    console.error("Erro ao salvar novos tokens:", error);
+                }
+
+                return newAccessToken;
+            } catch (error: unknown) {
+                const axiosError = error as any;
+                console.error("Erro ao renovar token ML:", axiosError.response?.data || axiosError.message);
+                throw new Error("Falha ao renovar token do Mercado Livre. Conecte sua conta novamente.");
+            } finally {
+                // Remove do mapa após concluir (sucesso ou erro)
+                this.refreshPromises.delete(account.id);
             }
+        })();
 
-            if (!refreshToken) {
-                throw new Error("Falha ao decriptar refresh_token (resultado vazio).");
-            }
-
-            const response = await axios.post('https://api.mercadolibre.com/oauth/token', {
-                grant_type: 'refresh_token',
-                client_id: process.env.ML_CLIENT_ID,
-                client_secret: process.env.ML_CLIENT_SECRET,
-                refresh_token: refreshToken
-            }, {
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' }
-            });
-
-            const data = response.data;
-            const newAccessToken = data.access_token;
-            const newRefreshToken = data.refresh_token;
-            const expiresIn = data.expires_in;
-
-            // Calcular nova data de expiração
-            const newExpiresAt = new Date(new Date().getTime() + expiresIn * 1000);
-
-            // Encriptar novos tokens
-            const encryptedAccess = encrypt(newAccessToken);
-            const encryptedRefresh = encrypt(newRefreshToken);
-
-            // Atualizar no banco
-            const { error } = await supabase
-                .from('ml_tokens')
-                .update({
-                    access_token: encryptedAccess,
-                    refresh_token: encryptedRefresh,
-                    expires_at: newExpiresAt.toISOString(),
-                    updated_at: new Date().toISOString()
-                })
-                .eq('id', account.id);
-
-            if (error) {
-                console.error("Erro ao salvar novos tokens:", error);
-            }
-
-            return newAccessToken;
-
-        } catch (error: unknown) {
-            const axiosError = error as any;
-            console.error("Erro ao renovar token ML:", axiosError.response?.data || axiosError.message);
-            throw new Error("Falha ao renovar token do Mercado Livre. Conecte sua conta novamente.");
-        }
+        this.refreshPromises.set(account.id, refreshPromise);
+        return refreshPromise;
     }
 
     private static async decryptRemote(encrypted: string): Promise<string> {

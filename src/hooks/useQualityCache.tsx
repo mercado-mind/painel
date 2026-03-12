@@ -34,55 +34,74 @@ export const useQualityCache = (userId: string | null, role: string | null, list
         queryFn: async (): Promise<PendingAction[]> => {
             if (!listings || !linkedOwnerId) return [];
 
-            const pending: PendingAction[] = [];
-            const activeListings = listings.filter(l => l.status === "active").slice(0, 20);
+            try {
+                // 1. Buscar todo o cache de saúde de uma só vez (MUITO MAIS RÁPIDO)
+                const cacheData = await apiGet(`/api/ml/listings/health/cache?owner_id=${linkedOwnerId}`);
+                if (!Array.isArray(cacheData)) return [];
 
-            await Promise.allSettled(
-                activeListings.map(async (item) => {
-                    try {
-                        const data = await apiGet(`/api/ml/listings/performance/${item.id}?owner_id=${linkedOwnerId}`);
+                // 2. Mapear anúncios existentes para acesso rápido
+                const listingMap = new Map(listings.map(l => [l.id, l]));
 
-                        if (data?.buckets) {
-                            const pendingBuckets: PendingBucket[] = data.buckets
-                                .filter((b: any) => b.status === "PENDING")
-                                .map((b: any) => ({
-                                    key: b.key,
-                                    title: b.title || b.key,
-                                    variables: (b.variables || [])
-                                        .filter((v: any) => v.status === "PENDING")
-                                        .map((v: any) => ({
-                                            key: v.key,
-                                            title: v.title || v.key,
-                                            status: v.status,
-                                            rules: (v.rules || [])
-                                                .filter((r: any) => r.status === "PENDING")
-                                                .map((r: any) => ({
-                                                    key: r.key,
-                                                    status: r.status,
-                                                    label: r.wordings?.label || "Corrigir",
-                                                    link: r.wordings?.link || "",
-                                                    description: r.wordings?.title || "",
-                                                })),
-                                        })),
-                                }));
+                // 3. Processar cada item do cache para identificar ações pendentes
+                const pending: PendingAction[] = cacheData
+                    .map((data: any) => {
+                        const item = listingMap.get(data.item_id);
+                        if (!item || item.status !== 'active') return null;
 
-                            if (pendingBuckets.length > 0) {
-                                pending.push({
-                                    itemId: item.id,
-                                    title: item.title,
-                                    thumbnail: item.thumbnail || "",
-                                    pendingBuckets,
-                                    score: data.score || 0,
-                                });
-                            }
+                        let pendingBuckets: PendingBucket[] = [];
+                        
+                        // Se health_pending_titles existe, usamos ele como bucket simplificado
+                        if (Array.isArray(data.health_pending_titles) && data.health_pending_titles.length > 0) {
+                            pendingBuckets = [{
+                                key: 'MELHORIAS',
+                                title: 'Melhorias Pendentes',
+                                variables: data.health_pending_titles.map((titleStr: string) => {
+                                    let resolvedTitle = titleStr;
+                                    let resolvedLink = null;
+                                    
+                                    try {
+                                        const parsed = JSON.parse(titleStr);
+                                        if (parsed && typeof parsed === 'object') {
+                                            resolvedTitle = parsed.title || titleStr;
+                                            resolvedLink = parsed.link || null;
+                                        }
+                                    } catch (e) {
+                                        // Pode ser string simples de versões anteriores, apenas ignora o erro
+                                    }
+
+                                    return {
+                                        key: resolvedTitle,
+                                        title: resolvedTitle,
+                                        status: 'PENDING',
+                                        rules: resolvedLink ? [{
+                                            key: 'rule_link',
+                                            status: 'PENDING',
+                                            label: 'Corrigir no Mercado Livre',
+                                            link: resolvedLink,
+                                            description: resolvedTitle
+                                        }] : []
+                                    };
+                                })
+                            }];
                         }
-                    } catch {
-                        // ignore
-                    }
-                })
-            );
 
-            return pending.sort((a, b) => a.score - b.score);
+                        if (pendingBuckets.length === 0) return null;
+
+                        return {
+                            itemId: data.item_id,
+                            title: item.title,
+                            thumbnail: item.thumbnail || "",
+                            pendingBuckets,
+                            score: data.health_score || 0,
+                        };
+                    })
+                    .filter((pa): pa is PendingAction => pa !== null);
+
+                return pending.sort((a, b) => a.score - b.score);
+            } catch (error) {
+                console.error("Erro ao processar cache de qualidade:", error);
+                return [];
+            }
         },
         enabled: enabled && !!userId && !!linkedOwnerId && !!listings && listings.length > 0,
         staleTime: 15 * 60 * 1000, // 15 minutes cache

@@ -891,28 +891,39 @@ export default function Settings() {
                                                 <TableRow>
                                                     <TableCell colSpan={5} className="text-center py-8">Carregando...</TableCell>
                                                 </TableRow>
-                                            ) : (billingInfo?.invoices || []).length > 0 ? (
-                                                billingInfo.invoices.map((invoice: any) => (
-                                                    <TableRow key={invoice?.id || Math.random().toString()}>
-                                                        <TableCell>{(invoice?.paymentDate || invoice?.dueDate) ? new Date(invoice.paymentDate || invoice.dueDate).toLocaleDateString('pt-BR') : "---"}</TableCell>
-                                                        <TableCell className="font-medium">R$ {(Number(invoice?.value) || 0).toFixed(2).replace('.', ',')}</TableCell>
-                                                        <TableCell className="text-xs font-bold uppercase text-slate-500">{invoice?.billingType || "---"}</TableCell>
-                                                        <TableCell>
-                                                            <Badge variant="outline" className={invoice?.status === 'RECEIVED' || invoice?.status === 'CONFIRMED' ? 'bg-emerald-50 text-emerald-600 border-none' : 'bg-slate-100 text-slate-500'}>
-                                                                {(invoice?.status === 'RECEIVED' || invoice?.status === 'CONFIRMED') ? 'Pago' : (invoice?.status || "---")}
-                                                            </Badge>
-                                                        </TableCell>
-                                                        <TableCell className="text-right">
-                                                            {invoice?.invoiceUrl && (
-                                                                <Button variant="ghost" size="sm" asChild>
-                                                                    <a href={invoice.invoiceUrl} target="_blank" rel="noreferrer">
-                                                                        <Download className="h-4 w-4" />
-                                                                    </a>
-                                                                </Button>
-                                                            )}
-                                                        </TableCell>
-                                                    </TableRow>
-                                                ))
+                                            ) : (billingInfo?.invoices || [])
+                                                .filter((invoice: any) => {
+                                                    // Mostrar apenas se estiver Pago (RECEIVED/CONFIRMED) ou Vencido (OVERDUE)
+                                                    // Omitir PENDING (pendentes dentro do prazo)
+                                                    const status = invoice?.status;
+                                                    return status === 'RECEIVED' || status === 'CONFIRMED' || status === 'OVERDUE';
+                                                }).length > 0 ? (
+                                                billingInfo.invoices
+                                                    .filter((invoice: any) => {
+                                                        const status = invoice?.status;
+                                                        return status === 'RECEIVED' || status === 'CONFIRMED' || status === 'OVERDUE';
+                                                    })
+                                                    .map((invoice: any) => (
+                                                        <TableRow key={invoice?.id || Math.random().toString()}>
+                                                            <TableCell>{(invoice?.paymentDate || invoice?.dueDate) ? new Date(invoice.paymentDate || invoice.dueDate).toLocaleDateString('pt-BR') : "---"}</TableCell>
+                                                            <TableCell className="font-medium">R$ {(Number(invoice?.value) || 0).toFixed(2).replace('.', ',')}</TableCell>
+                                                            <TableCell className="text-xs font-bold uppercase text-slate-500">{invoice?.billingType || "---"}</TableCell>
+                                                            <TableCell>
+                                                                <Badge variant="outline" className={invoice?.status === 'RECEIVED' || invoice?.status === 'CONFIRMED' ? 'bg-emerald-50 text-emerald-600 border-none' : 'bg-red-50 text-red-600 border-none'}>
+                                                                    {(invoice?.status === 'RECEIVED' || invoice?.status === 'CONFIRMED') ? 'Pago' : 'Vencido'}
+                                                                </Badge>
+                                                            </TableCell>
+                                                            <TableCell className="text-right">
+                                                                {invoice?.invoiceUrl && (
+                                                                    <Button variant="ghost" size="sm" asChild>
+                                                                        <a href={invoice.invoiceUrl} target="_blank" rel="noreferrer">
+                                                                            <Download className="h-4 w-4" />
+                                                                        </a>
+                                                                    </Button>
+                                                                )}
+                                                            </TableCell>
+                                                        </TableRow>
+                                                    ))
                                             ) : (
                                                 <TableRow>
                                                     <TableCell colSpan={5} className="text-center py-8 text-slate-400">Nenhuma fatura encontrada.</TableCell>

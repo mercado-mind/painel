@@ -724,7 +724,6 @@ export class AuthController {
                 return res.status(400).json({ error: 'owner_id é obrigatório' });
             }
 
-            console.log(`[AuthController] updateClient: owner_id=${owner_id}, tax_rate=${tax_rate}`);
 
             // Validate user has access to this owner_id
             if (owner_id !== user.id) {
@@ -783,6 +782,7 @@ export class AuthController {
             if (is_robot_active !== undefined) mlTokenUpdates.is_robot_active = is_robot_active;
 
             if (Object.keys(mlTokenUpdates).length > 0) {
+                console.log(`[AuthController] Updating ml_tokens for ${owner_id}:`, JSON.stringify(mlTokenUpdates));
                 const { error: mlError } = await supabase
                     .from('ml_tokens')
                     .update(mlTokenUpdates)

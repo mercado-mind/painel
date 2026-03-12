@@ -226,8 +226,21 @@ export class MLRobotService {
 
         // 4. Qualidade de Anúncio (Performance)
         try {
-            const activeIds = await fetchAllIds({ status: 'active' });
-            const sampleIds = activeIds.slice(0, 30); // Analisar os 30 mais recentes por vez para cache e performance
+            // Filtrar itens qualificados para saúde (Ativos e NÃO Catálogo) via Banco de Dados
+            const { data: dbItems } = await supabase
+                .from('ml_listings')
+                .select('item_id')
+                .eq('owner_id', ownerId)
+                .eq('status', 'active')
+                .eq('catalog_listing', false)
+                .order('last_synced_at', { ascending: false })
+                .limit(30);
+
+            const sampleIds = dbItems?.map(i => i.item_id) || [];
+            if (sampleIds.length === 0) {
+                console.log(`[Robot] ${ownerId}: Nenhum item qualificado para varredura de performance.`);
+            }
+
             const qualityIssues: any[] = [];
             const healthCacheItems: HealthData[] = [];
 
@@ -236,14 +249,20 @@ export class MLRobotService {
                 const res = await Promise.all(chunk.map(itemId =>
                     axios.get(`https://api.mercadolibre.com/item/${itemId}/performance`, {
                         headers: { Authorization: `Bearer ${accessToken}` }
-                    }).then(r => ({ itemId, performance: r.data })).catch(() => null)
+                    }).then(r => ({ itemId, performance: r.data })).catch(err => {
+                        if (err.response?.status === 400 || err.response?.status === 404) return null;
+                        throw err;
+                    })
                 ));
 
                 // Novo: Consultar Experiência de Compra em paralelo para esses mesmos itens
                 const expRes = await Promise.all(chunk.map(itemId =>
                     axios.get(`https://api.mercadolibre.com/reputation/items/${itemId}/purchase_experience/integrators`, {
                         headers: { Authorization: `Bearer ${accessToken}` }
-                    }).then(r => ({ itemId, exp: r.data })).catch(() => null)
+                    }).then(r => ({ itemId, exp: r.data })).catch(err => {
+                        if (err.response?.status === 400 || err.response?.status === 404) return null;
+                        throw err;
+                    })
                 ));
 
                 const expMap = new Map(expRes.filter(Boolean).map((e: any) => [e.itemId, e.exp]));

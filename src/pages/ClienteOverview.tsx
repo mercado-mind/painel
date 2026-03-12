@@ -136,9 +136,9 @@ export default function ClienteOverview() {
 
 
 
-    // Derived data
     const listings = pricingData?.listings || [];
     const stockThreshold = pricingData?.currentAccount?.low_stock_threshold ?? 5;
+    const healthThreshold = pricingData?.currentAccount?.health_threshold ?? 60;
     const lowStockItems = listings.filter((l) => (l.available_quantity || 0) < stockThreshold && l.status === "active");
 
     // Task counts from dashboard
@@ -246,18 +246,19 @@ export default function ClienteOverview() {
                                             </div>
                                             {lowStockItems.length > 0 && (
                                                 <Badge className="bg-red-100 text-red-700 border-none text-[10px] font-bold shadow-none animate-pulse">
-                                                    ATENÇÃO
+                                                    ESTOQUE
                                                 </Badge>
                                             )}
                                         </div>
                                         <p className={`text-2xl font-black ${lowStockItems.length > 0 ? 'text-red-600' : 'text-slate-900'}`}>
                                             {lowStockItems.length}
                                         </p>
-                                        <p className="text-xs font-medium text-slate-500 mt-0.5">Estoque Baixo (&lt; {stockThreshold})</p>
+                                        <p className="text-xs font-medium text-slate-500 mt-0.5 whitespace-nowrap">Estoque Baixo (&lt; {stockThreshold})</p>
                                     </CardContent>
                                 </Card>
 
-                                {/* Pending Tasks - Only for Gestão (Full) */}
+
+                                {/* Pending Tasks - Only for Gestão (Full) or shifted if no tasks */}
                                 {tier === 'full' && (
                                     <Card className="border-none shadow-md bg-white hover:shadow-lg transition-shadow">
                                         <CardContent className="p-5">
@@ -561,28 +562,38 @@ export default function ClienteOverview() {
                                             <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{bucketLabel(bucket.key)}</span>
                                         </div>
                                         <div className="p-4 space-y-4">
-                                            {bucket.variables.map((v: any) => (
-                                                <div key={v.key} className="space-y-2">
-                                                    <p className="text-xs font-bold text-slate-700">{v.title}</p>
-                                                    <div className="grid gap-2">
-                                                        {v.rules.map((r: any) => (
-                                                            <div key={r.key} className="flex items-start justify-between gap-4 p-3 rounded-xl bg-orange-50 border border-orange-100">
-                                                                <div className="min-w-0">
-                                                                    <p className="text-xs font-bold text-orange-800 leading-snug">{r.description || r.label}</p>
-                                                                </div>
-                                                                {r.link && (
-                                                                    <Button
-                                                                        variant="ghost"
-                                                                        size="sm"
-                                                                        className="h-8 w-8 hover:bg-orange-100 transition-colors p-0 text-orange-600 shrink-0"
-                                                                        onClick={() => window.open(r.link, '_blank')}
-                                                                    >
-                                                                        <ExternalLink className="h-4 w-4" />
-                                                                    </Button>
-                                                                )}
-                                                            </div>
-                                                        ))}
+                                            {bucket.variables.map((v: any, vIdx: number) => (
+                                                <div key={vIdx} className="space-y-2">
+                                                    <div className="flex items-center gap-2">
+                                                        <div className="h-1.5 w-1.5 rounded-full bg-orange-400" />
+                                                        <p className="text-xs font-bold text-slate-700">{v.title}</p>
                                                     </div>
+                                                    
+                                                    {v.rules && v.rules.length > 0 ? (
+                                                        <div className="grid gap-2 ml-3">
+                                                            {v.rules.map((r: any) => (
+                                                                <div key={r.key} className="flex items-start justify-between gap-4 p-2.5 rounded-xl bg-orange-50/50 border border-orange-100">
+                                                                    <div className="min-w-0">
+                                                                        <p className="text-[11px] font-medium text-orange-800 leading-snug">{r.description || r.label}</p>
+                                                                    </div>
+                                                                    {r.link && (
+                                                                        <Button
+                                                                            variant="ghost"
+                                                                            size="sm"
+                                                                            className="h-7 w-7 hover:bg-orange-100 transition-colors p-0 text-orange-600 shrink-0"
+                                                                            onClick={() => window.open(r.link, '_blank')}
+                                                                        >
+                                                                            <ExternalLink className="h-3.5 w-3.5" />
+                                                                        </Button>
+                                                                    )}
+                                                                </div>
+                                                            ))}
+                                                        </div>
+                                                    ) : (
+                                                        <div className="ml-3 p-2.5 rounded-xl bg-slate-100/50 border border-slate-200/50">
+                                                            <p className="text-[11px] text-slate-500 italic">Melhoria sugerida pelo Mercado Livre para aumentar a visibilidade.</p>
+                                                        </div>
+                                                    )}
                                                 </div>
                                             ))}
                                         </div>

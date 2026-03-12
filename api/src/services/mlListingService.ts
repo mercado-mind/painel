@@ -1,6 +1,7 @@
 import { MLTokenService } from "./mlTokenService";
 import { MLApiClient } from "./mlApiClient";
 import { supabase } from "../config/supabase";
+import axios from "axios";
 
 interface DuplicationOptions {
     owner_id: string;
@@ -18,6 +19,21 @@ export class MLListingService {
     private static CACHE_TTL_MS = 10 * 60 * 1000;
     private static categoryAttributesCache = new Map<string, { data: any; timestamp: number }>();
     private static sizeGridCache = new Map<string, { data: any; timestamp: number }>();
+    
+    private static async updateSyncStatus(ownerId: string, status: 'idle' | 'syncing' | 'completed' | 'error', progress: number = 0) {
+        try {
+            await supabase
+                .from('ml_tokens')
+                .update({ 
+                    sync_status: status, 
+                    sync_progress: progress,
+                    updated_at: new Date().toISOString() 
+                } as any) // Cast to any because the type might not have been updated yet
+                .eq('owner_id', ownerId);
+        } catch (err) {
+            console.error(`[MLListingService] Erro ao atualizar status de sync:`, err);
+        }
+    }
 
     static async getItemDetails(userId: string, ownerId: string, itemId: string) {
         const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
@@ -166,7 +182,6 @@ export class MLListingService {
         else payload.title = new_title;
 
         if (itemData.pictures && itemData.pictures.length > 0) {
-            // Limitar a 60 fotos (limite relatado pelo erro em algumas categorias)
             payload.pictures = itemData.pictures.slice(0, 60).map((pic: any) => ({
                 source: pic.secure_url || pic.url
             }));
@@ -189,7 +204,6 @@ export class MLListingService {
                 if (!attr.value_name && !attr.value_id) return false;
 
                 if (attr.id === 'GTIN' || attr.id === 'EAN') {
-                    // Se vamos gerar um novo ou se o usuário passou um manual, não usamos o original
                     if (!ignore_gtin || gtin) return false;
                 }
                 return true;
@@ -202,11 +216,9 @@ export class MLListingService {
 
         if (!hasVariations) {
             if (gtin) {
-                // Prioriza o GTIN manual se fornecido
                 filteredAttributes = filteredAttributes.filter((a: any) => a.id !== 'GTIN' && a.id !== 'EAN');
                 filteredAttributes.push({ id: 'GTIN', value_name: gtin });
             } else if (!ignore_gtin) {
-                // Caso contrário, gera um novo para evitar duplicidade
                 filteredAttributes = filteredAttributes.filter((a: any) => a.id !== 'GTIN' && a.id !== 'EAN');
                 filteredAttributes.push({ id: 'GTIN', value_name: this.generateGTIN13() });
             }
@@ -217,11 +229,9 @@ export class MLListingService {
         // Variações
         if (hasVariations) {
             payload.variations = itemData.variations.map((v: any, idx: number) => {
-                // Tenta extrair combinações do item original
                 let combinations = (v.attribute_combinations || [])
                     .map((c: any) => {
                         let finalId = c.id;
-                        // Se o ID for nulo (como visto no log), tenta buscar pelo nome na categoria
                         if (!finalId && c.name) {
                             const found = categoryData.find((attr: any) =>
                                 attr.name?.toLowerCase() === c.name.toLowerCase() ||
@@ -233,7 +243,6 @@ export class MLListingService {
                     })
                     .filter((c: any) => c.id);
 
-                // Resgate: se estiver vazio, busca nos attributes da variação por campos que permitem variação
                 if (combinations.length === 0 && v.attributes) {
                     v.attributes.forEach((a: any) => {
                         const def = allAttributesMap.get(a.id);
@@ -250,18 +259,14 @@ export class MLListingService {
                     attributes: (v.attributes || [])
                         .filter((a: any) => {
                             if (!a.id) return false;
-                            // Não incluir o que já foi para o combinations
                             if (combinations.some((c: any) => c.id === a.id)) return false;
-                            // Não incluir GTIN/EAN originais (vamos gerar novos ou usar manual)
                             if (a.id === 'GTIN' || a.id === 'EAN') return false;
-                            // Atributos específicos de variação permitidos
                             return ['GTIN', 'SELLER_SKU', 'SIZE_GRID_ROW_ID', 'EAN', 'BRAND', 'MODEL'].includes(a.id);
                         })
                         .map((a: any) => ({ id: a.id, value_id: a.value_id, value_name: a.value_name })),
                     picture_ids: [] as string[]
                 };
 
-                // Tentar associar fotos se possível
                 if (v.picture_ids && v.picture_ids.length > 0 && itemData.pictures) {
                     const varSources = v.picture_ids.map((id: string) => {
                         const pic = itemData.pictures.find((p: any) => p.id === id);
@@ -273,11 +278,9 @@ export class MLListingService {
                     }
                 }
 
-                // SKU
                 const originalSku = v.attributes?.find((a: any) => a.id === 'SELLER_SKU')?.value_name;
                 varPayload.seller_custom_field = variation_skus?.[v.id] || custom_sku || originalSku;
 
-                // GTIN Variação
                 if (!ignore_gtin) {
                     varPayload.attributes.push({ id: 'GTIN', value_name: this.generateGTIN13() });
                 }
@@ -288,7 +291,6 @@ export class MLListingService {
             payload.seller_custom_field = custom_sku || itemData.seller_custom_field;
         }
 
-        // Frete
         if (itemData.shipping) {
             payload.shipping = {
                 mode: itemData.shipping.mode,
@@ -297,33 +299,18 @@ export class MLListingService {
             };
         }
 
-        // 4. Loop de Validação e Auto-correção (Réplica da Function)
+        // 4. Loop de Validação e Auto-correção
         let lastValidationResponse: any = null;
-        console.log(`[MLListingService] Validando payload para duplicação. Pictures: ${payload.pictures?.length}, Variations: ${payload.variations?.length || 0}`);
-
-        // Debug de variações para investigar erro de attribute_combinations
-        if (payload.variations) {
-            payload.variations.forEach((v: any, i: number) => {
-                console.log(`[MLListingService] Variação ${i} combinada:`, JSON.stringify(v.attribute_combinations));
-                if (!v.attribute_combinations || v.attribute_combinations.length === 0) {
-                    console.error(`🔴 Alerta Crítico: Variação ${i} CONTINUA sem attribute_combinations!`);
-                }
-            });
-        }
-
         for (let i = 0; i < 3; i++) {
             try {
                 await MLApiClient.post("/items/validate", payload, {
                     headers: { Authorization: `Bearer ${accessToken}` }
                 });
                 lastValidationResponse = null;
-                console.log(`[MLListingService] Payload validado com sucesso na tentativa ${i + 1}`);
                 break;
             } catch (err: any) {
                 lastValidationResponse = err.response?.data;
-                console.warn(`[MLListingService] Falha na validação (tentativa ${i + 1}):`, JSON.stringify(lastValidationResponse));
                 const causes = lastValidationResponse.cause || [];
-                // Tenta corrigir tanto erros quanto warnings (alguns warnings impedem a criação com 400)
                 const errors = causes;
 
                 if (errors.length === 0) {
@@ -333,7 +320,6 @@ export class MLListingService {
 
                 let corrected = false;
                 for (const err of errors) {
-                    // Tratar atributos faltantes
                     let attrIds: string[] = [];
                     const multiMatch = err.message.match(/\[([A-Z_,\s]+)\]/);
                     if (multiMatch) attrIds = multiMatch[1].split(',').map((id: string) => id.trim());
@@ -361,32 +347,27 @@ export class MLListingService {
                         }
                     }
 
-                    // Tratar excesso de fotos
                     if (err.code === "item.pictures.max" && payload.pictures && payload.pictures.length > 60) {
-                        console.log(`[MLListingService] Reduzindo fotos de ${payload.pictures.length} para 60`);
                         payload.pictures = payload.pictures.slice(0, 60);
                         corrected = true;
                     }
 
-                    // Tratar título muito longo
                     if (err.code === "item.title.length.invalid" || err.message?.includes("60 characters")) {
                         const currentTitle = payload.title || payload.family_name || "";
                         if (currentTitle.length > 60) {
-                            console.log(`[MLListingService] Truncando título de ${currentTitle.length} para 60`);
                             if (payload.title) payload.title = currentTitle.substring(0, 60);
                             else payload.family_name = currentTitle.substring(0, 60);
                             corrected = true;
                         }
                     }
 
-                    // Tratar frete
                     if (err.code?.includes("shipping") || err.message?.toLowerCase().includes("shipping")) {
                         payload.shipping = payload.shipping || { mode: "me2", free_shipping: false, local_pick_up: false };
-                        if (err.code === "shipping.free_shipping.cost_exceeded" || err.message?.toLowerCase().includes("cost")) {
+                        if (err.code === "shipping.free_shipping.cost_exceeded") {
                             payload.shipping.free_shipping = false;
                             corrected = true;
                         }
-                        if (err.code === "shipping.lost_me1_by_user" || err.message?.toLowerCase().includes("me1")) {
+                        if (err.code === "shipping.lost_me1_by_user") {
                             payload.shipping.mode = "me2";
                             corrected = true;
                         }
@@ -424,7 +405,6 @@ export class MLListingService {
             });
             const newItem = createResp.data;
 
-            // Descrição
             const descResp = await MLApiClient.get(`/items/${item_id}/description`, {
                 headers: { Authorization: `Bearer ${accessToken}` }
             }).catch(() => null);
@@ -439,7 +419,6 @@ export class MLListingService {
 
             return { success: true, new_item_id: newItem.id, permalink: newItem.permalink };
         } catch (error: any) {
-            // Retry com troca de title/family_name (Réplica do comportamento de fallback)
             const errMsg = JSON.stringify(error.response?.data || {}).toLowerCase();
             if (errMsg.includes('title') || errMsg.includes('family_name')) {
                 if (payload.title) {
@@ -457,6 +436,7 @@ export class MLListingService {
             throw error;
         }
     }
+
     static async editItem(userId: string, ownerId: string, itemId: string, updates: any) {
         const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
 
@@ -477,9 +457,9 @@ export class MLListingService {
      */
     static async syncListings(userId: string, ownerId: string) {
         console.log(`[MLListingService] 🔄 Iniciando sincronização completa de anúncios para ${ownerId}`);
+        await this.updateSyncStatus(ownerId, 'syncing', 5);
         const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken(userId, ownerId);
 
-        // 1. Buscar IDs de todos os anúncios (ativos e pausados)
         const statuses = ['active', 'paused'];
         let allItemIds: string[] = [];
 
@@ -498,7 +478,7 @@ export class MLListingService {
                     );
                     const results = searchResponse.data.results || [];
                     allItemIds = [...allItemIds, ...results];
-                    
+
                     if (results.length < limit || allItemIds.length >= 1000) hasMore = false;
                     else offset += limit;
                 } catch (err) {
@@ -513,9 +493,9 @@ export class MLListingService {
             return { count: 0 };
         }
 
+        await this.updateSyncStatus(ownerId, 'syncing', 30);
         console.log(`[MLListingService] 📦 Detalhando ${allItemIds.length} anúncios em batches...`);
 
-        // 2. Buscar detalhes em batches e salvar no banco
         const batchSize = 20;
         let syncedCount = 0;
 
@@ -531,9 +511,7 @@ export class MLListingService {
                     .filter((wrapper: any) => wrapper.body && wrapper.body.id)
                     .map((wrapper: any) => {
                         const item = wrapper.body;
-                        
                         let resolvedSku = '';
-                        // Extrair SKU - priorizar variações
                         if (item.variations && item.variations.length > 0) {
                             for (const variation of item.variations) {
                                 if (variation.attributes && Array.isArray(variation.attributes)) {
@@ -551,11 +529,7 @@ export class MLListingService {
                                     a?.id?.toUpperCase?.() === 'SELLER_SKU' ||
                                     a?.name?.toUpperCase?.() === 'SKU'
                             );
-                            resolvedSku =
-                                skuAttr?.value_name ||
-                                (Array.isArray(skuAttr?.values) ? skuAttr.values[0]?.name : undefined) ||
-                                item.seller_custom_field ||
-                                '';
+                            resolvedSku = skuAttr?.value_name || (Array.isArray(skuAttr?.values) ? skuAttr.values[0]?.name : undefined) || item.seller_custom_field || '';
                         }
 
                         return {
@@ -581,8 +555,9 @@ export class MLListingService {
 
                     if (error) throw error;
                     syncedCount += items.length;
+                    const progress = 30 + Math.floor((syncedCount / allItemIds.length) * 40); // 30% a 70%
+                    await this.updateSyncStatus(ownerId, 'syncing', progress);
                 }
-                
                 console.log(`[MLListingService] Sincronizados ${syncedCount}/${allItemIds.length}...`);
             } catch (err: any) {
                 console.error(`[MLListingService] Erro ao sincronizar lote:`, err.message);
@@ -590,12 +565,108 @@ export class MLListingService {
         }
 
         console.log(`[MLListingService] ✅ Sincronização finalizada. ${syncedCount} anúncios salvos.`);
+
+        // 3. Iniciar Camada 2: Sincronização de Saúde (Esteira)
+        this.syncHealth(userId, ownerId).catch(async err => {
+            console.error(`[MLListingService] Erro na esteira de saúde:`, err.message);
+            await this.updateSyncStatus(ownerId, 'error', 0);
+        });
+
         return { count: syncedCount };
     }
 
-    /**
-     * Busca os anúncios salvos localmente na tabela ml_listings
-     */
+    static async syncHealth(userId: string, ownerId: string) {
+        console.log(`[MLListingService] 🚀 Iniciando Camada 2 (Saúde/Performance) para ${ownerId}`);
+
+        const { data: eligibleItems, error } = await supabase
+            .from('ml_listings')
+            .select('item_id, catalog_listing, status')
+            .eq('owner_id', ownerId)
+            .eq('status', 'active')
+            .eq('catalog_listing', false);
+
+        if (error) {
+            console.error(`[MLListingService] Erro ao buscar itens para saúde:`, error.message);
+            return;
+        }
+
+        if (!eligibleItems || eligibleItems.length === 0) {
+            console.log(`[MLListingService] ℹ️ Nenhum item qualificado para saúde encontrado.`);
+            return;
+        }
+
+        console.log(`[MLListingService] 🩺 Processando saúde de ${eligibleItems.length} itens qualificados...`);
+        await this.updateSyncStatus(ownerId, 'syncing', 75);
+
+        const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
+        const batchSize = 5;
+
+        for (let i = 0; i < eligibleItems.length; i += batchSize) {
+            const batch = eligibleItems.slice(i, i + batchSize);
+
+            const results = await Promise.all(batch.map(async (item) => {
+                try {
+                    const perfResp = await axios.get(`https://api.mercadolibre.com/item/${item.item_id}/performance`, {
+                        headers: { Authorization: `Bearer ${accessToken}` }
+                    }).catch(err => {
+                        if (err.response?.status === 400) return { data: null };
+                        throw err;
+                    });
+
+                    const expResp = await axios.get(`https://api.mercadolibre.com/reputation/items/${item.item_id}/purchase_experience/integrators`, {
+                        headers: { Authorization: `Bearer ${accessToken}` }
+                    }).catch(err => {
+                        if (err.response?.status === 400) return { data: null };
+                        throw err;
+                    });
+
+                    const perf = perfResp?.data;
+                    const exp = expResp?.data;
+
+                    if (!perf && !exp) return null;
+
+                    return {
+                        item_id: item.item_id,
+                        owner_id: ownerId,
+                        health_score: perf?.score || 0,
+                        health_level: perf?.level_wording || perf?.level || 'Básica',
+                        health_pending_titles: (perf?.buckets || []).flatMap((b: any) =>
+                            (b.variables || []).filter((v: any) => v.status !== 'COMPLETED').map((v: any) => {
+                                const title = v.title;
+                                const firstRuleWithLink = (v.rules || []).find((r: any) => r.status !== 'COMPLETED' && r.wordings?.link);
+                                const link = firstRuleWithLink ? firstRuleWithLink.wordings.link : null;
+                                return JSON.stringify({ title, link });
+                            })
+                        ),
+                        experience_color: exp?.reputation?.color || 'gray',
+                        experience_value: exp?.reputation?.value || 0,
+                        experience_summary: exp?.metrics_details?.problems?.[0]?.level_three?.title?.text || exp?.title?.text || 'Sem problemas',
+                        last_updated: new Date().toISOString()
+                    };
+                } catch (e: any) {
+                    return null;
+                }
+            }));
+
+            const validResults = results.filter(Boolean);
+            if (validResults.length > 0) {
+                // 1. Atualizar Cache de Saúde Detalhado
+                await supabase.from('ml_item_health_cache').upsert(validResults, { onConflict: 'item_id,owner_id' });
+            }
+
+            if (i + batchSize < eligibleItems.length) {
+                const healthProgress = 75 + Math.floor((i / eligibleItems.length) * 20); // 75% a 95%
+                await this.updateSyncStatus(ownerId, 'syncing', healthProgress);
+                await new Promise(r => setTimeout(r, 500));
+            }
+        }
+        console.log(`[MLListingService] ✅ Camada 2 concluída para ${ownerId}.`);
+        await this.updateSyncStatus(ownerId, 'completed', 100);
+        
+        // Retorna para idle após 5 segundos
+        setTimeout(() => this.updateSyncStatus(ownerId, 'idle', 0), 5000);
+    }
+
     static async getListingsFromDb(ownerId: string) {
         const { data, error } = await supabase
             .from('ml_listings')

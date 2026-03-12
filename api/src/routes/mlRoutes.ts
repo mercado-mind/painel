@@ -57,6 +57,8 @@ router.post("/listings/duplicate", (req, res) => listingController.duplicateItem
 router.get("/listings/details/:itemId", (req, res) => listingController.getItemDetails(req as AuthenticatedRequest, res));
 router.get("/listings/performance/:itemId", (req, res) => listingController.getItemPerformance(req as AuthenticatedRequest, res));
 router.get("/listings/experience/:itemId", (req, res) => listingController.getItemExperience(req as AuthenticatedRequest, res));
+router.get("/sync-status", (req, res) => listingController.getSyncStatus(req as AuthenticatedRequest, res));
+router.get("/listings/health/cache", (req, res) => listingController.getHealthCache(req as AuthenticatedRequest, res));
 router.put("/listings/:itemId", (req, res) => listingController.editItem(req as AuthenticatedRequest, res));
 
 // Rotas de Pricing

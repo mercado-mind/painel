@@ -16,7 +16,9 @@ ALTER TABLE public.ml_tokens
 ADD COLUMN IF NOT EXISTS health_threshold numeric DEFAULT 60,
 ADD COLUMN IF NOT EXISTS experience_threshold numeric DEFAULT 100,
 ADD COLUMN IF NOT EXISTS low_stock_threshold numeric DEFAULT 5,
-ADD COLUMN IF NOT EXISTS is_robot_active boolean DEFAULT true;
+ADD COLUMN IF NOT EXISTS is_robot_active boolean DEFAULT true,
+ADD COLUMN IF NOT EXISTS sync_status text DEFAULT 'idle',
+ADD COLUMN IF NOT EXISTS sync_progress numeric DEFAULT 0;
 
 -- Adicionar Custo Extra individual por item
 ALTER TABLE public.item_pricing 
@@ -27,6 +29,8 @@ COMMENT ON COLUMN ml_tokens.health_threshold IS 'Limite de Saúde (0-100) para o
 COMMENT ON COLUMN ml_tokens.experience_threshold IS 'Limite de Experiência de Compra (0-100) para o Robô gerar alertas';
 COMMENT ON COLUMN ml_tokens.low_stock_threshold IS 'Quantidade mínima de estoque (unidades) para exibir alerta no painel';
 COMMENT ON COLUMN ml_tokens.is_robot_active IS 'Chave mestre para o robô processar ou ignorar esta conta';
+COMMENT ON COLUMN ml_tokens.sync_status IS 'Estado da sincronização: idle, syncing, completed, error';
+COMMENT ON COLUMN ml_tokens.sync_progress IS 'Progresso de 0 a 100 da sincronização total';
 COMMENT ON COLUMN item_pricing.extra_cost IS 'Custo extra fixo (R$) somado ao custo do item durante a precificação individual';
 ```
 
@@ -40,7 +44,7 @@ Esta tabela é essencial para evitar o *Rate Limit* do Mercado Livre, armazenand
 CREATE TABLE IF NOT EXISTS public.ml_item_health_cache (
     id uuid DEFAULT gen_random_uuid() PRIMARY KEY,
     item_id text NOT NULL,
-    owner_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    owner_id uuid NOT NULL,
     health_score numeric DEFAULT 0,
     health_level text,
     health_pending_titles text[],
@@ -86,7 +90,7 @@ Nova tabela essencial para remover a lentidão extrema do front-end. Ela substit
 ```sql
 create table public.ml_listings (
   id uuid not null default gen_random_uuid (),
-  owner_id uuid not null references auth.users(id) on delete cascade,
+  owner_id uuid not null,
   item_id text not null,
   title text null,
   price numeric null,

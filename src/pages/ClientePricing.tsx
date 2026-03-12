@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { usePricingCache } from "@/hooks/usePricingCache";
 import { useScoresCache, ScoresMap, StatesMap } from "@/hooks/useScoresCache";
+import { useSyncStatus } from "@/hooks/useSyncStatus";
 import { supabase } from "@/integrations/supabase/client";
 import { invokeFunction } from "@/lib/supabaseClient";
 import { apiGet, apiPost, apiPut } from "@/lib/api";
@@ -59,7 +60,10 @@ interface ListingItem {
   catalog_listing?: boolean;
 }
 
+import { useQueryClient } from "@tanstack/react-query";
+
 export default function ClientePricing() {
+  const queryClient = useQueryClient();
   const { user, role, roleData, tier, loading: authLoading, signOut } = useAuth();
   const { selectedOwnerId } = useAccountSelection();
   const navigate = useNavigate();
@@ -71,18 +75,61 @@ export default function ClientePricing() {
     ? selectedOwnerId
     : null;
 
-  const { data: pricingData, isLoading: pricingLoading, refetchPricing } = usePricingCache(
+  const { data: pricingData, isLoading: pricingLoading, refetchPricing, performSync } = usePricingCache(
     user?.id || null,
     roleData,
     true,
     effectiveOwnerId
   );
 
-
-  const [listings, setListings] = useState<ListingItem[]>([]);
   const [linkedOwnerId, setLinkedOwnerId] = useState<string | null>(null);
-  const [currentAccount, setCurrentAccount] = useState<any>(null);
-  const [isInitialLoad, setIsInitialLoad] = useState(true);
+  
+  const { data: syncStatus } = useSyncStatus(
+    effectiveOwnerId || linkedOwnerId || (roleData?.linked_owner_id as string), 
+    true
+  );
+
+  const [isSyncing, setIsSyncing] = useState(false);
+  const isCurrentlySyncing = isSyncing || syncStatus?.status === 'syncing';
+
+  const handleManualSync = async () => {
+    setIsSyncing(true);
+    try {
+      await performSync();
+      toast({
+        title: "Sincronização Iniciada",
+        description: "Seus anúncios estão sendo carregados do Mercado Livre.",
+      });
+    } catch (err) {
+      toast({
+        title: "Erro na sincronização",
+        description: "Não foi possível sincronizar seus anúncios.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+
+  const [listings, setListings] = useState<ListingItem[]>(() => {
+    try {
+      const cached = localStorage.getItem(`pricing_cache_${user?.id}`);
+      return cached ? JSON.parse(cached).listings : [];
+    } catch { return []; }
+  });
+  const [currentAccount, setCurrentAccount] = useState<any>(() => {
+    try {
+      const cached = localStorage.getItem(`pricing_cache_${user?.id}`);
+      return cached ? JSON.parse(cached).currentAccount : null;
+    } catch { return null; }
+  });
+  const [isInitialLoad, setIsInitialLoad] = useState(() => {
+    try {
+      const cached = localStorage.getItem(`pricing_cache_${user?.id}`);
+      return !cached;
+    } catch { return true; }
+  });
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
 
   // Pricing dialog states
@@ -106,7 +153,12 @@ export default function ClientePricing() {
   const [skuLoading, setSkuLoading] = useState(false);
 
   // Saved pricing data from DB
-  const [itemPricingData, setItemPricingData] = useState<Record<string, any>>({});
+  const [itemPricingData, setItemPricingData] = useState<Record<string, any>>(() => {
+    try {
+      const cached = localStorage.getItem(`pricing_cache_${user?.id}`);
+      return cached ? JSON.parse(cached).itemPricingData : {};
+    } catch { return {}; }
+  });
 
   // Inline price editing
   const [editingPriceItemId, setEditingPriceItemId] = useState<string | null>(null);
@@ -129,6 +181,14 @@ export default function ClientePricing() {
   const itemScoreStates = scoresData.states;
 
   const [activeFilters, setActiveFilters] = useState<string[]>([]);
+
+  // Refresh queries when sync is finished so new scores/quality show up
+  useEffect(() => {
+    if (syncStatus?.status === 'completed') {
+      queryClient.invalidateQueries({ queryKey: ["allItemScores"] });
+      queryClient.invalidateQueries({ queryKey: ["quality"] });
+    }
+  }, [syncStatus?.status, queryClient]);
 
   // Only clientes can access pricing
   useEffect(() => {
@@ -183,46 +243,55 @@ export default function ClientePricing() {
   }, [searchQuery, linkedOwnerId]);
 
   // Local filter by search and category
-  const filteredListings = listings.filter(item => {
-    // 1. Search Filter
-    let matchesSearch = true;
-    if (searchQuery.trim()) {
-      const query = searchQuery.toLowerCase();
-      matchesSearch = (
-        skuMatchIds.has(item.id) ||
-        item.title?.toLowerCase().includes(query) ||
-        item.id?.toLowerCase().includes(query)
-      );
-    }
-    if (!matchesSearch) return false;
+  const filteredListings = listings
+    .filter(item => {
+      // 1. Search Filter - Prioridade para SKU Match remoto
+      if (skuMatchIds.size > 0 && skuMatchIds.has(item.id)) return true;
 
-    // 2. Multiple Category Filters (AND logic)
-    if (activeFilters.length === 0) return true;
-
-    return activeFilters.every(filterId => {
-      switch (filterId) {
-        case "ativos":
-          return item.status === 'active';
-        case "pausados":
-          return item.status === 'paused' || item.status === 'under_review';
-        case "baixo-estoque":
-          return (item.available_quantity || 0) < 5;
-        case "precificados":
-          return itemPricingData[item.id]?.cost_price !== undefined;
-        case "nao-precificados":
-          return itemPricingData[item.id]?.cost_price === undefined;
-        case "alertas":
-          return (itemScores[item.id] !== undefined && itemScores[item.id] < 60);
-        default:
-          return true;
+      const query = searchQuery.trim().toLowerCase();
+      if (query) {
+        const matchesSearch = (
+          item.title?.toLowerCase().includes(query) ||
+          item.id?.toLowerCase().includes(query) ||
+          (item.sku && item.sku.toLowerCase().includes(query))
+        );
+        if (!matchesSearch) return false;
       }
+
+      // 2. Multiple Category Filters (AND logic)
+      if (activeFilters.length === 0) return true;
+
+      return activeFilters.every(filterId => {
+        switch (filterId) {
+          case "ativos":
+            return item.status === 'active';
+          case "pausados":
+            return item.status === 'paused' || item.status === 'under_review';
+          case "baixo-estoque":
+            const threshold = currentAccount?.low_stock_threshold ?? 5;
+            return (item.available_quantity || 0) < threshold;
+          case "precificados":
+            return itemPricingData[item.id]?.cost_price !== undefined;
+          case "nao-precificados":
+            return itemPricingData[item.id]?.cost_price === undefined;
+          case "alertas":
+            return (itemScores[item.id] !== undefined && itemScores[item.id] < 60);
+          default:
+            return true;
+        }
+      });
+    })
+    .sort((a, b) => {
+      // Prioridade: Ativos primeiro
+      if (a.status === 'active' && b.status !== 'active') return -1;
+      if (a.status !== 'active' && b.status === 'active') return 1;
+      return 0;
     });
-  });
 
   const filterOptions = [
     { id: "ativos", label: "Ativos", icon: Tag },
     { id: "pausados", label: "Pausados", icon: Filter },
-    { id: "baixo-estoque", label: "Baixo Estoque", icon: Package },
+    { id: "baixo-estoque", label: `Estoque Baixo (< ${currentAccount?.low_stock_threshold ?? 5})`, icon: Package },
     { id: "alertas", label: "Alertas", icon: AlertTriangle },
     { id: "precificados", label: "Precificados", icon: DollarSign },
     { id: "nao-precificados", label: "Não Precificados", icon: AlertTriangle },
@@ -556,6 +625,46 @@ export default function ClientePricing() {
     }
   };
 
+  // Persistent Syncing State UI
+  if (isCurrentlySyncing && (listings.length === 0 || (syncStatus?.progress || 0) < 100)) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 text-center">
+        <div className="relative mb-10">
+          <div className="absolute inset-0 bg-blue-100 rounded-full animate-ping opacity-20" />
+          <div className="relative h-28 w-28 bg-white rounded-full flex items-center justify-center shadow-2xl border-4 border-blue-50">
+            <RefreshCw className="h-14 w-14 text-blue-600 animate-spin" style={{ animationDuration: '3s' }} />
+          </div>
+        </div>
+
+        <h2 className="text-3xl font-black text-slate-900 mb-4 animate-pulse">Sincronização em Curso</h2>
+        <p className="text-slate-500 font-medium max-w-md mb-10 leading-relaxed">
+          O Robô MercadoMind está realizando uma varredura completa na sua conta. Isso pode levar alguns minutos dependendo da quantidade de anúncios.
+        </p>
+
+        <div className="w-full max-w-sm space-y-4">
+          <div className="flex justify-between items-end mb-2">
+            <span className="text-xs font-black text-blue-600 uppercase tracking-widest flex items-center gap-2">
+              <span className="relative flex h-2 w-2">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-500"></span>
+              </span>
+              Processando Esteira
+            </span>
+            <span className="text-sm font-black text-slate-900">{syncStatus?.progress || 0}%</span>
+          </div>
+          <div className="h-4 w-full bg-blue-100/50 rounded-full border border-blue-100 overflow-hidden p-1">
+            <div 
+              className="h-full bg-blue-600 rounded-full transition-all duration-1000 ease-out shadow-[0_0_15px_rgba(37,99,235,0.4)]"
+              style={{ width: `${Math.max(syncStatus?.progress || 0, 5)}%` }}
+            />
+          </div>
+        </div>
+        
+        <p className="mt-12 text-[10px] font-black text-slate-400 uppercase tracking-[0.2em]">Você pode navegar para outras abas, a varredura continuará em segundo plano.</p>
+      </div>
+    );
+  }
+
   return (
     <TooltipProvider delayDuration={100}>
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
@@ -570,17 +679,18 @@ export default function ClientePricing() {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => {
-                    refetchPricing();
+                  onClick={async () => {
+                    await refetchPricing();
                     toast({
-                      title: "Anúncios recarregados",
-                      description: "Os dados foram atualizados com sucesso"
+                      title: "Sincronizando...",
+                      description: "Buscando anúncios atualizados do Mercado Livre. Isso pode levar alguns segundos.",
                     });
                   }}
+                  disabled={pricingLoading}
                   className="font-bold h-9 bg-white border-slate-200"
                 >
-                  <RefreshCw className="mr-2 h-4 w-4" />
-                  Recarregar
+                  <RefreshCw className={`mr-2 h-4 w-4 ${pricingLoading ? 'animate-spin' : ''}`} />
+                  {pricingLoading ? 'Sincronizando...' : 'Recarregar'}
                 </Button>
               </div>
             </div>
@@ -717,15 +827,51 @@ export default function ClientePricing() {
               </DropdownMenu>
             </div>
 
-            {isInitialLoad && pricingLoading ? (
+            {pricingLoading && (
+              <div className="space-y-2 mb-4">
+                <div className="flex justify-between text-xs font-medium text-blue-600 animate-pulse">
+                  <span>Sincronizando com Mercado Livre...</span>
+                  <span>Aguarde um momento</span>
+                </div>
+                <div className="h-1.5 w-full bg-blue-50 overflow-hidden rounded-full">
+                  <div className="h-full bg-blue-600 animate-progress-buffer w-full origin-left" />
+                </div>
+              </div>
+            )}
+
+            {isInitialLoad && (pricingLoading || isSyncing) && listings.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-20 bg-white rounded-2xl border border-dashed border-slate-300">
-                <Loader2 className="h-10 w-10 animate-spin text-blue-600 mb-4" />
-                <p className="text-slate-500 font-medium">Carregando anúncios do Mercado Livre...</p>
+                <div className="relative mb-6">
+                  <div className="absolute inset-0 bg-blue-100 rounded-full animate-ping opacity-20" />
+                  <div className="relative bg-white p-4 rounded-full border border-blue-100 shadow-sm">
+                    <Loader2 className="h-10 w-10 animate-spin text-blue-600" />
+                  </div>
+                </div>
+                <h3 className="text-lg font-black text-slate-900 mb-2">Sincronizando com Mercado Livre</h3>
+                <p className="text-slate-500 font-medium text-center max-w-xs">Aguarde enquanto carregamos seus anúncios para o painel.</p>
+              </div>
+            ) : listings.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-20 bg-white rounded-2xl border border-dashed border-blue-200 bg-blue-50/20">
+                <div className="h-16 w-16 bg-blue-100 rounded-full flex items-center justify-center mb-6">
+                  <ShoppingBag className="h-8 w-8 text-blue-600" />
+                </div>
+                <h3 className="text-xl font-black text-slate-900 mb-2">Sua conta está vazia</h3>
+                <p className="text-slate-500 font-medium text-center max-w-sm mb-8">
+                  Ainda não sincronizamos seus anúncios. Clique no botão abaixo para começar a sincronização completa.
+                </p>
+                <Button
+                  onClick={handleManualSync}
+                  disabled={isSyncing}
+                  className="bg-blue-600 hover:bg-blue-700 text-white font-black px-10 py-6 rounded-xl shadow-lg shadow-blue-200 transition-all hover:scale-105 active:scale-95 text-base"
+                >
+                  {isSyncing ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : <RefreshCw className="mr-2 h-5 w-5" />}
+                  SINCRONIZAR ANÚNCIOS AGORA
+                </Button>
               </div>
             ) : filteredListings.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-20 bg-white rounded-2xl border border-dashed border-slate-300">
                 <Package className="h-12 w-12 text-slate-300 mb-4" />
-                <p className="text-slate-500 font-medium">Nenhum anúncio encontrado</p>
+                <p className="text-slate-500 font-medium">Nenhum anúncio encontrado para esta busca/filtro</p>
               </div>
             ) : (
               <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
@@ -1142,20 +1288,6 @@ export default function ClientePricing() {
                       </div>
                     </div>
 
-                    {/* Objetivos Concluídos (Resumo) */}
-                    <div className="pt-6 border-t border-slate-100">
-                      <h4 className="text-slate-400 font-black text-[11px] uppercase tracking-widest mb-4">Objetivos Concluídos</h4>
-                      <div className="flex flex-wrap gap-2">
-                        {performanceData.buckets?.map((bucket: any) => (
-                          bucket.variables?.filter((v: any) => v.status === 'COMPLETED').map((variable: any) => (
-                            <Badge key={variable.key} className="bg-slate-100 text-slate-500 border-none shadow-none font-bold py-1 px-3">
-                              <CheckCircle2 className="h-3 w-3 mr-2 text-emerald-500" />
-                              {variable.title}
-                            </Badge>
-                          ))
-                        ))}
-                      </div>
-                    </div>
                   </div>
                 ) : (
                   <div className="flex flex-col items-center justify-center py-20 text-center px-10">

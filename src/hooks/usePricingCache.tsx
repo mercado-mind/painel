@@ -82,7 +82,8 @@ export const usePricingCache = (userId: string | null, roleData: any, enabled: b
         throw new Error("Erro ao carregar anúncios");
       }
 
-      const itemsWithPrices = await fetchRealPrices(baseItems, linkedOwnerId);
+      // Use baseItems directly from database instead of calling real-time API
+      const itemsWithPrices = baseItems;
 
       // Load current account using PHP/Node Backend
       let currentAccount = null;
@@ -115,13 +116,20 @@ export const usePricingCache = (userId: string | null, roleData: any, enabled: b
 
       return result;
     },
-    placeholderData: (previousData) => {
-      if (previousData) return previousData;
+    initialData: () => {
+      if (typeof window === 'undefined') return undefined;
       const cached = localStorage.getItem(`pricing_cache_${userId}`);
-      return cached ? JSON.parse(cached) : undefined;
+      if (cached) {
+        try {
+          return JSON.parse(cached);
+        } catch (e) {
+          return undefined;
+        }
+      }
+      return undefined;
     },
     enabled: enabled && !!userId && (!!ownerId || role === "cliente" || role === "cliente_saas"),
-    staleTime: 30 * 60 * 1000, // 30 minutes - Prevent constant reloading when changing pages
+    staleTime: 5 * 60 * 1000, // 5 minutes fresh
     gcTime: 60 * 60 * 1000, // 60 minutes
     retry: 1,
   });
@@ -134,9 +142,18 @@ export const usePricingCache = (userId: string | null, roleData: any, enabled: b
     return query.refetch();
   };
 
+  const performSync = async () => {
+    let linkedOwnerId: string | null = ownerId || (roleData?.linked_owner_id as string) || null;
+    if (!linkedOwnerId) return;
+    
+    await apiRequest(`/api/ml/listings?owner_id=${linkedOwnerId}&sync=true`);
+    return refetchPricing();
+  };
+
   return {
     ...query,
     invalidatePricing,
     refetchPricing,
+    performSync
   };
 };

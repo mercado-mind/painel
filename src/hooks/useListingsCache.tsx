@@ -77,7 +77,8 @@ export const useListingsCache = (ownerId: string | null, enabled: boolean = true
       const items = listingsData.items || [];
 
       // Fetch promotional prices from ML
-      const itemsWithPrices = await fetchRealPrices(items, ownerId);
+      // Use items directly from database instead of calling real-time API
+      const itemsWithPrices = items;
 
       const pricingMap: Record<string, any> = {};
       const pricingResults = pricingData.results || [];

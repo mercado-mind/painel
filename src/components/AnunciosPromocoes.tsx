@@ -13,8 +13,11 @@ import {
   Copy,
   Loader2,
   AlertTriangle,
-  Package
+  Package,
+  RefreshCw,
+  ShoppingBag
 } from "lucide-react";
+import { useSyncStatus } from "@/hooks/useSyncStatus";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -98,7 +101,28 @@ export function AnunciosPromocoes({
 
   const [successDialogOpen, setSuccessDialogOpen] = useState(false);
   const [successData, setSuccessData] = useState<{ mlb: string; permalink: string } | null>(null);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const { data: syncStatus } = useSyncStatus(selectedOwnerId, true);
+  const isCurrentlySyncing = isSyncing || syncStatus?.status === 'syncing';
 
+  const handleManualSync = async () => {
+    setIsSyncing(true);
+    try {
+      await onRefresh(true);
+      toast({
+        title: "Sincronização Iniciada",
+        description: "Seus anúncios estão sendo carregados do Mercado Livre.",
+      });
+    } catch (err) {
+      toast({
+        title: "Erro na sincronização",
+        description: "Não foi possível sincronizar seus anúncios.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsSyncing(false);
+    }
+  };
   const [errorDialogOpen, setErrorDialogOpen] = useState(false);
   const [errorDetails, setErrorDetails] = useState<{
     title: string;
@@ -187,10 +211,11 @@ export function AnunciosPromocoes({
     const handler = setTimeout(async () => {
       try {
         setSkuLoading(true);
-        const { data, error } = await invokeFunction('ml-search-sku', {
-          body: { owner_id: selectedOwnerId, sku: q }
+        const data = await apiGet("/api/ml/sku/search", {
+          owner_id: selectedOwnerId, 
+          sku: q 
         });
-        if (!error && Array.isArray(data?.item_ids)) {
+        if (data && Array.isArray(data.item_ids)) {
           setSkuMatchIds(new Set<string>(data.item_ids));
         }
       } catch (e) {
@@ -214,13 +239,18 @@ export function AnunciosPromocoes({
 
   const filteredListings = listingsWithPrices
     .filter((item) => {
+      const isSkuMatch = skuMatchIds.has(item.id);
       const q = searchQuery.toLowerCase();
-      const matchesSearch = searchQuery === "" ||
+      const matchesText = searchQuery === "" ||
         item.id.toLowerCase().includes(q) ||
         item.title.toLowerCase().includes(q) ||
-        (item.sku && item.sku.toLowerCase().includes(q)) ||
-        skuMatchIds.has(item.id);
+        (item.sku && item.sku.toLowerCase().includes(q));
 
+      // Se temos um match (remoto ou local), ele deve aparecer
+      // Ignoramos filtros de catálogo/ativo para matches de busca diretos
+      if (searchQuery !== "" && (isSkuMatch || matchesText)) return true;
+
+      // Filtros normais (aplicados quando NÃO há busca ou se o item NÃO deu match)
       if (showCatalog && !item.catalog_listing) return false;
       if (showActive && item.status !== 'active') return false;
 
@@ -234,9 +264,14 @@ export function AnunciosPromocoes({
       if (showUnpriced && pricingInfo) return false;
       if (showPriced && !pricingInfo) return false;
 
-      return matchesSearch;
+      return matchesText;
     })
     .sort((a, b) => {
+      // 1. Prioridade para Ativos
+      if (a.status === 'active' && b.status !== 'active') return -1;
+      if (a.status !== 'active' && b.status === 'active') return 1;
+
+      // 2. Data de criação se ambos tiverem o mesmo status de prioridade
       if (showRecent && a.date_created && b.date_created) {
         return new Date(b.date_created).getTime() - new Date(a.date_created).getTime();
       }
@@ -613,9 +648,13 @@ export function AnunciosPromocoes({
 
   const handleRefresh = async () => {
     setRefreshing(true);
+    toast({ 
+      title: "Sincronizando...", 
+      description: "Buscando anúncios atualizados do Mercado Livre. Isso pode levar alguns segundos.",
+    });
     try {
       await onRefresh(true);
-      toast({ title: "Sincronização com Mercado Livre concluída" });
+      toast({ title: "Sincronização concluída", variant: "default" });
     } catch (error: any) {
       toast({
         title: "Erro ao atualizar",
@@ -626,6 +665,47 @@ export function AnunciosPromocoes({
       setRefreshing(false);
     }
   };
+
+  // Persistent Syncing State UI
+  if (isCurrentlySyncing && (listings.length === 0 || (syncStatus?.progress || 0) < 100)) {
+    return (
+      <div className="min-h-[400px] flex flex-col items-center justify-center p-6 text-center bg-white rounded-2xl border border-dashed border-blue-200 shadow-sm">
+        <div className="relative mb-8">
+          <div className="absolute inset-0 bg-blue-100 rounded-full animate-ping opacity-20" />
+          <div className="relative h-20 w-20 bg-white rounded-full flex items-center justify-center shadow-xl border-2 border-blue-50">
+            <RefreshCw className="h-10 w-10 text-blue-600 animate-spin" style={{ animationDuration: '3s' }} />
+          </div>
+        </div>
+
+        <h2 className="text-2xl font-black text-slate-900 mb-2 animate-pulse">Sincronização em Curso</h2>
+        <p className="text-slate-500 font-medium max-w-md mb-8 text-sm">
+          O Robô MercadoMind está realizando uma varredura completa. 
+          Isveja o progresso abaixo:
+        </p>
+
+        <div className="w-full max-w-xs space-y-4">
+          <div className="flex justify-between items-end mb-1">
+            <span className="text-[10px] font-black text-blue-600 uppercase tracking-widest flex items-center gap-2">
+              <span className="relative flex h-2 w-2">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-500"></span>
+              </span>
+              Esteira de Produção
+            </span>
+            <span className="text-xs font-black text-slate-900">{syncStatus?.progress || 0}%</span>
+          </div>
+          <div className="h-3 w-full bg-blue-50 rounded-full border border-blue-100 overflow-hidden p-0.5">
+            <div 
+              className="h-full bg-blue-600 rounded-full transition-all duration-1000 ease-out shadow-[0_0_10px_rgba(37,99,235,0.3)]"
+              style={{ width: `${Math.max(syncStatus?.progress || 0, 5)}%` }}
+            />
+          </div>
+        </div>
+        
+        <p className="mt-8 text-[9px] font-bold text-slate-400 uppercase tracking-widest">A varredura continuará mesmo se você mudar de aba.</p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">
@@ -704,8 +784,44 @@ export function AnunciosPromocoes({
         </Button>
       </div>
 
-      <div className="grid gap-4">
-        {filteredListings.map((item) => (
+      {(refreshing || isSyncing) && (
+        <div className="space-y-2 mb-4">
+          <div className="flex justify-between text-xs font-medium text-primary animate-pulse">
+            <span>Sincronizando com Mercado Livre...</span>
+            <span>Aguarde um momento</span>
+          </div>
+          <div className="h-1.5 w-full bg-primary/10 overflow-hidden rounded-full">
+            <div className="h-full bg-primary animate-progress-buffer w-full origin-left" />
+          </div>
+        </div>
+      )}
+
+      {listings.length === 0 && !refreshing && !isSyncing ? (
+        <div className="flex flex-col items-center justify-center py-20 bg-white rounded-2xl border border-dashed border-blue-200 bg-blue-50/20">
+          <div className="h-16 w-16 bg-blue-100 rounded-full flex items-center justify-center mb-6">
+            <ShoppingBag className="h-8 w-8 text-blue-600" />
+          </div>
+          <h3 className="text-xl font-black text-slate-900 mb-2">Sua conta está vazia</h3>
+          <p className="text-slate-500 font-medium text-center max-w-sm mb-8">
+            Ainda não sincronizamos seus anúncios. Clique no botão abaixo para começar a esteira de processamento completa.
+          </p>
+          <Button
+            onClick={handleManualSync}
+            disabled={isSyncing || refreshing}
+            className="bg-blue-600 hover:bg-blue-700 text-white font-black px-10 py-6 rounded-xl shadow-lg shadow-blue-200 transition-all hover:scale-105 active:scale-95 text-base"
+          >
+            {isSyncing ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
+            SINCRONIZAR ANÚNCIOS AGORA
+          </Button>
+        </div>
+      ) : filteredListings.length === 0 ? (
+        <div className="flex flex-col items-center justify-center py-20 bg-white rounded-2xl border border-dashed border-slate-300">
+          <Package className="h-12 w-12 text-slate-300 mb-4" />
+          <p className="text-slate-500 font-medium">Nenhum anúncio encontrado para esta busca/filtro</p>
+        </div>
+      ) : (
+        <div className="grid gap-4">
+          {filteredListings.map((item) => (
           <Card key={item.id} className="p-4 relative overflow-hidden">
             <div className={`absolute left-0 top-0 bottom-0 w-1 ${item.status === 'active' ? 'bg-green-500' :
               item.status === 'paused' ? 'bg-yellow-500' :
@@ -855,6 +971,7 @@ export function AnunciosPromocoes({
           </Card>
         ))}
       </div>
+    )}
 
       {/* Dialogs */}
       <Dialog open={successDialogOpen} onOpenChange={setSuccessDialogOpen}>
