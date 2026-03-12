@@ -134,3 +134,51 @@ ADD COLUMN IF NOT EXISTS category_id text,
 ADD COLUMN IF NOT EXISTS listing_type_id text,
 ADD COLUMN IF NOT EXISTS title text;
 ```
+
+---
+
+## 6. Estrutura do Painel Admin (Avisos e Logs do Sistema)
+Novas tabelas para comunicação direta com os usuários e monitoramento técnico do backend/robô.
+
+```sql
+-- 1. Tabela para avisos/comunicações do sistema
+CREATE TABLE IF NOT EXISTS public.system_announcements (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    title TEXT NOT NULL,
+    message TEXT NOT NULL,
+    target_role TEXT NOT NULL DEFAULT 'all', -- 'all', 'cliente', 'funcionario'
+    exclude_saas BOOLEAN DEFAULT false,
+    is_active BOOLEAN DEFAULT true,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()),
+    expires_at TIMESTAMP WITH TIME ZONE,
+    created_by UUID REFERENCES auth.users(id)
+);
+
+-- 2. Tabela para logs técnicos do backend/robô
+CREATE TABLE IF NOT EXISTS public.system_logs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    level TEXT NOT NULL, -- 'info', 'warning', 'error', 'critical'
+    message TEXT NOT NULL,
+    stack_trace TEXT,
+    context JSONB DEFAULT '{}'::jsonb,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now())
+);
+
+-- Habilitar RLS
+ALTER TABLE public.system_announcements ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.system_logs ENABLE ROW LEVEL SECURITY;
+
+-- Políticas de Privacidade
+CREATE POLICY "Qualquer usuario autenticado pode ver avisos" ON public.system_announcements
+    FOR SELECT USING (auth.role() = 'authenticated');
+
+CREATE POLICY "Apenas admins podem gerenciar avisos" ON public.system_announcements
+    FOR ALL USING (
+        EXISTS ( SELECT 1 FROM public.user_roles WHERE user_id = auth.uid() AND role = 'admin' )
+    );
+
+CREATE POLICY "Apenas admins podem gerenciar logs do sistema" ON public.system_logs
+    FOR ALL USING (
+        EXISTS ( SELECT 1 FROM public.user_roles WHERE user_id = auth.uid() AND role = 'admin' )
+    );
+```

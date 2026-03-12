@@ -5,6 +5,7 @@ import { AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { MLPriceService } from "../services/mlPriceService";
 import { EmailService } from "../services/emailService";
 import { MLTokenService } from "../services/mlTokenService";
+import { logSystemEvent } from "../utils/logger";
 
 export class AuthController {
 
@@ -144,6 +145,8 @@ export class AuthController {
                     .eq('user_id', ownerId);
             }
 
+            logSystemEvent('info', `ML Auth vinculado com sucesso para user ${ownerId}`);
+
             return res.redirect(`${frontendUrl}/obrigado?auth=success`);
 
         } catch (error: any) {
@@ -248,6 +251,7 @@ export class AuthController {
             }
 
             const userId = authData.user.id;
+            logSystemEvent('info', `Novo usuário registrado: ${email}`, { user_id: userId });
 
             // 2. Criar role de cliente_saas
             const { error: roleError } = await supabase
@@ -688,6 +692,52 @@ export class AuthController {
         }
     }
 
+    // GET /api/auth/users
+    async listUsers(req: AuthenticatedRequest, res: Response) {
+        try {
+            const user = req.user;
+            if (!user) return res.status(401).json({ error: 'Unauthorized' });
+
+            const { data: adminCheck } = await supabase.from('user_roles').select('role').eq('user_id', user.id).single();
+            if (adminCheck?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
+
+            // Busca usuários e assinaturas
+            const [usersRes, subsRes] = await Promise.all([
+                supabase.from('user_roles').select('*').order('created_at', { ascending: false }),
+                supabase.from('subscriptions' as any).select('*')
+            ]);
+
+            if (usersRes.error) throw usersRes.error;
+
+            const subscriptions = subsRes.data || [];
+            
+            // Mapeia usuários com seus respectivos tiers
+            const usersWithTiers = usersRes.data.map(u => {
+                const sub = subscriptions.find((s: any) => s.user_id === u.user_id);
+                return {
+                    ...u,
+                    tier: sub?.tier || 'free',
+                    status_pagamento: sub?.status || 'inactive'
+                };
+            });
+
+            // Gerar estatísticas para o dashboard
+            const stats = {
+                totalUsers: usersWithTiers.length,
+                saasClients: usersWithTiers.filter(u => u.role === 'cliente_saas').length,
+                activeUsers: usersWithTiers.filter(u => u.is_active !== false).length
+            };
+
+            return res.json({ 
+                users: usersWithTiers,
+                stats 
+            });
+        } catch (error: any) {
+            console.error("ListUsers Error:", error);
+            res.status(500).json({ error: error.message });
+        }
+    }
+
     // PUT /api/auth/update-client
     async updateClient(req: AuthenticatedRequest, res: Response) {
         try {
@@ -840,6 +890,7 @@ export class AuthController {
             }
 
             console.log("Client updated successfully");
+            logSystemEvent('info', `Cliente atualizado por admin: ${owner_id}`, { admin_id: user.id, updates: mlTokenUpdates });
 
             return res.json({
                 success: true,
@@ -967,6 +1018,8 @@ export class AuthController {
                 // Se não achamos authUserId, ainda tentamos limpar user_roles pelo owner_id caso coincidam
                 await supabase.from('user_roles').delete().eq('linked_owner_id', owner_id);
             }
+
+            logSystemEvent('warn', `Cliente/Usuário removido permanentemente: ${owner_id}`, { admin_id: user.id });
 
             return res.json({
                 success: true,

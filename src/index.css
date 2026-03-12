@@ -100,6 +100,38 @@ All colors MUST be HSL.
     --sidebar-border: 240 3.7% 15.9%;
     --sidebar-ring: 217.2 91.2% 59.8%;
   }
+
+  /* Tema High-Tech para o Dashboard Admin */
+  .admin-theme {
+    --background: 230 35% 7%;
+    --foreground: 210 40% 98%;
+    --card: 230 35% 10%;
+    --card-foreground: 210 40% 98%;
+    --popover: 230 35% 10%;
+    --popover-foreground: 210 40% 98%;
+    --primary: 190 90% 50%; /* Cyan Neon */
+    --primary-foreground: 230 35% 7%;
+    --secondary: 230 35% 15%;
+    --secondary-foreground: 210 40% 98%;
+    --muted: 230 35% 15%;
+    --muted-foreground: 215 20% 65%;
+    --accent: 190 90% 50% / 0.1;
+    --accent-foreground: 190 90% 50%;
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 210 40% 98%;
+    --border: 230 35% 20%;
+    --input: 230 35% 20%;
+    --ring: 190 90% 50%;
+    
+    /* Glow Effects */
+    --glow-cyan: 0 0 15px hsla(190, 90%, 50%, 0.3);
+    --glow-green: 0 0 15px hsla(150, 90%, 50%, 0.3);
+    --glow-red: 0 0 15px hsla(0, 90%, 50%, 0.3);
+
+    --sidebar-background: 230 35% 5%;
+    --sidebar-foreground: 210 40% 80%;
+    --sidebar-border: 230 35% 15%;
+  }
 }
 
 @layer base {

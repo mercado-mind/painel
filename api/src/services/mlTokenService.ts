@@ -1,6 +1,7 @@
 import { supabase } from "../config/supabase";
 import axios from "axios";
 import { encrypt, decrypt } from "../utils/crypto";
+import { logSystemEvent } from "../utils/logger";
 
 interface MLTokenAccount {
     id: string;
@@ -161,7 +162,15 @@ export class MLTokenService {
                 return newAccessToken;
             } catch (error: unknown) {
                 const axiosError = error as any;
-                console.error("Erro ao renovar token ML:", axiosError.response?.data || axiosError.message);
+                const errorDetail = axiosError.response?.data || axiosError.message;
+                console.error("Erro ao renovar token ML:", errorDetail);
+                
+                // LOG CRÍTICO
+                logSystemEvent('error', `Falha na renovação automática de token ML para conta ${account.ml_user_id}`, {
+                    owner_id: account.owner_id,
+                    error: errorDetail
+                });
+
                 throw new Error("Falha ao renovar token do Mercado Livre. Conecte sua conta novamente.");
             } finally {
                 // Remove do mapa após concluir (sucesso ou erro)

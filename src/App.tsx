@@ -11,6 +11,9 @@ import Dashboard from "./pages/Dashboard";
 import ClientePricing from "./pages/ClientePricing";
 import ClienteOverview from "./pages/ClienteOverview";
 import Log from "./pages/Log";
+import AdminDashboard from "./pages/AdminDashboard";
+import AdminAnnouncements from "./pages/AdminAnnouncements";
+import AdminLogs from "./pages/AdminLogs";
 import Obrigado from "./pages/Obrigado";
 import MlbCallback from "./pages/MlbCallback";
 import AutorizarML from "./pages/AutorizarML";
@@ -43,6 +46,9 @@ const App = () => (
               <Route path="/" element={<Index />} />
               <Route path="/login" element={<Login />} />
               <Route path="/admin" element={<Admin />} />
+              <Route path="/admin-dashboard" element={<AdminDashboard />} />
+              <Route path="/admin-announcements" element={<AdminAnnouncements />} />
+              <Route path="/admin-logs" element={<AdminLogs />} />
               <Route path="/dashboard" element={<Dashboard />} />
               <Route path="/metrics" element={<Metrics />} />
               <Route path="/pricing" element={<ClientePricing />} />

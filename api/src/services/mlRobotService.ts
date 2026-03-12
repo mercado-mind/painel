@@ -1,6 +1,7 @@
 import { supabase } from "../config/supabase";
 import { MLTokenService } from "./mlTokenService";
 import { ClickUpService, ClickUpTask } from "./clickupService";
+import { logSystemEvent } from "../utils/logger";
 import axios from "axios";
 
 export interface RobotScanResult {
@@ -126,6 +127,13 @@ export class MLRobotService {
                 console.error(`❌ Erro ao processar cliente ${account.owner_id}:`, err.message);
             }
         }
+
+        // HEARTBEAT LOG
+        logSystemEvent('info', `Varredura global do robô finalizada com sucesso.`, {
+            accounts_processed: results.length,
+            total_accounts: accounts?.length || 0
+        });
+
         return results;
     }
 

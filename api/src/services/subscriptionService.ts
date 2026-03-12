@@ -1,6 +1,7 @@
 import { supabase } from "../config/supabase";
 import { AsaasService } from "./asaasService";
 import { EmailService } from "./emailService";
+import { logSystemEvent } from "../utils/logger";
 
 export class SubscriptionService {
     /**
@@ -85,6 +86,8 @@ export class SubscriptionService {
                     } catch (emailErr) {
                         console.error("[SubscriptionService] Erro ao enviar e-mail de confirmação no sync proativo:", emailErr);
                     }
+
+                    logSystemEvent('info', `Pagamento detectado e plano PRO ativado para user ${userId}`, { method: 'sync_proativo' });
 
                     // Recarregar os dados após o update
                     const { data: updatedData } = await supabase
@@ -193,6 +196,8 @@ export class SubscriptionService {
                 } catch (emailErr) {
                     console.error("[SubscriptionService] Erro ao enviar e-mail de confirmação:", emailErr);
                 }
+
+                logSystemEvent('info', `Assinatura confirmada via Webhook (Asaas): ${userId}`, { event, asaas_sub_id: asaasSubId });
                 break;
 
             case 'PAYMENT_OVERDUE':
@@ -224,6 +229,8 @@ export class SubscriptionService {
                 } catch (emailErr) {
                     console.error("[SubscriptionService] Erro ao enviar e-mail de falha:", emailErr);
                 }
+
+                logSystemEvent('warn', `Falha de pagamento (Atrasado) para user ${userId}`, { asaas_sub_id: asaasSubId });
                 break;
 
             case 'PAYMENT_REFUNDED':
@@ -256,6 +263,8 @@ export class SubscriptionService {
                         console.error("[SubscriptionService] Erro ao enviar e-mail de expiração:", emailErr);
                     }
                 }
+
+                logSystemEvent('warn', `Assinatura bloqueada/encerrada (${event}) para user ${userId}`, { asaas_sub_id: asaasSubId });
                 break;
         }
     }

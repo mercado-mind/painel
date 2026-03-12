@@ -1,6 +1,7 @@
 import { MLTokenService } from "./mlTokenService";
 import { supabase } from "../config/supabase";
 import { MLApiClient } from './mlApiClient';
+import { logSystemEvent } from "../utils/logger";
 
 interface ItemPrice {
     item_id: string;
@@ -374,6 +375,13 @@ export class MLPriceService {
             }
         }
 
+        logSystemEvent('info', `Processamento em massa (Bulk Pricing) finalizado para owner ${ownerId}`, {
+            id_type: idType,
+            total_items: items.length,
+            success_count: results.filter(r => r.success).length,
+            error_count: results.filter(r => !r.success).length
+        });
+
         return results;
     }
     /**
@@ -549,6 +557,13 @@ export class MLPriceService {
         }
 
         console.log(`[MLPriceService] Recalculo finalizado. Itens processados com sucesso: ${processedCount}/${items.length}`);
+        
+        logSystemEvent('info', `Recalculo total de preços finalizado para owner ${ownerId}`, {
+            new_tax_rate: newTaxRate,
+            processed_count: processedCount,
+            total_items: items.length
+        });
+
         return { count: processedCount };
     }
 }

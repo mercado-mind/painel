@@ -37,19 +37,26 @@ import { Button } from "./ui/button";
 type UserRole = "admin" | "funcionario" | "cliente" | "cliente_saas" | null;
 
 const allItems = [
-  { title: "Anúncios", url: "/?tab=operador", icon: Package, value: "operador", roles: ["admin", "funcionario"] },
-  { title: "Clientes", url: "/?tab=clientes", icon: Users, value: "clientes", roles: ["admin", "funcionario"] },
+  // Admin Exclusive Items
+  { title: "Dashboard Admin", url: "/admin-dashboard", icon: LayoutDashboard, value: "admin_dashboard", roles: ["admin"] },
+  { title: "Gestão de Usuários", url: "/admin", icon: Users, value: "admin_users", roles: ["admin"] },
+  { title: "Monitor de Backend", url: "/admin-logs", icon: Activity, value: "admin_logs", roles: ["admin"] },
+  { title: "Comunicados", url: "/admin-announcements", icon: DollarSign, value: "admin_announcements", roles: ["admin"] },
+  
+  // Employee Exclusive Items
+  { title: "Anúncios", url: "/?tab=operador", icon: Package, value: "operador", roles: ["funcionario"] },
+  { title: "Clientes", url: "/?tab=clientes", icon: Users, value: "clientes", roles: ["funcionario"] },
 
   // Cliente Specific items
   { title: "Visão Geral", url: "/overview", icon: Home, value: "overview", roles: ["cliente", "cliente_saas"] },
   { title: "Meus Anúncios", url: "/pricing", icon: Package, value: "pricing", roles: ["cliente", "cliente_saas"] },
 
   // Shared items
-  { title: "Tarefas", url: "/dashboard", icon: ClipboardList, value: "dashboard", roles: ["admin", "funcionario", "cliente", "cliente_saas"], requiredTier: "full" },
-  { title: "Métricas", url: "/metrics", icon: BarChart3, value: "metrics", roles: ["admin", "funcionario", "cliente", "cliente_saas"] },
-  { title: "Plano de Ação", url: "/planos", icon: Activity, value: "planos", roles: ["admin", "funcionario", "cliente", "cliente_saas"], requiredTier: "full" },
+  { title: "Tarefas", url: "/dashboard", icon: ClipboardList, value: "dashboard", roles: ["funcionario", "cliente", "cliente_saas"], requiredTier: "full" },
+  { title: "Métricas", url: "/metrics", icon: BarChart3, value: "metrics", roles: ["funcionario", "cliente", "cliente_saas"] },
+  { title: "Plano de Ação", url: "/planos", icon: Activity, value: "planos", roles: ["funcionario", "cliente", "cliente_saas"], requiredTier: "full" },
   { title: "Configurações", url: "/settings", icon: Settings, value: "settings", roles: ["cliente", "cliente_saas"] },
-  { title: "Logs", url: "/log", icon: ScrollText, value: "log", roles: ["admin", "funcionario"] },
+  { title: "Logs de Uso", url: "/log", icon: ScrollText, value: "log", roles: ["funcionario"] },
 ];
 
 export function AppSidebar() {
@@ -87,6 +94,10 @@ export function AppSidebar() {
   });
 
   const isActive = (value: string) => {
+    if (value === "admin_dashboard") return location.pathname === "/admin-dashboard";
+    if (value === "admin_users") return location.pathname === "/admin";
+    if (value === "admin_logs") return location.pathname === "/admin-logs";
+    if (value === "admin_announcements") return location.pathname === "/admin-announcements";
     if (value === "log") return location.pathname === "/log";
     if (value === "overview") return location.pathname === "/overview";
     if (value === "dashboard") return location.pathname === "/dashboard";
@@ -104,11 +115,14 @@ export function AppSidebar() {
       className={cn(
         "border-r transition-all duration-300",
         isCollapsed ? "w-16" : "w-64",
-        "bg-[#124675] text-slate-100"
+        role === "admin" ? "admin-theme bg-background text-foreground border-border/50" : "bg-[#124675] text-slate-100"
       )}
       collapsible="icon"
     >
-      <SidebarHeader className="bg-[#124675] border-none pt-6 px-4">
+      <SidebarHeader className={cn(
+        "border-none pt-6 px-4",
+        role === "admin" ? "admin-theme bg-background" : "bg-[#124675]"
+      )}>
         <div className="flex items-center justify-between">
           <div className={cn(
             "flex items-center gap-3 transition-all duration-300 overflow-hidden",
@@ -117,8 +131,11 @@ export function AppSidebar() {
             <div className="h-8 w-8 flex-shrink-0">
               <img src="/favicon.png" alt="Mercado Mind" className="h-full w-full object-contain" />
             </div>
-            <span className="font-black text-lg tracking-tighter text-white whitespace-nowrap">
-              Mercado <span className="text-blue-300">Mind</span>
+            <span className={cn(
+              "font-black text-lg tracking-tighter whitespace-nowrap",
+              role === "admin" ? "text-primary" : "text-white"
+            )}>
+              Mercado <span className={role === "admin" ? "text-foreground" : "text-blue-300"}>Mind</span>
             </span>
           </div>
 
@@ -126,14 +143,17 @@ export function AppSidebar() {
             variant="ghost"
             size="icon"
             onClick={toggleSidebar}
-            className="text-white hover:bg-white/10 h-8 w-8 ml-auto"
+            className={cn(
+              "h-8 w-8 ml-auto",
+              role === "admin" ? "text-primary hover:bg-primary/10" : "text-white hover:bg-white/10"
+            )}
           >
             {isCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
           </Button>
         </div>
 
-        {/* Account Switcher - For all roles when not collapsed */}
-        {!isCollapsed && activeRole && (
+        {/* Account Switcher - Only for non-admins when not collapsed */}
+        {!isCollapsed && activeRole && activeRole !== "admin" && (
           <div className="mt-6">
             <p className="text-[10px] font-bold text-blue-300 uppercase tracking-widest px-1 mb-2">Conta Ativa</p>
             <div className="bg-white/5 rounded-xl p-1 border border-white/10">
@@ -147,7 +167,10 @@ export function AppSidebar() {
         )}
       </SidebarHeader>
 
-      <SidebarContent className="bg-[#124675] border-none pt-4">
+      <SidebarContent className={cn(
+        "border-none pt-4",
+        role === "admin" ? "admin-theme bg-background" : "bg-[#124675]"
+      )}>
         <SidebarGroup>
           <SidebarGroupContent>
             <SidebarMenu className="gap-1.5">
@@ -161,12 +184,12 @@ export function AppSidebar() {
                       className={cn(
                         "flex items-center gap-3 px-3 py-5 rounded-xl transition-all duration-200",
                         active
-                          ? "bg-white text-[#124675] shadow-lg"
+                          ? (role === "admin" ? "bg-primary text-primary-foreground shadow-[var(--glow-cyan)]" : "bg-white text-[#124675] shadow-lg")
                           : "text-slate-300 hover:bg-white/5 hover:text-white"
                       )}
                     >
                       <NavLink to={item.url} className="w-full">
-                        <item.icon className={cn("h-5 w-5", active ? "text-[#124675]" : "text-slate-300")} />
+                        <item.icon className={cn("h-5 w-5", active ? (role === "admin" ? "text-primary-foreground" : "text-[#124675]") : "text-slate-300")} />
                         {!isCollapsed && (
                           <span className="font-bold text-[13px] tracking-tight">
                             {item.title}
@@ -182,7 +205,10 @@ export function AppSidebar() {
         </SidebarGroup>
       </SidebarContent>
 
-      <SidebarFooter className="bg-[#124675] border-none p-4">
+      <SidebarFooter className={cn(
+        "border-none p-4",
+        role === "admin" ? "admin-theme bg-background" : "bg-[#124675]"
+      )}>
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton
