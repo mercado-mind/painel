@@ -37,7 +37,7 @@ export class MLAccountController {
                 // Passo 2: filtrar ml_tokens por esses IDs
                 query = supabase
                     .from('ml_tokens')
-                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active');
+                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao');
 
                 if (managementOwnerIds.length > 0) {
                     query = query.in('owner_id', managementOwnerIds);
@@ -49,12 +49,12 @@ export class MLAccountController {
                 const ownerId = roleData.linked_owner_id || userId;
                 query = supabase
                     .from('ml_tokens')
-                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active')
+                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao')
                     .eq('owner_id', ownerId);
             } else {
                 query = supabase
                     .from('ml_tokens')
-                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active')
+                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao')
                     .eq('owner_id', userId);
             }
 
@@ -102,6 +102,14 @@ export class MLAccountController {
                     experience_threshold: acc.experience_threshold,
                     low_stock_threshold: acc.low_stock_threshold,
                     is_robot_active: acc.is_robot_active,
+                    list_id: acc.list_id,
+                    anuncios: acc.anuncios,
+                    pesquisa_mercado: acc.pesquisa_mercado,
+                    reunioes: acc.reunioes,
+                    plano: acc.plano,
+                    format_contrat: acc.format_contrat,
+                    data_inicio: acc.data_inicio,
+                    data_conclusao: acc.data_conclusao,
                     extra_cost: acc.extra_cost
                 };
             });

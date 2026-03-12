@@ -6,65 +6,21 @@ export class MarketResearchController {
 
     /**
      * GET /api/market-research
-     * Retorna pesquisas de mercado.
-     * Se admin/funcionario: retorna todas (ou paginadas).
-     * Se cliente: tenta filtrar por owner_id se existir na tabela, ou retorna todas (o frontend filtra).
-     * 
-     * Para resolver o erro de RLS rapidamente, vamos usar a service_role do backend para buscar os dados.
+     * A tabela market_research NÃO possui coluna owner_id (schema confirmado).
+     * As pesquisas são vinculadas por clickup_task_id.
+     * O frontend já filtra as tarefas pela pasta/lista do cliente no ClickUp,
+     * e então cruza com as pesquisas pelo clickup_task_id.
+     * Portanto, retornamos todos os registros sem filtro.
      */
     async getAll(req: AuthenticatedRequest, res: Response) {
         try {
-            const userId = req.user!.id;
-
-            // 1. Verificar role do usuário
-            const { data: roleData } = await supabase
-                .from('user_roles')
-                .select('role, linked_owner_id')
-                .eq('user_id', userId)
-                .single();
-
-            let query = supabase
+            const { data, error } = await supabase
                 .from('market_research')
                 .select('*')
                 .order('timestamp', { ascending: false });
 
-            // Tentar aplicar filtro por owner_id se a role for cliente
-            // Nota: Se a tabela não tiver owner_id, isso vai dar erro. 
-            // O código original do frontend fazia select('*') sem filtro explícito, confiando no RLS.
-            // Vou assumir que o RLS filtrava por algo. Se for owner_id, ok.
-            // Se o erro de RLS era "text = app_role", é uma policy quebrada.
-
-            // Se for cliente, vamos tentar filtrar pelo linked_owner_id
-            if (roleData && roleData.role === 'cliente') {
-                if (roleData.linked_owner_id) {
-                    // Verifica se a tabela tem owner_id antes de filtrar? 
-                    // O Supabase JS client não permite verificar schema facilmente em runtime sem fazer uma call.
-                    // Vou arriscar e filtrar por owner_id, pois é o padrão do sistema.
-                    query = query.eq('owner_id', roleData.linked_owner_id);
-                } else {
-                    // Cliente sem owner_id vinculado? Retornar vazio por segurança
-                    return res.json([]);
-                }
-            }
-
-            const { data, error } = await query;
-
             if (error) {
-                // Se o erro for "column does not exist" para owner_id, tentamos buscar sem filtro (fallback)
-                // Mas isso seria insecure se retornar dados de outros.
-                console.error("Erro Supabase:", error);
-
-                if (error.code === '42703') { // Column does not exist
-                    console.warn("Tabela market_research não tem owner_id. Retornando tudo (cuidado!).");
-                    const { data: allData, error: allError } = await supabase
-                        .from('market_research')
-                        .select('*')
-                        .order('timestamp', { ascending: false });
-
-                    if (allError) throw allError;
-                    return res.json(allData || []);
-                }
-
+                console.error("Erro Supabase ao buscar market_research:", error);
                 throw new Error("Falha ao buscar pesquisas de mercado");
             }
 

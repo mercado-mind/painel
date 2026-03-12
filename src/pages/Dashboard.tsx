@@ -53,7 +53,7 @@ interface Task {
 }
 
 export default function Dashboard() {
-  const { user, role, loading: authLoading } = useAuth();
+  const { user, role, roleData, loading: authLoading } = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -124,7 +124,7 @@ export default function Dashboard() {
 
   const { data: dashboardData, isLoading: dashboardLoading, refetchDashboard } = useDashboardCache(
     user?.id || null,
-    role,
+    roleData,
     role === "cliente" || role === "cliente_saas"
   );
 
@@ -180,11 +180,50 @@ export default function Dashboard() {
     }
   }, [authLoading, user, clientData.market_research_extra_access, role]);
 
+  // Reset view when switching clients
+  useEffect(() => {
+    setShowAllTasks(false);
+    setDateFilter({ start: "", end: "" });
+  }, [selectedClientId]);
+
   useEffect(() => {
     if ((role === "cliente" || role === "cliente_saas") && dashboardData) {
+      console.log(`[Dashboard-Client] Dashboard data received. Client owner_id: ${dashboardData.clientData?.owner_id || 'EMPTY'}`);
+      console.log(`[Dashboard-Client] Raw tasks:`, dashboardData.tasks.length);
+      
       setTasks(dashboardData.tasks);
-      if (dashboardData.clientData?.owner_id) setSelectedClientId(dashboardData.clientData.owner_id);
-      setShowAllTasks(false);
+      const ownerId = dashboardData.clientData?.owner_id || roleData?.linked_owner_id;
+      if (ownerId) setSelectedClientId(ownerId);
+      
+      const { cutoffTimestamp, currentPeriodStart, nextReset } = getCutoffDate(
+        dashboardData.clientData.data_inicio,
+        dashboardData.clientData.format_contrat,
+        dashboardData.clientData.data_conclusao
+      );
+
+      console.log(`[Dashboard-Client] Cutoff calculated: ${new Date(cutoffTimestamp).toLocaleDateString()}, Mode: ${dashboardData.clientData.format_contrat || 'mensal'}`);
+
+      if (dashboardData.clientData.data_inicio) {
+        setResetInfo({ currentPeriodStart: currentPeriodStart.toLocaleDateString('pt-BR'), nextReset: nextReset.toLocaleDateString('pt-BR') });
+      }
+      
+      const baseTasks = showAllTasks ? dashboardData.tasks : dashboardData.tasks.filter(t => parseInt(t.date_created) >= cutoffTimestamp);
+      console.log(`[Dashboard-Client] Base tasks (filtered by period):`, baseTasks.length);
+
+      const anunciosCriados = baseTasks.filter(t => t.list?.name.toLowerCase().includes("demanda anúncio")).length * 3;
+      const pesquisaFeita = baseTasks.filter(t => t.tags?.some(tag => tag.name.toLowerCase().includes("pesquisa de mercado")))
+        .reduce((sum, task) => {
+          const field = task.custom_fields?.find(f => f.name === "Qntd de produto");
+          return sum + (field?.value ? parseInt(field.value) : 0);
+        }, 0);
+      
+      setMetrics({ anunciosCriados, pesquisaFeita });
+      const completed = baseTasks.filter(t => {
+        const s = t.status?.status?.toLowerCase();
+        return s === "complete" || s === "closed" || s === "concluido" || t.status?.type === "closed" || t.date_done !== null;
+      }).length;
+      
+      setTaskCounts({ total: baseTasks.length, completed, open: baseTasks.length - completed });
       setClientData({
         anuncios: dashboardData.clientData?.anuncios || 0,
         pesquisa_mercado: dashboardData.clientData?.pesquisa_mercado || 0,
@@ -196,38 +235,7 @@ export default function Dashboard() {
       setDemandaAnuncioListId(dashboardData.demandaAnuncioListId);
       setDemandaGeraisListId(dashboardData.demandaGeraisListId);
     }
-  }, [dashboardData, role]);
-
-  useEffect(() => {
-    if ((role === "cliente" || role === "cliente_saas") && dashboardData) {
-      const { cutoffTimestamp, currentPeriodStart, nextReset } = getCutoffDate(
-        dashboardData.clientData.data_inicio,
-        dashboardData.clientData.format_contrat,
-        dashboardData.clientData.data_conclusao
-      );
-      if (dashboardData.clientData.data_inicio) {
-        setResetInfo({ currentPeriodStart: currentPeriodStart.toLocaleDateString('pt-BR'), nextReset: nextReset.toLocaleDateString('pt-BR') });
-      }
-      const baseTasks = showAllTasks ? tasks : tasks.filter(t => parseInt(t.date_created) >= cutoffTimestamp);
-      const anunciosCriados = baseTasks.filter(t => t.list?.name === "Demanda Anúncio").length * 3;
-      const pesquisaFeita = baseTasks.filter(t => t.tags?.some(tag => tag.name.toLowerCase().includes("pesquisa de mercado")))
-        .reduce((sum, task) => {
-          const field = task.custom_fields?.find(f => f.name === "Qntd de produto");
-          return sum + (field?.value ? parseInt(field.value) : 0);
-        }, 0);
-      setMetrics({ anunciosCriados, pesquisaFeita });
-      const completed = baseTasks.filter(t => {
-        const s = t.status?.status?.toLowerCase();
-        return s === "complete" || s === "closed" || s === "concluido" || t.status?.type === "closed" || t.date_done !== null;
-      }).length;
-      setTaskCounts({ total: baseTasks.length, completed, open: baseTasks.length - completed });
-
-      if (showAllTasks && dashboardData.clientData.data_inicio && dashboardData.clientData.data_conclusao) {
-        const months = Math.max(1, (new Date(dashboardData.clientData.data_conclusao).getFullYear() - new Date(dashboardData.clientData.data_inicio).getFullYear()) * 12 + (new Date(dashboardData.clientData.data_conclusao).getMonth() - new Date(dashboardData.clientData.data_inicio).getMonth()));
-        setCalculatedTotals({ anuncios: (dashboardData.clientData.anuncios || 0) * months, pesquisaMercado: (dashboardData.clientData.pesquisa_mercado || 0) * months });
-      } else setCalculatedTotals(null);
-    }
-  }, [dashboardData, role, tasks, showAllTasks]);
+  }, [dashboardData, role, showAllTasks]);
 
   useEffect(() => {
     if ((role !== "cliente" && role !== "cliente_saas") || !dashboardData) { if (role === "cliente" || role === "cliente_saas") setFilteredTasks([]); return; }
@@ -236,15 +244,16 @@ export default function Dashboard() {
       dashboardData.clientData.format_contrat,
       dashboardData.clientData.data_conclusao
     );
+    const baseTasks = dashboardData.tasks;
     let visible: Task[] = [];
-    if (!showAllTasks && !dateFilter.start && !dateFilter.end) visible = tasks.filter(t => parseInt(t.date_created) >= cutoffTimestamp);
-    else if (dateFilter.start || dateFilter.end) visible = tasks.filter(t => {
+    if (!showAllTasks && !dateFilter.start && !dateFilter.end) visible = baseTasks.filter(t => parseInt(t.date_created) >= cutoffTimestamp);
+    else if (dateFilter.start || dateFilter.end) visible = baseTasks.filter(t => {
       const d = new Date(parseInt(t.date_created));
       const s = dateFilter.start ? new Date(dateFilter.start) : null;
       const e = dateFilter.end ? new Date(dateFilter.end + "T23:59:59") : null;
       return (!s || d >= s) && (!e || d <= e);
     });
-    else visible = [...tasks];
+    else visible = [...baseTasks];
     setFilteredTasks(visible);
   }, [role, dashboardData, tasks, showAllTasks, dateFilter]);
 
@@ -423,7 +432,7 @@ export default function Dashboard() {
             <div className="mb-6 flex items-center justify-between gap-4">
               <div className="flex items-center gap-4"><h1 className="text-lg font-bold">Tarefas</h1></div>
               <div className="flex items-center gap-2">
-                {selectedClientId && selectedClientId !== "todos" && demandaAnuncioListId && (
+                {(selectedClientId && selectedClientId !== "todos" && (role === 'cliente' || role === 'cliente_saas' || demandaAnuncioListId)) && (
                   <>
                     <Button variant="default" size="sm" onClick={() => setTaskTypeSelectorOpen(true)}><Plus className="h-4 w-4 mr-2" />Criar tarefa</Button>
                     <Button variant="outline" size="sm" onClick={() => {

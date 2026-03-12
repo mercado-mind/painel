@@ -33,16 +33,19 @@ interface Task {
 }
 
 interface ClientData {
-  id: string;
+  id?: string;
   owner_id: string;
+  ml_user_id?: string;
   client_name: string;
   list_id: string;
   anuncios: number;
   pesquisa_mercado: number;
+  reunioes?: number;
   data_inicio: string | null;
   data_conclusao: string | null;
   format_contrat: string | null;
   plano: string | null;
+  extra_cost?: number;
   is_active?: boolean;
   market_research_extra_access?: boolean;
 }
@@ -63,9 +66,16 @@ export const useDashboardCache = (userId: string | null, roleData: any, enabled:
     queryFn: async (): Promise<DashboardData | null> => {
       if (!userId) return null;
 
-      let linkedOwnerId: string | null = ownerId || (roleData?.linked_owner_id as string) || null;
+      // Extract role and linkedOwnerId safely whether roleData is string or object
+      const currentRole = typeof roleData === 'string' ? roleData : roleData?.role;
+      const linkedOwnerId = ownerId || (typeof roleData === 'object' ? roleData?.linked_owner_id : null);
 
-      if (!linkedOwnerId) return null;
+      console.log(`[useDashboardCache] Fetching for UserId=${userId}, Role=${currentRole}, LinkedOwnerId=${linkedOwnerId}`);
+
+      if (!linkedOwnerId && currentRole !== 'admin' && currentRole !== 'funcionario') {
+        console.warn("[useDashboardCache] No linkedOwnerId found and user is not admin/employee");
+        return null;
+      }
 
       // Load client data via Backend API
       const { apiGet, apiPost } = await import("@/lib/api");
@@ -73,8 +83,18 @@ export const useDashboardCache = (userId: string | null, roleData: any, enabled:
       const accountsData = await apiGet('/api/ml/accounts');
       const clientData = accountsData?.accounts?.find((a: any) => a.owner_id === linkedOwnerId);
 
+      console.log(`[useDashboardCache] UserId=${userId}, LinkedOwnerId=${linkedOwnerId}`);
+      console.log(`[useDashboardCache] Accounts found:`, accountsData?.accounts?.length || 0);
+      console.log(`[useDashboardCache] Matching account found:`, !!clientData);
+
       if (!clientData) {
-        throw new Error("Dados do cliente não encontrados na API");
+        console.warn(`[useDashboardCache] Dados do cliente não encontrados para ${linkedOwnerId} nos ${accountsData?.accounts?.length} registros retornados`);
+        return {
+          tasks: [],
+          clientData: { owner_id: linkedOwnerId, client_name: 'Desconhecido' } as any,
+          demandaAnuncioListId: null,
+          demandaGeraisListId: null,
+        };
       }
 
       if (!clientData.list_id) {
@@ -113,18 +133,23 @@ export const useDashboardCache = (userId: string | null, roleData: any, enabled:
         };
       }
 
-      const demandaAnuncioList = clientFolder.lists.find((list: any) => list.name === "Demanda Anúncio");
-      const demandaGeraisList = clientFolder.lists.find((list: any) => list.name === "Demanda Gerais");
+      // Busca flexível dos nomes para identificar as listas de métricas
+      const demandaAnuncioList = clientFolder.lists.find((list: any) => 
+        list.name.trim().toLowerCase().includes("demanda anúncio") || 
+        list.name.trim().toLowerCase().includes("demanda anuncio")
+      );
+      const demandaGeraisList = clientFolder.lists.find((list: any) => 
+        list.name.trim().toLowerCase().includes("gerais")
+      );
 
-      // Get the list IDs to fetch tasks from
-      const listIds = [demandaAnuncioList?.id, demandaGeraisList?.id].filter(Boolean);
+      // Get ALL list IDs from the folder to fetch all tasks (matches Dashboard.tsx logic)
+      const listIds = clientFolder.lists.map((l: any) => l.id).filter(Boolean);
 
       let tasks = [];
       if (listIds.length > 0) {
         const tasksData = await apiPost("/api/clickup/tasks", { listIds });
         tasks = tasksData?.tasks || [];
       }
-
 
       const result = {
         tasks: tasks,
