@@ -15,6 +15,7 @@ interface AuthContextType {
   tier: SubscriptionTier;
   loading: boolean;
   signOut: () => void;
+  login: (data: { session: any, user: any, roleData: any }) => void;
   refreshAuth: () => Promise<void>;
   hasAccess: (allowedRoles: UserRole[]) => boolean;
 }
@@ -22,19 +23,47 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
-  const [session, setSession] = useState<Session | null>(null);
-  const [role, setRole] = useState<UserRole>(null);
-  const [roleData, setRoleData] = useState<any>(null);
-  const [tier, setTier] = useState<SubscriptionTier>(null);
-  const [loading, setLoading] = useState(true);
+  const [session, setSession] = useState<Session | null>(() => {
+    const s = localStorage.getItem("mm_session");
+    return s ? JSON.parse(s) : null;
+  });
+  const [user, setUser] = useState<User | null>(() => {
+    const s = localStorage.getItem("mm_session");
+    return s ? JSON.parse(s)?.user || null : null;
+  });
+  const [roleData, setRoleData] = useState<any>(() => {
+    const p = localStorage.getItem("mm_profile");
+    return p ? JSON.parse(p) : null;
+  });
+  const [role, setRole] = useState<UserRole>(() => {
+    const p = localStorage.getItem("mm_profile");
+    return p ? JSON.parse(p)?.role || null : null;
+  });
+  const [tier, setTier] = useState<SubscriptionTier>(() => {
+    const p = localStorage.getItem("mm_profile");
+    return p ? JSON.parse(p)?.tier || "free" : null;
+  });
+  const [loading, setLoading] = useState(() => !localStorage.getItem("mm_session"));
   const navigate = useNavigate();
 
   const { data: authData, isLoading: authQueryLoading, error: authQueryError, refetch } = useMe();
 
+  const login = useCallback((data: { session: any, user: any, roleData: any }) => {
+    console.log("[AuthProvider] Internal login state update:", data.roleData?.role);
+    localStorage.setItem('mm_session', JSON.stringify(data.session));
+    localStorage.setItem('mm_profile', JSON.stringify(data.roleData));
+    setSession(data.session);
+    setUser(data.user);
+    setRole(data.roleData?.role as UserRole || null);
+    setRoleData(data.roleData || null);
+    setTier(data.roleData?.tier as SubscriptionTier || "free");
+    setLoading(false);
+  }, []);
+
   const signOut = useCallback(() => {
     localStorage.removeItem("app_sidebar_role");
     localStorage.removeItem("mm_session");
+    localStorage.removeItem("mm_profile");
     setSession(null);
     setUser(null);
     setRole(null);
@@ -55,11 +84,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (authData) {
-      const currentSession = JSON.parse(sessionStr);
-      setSession(currentSession);
-      setUser(currentSession.user || null);
-
+      console.log("[AuthProvider] Updating profile from useMe hook");
       const rData = authData.roleData;
+      
+      // Update local storage too for next time
+      // The session is typically managed by Supabase's onAuthStateChange or initial load.
+      // This useEffect is primarily for profile data from useMe.
+      // If there's a need to explicitly update session here, 'session' state variable should be used.
+      // localStorage.setItem('mm_session', JSON.stringify(session)); // Assuming 'session' state is current
+
+      // Salva também o perfil para carregamento instantâneo no AuthProvider
+      localStorage.setItem('mm_profile', JSON.stringify(rData));
+
       if (rData?.is_active === false && rData.role !== 'admin') {
         signOut();
       } else {
@@ -74,16 +110,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       setLoading(false);
     } else if (!authQueryLoading) {
-      setLoading(false);
+      // If we don't have authData and it's not loading anymore, and we don't have a role yet
+      // it might mean the session is invalid
+      if (!role) {
+         setLoading(false);
+      } else {
+         // Keep existing from localStorage but stop 'visible' loading
+         setLoading(false);
+      }
     }
-  }, [authData, authQueryLoading, authQueryError, signOut]);
+  }, [authData, authQueryLoading, authQueryError, signOut, role]);
 
   const hasAccess = useCallback((allowedRoles: UserRole[]) => {
     return role ? allowedRoles.includes(role) : false;
   }, [role]);
 
   return (
-    <AuthContext.Provider value={{ user, session, role, roleData, tier, loading, signOut, refreshAuth, hasAccess }}>
+    <AuthContext.Provider value={{ user, session, role, roleData, tier, loading, signOut, login, refreshAuth, hasAccess }}>
       {children}
     </AuthContext.Provider>
   );

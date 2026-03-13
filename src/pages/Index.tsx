@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams, useLocation } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -18,13 +18,14 @@ import { invokeFunction } from "@/lib/supabaseClient";
 import { apiPost } from "@/lib/api";
 import { Loader2, ShoppingBag, CheckCircle, XCircle, AlertCircle, LogOut, Copy, Package, User } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import { useAuth } from "@/hooks/useAuth";
+import { useAuth, isCliente } from "@/hooks/useAuth";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AccountSwitcher } from "@/components/AccountSwitcher";
 import { AnunciosPromocoes } from "@/components/AnunciosPromocoes";
 import { Clientes } from "@/components/Clientes";
 import { useListingsCache } from "@/hooks/useListingsCache";
 import { useAccountSelection } from "@/hooks/useAccountSelection";
+import { useMLAccounts } from "@/hooks/useMLAccounts";
 
 interface ListingItem {
   id: string;
@@ -64,21 +65,41 @@ interface ItemPromotion {
 }
 
 const Index = () => {
-  const { user, role, loading: authLoading, signOut, hasAccess } = useAuth();
+  const { user, role, roleData, loading: authLoading, signOut, hasAccess } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
 
   useEffect(() => {
+    console.log("[Index] authState:", { authLoading, userEmail: user?.email, role });
+    
     if (!authLoading && user) {
-      if (role === "admin") {
-        navigate("/admin-dashboard", { replace: true });
-      } else if (role === "cliente" || role === "cliente_saas") {
-        navigate("/pricing", { replace: true });
+      const destination = role === "admin" ? "/admin-dashboard" : (isCliente(role) ? "/pricing" : null);
+      const currentPath = location.pathname;
+      
+      console.log("[Index] Redirection check:", { role, destination, currentPath });
+
+      if (destination && currentPath !== destination) {
+        if (isCliente(role)) {
+          // Se for cliente, garante que tenha uma conta selecionada (a dele mesmo)
+          const ownerIdValue = localStorage.getItem('selected_owner_id');
+          if (!ownerIdValue) {
+            const ownerId = roleData?.linked_owner_id || user.id;
+            console.log("[Index] Auto-selecting ownerId for cliente:", ownerId);
+            localStorage.setItem('selected_owner_id', ownerId);
+            window.dispatchEvent(new CustomEvent('account-change', { detail: ownerId }));
+          }
+        }
+        console.log(`[Index] Redirecting ${role} from ${currentPath} to ${destination}`);
+        navigate(destination, { replace: true });
       }
-      // "funcionario" stays on Index (/)
     } else if (!authLoading && !user) {
-      navigate("/login");
+      const hasLocalSession = !!localStorage.getItem('mm_session');
+      if (!hasLocalSession) {
+        console.log("[Index] No session, redirecting to login");
+        navigate("/login", { replace: true });
+      }
     }
-  }, [user, role, authLoading, navigate]);
+  }, [user, role, roleData, authLoading, navigate, location.pathname]);
 
   const [authStatus, setAuthStatus] = useState<"not_connected" | "success" | "failed">("not_connected");
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
@@ -91,6 +112,7 @@ const Index = () => {
   const [duplicateDialogOpen, setDuplicateDialogOpen] = useState(false);
   const [duplicateItemId, setDuplicateItemId] = useState<string | null>(null);
   const [duplicateItemTitle, setDuplicateItemTitle] = useState("");
+
   const [newTitle, setNewTitle] = useState("");
   const [longTail, setLongTail] = useState("");
   const [successDialogOpen, setSuccessDialogOpen] = useState(false);
@@ -103,6 +125,17 @@ const Index = () => {
   }>({ open: false, attributes: [], itemId: "", newTitle: "" });
   const [manualAttributeValues, setManualAttributeValues] = useState<Record<string, string>>({});
   const { selectedOwnerId, setSelectedAccount } = useAccountSelection();
+
+  // Auto-selecionar primeira conta se nenhuma estiver selecionada e existirem contas vinculadas
+  const { data: accountsData } = useMLAccounts(!!user && !selectedOwnerId);
+  const accounts = accountsData?.accounts || [];
+
+  useEffect(() => {
+    if (user && !selectedOwnerId && accounts.length > 0 && setSelectedAccount) {
+      console.log(`[Index] Auto-selecionando primeira conta disponível: ${accounts[0].owner_id}`);
+      setSelectedAccount(accounts[0].owner_id);
+    }
+  }, [accounts, selectedOwnerId, user, setSelectedAccount]);
   const { toast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
   const currentTab = searchParams.get("tab") || "operador";

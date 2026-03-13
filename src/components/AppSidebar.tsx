@@ -28,7 +28,7 @@ import {
   SidebarHeader,
   useSidebar,
 } from "@/components/ui/sidebar";
-import { useAuth } from "@/hooks/useAuth";
+import { useAuth, isCliente } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
 import { AccountSwitcher } from "./AccountSwitcher";
 import { useAccountSelection } from "@/hooks/useAccountSelection";
@@ -69,7 +69,10 @@ export function AppSidebar() {
   const { selectedOwnerId, setSelectedAccount } = useAccountSelection();
 
   // State to persist role and avoid "white screen" menu during navigation
-  const [activeRole, setActiveRole] = useState<UserRole>(null);
+  const [activeRole, setActiveRole] = useState<UserRole>(() => {
+    const p = localStorage.getItem("mm_profile");
+    return p ? JSON.parse(p)?.role || null : (localStorage.getItem("app_sidebar_role") as UserRole);
+  });
 
   useEffect(() => {
     if (role && !loading) {

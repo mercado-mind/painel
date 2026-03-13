@@ -61,13 +61,13 @@ export default function AdminDashboard() {
   };
 
   if (loading) return (
-    <div className="admin-theme min-h-screen bg-background flex items-center justify-center">
-        <Loader2 className="h-12 w-12 animate-spin text-primary" />
+    <div className="flex items-center justify-center h-[calc(100vh-3rem)]">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
     </div>
   );
 
   return (
-    <div className="admin-theme min-h-screen bg-background p-8 font-sans transition-colors duration-500">
+    <main className="flex-1 p-6 overflow-auto">
       {/* Header com Brilho */}
       <div className="flex justify-between items-end mb-10">
         <div>
@@ -201,6 +201,6 @@ export default function AdminDashboard() {
           </Card>
         </div>
       </div>
-    </div>
+    </main>
   );
 }

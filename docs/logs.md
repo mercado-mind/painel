@@ -330,3 +330,105 @@
 [1] [MLPriceService] Recalculo finalizado. Itens processados com sucesso: 1/1
 [1] Client updated successfully
 
+
+## atualização estoque logs
+
+[1] [AuthController] Updating ml_tokens for ba34a371-f024-4db2-8efb-d7943ba55fca: {"tax_rate":5}
+[1] Client updated successfully
+[1] Critical error writing to system_logs: {
+[1]   code: 'PGRST204',
+[1]   details: null,
+[1]   hint: null,
+[1]   message: "Could not find the 'details' column of 'system_logs' in the schema cache"
+[1] }
+[1] [AuthController] Updating ml_tokens for ba34a371-f024-4db2-8efb-d7943ba55fca: {"health_threshold":60,"experience_threshold":100,"low_stock_threshold":2,"is_robot_active":true}
+[1] Client updated successfully
+[1] Critical error writing to system_logs: {
+[1]   code: 'PGRST204',
+[1]   details: null,
+[1]   hint: null,
+[1]   message: "Could not find the 'details' column of 'system_logs' in the schema cache"
+[1] }
+[1] [Security] Client ba34a371-f024-4db2-8efb-d7943ba55fca tried to access fd339d4a-2efb-481a-aaf5-ae080318ebc9 but only has access to ba34a371-f024-4db2-8efb-d7943ba55fca 
+
+
+## Logs atualizados configurações
+
+[1] [AuthController] Updating ml_tokens for ba34a371-f024-4db2-8efb-d7943ba55fca: {"tax_rate":5}
+[1] Client updated successfully
+[1] [AuthController] Updating ml_tokens for ba34a371-f024-4db2-8efb-d7943ba55fca: {"health_threshold":60,"experience_threshold":100,"low_stock_threshold":3,"is_robot_active":true}
+[1] Client updated successfully
+
+updating ml_tokens for ba34a371-f024-4db2-8efb-d7943ba55fca: {"low_stock_threshold de: 5 para 3"}
+
+
+## Response do /login cliente
+
+{
+    "user": {
+        "id": "00ff8931-cdb4-4260-b6c8-1000f53316d6",
+        "aud": "authenticated",
+        "role": "authenticated",
+        "email": "diversos@mercadomind.com.br",
+        "email_confirmed_at": "2026-02-02T18:07:30.068884Z",
+        "phone": "",
+        "confirmed_at": "2026-02-02T18:07:30.068884Z",
+        "recovery_sent_at": "2026-03-05T15:07:49.892964Z",
+        "last_sign_in_at": "2026-03-13T11:07:49.669041791Z",
+        "app_metadata": {
+            "email": "diversos@mercadomind.com.br",
+            "provider": "email",
+            "providers": [
+                "email"
+            ]
+        },
+        "user_metadata": {
+            "email": "diversos@mercadomind.com.br",
+            "email_verified": true
+        },
+        "identities": [],
+        "created_at": "2026-02-02T18:07:30.065473Z",
+        "updated_at": "2026-03-13T11:07:49.671571Z",
+        "is_anonymous": false
+    },
+    "session": {
+        "access_token": "eyJhbGciOiJFUzI1NiIsImtpZCI6ImRjOWRmNzU5LWUzOWUtNGY2ZS1hNjZlLTI5Y2ZkMWYwNTlkNiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJodHRwczovL3hpeGlxeG94cmhnbXdhcmN6cmZiLnN1cGFiYXNlLmNvL2F1dGgvdjEiLCJzdWIiOiIwMGZmODkzMS1jZGI0LTQyNjAtYjZjOC0xMDAwZjUzMzE2ZDYiLCJhdWQiOiJhdXRoZW50aWNhdGVkIiwiZXhwIjoxNzczNDAzNjY5LCJpYXQiOjE3NzM0MDAwNjksImVtYWlsIjoiZGl2ZXJzb3NAbWVyY2Fkb21pbmQuY29tLmJyIiwicGhvbmUiOiIiLCJhcHBfbWV0YWRhdGEiOnsiZW1haWwiOiJkaXZlcnNvc0BtZXJjYWRvbWluZC5jb20uYnIiLCJwcm92aWRlciI6ImVtYWlsIiwicHJvdmlkZXJzIjpbImVtYWlsIl19LCJ1c2VyX21ldGFkYXRhIjp7ImVtYWlsIjoiZGl2ZXJzb3NAbWVyY2Fkb21pbmQuY29tLmJyIiwiZW1haWxfdmVyaWZpZWQiOnRydWV9LCJyb2xlIjoiYXV0aGVudGljYXRlZCIsImFhbCI6ImFhbDEiLCJhbXIiOlt7Im1ldGhvZCI6InBhc3N3b3JkIiwidGltZXN0YW1wIjoxNzczNDAwMDY5fV0sInNlc3Npb25faWQiOiJkMDdhZWZhMC0zMmM4LTQ0MTAtYjA4Zi0wZjlmODdmM2IzYWUiLCJpc19hbm9ueW1vdXMiOmZhbHNlfQ.QAp8r_nVweiaGhHSXlwALLg1QMJvNExQNOxa1Za9Xq7HslYRw4Y0hNohiG4QBCe4n6776jRkYuZPPA0TqSG44g",
+        "token_type": "bearer",
+        "expires_in": 3600,
+        "expires_at": 1773403669,
+        "refresh_token": "joseoadagjkw",
+        "user": {
+            "id": "00ff8931-cdb4-4260-b6c8-1000f53316d6",
+            "aud": "authenticated",
+            "role": "authenticated",
+            "email": "diversos@mercadomind.com.br",
+            "email_confirmed_at": "2026-02-02T18:07:30.068884Z",
+            "phone": "",
+            "confirmed_at": "2026-02-02T18:07:30.068884Z",
+            "recovery_sent_at": "2026-03-05T15:07:49.892964Z",
+            "last_sign_in_at": "2026-03-13T11:07:49.669041791Z",
+            "app_metadata": {
+                "email": "diversos@mercadomind.com.br",
+                "provider": "email",
+                "providers": [
+                    "email"
+                ]
+            },
+            "user_metadata": {
+                "email": "diversos@mercadomind.com.br",
+                "email_verified": true
+            },
+            "identities": [],
+            "created_at": "2026-02-02T18:07:30.065473Z",
+            "updated_at": "2026-03-13T11:07:49.671571Z",
+            "is_anonymous": false
+        },
+        "weak_password": null
+    },
+    "roleData": {
+        "role": "cliente",
+        "is_active": true,
+        "user_name": "Diversos",
+        "tier": "full"
+    }
+}

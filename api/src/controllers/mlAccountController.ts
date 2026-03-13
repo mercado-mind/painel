@@ -24,34 +24,21 @@ export class MLAccountController {
 
             // 2. Aplicar filtros baseados na role
             if (roleData && ['admin', 'funcionario'].includes(roleData.role)) {
-                // Admin/funcionário veem apenas contas de clientes de gestão (role = 'cliente')
-                const { data: managementRoles } = await supabase
-                    .from('user_roles')
-                    .select('linked_owner_id')
-                    .eq('role', 'cliente');
-
-                const managementOwnerIds = (managementRoles || [])
-                    .map((r: any) => r.linked_owner_id)
-                    .filter((id: string | null) => !!id);
-
-                // Passo 2: filtrar ml_tokens por esses IDs
+                // Admin/funcionário veem todas as contas cadastradas para gerenciar
                 query = supabase
                     .from('ml_tokens')
                     .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao');
-
-                if (managementOwnerIds.length > 0) {
-                    query = query.in('owner_id', managementOwnerIds);
-                } else {
-                    return res.json({ accounts: [] });
-                }
             } else if (roleData && (roleData.role === 'cliente' || roleData.role === 'cliente_saas')) {
                 // Ao ser cliente, vê sua própria conta
                 const ownerId = roleData.linked_owner_id || userId;
+                console.log(`[MLAccount] Client ${userId} (role: ${roleData.role}) fetching account for owner: ${ownerId}`);
                 query = supabase
                     .from('ml_tokens')
                     .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao')
                     .eq('owner_id', ownerId);
             } else {
+                // Fallback: tenta carregar pela própria ID
+                console.log(`[MLAccount] No specific role match for ${userId}, trying owner_id = userId`);
                 query = supabase
                     .from('ml_tokens')
                     .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao')
@@ -64,6 +51,8 @@ export class MLAccountController {
                 console.error("Erro Supabase:", error);
                 throw new Error("Falha ao consultar banco de dados");
             }
+
+            console.log(`[MLAccount] Query successful. Found ${accounts?.length || 0} accounts for user ${userId}`);
 
             // 3. Buscar informações adicionais de roles
             let finalAccounts = [];

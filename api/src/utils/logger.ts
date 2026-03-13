@@ -2,14 +2,20 @@ import { supabase } from "../config/supabase";
 
 type LogLevel = 'info' | 'warn' | 'error';
 
-export async function logSystemEvent(level: LogLevel, message: string, details: any = {}) {
+// Mapeia para os níveis aceitos pela tabela system_logs
+function mapLevel(level: LogLevel): string {
+    if (level === 'warn') return 'warning';
+    return level; // 'info' | 'error'
+}
+
+export async function logSystemEvent(level: LogLevel, message: string, context: Record<string, any> = {}) {
     try {
         const { error } = await supabase
             .from('system_logs')
             .insert([{
-                level,
+                level: mapLevel(level),
                 message,
-                details
+                context
             }]);
 
         if (error) {

@@ -35,7 +35,7 @@ export const authenticateUser = async (req: AuthenticatedRequest, res: Response,
             .eq('user_id', user.id)
             .maybeSingle();
 
-        if (roleData && roleData.is_active === false && roleData.role !== 'admin') {
+        if (roleData && roleData.is_active === false && roleData.role !== 'admin' && roleData.role !== 'funcionario') {
             console.warn(`❌ Bloqueando acesso API de usuário inativo: ${user.email}`);
             return res.status(403).json({ error: "Sua conta está inativa. Entre em contato com o suporte." });
         }

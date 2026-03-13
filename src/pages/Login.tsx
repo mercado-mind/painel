@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
+import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,6 +17,7 @@ export default function Login() {
   const [phone, setPhone] = useState("");
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const { login } = useAuth();
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -49,9 +51,12 @@ export default function Login() {
     checkAuth();
   }, [navigate]);
 
+  const [statusText, setStatusText] = useState("Autenticando...");
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
+    setStatusText("Autenticando...");
 
     try {
       const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
@@ -71,29 +76,43 @@ export default function Login() {
       const data = await response.json();
 
       if (data.session) {
-        // Salva a sessão no formato manual para evitar chamadas do Supabase SDK
-        localStorage.setItem('mm_session', JSON.stringify(data.session));
+        setStatusText("Carregando perfil...");
+        // Use o login do context para atualizar o estado global IMEDIATAMENTE
+        login({
+          session: data.session,
+          user: data.user,
+          roleData: data.roleData
+        });
       }
 
       const roleData = data.roleData;
 
-      if (roleData?.is_active === false && roleData.role !== 'admin') {
-        toast.error("Sua conta está inativa. Entre em contato com o suporte.");
-        return;
-      }
+      setStatusText("Iniciando painel...");
+      // Delay pequeno para garantir que o AuthProvider pegue o localStorage antes da navegação
+      await new Promise(resolve => setTimeout(resolve, 800));
 
-      if (roleData?.role === "admin" || roleData?.role === "funcionario") {
-        navigate("/");
-      } else if (roleData?.role === "cliente" || roleData?.role === "cliente_saas") {
-        navigate("/pricing");
+      const role = roleData?.role;
+
+      if (role === "admin") {
+        console.log("Admin logado, navegando para dashboard...");
+        navigate("/admin-dashboard", { replace: true });
+      } else if (role === "funcionario") {
+        navigate("/", { replace: true });
+      } else if (role === "cliente" || role === "cliente_saas") {
+        // Se for cliente, tenta já salvar o ID dele como selecionado se ele não tiver nada selecionado
+        const ownerId = roleData?.linked_owner_id || data.user.id;
+        if (!localStorage.getItem('selected_owner_id')) {
+          localStorage.setItem('selected_owner_id', ownerId);
+        }
+        navigate("/pricing", { replace: true });
       } else {
-        toast.error("Você não tem permissão para acessar o painel.");
+        console.warn("Usuário logado sem role definida ou desconhecida:", role);
+        navigate("/", { replace: true });
       }
 
     } catch (error: any) {
       console.error("Erro no login:", error);
       toast.error(error.message || "Erro ao fazer login");
-    } finally {
       setLoading(false);
     }
   };
@@ -229,7 +248,7 @@ export default function Login() {
                   {loading ? (
                     <div className="flex items-center gap-2">
                       <Loader2 className="h-5 w-5 animate-spin" />
-                      <span>Autenticando...</span>
+                      <span>{statusText}</span>
                     </div>
                   ) : (
                     "Acessar Painel"

@@ -17,6 +17,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
     // Protection and Redirect logic
     useEffect(() => {
+        console.log("[Layout] Redirection check:", { loading, role, path: location.pathname });
         if (!loading && role) {
             const currentPath = location.pathname;
 
@@ -72,9 +73,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
     return (
         <SidebarProvider>
-            <div className={cn("flex min-h-screen w-full bg-slate-50", role === 'admin' && "admin-theme")}>
+            <div className="flex min-h-screen w-full bg-slate-50">
                 <AppSidebar />
-                <div className={cn("flex-1 flex flex-col min-w-0 overflow-hidden", role === 'admin' && "bg-background")}>
+                <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
                     {children}
                 </div>
             </div>

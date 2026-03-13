@@ -164,6 +164,8 @@ export class AuthController {
                 return res.status(401).json({ error: "Não autenticado" });
             }
 
+            console.log(`[GetMe] Fetching data for user: ${userId}`);
+
             const { data: roleData, error } = await (supabase
                 .from('user_roles') as any)
                 .select('role, user_name, is_active, linked_owner_id')
@@ -171,8 +173,12 @@ export class AuthController {
                 .maybeSingle();
 
             if (error) {
-                console.error("Error fetching user role:", error);
+                console.error("[GetMe] Error fetching user role:", error);
                 return res.status(500).json({ error: "Erro ao buscar dados do usuário" });
+            }
+
+            if (!roleData) {
+                console.warn(`[GetMe] No roleData found in user_roles for user: ${userId}`);
             }
 
             // Buscar tier da tabela subscriptions
@@ -193,7 +199,7 @@ export class AuthController {
 
                 let isGracePeriod = false;
                 if (subData.status === 'past_due' && failureDate) {
-                    const diffDays = Math.floor((now.getTime() - failureDate.getTime()) / (1000 * 60 * 60 * 24));
+                    const diffDays = Math.floor((now.getTime() - (failureDate?.getTime() || 0)) / (1000 * 60 * 60 * 24));
                     isGracePeriod = diffDays <= 5;
                 }
 
@@ -202,15 +208,20 @@ export class AuthController {
                 }
             }
 
+            console.log(`[GetMe] Success. Role: ${roleData?.role || 'null'}, Tier: ${currentTier}`);
+
             return res.json({
                 user: req.user,
                 roleData: {
-                    ...(roleData || {}),
+                    role: roleData?.role || null,
+                    user_name: roleData?.user_name || null,
+                    is_active: roleData?.is_active ?? true,
+                    linked_owner_id: roleData?.linked_owner_id || null,
                     tier: currentTier
                 }
             });
         } catch (error: any) {
-            console.error("GetMe Error:", error);
+            console.error("[GetMe] Critical Error:", error);
             res.status(500).json({ error: "Internal Server Error" });
         }
     }
@@ -324,18 +335,31 @@ export class AuthController {
                 return res.status(401).json({ error: error.message });
             }
 
-            console.log("Login success for:", email);
+            if (data.user) {
+                console.log(`[Login] auth.signIn successful for: ${email} (ID: ${data.user.id})`);
+            } else {
+                console.error("[Login] auth.signIn returned success but no user data");
+                return res.status(500).json({ error: "Erro interno no provedor de autenticação" });
+            }
 
-            // Check if user is active
-            const { data: roleData } = await (supabase
+            // Check role and status
+            const { data: roleData, error: roleError } = await (supabase
                 .from('user_roles') as any)
-                .select('role, is_active, user_name')
-                .eq('user_id', data.user!.id)
+                .select('role, is_active, user_name, linked_owner_id')
+                .eq('user_id', data.user.id)
                 .maybeSingle();
 
-            if (roleData && roleData.is_active === false && roleData.role !== 'admin') {
-                console.warn(`❌ Bloqueando login de usuário inativo: ${email}`);
-                // Sign out immediately from Supabase to invalidate the session just created
+            if (roleError) {
+                console.error("[Login] Error fetching user role:", roleError);
+                // Continue despite role error to avoid blocking login if it's just a query error
+            }
+
+            if (!roleData) {
+                console.warn(`[Login] No role record found for user ${email}`);
+            }
+
+            if (roleData && roleData.is_active === false && roleData.role !== 'admin' && roleData.role !== 'funcionario') {
+                console.warn(`❌ [Login] Bloqueando login de usuário inativo: ${email}`);
                 await supabaseAnon.auth.signOut();
                 return res.status(403).json({ error: "Sua conta está inativa. Entre em contato com o suporte." });
             }
@@ -344,7 +368,7 @@ export class AuthController {
             const { data: subData } = await (supabase as any)
                 .from("subscriptions")
                 .select("tier, status, current_period_end, billing_failure_date")
-                .eq("user_id", data.user!.id)
+                .eq("user_id", data.user.id)
                 .maybeSingle();
 
             let currentTier = "free";
@@ -358,7 +382,7 @@ export class AuthController {
 
                 let isGracePeriod = false;
                 if (subData.status === 'past_due' && failureDate) {
-                    const diffDays = Math.floor((now.getTime() - failureDate.getTime()) / (1000 * 60 * 60 * 24));
+                    const diffDays = Math.floor((now.getTime() - (failureDate?.getTime() || 0)) / (1000 * 60 * 60 * 24));
                     isGracePeriod = diffDays <= 5;
                 }
 
@@ -367,17 +391,32 @@ export class AuthController {
                 }
             }
 
-            // Retorna session + user + roleData + tier para o frontend não precisar consultar Supabase diretamente
-            return res.json({
-                ...data,
+            // Ensure we return a structured response even with missing roleData
+            const role = roleData?.role || null;
+            const userName = roleData?.user_name || null;
+            const isActive = roleData?.is_active ?? true;
+            const linkedOwnerId = roleData?.linked_owner_id || null;
+
+            const responsePayload = {
+                ...data, // includes user and session
                 roleData: {
-                    ...(roleData || {}),
+                    role,
+                    user_name: userName,
+                    is_active: isActive,
+                    linked_owner_id: linkedOwnerId,
                     tier: currentTier
                 }
-            });
+            };
+
+            console.log(`[Login] Returning response for ${email}. Final Role: ${role || 'OUTRO'}`);
+            
+            // Final check: if everything is fine, send it. res.json should not fail.
+            return res.json(responsePayload);
         } catch (error: any) {
-            console.error("Login Error:", error);
-            res.status(500).json({ error: "Internal Server Error" });
+            console.error("[Login] Critical Error in login method:", error);
+            if (!res.headersSent) {
+                return res.status(500).json({ error: "Erro interno no servidor ao processar login", details: error.message });
+            }
         }
     }
 
@@ -793,10 +832,10 @@ export class AuthController {
                 }
             }
 
-            // Get the user_id associated with this owner_id
+            // Get the current state for comparison and logging
             const { data: tokenData, error: tokenError } = await supabase
                 .from('ml_tokens')
-                .select('owner_id, tax_rate')
+                .select('*')
                 .eq('owner_id', owner_id)
                 .single();
 
@@ -890,7 +929,35 @@ export class AuthController {
             }
 
             console.log("Client updated successfully");
-            logSystemEvent('info', `Cliente atualizado por admin: ${owner_id}`, { admin_id: user.id, updates: mlTokenUpdates });
+            
+            // Gera mensagem de log detalhada mostrando o que mudou
+            const changes: string[] = [];
+            const updatedFields = Object.keys(mlTokenUpdates);
+            
+            updatedFields.forEach(field => {
+                const oldValue = tokenData[field];
+                const newValue = mlTokenUpdates[field];
+                
+                // Só loga se o valor realmente mudou (evita logar undefined ou mesmo valor)
+                if (oldValue !== newValue) {
+                    let fieldLabel = field;
+                    if (field === 'tax_rate') fieldLabel = 'Imposto';
+                    if (field === 'health_threshold') fieldLabel = 'Saúde (Threshold)';
+                    if (field === 'experience_threshold') fieldLabel = 'Experiência (Threshold)';
+                    if (field === 'low_stock_threshold') fieldLabel = 'Estoque Baixo';
+                    if (field === 'is_robot_active') fieldLabel = 'Robô Ativo';
+                    if (field === 'plano') fieldLabel = 'Plano';
+                    
+                    changes.push(`${fieldLabel} de: ${oldValue !== undefined ? oldValue : 'nulo'} para ${newValue}`);
+                }
+            });
+
+            if (changes.length > 0) {
+                const logMessage = `Configurações atualizadas para ${owner_id}: ${changes.join(' | ')}`;
+                logSystemEvent('info', logMessage, { admin_id: user.id, updates: mlTokenUpdates });
+            } else {
+                logSystemEvent('info', `Cliente ${owner_id} atualizado (sem mudanças detectadas nos campos principais)`, { admin_id: user.id });
+            }
 
             return res.json({
                 success: true,
