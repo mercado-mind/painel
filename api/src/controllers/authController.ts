@@ -37,7 +37,7 @@ export class AuthController {
             // Teremos que pedir para ele alterar no painel do ML para a nova URL da API (quando estiver deployada).
             // Por enquanto, vamos manter o fluxo mas assumindo que ele vai ajustar isso.
 
-            const authUrl = `https://auth.mercadolivre.com.br/authorization?response_type=code&client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUriBackend)}&state=${state}`;
+            const authUrl = `https://auth.mercadolivre.com.br/authorization?response_type=code&client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUriBackend)}&state=${state}&scope=offline_access%20read%20write`;
 
             res.json({ url: authUrl });
         } catch (error: any) {
@@ -131,14 +131,14 @@ export class AuthController {
                 });
             }
 
-            // 4. Vínculo Automático para Clientes SaaS
+            // 4. Vínculo Automático para Clientes (SaaS ou Manual)
             const { data: roleData } = await supabase
                 .from('user_roles')
                 .select('role')
                 .eq('user_id', ownerId)
                 .maybeSingle();
 
-            if (roleData?.role === 'cliente') {
+            if (roleData?.role === 'cliente' || roleData?.role === 'cliente_saas') {
                 await supabase
                     .from('user_roles')
                     .update({ linked_owner_id: ownerId })
@@ -278,17 +278,6 @@ export class AuthController {
                 console.error("Register Role error:", roleError);
             }
 
-            // 3. Criar registro em ml_tokens (necessário para o owner_id)
-            const { error: mlError } = await supabase
-                .from("ml_tokens")
-                .insert({
-                    owner_id: userId,
-                    client_name: name,
-                });
-
-            if (mlError) {
-                console.error("Register ML Token error:", mlError);
-            }
 
             // A assinatura FREE é criada automaticamente pelo SubscriptionService.getUserSubscription
             // na primeira vez que o usuário loga ou acessa algo, mas vamos garantir aqui também

@@ -25,12 +25,11 @@ async function getValidSession() {
         const isExpired = Date.now() >= (expiresAtMs - 5 * 60 * 1000); // 5 min margin
         
         if (isExpired) {
-            console.log("🔄 Renovando sessão JWT expirada ou prestes a expirar...");
+            // Auto-renovação: Checa se o token está a 5 minutos de expirar (ou já expirou) e tem refresh_token
             // SDK com o refresh_token do mm_session
             const { data, error } = await supabase.auth.refreshSession({ refresh_token: session.refresh_token });
             
             if (data?.session && !error) {
-                console.log("✅ Sessão renovada com sucesso pelo frontend!");
                 session = data.session;
                 localStorage.setItem('mm_session', JSON.stringify(session));
             } else {

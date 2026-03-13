@@ -53,8 +53,6 @@ export async function invokeFunction<T = any>(
     );
 
     if (isJwtExpired) {
-      console.log('[invokeFunction] JWT expired, refreshing session and retrying...');
-
       // Force refresh session
       const { data: refreshData, error: refreshError } = await supabase.auth.refreshSession();
 
@@ -73,7 +71,6 @@ export async function invokeFunction<T = any>(
       });
 
       if (!result.error) {
-        console.log('[invokeFunction] Retry successful');
       }
     }
 

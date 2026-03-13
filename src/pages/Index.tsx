@@ -70,13 +70,9 @@ const Index = () => {
   const location = useLocation();
 
   useEffect(() => {
-    console.log("[Index] authState:", { authLoading, userEmail: user?.email, role });
-    
     if (!authLoading && user) {
       const destination = role === "admin" ? "/admin-dashboard" : (isCliente(role) ? "/pricing" : null);
       const currentPath = location.pathname;
-      
-      console.log("[Index] Redirection check:", { role, destination, currentPath });
 
       if (destination && currentPath !== destination) {
         if (isCliente(role)) {
@@ -84,18 +80,15 @@ const Index = () => {
           const ownerIdValue = localStorage.getItem('selected_owner_id');
           if (!ownerIdValue) {
             const ownerId = roleData?.linked_owner_id || user.id;
-            console.log("[Index] Auto-selecting ownerId for cliente:", ownerId);
             localStorage.setItem('selected_owner_id', ownerId);
             window.dispatchEvent(new CustomEvent('account-change', { detail: ownerId }));
           }
         }
-        console.log(`[Index] Redirecting ${role} from ${currentPath} to ${destination}`);
         navigate(destination, { replace: true });
       }
     } else if (!authLoading && !user) {
       const hasLocalSession = !!localStorage.getItem('mm_session');
       if (!hasLocalSession) {
-        console.log("[Index] No session, redirecting to login");
         navigate("/login", { replace: true });
       }
     }
@@ -132,7 +125,6 @@ const Index = () => {
 
   useEffect(() => {
     if (user && !selectedOwnerId && accounts.length > 0 && setSelectedAccount) {
-      console.log(`[Index] Auto-selecionando primeira conta disponível: ${accounts[0].owner_id}`);
       setSelectedAccount(accounts[0].owner_id);
     }
   }, [accounts, selectedOwnerId, user, setSelectedAccount]);

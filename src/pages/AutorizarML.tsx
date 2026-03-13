@@ -10,15 +10,25 @@ export default function AutorizarML() {
     try {
       // Usar variável de ambiente ou detectar automaticamente se é ambiente local
       const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-      const apiUrl = import.meta.env.VITE_API_URL || (isLocal ? "http://localhost:3000" : "https://painel.mercadomind.com.br");
+      const apiUrl = import.meta.env.VITE_API_URL || (isLocal ? "https://ungnawn-georgette-nondeprecating.ngrok-free.dev" : "https://painel.mercadomind.com.br");
 
       const url = new URL(`${apiUrl}/api/auth/ml/init`);
       if (user?.id) {
         url.searchParams.append("owner_id", user.id);
       }
 
-      const response = await fetch(url.toString());
-      if (!response.ok) throw new Error("Falha ao iniciar autenticação");
+      const response = await fetch(url.toString(), {
+        headers: {
+          'ngrok-skip-browser-warning': 'true',
+          'Accept': 'application/json'
+        }
+      });
+      
+      if (!response.ok) {
+        const text = await response.text();
+        console.error("Erro na resposta da API:", text);
+        throw new Error("Falha ao iniciar autenticação");
+      }
 
       const data = await response.json();
       if (data.url) {

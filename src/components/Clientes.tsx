@@ -85,18 +85,12 @@ export function Clientes() {
   const loadClients = async () => {
     setLoading(true);
     try {
-      console.log("Iniciando carregamento de clientes...");
-
       const { apiRequest } = await import("@/lib/api");
       const data = await apiRequest("/api/ml/accounts");
 
-      console.log("Resposta da API:", data);
-
       if (data?.accounts) {
-        console.log(`${data.accounts.length} clientes carregados`);
         setClients(data.accounts);
       } else {
-        console.log("Nenhuma conta retornada");
         setClients([]);
       }
     } catch (error: any) {

@@ -58,16 +58,12 @@ export function MarketResearchDetails() {
         try {
           const params = new URLSearchParams();
           if (data.mm_ref) {
-            console.log("Buscando precificação por mm_ref:", data.mm_ref);
             params.append('mm_ref', data.mm_ref);
           } else {
-            console.log("Buscando precificação por clickup_task_id (legado):", data.clickup_task_id);
             params.append('clickup_task_id', data.clickup_task_id);
           }
 
           const pricingData = await apiGet(`/api/market-research/pricing?${params.toString()}`);
-
-          console.log("Resultado precificação API:", pricingData);
 
           if (pricingData) {
             setPricingList(pricingData);
@@ -75,8 +71,6 @@ export function MarketResearchDetails() {
         } catch (err) {
           console.error("Erro ao buscar precificação:", err);
         }
-      } else {
-        console.log("Pesquisa sem identificador (mm_ref ou clickup_task_id), pulando busca de precificação.");
       }
 
     } catch (error) {
@@ -113,19 +107,11 @@ export function MarketResearchDetails() {
     );
   }
 
-  // Debug: verificar estrutura dos dados
-  console.log('Research data:', research.research_data);
-
   // Normalizar acesso aos dados considerando a estrutura aninhada 'data'
   const rootData = research.research_data || {};
   const data = rootData.data || rootData;
   const charts = data.charts || rootData.charts || {};
   const competition = data.competition || {};
-
-  console.log('Root Data:', rootData);
-  console.log('Content Data:', data);
-  console.log('Charts:', charts);
-  console.log('Competition:', competition);
 
   // Preparar dados para gráficos
   const priceDistribution = charts.priceDistribution;

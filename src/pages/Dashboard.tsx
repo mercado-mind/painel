@@ -167,7 +167,6 @@ export default function Dashboard() {
       const interval = setInterval(() => checkMarketResearchAvailability(clientData.market_research_extra_access), 60 * 60 * 1000);
 
       const handleUpdate = () => {
-        console.log("Dashboard: Detecção de atualização de clientes, recarregando...");
         loadClients();
         if (role === 'cliente' || role === 'cliente_saas') refetchDashboard();
       };
@@ -182,9 +181,6 @@ export default function Dashboard() {
 
   useEffect(() => {
     if ((role === "cliente" || role === "cliente_saas") && dashboardData) {
-      console.log(`[Dashboard-Client] Dashboard data received. Client owner_id: ${dashboardData.clientData?.owner_id || 'EMPTY'}`);
-      console.log(`[Dashboard-Client] Raw tasks:`, dashboardData.tasks.length);
-      
       setTasks(dashboardData.tasks);
       const ownerId = dashboardData.clientData?.owner_id || roleData?.linked_owner_id;
       if (ownerId) setSelectedClientId(ownerId);
@@ -195,14 +191,11 @@ export default function Dashboard() {
         dashboardData.clientData.data_conclusao
       );
 
-      console.log(`[Dashboard-Client] Cutoff calculated: ${new Date(cutoffTimestamp).toLocaleDateString()}, Mode: ${dashboardData.clientData.format_contrat || 'mensal'}`);
-
       if (dashboardData.clientData.data_inicio) {
         setResetInfo({ currentPeriodStart: currentPeriodStart.toLocaleDateString('pt-BR'), nextReset: nextReset.toLocaleDateString('pt-BR') });
       }
       
       const baseTasks = showAllTasks ? dashboardData.tasks : dashboardData.tasks.filter(t => parseInt(t.date_created) >= cutoffTimestamp);
-      console.log(`[Dashboard-Client] Base tasks (filtered by period):`, baseTasks.length);
 
       const anunciosCriados = baseTasks.filter(t => t.list?.name.toLowerCase().includes("demanda anúncio")).length * 3;
       const pesquisaFeita = baseTasks.filter(t => t.tags?.some(tag => tag.name.toLowerCase().includes("pesquisa de mercado")))
@@ -286,8 +279,6 @@ export default function Dashboard() {
       if (folder) {
         const adsListId = folder.lists.find((l: any) => l.name.includes("Demanda Anúncio"))?.id || null;
         const geralListId = folder.lists.find((l: any) => l.name.includes("Gerais"))?.id || null;
-
-        console.log(`[Dashboard] Listas encontradas - Anúncio: ${adsListId}, Gerais: ${geralListId}`);
 
         setDemandaAnuncioListId(adsListId);
         setDemandaGeraisListId(geralListId);

@@ -94,7 +94,6 @@ export default function Login() {
       const role = roleData?.role;
 
       if (role === "admin") {
-        console.log("Admin logado, navegando para dashboard...");
         navigate("/admin-dashboard", { replace: true });
       } else if (role === "funcionario") {
         navigate("/", { replace: true });

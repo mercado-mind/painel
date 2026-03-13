@@ -70,8 +70,6 @@ export const useDashboardCache = (userId: string | null, roleData: any, enabled:
       const currentRole = typeof roleData === 'string' ? roleData : roleData?.role;
       const linkedOwnerId = ownerId || (typeof roleData === 'object' ? roleData?.linked_owner_id : null);
 
-      console.log(`[useDashboardCache] Fetching for UserId=${userId}, Role=${currentRole}, LinkedOwnerId=${linkedOwnerId}`);
-
       if (!linkedOwnerId && currentRole !== 'admin' && currentRole !== 'funcionario') {
         console.warn("[useDashboardCache] No linkedOwnerId found and user is not admin/employee");
         return null;
@@ -82,10 +80,6 @@ export const useDashboardCache = (userId: string | null, roleData: any, enabled:
 
       const accountsData = await apiRequest('/api/ml/accounts');
       const clientData = accountsData?.accounts?.find((a: any) => a.owner_id === linkedOwnerId);
-
-      console.log(`[useDashboardCache] UserId=${userId}, LinkedOwnerId=${linkedOwnerId}`);
-      console.log(`[useDashboardCache] Accounts found:`, accountsData?.accounts?.length || 0);
-      console.log(`[useDashboardCache] Matching account found:`, !!clientData);
 
       if (!clientData) {
         console.warn(`[useDashboardCache] Dados do cliente não encontrados para ${linkedOwnerId} nos ${accountsData?.accounts?.length} registros retornados`);
@@ -98,7 +92,6 @@ export const useDashboardCache = (userId: string | null, roleData: any, enabled:
       }
 
       if (!clientData.list_id) {
-        console.warn("Cliente não possui lista no ClickUp configurada");
         return {
           tasks: [],
           clientData,
@@ -107,11 +100,9 @@ export const useDashboardCache = (userId: string | null, roleData: any, enabled:
         };
       }
 
-      // Load folders and tasks (Migration to Node.js Backend)
       const foldersData = await apiGet("/api/clickup/folders");
 
       if (!foldersData?.folders) {
-        console.warn("Erro ao buscar pastas do ClickUp");
         return {
           tasks: [],
           clientData,
@@ -120,11 +111,9 @@ export const useDashboardCache = (userId: string | null, roleData: any, enabled:
         };
       }
 
-      // Find the client's folder and get the task lists from it
       const clientFolder = foldersData.folders.find((folder: any) => folder.id === clientData.list_id);
 
       if (!clientFolder?.lists) {
-        console.warn("Pasta do cliente não encontrada no ClickUp");
         return {
           tasks: [],
           clientData,

@@ -99,17 +99,10 @@ export function MarketResearchTab({ tasks, dataInicio }: MarketResearchTabProps)
   const [showAllResearches, setShowAllResearches] = useState(false);
   const [dateFilter, setDateFilter] = useState({ start: "", end: "" });
 
-  // Debug: Log tasks received
-  console.log('[MarketResearchTab] Total tasks received:', tasks.length);
-  console.log('[MarketResearchTab] dataInicio:', dataInicio);
-
   // Filter tasks with "pesquisa de mercado" tag
   const allMarketResearchTasks = tasks.filter(task =>
     task.tags?.some(tag => tag.name.toLowerCase().includes("pesquisa de mercado"))
   );
-
-  console.log('[MarketResearchTab] Tasks with "pesquisa de mercado" tag:', allMarketResearchTasks.length);
-  console.log('[MarketResearchTab] Task IDs (id and custom_id):', allMarketResearchTasks.map(t => ({ id: t.id, custom_id: t.custom_id, name: t.name })));
 
   // Apply period filter to taskss
   const getFilteredTasks = () => {
@@ -165,9 +158,6 @@ export function MarketResearchTab({ tasks, dataInicio }: MarketResearchTabProps)
       const { apiGet } = await import("@/lib/api");
       const data = await apiGet("/api/market-research");
 
-      console.log('[MarketResearchTab] Researches from API:', data?.length || 0);
-
-
       // Create a map of task_id -> array of research
       const researchMap: Record<string, MarketResearch[]> = {};
       data?.forEach(research => {
@@ -176,9 +166,6 @@ export function MarketResearchTab({ tasks, dataInicio }: MarketResearchTabProps)
         }
         researchMap[research.clickup_task_id].push(research);
       });
-
-      console.log('[MarketResearchTab] Research map keys (clickup_task_ids):', Object.keys(researchMap));
-      console.log('[MarketResearchTab] Sample research data:', data?.[0]);
 
       setResearches(researchMap);
     } catch (error) {

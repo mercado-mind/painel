@@ -49,7 +49,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const { data: authData, isLoading: authQueryLoading, error: authQueryError, refetch } = useMe();
 
   const login = useCallback((data: { session: any, user: any, roleData: any }) => {
-    console.log("[AuthProvider] Internal login state update:", data.roleData?.role);
     localStorage.setItem('mm_session', JSON.stringify(data.session));
     localStorage.setItem('mm_profile', JSON.stringify(data.roleData));
     setSession(data.session);
@@ -84,7 +83,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (authData) {
-      console.log("[AuthProvider] Updating profile from useMe hook");
       const rData = authData.roleData;
       
       // Update local storage too for next time

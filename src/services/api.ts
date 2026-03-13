@@ -2,7 +2,8 @@ import axios from 'axios';
 import { supabase } from '@/integrations/supabase/client';
 
 // URL do Backend
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000/api';
+const isLocal = window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
+const API_URL = import.meta.env.VITE_API_URL || (isLocal ? "https://ungnawn-georgette-nondeprecating.ngrok-free.dev/api" : "/api");
 
 const api = axios.create({
     baseURL: API_URL,
@@ -12,11 +13,29 @@ const api = axios.create({
 });
 
 // Interceptor para adicionar o Token do Supabase em cada requisição
-// Isso permite que o Backend verifique quem é o usuário chamando
 api.interceptors.request.use(async (config) => {
-    const { data } = await supabase.auth.getSession();
-    if (data.session?.access_token) {
-        config.headers.Authorization = `Bearer ${data.session.access_token}`;
+    try {
+        // 1. Tenta pegar do Supabase Client
+        const { data } = await supabase.auth.getSession();
+        let token = data.session?.access_token;
+
+        // 2. Fallback para mm_session (usado pelo AuthProvider)
+        if (!token) {
+            const mmSession = localStorage.getItem('mm_session');
+            if (mmSession) {
+                token = JSON.parse(mmSession)?.access_token;
+            }
+        }
+
+        if (token) {
+            config.headers.Authorization = `Bearer ${token}`;
+        }
+        
+        // Bypass ngrok warning
+        config.headers['ngrok-skip-browser-warning'] = 'true';
+        
+    } catch (e) {
+        console.error("Erro ao obter token para API:", e);
     }
     return config;
 });
