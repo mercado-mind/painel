@@ -1,6 +1,5 @@
 import { useState, useEffect } from "react";
-import { useAuth } from "@/hooks/useAuth";
-import { supabase } from "@/integrations/supabase/client";
+import { apiGet, apiPost, apiDelete } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -11,9 +10,7 @@ import {
   Megaphone, 
   Send, 
   Trash2, 
-  Users, 
   Clock, 
-  AlertCircle,
   CheckCircle,
   Eye,
   Plus,
@@ -36,9 +33,9 @@ export default function AdminAnnouncements() {
   // New Announcement State
   const [newAnnouncement, setNewAnnouncement] = useState({
     title: "",
-    content: "",
+    message: "",
     target_role: "all",
-    priority: "info"
+    exclude_saas: false
   });
 
   useEffect(() => {
@@ -46,27 +43,39 @@ export default function AdminAnnouncements() {
   }, []);
 
   const loadAnnouncements = async () => {
-    const { data, error } = await (supabase
-      .from('system_announcements' as any) as any)
-      .select('*')
-      .order('created_at', { ascending: false });
-    
-    if (!error) setAnnouncements(data || []);
+    try {
+      const response = await apiGet('/api/announcements');
+      if (response && response.announcements) {
+        setAnnouncements(response.announcements);
+      }
+    } catch (err: any) {
+      console.error("Error loading announcements:", err);
+    }
   };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     try {
-      const { error } = await (supabase
-        .from('system_announcements' as any) as any)
-        .insert([newAnnouncement]);
+      const response = await apiPost('/api/announcements', {
+        title: newAnnouncement.title,
+        message: newAnnouncement.message,
+        target_role: newAnnouncement.target_role,
+        exclude_saas: newAnnouncement.exclude_saas
+      });
 
-      if (error) throw error;
-
-      toast({ title: "Sucesso", description: "Comunicado enviado com sucesso!" });
-      setNewAnnouncement({ title: "", content: "", target_role: "all", priority: "info" });
-      loadAnnouncements();
+      if (response.success) {
+        toast({ title: "Sucesso", description: "Comunicado enviado com sucesso!" });
+        setNewAnnouncement({ 
+          title: "", 
+          message: "", 
+          target_role: "all", 
+          exclude_saas: false
+        });
+        loadAnnouncements();
+      } else {
+        throw new Error(response.error || "Erro ao criar comunicado");
+      }
     } catch (err: any) {
       toast({ title: "Erro", description: err.message, variant: "destructive" });
     } finally {
@@ -76,18 +85,18 @@ export default function AdminAnnouncements() {
 
   const handleDelete = async (id: string) => {
     try {
-      const { error } = await (supabase
-        .from('system_announcements' as any) as any)
-        .delete()
-        .eq('id', id);
-      
-      if (error) throw error;
-      loadAnnouncements();
-      toast({ title: "Excluído", description: "Comunicado removido." });
+      const response = await apiDelete(`/api/announcements/${id}`);
+      if (response.success) {
+        loadAnnouncements();
+        toast({ title: "Excluído", description: "Comunicado removido." });
+      } else {
+        throw new Error(response.error || "Erro ao excluir");
+      }
     } catch (err: any) {
-        toast({ title: "Erro", description: "Erro ao excluir." });
+      toast({ title: "Erro", description: err.message, variant: "destructive" });
     }
   };
+
   return (
     <div className="min-h-screen bg-slate-50/50 p-6 font-sans">
       <div className="max-w-6xl mx-auto">
@@ -125,14 +134,14 @@ export default function AdminAnnouncements() {
                   <div className="space-y-2">
                     <Label className="text-[10px] font-bold uppercase text-slate-500">Corpo da Mensagem</Label>
                     <Textarea 
-                      value={newAnnouncement.content}
-                      onChange={e => setNewAnnouncement({...newAnnouncement, content: e.target.value})}
+                      value={newAnnouncement.message}
+                      onChange={e => setNewAnnouncement({...newAnnouncement, message: e.target.value})}
                       placeholder="Digite sua mensagem aqui..."
                       required
                       className="bg-slate-50 border-slate-200 min-h-[120px]"
                     />
                   </div>
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-4">
                     <div className="space-y-2">
                       <Label className="text-[10px] font-bold uppercase text-slate-500">Público Alvo</Label>
                       <Select 
@@ -150,22 +159,19 @@ export default function AdminAnnouncements() {
                         </SelectContent>
                       </Select>
                     </div>
-                    <div className="space-y-2">
-                      <Label className="text-[10px] font-bold uppercase text-slate-500">Nível</Label>
-                      <Select 
-                        value={newAnnouncement.priority} 
-                        onValueChange={v => setNewAnnouncement({...newAnnouncement, priority: v})}
-                      >
-                        <SelectTrigger className="bg-slate-50 border-slate-200 text-xs">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="info">Info (Azul)</SelectItem>
-                          <SelectItem value="warning">Aviso (Amarelo)</SelectItem>
-                          <SelectItem value="urgent">Urgente (Vermelho)</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
+                  </div>
+
+                  <div className="flex items-center space-x-2 py-2">
+                    <input 
+                      type="checkbox" 
+                      id="exclude_saas"
+                      checked={newAnnouncement.exclude_saas}
+                      onChange={e => setNewAnnouncement({...newAnnouncement, exclude_saas: e.target.checked})}
+                      className="rounded border-slate-300 text-[#124675] focus:ring-[#124675]"
+                    />
+                    <Label htmlFor="exclude_saas" className="text-xs font-bold text-slate-600 cursor-pointer">
+                      Excluir usuários SaaS
+                    </Label>
                   </div>
                   <Button 
                     type="submit" 
@@ -195,26 +201,18 @@ export default function AdminAnnouncements() {
                 <CardContent className="p-5">
                   <div className="flex justify-between items-start mb-3">
                     <div className="flex items-center gap-3">
-                        {ann.priority === 'urgent' ? (
-                            <AlertCircle className="h-5 w-5 text-red-500 animate-pulse" />
-                        ) : ann.priority === 'warning' ? (
-                            <AlertCircle className="h-5 w-5 text-amber-500" />
-                        ) : (
-                            <CheckCircle className="h-5 w-5 text-blue-500" />
-                        )}
+                        <CheckCircle className="h-5 w-5 text-blue-500" />
                         <div>
                             <h3 className="font-bold text-slate-800">{ann.title}</h3>
                             <div className="flex gap-2 mt-1">
                                 <Badge variant="outline" className="text-[8px] font-bold uppercase border-slate-200 text-slate-500">
                                     Público: {ann.target_role === 'all' ? 'Todos' : ann.target_role}
                                 </Badge>
-                                <Badge className={`text-[8px] font-bold uppercase ${
-                                    ann.priority === 'urgent' ? 'bg-red-50 text-red-600 border-red-100' : 
-                                    ann.priority === 'warning' ? 'bg-amber-50 text-amber-600 border-amber-100' : 
-                                    'bg-blue-50 text-blue-600 border-blue-100'
-                                }`}>
-                                    {ann.priority === 'urgent' ? 'Urgente' : ann.priority === 'warning' ? 'Aviso' : 'Info'}
-                                </Badge>
+                                {ann.exclude_saas && (
+                                  <Badge className="text-[8px] font-bold uppercase bg-amber-50 text-amber-600 border-amber-100">
+                                    Exclui SaaS
+                                  </Badge>
+                                )}
                             </div>
                         </div>
                     </div>
@@ -228,7 +226,7 @@ export default function AdminAnnouncements() {
                     </Button>
                   </div>
                   <p className="text-sm text-slate-600 leading-relaxed pl-8">
-                    {ann.content}
+                    {ann.message}
                   </p>
                   <div className="mt-4 pt-4 border-t border-slate-50 flex justify-between items-center pl-8">
                     <span className="text-[10px] text-slate-400">
@@ -247,4 +245,3 @@ export default function AdminAnnouncements() {
     </div>
   );
 }
-

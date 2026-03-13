@@ -25,9 +25,10 @@ export class LogsController {
 
             // Get logs ordered by created_at descending
             const { data: logs, error: logsError } = await supabase
-                .from('action_logs')
+                .from('system_logs')
                 .select('*')
-                .order('created_at', { ascending: false });
+                .order('created_at', { ascending: false })
+                .limit(200);
 
             if (logsError) {
                 console.error("Error fetching logs:", logsError);
@@ -67,9 +68,9 @@ export class LogsController {
 
             // Delete all logs
             const { error: deleteError } = await supabase
-                .from('action_logs')
+                .from('system_logs')
                 .delete()
-                .neq('id', '00000000-0000-0000-0000-000000000000'); // Delete all
+                .neq('id', '0'); // Delete all
 
             if (deleteError) {
                 console.error("Error deleting logs:", deleteError);

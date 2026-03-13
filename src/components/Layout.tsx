@@ -6,6 +6,8 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useEffect } from "react";
 import { cn } from "@/lib/utils";
 
+import { GlobalAnnouncements } from "./GlobalAnnouncements";
+
 export function Layout({ children }: { children: React.ReactNode }) {
     const { role, loading, tier } = useAuth();
     const location = useLocation();
@@ -76,7 +78,12 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <div className="flex min-h-screen w-full bg-slate-50">
                 <AppSidebar />
                 <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-                    {children}
+                    <main className="flex-1 overflow-y-auto overflow-x-hidden">
+                        <div className="px-6 pt-6">
+                            <GlobalAnnouncements />
+                        </div>
+                        {children}
+                    </main>
                 </div>
             </div>
         </SidebarProvider>

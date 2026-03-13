@@ -44,12 +44,12 @@ async function getValidSession() {
 // Cache para evitar requisições idênticas simultâneas ou muito próximas (Throttle de 3s para GET)
 const requestCache = new Map<string, { promise: Promise<any>, timestamp: number }>();
 
-export async function apiRequest(endpoint: string, options: RequestInit = {}) {
+export async function apiRequest(endpoint: string, options: RequestInit & { noCache?: boolean } = {}) {
     const isGet = !options.method || options.method === 'GET';
     const cacheKey = `${endpoint}`;
 
     // Se for GET e estiver no cache nos últimos 3 segundos, retorna a mesma promessa/resultado
-    if (isGet) {
+    if (isGet && !options.noCache) {
         const cached = requestCache.get(cacheKey);
         if (cached && (Date.now() - cached.timestamp < 3000)) {
             return cached.promise;

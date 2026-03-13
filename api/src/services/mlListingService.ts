@@ -445,6 +445,26 @@ export class MLListingService {
                 headers: { Authorization: `Bearer ${accessToken}` }
             });
 
+            // Update local database immediately
+            if (response.data) {
+                const dbUpdates: any = {
+                    last_synced_at: new Date().toISOString()
+                };
+
+                if (updates.title) dbUpdates.title = updates.title;
+                if (updates.price) dbUpdates.price = updates.price;
+                if (updates.available_quantity !== undefined) dbUpdates.available_quantity = updates.available_quantity;
+                if (updates.status) dbUpdates.status = updates.status;
+
+                await supabase
+                    .from('ml_listings')
+                    .update(dbUpdates)
+                    .eq('item_id', itemId)
+                    .eq('owner_id', ownerId);
+                
+                console.log(`[MLListingService] Local database updated for ${itemId} with:`, JSON.stringify(dbUpdates));
+            }
+
             return { success: true, item: response.data };
         } catch (error: any) {
             console.error("[MLListingService] Erro ao editar item:", error.response?.data || error.message);

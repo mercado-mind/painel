@@ -16,6 +16,7 @@ import logsRoutes from "./routes/logsRoutes";
 import webhookRoutes from "./routes/webhookRoutes";
 import plansActionRoutes from "./routes/plansActionRoutes";
 import asaasRoutes from "./routes/asaasRoutes";
+import announcementRoutes from "./routes/announcementRoutes";
 import { globalLimiter } from "./middlewares/rateLimiter";
 
 const app = express();
@@ -42,6 +43,7 @@ app.use("/api/clickup", clickupRoutes);
 app.use("/api/market-research", marketResearchRoutes);
 app.use("/api/logs", logsRoutes);
 app.use("/api/asaas", asaasRoutes);
+app.use("/api/announcements", announcementRoutes);
 
 app.get("/", (req, res) => {
     res.send("🚀 Painel API rodando!");

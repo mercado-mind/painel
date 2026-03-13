@@ -438,6 +438,17 @@ export class MLPriceService {
         try {
             const { MLListingService } = await import("./mlListingService");
             await MLListingService.editItem(userId, ownerId, itemId, { price: newPrice });
+
+            // Sincronizar também a tabela ml_listings para o preco refletir nos outros dashboards
+            await supabase
+                .from('ml_listings')
+                .update({ 
+                    price: newPrice,
+                    last_synced_at: new Date().toISOString()
+                })
+                .eq('item_id', itemId)
+                .eq('owner_id', ownerId);
+
         } catch (mlError: any) {
             console.error("[MLPriceService] Erro ao atualizar preço no ML (mas os dados foram salvos localmente):", mlError.response?.data || mlError.message);
             // Lançamos o erro para o Controller tratar (mostrar mensagem de bloqueio), 

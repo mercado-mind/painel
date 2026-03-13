@@ -91,14 +91,14 @@ All colors MUST be HSL.
     --shadow-medium: 0 4px 16px -4px hsl(0 0% 0% / 0.3);
     --shadow-large: 0 12px 32px -8px hsl(0 0% 0% / 0.4);
     
-    --sidebar-background: 240 5.9% 10%;
-    --sidebar-foreground: 240 4.8% 95.9%;
-    --sidebar-primary: 224.3 76.3% 48%;
-    --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 240 3.7% 15.9%;
-    --sidebar-accent-foreground: 240 4.8% 95.9%;
-    --sidebar-border: 240 3.7% 15.9%;
-    --sidebar-ring: 217.2 91.2% 59.8%;
+    --sidebar-background: 209 73% 27%;
+    --sidebar-foreground: 210 40% 98%;
+    --sidebar-primary: 0 0% 100%;
+    --sidebar-primary-foreground: 209 73% 27%;
+    --sidebar-accent: 209 73% 35%;
+    --sidebar-accent-foreground: 210 40% 98%;
+    --sidebar-border: 209 73% 20%;
+    --sidebar-ring: 209 73% 40%;
   }
 }
 

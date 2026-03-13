@@ -626,6 +626,7 @@ export function AnunciosPromocoes({
       });
       toast({ title: "Preço atualizado com sucesso" });
       setEditingCostItemId(null);
+      // Invalida o cache do React Query via onRefresh
       onRefresh();
     } catch (error: any) {
       toast({
@@ -850,6 +851,13 @@ export function AnunciosPromocoes({
                   <div className="flex items-center gap-2">
                     <span className="text-xs text-muted-foreground">Preço:</span>
                     <span className="text-sm font-medium">R$ {item.price?.toFixed(2)}</span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-muted-foreground">Estoque:</span>
+                    <span className={`text-sm font-black ${(item as any).available_quantity < 5 ? 'text-red-600' : 'text-slate-900'}`}>
+                      {(item as any).available_quantity || 0}
+                    </span>
                   </div>
 
                   {pricingData[item.id] && (

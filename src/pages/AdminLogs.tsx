@@ -31,12 +31,9 @@ export default function AdminLogs() {
   const loadLogs = async () => {
     setLoading(true);
     try {
-      const { data, error } = await (supabase.from('system_logs' as any) as any)
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(100);
-      
-      if (!error) setLogs(data || []);
+      const { apiGet } = await import("@/lib/api");
+      const response = await apiGet('/api/logs');
+      setLogs(response.logs || []);
     } catch (error) {
       console.error("Erro ao carregar logs:", error);
     } finally {
@@ -47,7 +44,8 @@ export default function AdminLogs() {
   const clearLogs = async () => {
     if (!confirm("Tem certeza que deseja limpar todos os logs do sistema?")) return;
     try {
-        await (supabase.from('system_logs' as any) as any).delete().neq('id', '0');
+        const { apiDelete } = await import("@/lib/api");
+        await apiDelete('/api/logs');
         loadLogs();
     } catch (e) {
         console.error(e);
