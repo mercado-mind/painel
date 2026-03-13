@@ -16,7 +16,8 @@ import {
   AlertCircle,
   CheckCircle,
   Eye,
-  Plus
+  Plus,
+  Loader2
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -87,82 +88,81 @@ export default function AdminAnnouncements() {
         toast({ title: "Erro", description: "Erro ao excluir." });
     }
   };
-
   return (
-    <div className="admin-theme min-h-screen bg-background p-8 font-sans">
+    <div className="min-h-screen bg-slate-50/50 p-6 font-sans">
       <div className="max-w-6xl mx-auto">
         <div className="mb-10">
-          <h1 className="text-3xl font-black text-foreground tracking-tighter flex items-center gap-3">
-            <Megaphone className="text-primary h-8 w-8" />
-            SYSTEM <span className="text-primary">BROADCAST</span>
+          <h1 className="text-2xl font-bold text-[#124675] tracking-tight flex items-center gap-3">
+            <Megaphone className="text-primary h-6 w-6" />
+            Comunicados do Sistema
           </h1>
-          <p className="text-muted-foreground text-xs font-mono uppercase tracking-widest mt-1">
-            Global Communication Interface
+          <p className="text-sm text-slate-500 mt-1">
+            Interface de Comunicação Global
           </p>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           {/* Form Side */}
           <div className="lg:col-span-1">
-            <Card className="bg-card border-primary/20 shadow-[var(--glow-cyan)] sticky top-8">
-              <CardHeader className="border-b border-primary/10">
+            <Card className="bg-white border-slate-200/60 shadow-sm sticky top-8">
+              <CardHeader className="border-b border-slate-100">
                 <CardTitle className="text-sm font-bold uppercase tracking-widest flex items-center gap-2">
-                    <Plus className="h-4 w-4 text-primary" /> Create Message
+                    <Plus className="h-4 w-4 text-primary" /> Criar Mensagem
                 </CardTitle>
               </CardHeader>
               <CardContent className="p-6">
                 <form onSubmit={handleCreate} className="space-y-4">
                   <div className="space-y-2">
-                    <Label className="text-[10px] font-bold uppercase text-muted-foreground">Short Title</Label>
+                    <Label className="text-[10px] font-bold uppercase text-slate-500">Título Curto</Label>
                     <Input 
                       value={newAnnouncement.title}
                       onChange={e => setNewAnnouncement({...newAnnouncement, title: e.target.value})}
-                      placeholder="Maintenance Alert..."
+                      placeholder="Alerta de Manutenção..."
                       required
-                      className="bg-primary/5 border-primary/10"
+                      className="bg-slate-50 border-slate-200"
                     />
                   </div>
                   <div className="space-y-2">
-                    <Label className="text-[10px] font-bold uppercase text-muted-foreground">Message Body</Label>
+                    <Label className="text-[10px] font-bold uppercase text-slate-500">Corpo da Mensagem</Label>
                     <Textarea 
                       value={newAnnouncement.content}
                       onChange={e => setNewAnnouncement({...newAnnouncement, content: e.target.value})}
-                      placeholder="Type your message here..."
+                      placeholder="Digite sua mensagem aqui..."
                       required
-                      className="bg-primary/5 border-primary/10 min-h-[120px]"
+                      className="bg-slate-50 border-slate-200 min-h-[120px]"
                     />
                   </div>
                   <div className="grid grid-cols-2 gap-4">
                     <div className="space-y-2">
-                      <Label className="text-[10px] font-bold uppercase text-muted-foreground">Target Audience</Label>
+                      <Label className="text-[10px] font-bold uppercase text-slate-500">Público Alvo</Label>
                       <Select 
                         value={newAnnouncement.target_role} 
                         onValueChange={v => setNewAnnouncement({...newAnnouncement, target_role: v})}
                       >
-                        <SelectTrigger className="bg-primary/5 border-primary/10 text-xs">
+                        <SelectTrigger className="bg-slate-50 border-slate-200 text-xs">
                           <SelectValue />
                         </SelectTrigger>
-                        <SelectContent className="admin-theme">
-                          <SelectItem value="all">Everyone</SelectItem>
-                          <SelectItem value="cliente">Only Clients</SelectItem>
-                          <SelectItem value="cliente_saas">Only SaaS</SelectItem>
-                          <SelectItem value="funcionario">Only Staff</SelectItem>
+                        <SelectContent>
+                          <SelectItem value="all">Todos</SelectItem>
+                          <SelectItem value="cliente">Apenas Clientes</SelectItem>
+                          <SelectItem value="cliente_saas">Apenas SaaS</SelectItem>
+                          <SelectItem value="funcionario">Apenas Equipe</SelectItem>
                         </SelectContent>
                       </Select>
                     </div>
                     <div className="space-y-2">
-                      <Label className="text-[10px] font-bold uppercase text-muted-foreground">Level</Label>
+                      <Label className="text-[10px] font-bold uppercase text-slate-500">Nível</Label>
                       <Select 
                         value={newAnnouncement.priority} 
                         onValueChange={v => setNewAnnouncement({...newAnnouncement, priority: v})}
                       >
-                        <SelectTrigger className="bg-primary/5 border-primary/10 text-xs">
+                        <SelectTrigger className="bg-slate-50 border-slate-200 text-xs">
                           <SelectValue />
                         </SelectTrigger>
-                        <SelectContent className="admin-theme">
-                          <SelectItem value="info">Info (Blue)</SelectItem>
-                          <SelectItem value="warning">Warning (Yellow)</SelectItem>
-                          <SelectItem value="urgent">Urgent (Red)</SelectItem>
+                        <SelectContent>
+                          <SelectItem value="info">Info (Azul)</SelectItem>
+                          <SelectItem value="warning">Aviso (Amarelo)</SelectItem>
+                          <SelectItem value="urgent">Urgente (Vermelho)</SelectItem>
                         </SelectContent>
                       </Select>
                     </div>
@@ -170,9 +170,10 @@ export default function AdminAnnouncements() {
                   <Button 
                     type="submit" 
                     disabled={loading}
-                    className="w-full bg-primary text-primary-foreground font-bold shadow-[var(--glow-cyan)] h-11 uppercase text-xs tracking-widest"
+                    className="w-full bg-[#124675] text-white hover:bg-[#0d3458] font-bold h-11 uppercase text-xs tracking-widest"
                   >
-                    <Send className="mr-2 h-4 w-4" /> BROADCAST NOW
+                    {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4" />}
+                    ENVIAR AGORA
                   </Button>
                 </form>
               </CardContent>
@@ -181,16 +182,16 @@ export default function AdminAnnouncements() {
 
           {/* List Side */}
           <div className="lg:col-span-2 space-y-4">
-            <h2 className="text-xs font-bold font-mono text-muted-foreground uppercase tracking-[0.2em] mb-4 flex items-center gap-2">
-              <Clock className="h-3 w-3" /> Recent Transmissions
+            <h2 className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-4 flex items-center gap-2">
+              <Clock className="h-3 w-3" /> Transmissões Recentes
             </h2>
             
             {announcements.length === 0 ? (
-                <div className="h-48 border border-dashed border-primary/20 rounded-xl flex items-center justify-center text-muted-foreground font-mono text-xs uppercase">
-                    No active broadcasts found in system logs.
+                <div className="h-48 border border-dashed border-slate-200 rounded-xl flex items-center justify-center text-slate-400 text-xs uppercase">
+                    Nenhum comunicado ativo encontrado nos logs.
                 </div>
             ) : announcements.map((ann) => (
-              <Card key={ann.id} className="bg-card/40 border-primary/5 hover:border-primary/20 transition-all">
+              <Card key={ann.id} className="bg-white border-slate-200/60 hover:border-primary/20 transition-all shadow-sm">
                 <CardContent className="p-5">
                   <div className="flex justify-between items-start mb-3">
                     <div className="flex items-center gap-3">
@@ -199,20 +200,20 @@ export default function AdminAnnouncements() {
                         ) : ann.priority === 'warning' ? (
                             <AlertCircle className="h-5 w-5 text-amber-500" />
                         ) : (
-                            <CheckCircle className="h-5 w-5 text-primary" />
+                            <CheckCircle className="h-5 w-5 text-blue-500" />
                         )}
                         <div>
-                            <h3 className="font-bold text-foreground">{ann.title}</h3>
+                            <h3 className="font-bold text-slate-800">{ann.title}</h3>
                             <div className="flex gap-2 mt-1">
-                                <Badge variant="outline" className="text-[8px] font-bold uppercase border-primary/20 text-muted-foreground">
-                                    Target: {ann.target_role}
+                                <Badge variant="outline" className="text-[8px] font-bold uppercase border-slate-200 text-slate-500">
+                                    Público: {ann.target_role === 'all' ? 'Todos' : ann.target_role}
                                 </Badge>
                                 <Badge className={`text-[8px] font-bold uppercase ${
-                                    ann.priority === 'urgent' ? 'bg-red-500/10 text-red-500' : 
-                                    ann.priority === 'warning' ? 'bg-amber-500/10 text-amber-500' : 
-                                    'bg-primary/10 text-primary'
+                                    ann.priority === 'urgent' ? 'bg-red-50 text-red-600 border-red-100' : 
+                                    ann.priority === 'warning' ? 'bg-amber-50 text-amber-600 border-amber-100' : 
+                                    'bg-blue-50 text-blue-600 border-blue-100'
                                 }`}>
-                                    {ann.priority}
+                                    {ann.priority === 'urgent' ? 'Urgente' : ann.priority === 'warning' ? 'Aviso' : 'Info'}
                                 </Badge>
                             </div>
                         </div>
@@ -221,20 +222,20 @@ export default function AdminAnnouncements() {
                         variant="ghost" 
                         size="icon" 
                         onClick={() => handleDelete(ann.id)}
-                        className="text-muted-foreground hover:text-red-500"
+                        className="text-slate-400 hover:text-red-500"
                     >
                         <Trash2 className="h-4 w-4" />
                     </Button>
                   </div>
-                  <p className="text-sm text-foreground/80 leading-relaxed pl-8">
+                  <p className="text-sm text-slate-600 leading-relaxed pl-8">
                     {ann.content}
                   </p>
-                  <div className="mt-4 pt-4 border-t border-primary/5 flex justify-between items-center pl-8">
-                    <span className="text-[10px] text-muted-foreground font-mono">
-                        {new Date(ann.created_at).toLocaleString()}
+                  <div className="mt-4 pt-4 border-t border-slate-50 flex justify-between items-center pl-8">
+                    <span className="text-[10px] text-slate-400">
+                        {new Date(ann.created_at).toLocaleString('pt-BR')}
                     </span>
-                    <div className="flex items-center gap-1 text-[10px] text-emerald-500 font-bold uppercase">
-                        <Eye className="h-3 w-3" /> Visualized by Users
+                    <div className="flex items-center gap-1 text-[10px] text-emerald-600 font-bold uppercase">
+                        <Eye className="h-3 w-3" /> Visualizado por Usuários
                     </div>
                   </div>
                 </CardContent>
@@ -246,3 +247,4 @@ export default function AdminAnnouncements() {
     </div>
   );
 }
+

@@ -13,6 +13,7 @@ import {
   Clock,
   TrendingUp
 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 
 export default function AdminDashboard() {
   const [stats, setStats] = useState(() => {
@@ -67,49 +68,45 @@ export default function AdminDashboard() {
   );
 
   return (
-    <main className="flex-1 p-6 overflow-auto">
-      {/* Header com Brilho */}
-      <div className="flex justify-between items-end mb-10">
+    <main className="flex-1 p-6 overflow-auto bg-slate-50/50">
+      {/* Header */}
+      <div className="flex justify-between items-center mb-8">
         <div>
-          <h1 className="text-4xl font-black tracking-tighter text-foreground mb-2">
-            CENTRO <span className="text-primary animate-pulse">OPERACIONAL</span>
+          <h1 className="text-2xl font-bold text-[#124675] tracking-tight">
+            Dashboard Admin
           </h1>
-          <p className="text-muted-foreground font-mono text-xs tracking-widest uppercase">
-            Status do Sistema: <span className="text-emerald-500 font-bold">OTIMIZADO</span>
+          <p className="text-sm text-slate-500 mt-1">
+            Visão geral do sistema • <span className="text-emerald-600 font-medium">Status: Otimizado</span>
           </p>
         </div>
         <div className="flex gap-4">
-          <div className="h-12 w-48 bg-card border border-primary/20 rounded-lg flex items-center px-4 gap-3 shadow-[var(--glow-cyan)]">
-            <ShieldCheck className="text-primary h-5 w-5" />
-            <div className="flex flex-col">
-              <span className="text-[10px] text-muted-foreground uppercase leading-none">Firewall</span>
-              <span className="text-xs font-bold leading-none mt-1 text-emerald-500 uppercase">Ativo</span>
-            </div>
+          <div className="h-10 px-4 bg-white border border-slate-200 rounded-lg flex items-center gap-2 shadow-sm">
+            <ShieldCheck className="text-emerald-500 h-4 w-4" />
+            <span className="text-xs font-semibold text-slate-700 uppercase">Firewall Ativo</span>
           </div>
         </div>
       </div>
 
-      {/* Grid de KPIs Dinâmicos */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-10">
+      {/* Grid de KPIs */}
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
         {[
-          { label: "Total de Usuários", value: stats.totalUsers, icon: Users, trend: "+12%", color: "text-primary" },
-          { label: "Clientes SaaS", value: stats.saasClients, icon: Zap, trend: "Crescimento", color: "text-amber-500" },
-          { label: "Nódulos Ativos", value: stats.activeUsers, icon: Activity, trend: "Estável", color: "text-emerald-500" },
-          { label: "Erros Críticos", value: stats.alerts, icon: AlertTriangle, trend: "Últimas 24h", color: stats.alerts > 0 ? "text-red-500" : "text-muted-foreground" },
+          { label: "Total de Usuários", value: stats.totalUsers, icon: Users, trend: "+12%", color: "text-blue-600", bg: "bg-blue-50" },
+          { label: "Clientes SaaS", value: stats.saasClients, icon: Zap, trend: "Crescimento", color: "text-amber-600", bg: "bg-amber-50" },
+          { label: "Nódulos Ativos", value: stats.activeUsers, icon: Activity, trend: "Estável", color: "text-emerald-600", bg: "bg-emerald-50" },
+          { label: "Erros Críticos", value: stats.alerts, icon: AlertTriangle, trend: "Últimas 24h", color: stats.alerts > 0 ? "text-red-600" : "text-slate-400", bg: stats.alerts > 0 ? "bg-red-50" : "bg-slate-50" },
         ].map((kpi, i) => (
-          <Card key={i} className="bg-card border-primary/10 hover:border-primary/30 transition-all group overflow-hidden relative">
-            <div className="absolute top-0 right-0 p-4 opacity-10 group-hover:opacity-20 transition-opacity">
-              <kpi.icon className="h-16 w-16" />
-            </div>
-            <CardContent className="p-6">
-              <div className="flex justify-between items-center mb-4">
-                <kpi.icon className={`h-5 w-5 ${kpi.color}`} />
-                <span className={`text-[10px] font-bold bg-emerald-400/10 px-2 py-0.5 rounded uppercase ${kpi.label === 'Erros Críticos' && stats.alerts > 0 ? 'text-red-500 bg-red-500/10' : 'text-emerald-400'}`}>
+          <Card key={i} className="border-slate-200/60 shadow-sm hover:shadow-md transition-shadow overflow-hidden">
+            <CardContent className="p-5">
+              <div className="flex justify-between items-start mb-4">
+                <div className={`p-2 rounded-lg ${kpi.bg}`}>
+                  <kpi.icon className={`h-5 w-5 ${kpi.color}`} />
+                </div>
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded uppercase ${kpi.label === 'Erros Críticos' && stats.alerts > 0 ? 'text-red-600 bg-red-100' : 'text-emerald-600 bg-emerald-100'}`}>
                   {kpi.trend}
                 </span>
               </div>
-              <h3 className="text-3xl font-black text-foreground">{kpi.value}</h3>
-              <p className="text-[10px] text-muted-foreground font-bold uppercase tracking-widest mt-1">
+              <h3 className="text-2xl font-bold text-slate-900">{kpi.value}</h3>
+              <p className="text-xs text-slate-500 font-medium mt-1">
                 {kpi.label}
               </p>
             </CardContent>
@@ -117,71 +114,78 @@ export default function AdminDashboard() {
         ))}
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        {/* Terminal de Logs do Backend - DADOS REAIS */}
-        <Card className="lg:col-span-2 bg-black/40 border-primary/20 backdrop-blur-md">
-          <CardHeader className="border-b border-primary/10 flex flex-row items-center justify-between py-4">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Terminal de Logs do Backend */}
+        <Card className="lg:col-span-2 shadow-sm border-slate-200/60">
+          <CardHeader className="border-b border-slate-100 flex flex-row items-center justify-between py-3">
             <div className="flex items-center gap-2">
-              <Terminal className="h-4 w-4 text-primary" />
-              <CardTitle className="text-sm font-bold uppercase tracking-widest">Fluxo Global de Eventos</CardTitle>
+              <Terminal className="h-4 w-4 text-slate-500" />
+              <CardTitle className="text-sm font-bold text-slate-800">Fluxo Global de Eventos</CardTitle>
             </div>
-            <div className="flex gap-1 text-[10px] font-mono text-muted-foreground uppercase">
+            <Badge variant="outline" className="text-[10px] font-medium text-slate-500 uppercase">
               Monitoramento Live
-            </div>
+            </Badge>
           </CardHeader>
           <CardContent className="p-0">
-            <div className="h-[400px] overflow-auto p-4 font-mono text-[11px] space-y-2 bg-black/20">
+            <div className="h-[400px] overflow-auto p-4 font-mono text-[12px] space-y-2 bg-[#0f172a] text-slate-300">
               {recentLogs.length === 0 ? (
-                <div className="text-primary/40 italic">[ Aguardando eventos de entrada... ]</div>
+                <div className="text-slate-500 italic">[ Aguardando eventos de entrada... ]</div>
               ) : recentLogs.map((log, i) => {
                 if (!log || !log.level) return null;
                 return (
-                  <div key={i} className={`leading-relaxed border-l-2 pl-2 ${
-                      log.level === 'error' ? 'border-red-500 text-red-500/80' : 
-                      log.level === 'warn' ? 'border-amber-500 text-amber-500/80' : 
-                      'border-emerald-500 text-emerald-500/80'
+                  <div key={i} className={`leading-relaxed border-l-2 pl-3 ${
+                      log.level === 'error' ? 'border-red-500 text-red-400' : 
+                      log.level === 'warn' ? 'border-amber-500 text-amber-300' : 
+                      'border-emerald-500 text-emerald-400'
                   }`}>
-                    [{new Date(log.created_at || Date.now()).toLocaleTimeString()}] <span className="text-white font-bold">{(log.level || 'info').toUpperCase()}:</span> {log.message}
+                    <span className="opacity-50 text-[10px]">{new Date(log.created_at || Date.now()).toLocaleTimeString()}</span>
+                    <span className="mx-2 font-bold uppercase text-[10px]">{(log.level || 'info')}</span>
+                    <span className="text-slate-100">{log.message}</span>
                   </div>
                 );
               })}
-              <div className="text-blue-500/80 animate-pulse border-l-2 border-primary pl-2 flex items-center gap-2">
+              <div className="text-blue-400/80 animate-pulse border-l-2 border-primary pl-3 flex items-center gap-2">
                 <Clock className="h-3 w-3" />
-                <span>[{new Date().toLocaleTimeString()}] <span className="text-white">SCAN:</span> Escutando novos eventos do sistema...</span>
+                <span className="text-[10px] opacity-70">{new Date().toLocaleTimeString()}</span>
+                <span className="font-bold uppercase text-[10px]">SCAN</span>
+                <span className="text-slate-100">Escutando novos eventos do sistema...</span>
               </div>
             </div>
           </CardContent>
         </Card>
 
-        {/* System Health Pulse */}
+        {/* System Health */}
         <div className="space-y-6">
-          <Card className="bg-card border-primary/10 overflow-hidden relative">
-             <div className="absolute inset-0 bg-primary/5 animate-pulse" />
-             <CardContent className="p-6 relative">
-                <div className="flex items-center gap-4 mb-6">
-                  <div className="h-10 w-10 bg-emerald-500/20 rounded-full flex items-center justify-center border border-emerald-500/50 shadow-[var(--glow-green)]">
-                    <Zap className="h-5 w-5 text-emerald-400" />
-                  </div>
+          <Card className="shadow-sm border-slate-200/60">
+             <CardHeader className="border-b border-slate-100 py-3">
+                <CardTitle className="text-sm font-bold text-slate-800 flex items-center gap-2">
+                  <Activity className="h-4 w-4 text-emerald-500" />
+                  Saúde dos Robôs
+                </CardTitle>
+             </CardHeader>
+             <CardContent className="p-5">
+                <div className="flex items-center justify-between mb-6">
                   <div>
-                    <h4 className="text-sm font-black uppercase text-foreground">Robot Uptime</h4>
-                    <p className="text-[10px] text-muted-foreground font-bold">99.98% AVAILABLE</p>
+                    <h4 className="text-xs font-bold text-slate-600 uppercase tracking-wider">Uptime Global</h4>
+                    <p className="text-2xl font-black text-[#124675]">99.98%</p>
                   </div>
+                  <Zap className="h-8 w-8 text-amber-500 opacity-20" />
                 </div>
                 
                 <div className="space-y-4">
                   {[
                     { node: "Core API", status: 98, color: "bg-emerald-500" },
                     { node: "Background Workers", status: 100, color: "bg-emerald-500" },
-                    { node: "Database Pool", status: 45, color: "bg-primary" },
+                    { node: "Database Pool", status: 45, color: "bg-blue-500" },
                     { node: "Pricing Engine", status: 92, color: "bg-emerald-500" },
                   ].map((node, i) => (
                     <div key={i} className="space-y-1.5">
-                      <div className="flex justify-between text-[9px] font-bold uppercase tracking-tighter">
-                        <span className="text-muted-foreground">{node.node}</span>
-                        <span className="text-foreground">{node.status}%</span>
+                      <div className="flex justify-between text-[10px] font-bold">
+                        <span className="text-slate-500 uppercase tracking-tight">{node.node}</span>
+                        <span className="text-slate-700">{node.status}%</span>
                       </div>
-                      <div className="h-1 w-full bg-white/5 rounded-full overflow-hidden">
-                        <div className={`h-full ${node.color} shadow-[0_0_8px_hsla(var(--primary),0.5)]`} style={{ width: `${node.status}%` }} />
+                      <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
+                        <div className={`h-full ${node.color}`} style={{ width: `${node.status}%` }} />
                       </div>
                     </div>
                   ))}
@@ -189,15 +193,17 @@ export default function AdminDashboard() {
              </CardContent>
           </Card>
 
-          <Card className="bg-card border-primary/10 p-6 flex items-center justify-between group cursor-pointer hover:bg-primary/5 transition-colors">
+          <Card className="shadow-sm border-slate-200/60 p-5 flex items-center justify-between hover:bg-slate-50 transition-colors cursor-pointer group">
             <div className="flex items-center gap-4">
-              <TrendingUp className="h-5 w-5 text-primary" />
+              <div className="p-2 rounded-lg bg-emerald-50 text-emerald-600 group-hover:bg-emerald-100 transition-colors">
+                <TrendingUp className="h-5 w-5" />
+              </div>
               <div>
-                <h4 className="text-xs font-black uppercase text-foreground">Active Sessions</h4>
-                <p className="text-[10px] text-muted-foreground">12 Real-time users</p>
+                <h4 className="text-xs font-bold text-slate-700 uppercase">Sessões Ativas</h4>
+                <p className="text-sm text-slate-500">12 usuários online agora</p>
               </div>
             </div>
-            <Activity className="h-4 w-4 text-emerald-500 animate-bounce" style={{ animationDuration: '2s' }} />
+            <Activity className="h-4 w-4 text-emerald-500 animate-pulse" />
           </Card>
         </div>
       </div>

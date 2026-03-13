@@ -61,24 +61,24 @@ export default function AdminLogs() {
   });
 
   return (
-    <div className="admin-theme min-h-screen bg-background p-8 font-sans">
+    <div className="min-h-screen bg-slate-50/50 p-6 font-sans">
       <div className="max-w-7xl mx-auto">
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-10">
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-8">
           <div>
-            <h1 className="text-3xl font-black text-foreground tracking-tighter flex items-center gap-3">
-              <Terminal className="text-primary h-8 w-8" />
-              MONITOR DE <span className="text-primary">BACKEND</span>
+            <h1 className="text-2xl font-bold text-[#124675] tracking-tight flex items-center gap-3">
+              <Terminal className="text-primary h-6 w-6" />
+              Monitor de Backend
             </h1>
-            <p className="text-muted-foreground text-xs font-mono uppercase tracking-widest mt-1">
-              Fluxo de Eventos e Erros do Servidor
+            <p className="text-sm text-slate-500 mt-1">
+              Fluxo de Eventos e Erros em Tempo Real
             </p>
           </div>
           <div className="flex gap-2">
-            <Button variant="outline" size="sm" onClick={loadLogs} className="border-primary/20 hover:bg-primary/10">
+            <Button variant="outline" size="sm" onClick={loadLogs} className="bg-white border-slate-200">
                 <RefreshCw className={`h-4 w-4 mr-2 ${loading ? 'animate-spin' : ''}`} />
                 Sincronizar
             </Button>
-            <Button variant="outline" size="sm" onClick={clearLogs} className="border-red-500/20 text-red-500 hover:bg-red-500/10">
+            <Button variant="outline" size="sm" onClick={clearLogs} className="bg-white border-red-100 text-red-600 hover:bg-red-50">
                 <Trash2 className="h-4 w-4 mr-2" />
                 Limpar Logs
             </Button>
@@ -86,27 +86,25 @@ export default function AdminLogs() {
         </div>
 
         {/* Filtros */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
-            <div className="md:col-span-2 relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+        <div className="flex flex-col sm:flex-row gap-3 mb-6">
+            <div className="flex-1 relative">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                 <Input 
                     placeholder="Buscar nos detalhes do log..." 
-                    className="pl-10 bg-card border-primary/20"
+                    className="pl-10 bg-white border-slate-200"
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
                 />
             </div>
-            <div className="flex gap-2 h-full">
+            <div className="flex gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200">
                 {['all', 'info', 'warn', 'error'].map((level) => (
                     <Button
                         key={level}
-                        variant={filterLevel === level ? 'default' : 'outline'}
+                        variant={filterLevel === level ? 'default' : 'ghost'}
                         size="sm"
                         onClick={() => setFilterLevel(level)}
-                        className={`flex-1 text-[10px] uppercase font-bold ${
-                            filterLevel === level && level === 'error' ? 'bg-red-500 hover:bg-red-600' :
-                            filterLevel === level && level === 'warn' ? 'bg-amber-500 hover:bg-amber-600 border-none text-black' :
-                            ''
+                        className={`text-[11px] uppercase font-bold h-8 px-3 ${
+                            filterLevel === level ? 'bg-white text-[#124675] shadow-sm hover:bg-white' : 'text-slate-500 hover:bg-slate-200'
                         }`}
                     >
                         {level === 'all' ? 'Tudo' : level}
@@ -115,52 +113,63 @@ export default function AdminLogs() {
             </div>
         </div>
 
-        {/* Terminal Layout */}
-        <Card className="bg-black/40 border-primary/20 backdrop-blur-md overflow-hidden min-h-[600px] flex flex-col">
-            <CardHeader className="border-b border-primary/10 py-3 flex flex-row items-center justify-between">
-                <div className="flex gap-1.5">
-                    <div className="h-3 w-3 rounded-full bg-red-500/40" />
-                    <div className="h-3 w-3 rounded-full bg-amber-500/40" />
-                    <div className="h-3 w-3 rounded-full bg-emerald-500/40" />
+        {/* List Layout */}
+        <Card className="shadow-sm border-slate-200/60 overflow-hidden flex flex-col min-h-[600px]">
+            <CardHeader className="border-b border-slate-100 py-3 flex flex-row items-center justify-between bg-white">
+                <div className="flex items-center gap-2">
+                    <div className="h-2 w-2 rounded-full bg-emerald-500" />
+                    <span className="text-xs font-bold text-slate-700 uppercase tracking-widest">Global Event Stream</span>
                 </div>
-                <span className="text-[10px] font-mono text-muted-foreground tracking-tighter uppercase">
-                    stdout / stderr stream
-                </span>
+                <Badge variant="outline" className="text-[10px] font-mono text-slate-400">
+                    Live Updates
+                </Badge>
             </CardHeader>
-            <CardContent className="p-0 flex-1 flex flex-col">
-                <div className="flex-1 overflow-auto p-4 font-mono text-[12px] leading-relaxed">
+            <CardContent className="p-0 flex-1 flex flex-col bg-white">
+                <div className="flex-1 overflow-auto p-0 font-mono text-[13px]">
                     {loading && logs.length === 0 ? (
-                        <div className="flex items-center justify-center h-full opacity-30">
+                        <div className="flex flex-col items-center justify-center h-96 opacity-30 gap-3">
                             <Loader2 className="h-8 w-8 animate-spin" />
+                            <span className="text-xs font-bold uppercase">Carregando Fluxo...</span>
                         </div>
                     ) : filteredLogs.length === 0 ? (
-                        <div className="h-full flex items-center justify-center opacity-30 italic">
+                        <div className="h-96 flex items-center justify-center opacity-30 italic">
                             [ Nenhum log correspondente encontrado no buffer ]
                         </div>
-                    ) : filteredLogs.map((log, i) => (
-                        <div key={i} className={`flex gap-4 border-l-2 pl-3 py-1 mb-1 transition-colors hover:bg-white/5 ${
-                            log.level === 'error' ? 'border-red-500 text-red-400' :
-                            log.level === 'warn' ? 'border-amber-500 text-amber-300' :
-                            'border-emerald-500 text-emerald-400'
-                        }`}>
-                            <span className="text-muted-foreground whitespace-nowrap opacity-50 shrink-0">
-                                {new Date(log.created_at).toLocaleString('pt-BR')}
-                            </span>
-                            <span className={`uppercase font-black text-[10px] w-12 shrink-0 ${
-                                log.level === 'error' ? 'text-red-500' : 
-                                log.level === 'warn' ? 'text-amber-500' : 
-                                'text-emerald-500'
-                            }`}>
-                                {log.level}
-                            </span>
-                            <span className="text-white/90">
-                                {log.message}
-                            </span>
-                        </div>
-                    ))}
-                    <div className="flex items-center gap-2 text-primary/40 mt-4 border-t border-primary/5 pt-4">
+                    ) : (
+                      <table className="w-full">
+                        <thead className="bg-slate-50 border-b border-slate-100 italic text-slate-400 text-[11px] uppercase">
+                          <tr>
+                            <th className="px-4 py-2 text-left font-medium w-48">Timestamp</th>
+                            <th className="px-4 py-2 text-left font-medium w-24">Nível</th>
+                            <th className="px-4 py-2 text-left font-medium">Mensagem</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-50">
+                          {filteredLogs.map((log, i) => (
+                              <tr key={i} className="hover:bg-slate-50/50 transition-colors">
+                                  <td className="px-4 py-2 text-slate-400 whitespace-nowrap text-[11px]">
+                                      {new Date(log.created_at).toLocaleString('pt-BR')}
+                                  </td>
+                                  <td className="px-4 py-2 capitalize">
+                                      <Badge variant="outline" className={`text-[9px] font-black uppercase tracking-tighter ${
+                                          log.level === 'error' ? 'border-red-200 text-red-600 bg-red-50' :
+                                          log.level === 'warn' ? 'border-amber-200 text-amber-600 bg-amber-50' :
+                                          'border-emerald-200 text-emerald-600 bg-emerald-50'
+                                      }`}>
+                                          {log.level}
+                                      </Badge>
+                                  </td>
+                                  <td className="px-4 py-2 text-slate-700 font-medium">
+                                      {log.message}
+                                  </td>
+                              </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                    <div className="flex items-center gap-2 text-slate-300 p-6 border-t border-slate-50">
                         <Clock className="h-3 w-3 animate-pulse" />
-                        <span>Aguardando novos eventos...</span>
+                        <span className="text-[11px] font-bold uppercase tracking-widest">Aguardando novos eventos...</span>
                     </div>
                 </div>
             </CardContent>

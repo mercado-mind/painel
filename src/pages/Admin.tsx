@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
-import { apiPost, apiRequest, apiGet } from "@/lib/api";
+import { apiPost, apiRequest, apiGet, apiPut, apiDelete } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -128,11 +128,29 @@ export default function Admin() {
     }
   };
 
-  const toggleUserStatus = async (user: any) => {
+  const handleUpdateUser = async (user: any, updates: any) => {
     try {
-      toast({ title: "Status alterado", description: `Acesso de ${user.name} foi ${user.is_active ? 'desativado' : 'ativado'}.` });
-    } catch (err) {
-      toast({ title: "Erro", description: "Falha ao mudar status" });
+      const data = await apiPut('/api/auth/update-user', {
+        user_id: user.id || user.user_id,
+        ...updates
+      });
+      if (data.error) throw new Error(data.error);
+      toast({ title: "Sucesso", description: "Usuário atualizado com sucesso!" });
+      loadData();
+    } catch (err: any) {
+      toast({ title: "Erro", description: err.message, variant: "destructive" });
+    }
+  };
+
+  const handleDeleteUser = async (user: any) => {
+    if (!confirm(`Tem certeza que deseja excluir permanentemente o usuário ${user.name}? Esta ação não pode ser desfeita.`)) return;
+    try {
+      const data = await apiDelete('/api/auth/delete-client', { owner_id: user.id || user.user_id });
+      if (data.error) throw new Error(data.error);
+      toast({ title: "Excluído", description: "Usuário removido com sucesso." });
+      loadData();
+    } catch (err: any) {
+      toast({ title: "Erro", description: err.message, variant: "destructive" });
     }
   };
 
@@ -147,15 +165,15 @@ export default function Admin() {
   });
 
   const getRoleBadge = (role: string) => {
-    if (role === 'admin') return <Badge variant="destructive" className="text-xs">Admin</Badge>;
-    if (role === 'funcionario') return <Badge variant="secondary" className="text-xs">Funcionário</Badge>;
-    return <Badge variant="outline" className="text-xs">Cliente</Badge>;
+    if (role === 'admin') return <Badge variant="destructive" className="text-[10px] font-bold uppercase">Admin</Badge>;
+    if (role === 'funcionario') return <Badge variant="secondary" className="text-[10px] font-bold uppercase">Staff</Badge>;
+    return <Badge variant="outline" className="text-[10px] font-bold uppercase border-blue-200 text-blue-700 bg-blue-50">Cliente</Badge>;
   };
 
   const getTierBadge = (tier: string) => {
-    if (tier === 'pro') return <Badge className="bg-amber-500/10 text-amber-600 border-amber-500/30 text-xs">{tier.toUpperCase()}</Badge>;
-    if (tier === 'full') return <Badge className="bg-purple-500/10 text-purple-600 border-purple-500/30 text-xs">{tier.toUpperCase()}</Badge>;
-    return <Badge variant="outline" className="text-xs text-muted-foreground">Free</Badge>;
+    if (tier === 'pro') return <Badge className="bg-amber-100 text-amber-700 border-amber-200 text-[10px] font-bold uppercase">{tier}</Badge>;
+    if (tier === 'full') return <Badge className="bg-purple-100 text-purple-700 border-purple-200 text-[10px] font-bold uppercase">{tier}</Badge>;
+    return <Badge variant="outline" className="text-[10px] font-bold uppercase text-slate-400 bg-slate-50">Free</Badge>;
   };
 
   if (authLoading) return (
@@ -165,110 +183,151 @@ export default function Admin() {
   );
 
   return (
-    <main className="flex-1 p-6 overflow-auto">
+    <main className="flex-1 p-6 overflow-auto bg-slate-50/50">
       {/* Header */}
-      <div className="mb-6 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <Users className="h-5 w-5 text-primary" />
-          <h1 className="text-lg font-bold">Gestão de Usuários</h1>
+      <div className="mb-8 flex items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-[#124675] tracking-tight flex items-center gap-3">
+            <Users className="h-6 w-6 text-primary" />
+            Gestão de Usuários
+          </h1>
+          <p className="text-sm text-slate-500 mt-1">Administre acessos e permissões do sistema</p>
         </div>
-        <Button onClick={() => setShowCreateDialog(true)} size="sm">
+        <Button onClick={() => setShowCreateDialog(true)} className="bg-[#124675] hover:bg-[#0d3458]">
           <UserPlus className="mr-2 h-4 w-4" />
           Novo Usuário
         </Button>
       </div>
 
       {/* Filtros */}
-      <div className="flex flex-col sm:flex-row gap-3 mb-5">
+      <div className="flex flex-col sm:flex-row gap-3 mb-6">
         <div className="relative flex-1">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
           <Input
             placeholder="Buscar por nome ou e-mail..."
-            className="pl-9"
+            className="pl-9 bg-white border-slate-200"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
           />
         </div>
-        <Tabs value={activeTab} onValueChange={setActiveTab}>
-          <TabsList>
-            <TabsTrigger value="all">Todos</TabsTrigger>
-            <TabsTrigger value="funcionario">Funcionários</TabsTrigger>
-            <TabsTrigger value="cliente">Clientes</TabsTrigger>
-          </TabsList>
-        </Tabs>
+        <div className="bg-slate-100 p-1 rounded-lg border border-slate-200">
+          {["all", "funcionario", "cliente"].map((tab) => (
+            <Button
+              key={tab}
+              variant={activeTab === tab ? "default" : "ghost"}
+              size="sm"
+              onClick={() => setActiveTab(tab)}
+              className={`text-[11px] uppercase font-bold h-8 px-4 ${
+                activeTab === tab ? "bg-white text-[#124675] shadow-sm hover:bg-white" : "text-slate-500 hover:bg-slate-200"
+              }`}
+            >
+              {tab === "all" ? "Todos" : tab === "funcionario" ? "Equipe" : "Clientes"}
+            </Button>
+          ))}
+        </div>
       </div>
 
       {/* Tabela */}
-      <Card>
-        <CardContent className="p-0">
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+      <Card className="shadow-sm border-slate-200/60 overflow-hidden">
+        <CardContent className="p-0 bg-white">
+          <div className="overflow-x-auto text-[13px]">
+            <table className="w-full">
               <thead>
-                <tr className="border-b bg-muted/50 text-muted-foreground text-xs uppercase tracking-wide">
-                  <th className="px-4 py-3 text-left font-medium">Usuário</th>
-                  <th className="px-4 py-3 text-left font-medium">Cargo</th>
-                  <th className="px-4 py-3 text-left font-medium">Plano</th>
-                  <th className="px-4 py-3 text-left font-medium">Status</th>
-                  <th className="px-4 py-3 text-right font-medium">Ações</th>
+                <tr className="border-b bg-slate-50 text-slate-500 text-[11px] uppercase tracking-wider">
+                  <th className="px-6 py-4 text-left font-bold">Usuário</th>
+                  <th className="px-6 py-4 text-left font-bold">Cargo</th>
+                  <th className="px-6 py-4 text-left font-bold">Plano</th>
+                  <th className="px-6 py-4 text-left font-bold">Status</th>
+                  <th className="px-6 py-4 text-right font-bold w-20">Ações</th>
                 </tr>
               </thead>
-              <tbody className="divide-y">
+              <tbody className="divide-y divide-slate-100">
                 {loading ? (
                   <tr>
-                    <td colSpan={5} className="p-12 text-center">
-                      <Loader2 className="animate-spin h-6 w-6 text-primary mx-auto" />
+                    <td colSpan={5} className="p-20 text-center">
+                      <div className="flex flex-col items-center gap-3 opacity-30">
+                        <Loader2 className="animate-spin h-8 w-8 text-primary" />
+                        <span className="text-xs font-bold uppercase">Carregando Usuários...</span>
+                      </div>
                     </td>
                   </tr>
                 ) : filteredUsers.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="p-12 text-center text-muted-foreground text-sm">
-                      Nenhum usuário encontrado.
+                    <td colSpan={5} className="p-20 text-center text-slate-400 italic">
+                      Nenhum usuário encontrado na base de dados.
                     </td>
                   </tr>
                 ) : filteredUsers.map((user) => (
-                  <tr key={user.id} className="hover:bg-muted/30 transition-colors">
-                    <td className="px-4 py-3">
+                  <tr key={user.id} className="hover:bg-slate-50/50 transition-colors">
+                    <td className="px-6 py-4">
                       <div className="flex items-center gap-3">
-                        <div className="h-8 w-8 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
-                          <span className="text-primary font-semibold text-xs">{(user.name || "S")[0].toUpperCase()}</span>
+                        <div className="h-9 w-9 rounded-full bg-blue-50 border border-blue-100 flex items-center justify-center shrink-0">
+                          <span className="text-blue-600 font-bold text-xs">{(user.name || "S")[0].toUpperCase()}</span>
                         </div>
                         <div>
-                          <p className="font-medium text-sm">{user.name || "Sem Nome"}</p>
-                          <p className="text-xs text-muted-foreground">{user.email}</p>
+                          <p className="font-bold text-slate-800">{user.name || "Sem Nome"}</p>
+                          <p className="text-[11px] text-slate-400 font-medium">{user.email}</p>
                         </div>
                       </div>
                     </td>
-                    <td className="px-4 py-3">{getRoleBadge(user.role)}</td>
-                    <td className="px-4 py-3">{getTierBadge(user.tier)}</td>
-                    <td className="px-4 py-3">
+                    <td className="px-6 py-4">{getRoleBadge(user.role)}</td>
+                    <td className="px-6 py-4">{getTierBadge(user.tier)}</td>
+                    <td className="px-6 py-4">
                       <div className="flex items-center gap-2">
-                        <div className={`h-2 w-2 rounded-full ${user.is_active ? 'bg-emerald-500' : 'bg-red-500'}`} />
-                        <span className={`text-xs font-medium ${user.is_active ? 'text-emerald-600' : 'text-red-500'}`}>
+                        <div className={`h-2 w-2 rounded-full ${user.is_active ? 'bg-emerald-500 animate-pulse' : 'bg-red-400'}`} />
+                        <span className={`text-[11px] font-bold uppercase tracking-tight ${user.is_active ? 'text-emerald-600' : 'text-red-500'}`}>
                           {user.is_active ? 'Ativo' : 'Bloqueado'}
                         </span>
                       </div>
                     </td>
-                    <td className="px-4 py-3 text-right">
+                    <td className="px-6 py-4 text-right">
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="icon" className="h-8 w-8">
-                            <MoreVertical className="h-4 w-4" />
+                          <Button variant="ghost" size="icon" className="h-8 w-8 hover:bg-slate-100">
+                            <MoreVertical className="h-4 w-4 text-slate-400" />
                           </Button>
                         </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuLabel className="text-xs text-muted-foreground">Ações</DropdownMenuLabel>
-                          <DropdownMenuItem
-                            onClick={() => toggleUserStatus(user)}
-                            className={user.is_active ? 'text-red-500 focus:text-red-500' : 'text-emerald-600 focus:text-emerald-600'}
-                          >
-                            {user.is_active
-                              ? <><UserX className="h-4 w-4 mr-2" /> Revogar Acesso</>
-                              : <><UserCheck className="h-4 w-4 mr-2" /> Conceder Acesso</>
-                            }
+                        <DropdownMenuContent align="end" className="w-48">
+                          <DropdownMenuLabel className="text-[10px] font-bold uppercase text-slate-400 px-3 py-2">Administrar</DropdownMenuLabel>
+                          
+                          <DropdownMenuItem onClick={() => handleUpdateUser(user, { is_active: !user.is_active })} className="text-xs font-medium cursor-pointer">
+                            {user.is_active ? <UserX className="h-3.5 w-3.5 mr-2 text-red-500" /> : <UserCheck className="h-3.5 w-3.5 mr-2 text-emerald-500" />}
+                            {user.is_active ? 'Bloquear Acesso' : 'Ativar Acesso'}
                           </DropdownMenuItem>
+
                           <DropdownMenuSeparator />
-                          <DropdownMenuItem className="text-red-500 focus:text-red-500">
-                            <Trash2 className="h-4 w-4 mr-2" /> Deletar Usuário
+                          
+                          <DropdownMenuLabel className="text-[10px] font-bold uppercase text-slate-400 px-3 py-2">Alterar Cargo</DropdownMenuLabel>
+                          {['admin', 'funcionario', 'cliente'].map((r) => (
+                            <DropdownMenuItem 
+                              key={r} 
+                              disabled={user.role === r}
+                              onClick={() => handleUpdateUser(user, { role: r })}
+                              className="text-xs font-medium cursor-pointer"
+                            >
+                              <Shield className={`h-3.5 w-3.5 mr-2 ${user.role === r ? 'text-blue-500' : 'text-slate-400'}`} />
+                              {r.charAt(0).toUpperCase() + r.slice(1)}
+                            </DropdownMenuItem>
+                          ))}
+
+                          <DropdownMenuSeparator />
+                          
+                          <DropdownMenuLabel className="text-[10px] font-bold uppercase text-slate-400 px-3 py-2">Alterar Plano</DropdownMenuLabel>
+                          {['free', 'pro', 'full'].map((t) => (
+                            <DropdownMenuItem 
+                              key={t} 
+                              disabled={user.tier === t}
+                              onClick={() => handleUpdateUser(user, { tier: t })}
+                              className="text-xs font-medium cursor-pointer"
+                            >
+                              <Zap className={`h-3.5 w-3.5 mr-2 ${user.tier === t ? 'text-amber-500' : 'text-slate-400'}`} />
+                              Plano {t.toUpperCase()}
+                            </DropdownMenuItem>
+                          ))}
+
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem onClick={() => handleDeleteUser(user)} className="text-xs font-medium text-red-600 focus:text-red-600 cursor-pointer">
+                            <Trash2 className="h-3.5 w-3.5 mr-2" /> Deletar Usuário
                           </DropdownMenuItem>
                         </DropdownMenuContent>
                       </DropdownMenu>

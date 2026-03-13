@@ -1099,4 +1099,55 @@ export class AuthController {
             return res.status(500).json({ error: error.message || "Erro interno ao processar exclusão" });
         }
     }
+
+    // PUT /api/auth/update-user (Generic)
+    async updateUser(req: AuthenticatedRequest, res: Response) {
+        try {
+            const executor = req.user;
+            if (!executor) return res.status(401).json({ error: 'Unauthorized' });
+
+            const { data: executorRole } = await supabase.from('user_roles').select('role').eq('user_id', executor.id).single();
+            if (executorRole?.role !== 'admin') return res.status(403).json({ error: 'Forbidden: Admin access required' });
+
+            const { user_id, role, is_active, tier, name } = req.body;
+            if (!user_id) return res.status(400).json({ error: 'user_id é obrigatório' });
+
+            console.log(`[UpdateUser] Updating user ${user_id} by admin ${executor.id}`);
+
+            // 1. Update user_roles
+            const roleUpdates: any = {};
+            if (role !== undefined) roleUpdates.role = role;
+            if (is_active !== undefined) roleUpdates.is_active = is_active;
+            if (name !== undefined) roleUpdates.user_name = name;
+
+            if (Object.keys(roleUpdates).length > 0) {
+                const { error: roleError } = await supabase
+                    .from('user_roles')
+                    .update(roleUpdates)
+                    .eq('user_id', user_id);
+                if (roleError) throw roleError;
+            }
+
+            // 2. Update tier in subscriptions
+            if (tier !== undefined) {
+                const { data: existingSub } = await (supabase.from('subscriptions' as any) as any)
+                    .select('id')
+                    .eq('user_id', user_id)
+                    .maybeSingle();
+
+                if (existingSub) {
+                    await (supabase.from('subscriptions' as any) as any).update({ tier }).eq('id', existingSub.id);
+                } else {
+                    await (supabase.from('subscriptions' as any) as any).insert({ user_id, tier, status: 'active' });
+                }
+            }
+
+            logSystemEvent('info', `Usuário ${user_id} atualizado por admin ${executor.id}`, { updates: req.body });
+
+            return res.json({ success: true, message: 'Usuário atualizado com sucesso' });
+        } catch (error: any) {
+            console.error("[UpdateUser] Error:", error);
+            res.status(500).json({ error: error.message });
+        }
+    }
 }

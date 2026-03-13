@@ -12,7 +12,8 @@ import {
   Users,
   LogOut,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  Megaphone
 } from "lucide-react";
 import { NavLink, useLocation } from "react-router-dom";
 import {
@@ -41,7 +42,7 @@ const allItems = [
   { title: "Dashboard Admin", url: "/admin-dashboard", icon: LayoutDashboard, value: "admin_dashboard", roles: ["admin"] },
   { title: "Gestão de Usuários", url: "/admin", icon: Users, value: "admin_users", roles: ["admin"] },
   { title: "Monitor de Backend", url: "/admin-logs", icon: Activity, value: "admin_logs", roles: ["admin"] },
-  { title: "Comunicados", url: "/admin-announcements", icon: DollarSign, value: "admin_announcements", roles: ["admin"] },
+  { title: "Comunicados", url: "/admin-announcements", icon: Megaphone, value: "admin_announcements", roles: ["admin"] },
   
   // Employee Exclusive Items
   { title: "Anúncios", url: "/?tab=operador", icon: Package, value: "operador", roles: ["funcionario"] },
@@ -118,13 +119,12 @@ export function AppSidebar() {
       className={cn(
         "border-r transition-all duration-300",
         isCollapsed ? "w-16" : "w-64",
-        role === "admin" ? "admin-theme bg-background text-foreground border-border/50" : "bg-[#124675] text-slate-100"
+        "border-white/5"
       )}
       collapsible="icon"
     >
       <SidebarHeader className={cn(
-        "border-none pt-6 px-4",
-        role === "admin" ? "admin-theme bg-background" : "bg-[#124675]"
+        "border-none pt-6 px-4"
       )}>
         <div className="flex items-center justify-between">
           <div className={cn(
@@ -135,10 +135,9 @@ export function AppSidebar() {
               <img src="/favicon.png" alt="Mercado Mind" className="h-full w-full object-contain" />
             </div>
             <span className={cn(
-              "font-black text-lg tracking-tighter whitespace-nowrap",
-              role === "admin" ? "text-primary" : "text-white"
+              "font-black text-lg tracking-tighter whitespace-nowrap text-white"
             )}>
-              Mercado <span className={role === "admin" ? "text-foreground" : "text-blue-300"}>Mind</span>
+              Mercado <span className="text-blue-300">Mind</span>
             </span>
           </div>
 
@@ -147,8 +146,7 @@ export function AppSidebar() {
             size="icon"
             onClick={toggleSidebar}
             className={cn(
-              "h-8 w-8 ml-auto",
-              role === "admin" ? "text-primary hover:bg-primary/10" : "text-white hover:bg-white/10"
+              "h-8 w-8 ml-auto text-white hover:bg-white/10"
             )}
           >
             {isCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
@@ -171,8 +169,7 @@ export function AppSidebar() {
       </SidebarHeader>
 
       <SidebarContent className={cn(
-        "border-none pt-4",
-        role === "admin" ? "admin-theme bg-background" : "bg-[#124675]"
+        "border-none pt-4"
       )}>
         <SidebarGroup>
           <SidebarGroupContent>
@@ -187,12 +184,12 @@ export function AppSidebar() {
                       className={cn(
                         "flex items-center gap-3 px-3 py-5 rounded-xl transition-all duration-200",
                         active
-                          ? (role === "admin" ? "bg-primary text-primary-foreground shadow-[var(--glow-cyan)]" : "bg-white text-[#124675] shadow-lg")
+                          ? "bg-white text-[#124675] shadow-lg hover:bg-white hover:text-[#124675]"
                           : "text-slate-300 hover:bg-white/5 hover:text-white"
                       )}
                     >
                       <NavLink to={item.url} className="w-full">
-                        <item.icon className={cn("h-5 w-5", active ? (role === "admin" ? "text-primary-foreground" : "text-[#124675]") : "text-slate-300")} />
+                        <item.icon className={cn("h-5 w-5", active ? "text-[#124675]" : "text-slate-300")} />
                         {!isCollapsed && (
                           <span className="font-bold text-[13px] tracking-tight">
                             {item.title}
@@ -209,8 +206,7 @@ export function AppSidebar() {
       </SidebarContent>
 
       <SidebarFooter className={cn(
-        "border-none p-4",
-        role === "admin" ? "admin-theme bg-background" : "bg-[#124675]"
+        "border-none p-4"
       )}>
         <SidebarMenu>
           <SidebarMenuItem>
