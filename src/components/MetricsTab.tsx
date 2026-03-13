@@ -16,7 +16,7 @@ import {
     Area
 } from "recharts";
 import { getMLMetrics, MLMetricsData, MLAd, getMLAdsMetrics } from "@/services/metricsService";
-import { useMetricsCache, useAdsMetricsCache, usePlanKpisCache } from "@/hooks/useMetricsCache";
+import { useRangeMetricsCache, useAdsMetricsCache, usePlanKpisCache } from "@/hooks/useMetricsCache";
 import { apiGet } from "@/lib/api";
 import {
     Table,
@@ -77,7 +77,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
     const [selectedCampaign, setSelectedCampaign] = useState<string | null>(null);
 
     // Using new Cache Hooks
-    const { data, isLoading: loading, refetch: refetchMetrics } = useMetricsCache(
+    const { data, isLoading: loading, refetch: refetchMetrics } = useRangeMetricsCache(
         dateRange.start,
         dateRange.end,
         ownerId || null,

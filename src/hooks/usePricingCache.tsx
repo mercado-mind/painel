@@ -113,24 +113,30 @@ export const usePricingCache = (userId: string | null, roleData: any, enabled: b
       };
 
       // Store in localStorage for faster subsequent loads
-      localStorage.setItem(`pricing_cache_${userId}`, JSON.stringify(result));
+      localStorage.setItem(`pricing_cache_${userId}_${linkedOwnerId}`, JSON.stringify(result));
 
       return result;
     },
     initialData: () => {
       if (typeof window === 'undefined') return undefined;
-      const cached = localStorage.getItem(`pricing_cache_${userId}`);
-      if (cached) {
-        try {
-          return JSON.parse(cached);
-        } catch (e) {
-          return undefined;
+      // Note: we can't easily get linkedOwnerId here as it's computed in the queryFn
+      // So we'll try to find any cache for this user as a fallback, 
+      // but ideally we should match the current ownerId.
+      const currentLinkedOwnerId = ownerId || (roleData?.linked_owner_id as string);
+      if (currentLinkedOwnerId) {
+        const cached = localStorage.getItem(`pricing_cache_${userId}_${currentLinkedOwnerId}`);
+        if (cached) {
+          try {
+            return JSON.parse(cached);
+          } catch (e) {
+            return undefined;
+          }
         }
       }
       return undefined;
     },
     enabled: enabled && !!userId && (!!ownerId || role === "cliente" || role === "cliente_saas"),
-    staleTime: 5 * 60 * 1000, // 5 minutes fresh
+    staleTime: 15 * 60 * 1000, // 15 minutes fresh
     gcTime: 60 * 60 * 1000, // 60 minutes
     retry: 1,
   });

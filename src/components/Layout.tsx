@@ -19,7 +19,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
     // Protection and Redirect logic
     useEffect(() => {
-        console.log("[Layout] Redirection check:", { loading, role, path: location.pathname });
         if (!loading && role) {
             const currentPath = location.pathname;
 

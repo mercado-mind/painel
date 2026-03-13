@@ -18,7 +18,7 @@ export const useRobotAlertsCache = (userId: string | null, role: string | null, 
             }
         },
         enabled: enabled && !!userId,
-        staleTime: 5 * 60 * 1000, // 5 minutes cache
+        staleTime: 15 * 60 * 1000, // 15 minutes cache
         gcTime: 15 * 60 * 1000,
     });
 

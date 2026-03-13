@@ -113,24 +113,9 @@ export default function ClientePricing() {
   };
 
 
-  const [listings, setListings] = useState<ListingItem[]>(() => {
-    try {
-      const cached = localStorage.getItem(`pricing_cache_${user?.id}`);
-      return cached ? JSON.parse(cached).listings : [];
-    } catch { return []; }
-  });
-  const [currentAccount, setCurrentAccount] = useState<any>(() => {
-    try {
-      const cached = localStorage.getItem(`pricing_cache_${user?.id}`);
-      return cached ? JSON.parse(cached).currentAccount : null;
-    } catch { return null; }
-  });
-  const [isInitialLoad, setIsInitialLoad] = useState(() => {
-    try {
-      const cached = localStorage.getItem(`pricing_cache_${user?.id}`);
-      return !cached;
-    } catch { return true; }
-  });
+  const [listings, setListings] = useState<ListingItem[]>([]);
+  const [currentAccount, setCurrentAccount] = useState<any>(null);
+  const [isInitialLoad, setIsInitialLoad] = useState(true);
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
 
   // Pricing dialog states
@@ -154,12 +139,7 @@ export default function ClientePricing() {
   const [skuLoading, setSkuLoading] = useState(false);
 
   // Saved pricing data from DB
-  const [itemPricingData, setItemPricingData] = useState<Record<string, any>>(() => {
-    try {
-      const cached = localStorage.getItem(`pricing_cache_${user?.id}`);
-      return cached ? JSON.parse(cached).itemPricingData : {};
-    } catch { return {}; }
-  });
+  const [itemPricingData, setItemPricingData] = useState<Record<string, any>>({});
 
   // Inline price editing
   const [editingPriceItemId, setEditingPriceItemId] = useState<string | null>(null);
@@ -191,16 +171,16 @@ export default function ClientePricing() {
     }
   }, [syncStatus?.status, queryClient]);
 
-  // Only clientes can access pricing
+  // Only clientes, admins and employees can access pricing
   useEffect(() => {
-    if (!authLoading && role !== "cliente" && role !== "cliente_saas") {
+    if (!authLoading && role !== "cliente" && role !== "cliente_saas" && role !== "admin" && role !== "funcionario") {
       navigate("/");
     }
   }, [authLoading, role, navigate]);
 
   // Load data from cache
   useEffect(() => {
-    if ((role === "cliente" || role === "cliente_saas") && pricingData) {
+    if (pricingData) {
       setListings(pricingData.listings);
       setLinkedOwnerId(pricingData.linkedOwnerId);
       setCurrentAccount(pricingData.currentAccount);

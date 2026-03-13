@@ -1,59 +1,71 @@
 import { useQuery } from "@tanstack/react-query";
-import { getMLMetrics, MLMetricsData, MLAd, getMLAdsMetrics } from "@/services/metricsService";
+import { getMLMetrics, getMLAdsMetrics } from "@/services/metricsService";
 import { apiGet } from "@/lib/api";
 
-export const useMetricsCache = (
-    dateFrom: string,
-    dateTo: string,
-    ownerId: string | null,
-    enabled: boolean = true
-) => {
+// 1. Hook for "Today's Metrics" (Overview Cards)
+export const useMetricsCache = (linkedOwnerId: string | null, enabled: boolean = true) => {
     return useQuery({
-        queryKey: ["mlMetrics", ownerId, dateFrom, dateTo],
-        queryFn: async (): Promise<MLMetricsData> => {
-            if (!ownerId) throw new Error("Owner ID is required");
+        queryKey: ["metrics-today", linkedOwnerId],
+        queryFn: async () => {
+            if (!linkedOwnerId) return { cost: 0, revenue: 0 };
+            
+            try {
+                const today = new Date().toISOString().split("T")[0];
+                const data = await getMLMetrics(today, today, linkedOwnerId);
+                return {
+                    cost: data?.summary?.cost ?? 0,
+                    revenue: data?.summary?.total_amount ?? 0
+                };
+            } catch (error) {
+                console.error("Error fetching metrics-today:", error);
+                return { cost: 0, revenue: 0 };
+            }
+        },
+        enabled: enabled && !!linkedOwnerId,
+        staleTime: 15 * 60 * 1000, // 15 minutes
+        gcTime: 30 * 60 * 1000,
+    });
+};
+
+// 2. Hook for Range Metrics (Charts & Campaigns) - Used in MetricsTab
+export const useRangeMetricsCache = (dateFrom: string, dateTo: string, ownerId: string | null, enabled: boolean = true) => {
+    return useQuery({
+        queryKey: ["metrics-range", dateFrom, dateTo, ownerId],
+        queryFn: async () => {
+            if (!ownerId) return null;
             return getMLMetrics(dateFrom, dateTo, ownerId);
         },
         enabled: enabled && !!ownerId && !!dateFrom && !!dateTo,
-        staleTime: 15 * 60 * 1000, // 15 minutes
+        staleTime: 15 * 60 * 1000,
         gcTime: 30 * 60 * 1000,
     });
 };
 
-export const useAdsMetricsCache = (
-    dateFrom: string,
-    dateTo: string,
-    ownerId: string | null,
-    campaignId: string | null,
-    enabled: boolean = true
-) => {
+// 3. Hook for Ads Metrics (Table) - Used in MetricsTab
+export const useAdsMetricsCache = (dateFrom: string, dateTo: string, ownerId: string | null, campaignId: string | null, enabled: boolean = true) => {
     return useQuery({
-        queryKey: ["mlAdsMetrics", ownerId, campaignId, dateFrom, dateTo],
-        queryFn: async (): Promise<MLAd[]> => {
-            if (!ownerId) throw new Error("Owner ID is required");
+        queryKey: ["metrics-ads", dateFrom, dateTo, ownerId, campaignId],
+        queryFn: async () => {
+            if (!ownerId) return [];
             return getMLAdsMetrics(dateFrom, dateTo, ownerId, campaignId || undefined);
         },
-        enabled: enabled && !!ownerId && !!campaignId && !!dateFrom && !!dateTo,
-        staleTime: 15 * 60 * 1000, // 15 minutes
+        enabled: enabled && !!ownerId && !!dateFrom && !!dateTo,
+        staleTime: 15 * 60 * 1000,
         gcTime: 30 * 60 * 1000,
     });
 };
 
+// 4. Hook for Plan KPIs
 export const usePlanKpisCache = (ownerId: string | null, enabled: boolean = true) => {
     return useQuery({
-        queryKey: ["planKpis", ownerId],
+        queryKey: ["plan-kpis", ownerId],
         queryFn: async () => {
             if (!ownerId) return null;
-            try {
-                const kpiData = await apiGet(`/api/plans-action/kpis?owner_id=${ownerId}`);
-                return kpiData;
-            } catch (error) {
-                console.warn("Erro ao buscar KPIs do plano:", error);
-                return null;
-            }
+            const res = await apiGet(`/api/plans/client-kpis?owner_id=${ownerId}`);
+            return res;
         },
-        enabled: enabled && !!ownerId && ownerId !== "todos",
-        staleTime: 15 * 60 * 1000, // 15 minutes
+        enabled: enabled && !!ownerId,
+        staleTime: 15 * 60 * 1000,
         gcTime: 30 * 60 * 1000,
     });
 };

@@ -5,8 +5,8 @@ import { usePricingCache } from "@/hooks/usePricingCache";
 import { useDashboardCache } from "@/hooks/useDashboardCache";
 import { useQualityCache, PendingAction, PendingBucket, PendingVariable } from "@/hooks/useQualityCache";
 import { useRobotAlertsCache } from "@/hooks/useRobotAlertsCache";
+import { useMetricsCache } from "@/hooks/useMetricsCache";
 import { apiGet } from "@/lib/api";
-import { getMLMetrics } from "@/services/metricsService";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -71,9 +71,10 @@ export default function ClienteOverview() {
     );
 
     // Today's metrics (ads investment & revenue)
-    const [todayCost, setTodayCost] = useState<number | null>(null);
-    const [todayRevenue, setTodayRevenue] = useState<number | null>(null);
-    const [metricsLoading, setMetricsLoading] = useState(false);
+    const { data: metricsData, isLoading: metricsLoading } = useMetricsCache(
+        pricingData?.linkedOwnerId || null,
+        role === "cliente" || role === "cliente_saas" || !!effectiveOwnerId
+    );
 
     // Quality alerts — items with pending improvements (using cache)
     const { data: pendingActions = [], isLoading: qualityLoading } = useQualityCache(
@@ -105,25 +106,6 @@ export default function ClienteOverview() {
         }
     }, [authLoading, role, navigate]);
 
-    useEffect(() => {
-        const fetchTodayMetrics = async () => {
-            if (!pricingData?.linkedOwnerId) return;
-            setMetricsLoading(true);
-            try {
-                const today = new Date().toISOString().split("T")[0];
-                const data = await getMLMetrics(today, today, pricingData.linkedOwnerId);
-                setTodayCost(data?.summary?.cost ?? 0);
-                setTodayRevenue(data?.summary?.total_amount ?? 0);
-            } catch (err) {
-                console.error("Erro ao buscar métricas do dia:", err);
-                setTodayCost(0);
-                setTodayRevenue(0);
-            }
-            setMetricsLoading(false);
-        };
-
-        fetchTodayMetrics();
-    }, [pricingData?.linkedOwnerId]);
 
     const handleLogout = async () => {
         await signOut();
@@ -139,7 +121,7 @@ export default function ClienteOverview() {
     const listings = pricingData?.listings || [];
     const stockThreshold = pricingData?.currentAccount?.low_stock_threshold ?? 5;
     const healthThreshold = pricingData?.currentAccount?.health_threshold ?? 60;
-    const lowStockItems = listings.filter((l) => (l.available_quantity || 0) < stockThreshold && l.status === "active");
+    const lowStockItems = listings.filter((l) => (Number(l.available_quantity) || 0) < stockThreshold && (l.status === "active" || l.status === "paused"));
 
     // Task counts from dashboard
     const tasks = dashboardData?.tasks || [];
@@ -210,7 +192,7 @@ export default function ClienteOverview() {
                                             <Loader2 className="h-5 w-5 animate-spin text-slate-300 my-1" />
                                         ) : (
                                             <p className="text-2xl font-black text-slate-900">
-                                                {todayCost !== null ? formatCurrency(todayCost) : '—'}
+                                                {metricsData && typeof metricsData.cost === 'number' ? formatCurrency(metricsData.cost) : 'R$ 0,00'}
                                             </p>
                                         )}
                                         <p className="text-xs font-medium text-slate-500 mt-0.5">Investimento em Ads</p>
@@ -232,7 +214,7 @@ export default function ClienteOverview() {
                                             <Loader2 className="h-5 w-5 animate-spin text-slate-300 my-1" />
                                         ) : (
                                             <p className="text-2xl font-black text-emerald-700">
-                                                {todayRevenue !== null ? formatCurrency(todayRevenue) : '—'}
+                                                {metricsData && typeof metricsData.revenue === 'number' ? formatCurrency(metricsData.revenue) : 'R$ 0,00'}
                                             </p>
                                         )}
                                         <p className="text-xs font-medium text-slate-500 mt-0.5">Receita em Ads</p>
