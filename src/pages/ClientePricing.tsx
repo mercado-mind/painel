@@ -670,10 +670,10 @@ export default function ClientePricing() {
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
 
         <div className="flex-1 flex flex-col">
-          <div className="border-b bg-card/50 backdrop-blur-sm sticky top-0 z-50 shadow-soft">
+          <div className="border-b bg-white sticky top-0 z-50 shadow-sm">
             <div className="px-6 py-4 flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <h1 className="text-xl font-bold">Meus Anúncios</h1>
+              <div>
+                <h1 className="text-2xl font-bold text-slate-900">Meus Anúncios</h1>
               </div>
               <div className="flex items-center gap-2">
                 <Button
@@ -681,14 +681,14 @@ export default function ClientePricing() {
                   size="sm"
                   onClick={handleManualSync}
                   disabled={pricingLoading || isSyncing}
-                  className="font-black h-9 bg-white border-blue-200 text-blue-700 hover:bg-blue-50 px-4"
+                  className="font-bold h-9 bg-white border-slate-200 text-slate-700 hover:bg-slate-50 px-4 gap-2"
                 >
                   {pricingLoading || isSyncing ? (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
-                    <RefreshCw className="mr-2 h-4 w-4" />
+                    <RefreshCw className="h-4 w-4" />
                   )}
-                  SINCRONIZAR
+                  Sincronizar
                 </Button>
               </div>
             </div>

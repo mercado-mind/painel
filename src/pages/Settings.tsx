@@ -303,640 +303,644 @@ export default function Settings() {
     }
 
     return (
-        <div className="flex-1 flex flex-col p-6 space-y-8 bg-slate-50/50 min-h-screen">
-            <div className="flex items-center justify-between">
-                <div>
-                    <h1 className="text-2xl font-bold text-slate-900">Configurações</h1>
-                    <p className="text-sm text-muted-foreground">Gerencie sua conta, integrações e faturamento</p>
+        <div className="flex-1 flex flex-col">
+            {/* Header */}
+            <div className="border-b bg-white sticky top-0 z-50 shadow-sm">
+                <div className="px-6 py-4 flex items-center justify-between">
+                    <div>
+                        <h1 className="text-2xl font-bold text-slate-900">Configurações</h1>
+                    </div>
                 </div>
             </div>
+            <div className="flex-1 p-6 space-y-8 bg-slate-50/50">
 
-            {/* Banner de Aviso de Pagamento Atrasado (CTO: Grace Period) */}
-            {billingInfo?.subscription?.status === 'past_due' && (
-                <div className="bg-red-50 border-l-4 border-red-500 p-4 rounded-r-xl flex items-center justify-between animate-in fade-in slide-in-from-top-4 duration-500">
-                    <div className="flex items-center gap-3">
-                        <AlertCircle className="h-5 w-5 text-red-600" />
-                        <div>
-                            <p className="text-red-800 font-bold">Problema no faturamento detectado!</p>
-                            <p className="text-red-700 text-sm">
-                                Tivemos um erro na sua última cobrança. Você tem <span className="font-bold underline">5 dias de carência</span> para regularizar antes do bloqueio total.
-                            </p>
+                {/* Banner de Aviso de Pagamento Atrasado (CTO: Grace Period) */}
+                {billingInfo?.subscription?.status === 'past_due' && (
+                    <div className="bg-red-50 border-l-4 border-red-500 p-4 rounded-r-xl flex items-center justify-between animate-in fade-in slide-in-from-top-4 duration-500">
+                        <div className="flex items-center gap-3">
+                            <AlertCircle className="h-5 w-5 text-red-600" />
+                            <div>
+                                <p className="text-red-800 font-bold">Problema no faturamento detectado!</p>
+                                <p className="text-red-700 text-sm">
+                                    Tivemos um erro na sua última cobrança. Você tem <span className="font-bold underline">5 dias de carência</span> para regularizar antes do bloqueio total.
+                                </p>
+                            </div>
                         </div>
+                        <Button
+                            variant="destructive"
+                            size="sm"
+                            className="font-bold"
+                            onClick={() => setIsUpdatingCard(true)}
+                        >
+                            Atualizar Cartão
+                        </Button>
                     </div>
-                    <Button
-                        variant="destructive"
-                        size="sm"
-                        className="font-bold"
-                        onClick={() => setIsUpdatingCard(true)}
-                    >
-                        Atualizar Cartão
-                    </Button>
-                </div>
-            )}
+                )}
 
-            <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-                <TabsList className="bg-white border p-1 rounded-xl w-fit">
-                    <TabsTrigger value="geral" className="rounded-lg px-6 py-2.5 data-[state=active]:bg-slate-900 data-[state=active]:text-white transition-all">
-                        <SettingsIcon className="h-4 w-4 mr-2" />
-                        Geral
-                    </TabsTrigger>
-                    {tier !== 'full' && (
-                        <TabsTrigger value="faturamento" className="rounded-lg px-6 py-2.5 data-[state=active]:bg-slate-900 data-[state=active]:text-white transition-all">
-                            <Receipt className="h-4 w-4 mr-2" />
-                            Faturamento
+                <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
+                    <TabsList className="bg-white border p-1 rounded-xl w-fit">
+                        <TabsTrigger value="geral" className="rounded-lg px-6 py-2.5 data-[state=active]:bg-slate-900 data-[state=active]:text-white transition-all">
+                            <SettingsIcon className="h-4 w-4 mr-2" />
+                            Geral
                         </TabsTrigger>
-                    )}
-                </TabsList>
+                        {tier !== 'full' && (
+                            <TabsTrigger value="faturamento" className="rounded-lg px-6 py-2.5 data-[state=active]:bg-slate-900 data-[state=active]:text-white transition-all">
+                                <Receipt className="h-4 w-4 mr-2" />
+                                Faturamento
+                            </TabsTrigger>
+                        )}
+                    </TabsList>
 
-                <TabsContent value="geral" className="space-y-8 max-w-5xl outline-none">
-                    {/* Perfil do Usuário */}
-                    <Card className="border-none shadow-sm overflow-hidden">
-                        <CardHeader className="bg-white border-b pb-4">
-                            <div className="flex items-center gap-2">
-                                <div className="p-2 bg-blue-50 rounded-lg">
-                                    <User className="h-5 w-5 text-blue-600" />
-                                </div>
-                                <div>
-                                    <CardTitle className="text-lg">Perfil do Usuário</CardTitle>
-                                    <CardDescription>Suas informações de acesso</CardDescription>
-                                </div>
-                            </div>
-                        </CardHeader>
-                        <CardContent className="p-6 space-y-4">
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                <div className="space-y-1.5">
-                                    <Label className="text-slate-500 text-xs font-bold uppercase">E-mail</Label>
-                                    <Input value={user?.email || ""} disabled className="bg-slate-50 border-slate-200" />
-                                </div>
-                                <div className="space-y-1.5">
-                                    <Label className="text-slate-500 text-xs font-bold uppercase">ID do Usuário</Label>
-                                    <Input value={user?.id || ""} disabled className="bg-slate-50 border-slate-200" />
-                                </div>
-                            </div>
-                        </CardContent>
-                    </Card>
-
-                    {/* Resumo do Plano */}
-                    <Card className="border-none shadow-sm overflow-hidden">
-                        <CardHeader className="bg-white border-b pb-4">
-                            <div className="flex items-center gap-2">
-                                <div className="p-2 bg-purple-50 rounded-lg">
-                                    <CardIcon className="h-5 w-5 text-purple-600" />
-                                </div>
-                                <div>
-                                    <CardTitle className="text-lg">Resumo do Plano</CardTitle>
-                                    <CardDescription>Detalhes da sua assinatura atual</CardDescription>
-                                </div>
-                            </div>
-                        </CardHeader>
-                        <CardContent className="p-6">
-                            <div className="flex items-center justify-between p-6 rounded-2xl bg-gradient-to-r from-slate-900 to-slate-800 text-white shadow-xl">
-                                <div className="space-y-2">
-                                    <div className="flex items-center gap-2">
-                                        <ShieldCheck className="h-5 w-5 text-blue-400" />
-                                        <span className="text-sm font-bold uppercase tracking-widest text-slate-400">Plano Atual</span>
+                    <TabsContent value="geral" className="space-y-8 max-w-5xl outline-none">
+                        {/* Perfil do Usuário */}
+                        <Card className="border-none shadow-sm overflow-hidden">
+                            <CardHeader className="bg-white border-b pb-4">
+                                <div className="flex items-center gap-2">
+                                    <div className="p-2 bg-blue-50 rounded-lg">
+                                        <User className="h-5 w-5 text-blue-600" />
                                     </div>
-                                    <h3 className="text-3xl font-black">{tier === 'free' ? 'Plano Free' : tier === 'full' ? 'Plano Gestão' : 'Plano Pro'}</h3>
-                                    <p className="text-slate-400 text-sm max-w-md">
-                                        {tier === 'free'
-                                            ? 'Você está no plano gratuito com limites de acesso a tarefas e planos de ação.'
-                                            : tier === 'full'
-                                                ? 'Você é um cliente da nossa gestão e tem acesso total as ferramentas.'
-                                                : 'Você tem acesso ilimitado a todas as ferramentas de gestão e automação.'}
-                                    </p>
+                                    <div>
+                                        <CardTitle className="text-lg">Perfil do Usuário</CardTitle>
+                                        <CardDescription>Suas informações de acesso</CardDescription>
+                                    </div>
                                 </div>
-                                <Badge className={`px-4 py-2 text-sm font-black uppercase tracking-tighter shadow-lg ${tier === 'free' ? 'bg-slate-700 text-slate-100' : 'bg-emerald-500 text-white border-none'}`}>
-                                    {tier === 'free' ? 'LIMITADO' : 'ATIVO'}
-                                </Badge>
-                            </div>
-                        </CardContent>
-                    </Card>
-
-                    {/* Status da Integração e Alíquota */}
-                    <Card className="border-none shadow-sm overflow-hidden">
-                        <CardHeader className="bg-white border-b pb-4">
-                            <div className="flex items-center gap-2">
-                                <div className="p-2 bg-orange-50 rounded-lg">
-                                    <Link className="h-5 w-5 text-orange-600" />
+                            </CardHeader>
+                            <CardContent className="p-6 space-y-4">
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    <div className="space-y-1.5">
+                                        <Label className="text-slate-500 text-xs font-bold uppercase">E-mail</Label>
+                                        <Input value={user?.email || ""} disabled className="bg-slate-50 border-slate-200" />
+                                    </div>
+                                    <div className="space-y-1.5">
+                                        <Label className="text-slate-500 text-xs font-bold uppercase">ID do Usuário</Label>
+                                        <Input value={user?.id || ""} disabled className="bg-slate-50 border-slate-200" />
+                                    </div>
                                 </div>
-                                <div>
-                                    <CardTitle className="text-lg">Integração Mercado Livre</CardTitle>
-                                    <CardDescription>Gerencie suas contas e taxas fiscais</CardDescription>
-                                </div>
-                            </div>
-                        </CardHeader>
-                        <CardContent className="p-6">
-                            {loading ? (
-                                <div className="flex items-center justify-center py-12">
-                                    <RefreshCw className="h-8 w-8 animate-spin text-slate-300" />
-                                </div>
-                            ) : accounts.length === 0 ? (
-                                <div className="text-center py-12 border-2 border-dashed rounded-2xl border-slate-100">
-                                    <AlertCircle className="h-12 w-12 text-slate-200 mx-auto mb-4" />
-                                    <p className="text-slate-500 font-medium">Nenhuma conta conectada</p>
-                                    <Button variant="outline" className="mt-4" onClick={() => window.open('/autorizar-ml', '_blank')}>
-                                        Conectar Conta do ML
-                                    </Button>
-                                </div>
-                            ) : (
-                                <div className="space-y-6">
-                                    {accounts.map((account) => (
-                                        <div key={account?.owner_id || Math.random().toString()} className="p-5 rounded-2xl border border-slate-100 bg-white hover:shadow-md transition-all space-y-4">
-                                            <div className="flex items-center justify-between">
-                                                <div className="flex items-center gap-3">
-                                                    <div className="h-12 w-12 rounded-full bg-slate-50 flex items-center justify-center border border-slate-200">
-                                                        <span className="text-lg font-black text-slate-400">
-                                                            {getAccountName(account).charAt(0).toUpperCase()}
-                                                        </span>
-                                                    </div>
-                                                    <div>
-                                                        <p className="font-bold text-slate-900">{getAccountName(account)}</p>
-                                                        <div className="flex items-center gap-2">
-                                                            <CheckCircle2 className="h-3 w-3 text-emerald-500" />
-                                                            <span className="text-[10px] font-bold text-emerald-600 uppercase tracking-widest">Conectado</span>
-                                                            <span className="text-[10px] text-slate-400 font-medium ml-2">ID: {account?.ml_user_id}</span>
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                                <Button variant="ghost" size="sm" className="text-slate-400 hover:text-red-600" title="Remover conta">
-                                                    Desconectar
-                                                </Button>
-                                            </div>
-
-                                            <div className="pt-4 border-t border-slate-50 space-y-6">
-                                                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-                                                    {/* Alíquota de Imposto */}
-                                                    <div className="space-y-1.5">
-                                                        <div className="flex items-center gap-2">
-                                                            <Percent className="h-3.5 w-3.5 text-slate-400" />
-                                                            <Label className="text-slate-500 text-[11px] font-black uppercase tracking-wider">Imposto (%)</Label>
-                                                        </div>
-                                                        <Input
-                                                            value={account?.owner_id ? (taxRates[account.owner_id] || "") : ""}
-                                                            onChange={(e) => account?.owner_id && setTaxRates(prev => ({ ...prev, [account.owner_id]: e.target.value }))}
-                                                            className="font-bold"
-                                                            placeholder="Ex: 12.5"
-                                                        />
-                                                    </div>
-
-                                                    {/* Limite de Estoque */}
-                                                    <div className="space-y-1.5">
-                                                        <div className="flex items-center gap-2">
-                                                            <Package className="h-3.5 w-3.5 text-slate-400" />
-                                                            <Label className="text-slate-500 text-[11px] font-black uppercase tracking-wider">Estoque Baixo (&lt;)</Label>
-                                                        </div>
-                                                        <Input
-                                                            type="number"
-                                                            value={accountConfigs[account.owner_id]?.low_stock_threshold || ""}
-                                                            onChange={(e) => setAccountConfigs(prev => ({
-                                                                ...prev,
-                                                                [account.owner_id]: { ...prev[account.owner_id], low_stock_threshold: parseInt(e.target.value) }
-                                                            }))}
-                                                            className="font-bold"
-                                                            placeholder="Ex: 5"
-                                                        />
-                                                    </div>
-
-                                                    {/* Robô: Qualidade */}
-                                                    <div className="space-y-1.5">
-                                                        <div className="flex items-center gap-2">
-                                                            <ShieldCheck className="h-3.5 w-3.5 text-slate-400" />
-                                                            <Label className="text-slate-500 text-[11px] font-black uppercase tracking-wider">Robô Qualidade (&lt;%)</Label>
-                                                        </div>
-                                                        <Input
-                                                            type="number"
-                                                            value={accountConfigs[account.owner_id]?.health_threshold || ""}
-                                                            onChange={(e) => setAccountConfigs(prev => ({
-                                                                ...prev,
-                                                                [account.owner_id]: { ...prev[account.owner_id], health_threshold: parseInt(e.target.value) }
-                                                            }))}
-                                                            className="font-bold"
-                                                            placeholder="Ex: 60"
-                                                        />
-                                                    </div>
-
-                                                    {/* Robô: Experiência */}
-                                                    <div className="space-y-1.5">
-                                                        <div className="flex items-center gap-2">
-                                                            <Zap className="h-3.5 w-3.5 text-slate-400" />
-                                                            <Label className="text-slate-500 text-[11px] font-black uppercase tracking-wider">Robô Exp. (&lt;%)</Label>
-                                                        </div>
-                                                        <Input
-                                                            type="number"
-                                                            value={accountConfigs[account.owner_id]?.experience_threshold || ""}
-                                                            onChange={(e) => setAccountConfigs(prev => ({
-                                                                ...prev,
-                                                                [account.owner_id]: { ...prev[account.owner_id], experience_threshold: parseInt(e.target.value) }
-                                                            }))}
-                                                            className="font-bold"
-                                                            placeholder="Ex: 100"
-                                                        />
-                                                    </div>
-                                                </div>
-
-                                                <div className="flex items-center justify-between gap-4 pt-2">
-                                                    <div className="flex items-center gap-3">
-                                                        <div className="flex items-center space-x-2">
-                                                            <input
-                                                                type="checkbox"
-                                                                id={`robot-active-${account.owner_id}`}
-                                                                checked={accountConfigs[account.owner_id]?.is_robot_active}
-                                                                onChange={(e) => setAccountConfigs(prev => ({
-                                                                    ...prev,
-                                                                    [account.owner_id]: { ...prev[account.owner_id], is_robot_active: e.target.checked }
-                                                                }))}
-                                                                className="h-4 w-4 rounded border-slate-300 text-slate-900 focus:ring-slate-900"
-                                                            />
-                                                            <Label htmlFor={`robot-active-${account.owner_id}`} className="text-xs font-bold text-slate-700 cursor-pointer">
-                                                                Robô ML Ativado
-                                                            </Label>
-                                                        </div>
-                                                    </div>
-
-                                                    <div className="flex gap-2">
-                                                        <Button
-                                                            className="bg-slate-900 hover:bg-slate-800 h-9 px-6 font-bold text-xs"
-                                                            onClick={async () => {
-                                                                await handleUpdateTaxRate(account.owner_id);
-                                                                await handleUpdateAccountConfig(account.owner_id);
-                                                            }}
-                                                            disabled={savingTax === account.owner_id || savingConfig === account.owner_id}
-                                                        >
-                                                            {(savingTax === account.owner_id || savingConfig === account.owner_id) ? (
-                                                                <RefreshCw className="h-3 w-3 animate-spin mr-2" />
-                                                            ) : null}
-                                                            Salvar Configurações
-                                                        </Button>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    ))}
-                                </div>
-                            )}
-                        </CardContent>
-                    </Card>
-                </TabsContent>
-
-                <TabsContent value="faturamento" className="space-y-8 max-w-5xl outline-none">
-                    {(tier === 'free' && !billingInfo?.subscription?.asaas_subscription_id) ? (
-                        <Card className="border-dashed border-2 py-12">
-                            <CardContent className="flex flex-col items-center justify-center text-center space-y-4">
-                                <div className="h-16 w-16 bg-slate-50 rounded-full flex items-center justify-center">
-                                    <Receipt className="h-8 w-8 text-slate-300" />
-                                </div>
-                                <div className="space-y-1.5">
-                                    <h3 className="text-lg font-bold">Nenhum faturamento ativo</h3>
-                                    <p className="text-slate-500 max-w-xs mx-auto">
-                                        Assine o Plano Pro para gerenciar seu faturamento e ver suas notas fiscais aqui.
-                                    </p>
-                                </div>
-                                <Button className="bg-blue-600 font-bold" onClick={() => window.location.href = '/checkout'}>
-                                    Assinar Agora
-                                </Button>
                             </CardContent>
                         </Card>
-                    ) : (
-                        <>
-                            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                                {/* Método de Pagamento */}
-                                <Card className="md:col-span-2 border-none shadow-sm h-fit">
-                                    <CardHeader className="pb-4">
-                                        <CardTitle className="text-lg flex items-center gap-2">
-                                            <Wallet className="h-5 w-5 text-blue-500" />
-                                            Cartão Cadastrado
-                                        </CardTitle>
-                                    </CardHeader>
-                                    <CardContent className="space-y-6">
-                                        <div className="flex items-center justify-between p-6 rounded-2xl bg-slate-50 border border-slate-200">
-                                            <div className="flex items-center gap-4">
-                                                <div className="h-12 w-20 bg-white border rounded-lg flex items-center justify-center shadow-sm">
-                                                    <CardIcon className="h-8 w-8 text-slate-400" />
+
+                        {/* Resumo do Plano */}
+                        <Card className="border-none shadow-sm overflow-hidden">
+                            <CardHeader className="bg-white border-b pb-4">
+                                <div className="flex items-center gap-2">
+                                    <div className="p-2 bg-purple-50 rounded-lg">
+                                        <CardIcon className="h-5 w-5 text-purple-600" />
+                                    </div>
+                                    <div>
+                                        <CardTitle className="text-lg">Resumo do Plano</CardTitle>
+                                        <CardDescription>Detalhes da sua assinatura atual</CardDescription>
+                                    </div>
+                                </div>
+                            </CardHeader>
+                            <CardContent className="p-6">
+                                <div className="flex items-center justify-between p-6 rounded-2xl bg-gradient-to-r from-slate-900 to-slate-800 text-white shadow-xl">
+                                    <div className="space-y-2">
+                                        <div className="flex items-center gap-2">
+                                            <ShieldCheck className="h-5 w-5 text-blue-400" />
+                                            <span className="text-sm font-bold uppercase tracking-widest text-slate-400">Plano Atual</span>
+                                        </div>
+                                        <h3 className="text-3xl font-black">{tier === 'free' ? 'Plano Free' : tier === 'full' ? 'Plano Gestão' : 'Plano Pro'}</h3>
+                                        <p className="text-slate-400 text-sm max-w-md">
+                                            {tier === 'free'
+                                                ? 'Você está no plano gratuito com limites de acesso a tarefas e planos de ação.'
+                                                : tier === 'full'
+                                                    ? 'Você é um cliente da nossa gestão e tem acesso total as ferramentas.'
+                                                    : 'Você tem acesso ilimitado a todas as ferramentas de gestão e automação.'}
+                                        </p>
+                                    </div>
+                                    <Badge className={`px-4 py-2 text-sm font-black uppercase tracking-tighter shadow-lg ${tier === 'free' ? 'bg-slate-700 text-slate-100' : 'bg-emerald-500 text-white border-none'}`}>
+                                        {tier === 'free' ? 'LIMITADO' : 'ATIVO'}
+                                    </Badge>
+                                </div>
+                            </CardContent>
+                        </Card>
+
+                        {/* Status da Integração e Alíquota */}
+                        <Card className="border-none shadow-sm overflow-hidden">
+                            <CardHeader className="bg-white border-b pb-4">
+                                <div className="flex items-center gap-2">
+                                    <div className="p-2 bg-orange-50 rounded-lg">
+                                        <Link className="h-5 w-5 text-orange-600" />
+                                    </div>
+                                    <div>
+                                        <CardTitle className="text-lg">Integração Mercado Livre</CardTitle>
+                                        <CardDescription>Gerencie suas contas e taxas fiscais</CardDescription>
+                                    </div>
+                                </div>
+                            </CardHeader>
+                            <CardContent className="p-6">
+                                {loading ? (
+                                    <div className="flex items-center justify-center py-12">
+                                        <RefreshCw className="h-8 w-8 animate-spin text-slate-300" />
+                                    </div>
+                                ) : accounts.length === 0 ? (
+                                    <div className="text-center py-12 border-2 border-dashed rounded-2xl border-slate-100">
+                                        <AlertCircle className="h-12 w-12 text-slate-200 mx-auto mb-4" />
+                                        <p className="text-slate-500 font-medium">Nenhuma conta conectada</p>
+                                        <Button variant="outline" className="mt-4" onClick={() => window.open('/autorizar-ml', '_blank')}>
+                                            Conectar Conta do ML
+                                        </Button>
+                                    </div>
+                                ) : (
+                                    <div className="space-y-6">
+                                        {accounts.map((account) => (
+                                            <div key={account?.owner_id || Math.random().toString()} className="p-5 rounded-2xl border border-slate-100 bg-white hover:shadow-md transition-all space-y-4">
+                                                <div className="flex items-center justify-between">
+                                                    <div className="flex items-center gap-3">
+                                                        <div className="h-12 w-12 rounded-full bg-slate-50 flex items-center justify-center border border-slate-200">
+                                                            <span className="text-lg font-black text-slate-400">
+                                                                {getAccountName(account).charAt(0).toUpperCase()}
+                                                            </span>
+                                                        </div>
+                                                        <div>
+                                                            <p className="font-bold text-slate-900">{getAccountName(account)}</p>
+                                                            <div className="flex items-center gap-2">
+                                                                <CheckCircle2 className="h-3 w-3 text-emerald-500" />
+                                                                <span className="text-[10px] font-bold text-emerald-600 uppercase tracking-widest">Conectado</span>
+                                                                <span className="text-[10px] text-slate-400 font-medium ml-2">ID: {account?.ml_user_id}</span>
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                    <Button variant="ghost" size="sm" className="text-slate-400 hover:text-red-600" title="Remover conta">
+                                                        Desconectar
+                                                    </Button>
                                                 </div>
-                                                <div>
-                                                    <p className="font-bold text-slate-900">
-                                                        {billingInfo?.subscription?.card_brand?.toUpperCase() || "CARTÃO"} •••• {billingInfo?.subscription?.card_last_digits || "****"}
-                                                    </p>
-                                                    <p className="text-xs text-slate-500">Usado para cobranças automáticas mensais</p>
+
+                                                <div className="pt-4 border-t border-slate-50 space-y-6">
+                                                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                                                        {/* Alíquota de Imposto */}
+                                                        <div className="space-y-1.5">
+                                                            <div className="flex items-center gap-2">
+                                                                <Percent className="h-3.5 w-3.5 text-slate-400" />
+                                                                <Label className="text-slate-500 text-[11px] font-black uppercase tracking-wider">Imposto (%)</Label>
+                                                            </div>
+                                                            <Input
+                                                                value={account?.owner_id ? (taxRates[account.owner_id] || "") : ""}
+                                                                onChange={(e) => account?.owner_id && setTaxRates(prev => ({ ...prev, [account.owner_id]: e.target.value }))}
+                                                                className="font-bold"
+                                                                placeholder="Ex: 12.5"
+                                                            />
+                                                        </div>
+
+                                                        {/* Limite de Estoque */}
+                                                        <div className="space-y-1.5">
+                                                            <div className="flex items-center gap-2">
+                                                                <Package className="h-3.5 w-3.5 text-slate-400" />
+                                                                <Label className="text-slate-500 text-[11px] font-black uppercase tracking-wider">Estoque Baixo (&lt;)</Label>
+                                                            </div>
+                                                            <Input
+                                                                type="number"
+                                                                value={accountConfigs[account.owner_id]?.low_stock_threshold || ""}
+                                                                onChange={(e) => setAccountConfigs(prev => ({
+                                                                    ...prev,
+                                                                    [account.owner_id]: { ...prev[account.owner_id], low_stock_threshold: parseInt(e.target.value) }
+                                                                }))}
+                                                                className="font-bold"
+                                                                placeholder="Ex: 5"
+                                                            />
+                                                        </div>
+
+                                                        {/* Robô: Qualidade */}
+                                                        <div className="space-y-1.5">
+                                                            <div className="flex items-center gap-2">
+                                                                <ShieldCheck className="h-3.5 w-3.5 text-slate-400" />
+                                                                <Label className="text-slate-500 text-[11px] font-black uppercase tracking-wider">Robô Qualidade (&lt;%)</Label>
+                                                            </div>
+                                                            <Input
+                                                                type="number"
+                                                                value={accountConfigs[account.owner_id]?.health_threshold || ""}
+                                                                onChange={(e) => setAccountConfigs(prev => ({
+                                                                    ...prev,
+                                                                    [account.owner_id]: { ...prev[account.owner_id], health_threshold: parseInt(e.target.value) }
+                                                                }))}
+                                                                className="font-bold"
+                                                                placeholder="Ex: 60"
+                                                            />
+                                                        </div>
+
+                                                        {/* Robô: Experiência */}
+                                                        <div className="space-y-1.5">
+                                                            <div className="flex items-center gap-2">
+                                                                <Zap className="h-3.5 w-3.5 text-slate-400" />
+                                                                <Label className="text-slate-500 text-[11px] font-black uppercase tracking-wider">Robô Exp. (&lt;%)</Label>
+                                                            </div>
+                                                            <Input
+                                                                type="number"
+                                                                value={accountConfigs[account.owner_id]?.experience_threshold || ""}
+                                                                onChange={(e) => setAccountConfigs(prev => ({
+                                                                    ...prev,
+                                                                    [account.owner_id]: { ...prev[account.owner_id], experience_threshold: parseInt(e.target.value) }
+                                                                }))}
+                                                                className="font-bold"
+                                                                placeholder="Ex: 100"
+                                                            />
+                                                        </div>
+                                                    </div>
+
+                                                    <div className="flex items-center justify-between gap-4 pt-2">
+                                                        <div className="flex items-center gap-3">
+                                                            <div className="flex items-center space-x-2">
+                                                                <input
+                                                                    type="checkbox"
+                                                                    id={`robot-active-${account.owner_id}`}
+                                                                    checked={accountConfigs[account.owner_id]?.is_robot_active}
+                                                                    onChange={(e) => setAccountConfigs(prev => ({
+                                                                        ...prev,
+                                                                        [account.owner_id]: { ...prev[account.owner_id], is_robot_active: e.target.checked }
+                                                                    }))}
+                                                                    className="h-4 w-4 rounded border-slate-300 text-slate-900 focus:ring-slate-900"
+                                                                />
+                                                                <Label htmlFor={`robot-active-${account.owner_id}`} className="text-xs font-bold text-slate-700 cursor-pointer">
+                                                                    Robô ML Ativado
+                                                                </Label>
+                                                            </div>
+                                                        </div>
+
+                                                        <div className="flex gap-2">
+                                                            <Button
+                                                                className="bg-slate-900 hover:bg-slate-800 h-9 px-6 font-bold text-xs"
+                                                                onClick={async () => {
+                                                                    await handleUpdateTaxRate(account.owner_id);
+                                                                    await handleUpdateAccountConfig(account.owner_id);
+                                                                }}
+                                                                disabled={savingTax === account.owner_id || savingConfig === account.owner_id}
+                                                            >
+                                                                {(savingTax === account.owner_id || savingConfig === account.owner_id) ? (
+                                                                    <RefreshCw className="h-3 w-3 animate-spin mr-2" />
+                                                                ) : null}
+                                                                Salvar Configurações
+                                                            </Button>
+                                                        </div>
+                                                    </div>
                                                 </div>
                                             </div>
-                                            <Button variant="outline" size="sm" onClick={() => setIsUpdatingCard(!isUpdatingCard)}>
-                                                {isUpdatingCard ? "Cancelar" : "Alterar Cartão"}
-                                            </Button>
-                                        </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </CardContent>
+                        </Card>
+                    </TabsContent>
 
-                                        {isUpdatingCard && (
-                                            <form onSubmit={handleUpdateCard} className="p-6 rounded-2xl border-2 border-blue-100 bg-blue-50/30 space-y-6 animate-in slide-in-from-top-2 duration-300">
-                                                <h4 className="font-bold text-blue-900 text-sm uppercase tracking-wider">Novos Dados de Pagamento</h4>
-
-                                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                                    <div className="md:col-span-2 space-y-2">
-                                                        <Label className="text-xs font-bold uppercase text-blue-700/70">Nome no Cartão</Label>
-                                                        <Input
-                                                            placeholder="Como está no cartão"
-                                                            className="bg-white"
-                                                            value={cardFormData.name || ""}
-                                                            onChange={(e) => setCardFormData({ ...cardFormData, name: e.target.value })}
-                                                        />
+                    <TabsContent value="faturamento" className="space-y-8 max-w-5xl outline-none">
+                        {(tier === 'free' && !billingInfo?.subscription?.asaas_subscription_id) ? (
+                            <Card className="border-dashed border-2 py-12">
+                                <CardContent className="flex flex-col items-center justify-center text-center space-y-4">
+                                    <div className="h-16 w-16 bg-slate-50 rounded-full flex items-center justify-center">
+                                        <Receipt className="h-8 w-8 text-slate-300" />
+                                    </div>
+                                    <div className="space-y-1.5">
+                                        <h3 className="text-lg font-bold">Nenhum faturamento ativo</h3>
+                                        <p className="text-slate-500 max-w-xs mx-auto">
+                                            Assine o Plano Pro para gerenciar seu faturamento e ver suas notas fiscais aqui.
+                                        </p>
+                                    </div>
+                                    <Button className="bg-blue-600 font-bold" onClick={() => window.location.href = '/checkout'}>
+                                        Assinar Agora
+                                    </Button>
+                                </CardContent>
+                            </Card>
+                        ) : (
+                            <>
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                                    {/* Método de Pagamento */}
+                                    <Card className="md:col-span-2 border-none shadow-sm h-fit">
+                                        <CardHeader className="pb-4">
+                                            <CardTitle className="text-lg flex items-center gap-2">
+                                                <Wallet className="h-5 w-5 text-blue-500" />
+                                                Cartão Cadastrado
+                                            </CardTitle>
+                                        </CardHeader>
+                                        <CardContent className="space-y-6">
+                                            <div className="flex items-center justify-between p-6 rounded-2xl bg-slate-50 border border-slate-200">
+                                                <div className="flex items-center gap-4">
+                                                    <div className="h-12 w-20 bg-white border rounded-lg flex items-center justify-center shadow-sm">
+                                                        <CardIcon className="h-8 w-8 text-slate-400" />
                                                     </div>
-
-                                                    <div className="space-y-2">
-                                                        <Label className="text-xs font-bold uppercase text-blue-700/70">CPF do Titular</Label>
-                                                        <Input
-                                                            placeholder="000.000.000-00"
-                                                            className="bg-white"
-                                                            value={cardFormData.cpfCnpj || ""}
-                                                            onChange={(e) => setCardFormData({ ...cardFormData, cpfCnpj: formatCPF(e.target.value) })}
-                                                        />
-                                                    </div>
-
-                                                    <div className="space-y-2">
-                                                        <Label className="text-xs font-bold uppercase text-blue-700/70">Celular</Label>
-                                                        <Input
-                                                            placeholder="(00) 00000-0000"
-                                                            className="bg-white"
-                                                            value={cardFormData.phone || ""}
-                                                            onChange={(e) => setCardFormData({ ...cardFormData, phone: formatPhone(e.target.value) })}
-                                                        />
-                                                    </div>
-
-                                                    <div className="md:col-span-2 space-y-2">
-                                                        <Label className="text-xs font-bold uppercase text-blue-700/70">Número do Cartão</Label>
-                                                        <Input
-                                                            placeholder="0000 0000 0000 0000"
-                                                            className="bg-white"
-                                                            value={cardFormData.cardNumber || ""}
-                                                            onChange={(e) => setCardFormData({ ...cardFormData, cardNumber: formatCardNumber(e.target.value) })}
-                                                            maxLength={19}
-                                                        />
-                                                    </div>
-
-                                                    <div className="space-y-2">
-                                                        <Label className="text-xs font-bold uppercase text-blue-700/70">Validade</Label>
-                                                        <Input
-                                                            placeholder="MM/AA"
-                                                            className="bg-white"
-                                                            value={cardFormData.cardExpiry || ""}
-                                                            onChange={(e) => setCardFormData({ ...cardFormData, cardExpiry: formatExpiry(e.target.value) })}
-                                                            maxLength={5}
-                                                        />
-                                                    </div>
-
-                                                    <div className="space-y-2">
-                                                        <Label className="text-xs font-bold uppercase text-blue-700/70">CVV</Label>
-                                                        <Input
-                                                            placeholder="000"
-                                                            className="bg-white"
-                                                            type="password"
-                                                            value={cardFormData.cardCvv || ""}
-                                                            onChange={(e) => setCardFormData({ ...cardFormData, cardCvv: e.target.value })}
-                                                            maxLength={4}
-                                                        />
+                                                    <div>
+                                                        <p className="font-bold text-slate-900">
+                                                            {billingInfo?.subscription?.card_brand?.toUpperCase() || "CARTÃO"} •••• {billingInfo?.subscription?.card_last_digits || "****"}
+                                                        </p>
+                                                        <p className="text-xs text-slate-500">Usado para cobranças automáticas mensais</p>
                                                     </div>
                                                 </div>
-
-                                                <Button
-                                                    type="submit"
-                                                    className="w-full bg-blue-600 hover:bg-blue-700 font-bold py-6 shadow-lg shadow-blue-200"
-                                                    disabled={loadingBilling}
-                                                >
-                                                    {loadingBilling ? <RefreshCw className="h-4 w-4 animate-spin" /> : "Confirmar Alteração"}
+                                                <Button variant="outline" size="sm" onClick={() => setIsUpdatingCard(!isUpdatingCard)}>
+                                                    {isUpdatingCard ? "Cancelar" : "Alterar Cartão"}
                                                 </Button>
+                                            </div>
 
-                                                <p className="text-[10px] text-center text-slate-400 italic">
-                                                    * Seus dados são processados de forma segura e criptografada via Asaas.
-                                                </p>
-                                            </form>
-                                        )}
-                                    </CardContent>
-                                </Card>
+                                            {isUpdatingCard && (
+                                                <form onSubmit={handleUpdateCard} className="p-6 rounded-2xl border-2 border-blue-100 bg-blue-50/30 space-y-6 animate-in slide-in-from-top-2 duration-300">
+                                                    <h4 className="font-bold text-blue-900 text-sm uppercase tracking-wider">Novos Dados de Pagamento</h4>
 
-                                {/* Próximo Vencimento */}
+                                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                                        <div className="md:col-span-2 space-y-2">
+                                                            <Label className="text-xs font-bold uppercase text-blue-700/70">Nome no Cartão</Label>
+                                                            <Input
+                                                                placeholder="Como está no cartão"
+                                                                className="bg-white"
+                                                                value={cardFormData.name || ""}
+                                                                onChange={(e) => setCardFormData({ ...cardFormData, name: e.target.value })}
+                                                            />
+                                                        </div>
+
+                                                        <div className="space-y-2">
+                                                            <Label className="text-xs font-bold uppercase text-blue-700/70">CPF do Titular</Label>
+                                                            <Input
+                                                                placeholder="000.000.000-00"
+                                                                className="bg-white"
+                                                                value={cardFormData.cpfCnpj || ""}
+                                                                onChange={(e) => setCardFormData({ ...cardFormData, cpfCnpj: formatCPF(e.target.value) })}
+                                                            />
+                                                        </div>
+
+                                                        <div className="space-y-2">
+                                                            <Label className="text-xs font-bold uppercase text-blue-700/70">Celular</Label>
+                                                            <Input
+                                                                placeholder="(00) 00000-0000"
+                                                                className="bg-white"
+                                                                value={cardFormData.phone || ""}
+                                                                onChange={(e) => setCardFormData({ ...cardFormData, phone: formatPhone(e.target.value) })}
+                                                            />
+                                                        </div>
+
+                                                        <div className="md:col-span-2 space-y-2">
+                                                            <Label className="text-xs font-bold uppercase text-blue-700/70">Número do Cartão</Label>
+                                                            <Input
+                                                                placeholder="0000 0000 0000 0000"
+                                                                className="bg-white"
+                                                                value={cardFormData.cardNumber || ""}
+                                                                onChange={(e) => setCardFormData({ ...cardFormData, cardNumber: formatCardNumber(e.target.value) })}
+                                                                maxLength={19}
+                                                            />
+                                                        </div>
+
+                                                        <div className="space-y-2">
+                                                            <Label className="text-xs font-bold uppercase text-blue-700/70">Validade</Label>
+                                                            <Input
+                                                                placeholder="MM/AA"
+                                                                className="bg-white"
+                                                                value={cardFormData.cardExpiry || ""}
+                                                                onChange={(e) => setCardFormData({ ...cardFormData, cardExpiry: formatExpiry(e.target.value) })}
+                                                                maxLength={5}
+                                                            />
+                                                        </div>
+
+                                                        <div className="space-y-2">
+                                                            <Label className="text-xs font-bold uppercase text-blue-700/70">CVV</Label>
+                                                            <Input
+                                                                placeholder="000"
+                                                                className="bg-white"
+                                                                type="password"
+                                                                value={cardFormData.cardCvv || ""}
+                                                                onChange={(e) => setCardFormData({ ...cardFormData, cardCvv: e.target.value })}
+                                                                maxLength={4}
+                                                            />
+                                                        </div>
+                                                    </div>
+
+                                                    <Button
+                                                        type="submit"
+                                                        className="w-full bg-blue-600 hover:bg-blue-700 font-bold py-6 shadow-lg shadow-blue-200"
+                                                        disabled={loadingBilling}
+                                                    >
+                                                        {loadingBilling ? <RefreshCw className="h-4 w-4 animate-spin" /> : "Confirmar Alteração"}
+                                                    </Button>
+
+                                                    <p className="text-[10px] text-center text-slate-400 italic">
+                                                        * Seus dados são processados de forma segura e criptografada via Asaas.
+                                                    </p>
+                                                </form>
+                                            )}
+                                        </CardContent>
+                                    </Card>
+
+                                    {/* Próximo Vencimento */}
+                                    <Card className="border-none shadow-sm">
+                                        <CardHeader className="pb-4">
+                                            <CardTitle className="text-lg flex items-center gap-2">
+                                                <Calendar className="h-5 w-5 text-emerald-500" />
+                                                Status
+                                            </CardTitle>
+                                        </CardHeader>
+                                        <CardContent className="space-y-4">
+                                            <div className="space-y-1">
+                                                {!(billingInfo?.subscription?.status === 'canceled' && billingInfo?.subscription?.current_period_end && new Date(billingInfo.subscription.current_period_end) < new Date()) ? (
+                                                    <>
+                                                        <p className="text-xs font-bold uppercase text-slate-400">
+                                                            {billingInfo?.subscription?.status === 'canceled'
+                                                                ? "Acesso garantido até"
+                                                                : "Próxima cobrança"}
+                                                        </p>
+                                                        <p className="text-2xl font-black text-slate-900">
+                                                            {billingInfo?.subscription?.current_period_end
+                                                                ? new Date(billingInfo.subscription.current_period_end).toLocaleDateString('pt-BR')
+                                                                : "---"}
+                                                        </p>
+                                                    </>
+                                                ) : (
+                                                    <>
+                                                        <p className="text-xs font-bold uppercase text-red-500 flex items-center gap-1">
+                                                            <XCircle className="h-3 w-3" />
+                                                            Acesso PRO Encerrado
+                                                        </p>
+                                                        <p className="text-sm text-slate-500 font-medium leading-relaxed mt-1">
+                                                            Seu período de acesso completo finalizou. Suas ferramentas estão no modo limitado.
+                                                        </p>
+                                                    </>
+                                                )}
+                                            </div>
+
+                                            <div className="space-y-3">
+                                                {billingInfo?.subscription?.status === 'active' && (
+                                                    <div className="p-3 rounded-lg flex items-center gap-2 bg-emerald-50 text-emerald-600">
+                                                        <CheckCircle2 className="h-4 w-4" />
+                                                        <span className="text-xs font-bold uppercase">Assinatura Ativa</span>
+                                                    </div>
+                                                )}
+
+                                                {billingInfo?.subscription?.status === 'past_due' && (
+                                                    <div className="p-3 rounded-lg flex items-center gap-2 bg-red-50 text-red-600">
+                                                        <AlertCircle className="h-4 w-4" />
+                                                        <span className="text-xs font-bold uppercase">Pagamento Pendente</span>
+                                                    </div>
+                                                )}
+
+                                                {billingInfo?.subscription?.status === 'canceled' && (
+                                                    <div className={`p-3 rounded-lg flex items-center gap-2 ${billingInfo?.subscription?.current_period_end && new Date(billingInfo.subscription.current_period_end) < new Date() ? 'bg-slate-100 text-slate-600' : 'bg-orange-50 text-orange-600'}`}>
+                                                        {billingInfo?.subscription?.current_period_end && new Date(billingInfo.subscription.current_period_end) < new Date() ? (
+                                                            <>
+                                                                <XCircle className="h-4 w-4" />
+                                                                <span className="text-xs font-bold uppercase">Assinatura Encerrada</span>
+                                                            </>
+                                                        ) : (
+                                                            <>
+                                                                <Calendar className="h-4 w-4" />
+                                                                <span className="text-xs font-bold uppercase">Cancelamento Agendado</span>
+                                                            </>
+                                                        )}
+                                                    </div>
+                                                )}
+
+                                                {billingInfo?.subscription?.status === 'canceled' && billingInfo?.subscription?.current_period_end && new Date(billingInfo.subscription.current_period_end) < new Date() && (
+                                                    <Button
+                                                        className="w-full bg-slate-900 hover:bg-slate-800 text-white font-black py-6 rounded-xl shadow-lg transition-all hover:scale-[1.02] active:scale-[0.98]"
+                                                        onClick={() => window.location.href = '/checkout'}
+                                                    >
+                                                        REATIVAR PLANO PRO
+                                                    </Button>
+                                                )}
+
+                                                {billingInfo?.subscription?.status === 'active' && (
+                                                    <Button
+                                                        variant="ghost"
+                                                        className="w-full text-slate-400 hover:text-red-500 text-xs font-medium"
+                                                        onClick={() => setIsCancellationModalOpen(true)}
+                                                        disabled={loadingBilling}
+                                                    >
+                                                        {loadingBilling ? "Processando..." : "Cancelar Renovação Automática"}
+                                                    </Button>
+                                                )}
+                                            </div>
+                                        </CardContent>
+                                    </Card>
+                                </div>
+
+                                {/* Modal de Cancelamento (Retenção - CTO Strategy) */}
+                                <AlertDialog open={isCancellationModalOpen} onOpenChange={setIsCancellationModalOpen}>
+                                    <AlertDialogContent className="max-w-md p-0 overflow-hidden border-none shadow-2xl rounded-2xl">
+                                        <div className="bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 p-6 text-white relative">
+                                            <div className="absolute top-4 right-4 opacity-10">
+                                                <XCircle className="h-16 w-16" />
+                                            </div>
+
+                                            <AlertDialogHeader className="space-y-3">
+                                                <div className="h-10 w-10 bg-red-500/20 rounded-xl flex items-center justify-center border border-red-500/30">
+                                                    <AlertCircle className="h-5 w-5 text-red-400" />
+                                                </div>
+                                                <div>
+                                                    <AlertDialogTitle className="text-xl font-black text-white leading-tight">
+                                                        Deseja perder suas vantagens?
+                                                    </AlertDialogTitle>
+                                                    <AlertDialogDescription className="text-slate-400 mt-1 text-xs font-medium">
+                                                        Ao cancelar, você perderá ferramentas essenciais para seu lucro.
+                                                    </AlertDialogDescription>
+                                                </div>
+                                            </AlertDialogHeader>
+
+                                            <div className="mt-5 space-y-3">
+                                                <p className="text-[9px] font-black uppercase tracking-[0.2em] text-slate-500">Benefícios Pro que serão perdidos:</p>
+
+                                                <div className="grid grid-cols-2 gap-2">
+                                                    <div className="flex items-center gap-2 p-2 rounded-lg bg-white/5 border border-white/10 hover:bg-white/10 transition-colors">
+                                                        <BarChart3 className="h-3.5 w-3.5 text-blue-400" />
+                                                        <span className="text-[11px] font-bold text-slate-200">Ads Ilimitados</span>
+                                                    </div>
+                                                    <div className="flex items-center gap-2 p-2 rounded-lg bg-white/5 border border-white/10 hover:bg-white/10 transition-colors">
+                                                        <Zap className="h-3.5 w-3.5 text-emerald-400" />
+                                                        <span className="text-[11px] font-bold text-slate-200">Tempo Real</span>
+                                                    </div>
+                                                    <div className="flex items-center gap-2 p-2 rounded-lg bg-white/5 border border-white/10 hover:bg-white/10 transition-colors">
+                                                        <Rocket className="h-3.5 w-3.5 text-purple-400" />
+                                                        <span className="text-[11px] font-bold text-slate-200">Estratégias</span>
+                                                    </div>
+                                                    <div className="flex items-center gap-2 p-2 rounded-lg bg-white/5 border border-white/10 hover:bg-white/10 transition-colors">
+                                                        <Clock className="h-3.5 w-3.5 text-orange-400" />
+                                                        <span className="text-[11px] font-bold text-slate-200">Previsões</span>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <AlertDialogFooter className="p-4 bg-white flex-col sm:flex-col gap-2">
+                                            <AlertDialogAction
+                                                className="w-full bg-slate-900 hover:bg-slate-800 text-white font-black py-5 rounded-lg shadow-lg"
+                                                onClick={() => setIsCancellationModalOpen(false)}
+                                            >
+                                                CONTINUAR SENDO PRO
+                                            </AlertDialogAction>
+                                            <AlertDialogCancel
+                                                className="w-full border-none text-slate-400 hover:text-red-500 font-bold py-1 bg-transparent transition-colors text-[11px]"
+                                                onClick={handleCancelSubscription}
+                                                disabled={loadingBilling}
+                                            >
+                                                {loadingBilling ? "Processando..." : "Sim, desejo cancelar mesmo assim"}
+                                            </AlertDialogCancel>
+                                        </AlertDialogFooter>
+                                    </AlertDialogContent>
+                                </AlertDialog>
+
+                                {/* Histórico de Faturas */}
                                 <Card className="border-none shadow-sm">
                                     <CardHeader className="pb-4">
                                         <CardTitle className="text-lg flex items-center gap-2">
-                                            <Calendar className="h-5 w-5 text-emerald-500" />
-                                            Status
+                                            <Receipt className="h-5 w-5 text-purple-500" />
+                                            Histórico de Faturas
                                         </CardTitle>
+                                        <CardDescription>Visualize e baixe seus comprovantes de pagamento</CardDescription>
                                     </CardHeader>
-                                    <CardContent className="space-y-4">
-                                        <div className="space-y-1">
-                                            {!(billingInfo?.subscription?.status === 'canceled' && billingInfo?.subscription?.current_period_end && new Date(billingInfo.subscription.current_period_end) < new Date()) ? (
-                                                <>
-                                                    <p className="text-xs font-bold uppercase text-slate-400">
-                                                        {billingInfo?.subscription?.status === 'canceled'
-                                                            ? "Acesso garantido até"
-                                                            : "Próxima cobrança"}
-                                                    </p>
-                                                    <p className="text-2xl font-black text-slate-900">
-                                                        {billingInfo?.subscription?.current_period_end
-                                                            ? new Date(billingInfo.subscription.current_period_end).toLocaleDateString('pt-BR')
-                                                            : "---"}
-                                                    </p>
-                                                </>
-                                            ) : (
-                                                <>
-                                                    <p className="text-xs font-bold uppercase text-red-500 flex items-center gap-1">
-                                                        <XCircle className="h-3 w-3" />
-                                                        Acesso PRO Encerrado
-                                                    </p>
-                                                    <p className="text-sm text-slate-500 font-medium leading-relaxed mt-1">
-                                                        Seu período de acesso completo finalizou. Suas ferramentas estão no modo limitado.
-                                                    </p>
-                                                </>
-                                            )}
-                                        </div>
-
-                                        <div className="space-y-3">
-                                            {billingInfo?.subscription?.status === 'active' && (
-                                                <div className="p-3 rounded-lg flex items-center gap-2 bg-emerald-50 text-emerald-600">
-                                                    <CheckCircle2 className="h-4 w-4" />
-                                                    <span className="text-xs font-bold uppercase">Assinatura Ativa</span>
-                                                </div>
-                                            )}
-
-                                            {billingInfo?.subscription?.status === 'past_due' && (
-                                                <div className="p-3 rounded-lg flex items-center gap-2 bg-red-50 text-red-600">
-                                                    <AlertCircle className="h-4 w-4" />
-                                                    <span className="text-xs font-bold uppercase">Pagamento Pendente</span>
-                                                </div>
-                                            )}
-
-                                            {billingInfo?.subscription?.status === 'canceled' && (
-                                                <div className={`p-3 rounded-lg flex items-center gap-2 ${billingInfo?.subscription?.current_period_end && new Date(billingInfo.subscription.current_period_end) < new Date() ? 'bg-slate-100 text-slate-600' : 'bg-orange-50 text-orange-600'}`}>
-                                                    {billingInfo?.subscription?.current_period_end && new Date(billingInfo.subscription.current_period_end) < new Date() ? (
-                                                        <>
-                                                            <XCircle className="h-4 w-4" />
-                                                            <span className="text-xs font-bold uppercase">Assinatura Encerrada</span>
-                                                        </>
-                                                    ) : (
-                                                        <>
-                                                            <Calendar className="h-4 w-4" />
-                                                            <span className="text-xs font-bold uppercase">Cancelamento Agendado</span>
-                                                        </>
-                                                    )}
-                                                </div>
-                                            )}
-
-                                            {billingInfo?.subscription?.status === 'canceled' && billingInfo?.subscription?.current_period_end && new Date(billingInfo.subscription.current_period_end) < new Date() && (
-                                                <Button
-                                                    className="w-full bg-slate-900 hover:bg-slate-800 text-white font-black py-6 rounded-xl shadow-lg transition-all hover:scale-[1.02] active:scale-[0.98]"
-                                                    onClick={() => window.location.href = '/checkout'}
-                                                >
-                                                    REATIVAR PLANO PRO
-                                                </Button>
-                                            )}
-
-                                            {billingInfo?.subscription?.status === 'active' && (
-                                                <Button
-                                                    variant="ghost"
-                                                    className="w-full text-slate-400 hover:text-red-500 text-xs font-medium"
-                                                    onClick={() => setIsCancellationModalOpen(true)}
-                                                    disabled={loadingBilling}
-                                                >
-                                                    {loadingBilling ? "Processando..." : "Cancelar Renovação Automática"}
-                                                </Button>
-                                            )}
-                                        </div>
-                                    </CardContent>
-                                </Card>
-                            </div>
-
-                            {/* Modal de Cancelamento (Retenção - CTO Strategy) */}
-                            <AlertDialog open={isCancellationModalOpen} onOpenChange={setIsCancellationModalOpen}>
-                                <AlertDialogContent className="max-w-md p-0 overflow-hidden border-none shadow-2xl rounded-2xl">
-                                    <div className="bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 p-6 text-white relative">
-                                        <div className="absolute top-4 right-4 opacity-10">
-                                            <XCircle className="h-16 w-16" />
-                                        </div>
-
-                                        <AlertDialogHeader className="space-y-3">
-                                            <div className="h-10 w-10 bg-red-500/20 rounded-xl flex items-center justify-center border border-red-500/30">
-                                                <AlertCircle className="h-5 w-5 text-red-400" />
-                                            </div>
-                                            <div>
-                                                <AlertDialogTitle className="text-xl font-black text-white leading-tight">
-                                                    Deseja perder suas vantagens?
-                                                </AlertDialogTitle>
-                                                <AlertDialogDescription className="text-slate-400 mt-1 text-xs font-medium">
-                                                    Ao cancelar, você perderá ferramentas essenciais para seu lucro.
-                                                </AlertDialogDescription>
-                                            </div>
-                                        </AlertDialogHeader>
-
-                                        <div className="mt-5 space-y-3">
-                                            <p className="text-[9px] font-black uppercase tracking-[0.2em] text-slate-500">Benefícios Pro que serão perdidos:</p>
-
-                                            <div className="grid grid-cols-2 gap-2">
-                                                <div className="flex items-center gap-2 p-2 rounded-lg bg-white/5 border border-white/10 hover:bg-white/10 transition-colors">
-                                                    <BarChart3 className="h-3.5 w-3.5 text-blue-400" />
-                                                    <span className="text-[11px] font-bold text-slate-200">Ads Ilimitados</span>
-                                                </div>
-                                                <div className="flex items-center gap-2 p-2 rounded-lg bg-white/5 border border-white/10 hover:bg-white/10 transition-colors">
-                                                    <Zap className="h-3.5 w-3.5 text-emerald-400" />
-                                                    <span className="text-[11px] font-bold text-slate-200">Tempo Real</span>
-                                                </div>
-                                                <div className="flex items-center gap-2 p-2 rounded-lg bg-white/5 border border-white/10 hover:bg-white/10 transition-colors">
-                                                    <Rocket className="h-3.5 w-3.5 text-purple-400" />
-                                                    <span className="text-[11px] font-bold text-slate-200">Estratégias</span>
-                                                </div>
-                                                <div className="flex items-center gap-2 p-2 rounded-lg bg-white/5 border border-white/10 hover:bg-white/10 transition-colors">
-                                                    <Clock className="h-3.5 w-3.5 text-orange-400" />
-                                                    <span className="text-[11px] font-bold text-slate-200">Previsões</span>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    <AlertDialogFooter className="p-4 bg-white flex-col sm:flex-col gap-2">
-                                        <AlertDialogAction
-                                            className="w-full bg-slate-900 hover:bg-slate-800 text-white font-black py-5 rounded-lg shadow-lg"
-                                            onClick={() => setIsCancellationModalOpen(false)}
-                                        >
-                                            CONTINUAR SENDO PRO
-                                        </AlertDialogAction>
-                                        <AlertDialogCancel
-                                            className="w-full border-none text-slate-400 hover:text-red-500 font-bold py-1 bg-transparent transition-colors text-[11px]"
-                                            onClick={handleCancelSubscription}
-                                            disabled={loadingBilling}
-                                        >
-                                            {loadingBilling ? "Processando..." : "Sim, desejo cancelar mesmo assim"}
-                                        </AlertDialogCancel>
-                                    </AlertDialogFooter>
-                                </AlertDialogContent>
-                            </AlertDialog>
-
-                            {/* Histórico de Faturas */}
-                            <Card className="border-none shadow-sm">
-                                <CardHeader className="pb-4">
-                                    <CardTitle className="text-lg flex items-center gap-2">
-                                        <Receipt className="h-5 w-5 text-purple-500" />
-                                        Histórico de Faturas
-                                    </CardTitle>
-                                    <CardDescription>Visualize e baixe seus comprovantes de pagamento</CardDescription>
-                                </CardHeader>
-                                <CardContent>
-                                    <Table>
-                                        <TableHeader>
-                                            <TableRow className="bg-slate-50">
-                                                <TableHead className="font-bold">Data</TableHead>
-                                                <TableHead className="font-bold">Valor</TableHead>
-                                                <TableHead className="font-bold">Método</TableHead>
-                                                <TableHead className="font-bold">Status</TableHead>
-                                                <TableHead className="text-right font-bold">Ações</TableHead>
-                                            </TableRow>
-                                        </TableHeader>
-                                        <TableBody>
-                                            {loadingBilling ? (
-                                                <TableRow>
-                                                    <TableCell colSpan={5} className="text-center py-8">Carregando...</TableCell>
+                                    <CardContent>
+                                        <Table>
+                                            <TableHeader>
+                                                <TableRow className="bg-slate-50">
+                                                    <TableHead className="font-bold">Data</TableHead>
+                                                    <TableHead className="font-bold">Valor</TableHead>
+                                                    <TableHead className="font-bold">Método</TableHead>
+                                                    <TableHead className="font-bold">Status</TableHead>
+                                                    <TableHead className="text-right font-bold">Ações</TableHead>
                                                 </TableRow>
-                                            ) : (billingInfo?.invoices || [])
-                                                .filter((invoice: any) => {
-                                                    // Mostrar apenas se estiver Pago (RECEIVED/CONFIRMED) ou Vencido (OVERDUE)
-                                                    // Omitir PENDING (pendentes dentro do prazo)
-                                                    const status = invoice?.status;
-                                                    return status === 'RECEIVED' || status === 'CONFIRMED' || status === 'OVERDUE';
-                                                }).length > 0 ? (
-                                                billingInfo.invoices
+                                            </TableHeader>
+                                            <TableBody>
+                                                {loadingBilling ? (
+                                                    <TableRow>
+                                                        <TableCell colSpan={5} className="text-center py-8">Carregando...</TableCell>
+                                                    </TableRow>
+                                                ) : (billingInfo?.invoices || [])
                                                     .filter((invoice: any) => {
+                                                        // Mostrar apenas se estiver Pago (RECEIVED/CONFIRMED) ou Vencido (OVERDUE)
+                                                        // Omitir PENDING (pendentes dentro do prazo)
                                                         const status = invoice?.status;
                                                         return status === 'RECEIVED' || status === 'CONFIRMED' || status === 'OVERDUE';
-                                                    })
-                                                    .map((invoice: any) => (
-                                                        <TableRow key={invoice?.id || Math.random().toString()}>
-                                                            <TableCell>{(invoice?.paymentDate || invoice?.dueDate) ? new Date(invoice.paymentDate || invoice.dueDate).toLocaleDateString('pt-BR') : "---"}</TableCell>
-                                                            <TableCell className="font-medium">R$ {(Number(invoice?.value) || 0).toFixed(2).replace('.', ',')}</TableCell>
-                                                            <TableCell className="text-xs font-bold uppercase text-slate-500">{invoice?.billingType || "---"}</TableCell>
-                                                            <TableCell>
-                                                                <Badge variant="outline" className={invoice?.status === 'RECEIVED' || invoice?.status === 'CONFIRMED' ? 'bg-emerald-50 text-emerald-600 border-none' : 'bg-red-50 text-red-600 border-none'}>
-                                                                    {(invoice?.status === 'RECEIVED' || invoice?.status === 'CONFIRMED') ? 'Pago' : 'Vencido'}
-                                                                </Badge>
-                                                            </TableCell>
-                                                            <TableCell className="text-right">
-                                                                {invoice?.invoiceUrl && (
-                                                                    <Button variant="ghost" size="sm" asChild>
-                                                                        <a href={invoice.invoiceUrl} target="_blank" rel="noreferrer">
-                                                                            <Download className="h-4 w-4" />
-                                                                        </a>
-                                                                    </Button>
-                                                                )}
-                                                            </TableCell>
-                                                        </TableRow>
-                                                    ))
-                                            ) : (
-                                                <TableRow>
-                                                    <TableCell colSpan={5} className="text-center py-8 text-slate-400">Nenhuma fatura encontrada.</TableCell>
-                                                </TableRow>
-                                            )}
-                                        </TableBody>
-                                    </Table>
-                                </CardContent>
-                            </Card>
-                        </>
-                    )}
-                </TabsContent>
-            </Tabs>
+                                                    }).length > 0 ? (
+                                                    billingInfo.invoices
+                                                        .filter((invoice: any) => {
+                                                            const status = invoice?.status;
+                                                            return status === 'RECEIVED' || status === 'CONFIRMED' || status === 'OVERDUE';
+                                                        })
+                                                        .map((invoice: any) => (
+                                                            <TableRow key={invoice?.id || Math.random().toString()}>
+                                                                <TableCell>{(invoice?.paymentDate || invoice?.dueDate) ? new Date(invoice.paymentDate || invoice.dueDate).toLocaleDateString('pt-BR') : "---"}</TableCell>
+                                                                <TableCell className="font-medium">R$ {(Number(invoice?.value) || 0).toFixed(2).replace('.', ',')}</TableCell>
+                                                                <TableCell className="text-xs font-bold uppercase text-slate-500">{invoice?.billingType || "---"}</TableCell>
+                                                                <TableCell>
+                                                                    <Badge variant="outline" className={invoice?.status === 'RECEIVED' || invoice?.status === 'CONFIRMED' ? 'bg-emerald-50 text-emerald-600 border-none' : 'bg-red-50 text-red-600 border-none'}>
+                                                                        {(invoice?.status === 'RECEIVED' || invoice?.status === 'CONFIRMED') ? 'Pago' : 'Vencido'}
+                                                                    </Badge>
+                                                                </TableCell>
+                                                                <TableCell className="text-right">
+                                                                    {invoice?.invoiceUrl && (
+                                                                        <Button variant="ghost" size="sm" asChild>
+                                                                            <a href={invoice.invoiceUrl} target="_blank" rel="noreferrer">
+                                                                                <Download className="h-4 w-4" />
+                                                                            </a>
+                                                                        </Button>
+                                                                    )}
+                                                                </TableCell>
+                                                            </TableRow>
+                                                        ))
+                                                ) : (
+                                                    <TableRow>
+                                                        <TableCell colSpan={5} className="text-center py-8 text-slate-400">Nenhuma fatura encontrada.</TableCell>
+                                                    </TableRow>
+                                                )}
+                                            </TableBody>
+                                        </Table>
+                                    </CardContent>
+                                </Card>
+                            </>
+                        )}
+                    </TabsContent>
+                </Tabs>
+            </div>
         </div>
     );
 }

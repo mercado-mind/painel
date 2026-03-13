@@ -164,17 +164,18 @@ export default function ClienteOverview() {
 
     return (
         <>
-            <div className="flex-1 flex flex-col p-6 space-y-8 bg-slate-50/50 min-h-screen">
-                <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
+            <div className="flex-1 flex flex-col">
+            {/* Header */}
+            <div className="border-b bg-white sticky top-0 z-50 shadow-sm">
+                <div className="px-6 py-4 flex items-center justify-between">
+                    <div>
                         <h1 className="text-2xl font-bold text-slate-900">Visão Geral</h1>
                     </div>
-
                     <div className="flex items-center gap-3">
                         <Button
                             variant="outline"
                             size="sm"
-                            className="gap-2 h-10 px-4 bg-white border-slate-200 text-slate-600 font-bold hover:bg-slate-50 shadow-sm"
+                            className="gap-2 h-9 px-4 bg-white border-slate-200 text-slate-700 font-bold hover:bg-slate-50"
                             onClick={() => window.location.reload()}
                         >
                             <RefreshCw className="h-4 w-4" />
@@ -182,9 +183,10 @@ export default function ClienteOverview() {
                         </Button>
                     </div>
                 </div>
+            </div>
 
                 {/* Content */}
-                <div className="flex-1 space-y-6 max-w-7xl mx-auto w-full">
+                <div className="flex-1 p-6 space-y-6 bg-slate-50/50">
                     {isLoading ? (
                         <div className="flex-1 flex items-center justify-center h-[400px]">
                             <RefreshCw className="h-8 w-8 animate-spin text-blue-500" />

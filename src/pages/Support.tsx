@@ -134,112 +134,117 @@ export default function Support() {
     };
 
     return (
-        <div className="container mx-auto p-6 space-y-8 animate-in fade-in duration-500 bg-[#124675]/5 min-h-full rounded-3xl">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div>
-                    <h1 className="text-3xl font-black tracking-tight text-[#124675] flex items-center gap-3">
-                        <HelpCircle className="h-8 w-8 text-[#124675]" />
-                        Suporte ao Cliente
-                    </h1>
-                    <p className="text-slate-600 mt-2 font-medium">
-                        Estamos aqui para ajudar com qualquer dúvida ou problema na plataforma.
-                    </p>
-                </div>
-
-                <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-                    <DialogTrigger asChild>
-                        <Button className="bg-[#124675] hover:bg-[#124675]/90 text-white font-bold px-6 py-6 rounded-xl shadow-lg shadow-[#124675]/20 transition-all transform hover:scale-[1.02] active:scale-[0.98] gap-2">
-                            <PlusCircle className="h-5 w-5" />
-                            Abrir Novo Ticket
-                        </Button>
-                    </DialogTrigger>
-                    <DialogContent className="sm:max-w-[500px] bg-white border-none text-[#124675] rounded-2xl">
-                        <DialogHeader>
-                            <DialogTitle className="text-2xl font-black">Como podemos ajudar?</DialogTitle>
-                            <DialogDescription className="text-slate-500 font-medium">
-                                Descreva o problema ou dúvida que você está enfrentando.
-                            </DialogDescription>
-                        </DialogHeader>
-                        <form onSubmit={handleCreateTicket} className="space-y-6 pt-4">
-                            <div className="space-y-2">
-                                <Label htmlFor="title" className="text-sm font-bold text-[#124675]">Resumo do Problema (Título)</Label>
-                                <Input
-                                    id="title"
-                                    placeholder="Ex: Não consigo sincronizar anúncios"
-                                    value={title}
-                                    onChange={(e) => setTitle(e.target.value)}
-                                    className="bg-slate-50 border-slate-200 text-[#124675] focus:ring-[#124675]/20 focus:border-[#124675] transition-all rounded-xl"
-                                    required
-                                />
-                            </div>
-                            <div className="space-y-2">
-                                <Label htmlFor="description" className="text-sm font-bold text-[#124675]">Descrição Detalhada</Label>
-                                <Textarea
-                                    id="description"
-                                    placeholder="Explique com detalhes o que está acontecendo..."
-                                    value={description}
-                                    onChange={(e) => setDescription(e.target.value)}
-                                    className="bg-slate-50 border-slate-200 text-[#124675] min-h-[120px] focus:ring-[#124675]/20 focus:border-[#124675] transition-all rounded-xl"
-                                />
-                            </div>
-
-                            <div className="space-y-3">
-                                <Label className="text-sm font-bold text-[#124675]">Anexar Arquivos (Opcional)</Label>
-                                <div 
-                                    onClick={() => fileInputRef.current?.click()}
-                                    className="border-2 border-dashed border-slate-200 rounded-xl p-6 flex flex-col items-center justify-center gap-2 cursor-pointer hover:bg-slate-50 hover:border-[#124675]/30 transition-all"
-                                >
-                                    <Paperclip className="h-6 w-6 text-slate-400" />
-                                    <span className="text-sm font-bold text-slate-500">Clique para anexar imagens ou documentos</span>
-                                    <input 
-                                        type="file" 
-                                        multiple 
-                                        className="hidden" 
-                                        ref={fileInputRef}
-                                        onChange={handleFileChange}
-                                    />
-                                </div>
-
-                                {files.length > 0 && (
-                                    <div className="flex flex-wrap gap-2 mt-2">
-                                        {files.map((file, index) => (
-                                            <div key={index} className="flex items-center gap-2 bg-[#124675]/5 px-3 py-1.5 rounded-lg border border-[#124675]/10 group">
-                                                <span className="text-xs font-bold text-[#124675] max-w-[120px] truncate">{file.name}</span>
-                                                <button 
-                                                    type="button" 
-                                                    onClick={(e) => { e.stopPropagation(); removeFile(index); }}
-                                                    className="text-slate-400 hover:text-red-500 transition-colors"
-                                                >
-                                                    <X className="h-3 w-3" />
-                                                </button>
-                                            </div>
-                                        ))}
-                                    </div>
-                                )}
-                            </div>
-
-                            <DialogFooter>
+        <div className="flex-1 flex flex-col">
+            {/* Header */}
+            <div className="border-b bg-white sticky top-0 z-50 shadow-sm">
+                <div className="px-6 py-4 flex items-center justify-between">
+                    <div>
+                        <h1 className="text-2xl font-bold text-slate-900">Suporte</h1>
+                    </div>
+                    <div>
+                        <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
+                            <DialogTrigger asChild>
                                 <Button
-                                    type="submit"
-                                    disabled={submitting}
-                                    className="w-full bg-[#124675] hover:bg-[#124675]/90 text-white font-bold py-6 rounded-xl shadow-lg shadow-[#124675]/20"
+                                    variant="outline"
+                                    size="sm"
+                                    className="gap-2 h-9 px-4 bg-white border-slate-200 text-slate-700 font-bold hover:bg-slate-50"
                                 >
-                                    {submitting ? (
-                                        <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Enviando...</>
-                                    ) : (
-                                        "Enviar Ticket"
-                                    )}
+                                    <PlusCircle className="h-4 w-4" />
+                                    Abrir Novo Ticket
                                 </Button>
-                            </DialogFooter>
-                        </form>
-                    </DialogContent>
-                </Dialog>
+                            </DialogTrigger>
+                            <DialogContent className="sm:max-w-[500px] bg-white border-none rounded-2xl">
+                                <DialogHeader>
+                                    <DialogTitle className="text-xl font-bold text-slate-900">Como podemos ajudar?</DialogTitle>
+                                    <DialogDescription className="text-slate-500">
+                                        Descreva o problema ou dúvida que você está enfrentando.
+                                    </DialogDescription>
+                                </DialogHeader>
+                                <form onSubmit={handleCreateTicket} className="space-y-6 pt-4">
+                                    <div className="space-y-2">
+                                        <Label htmlFor="title" className="text-sm font-bold text-slate-700">Resumo do Problema (Título)</Label>
+                                        <Input
+                                            id="title"
+                                            placeholder="Ex: Não consigo sincronizar anúncios"
+                                            value={title}
+                                            onChange={(e) => setTitle(e.target.value)}
+                                            className="border-slate-200 focus:border-blue-500 transition-all rounded-xl"
+                                            required
+                                        />
+                                    </div>
+                                    <div className="space-y-2">
+                                        <Label htmlFor="description" className="text-sm font-bold text-slate-700">Descrição Detalhada</Label>
+                                        <Textarea
+                                            id="description"
+                                            placeholder="Explique com detalhes o que está acontecendo..."
+                                            value={description}
+                                            onChange={(e) => setDescription(e.target.value)}
+                                            className="border-slate-200 min-h-[120px] focus:border-blue-500 transition-all rounded-xl"
+                                        />
+                                    </div>
+
+                                    <div className="space-y-3">
+                                        <Label className="text-sm font-bold text-slate-700">Anexar Arquivos (Opcional)</Label>
+                                        <div
+                                            onClick={() => fileInputRef.current?.click()}
+                                            className="border-2 border-dashed border-slate-200 rounded-xl p-6 flex flex-col items-center justify-center gap-2 cursor-pointer hover:bg-slate-50 hover:border-blue-300 transition-all"
+                                        >
+                                            <Paperclip className="h-6 w-6 text-slate-400" />
+                                            <span className="text-sm font-bold text-slate-500">Clique para anexar imagens ou documentos</span>
+                                            <input
+                                                type="file"
+                                                multiple
+                                                className="hidden"
+                                                ref={fileInputRef}
+                                                onChange={handleFileChange}
+                                            />
+                                        </div>
+
+                                        {files.length > 0 && (
+                                            <div className="flex flex-wrap gap-2 mt-2">
+                                                {files.map((file, index) => (
+                                                    <div key={index} className="flex items-center gap-2 bg-blue-50 px-3 py-1.5 rounded-lg border border-blue-100 group">
+                                                        <span className="text-xs font-bold text-blue-700 max-w-[120px] truncate">{file.name}</span>
+                                                        <button
+                                                            type="button"
+                                                            onClick={(e) => { e.stopPropagation(); removeFile(index); }}
+                                                            className="text-slate-400 hover:text-red-500 transition-colors"
+                                                        >
+                                                            <X className="h-3 w-3" />
+                                                        </button>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    <DialogFooter>
+                                        <Button
+                                            type="submit"
+                                            disabled={submitting}
+                                            className="w-full bg-[#124675] hover:bg-[#124675]/90 text-white font-bold py-6 rounded-xl"
+                                        >
+                                            {submitting ? (
+                                                <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Enviando...</>
+                                            ) : (
+                                                "Enviar Ticket"
+                                            )}
+                                        </Button>
+                                    </DialogFooter>
+                                </form>
+                            </DialogContent>
+                        </Dialog>
+                    </div>
+                </div>
             </div>
 
-            <Card className="bg-white border-none shadow-xl shadow-[#124675]/5 rounded-3xl overflow-hidden">
-                <CardHeader className="border-b border-slate-50 pb-6">
-                    <CardTitle className="text-xl font-black text-[#124675]">Seus Chamados</CardTitle>
-                    <CardDescription className="text-slate-500 font-medium">Acompanhe o status de todos os seus tickets em tempo real.</CardDescription>
+            {/* Content */}
+            <div className="flex-1 p-6 space-y-8 bg-slate-50/50">
+
+            <Card className="bg-white border-none shadow-sm rounded-xl overflow-hidden">
+                <CardHeader className="border-b border-slate-100 pb-4">
+                    <CardTitle className="text-lg font-bold text-slate-900">Seus Chamados</CardTitle>
+                    <CardDescription className="text-slate-500">Acompanhe o status de todos os seus tickets em tempo real.</CardDescription>
                 </CardHeader>
                 <CardContent className="p-0">
                     {loading ? (
@@ -248,31 +253,31 @@ export default function Support() {
                             <p className="text-slate-400 font-bold">Carregando seus tickets...</p>
                         </div>
                     ) : tickets.length === 0 ? (
-                        <div className="text-center py-24 px-6">
-                            <div className="bg-slate-50 h-20 w-20 rounded-full flex items-center justify-center mx-auto mb-6">
-                                <HelpCircle className="h-10 w-10 text-slate-300" />
+                        <div className="flex flex-col items-center justify-center py-20 gap-4">
+                            <div className="bg-slate-100 h-16 w-16 rounded-full flex items-center justify-center">
+                                <HelpCircle className="h-8 w-8 text-slate-300" />
                             </div>
-                            <p className="text-[#124675] text-lg font-black">Você ainda não abriu nenhum ticket.</p>
-                            <p className="text-slate-400 font-medium mt-1">Seus futuros chamados aparecerão aqui.</p>
+                            <p className="text-slate-900 text-base font-bold">Você ainda não abriu nenhum ticket.</p>
+                            <p className="text-slate-400 text-sm">Seus futuros chamados aparecerão aqui.</p>
                         </div>
                     ) : (
                         <div className="overflow-x-auto">
                             <Table>
                                 <TableHeader className="bg-slate-50/50">
                                     <TableRow className="border-none hover:bg-transparent">
-                                        <TableHead className="text-[#124675] font-black py-5 pl-8 uppercase tracking-widest text-[10px]">Data de Abertura</TableHead>
-                                        <TableHead className="text-[#124675] font-black py-5 uppercase tracking-widest text-[10px]">Ticket / Assunto</TableHead>
-                                        <TableHead className="text-[#124675] font-black py-5 uppercase tracking-widest text-[10px]">Status Atual</TableHead>
+                                        <TableHead className="text-slate-500 font-bold py-4 pl-6 uppercase tracking-wider text-[11px]">Data de Abertura</TableHead>
+                                        <TableHead className="text-slate-500 font-bold py-4 uppercase tracking-wider text-[11px]">Ticket / Assunto</TableHead>
+                                        <TableHead className="text-slate-500 font-bold py-4 uppercase tracking-wider text-[11px]">Status</TableHead>
                                     </TableRow>
                                 </TableHeader>
                                 <TableBody>
                                     {tickets.map((ticket) => (
-                                        <TableRow key={ticket.id} className="border-b border-slate-50 hover:bg-slate-50/30 transition-colors group last:border-none">
-                                            <TableCell className="text-slate-500 font-bold py-6 pl-8">
+                                        <TableRow key={ticket.id} className="border-b border-slate-100 hover:bg-slate-50 transition-colors group last:border-none">
+                                            <TableCell className="text-slate-500 font-medium py-4 pl-6">
                                                 {format(new Date(ticket.created_at), "dd MMM, HH:mm", { locale: ptBR })}
                                             </TableCell>
-                                            <TableCell className="py-6">
-                                                <div className="font-black text-[#124675] text-base group-hover:translate-x-1 transition-transform">
+                                            <TableCell className="py-4">
+                                                <div className="font-bold text-slate-900 text-sm">
                                                     {ticket.title}
                                                 </div>
                                                 {ticket.description && (
@@ -293,18 +298,19 @@ export default function Support() {
                 </CardContent>
             </Card>
 
-            <div className="grid md:grid-cols-3 gap-6">
-                <div className="p-8 bg-white rounded-3xl shadow-lg shadow-[#124675]/5 border border-white group hover:border-[#124675]/10 transition-all">
-                    <h3 className="font-black text-[#124675] mb-3 text-lg">Prazos de Atendimento</h3>
-                    <p className="text-sm text-slate-500 font-medium leading-relaxed">Respondemos todos os chamados em até 24 horas úteis, priorizando casos críticos.</p>
-                </div>
-                <div className="p-8 bg-white rounded-3xl shadow-lg shadow-[#124675]/5 border border-white group hover:border-[#124675]/10 transition-all">
-                    <h3 className="font-black text-[#124675] mb-3 text-lg">Horário de Suporte</h3>
-                    <p className="text-sm text-slate-500 font-medium leading-relaxed">Nossa equipe está disponível de segunda a sexta-feira, das 09h às 18h.</p>
-                </div>
-                <div className="p-8 bg-white rounded-3xl shadow-lg shadow-[#124675]/5 border border-white group hover:border-[#124675]/10 transition-all">
-                    <h3 className="font-black text-[#124675] mb-3 text-lg">Central de Ajuda</h3>
-                    <p className="text-sm text-slate-500 font-medium leading-relaxed">Acesse tutoriais e guias rápidos em nossa base de conhecimento exclusiva.</p>
+                <div className="grid md:grid-cols-3 gap-4">
+                    <div className="p-6 bg-white rounded-xl shadow-sm border border-slate-100 hover:shadow-md transition-all">
+                        <h3 className="font-bold text-slate-900 mb-2">Prazos de Atendimento</h3>
+                        <p className="text-sm text-slate-500 leading-relaxed">Respondemos todos os chamados em até 24 horas úteis, priorizando casos críticos.</p>
+                    </div>
+                    <div className="p-6 bg-white rounded-xl shadow-sm border border-slate-100 hover:shadow-md transition-all">
+                        <h3 className="font-bold text-slate-900 mb-2">Horário de Suporte</h3>
+                        <p className="text-sm text-slate-500 leading-relaxed">Nossa equipe está disponível de segunda a sexta-feira, das 09h às 18h.</p>
+                    </div>
+                    <div className="p-6 bg-white rounded-xl shadow-sm border border-slate-100 hover:shadow-md transition-all">
+                        <h3 className="font-bold text-slate-900 mb-2">Central de Ajuda</h3>
+                        <p className="text-sm text-slate-500 leading-relaxed">Acesse tutoriais e guias rápidos em nossa base de conhecimento exclusiva.</p>
+                    </div>
                 </div>
             </div>
         </div>
