@@ -411,10 +411,44 @@ export default function Dashboard() {
   const formatDate = (t: string | null) => t ? new Date(parseInt(t)).toLocaleDateString("pt-BR") : "-";
 
   return (
-    <>
-      <main className="flex-1 p-6 overflow-auto">
+    <div className="flex-1 flex flex-col h-screen overflow-hidden">
+      {/* Header */}
+      <div className="border-b bg-white sticky top-0 z-50 shadow-sm shrink-0">
+        <div className="px-6 py-4 flex items-center justify-between">
+          <div>
+            <h1 className="text-2xl font-bold text-slate-900">Tarefas</h1>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {(selectedClientId && selectedClientId !== "todos" && (role === 'cliente' || role === 'cliente_saas' || demandaAnuncioListId)) && (
+              <>
+                <Button variant="default" size="sm" onClick={() => setTaskTypeSelectorOpen(true)} className="font-bold">
+                  <Plus className="h-4 w-4 mr-2" />
+                  Criar tarefa
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => {
+                  if (role === "cliente" || role === "cliente_saas") refetchDashboard();
+                  else loadTasksForClient(clients.find(c => c.owner_id === selectedClientId), showAllTasks);
+                  toast.success("Tarefas recarregadas");
+                }} className="font-bold">
+                  <RefreshCw className="h-4 w-4 mr-2" />
+                  Recarregar
+                </Button>
+              </>
+            )}
+            {selectedClientId === "todos" && role !== "cliente" && (
+              <Button variant="outline" size="sm" onClick={() => { loadAllClientsTasksWithClients(clients); toast.success("Tarefas recarregadas"); }} className="font-bold">
+                <RefreshCw className="h-4 w-4 mr-2" />
+                Recarregar
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <main className="flex-1 p-6 overflow-auto bg-slate-50/50 space-y-6">
         {(role === "cliente" || role === "cliente_saas") && dashboardLoading && (
-          <div className="flex items-center justify-center h-[calc(100vh-3rem)]">
+          <div className="flex items-center justify-center h-[calc(100vh-10rem)]">
             <div className="text-center space-y-4">
               <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto"></div>
               <p className="text-muted-foreground">Carregando seus dados...</p>
@@ -423,24 +457,6 @@ export default function Dashboard() {
         )}
         {(role !== "cliente" || !dashboardLoading) && (
           <>
-            <div className="mb-6 flex items-center justify-between gap-4">
-              <div className="flex items-center gap-4"><h1 className="text-lg font-bold">Tarefas</h1></div>
-              <div className="flex items-center gap-2">
-                {(selectedClientId && selectedClientId !== "todos" && (role === 'cliente' || role === 'cliente_saas' || demandaAnuncioListId)) && (
-                  <>
-                    <Button variant="default" size="sm" onClick={() => setTaskTypeSelectorOpen(true)}><Plus className="h-4 w-4 mr-2" />Criar tarefa</Button>
-                    <Button variant="outline" size="sm" onClick={() => {
-                      if (role === "cliente" || role === "cliente_saas") refetchDashboard();
-                      else loadTasksForClient(clients.find(c => c.owner_id === selectedClientId), showAllTasks);
-                      toast.success("Tarefas recarregadas");
-                    }}><RefreshCw className="h-4 w-4 mr-2" />Recarregar</Button>
-                  </>
-                )}
-                {selectedClientId === "todos" && role !== "cliente" && (
-                  <Button variant="outline" size="sm" onClick={() => { loadAllClientsTasksWithClients(clients); toast.success("Tarefas recarregadas"); }}><RefreshCw className="h-4 w-4 mr-2" />Recarregar</Button>
-                )}
-              </div>
-            </div>
 
             {role !== "cliente" && (
               <Card className="mb-6">
@@ -601,6 +617,6 @@ export default function Dashboard() {
           />
         )
       }
-    </>
+    </div>
   );
 }

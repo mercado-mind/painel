@@ -10,7 +10,7 @@ import { apiGet, apiPost, apiPut } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
-import { Loader2, LogOut, DollarSign, Package, Search, AlertTriangle, RefreshCw, MoreVertical, CheckCircle2, ShoppingBag, Layers, ExternalLink, BarChart3, Tag, Filter, Database, ChevronDown } from "lucide-react";
+import { Loader2, LogOut, DollarSign, Package, Search, AlertTriangle, RefreshCw, MoreVertical, CheckCircle2, ShoppingBag, Layers, ExternalLink, BarChart3, Tag, Filter, Database, ChevronDown, Zap } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { UpgradeModal } from "@/components/UpgradePrompt";
@@ -58,6 +58,7 @@ interface ListingItem {
   permalink?: string;
   available_quantity?: number;
   catalog_listing?: boolean;
+  logistic_type?: string;
 }
 
 import { useQueryClient } from "@tanstack/react-query";
@@ -136,7 +137,7 @@ export default function ClientePricing() {
   const [pricingDialogOpen, setPricingDialogOpen] = useState(false);
   const [selectedItem, setSelectedItem] = useState<ListingItem | null>(null);
   const [pricingCost, setPricingCost] = useState("");
-  const [pricingExtraCost, setPricingExtraCost] = useState("");
+  const [pricingExtraCost, setPricingExtraCost] = useState("0");
   const [pricingFinalPrice, setPricingFinalPrice] = useState("");
   const [pricingResult, setPricingResult] = useState<any>(null);
   const [calculatingPricing, setCalculatingPricing] = useState(false);
@@ -276,6 +277,8 @@ export default function ClientePricing() {
             return itemPricingData[item.id]?.cost_price === undefined;
           case "alertas":
             return (itemScores[item.id] !== undefined && itemScores[item.id] < 60);
+          case "full":
+            return item.logistic_type === 'fulfillment';
           default:
             return true;
         }
@@ -291,6 +294,7 @@ export default function ClientePricing() {
   const filterOptions = [
     { id: "ativos", label: "Ativos", icon: Tag },
     { id: "pausados", label: "Pausados", icon: Filter },
+    { id: "full", label: "Full", icon: Zap },
     { id: "baixo-estoque", label: `Estoque Baixo (< ${currentAccount?.low_stock_threshold ?? 5})`, icon: Package },
     { id: "alertas", label: "Alertas", icon: AlertTriangle },
     { id: "precificados", label: "Precificados", icon: DollarSign },
@@ -899,8 +903,19 @@ export default function ClientePricing() {
                                 />
                               </div>
                               <div className="min-w-0 flex flex-col gap-0.5">
-                                <span className="font-bold text-slate-900 text-[13px] line-clamp-1 leading-tight">{item.title}</span>
                                 <div className="flex items-center gap-2">
+                                  <span className="font-bold text-slate-900 text-[13px] line-clamp-1 leading-tight">{item.title}</span>
+                                  {item.logistic_type === 'fulfillment' && (
+                                    <Badge className="bg-emerald-500 hover:bg-emerald-600 text-white border-none text-[9px] font-black h-4 px-1 shadow-sm flex items-center gap-0.5 shrink-0">
+                                      <Zap className="h-2.5 w-2.5 fill-current text-white" />
+                                      FULL
+                                    </Badge>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                  {item.catalog_listing && (
+                                    <Badge variant="secondary" className="bg-amber-50 text-amber-700 border-amber-200 text-[10px] font-bold h-5">CATÁLOGO</Badge>
+                                  )}
                                   <span className="text-[10px] font-bold text-slate-400 uppercase">{item.id}</span>
                                   <span className="text-[10px] font-bold text-slate-400">•</span>
                                   <span className="text-[10px] font-bold text-slate-400 uppercase">{item.sku || 'SEM SKU'}</span>

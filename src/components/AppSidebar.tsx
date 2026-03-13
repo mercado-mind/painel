@@ -49,16 +49,16 @@ const allItems = [
   { title: "Anúncios", url: "/?tab=operador", icon: Package, value: "operador", roles: ["funcionario"] },
   { title: "Clientes", url: "/?tab=clientes", icon: Users, value: "clientes", roles: ["funcionario"] },
 
-  // Cliente Specific items
+  // Cliente / Cliente_SaaS items
   { title: "Visão Geral", url: "/overview", icon: Home, value: "overview", roles: ["cliente", "cliente_saas"] },
   { title: "Meus Anúncios", url: "/pricing", icon: Package, value: "pricing", roles: ["cliente", "cliente_saas"] },
   { title: "Métricas", url: "/metrics", icon: BarChart3, value: "metrics", roles: ["funcionario", "cliente", "cliente_saas"] },
+  { title: "Tarefas", url: "/dashboard", icon: ClipboardList, value: "dashboard", roles: ["funcionario", "cliente", "cliente_saas"], requiredTier: "full" },
+  { title: "Plano de Ação", url: "/planos", icon: Activity, value: "planos", roles: ["funcionario", "cliente", "cliente_saas"], requiredTier: "full" },
   { title: "Suporte", url: "/support", icon: LifeBuoy, value: "support", roles: ["cliente_saas"] },
   { title: "Configurações", url: "/settings", icon: Settings, value: "settings", roles: ["cliente", "cliente_saas"] },
 
-  // Shared items
-  { title: "Tarefas", url: "/dashboard", icon: ClipboardList, value: "dashboard", roles: ["funcionario", "cliente", "cliente_saas"], requiredTier: "full" },
-  { title: "Plano de Ação", url: "/planos", icon: Activity, value: "planos", roles: ["funcionario", "cliente", "cliente_saas"], requiredTier: "full" },
+  // Other items
   { title: "Logs de Uso", url: "/log", icon: ScrollText, value: "log", roles: ["funcionario"] },
 ];
 

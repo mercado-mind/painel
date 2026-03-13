@@ -13,6 +13,7 @@ interface ListingItem {
   sku?: string;
   permalink?: string;
   available_quantity?: number;
+  logistic_type?: string;
 }
 
 interface PricingData {

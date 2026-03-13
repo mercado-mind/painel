@@ -178,108 +178,116 @@ export default function PlanosAcao() {
     });
 
     return (
-        <>
-            <main className="flex-1 p-4 md:p-8 overflow-y-auto">
-                <div className="max-w-6xl mx-auto space-y-8">
-                    <header className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                        <div className="space-y-1">
-                            <h1 className="text-2xl font-bold text-slate-900">Plano de Ação</h1>
-                        </div>
+        <div className="flex-1 flex flex-col h-screen overflow-hidden">
+            {/* Header */}
+            <div className="border-b bg-white sticky top-0 z-50 shadow-sm shrink-0">
+                <div className="px-6 py-4 flex items-center justify-between">
+                    <div>
+                        <h1 className="text-2xl font-bold text-slate-900">Plano de Ação</h1>
+                    </div>
 
-                        {(role === 'admin' || role === 'funcionario') && (
-                            <div className="flex gap-3">
-                                <Button variant="outline" className="h-11 px-6 shadow-sm hover:shadow-md transition-all" onClick={() => navigate("/planos/templates")}>
-                                    <Settings className="mr-2 h-5 w-5" />
-                                    Modelos de Formulário
-                                </Button>
+                    {(role === 'admin' || role === 'funcionario') && (
+                        <div className="flex gap-3">
+                            <Button 
+                                variant="outline" 
+                                className="h-9 px-4 shadow-sm border-slate-200 font-bold" 
+                                onClick={() => navigate("/planos/templates")}
+                            >
+                                <Settings className="mr-2 h-4 w-4" />
+                                Modelos de Formulário
+                            </Button>
 
-                                <Dialog open={isCreateDialogOpen} onOpenChange={setIsCreateDialogOpen}>
-                                    <DialogTrigger asChild>
-                                        <Button className="h-11 px-6 shadow-sm hover:shadow-md transition-all" disabled={templates.length === 0}>
-                                            <Plus className="mr-2 h-5 w-5" />
-                                            Novo Planejamento
+                            <Dialog open={isCreateDialogOpen} onOpenChange={setIsCreateDialogOpen}>
+                                <DialogTrigger asChild>
+                                    <Button className="h-9 px-4 shadow-sm font-bold" disabled={templates.length === 0}>
+                                        <Plus className="mr-2 h-4 w-4" />
+                                        Novo Planejamento
+                                    </Button>
+                                </DialogTrigger>
+                                <DialogContent className="sm:max-w-[425px]">
+                                    <DialogHeader>
+                                        <DialogTitle>Criar Novo Plano de Ação</DialogTitle>
+                                        <DialogDescription>
+                                            {templates.length === 0 ? (
+                                                <span className="text-amber-600">
+                                                    Você precisa criar pelo menos um modelo de formulário antes de criar planos.
+                                                    <Button variant="link" className="p-0 h-auto ml-1" onClick={() => navigate("/planos/templates")}>
+                                                        Criar modelo agora
+                                                    </Button>
+                                                </span>
+                                            ) : (
+                                                "Selecione o cliente, mês e modelo do novo planejamento."
+                                            )}
+                                        </DialogDescription>
+                                    </DialogHeader>
+                                    <div className="grid gap-4 py-4">
+                                        <div className="space-y-2">
+                                            <Label htmlFor="client">Cliente</Label>
+                                            <Select value={selectedClient} onValueChange={setSelectedClient}>
+                                                <SelectTrigger id="client">
+                                                    <SelectValue placeholder="Selecione o cliente" />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    {clients.map(client => (
+                                                        <SelectItem key={client.id} value={client.owner_id}>
+                                                            {client.client_name || client.ml_user_data?.nickname || client.owner_id}
+                                                        </SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
+                                        <div className="space-y-2">
+                                            <Label htmlFor="month">Mês de Competência</Label>
+                                            <Select value={selectedMonth} onValueChange={setSelectedMonth}>
+                                                <SelectTrigger id="month">
+                                                    <SelectValue placeholder="Selecione o mês" />
+                                                </SelectTrigger>
+                                                <SelectContent className="max-h-[200px]">
+                                                    {months.map(m => (
+                                                        <SelectItem key={m.value} value={m.value}>
+                                                            {m.label}
+                                                        </SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
+                                        <div className="space-y-2">
+                                            <Label htmlFor="template">Modelo (Template) *</Label>
+                                            <Select value={selectedTemplate} onValueChange={setSelectedTemplate}>
+                                                <SelectTrigger id="template">
+                                                    <SelectValue placeholder="Escolha um modelo" />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    {templates.map(t => (
+                                                        <SelectItem key={t.id} value={t.id}>
+                                                            {t.name}
+                                                        </SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                            {templates.length === 0 && (
+                                                <p className="text-xs text-amber-600">
+                                                    Nenhum modelo disponível. Crie um modelo primeiro.
+                                                </p>
+                                            )}
+                                        </div>
+                                    </div>
+                                    <div className="flex justify-end gap-3 mt-4">
+                                        <Button variant="outline" onClick={() => setIsCreateDialogOpen(false)}>Cancelar</Button>
+                                        <Button onClick={handleCreatePlan} disabled={creating}>
+                                            {creating ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : null}
+                                            Criar Plano
                                         </Button>
-                                    </DialogTrigger>
-                                    <DialogContent className="sm:max-w-[425px]">
-                                        <DialogHeader>
-                                            <DialogTitle>Criar Novo Plano de Ação</DialogTitle>
-                                            <DialogDescription>
-                                                {templates.length === 0 ? (
-                                                    <span className="text-amber-600">
-                                                        Você precisa criar pelo menos um modelo de formulário antes de criar planos.
-                                                        <Button variant="link" className="p-0 h-auto ml-1" onClick={() => navigate("/planos/templates")}>
-                                                            Criar modelo agora
-                                                        </Button>
-                                                    </span>
-                                                ) : (
-                                                    "Selecione o cliente, mês e modelo do novo planejamento."
-                                                )}
-                                            </DialogDescription>
-                                        </DialogHeader>
-                                        <div className="grid gap-4 py-4">
-                                            <div className="space-y-2">
-                                                <Label htmlFor="client">Cliente</Label>
-                                                <Select value={selectedClient} onValueChange={setSelectedClient}>
-                                                    <SelectTrigger id="client">
-                                                        <SelectValue placeholder="Selecione o cliente" />
-                                                    </SelectTrigger>
-                                                    <SelectContent>
-                                                        {clients.map(client => (
-                                                            <SelectItem key={client.id} value={client.owner_id}>
-                                                                {client.client_name || client.ml_user_data?.nickname || client.owner_id}
-                                                            </SelectItem>
-                                                        ))}
-                                                    </SelectContent>
-                                                </Select>
-                                            </div>
-                                            <div className="space-y-2">
-                                                <Label htmlFor="month">Mês de Competência</Label>
-                                                <Select value={selectedMonth} onValueChange={setSelectedMonth}>
-                                                    <SelectTrigger id="month">
-                                                        <SelectValue placeholder="Selecione o mês" />
-                                                    </SelectTrigger>
-                                                    <SelectContent className="max-h-[200px]">
-                                                        {months.map(m => (
-                                                            <SelectItem key={m.value} value={m.value}>
-                                                                {m.label}
-                                                            </SelectItem>
-                                                        ))}
-                                                    </SelectContent>
-                                                </Select>
-                                            </div>
-                                            <div className="space-y-2">
-                                                <Label htmlFor="template">Modelo (Template) *</Label>
-                                                <Select value={selectedTemplate} onValueChange={setSelectedTemplate}>
-                                                    <SelectTrigger id="template">
-                                                        <SelectValue placeholder="Escolha um modelo" />
-                                                    </SelectTrigger>
-                                                    <SelectContent>
-                                                        {templates.map(t => (
-                                                            <SelectItem key={t.id} value={t.id}>
-                                                                {t.name}
-                                                            </SelectItem>
-                                                        ))}
-                                                    </SelectContent>
-                                                </Select>
-                                                {templates.length === 0 && (
-                                                    <p className="text-xs text-amber-600">
-                                                        Nenhum modelo disponível. Crie um modelo primeiro.
-                                                    </p>
-                                                )}
-                                            </div>
-                                        </div>
-                                        <div className="flex justify-end gap-3 mt-4">
-                                            <Button variant="outline" onClick={() => setIsCreateDialogOpen(false)}>Cancelar</Button>
-                                            <Button onClick={handleCreatePlan} disabled={creating}>
-                                                {creating ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : null}
-                                                Criar Plano
-                                            </Button>
-                                        </div>
-                                    </DialogContent>
-                                </Dialog>
-                            </div>
-                        )}
-                    </header>
+                                    </div>
+                                </DialogContent>
+                            </Dialog>
+                        </div>
+                    )}
+                </div>
+            </div>
+
+            <main className="flex-1 p-6 overflow-auto bg-slate-50/50 space-y-8">
+                <div className="max-w-7xl mx-auto space-y-8">
 
                     {loading ? (
                         <div className="flex-1 flex items-center justify-center py-24">
@@ -365,6 +373,6 @@ export default function PlanosAcao() {
                 onOpenChange={setIsReportOpen}
                 planId={reportPlanId}
             />
-        </>
+        </div>
     );
 }

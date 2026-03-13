@@ -165,25 +165,25 @@ export default function ClienteOverview() {
     return (
         <>
             <div className="flex-1 flex flex-col">
-            {/* Header */}
-            <div className="border-b bg-white sticky top-0 z-50 shadow-sm">
-                <div className="px-6 py-4 flex items-center justify-between">
-                    <div>
-                        <h1 className="text-2xl font-bold text-slate-900">Visão Geral</h1>
-                    </div>
-                    <div className="flex items-center gap-3">
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            className="gap-2 h-9 px-4 bg-white border-slate-200 text-slate-700 font-bold hover:bg-slate-50"
-                            onClick={() => window.location.reload()}
-                        >
-                            <RefreshCw className="h-4 w-4" />
-                            Atualizar
-                        </Button>
+                {/* Header */}
+                <div className="border-b bg-white sticky top-0 z-50 shadow-sm">
+                    <div className="px-6 py-4 flex items-center justify-between">
+                        <div>
+                            <h1 className="text-2xl font-bold text-slate-900">Visão Geral</h1>
+                        </div>
+                        <div className="flex items-center gap-3">
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                className="gap-2 h-9 px-4 bg-white border-slate-200 text-slate-700 font-bold hover:bg-slate-50"
+                                onClick={() => window.location.reload()}
+                            >
+                                <RefreshCw className="h-4 w-4" />
+                                Atualizar
+                            </Button>
+                        </div>
                     </div>
                 </div>
-            </div>
 
                 {/* Content */}
                 <div className="flex-1 p-6 space-y-6 bg-slate-50/50">
@@ -496,7 +496,7 @@ export default function ClienteOverview() {
 
                                     <Button
                                         variant="outline"
-                                        className="h-auto py-4 flex flex-col items-center gap-2 bg-white border-slate-200 hover:bg-purple-50 hover:border-purple-200 hover:text-purple-700 transition-all shadow-sm"
+                                        className="h-auto py-4 flex flex-col items-center gap-2 bg-white border-slate-200 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-700 transition-all shadow-sm"
                                         onClick={() => navigate('/metrics')}
                                     >
                                         <BarChart3 className="h-5 w-5" />
@@ -507,7 +507,7 @@ export default function ClienteOverview() {
                                         <>
                                             <Button
                                                 variant="outline"
-                                                className="h-auto py-4 flex flex-col items-center gap-2 bg-white border-slate-200 hover:bg-emerald-50 hover:border-emerald-200 hover:text-emerald-700 transition-all shadow-sm"
+                                                className="h-auto py-4 flex flex-col items-center gap-2 bg-white border-slate-200 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-700 transition-all shadow-sm"
                                                 onClick={() => navigate('/dashboard')}
                                             >
                                                 <ClipboardList className="h-5 w-5" />
@@ -515,7 +515,7 @@ export default function ClienteOverview() {
                                             </Button>
                                             <Button
                                                 variant="outline"
-                                                className="h-auto py-4 flex flex-col items-center gap-2 bg-white border-slate-200 hover:bg-orange-50 hover:border-orange-200 hover:text-orange-700 transition-all shadow-sm"
+                                                className="h-auto py-4 flex flex-col items-center gap-2 bg-white border-slate-200 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-700 transition-all shadow-sm"
                                                 onClick={() => navigate('/planos')}
                                             >
                                                 <Activity className="h-5 w-5" />
@@ -570,7 +570,7 @@ export default function ClienteOverview() {
                                                         <div className="h-1.5 w-1.5 rounded-full bg-orange-400" />
                                                         <p className="text-xs font-bold text-slate-700">{v.title}</p>
                                                     </div>
-                                                    
+
                                                     {v.rules && v.rules.length > 0 ? (
                                                         <div className="grid gap-2 ml-3">
                                                             {v.rules.map((r: any) => (

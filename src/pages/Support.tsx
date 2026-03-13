@@ -91,7 +91,7 @@ export default function Support() {
 
         try {
             setSubmitting(true);
-            
+
             const formData = new FormData();
             formData.append("title", title);
             formData.append("description", description);
@@ -241,62 +241,62 @@ export default function Support() {
             {/* Content */}
             <div className="flex-1 p-6 space-y-8 bg-slate-50/50">
 
-            <Card className="bg-white border-none shadow-sm rounded-xl overflow-hidden">
-                <CardHeader className="border-b border-slate-100 pb-4">
-                    <CardTitle className="text-lg font-bold text-slate-900">Seus Chamados</CardTitle>
-                    <CardDescription className="text-slate-500">Acompanhe o status de todos os seus tickets em tempo real.</CardDescription>
-                </CardHeader>
-                <CardContent className="p-0">
-                    {loading ? (
-                        <div className="flex flex-col items-center justify-center py-24 gap-4">
-                            <Loader2 className="h-10 w-10 text-[#124675] animate-spin" />
-                            <p className="text-slate-400 font-bold">Carregando seus tickets...</p>
-                        </div>
-                    ) : tickets.length === 0 ? (
-                        <div className="flex flex-col items-center justify-center py-20 gap-4">
-                            <div className="bg-slate-100 h-16 w-16 rounded-full flex items-center justify-center">
-                                <HelpCircle className="h-8 w-8 text-slate-300" />
+                <Card className="bg-white border-none shadow-sm rounded-xl overflow-hidden">
+                    <CardHeader className="border-b border-slate-100 pb-4">
+                        <CardTitle className="text-lg font-bold text-slate-900">Seus Chamados</CardTitle>
+                        <CardDescription className="text-slate-500">Acompanhe o status de todos os seus tickets em tempo real.</CardDescription>
+                    </CardHeader>
+                    <CardContent className="p-0">
+                        {loading ? (
+                            <div className="flex flex-col items-center justify-center py-24 gap-4">
+                                <Loader2 className="h-10 w-10 text-[#124675] animate-spin" />
+                                <p className="text-slate-400 font-bold">Carregando seus tickets...</p>
                             </div>
-                            <p className="text-slate-900 text-base font-bold">Você ainda não abriu nenhum ticket.</p>
-                            <p className="text-slate-400 text-sm">Seus futuros chamados aparecerão aqui.</p>
-                        </div>
-                    ) : (
-                        <div className="overflow-x-auto">
-                            <Table>
-                                <TableHeader className="bg-slate-50/50">
-                                    <TableRow className="border-none hover:bg-transparent">
-                                        <TableHead className="text-slate-500 font-bold py-4 pl-6 uppercase tracking-wider text-[11px]">Data de Abertura</TableHead>
-                                        <TableHead className="text-slate-500 font-bold py-4 uppercase tracking-wider text-[11px]">Ticket / Assunto</TableHead>
-                                        <TableHead className="text-slate-500 font-bold py-4 uppercase tracking-wider text-[11px]">Status</TableHead>
-                                    </TableRow>
-                                </TableHeader>
-                                <TableBody>
-                                    {tickets.map((ticket) => (
-                                        <TableRow key={ticket.id} className="border-b border-slate-100 hover:bg-slate-50 transition-colors group last:border-none">
-                                            <TableCell className="text-slate-500 font-medium py-4 pl-6">
-                                                {format(new Date(ticket.created_at), "dd MMM, HH:mm", { locale: ptBR })}
-                                            </TableCell>
-                                            <TableCell className="py-4">
-                                                <div className="font-bold text-slate-900 text-sm">
-                                                    {ticket.title}
-                                                </div>
-                                                {ticket.description && (
-                                                    <div className="text-xs text-slate-400 mt-1 line-clamp-1 max-w-md font-medium">
-                                                        {ticket.description}
-                                                    </div>
-                                                )}
-                                            </TableCell>
-                                            <TableCell className="py-6">
-                                                {getStatusBadge(ticket.status)}
-                                            </TableCell>
+                        ) : tickets.length === 0 ? (
+                            <div className="flex flex-col items-center justify-center py-20 gap-4">
+                                <div className="bg-slate-100 h-16 w-16 rounded-full flex items-center justify-center">
+                                    <HelpCircle className="h-8 w-8 text-slate-300" />
+                                </div>
+                                <p className="text-slate-900 text-base font-bold">Você ainda não abriu nenhum ticket.</p>
+                                <p className="text-slate-400 text-sm">Seus futuros chamados aparecerão aqui.</p>
+                            </div>
+                        ) : (
+                            <div className="overflow-x-auto">
+                                <Table>
+                                    <TableHeader className="bg-slate-50/50">
+                                        <TableRow className="border-none hover:bg-transparent">
+                                            <TableHead className="text-slate-500 font-bold py-4 pl-6 uppercase tracking-wider text-[11px]">Data de Abertura</TableHead>
+                                            <TableHead className="text-slate-500 font-bold py-4 uppercase tracking-wider text-[11px]">Ticket / Assunto</TableHead>
+                                            <TableHead className="text-slate-500 font-bold py-4 uppercase tracking-wider text-[11px]">Status</TableHead>
                                         </TableRow>
-                                    ))}
-                                </TableBody>
-                            </Table>
-                        </div>
-                    )}
-                </CardContent>
-            </Card>
+                                    </TableHeader>
+                                    <TableBody>
+                                        {tickets.map((ticket) => (
+                                            <TableRow key={ticket.id} className="border-b border-slate-100 hover:bg-slate-50 transition-colors group last:border-none">
+                                                <TableCell className="text-slate-500 font-medium py-4 pl-6">
+                                                    {format(new Date(ticket.created_at), "dd MMM, HH:mm", { locale: ptBR })}
+                                                </TableCell>
+                                                <TableCell className="py-4">
+                                                    <div className="font-bold text-slate-900 text-sm">
+                                                        {ticket.title}
+                                                    </div>
+                                                    {ticket.description && (
+                                                        <div className="text-xs text-slate-400 mt-1 line-clamp-1 max-w-md font-medium">
+                                                            {ticket.description}
+                                                        </div>
+                                                    )}
+                                                </TableCell>
+                                                <TableCell className="py-6">
+                                                    {getStatusBadge(ticket.status)}
+                                                </TableCell>
+                                            </TableRow>
+                                        ))}
+                                    </TableBody>
+                                </Table>
+                            </div>
+                        )}
+                    </CardContent>
+                </Card>
 
                 <div className="grid md:grid-cols-3 gap-4">
                     <div className="p-6 bg-white rounded-xl shadow-sm border border-slate-100 hover:shadow-md transition-all">
@@ -305,7 +305,7 @@ export default function Support() {
                     </div>
                     <div className="p-6 bg-white rounded-xl shadow-sm border border-slate-100 hover:shadow-md transition-all">
                         <h3 className="font-bold text-slate-900 mb-2">Horário de Suporte</h3>
-                        <p className="text-sm text-slate-500 leading-relaxed">Nossa equipe está disponível de segunda a sexta-feira, das 09h às 18h.</p>
+                        <p className="text-sm text-slate-500 leading-relaxed">Nossa equipe está disponível de segunda a sexta-feira, das 08h às 18h.</p>
                     </div>
                     <div className="p-6 bg-white rounded-xl shadow-sm border border-slate-100 hover:shadow-md transition-all">
                         <h3 className="font-bold text-slate-900 mb-2">Central de Ajuda</h3>

@@ -574,6 +574,7 @@ export class MLListingService {
                         permalink: item.permalink,
                         thumbnail: item.thumbnail,
                         catalog_listing: item.catalog_listing || false,
+                        logistic_type: item.shipping?.logistic_type || null,
                         sku: resolvedSku || null,
                         date_created: item.date_created,
                         last_synced_at: new Date().toISOString()
@@ -723,6 +724,7 @@ export class MLListingService {
             permalink: item.permalink,
             thumbnail: item.thumbnail,
             catalog_listing: item.catalog_listing,
+            logistic_type: item.logistic_type,
             sku: item.sku,
             date_created: item.date_created,
             last_synced_at: item.last_synced_at
