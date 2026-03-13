@@ -53,6 +53,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                     "/metrics",
                     "/overview",
                     "/settings",
+                    "/support",
                     "/checkout",
                     "/autorizar-ml",
                     "/mlb/callback",

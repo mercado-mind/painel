@@ -13,7 +13,8 @@ import {
   LogOut,
   ChevronLeft,
   ChevronRight,
-  Megaphone
+  Megaphone,
+  LifeBuoy
 } from "lucide-react";
 import { NavLink, useLocation } from "react-router-dom";
 import {
@@ -51,12 +52,13 @@ const allItems = [
   // Cliente Specific items
   { title: "Visão Geral", url: "/overview", icon: Home, value: "overview", roles: ["cliente", "cliente_saas"] },
   { title: "Meus Anúncios", url: "/pricing", icon: Package, value: "pricing", roles: ["cliente", "cliente_saas"] },
+  { title: "Métricas", url: "/metrics", icon: BarChart3, value: "metrics", roles: ["funcionario", "cliente", "cliente_saas"] },
+  { title: "Suporte", url: "/support", icon: LifeBuoy, value: "support", roles: ["cliente_saas"] },
+  { title: "Configurações", url: "/settings", icon: Settings, value: "settings", roles: ["cliente", "cliente_saas"] },
 
   // Shared items
   { title: "Tarefas", url: "/dashboard", icon: ClipboardList, value: "dashboard", roles: ["funcionario", "cliente", "cliente_saas"], requiredTier: "full" },
-  { title: "Métricas", url: "/metrics", icon: BarChart3, value: "metrics", roles: ["funcionario", "cliente", "cliente_saas"] },
   { title: "Plano de Ação", url: "/planos", icon: Activity, value: "planos", roles: ["funcionario", "cliente", "cliente_saas"], requiredTier: "full" },
-  { title: "Configurações", url: "/settings", icon: Settings, value: "settings", roles: ["cliente", "cliente_saas"] },
   { title: "Logs de Uso", url: "/log", icon: ScrollText, value: "log", roles: ["funcionario"] },
 ];
 
@@ -108,6 +110,7 @@ export function AppSidebar() {
     if (value === "metrics") return location.pathname === "/metrics";
     if (value === "pricing") return location.pathname === "/pricing";
     if (value === "settings") return location.pathname === "/settings";
+    if (value === "support") return location.pathname === "/support";
     if (value === "planos") return location.pathname === "/planos" || location.pathname.startsWith("/planos/");
     return currentTab === value;
   };
