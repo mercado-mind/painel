@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { useAuth } from "@/hooks/useAuth";
+import { useAuth, isCliente } from "@/hooks/useAuth";
 import { usePricingCache } from "@/hooks/usePricingCache";
 import { useScoresCache, ScoresMap, StatesMap } from "@/hooks/useScoresCache";
 import { useSyncStatus } from "@/hooks/useSyncStatus";
@@ -10,7 +10,7 @@ import { apiGet, apiPost, apiPut } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
-import { Loader2, LogOut, DollarSign, Package, Search, AlertTriangle, RefreshCw, MoreVertical, CheckCircle2, ShoppingBag, Layers, ExternalLink, BarChart3, Tag, Filter, Database, ChevronDown, Zap } from "lucide-react";
+import { Loader2, LogOut, DollarSign, Package, Search, AlertTriangle, RefreshCw, MoreVertical, CheckCircle2, ShoppingBag, Layers, ExternalLink, BarChart3, Tag, Filter, Database, ChevronDown, Zap, Link } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { UpgradeModal } from "@/components/UpgradePrompt";
@@ -184,6 +184,9 @@ export default function ClientePricing() {
       setListings(pricingData.listings);
       setLinkedOwnerId(pricingData.linkedOwnerId);
       setCurrentAccount(pricingData.currentAccount);
+      if (!pricingData.currentAccount) {
+        console.log("[Pricing] No current account found for linkedOwnerId:", pricingData.linkedOwnerId);
+      }
       setItemPricingData(pricingData.itemPricingData);
       setIsInitialLoad(false);
     }
@@ -654,20 +657,30 @@ export default function ClientePricing() {
                 <h1 className="text-2xl font-bold text-slate-900">Meus Anúncios</h1>
               </div>
               <div className="flex items-center gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={handleManualSync}
-                  disabled={pricingLoading || isSyncing}
-                  className="font-bold h-9 bg-white border-slate-200 text-slate-700 hover:bg-slate-50 px-4 gap-2"
-                >
-                  {pricingLoading || isSyncing ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <RefreshCw className="h-4 w-4" />
-                  )}
-                  Sincronizar
-                </Button>
+                {!currentAccount && isCliente(role) ? (
+                  <Button
+                    onClick={() => window.location.href = '/autorizar-ml'}
+                    className="font-bold h-9 bg-blue-600 hover:bg-blue-700 text-white px-4 gap-2"
+                  >
+                    <Link className="h-4 w-4" />
+                    CONECTAR CONTA
+                  </Button>
+                ) : (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={handleManualSync}
+                    disabled={pricingLoading || isSyncing}
+                    className="font-bold h-9 bg-white border-slate-200 text-slate-700 hover:bg-slate-50 px-4 gap-2"
+                  >
+                    {pricingLoading || isSyncing ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <RefreshCw className="h-4 w-4" />
+                    )}
+                    Sincronizar
+                  </Button>
+                )}
               </div>
             </div>
           </div>
@@ -831,18 +844,32 @@ export default function ClientePricing() {
                 <div className="h-16 w-16 bg-blue-100 rounded-full flex items-center justify-center mb-6">
                   <ShoppingBag className="h-8 w-8 text-blue-600" />
                 </div>
-                <h3 className="text-xl font-black text-slate-900 mb-2">Sua conta está vazia</h3>
+                <h3 className="text-xl font-black text-slate-900 mb-2">
+                  {!currentAccount && isCliente(role) ? "Conecte sua conta" : "Sua conta está vazia"}
+                </h3>
                 <p className="text-slate-500 font-medium text-center max-w-sm mb-8">
-                  Ainda não sincronizamos seus anúncios. Clique no botão abaixo para começar a sincronização completa.
+                  {!currentAccount && isCliente(role) 
+                    ? "Para visualizar seus anúncios e começar a precificar, você precisa conectar sua conta do Mercado Livre."
+                    : "Ainda não sincronizamos seus anúncios. Clique no botão abaixo para começar a sincronização completa."}
                 </p>
-                <Button
-                  onClick={handleManualSync}
-                  disabled={isSyncing}
-                  className="bg-blue-600 hover:bg-blue-700 text-white font-black px-10 py-6 rounded-xl shadow-lg shadow-blue-200 transition-all hover:scale-105 active:scale-95 text-base"
-                >
-                  {isSyncing ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : <RefreshCw className="mr-2 h-5 w-5" />}
-                  SINCRONIZAR ANÚNCIOS AGORA
-                </Button>
+                {!currentAccount && isCliente(role) ? (
+                  <Button
+                    onClick={() => window.location.href = '/autorizar-ml'}
+                    className="bg-blue-600 hover:bg-blue-700 text-white font-black px-10 py-6 rounded-xl shadow-lg shadow-blue-200 transition-all hover:scale-105 active:scale-95 text-base"
+                  >
+                    <Link className="mr-2 h-5 w-5" />
+                    CONECTAR MINHA CONTA
+                  </Button>
+                ) : (
+                  <Button
+                    onClick={handleManualSync}
+                    disabled={isSyncing}
+                    className="bg-blue-600 hover:bg-blue-700 text-white font-black px-10 py-6 rounded-xl shadow-lg shadow-blue-200 transition-all hover:scale-105 active:scale-95 text-base"
+                  >
+                    {isSyncing ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : <RefreshCw className="mr-2 h-5 w-5" />}
+                    SINCRONIZAR ANÚNCIOS AGORA
+                  </Button>
+                )}
               </div>
             ) : filteredListings.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-20 bg-white rounded-2xl border border-dashed border-slate-300">

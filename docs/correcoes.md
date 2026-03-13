@@ -21,10 +21,17 @@ create table public.ml_robot_alerts (
 Verifiquei que o console do f12 esta retornando mensagens, e eu não quero que isso aconteça, por isso vamos limpar todo console.log.
 Deixando somente o log do backend. 
 
-## Remover log do layout
+## Remover log do layout ✅ CORRIGIDO
 Ficou faltando ainda esse log: 
 [Layout] Redirection check: 
 
-## Estoque
+## Estoque ✅ CORRIGIDO
 
 O produto não esta retornando no front da visão geral como alerta de estoque baixo, mesmo ele estando com estoque baixo. 
+
+## Botão de conectar quando não esta conectado
+
+Em anúncios, ao invés de aparecer o botão de sincronizar quando não esta conectado, deverá aparecer o botão de conectar conta do ML, e direcionar para o modal de conectar conta do ML.
+
+Vamos fazer essa edição somente para cliente e cliente_saas.
+Funcionario e admin não terão esse botão.

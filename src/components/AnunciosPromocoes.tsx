@@ -15,10 +15,12 @@ import {
   AlertTriangle,
   Package,
   RefreshCw,
-  ShoppingBag
+  ShoppingBag,
+  Link
 } from "lucide-react";
 import { useSyncStatus } from "@/hooks/useSyncStatus";
 import { useMLAccounts } from "@/hooks/useMLAccounts";
+import { useAuth, isCliente } from "@/hooks/useAuth";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -212,8 +214,8 @@ export function AnunciosPromocoes({
       try {
         setSkuLoading(true);
         const data = await apiGet("/api/ml/sku/search", {
-          owner_id: selectedOwnerId, 
-          sku: q 
+          owner_id: selectedOwnerId,
+          sku: q
         });
         if (data && Array.isArray(data.item_ids)) {
           setSkuMatchIds(new Set<string>(data.item_ids));
@@ -641,8 +643,8 @@ export function AnunciosPromocoes({
 
   const handleRefresh = async () => {
     setRefreshing(true);
-    toast({ 
-      title: "Sincronizando...", 
+    toast({
+      title: "Sincronizando...",
       description: "Buscando anúncios atualizados do Mercado Livre. Isso pode levar alguns segundos.",
     });
     try {
@@ -672,7 +674,7 @@ export function AnunciosPromocoes({
 
         <h2 className="text-2xl font-black text-slate-900 mb-2 animate-pulse">Sincronização em Curso</h2>
         <p className="text-slate-500 font-medium max-w-md mb-8 text-sm">
-          O Robô MercadoMind está realizando uma varredura completa. 
+          O Robô MercadoMind está realizando uma varredura completa.
           Isveja o progresso abaixo:
         </p>
 
@@ -688,13 +690,13 @@ export function AnunciosPromocoes({
             <span className="text-xs font-black text-slate-900">{syncStatus?.progress || 0}%</span>
           </div>
           <div className="h-3 w-full bg-blue-50 rounded-full border border-blue-100 overflow-hidden p-0.5">
-            <div 
+            <div
               className="h-full bg-blue-600 rounded-full transition-all duration-1000 ease-out shadow-[0_0_10px_rgba(37,99,235,0.3)]"
               style={{ width: `${Math.max(syncStatus?.progress || 0, 5)}%` }}
             />
           </div>
         </div>
-        
+
         <p className="mt-8 text-[9px] font-bold text-slate-400 uppercase tracking-widest">A varredura continuará mesmo se você mudar de aba.</p>
       </div>
     );
@@ -766,20 +768,31 @@ export function AnunciosPromocoes({
           Precificar por SKU
         </Button>
 
-        <Button
-          variant="outline"
-          onClick={handleRefresh}
-          disabled={refreshing || isSyncing}
-          className="font-black border-blue-200 text-blue-700 hover:bg-blue-50 h-10 px-4"
-          title="Sincronizar com Mercado Livre"
-        >
-          {refreshing || isSyncing ? (
-            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-          ) : (
-            <RefreshCw className="mr-2 h-4 w-4" />
-          )}
-          SINCRONIZAR
-        </Button>
+        {isCliente(role as any) && !currentAccount ? (
+          <Button
+            variant="default"
+            onClick={() => window.location.href = '/autorizar-ml'}
+            className="font-black bg-blue-600 hover:bg-blue-700 text-white h-10 px-4"
+          >
+            <Link className="mr-2 h-4 w-4" />
+            CONECTAR CONTA
+          </Button>
+        ) : currentAccount ? (
+          <Button
+            variant="outline"
+            onClick={handleRefresh}
+            disabled={refreshing || isSyncing}
+            className="font-black border-blue-200 text-blue-700 hover:bg-blue-50 h-10 px-4"
+            title="Sincronizar com Mercado Livre"
+          >
+            {refreshing || isSyncing ? (
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            ) : (
+              <RefreshCw className="mr-2 h-4 w-4" />
+            )}
+            SINCRONIZAR
+          </Button>
+        ) : null}
       </div>
 
       {(refreshing || isSyncing) && (
@@ -799,18 +812,36 @@ export function AnunciosPromocoes({
           <div className="h-16 w-16 bg-blue-100 rounded-full flex items-center justify-center mb-6">
             <ShoppingBag className="h-8 w-8 text-blue-600" />
           </div>
-          <h3 className="text-xl font-black text-slate-900 mb-2">Sua conta está vazia</h3>
-          <p className="text-slate-500 font-medium text-center max-w-sm mb-8">
-            Ainda não sincronizamos seus anúncios. Clique no botão abaixo para começar a esteira de processamento completa.
-          </p>
-          <Button
-            onClick={handleManualSync}
-            disabled={isSyncing || refreshing}
-            className="bg-blue-600 hover:bg-blue-700 text-white font-black px-10 py-6 rounded-xl shadow-lg shadow-blue-200 transition-all hover:scale-105 active:scale-95 text-base"
-          >
-            {isSyncing ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
-            SINCRONIZAR ANÚNCIOS AGORA
-          </Button>
+          {isCliente(role as any) && !currentAccount ? (
+            <>
+              <h3 className="text-xl font-black text-slate-900 mb-2">Conecte sua conta</h3>
+              <p className="text-slate-500 font-medium text-center max-w-sm mb-8">
+                Para começar a gerenciar seus anúncios, você precisa conectar sua conta do Mercado Livre.
+              </p>
+              <Button
+                onClick={() => window.location.href = '/autorizar-ml'}
+                className="bg-blue-600 hover:bg-blue-700 text-white font-black px-10 py-6 rounded-xl shadow-lg shadow-blue-200 transition-all hover:scale-105 active:scale-95 text-base"
+              >
+                <Link className="mr-2 h-5 w-5" />
+                CONECTAR CONTA DO ML
+              </Button>
+            </>
+          ) : (
+            <>
+              <h3 className="text-xl font-black text-slate-900 mb-2">Sua conta está vazia</h3>
+              <p className="text-slate-500 font-medium text-center max-w-sm mb-8">
+                Ainda não sincronizamos seus anúncios. Clique no botão abaixo para começar a esteira de processamento completa.
+              </p>
+              <Button
+                onClick={handleManualSync}
+                disabled={isSyncing || refreshing}
+                className="bg-blue-600 hover:bg-blue-700 text-white font-black px-10 py-6 rounded-xl shadow-lg shadow-blue-200 transition-all hover:scale-105 active:scale-95 text-base"
+              >
+                {isSyncing ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
+                SINCRONIZAR ANÚNCIOS AGORA
+              </Button>
+            </>
+          )}
         </div>
       ) : filteredListings.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-20 bg-white rounded-2xl border border-dashed border-slate-300">
@@ -820,163 +851,163 @@ export function AnunciosPromocoes({
       ) : (
         <div className="grid gap-4">
           {filteredListings.map((item) => (
-          <Card key={item.id} className="p-4 relative overflow-hidden">
-            <div className={`absolute left-0 top-0 bottom-0 w-1 ${item.status === 'active' ? 'bg-green-500' :
-              item.status === 'paused' ? 'bg-yellow-500' :
-                item.status === 'closed' ? 'bg-red-500' : 'bg-gray-300'
-              }`} />
+            <Card key={item.id} className="p-4 relative overflow-hidden">
+              <div className={`absolute left-0 top-0 bottom-0 w-1 ${item.status === 'active' ? 'bg-green-500' :
+                item.status === 'paused' ? 'bg-yellow-500' :
+                  item.status === 'closed' ? 'bg-red-500' : 'bg-gray-300'
+                }`} />
 
-            <div className="flex items-center gap-4 pl-2">
-              {item.thumbnail && (
-                <img src={item.thumbnail} alt={item.title} className="w-16 h-16 object-cover rounded" />
-              )}
-              <div className="flex-1">
-                <a
-                  href={item.permalink || `https://produto.mercadolivre.com.br/MLB-${item.id}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="hover:underline hover:text-primary transition-colors font-semibold text-sm"
-                >
-                  {item.title}
-                </a>
-                <div className="flex flex-wrap gap-2 mt-1">
-                  <span className="text-xs text-muted-foreground">MLB: {item.id}</span>
-                  {item.sku && <span className="text-xs text-muted-foreground">SKU: {item.sku}</span>}
-                  <span className={`text-xs px-2 py-0.5 rounded ${item.catalog_listing ? 'bg-blue-100 text-blue-700' : 'bg-gray-100 text-gray-700'}`}>
-                    {item.catalog_listing ? 'Catálogo' : 'Não Catálogo'}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-4 mt-2">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs text-muted-foreground">Preço:</span>
-                    <span className="text-sm font-medium">R$ {item.price?.toFixed(2)}</span>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs text-muted-foreground">Estoque:</span>
-                    <span className={`text-sm font-black ${(item as any).available_quantity < 5 ? 'text-red-600' : 'text-slate-900'}`}>
-                      {(item as any).available_quantity || 0}
+              <div className="flex items-center gap-4 pl-2">
+                {item.thumbnail && (
+                  <img src={item.thumbnail} alt={item.title} className="w-16 h-16 object-cover rounded" />
+                )}
+                <div className="flex-1">
+                  <a
+                    href={item.permalink || `https://produto.mercadolivre.com.br/MLB-${item.id}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="hover:underline hover:text-primary transition-colors font-semibold text-sm"
+                  >
+                    {item.title}
+                  </a>
+                  <div className="flex flex-wrap gap-2 mt-1">
+                    <span className="text-xs text-muted-foreground">MLB: {item.id}</span>
+                    {item.sku && <span className="text-xs text-muted-foreground">SKU: {item.sku}</span>}
+                    <span className={`text-xs px-2 py-0.5 rounded ${item.catalog_listing ? 'bg-blue-100 text-blue-700' : 'bg-gray-100 text-gray-700'}`}>
+                      {item.catalog_listing ? 'Catálogo' : 'Não Catálogo'}
                     </span>
                   </div>
 
-                  {pricingData[item.id] && (
-                    <div className="flex flex-wrap gap-3 items-center">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs text-muted-foreground">Preço Final:</span>
-                        {editingCostItemId === item.id ? (
-                          <div className="flex items-center gap-1">
-                            <Input
-                              type="number"
-                              step="0.01"
-                              value={editingCostValue}
-                              onChange={(e) => setEditingCostValue(e.target.value)}
-                              className="h-6 w-20 text-xs"
-                              autoFocus
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') handleQuickUpdatePrice(item, editingCostValue);
-                                else if (e.key === 'Escape') setEditingCostItemId(null);
-                              }}
-                            />
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="h-6 w-6 p-0"
-                              onClick={() => handleQuickUpdatePrice(item, editingCostValue)}
-                            >
-                              ✓
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="h-6 w-6 p-0"
-                              onClick={() => setEditingCostItemId(null)}
-                            >
-                              ✕
-                            </Button>
-                          </div>
-                        ) : (
-                          <div className="flex items-center gap-1">
-                            <span
-                              className={`text-sm font-bold cursor-pointer hover:text-primary transition-colors ${item.price &&
-                                Math.abs(pricingData[item.id].final_price - item.price) > 0.01
-                                ? 'text-yellow-600'
-                                : 'text-green-600'
-                                }`}
-                              onClick={() => {
-                                setEditingCostItemId(item.id);
-                                setEditingCostValue(pricingData[item.id].final_price?.toString() || "");
-                              }}
-                              title="Clique para editar"
-                            >
-                              R$ {pricingData[item.id].final_price?.toFixed(2)}
-                            </span>
-                            {item.price &&
-                              Math.abs(pricingData[item.id].final_price - item.price) > 0.01 && (
-                                <TooltipProvider>
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <AlertTriangle className="w-3 h-3 text-yellow-600" />
-                                    </TooltipTrigger>
-                                    <TooltipContent>
-                                      <p>Preço diferente do atual: R$ {item.price.toFixed(2)}</p>
-                                    </TooltipContent>
-                                  </Tooltip>
-                                </TooltipProvider>
-                              )}
-                          </div>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs text-muted-foreground">Custo:</span>
-                        <span className="text-sm font-medium">
-                          R$ {pricingData[item.id].cost_price?.toFixed(2) || '0.00'}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs text-muted-foreground">Margem R$:</span>
-                        <span className={`text-sm font-semibold ${pricingData[item.id].profit > 0 ? 'text-green-600' : 'text-orange-600'
-                          }`}>
-                          R$ {pricingData[item.id].profit?.toFixed(2) || '0.00'}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs text-muted-foreground">Margem %:</span>
-                        <span className={`text-sm font-semibold ${pricingData[item.id].profit_margin > 10 ? 'text-green-600' : 'text-orange-600'
-                          }`}>
-                          {pricingData[item.id].profit_margin?.toFixed(1)}%
-                        </span>
-                      </div>
+                  <div className="flex items-center gap-4 mt-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-muted-foreground">Preço:</span>
+                      <span className="text-sm font-medium">R$ {item.price?.toFixed(2)}</span>
                     </div>
-                  )}
-                </div>
-              </div>
 
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="icon"><MoreVertical className="h-4 w-4" /></Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuItem onClick={() => openDuplicateDialog(item)}>
-                    <Copy className="mr-2 h-4 w-4" /> Duplicar
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => item.status === "paused" ? handleActivate(item.id) : handlePause(item.id)}>
-                    {item.status === "paused" ? <Play className="mr-2 h-4 w-4" /> : <Pause className="mr-2 h-4 w-4" />}
-                    {item.status === "paused" ? "Ativar" : "Pausar"}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => openPricingDialog(item)}>
-                    <DollarSign className="mr-2 h-4 w-4" /> Precificação
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => handleDelete(item.id)} className="text-destructive">
-                    <Trash2 className="mr-2 h-4 w-4" /> Excluir
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-          </Card>
-        ))}
-      </div>
-    )}
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-muted-foreground">Estoque:</span>
+                      <span className={`text-sm font-black ${(item as any).available_quantity < 5 ? 'text-red-600' : 'text-slate-900'}`}>
+                        {(item as any).available_quantity || 0}
+                      </span>
+                    </div>
+
+                    {pricingData[item.id] && (
+                      <div className="flex flex-wrap gap-3 items-center">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs text-muted-foreground">Preço Final:</span>
+                          {editingCostItemId === item.id ? (
+                            <div className="flex items-center gap-1">
+                              <Input
+                                type="number"
+                                step="0.01"
+                                value={editingCostValue}
+                                onChange={(e) => setEditingCostValue(e.target.value)}
+                                className="h-6 w-20 text-xs"
+                                autoFocus
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') handleQuickUpdatePrice(item, editingCostValue);
+                                  else if (e.key === 'Escape') setEditingCostItemId(null);
+                                }}
+                              />
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-6 w-6 p-0"
+                                onClick={() => handleQuickUpdatePrice(item, editingCostValue)}
+                              >
+                                ✓
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-6 w-6 p-0"
+                                onClick={() => setEditingCostItemId(null)}
+                              >
+                                ✕
+                              </Button>
+                            </div>
+                          ) : (
+                            <div className="flex items-center gap-1">
+                              <span
+                                className={`text-sm font-bold cursor-pointer hover:text-primary transition-colors ${item.price &&
+                                  Math.abs(pricingData[item.id].final_price - item.price) > 0.01
+                                  ? 'text-yellow-600'
+                                  : 'text-green-600'
+                                  }`}
+                                onClick={() => {
+                                  setEditingCostItemId(item.id);
+                                  setEditingCostValue(pricingData[item.id].final_price?.toString() || "");
+                                }}
+                                title="Clique para editar"
+                              >
+                                R$ {pricingData[item.id].final_price?.toFixed(2)}
+                              </span>
+                              {item.price &&
+                                Math.abs(pricingData[item.id].final_price - item.price) > 0.01 && (
+                                  <TooltipProvider>
+                                    <Tooltip>
+                                      <TooltipTrigger asChild>
+                                        <AlertTriangle className="w-3 h-3 text-yellow-600" />
+                                      </TooltipTrigger>
+                                      <TooltipContent>
+                                        <p>Preço diferente do atual: R$ {item.price.toFixed(2)}</p>
+                                      </TooltipContent>
+                                    </Tooltip>
+                                  </TooltipProvider>
+                                )}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs text-muted-foreground">Custo:</span>
+                          <span className="text-sm font-medium">
+                            R$ {pricingData[item.id].cost_price?.toFixed(2) || '0.00'}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs text-muted-foreground">Margem R$:</span>
+                          <span className={`text-sm font-semibold ${pricingData[item.id].profit > 0 ? 'text-green-600' : 'text-orange-600'
+                            }`}>
+                            R$ {pricingData[item.id].profit?.toFixed(2) || '0.00'}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs text-muted-foreground">Margem %:</span>
+                          <span className={`text-sm font-semibold ${pricingData[item.id].profit_margin > 10 ? 'text-green-600' : 'text-orange-600'
+                            }`}>
+                            {pricingData[item.id].profit_margin?.toFixed(1)}%
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="ghost" size="icon"><MoreVertical className="h-4 w-4" /></Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onClick={() => openDuplicateDialog(item)}>
+                      <Copy className="mr-2 h-4 w-4" /> Duplicar
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => item.status === "paused" ? handleActivate(item.id) : handlePause(item.id)}>
+                      {item.status === "paused" ? <Play className="mr-2 h-4 w-4" /> : <Pause className="mr-2 h-4 w-4" />}
+                      {item.status === "paused" ? "Ativar" : "Pausar"}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => openPricingDialog(item)}>
+                      <DollarSign className="mr-2 h-4 w-4" /> Precificação
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => handleDelete(item.id)} className="text-destructive">
+                      <Trash2 className="mr-2 h-4 w-4" /> Excluir
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+            </Card>
+          ))}
+        </div>
+      )}
 
       {/* Dialogs */}
       <Dialog open={successDialogOpen} onOpenChange={setSuccessDialogOpen}>
