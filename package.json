@@ -1,6 +1,7 @@
 {
   "name": "vite_react_shadcn_ts",
   "private": true,
+  "type": "module",
   "version": "0.0.0",
   "scripts": {
     "dev": "concurrently \"vite\" \"cd server && npm run dev\"",

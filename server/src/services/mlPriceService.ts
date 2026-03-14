@@ -436,7 +436,7 @@ export class MLPriceService {
 
         // 4. Tentar atualizar no Mercado Livre
         try {
-            const { MLListingService } = await import("./mlListingService");
+            const { MLListingService } = await import("./mlListingService.js");
             await MLListingService.editItem(userId, ownerId, itemId, { price: newPrice });
 
             // Sincronizar também a tabela ml_listings para o preco refletir nos outros dashboards

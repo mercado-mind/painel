@@ -535,7 +535,7 @@ export class MLListingService {
 
                 // Buscar preços promocionais (Menor preço das campanhas) em paralelo para o lote
                 const currentBatchIds = itemBodies.map((b: any) => b.id);
-                const { MLPriceService } = await import("./mlPriceService");
+                const { MLPriceService } = await import("./mlPriceService.js");
                 const promoPrices = await MLPriceService.getMultipleItemPrices(userId, ownerId, currentBatchIds);
                 const priceMap = new Map(promoPrices.filter(p => p.price !== null).map(p => [p.item_id, p.price]));
 

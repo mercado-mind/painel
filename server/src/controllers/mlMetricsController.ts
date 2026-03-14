@@ -15,7 +15,7 @@ export class MLMetricsController {
 
             // 1. Obter tokens válidos
             let targetId = owner_id as string;
-            const { supabase } = await import("../config/supabase");
+            const { supabase } = await import("../config/supabase.js");
             const { data: roleData } = await supabase
                 .from('user_roles')
                 .select('role, linked_owner_id')
@@ -85,7 +85,7 @@ export class MLMetricsController {
 
             let targetId = owner_id as string;
 
-            const { supabase } = await import("../config/supabase");
+            const { supabase } = await import("../config/supabase.js");
             const { data: roleData } = await supabase
                 .from('user_roles')
                 .select('role, linked_owner_id')

@@ -1,5 +1,6 @@
 import "./env";
-import { createClient } from "@supabase/supabase-js";
+import * as SupabaseLib from "@supabase/supabase-js";
+const { createClient } = SupabaseLib;
 
 const supabaseUrl = process.env.SUPABASE_URL || "";
 const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || "";

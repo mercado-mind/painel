@@ -59,7 +59,7 @@ export class MLListingController {
                 return res.status(400).json({ error: "Owner ID é obrigatório" });
             }
 
-            const { supabase } = await import("../config/supabase");
+            const { supabase } = await import("../config/supabase.js");
 
             let query = supabase
                 .from('item_pricing')
@@ -94,7 +94,7 @@ export class MLListingController {
                 return res.status(400).json({ error: "item_id e owner_id são obrigatórios" });
             }
 
-            const { supabase } = await import("../config/supabase");
+            const { supabase } = await import("../config/supabase.js");
 
             const { data, error } = await supabase
                 .from('item_pricing')
@@ -189,7 +189,7 @@ export class MLListingController {
             // Se for atualização de preço, usar fluxo de precificação completo
             if (updates.price !== undefined) {
                 // Iniciando atualização de preço
-                const { MLPriceService } = await import("../services/mlPriceService");
+                const { MLPriceService } = await import("../services/mlPriceService.js");
                 const result = await MLPriceService.updateListingPrice(userId, owner_id, itemId, updates.price);
                 return res.json({ success: true, item: result });
             }
@@ -236,7 +236,7 @@ export class MLListingController {
             }
 
             // 1. Tentar buscar do Cache primeiro
-            const { supabase } = await import("../config/supabase");
+            const { supabase } = await import("../config/supabase.js");
             const { data: cacheData } = await supabase
                 .from('ml_item_health_cache')
                 .select('*')
@@ -351,7 +351,7 @@ export class MLListingController {
             }
 
             // 1. Tentar buscar do Cache primeiro
-            const { supabase } = await import("../config/supabase");
+            const { supabase } = await import("../config/supabase.js");
             const { data: cacheData } = await supabase
                 .from('ml_item_health_cache')
                 .select('*')
