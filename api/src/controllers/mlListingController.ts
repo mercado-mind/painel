@@ -31,12 +31,12 @@ export class MLListingController {
             // 2. Sincronizar apenas se for solicitado sync forçado
             // Se não houver itens, o frontend decidirá mostrar o botão de primeira sincronização
             if (forceSync) {
-                console.log(`[MLListingController] 🔄 Sincronização forçada solicitada para ${targetOwnerId}.`);
+                // Sincronização forçada solicitada
                 await MLListingService.syncListings(userId, targetOwnerId);
                 items = await MLListingService.getListingsFromDb(targetOwnerId);
             }
 
-            console.log(`✅ Retornando ${items.length} anúncios do banco de dados para ${targetOwnerId}.`);
+            
             return res.json({ items });
 
         } catch (error: unknown) {
@@ -109,8 +109,7 @@ export class MLListingController {
                 throw error;
             }
 
-            console.log(`[MLListingController] 💾 Salvamento manual concluído para ${pricingData.item_id}.`);
-            console.log(`[MLListingController] 📦 Payload salvo:`, JSON.stringify(pricingData, null, 2));
+            
             return res.json({ result: data });
 
         } catch (error: unknown) {
@@ -189,7 +188,7 @@ export class MLListingController {
 
             // Se for atualização de preço, usar fluxo de precificação completo
             if (updates.price !== undefined) {
-                console.log(`[MLListingController] 💰 Iniciando atualização de preço para ${itemId} (Novo Preço: ${updates.price})`);
+                // Iniciando atualização de preço
                 const { MLPriceService } = await import("../services/mlPriceService");
                 const result = await MLPriceService.updateListingPrice(userId, owner_id, itemId, updates.price);
                 return res.json({ success: true, item: result });
@@ -322,7 +321,7 @@ export class MLListingController {
 
             if (status === 400 || status === 404) {
                 // Silenciar erros conhecidos de "não suportado"
-                console.log(`[MLListingController] ℹ️ Performance não suportada para ${req.params.itemId}: ${mlError?.message || error.message}`);
+                // Performance não suportada
                 return res.status(status).json({
                     error: "not_supported",
                     message: mlError?.message || "Este item não suporta dados de performance."
@@ -410,7 +409,7 @@ export class MLListingController {
             const status = error.response?.status;
 
             if (status === 400 || status === 404) {
-                console.log(`[MLListingController] ℹ️ Experiência não suportada para ${req.params.itemId}: ${mlError?.message || error.message}`);
+                // Experiência não suportada
                 return res.status(status).json({
                     error: "not_supported",
                     message: mlError?.message || "Este item não suporta dados de experiência de compra."

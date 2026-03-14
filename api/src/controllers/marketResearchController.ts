@@ -90,10 +90,7 @@ export class MarketResearchController {
     async receiveMarketResearch(req: Request, res: Response) {
         try {
             const body = req.body;
-            console.log("[MarketResearch] Recebido callback de pesquisa:", {
-                clickup_task_id: body.clickup_task_id,
-                mm_ref: body.mm_ref
-            });
+            
 
             // Validar campos obrigatórios
             if (!body.clickup_task_id || !body.query || !body.url || !body.timestamp) {
@@ -136,7 +133,7 @@ export class MarketResearchController {
     async receivePricing(req: Request, res: Response) {
         try {
             const reqBody = req.body;
-            console.log("[MarketResearch] Recebido callback de precificação");
+            
 
             let data = reqBody;
 

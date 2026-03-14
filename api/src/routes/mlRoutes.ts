@@ -6,7 +6,7 @@ import { MLPriceController } from "../controllers/mlPriceController";
 import { MLMetricsController } from "../controllers/mlMetricsController";
 import { MLRobotController } from "../controllers/mlRobotController";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
-import { syncLimiter } from "../middlewares/rateLimiter";
+import { syncLimiter, refreshLimiter } from "../middlewares/rateLimiter";
 
 const router = Router();
 const listingController = new MLListingController();
@@ -48,11 +48,17 @@ router.get("/robot/alerts", (req, res) => robotController.getAlerts(req, res));
 router.patch("/robot/alerts/:id", (req, res) => robotController.markAlertRead(req, res));
 
 // Rota de Métricas
-router.get("/metrics", (req, res) => metricsController.getMetrics(req as AuthenticatedRequest, res));
-router.get("/metrics/ads", (req, res) => metricsController.getAdsMetrics(req as AuthenticatedRequest, res));
+router.get("/metrics", refreshLimiter, (req, res) => metricsController.getMetrics(req as AuthenticatedRequest, res));
+router.get("/metrics/ads", refreshLimiter, (req, res) => metricsController.getAdsMetrics(req as AuthenticatedRequest, res));
 
 // Rotas de Listings
-router.get("/listings", (req, res) => listingController.getListings(req as AuthenticatedRequest, res));
+router.get("/listings", (req, res) => {
+    // Se estiver sincronizando, aplica syncLimiter
+    if (req.query.sync === 'true') {
+        return syncLimiter(req, res, () => listingController.getListings(req as AuthenticatedRequest, res));
+    }
+    return refreshLimiter(req, res, () => listingController.getListings(req as AuthenticatedRequest, res));
+});
 router.post("/listings/duplicate", (req, res) => listingController.duplicateItem(req as AuthenticatedRequest, res));
 router.get("/listings/details/:itemId", (req, res) => listingController.getItemDetails(req as AuthenticatedRequest, res));
 router.get("/listings/performance/:itemId", (req, res) => listingController.getItemPerformance(req as AuthenticatedRequest, res));
@@ -62,7 +68,7 @@ router.get("/listings/health/cache", (req, res) => listingController.getHealthCa
 router.put("/listings/:itemId", (req, res) => listingController.editItem(req as AuthenticatedRequest, res));
 
 // Rotas de Pricing
-router.get("/pricing", (req, res) => listingController.getPricing(req as AuthenticatedRequest, res));
+router.get("/pricing", refreshLimiter, (req, res) => listingController.getPricing(req as AuthenticatedRequest, res));
 router.post("/pricing", (req, res) => listingController.upsertPricing(req as AuthenticatedRequest, res));
 
 // Rotas de SKU
@@ -75,6 +81,6 @@ router.post("/prices/bulk-process", syncLimiter, (req, res) => priceController.p
 router.post("/prices/calculate", (req, res) => priceController.calculatePricing(req as AuthenticatedRequest, res));
 
 // Rotas de Contas
-router.get("/accounts", (req, res) => accountController.getAllAccounts(req as AuthenticatedRequest, res));
+router.get("/accounts", refreshLimiter, (req, res) => accountController.getAllAccounts(req as AuthenticatedRequest, res));
 
 export default router;

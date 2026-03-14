@@ -31,14 +31,14 @@ export class MLAccountController {
             } else if (roleData && (roleData.role === 'cliente' || roleData.role === 'cliente_saas')) {
                 // Ao ser cliente, vê sua própria conta
                 const ownerId = roleData.linked_owner_id || userId;
-                console.log(`[MLAccount] Client ${userId} (role: ${roleData.role}) fetching account for owner: ${ownerId}`);
+                // Client fetching account
                 query = supabase
                     .from('ml_tokens')
                     .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao')
                     .eq('owner_id', ownerId);
             } else {
                 // Fallback: tenta carregar pela própria ID
-                console.log(`[MLAccount] No specific role match for ${userId}, trying owner_id = userId`);
+                // Fallback: carregar pela própria ID
                 query = supabase
                     .from('ml_tokens')
                     .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao')
@@ -52,7 +52,7 @@ export class MLAccountController {
                 throw new Error("Falha ao consultar banco de dados");
             }
 
-            console.log(`[MLAccount] Query successful. Found ${accounts?.length || 0} accounts for user ${userId}`);
+            
 
             // 3. Buscar informações adicionais de roles
             let finalAccounts = [];

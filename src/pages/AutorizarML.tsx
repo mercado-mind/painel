@@ -1,12 +1,17 @@
+import { useState } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { ExternalLink, Shield } from "lucide-react";
+import { ExternalLink, Shield, Loader2 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
+import { useToast } from "@/hooks/use-toast";
 
 export default function AutorizarML() {
   const { user } = useAuth();
+  const { toast } = useToast();
+  const [loading, setLoading] = useState(false);
 
   const handleAuthorize = async () => {
+    setLoading(true);
     try {
       // Usar variável de ambiente ou detectar automaticamente se é ambiente local
       const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
@@ -34,9 +39,25 @@ export default function AutorizarML() {
       if (data.url) {
         window.location.href = data.url;
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error("Erro ao conectar:", error);
-      alert("Erro ao iniciar conexão com Mercado Livre. Verifique se o backend está rodando.");
+      
+      if (error.status === 429) {
+        toast({
+          title: "Aguarde um momento",
+          description: "Muitas tentativas de conexão. Por favor, aguarde 1 minuto para tentar novamente.",
+        });
+      } else {
+        toast({
+          title: "Erro ao conectar",
+          description: "Não foi possível iniciar a conexão com o Mercado Livre. Tente novamente mais tarde.",
+          variant: "destructive",
+        });
+      }
+    } finally {
+      // No setLoading(false) here because if it succeeds it redirects. 
+      // If it fails, we re-enable it.
+      setLoading(false);
     }
   };
 
@@ -67,9 +88,14 @@ export default function AutorizarML() {
             onClick={handleAuthorize}
             className="w-full"
             size="lg"
+            disabled={loading}
           >
-            <ExternalLink className="mr-2 h-4 w-4" />
-            Conectar com Mercado Livre
+            {loading ? (
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            ) : (
+              <ExternalLink className="mr-2 h-4 w-4" />
+            )}
+            {loading ? "Iniciando Conexão..." : "Conectar com Mercado Livre"}
           </Button>
 
           <p className="text-xs text-muted-foreground text-center">

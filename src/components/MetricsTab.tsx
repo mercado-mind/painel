@@ -17,6 +17,7 @@ import {
 } from "recharts";
 import { getMLMetrics, MLMetricsData, MLAd, getMLAdsMetrics } from "@/services/metricsService";
 import { useRangeMetricsCache, useAdsMetricsCache, usePlanKpisCache } from "@/hooks/useMetricsCache";
+import { useMLAccounts } from "@/hooks/useMLAccounts";
 import { apiGet } from "@/lib/api";
 import {
     Table,
@@ -75,13 +76,17 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
     });
 
     const [selectedCampaign, setSelectedCampaign] = useState<string | null>(null);
+    
+    // Check if account is actually connected
+    const { data: accountsData } = useMLAccounts();
+    const isConnected = accountsData?.accounts?.some(a => a.owner_id === ownerId);
 
     // Using new Cache Hooks
     const { data, isLoading: loading, refetch: refetchMetrics } = useRangeMetricsCache(
         dateRange.start,
         dateRange.end,
         ownerId || null,
-        !!ownerId && ownerId !== "todos"
+        !!ownerId && ownerId !== "todos" && isConnected
     );
 
     const { data: ads = [], isLoading: loadingAds } = useAdsMetricsCache(
@@ -89,12 +94,12 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
         dateRange.end,
         ownerId || null,
         selectedCampaign,
-        !!ownerId && !!selectedCampaign
+        !!ownerId && !!selectedCampaign && isConnected
     );
 
     const { data: planKpis = null } = usePlanKpisCache(
         ownerId || null,
-        !!ownerId && ownerId !== "todos"
+        !!ownerId && ownerId !== "todos" && isConnected
     );
 
     // Removed manual fetchMetrics, React Query handles it via keys

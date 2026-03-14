@@ -268,7 +268,13 @@ export default function Dashboard() {
           }
         }
       }
-    } catch (e) { toast.error("Erro ao carregar clientes"); }
+    } catch (e: any) { 
+      if (e.status === 429) {
+        toast.info("Aguarde um momento. Você está recarregando o painel muitas vezes.");
+      } else {
+        toast.error("Erro ao carregar clientes"); 
+      }
+    }
   };
 
   const loadDemandaAnuncioListForClient = async (client: any) => {

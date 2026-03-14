@@ -9,11 +9,33 @@ export const globalLimiter = rateLimit({
     legacyHeaders: false, // Desabilita os headers X-RateLimit-*
 });
 
-// Limite mais restrito para rotas pesadas (ex: sincronização manual com ML)
+// Auth: Login, Cadastro, Recuperação de Senha (5 por minuto)
+export const authLimiter = rateLimit({
+    windowMs: 60 * 1000, // 1 minuto
+    max: 5,
+    message: { error: "Muitas tentativas de acesso. Aguarde 1 minuto." },
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: (req) => {
+        // Usa o IP real (considerando proxies como Cloudflare/nginx)
+        return req.ip || req.headers['x-forwarded-for']?.toString() || 'anon';
+    }
+});
+
+// Sync / Conectar ML (2 por minuto)
 export const syncLimiter = rateLimit({
-    windowMs: 5 * 60 * 1000, // 5 minutos
-    max: 10, // Max 10 sincronizações completas a cada 5 minutos por IP
-    message: { error: "Você está sincronizando muitas vezes. Aguarde alguns minutos." },
+    windowMs: 60 * 1000, // 1 minuto
+    max: 2,
+    message: { error: "Muitas solicitações de conexão ou sincronização. Aguarde 1 minuto." },
+    standardHeaders: true,
+    legacyHeaders: false,
+});
+
+// UI Refresh / Recarregar do painel (5 por minuto)
+export const refreshLimiter = rateLimit({
+    windowMs: 60 * 1000, // 1 minuto
+    max: 5,
+    message: { error: "Você está recarregando o painel muitas vezes. Aguarde 1 minuto." },
     standardHeaders: true,
     legacyHeaders: false,
 });

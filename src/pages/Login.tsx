@@ -70,7 +70,9 @@ export default function Login() {
 
       if (!response.ok) {
         const errorData = await response.json();
-        throw new Error(errorData.error || "Erro ao fazer login");
+        const error: any = new Error(errorData.error || "Erro ao fazer login");
+        error.status = response.status;
+        throw error;
       }
 
       const data = await response.json();
@@ -111,7 +113,11 @@ export default function Login() {
 
     } catch (error: any) {
       console.error("Erro no login:", error);
-      toast.error(error.message || "Erro ao fazer login");
+      if (error.status === 429) {
+        toast.info("Aguarde um momento. Muitas tentativas de login. Por favor, tente novamente em 1 minuto.");
+      } else {
+        toast.error(error.message || "Erro ao fazer login");
+      }
       setLoading(false);
     }
   };
@@ -134,14 +140,20 @@ export default function Login() {
       const data = await response.json();
 
       if (!response.ok) {
-        throw new Error(data.error || "Erro ao realizar cadastro");
+        const error: any = new Error(data.error || "Erro ao realizar cadastro");
+        error.status = response.status;
+        throw error;
       }
 
       toast.success(data.message || "Cadastro realizado com sucesso!");
       setView("login");
 
     } catch (error: any) {
-      toast.error(error.message || "Erro ao realizar cadastro");
+      if (error.status === 429) {
+        toast.info("Aguarde um momento. Muitas tentativas de cadastro. Por favor, tente novamente em 1 minuto.");
+      } else {
+        toast.error(error.message || "Erro ao realizar cadastro");
+      }
     } finally {
       setLoading(false);
     }

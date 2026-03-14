@@ -42,7 +42,7 @@ export class MLMetricsController {
                         .limit(1);
 
                     if (!checkToken || checkToken.length === 0) {
-                        console.warn(`[Security] Client ${req.user!.id} tried to access ${targetId} but only has access to ${roleData.linked_owner_id}`);
+                        // Log security warning removed for production
                         // Forçar o targetId correto para o cliente
                         targetId = roleData.linked_owner_id;
                     }
@@ -75,7 +75,7 @@ export class MLMetricsController {
     }
 
     async getAdsMetrics(req: AuthenticatedRequest, res: Response) {
-        console.log(`[MLMetricsController] getAdsMetrics request query:`, req.query);
+        
         try {
             const { date_from, date_to, owner_id, campaign_id } = req.query;
 
@@ -118,10 +118,10 @@ export class MLMetricsController {
                 return res.status(400).json({ error: "Selecione um cliente para ver os anúncios." });
             }
 
-            console.log(`[MLMetricsController] Getting token for owner: ${targetId}`);
+            // Getting token for owner
             const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken(req.user!.id, targetId);
 
-            console.log(`[MLMetricsController] Fetching ads for campaign: ${campaign_id}`);
+            // Fetching ads for campaign
             const ads = await MLMetricsService.getAdsMetricsExtended(
                 accessToken,
                 date_from as string,
@@ -129,7 +129,7 @@ export class MLMetricsController {
                 campaign_id as string
             );
 
-            console.log(`[MLMetricsController] Success, returning ${ads?.length || 0} ads`);
+            
             return res.json(ads);
         } catch (error: any) {
             console.error("Erro no MLMetricsController [getAdsMetrics]:", error);

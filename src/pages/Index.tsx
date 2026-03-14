@@ -120,8 +120,9 @@ const Index = () => {
   const { selectedOwnerId, setSelectedAccount } = useAccountSelection();
 
   // Auto-selecionar primeira conta se nenhuma estiver selecionada e existirem contas vinculadas
-  const { data: accountsData } = useMLAccounts(!!user && !selectedOwnerId);
+  const { data: accountsData } = useMLAccounts(!!user);
   const accounts = accountsData?.accounts || [];
+  const isMLConnected = accounts.some(a => a.owner_id === selectedOwnerId);
 
   useEffect(() => {
     if (user && !selectedOwnerId && accounts.length > 0 && setSelectedAccount) {
@@ -138,7 +139,7 @@ const Index = () => {
     isError,
     refetchListings,
     invalidateListings
-  } = useListingsCache(selectedOwnerId, !!user && !!selectedOwnerId && currentTab === "operador");
+  } = useListingsCache(selectedOwnerId, !!user && !!selectedOwnerId && currentTab === "operador" && isMLConnected);
 
   const listings = (data?.items as any) || [];
   const pricingData = data?.pricing || {};

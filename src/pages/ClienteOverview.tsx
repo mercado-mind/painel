@@ -20,6 +20,7 @@ import {
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { UpgradeOverlay, UpgradeModal } from "@/components/UpgradePrompt";
 import { useAccountSelection } from "@/hooks/useAccountSelection";
+import { useMLAccounts } from "@/hooks/useMLAccounts";
 
 
 
@@ -55,41 +56,49 @@ export default function ClienteOverview() {
         ? selectedOwnerId
         : null;
 
+    // Check if account is actually connected
+    const { data: accountsData, refetch: refetchAccounts } = useMLAccounts();
+    const isConnected = accountsData?.accounts?.some(a => 
+        (role === 'cliente' || role === 'cliente_saas') 
+        ? a.owner_id === (roleData?.linked_owner_id || user?.id)
+        : a.owner_id === effectiveOwnerId
+    );
+
     // Reuse existing cache hooks
     const { data: pricingData, isLoading: pricingLoading, refetchPricing } = usePricingCache(
         user?.id || null,
         roleData,
-        true,
+        isConnected,
         effectiveOwnerId
     );
 
-    const { data: dashboardData, isLoading: dashboardLoading } = useDashboardCache(
+    const { data: dashboardData, isLoading: dashboardLoading, refetchDashboard } = useDashboardCache(
         user?.id || null,
         roleData,
-        (role === "cliente" || role === "cliente_saas" || !!effectiveOwnerId),
+        isConnected && (role === "cliente" || role === "cliente_saas" || !!effectiveOwnerId),
         effectiveOwnerId
     );
 
     // Today's metrics (ads investment & revenue)
-    const { data: metricsData, isLoading: metricsLoading } = useMetricsCache(
+    const { data: metricsData, isLoading: metricsLoading, refetch: refetchMetrics } = useMetricsCache(
         pricingData?.linkedOwnerId || null,
-        role === "cliente" || role === "cliente_saas" || !!effectiveOwnerId
+        isConnected && (role === "cliente" || role === "cliente_saas" || !!effectiveOwnerId)
     );
 
     // Quality alerts — items with pending improvements (using cache)
-    const { data: pendingActions = [], isLoading: qualityLoading } = useQualityCache(
+    const { data: pendingActions = [], isLoading: qualityLoading, refetch: refetchQuality } = useQualityCache(
         user?.id || null,
         role,
         pricingData?.listings || [],
         pricingData?.linkedOwnerId || null,
-        role === "cliente" || role === "cliente_saas"
+        isConnected && (role === "cliente" || role === "cliente_saas")
     );
 
     // Robot alerts (using cache)
-    const { data: robotAlerts = [], isLoading: robotLoading, markAlertAsRead } = useRobotAlertsCache(
+    const { data: robotAlerts = [], isLoading: robotLoading, refetch: refetchRobot, markAlertAsRead } = useRobotAlertsCache(
         user?.id || null,
         role,
-        role === "cliente" || role === "cliente_saas"
+        isConnected && (role === "cliente" || role === "cliente_saas")
     );
 
     // Dialog state for quality detail
@@ -114,6 +123,53 @@ export default function ClienteOverview() {
             description: "Você foi desconectado com sucesso",
         });
         navigate("/login");
+    };
+
+    const [isRefreshing, setIsRefreshing] = useState(false);
+
+    const handleRefresh = async () => {
+        setIsRefreshing(true);
+        try {
+            const results = await Promise.all([
+                refetchAccounts(),
+                refetchPricing(),
+                refetchDashboard(),
+                refetchMetrics(),
+                refetchQuality(),
+                refetchRobot()
+            ]);
+            
+            // Check if any result had a 429 error
+            const error429 = results.some(r => (r.error as any)?.status === 429);
+            
+            if (error429) {
+                toast({
+                    title: "Aguarde um momento",
+                    description: "Muitas solicitações em curto tempo. Por favor, aguarde 1 minuto para atualizar novamente.",
+                });
+            } else {
+                toast({
+                    title: "Atualizado",
+                    description: "Os dados foram recarregados com sucesso.",
+                });
+            }
+        } catch (error: any) {
+            console.error("Erro ao atualizar:", error);
+            if (error.status === 429) {
+                toast({
+                    title: "Aguarde um momento",
+                    description: "Muitas solicitações em curto tempo. Por favor, aguarde 1 minuto para atualizar novamente.",
+                });
+            } else {
+                toast({
+                    title: "Erro ao atualizar",
+                    description: "Não foi possível carregar os dados mais recentes.",
+                    variant: "destructive"
+                });
+            }
+        } finally {
+            setIsRefreshing(false);
+        }
     };
 
 
@@ -158,10 +214,15 @@ export default function ClienteOverview() {
                                 variant="outline"
                                 size="sm"
                                 className="gap-2 h-9 px-4 bg-white border-slate-200 text-slate-700 font-bold hover:bg-slate-50"
-                                onClick={() => window.location.reload()}
+                                onClick={handleRefresh}
+                                disabled={isRefreshing || isLoading}
                             >
-                                <RefreshCw className="h-4 w-4" />
-                                Atualizar
+                                {isRefreshing ? (
+                                    <Loader2 className="h-4 w-4 animate-spin text-blue-500" />
+                                ) : (
+                                    <RefreshCw className="h-4 w-4" />
+                                )}
+                                {isRefreshing ? "Atualizando..." : "Atualizar"}
                             </Button>
                         </div>
                     </div>

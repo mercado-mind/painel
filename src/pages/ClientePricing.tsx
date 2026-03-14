@@ -46,6 +46,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useAccountSelection } from "@/hooks/useAccountSelection";
+import { useMLAccounts } from "@/hooks/useMLAccounts";
 
 interface ListingItem {
   id: string;
@@ -76,10 +77,18 @@ export default function ClientePricing() {
     ? selectedOwnerId
     : null;
 
+  // Check if account is actually connected
+  const { data: accountsData } = useMLAccounts();
+  const isConnected = accountsData?.accounts?.some(a => 
+      (role === 'cliente' || role === 'cliente_saas') 
+      ? a.owner_id === (roleData?.linked_owner_id || user?.id)
+      : a.owner_id === effectiveOwnerId
+  );
+
   const { data: pricingData, isLoading: pricingLoading, refetchPricing, performSync } = usePricingCache(
     user?.id || null,
     roleData,
-    true,
+    isConnected,
     effectiveOwnerId
   );
 
@@ -101,12 +110,19 @@ export default function ClientePricing() {
         title: "Sincronização Iniciada",
         description: "Seus anúncios estão sendo carregados do Mercado Livre.",
       });
-    } catch (err) {
-      toast({
-        title: "Erro na sincronização",
-        description: "Não foi possível sincronizar seus anúncios.",
-        variant: "destructive",
-      });
+    } catch (err: any) {
+      if (err.status === 429) {
+        toast({
+          title: "Aguarde um momento",
+          description: "Muitas solicitações em curto tempo. Por favor, aguarde 1 minuto para sincronizar novamente.",
+        });
+      } else {
+        toast({
+          title: "Erro na sincronização",
+          description: "Não foi possível sincronizar seus anúncios.",
+          variant: "destructive",
+        });
+      }
     } finally {
       setIsSyncing(false);
     }
@@ -185,7 +201,7 @@ export default function ClientePricing() {
       setLinkedOwnerId(pricingData.linkedOwnerId);
       setCurrentAccount(pricingData.currentAccount);
       if (!pricingData.currentAccount) {
-        console.log("[Pricing] No current account found for linkedOwnerId:", pricingData.linkedOwnerId);
+      
       }
       setItemPricingData(pricingData.itemPricingData);
       setIsInitialLoad(false);

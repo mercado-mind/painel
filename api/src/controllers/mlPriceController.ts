@@ -27,7 +27,7 @@ export class MLPriceController {
                 });
             }
 
-            console.log(`[MLPriceController] Buscando preço do item: ${itemId}`);
+            
 
             const priceData = await MLPriceService.getItemPrice(userId, owner_id, itemId);
 
@@ -64,7 +64,7 @@ export class MLPriceController {
                 });
             }
 
-            console.log(`[MLPriceController] Buscando preços de ${item_ids.length} itens em lote`);
+            
 
             const prices = await MLPriceService.getMultipleItemPrices(userId, owner_id, item_ids);
 
@@ -95,7 +95,7 @@ export class MLPriceController {
                 return res.status(400).json({ error: 'owner_id e items são obrigatórios' });
             }
 
-            console.log(`[MLPriceController] Processando ${items.length} itens para owner ${owner_id}`);
+            
 
             const results = await MLPriceService.processBulkPricing(userId, owner_id, items, id_type);
 
@@ -121,7 +121,7 @@ export class MLPriceController {
                 return res.status(400).json({ error: 'owner_id, item_id, promotional_price e cost_price são obrigatórios' });
             }
 
-            console.log(`[MLPriceController] Calculando preço para item ${item_id}`);
+            
 
             const result = await MLPriceService.calculatePricing(
                 userId,

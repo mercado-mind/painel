@@ -170,13 +170,13 @@ export class ClickUpController {
 
     async createGeneralTask(req: AuthenticatedRequest, res: Response) {
         try {
-            console.log("[ClickUpController] createGeneralTask chamado");
+            
             const files = (req.files as any) || [];
             const { listId, name, description, owner_id } = req.body;
-            console.log("[ClickUpController] Dados recebidos:", { listId, name, owner_id });
+            
 
             if (!listId || !name) {
-                console.warn("[ClickUpController] ListId ou Name ausentes");
+                
                 return res.status(400).json({ error: "listId e name são obrigatórios" });
             }
 
@@ -216,7 +216,7 @@ export class ClickUpController {
             };
 
             const result = await ClickUpService.createTask(listId, taskPayload, files);
-            console.log("[ClickUpController] Tarefa geral criada com sucesso");
+            
             return res.json(result);
 
         } catch (error: any) {
@@ -308,7 +308,7 @@ export class ClickUpController {
     async handleWebhook(req: Request, res: Response) {
         try {
             const payload = req.body;
-            console.log('[ClickUpController] Webhook received:', payload.event, payload.task_id);
+            
 
             // Broadcast via Supabase Realtime
             const channel = supabase.channel('clickup-events');

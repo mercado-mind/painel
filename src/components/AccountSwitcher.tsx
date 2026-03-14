@@ -76,7 +76,7 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId: propOwnerId, 
     return (
       <Button variant={variant === 'sidebar' ? "ghost" : "outline"} size="sm" disabled className={cn("gap-2", variant === 'sidebar' ? "w-full justify-start px-2 text-white/50 border-none" : "")}>
         <User className="h-4 w-4" />
-        Nenhuma conta Full
+        Nenhuma conta
       </Button>
     );
   }

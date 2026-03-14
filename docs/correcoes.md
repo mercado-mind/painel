@@ -29,9 +29,21 @@ Ficou faltando ainda esse log:
 
 O produto não esta retornando no front da visão geral como alerta de estoque baixo, mesmo ele estando com estoque baixo. 
 
-## Botão de conectar quando não esta conectado
+## Botão de conectar quando não esta conectado ✅ CORRIGIDO
 
 Em anúncios, ao invés de aparecer o botão de sincronizar quando não esta conectado, deverá aparecer o botão de conectar conta do ML, e direcionar para o modal de conectar conta do ML.
 
 Vamos fazer essa edição somente para cliente e cliente_saas.
 Funcionario e admin não terão esse botão.
+
+## Limite de chamadas para ação
+
+Vamos ter que bloquear varias tentativas de chamadas API.
+
+- Login
+- Cadastro
+- Esqueci minha senha
+- Reset de senha
+- Conectar conta ML
+- Recarregar do painel
+- Sincronizar dos anúncios
