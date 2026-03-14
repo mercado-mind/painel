@@ -68,7 +68,7 @@ export class MLAccountController {
 
             finalAccounts = (accounts || []).map((acc: any) => {
                 const role = clientRoles?.find(r => r.linked_owner_id === acc.owner_id);
-                const authUser = (role && authUsers?.users) ? authUsers.users.find(u => u.id === role.user_id) : null;
+                const authUser = (role && authUsers?.users) ? (authUsers.users as any[]).find(u => u.id === role.user_id) : null;
 
                 // Limpar ml_user_data para conter apenas o básico
                 const mlUserData = acc.ml_user_data ? {

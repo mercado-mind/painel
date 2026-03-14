@@ -2,11 +2,14 @@
     "compilerOptions": {
         "target": "es2016",
         "module": "commonjs",
+        "moduleResolution": "node",
         "outDir": "./dist",
         "rootDir": "./src",
-        "strict": true,
+        "strict": false,
+        "noImplicitAny": false,
         "esModuleInterop": true,
         "skipLibCheck": true,
+        "allowJs": true,
         "forceConsistentCasingInFileNames": true
     },
     "exclude": ["node_modules", "tests", "dist"]

@@ -8,6 +8,8 @@ export interface AuthenticatedRequest extends Request {
         role?: string;
     };
     token?: string;
+    files?: any;
+    file?: any;
 }
 
 export const authenticateUser = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {

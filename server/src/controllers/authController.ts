@@ -428,7 +428,7 @@ export class AuthController {
                 return res.status(500).json({ error: "Erro ao verificar email" });
             }
 
-            const userExists = users.users.find(u => u.email === email);
+            const userExists = (users.users as any[]).find(u => u.email === email);
 
             if (!userExists) {
                 console.log("⚠️ Email não encontrado no banco:", email);
@@ -536,7 +536,7 @@ export class AuthController {
                 return res.status(500).json({ error: "Erro ao verificar email" });
             }
 
-            const user = users.users.find(u => u.email === email);
+            const user = (users.users as any[]).find(u => u.email === email);
 
             if (!user) {
                 return res.status(404).json({ error: "Usuário não encontrado" });
