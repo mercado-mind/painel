@@ -1,197 +1,189 @@
-system_logs
-create table public.system_logs (
+ml_tokens - dev
+create table public.ml_tokens (
   id uuid not null default gen_random_uuid (),
-  level text not null,
-  message text not null,
-  stack_trace text null,
-  context jsonb null default '{}'::jsonb,
-  created_at timestamp with time zone null default timezone ('utc'::text, now()),
-  constraint system_logs_pkey primary key (id)
+  access_token text null,
+  refresh_token text null,
+  expires_at timestamp with time zone null default (now() AT TIME ZONE 'utc'::text),
+  created_at timestamp with time zone null default (now() AT TIME ZONE 'utc'::text),
+  updated_at timestamp with time zone null default (now() AT TIME ZONE 'utc'::text),
+  owner_id uuid null default auth.uid (),
+  ml_user_id text null,
+  ml_user_data jsonb null,
+  client_name text null,
+  tax_rate numeric null,
+  reunioes numeric null,
+  anuncios numeric null,
+  pesquisa_mercado numeric null,
+  plano text null,
+  list_id text null,
+  data_inicio date null,
+  data_conclusao date null,
+  format_contrat text null,
+  health_threshold numeric null default 60,
+  experience_threshold numeric null default 100,
+  is_robot_active boolean null default true,
+  low_stock_threshold numeric null default 5,
+  sync_status text null default 'idle'::text,
+  sync_progress numeric null default 0,
+  constraint ml_tokens_pkey primary key (id)
 ) TABLESPACE pg_default;
 
-[
-  {
-    "policyname": "Apenas admins podem gerenciar logs do sistema",
-    "permissive": "PERMISSIVE",
-    "roles": "{public}",
-    "cmd": "ALL",
-    "has_using": true,
-    "using_expression": "(EXISTS ( SELECT 1\n   FROM user_roles\n  WHERE ((user_roles.user_id = auth.uid()) AND (user_roles.role = 'admin'::text))))",
-    "has_with_check": false,
-    "with_check_expression": null
-  }
-]
-
-
-system_announcements
-create table public.system_announcements (
+ml_tokens - prod
+create table public.ml_tokens (
   id uuid not null default gen_random_uuid (),
-  title text not null,
-  message text not null,
-  target_role text not null default 'all'::text,
-  exclude_saas boolean null default false,
+  access_token text null,
+  refresh_token text null,
+  expires_at timestamp with time zone null default (now() AT TIME ZONE 'utc'::text),
+  created_at timestamp with time zone null default (now() AT TIME ZONE 'utc'::text),
+  updated_at timestamp with time zone null default (now() AT TIME ZONE 'utc'::text),
+  owner_id uuid null default auth.uid (),
+  ml_user_id text null,
+  ml_user_data jsonb null,
+  client_name text null,
+  tax_rate numeric null,
+  reunioes numeric null,
+  anuncios numeric null,
+  pesquisa_mercado numeric null,
+  plano text null,
+  list_id text null,
+  data_inicio date null,
+  data_conclusao date null,
+  format_contrat text null,
+  constraint ml_tokens_pkey primary key (id)
+) TABLESPACE pg_default;
+
+user_role - prod
+create table public.user_roles (
+  id uuid not null default gen_random_uuid (),
+  user_id uuid null default gen_random_uuid (),
+  role text null,
+  created_at timestamp with time zone null,
+  linked_owner_id text null,
+  user_name text null,
   is_active boolean null default true,
-  created_at timestamp with time zone null default timezone ('utc'::text, now()),
-  expires_at timestamp with time zone null,
-  created_by uuid null,
-  constraint system_announcements_pkey primary key (id),
-  constraint system_announcements_created_by_fkey foreign KEY (created_by) references auth.users (id)
+  market_research_extra_access boolean null default false,
+  last_status_change_at timestamp with time zone null default now(),
+  phone text null,
+  constraint user_roles_pkey primary key (id),
+  constraint user_roles_user_id_key unique (user_id)
 ) TABLESPACE pg_default;
 
-[
-  {
-    "policyname": "Apenas admins podem gerenciar avisos",
-    "permissive": "PERMISSIVE",
-    "roles": "{public}",
-    "cmd": "ALL",
-    "has_using": true,
-    "using_expression": "(EXISTS ( SELECT 1\n   FROM user_roles\n  WHERE ((user_roles.user_id = auth.uid()) AND (user_roles.role = 'admin'::text))))",
-    "has_with_check": false,
-    "with_check_expression": null
-  },
-  {
-    "policyname": "Qualquer usuario autenticado pode ver avisos",
-    "permissive": "PERMISSIVE",
-    "roles": "{public}",
-    "cmd": "SELECT",
-    "has_using": true,
-    "using_expression": "(auth.role() = 'authenticated'::text)",
-    "has_with_check": false,
-    "with_check_expression": null
-  }
-]
-
-
-support_ticket
-create table public.support_tickets (
+user_role - dev
+create table public.user_roles (
   id uuid not null default gen_random_uuid (),
-  user_id uuid not null,
-  task_id text not null,
-  title text not null,
-  description text null,
-  status text not null default 'open'::text,
-  clickup_url text null,
+  user_id uuid null default gen_random_uuid (),
+  role text null,
+  created_at timestamp with time zone null,
+  linked_owner_id text null,
+  user_name text null,
+  is_active boolean null default true,
+  market_research_extra_access boolean null default false,
+  last_status_change_at timestamp with time zone null default now(),
+  phone text null,
+  constraint user_roles_pkey primary key (id),
+  constraint user_roles_user_id_key unique (user_id)
+) TABLESPACE pg_default;
+
+ml_robot_task - dev
+create table public.ml_robot_tasks (
+  id uuid not null default gen_random_uuid (),
+  owner_id uuid not null,
+  ml_user_id text not null,
+  mlb_id text not null,
+  error_type text not null,
+  clickup_task_id text not null,
+  last_status text null,
   created_at timestamp with time zone null default now(),
   updated_at timestamp with time zone null default now(),
-  constraint support_tickets_pkey primary key (id),
-  constraint support_tickets_task_id_key unique (task_id),
-  constraint support_tickets_user_id_fkey foreign KEY (user_id) references auth.users (id) on delete CASCADE
+  constraint ml_robot_tasks_pkey primary key (id)
 ) TABLESPACE pg_default;
 
-create trigger update_support_tickets_updated_at BEFORE
-update on support_tickets for EACH row
-execute FUNCTION update_updated_at_column ();
+create index IF not exists idx_ml_robot_tasks_updated_at on public.ml_robot_tasks using btree (updated_at) TABLESPACE pg_default;
 
-[
-  {
-    "policyname": "Admins can manage tickets",
-    "permissive": "PERMISSIVE",
-    "roles": "{authenticated}",
-    "cmd": "ALL",
-    "has_using": true,
-    "using_expression": "has_role(auth.uid(), 'admin'::app_role)",
-    "has_with_check": true,
-    "with_check_expression": "has_role(auth.uid(), 'admin'::app_role)"
-  },
-  {
-    "policyname": "Users can create their own tickets",
-    "permissive": "PERMISSIVE",
-    "roles": "{authenticated}",
-    "cmd": "INSERT",
-    "has_using": false,
-    "using_expression": null,
-    "has_with_check": true,
-    "with_check_expression": "(auth.uid() = user_id)"
-  },
-  {
-    "policyname": "Users can view their own tickets",
-    "permissive": "PERMISSIVE",
-    "roles": "{authenticated}",
-    "cmd": "SELECT",
-    "has_using": true,
-    "using_expression": "(auth.uid() = user_id)",
-    "has_with_check": false,
-    "with_check_expression": null
-  }
-]
+create unique INDEX IF not exists idx_unique_mlb_error on public.ml_robot_tasks using btree (mlb_id, error_type) TABLESPACE pg_default;
 
-ml_listings
-create table public.ml_listings (
+ml_robot_task - prod
+create table public.ml_robot_tasks (
   id uuid not null default gen_random_uuid (),
   owner_id uuid not null,
-  item_id text not null,
+  ml_user_id text not null,
+  mlb_id text not null,
+  error_type text not null,
+  clickup_task_id text not null,
+  last_status text null,
+  created_at timestamp with time zone null default now(),
+  updated_at timestamp with time zone null default now(),
+  constraint ml_robot_tasks_pkey primary key (id)
+) TABLESPACE pg_default;
+
+create unique INDEX IF not exists idx_unique_mlb_error on public.ml_robot_tasks using btree (mlb_id, error_type) TABLESPACE pg_default;
+
+create index IF not exists idx_ml_robot_tasks_updated_at on public.ml_robot_tasks using btree (updated_at) TABLESPACE pg_default;
+
+item_pricing - prod
+create table public.item_pricing (
+  id uuid not null default gen_random_uuid (),
+  item_id text null,
+  owner_id uuid null default auth.uid (),
+  cost_price numeric null,
+  final_price numeric null,
+  created_at timestamp with time zone null default now(),
+  updated_at timestamp with time zone null default now(),
+  ml_fee numeric null,
+  tax_amount numeric null,
+  profit numeric null,
+  profit_margin numeric null,
+  shipping_cost numeric null,
+  constraint item_pricing_pkey primary key (id),
+  constraint item_pricing_item_owner_unique unique (item_id, owner_id)
+) TABLESPACE pg_default;
+
+item_pricing - dev
+create table public.item_pricing (
+  id uuid not null default gen_random_uuid (),
+  item_id text null,
+  owner_id uuid null default auth.uid (),
+  cost_price numeric null,
+  final_price numeric null,
+  created_at timestamp with time zone null default now(),
+  updated_at timestamp with time zone null default now(),
+  ml_fee numeric null,
+  tax_amount numeric null,
+  profit numeric null,
+  profit_margin numeric null,
+  shipping_cost numeric null,
+  category_id text null,
+  listing_type_id text null,
   title text null,
-  price numeric null,
-  available_quantity integer null,
-  status text null,
-  permalink text null,
-  thumbnail text null,
-  catalog_listing boolean null default false,
-  date_created timestamp with time zone null,
-  last_synced_at timestamp with time zone null default now(),
-  sku text null,
-  original_price numeric null,
-  logistic_type text null,
-  constraint ml_listings_pkey primary key (id),
-  constraint ml_listings_item_owner_unique unique (item_id, owner_id)
+  extra_cost numeric null default 0,
+  constraint item_pricing_pkey primary key (id),
+  constraint item_pricing_item_owner_unique unique (item_id, owner_id)
 ) TABLESPACE pg_default;
 
-[
-  {
-    "policyname": "Users can delete their own listings cache",
-    "permissive": "PERMISSIVE",
-    "roles": "{public}",
-    "cmd": "DELETE",
-    "has_using": true,
-    "using_expression": "(auth.uid() = owner_id)",
-    "has_with_check": false,
-    "with_check_expression": null
-  },
-  {
-    "policyname": "Users can insert their own listings cache",
-    "permissive": "PERMISSIVE",
-    "roles": "{public}",
-    "cmd": "INSERT",
-    "has_using": false,
-    "using_expression": null,
-    "has_with_check": true,
-    "with_check_expression": "(auth.uid() = owner_id)"
-  },
-  {
-    "policyname": "Users can update their own listings cache",
-    "permissive": "PERMISSIVE",
-    "roles": "{public}",
-    "cmd": "UPDATE",
-    "has_using": true,
-    "using_expression": "(auth.uid() = owner_id)",
-    "has_with_check": false,
-    "with_check_expression": null
-  },
-  {
-    "policyname": "Users can view their own listings cache",
-    "permissive": "PERMISSIVE",
-    "roles": "{public}",
-    "cmd": "SELECT",
-    "has_using": true,
-    "using_expression": "(auth.uid() = owner_id)",
-    "has_with_check": false,
-    "with_check_expression": null
-  }
-]
-
-
-ml_item_health_cache
-create table public.ml_item_health_cache (
+ml_robot_alerts - dev
+create table public.ml_robot_alerts (
   id uuid not null default gen_random_uuid (),
-  item_id text not null,
   owner_id uuid not null,
-  health_score numeric null,
-  health_level text null,
-  health_pending_titles jsonb null default '[]'::jsonb,
-  experience_color text null,
-  experience_value numeric null,
-  experience_summary text null,
-  last_updated timestamp with time zone null default now(),
-  constraint ml_item_health_cache_pkey primary key (id),
-  constraint ml_item_health_cache_item_owner_key unique (item_id, owner_id)
+  mlb_id text null,
+  title text not null,
+  message text not null,
+  type text not null default 'warning'::text,
+  is_read boolean null default false,
+  created_at timestamp with time zone null default now(),
+  constraint ml_robot_alerts_pkey primary key (id)
 ) TABLESPACE pg_default;
+
+ml_robot_alerts - prod
+create table public.ml_robot_alerts (
+  id uuid not null default gen_random_uuid (),
+  owner_id uuid not null,
+  mlb_id text null,
+  title text not null,
+  message text not null,
+  type text not null default 'warning'::text,
+  is_read boolean null default false,
+  created_at timestamp with time zone null default now(),
+  constraint ml_robot_alerts_pkey primary key (id)
+) TABLESPACE pg_default;
+
+
