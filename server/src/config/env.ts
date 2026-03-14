@@ -1,10 +1,10 @@
 import dotenv from "dotenv";
 import path from "path";
 
-// Padrão de prioridade: .env.local (root) > .env (root) > .env (api)
+// Padrão de prioridade: .env.local (root) > .env (root) > .env (server)
 const rootPath = path.join(__dirname, "../../../");
 
-// 1. Primeiro carrega o .env da própria API (se existir na pasta api/)
+// 1. Primeiro carrega o .env da própria API (se existir na pasta server/)
 dotenv.config();
 
 // 2. Carrega o .env da raiz, permitindo override

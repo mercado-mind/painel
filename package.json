@@ -4,9 +4,9 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "concurrently \"vite\" \"cd api && npm run dev\"",
+    "dev": "concurrently \"vite\" \"cd server && npm run dev\"",
     "dev:front": "vite",
-    "dev:api": "cd api && npm run dev",
+    "dev:api": "cd server && npm run dev",
     "build": "vite build",
     "build:dev": "vite build --mode development",
     "lint": "eslint .",

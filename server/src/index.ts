@@ -1,7 +1,7 @@
 import "./config/env";
 
 // 1. Carregar variáveis de ambiente IMEDIATAMENTE no topo
-// Padrão de prioridade: .env.local (root) > .env (root) > .env (api)
+// Padrão de prioridade: .env.local (root) > .env (root) > .env (server)
 
 console.log("[API] Inicializando com CHAVE_CLICKUP:", process.env.CHAVE_CLICKUP ? "CONFIGURADA" : "AUSENTE");
 console.log("[API] Inicializando com ASAAS_API_KEY:", process.env.ASAAS_API_KEY ? "CONFIGURADA" : "AUSENTE");
