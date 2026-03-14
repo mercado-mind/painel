@@ -2,6 +2,7 @@ import { supabase } from "../config/supabase";
 import { MLTokenService } from "./mlTokenService";
 import { ClickUpService, ClickUpTask } from "./clickupService";
 import { logSystemEvent } from "../utils/logger";
+import { clientQueue, performanceBatchQueue } from "../queues/robotQueue";
 import axios from "axios";
 
 export interface RobotScanResult {
@@ -69,6 +70,63 @@ export class MLRobotService {
         'UP_GTIN'
     ];
 
+    static async dispatcher(): Promise<void> {
+        console.log("🤖 [DISPATCHER] Iniciando distribuição de tarefas do robô...");
+
+        const { data: accounts, error } = await supabase
+            .from('ml_tokens')
+            .select('owner_id, ml_user_id, is_robot_active')
+            .eq('is_robot_active', true);
+
+        if (error) {
+            console.error("[DISPATCHER] Erro ao buscar contas:", error);
+            throw error;
+        }
+
+        const ownerIds = (accounts || []).map(a => a.owner_id).filter(Boolean);
+
+        // Roles que NUNCA devem ser auditadas pelo robô
+        const EXCLUDED_ROLES = ['admin', 'funcionario'];
+
+        // TIPO 1 - Cliente SaaS: owner_id = user_id na user_roles
+        const { data: saasRoles } = await supabase
+            .from('user_roles')
+            .select('user_id, role, is_active')
+            .in('user_id', ownerIds)
+            .eq('is_active', true)
+            .not('role', 'in', `(${EXCLUDED_ROLES.join(',')})`);
+
+        // TIPO 2 - Cliente Gestão/Publicidade/etc: owner_id = linked_owner_id na user_roles
+        const { data: managedRoles } = await supabase
+            .from('user_roles')
+            .select('linked_owner_id, role, is_active')
+            .in('linked_owner_id', ownerIds)
+            .eq('is_active', true)
+            .not('role', 'in', `(${EXCLUDED_ROLES.join(',')})`);
+
+        // Conjunto unificado de owner_ids válidos para auditoria
+        const activeOwnerIds = new Set([
+            ...(saasRoles || []).map((r: any) => r.user_id),
+            ...(managedRoles || []).map((r: any) => r.linked_owner_id),
+        ]);
+
+        console.log(`[DISPATCHER] Contas válidas para auditoria: ${activeOwnerIds.size} de ${accounts?.length || 0}`);
+
+        let enqueuedCount = 0;
+        for (const account of (accounts || [])) {
+            if (!activeOwnerIds.has(account.owner_id)) {
+                continue;
+            }
+
+            await clientQueue.add(`audit-${account.owner_id}`, { 
+                ownerId: account.owner_id 
+            });
+            enqueuedCount++;
+        }
+
+        console.log(`✅ [DISPATCHER] ${enqueuedCount} clientes adicionados à fila de auditoria.`);
+    }
+
     static async scanAllClients(): Promise<RobotScanResult[]> {
         console.log("🤖 Iniciando varredura global do robô...");
 
@@ -135,6 +193,386 @@ export class MLRobotService {
         });
 
         return results;
+    }
+
+    private static createEmptyResult(ownerId: string, mlUserId: string): RobotScanResult {
+        return {
+            ownerId,
+            mlUserId,
+            catalog: { status: 'success', data: [] },
+            moderations: { status: 'success', data: [] },
+            competition: { status: 'success', data: [] },
+            quality: { status: 'success', data: [] },
+            categoryCheck: { status: 'success', data: [] },
+            fullInventory: { status: 'success', data: [] },
+            pricingCheck: { status: 'success', data: [] },
+            purchaseExperience: { status: 'success', data: [] }
+        };
+    }
+
+    static async checkGeneralMetadata(ownerId: string): Promise<void> {
+        const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken("", ownerId);
+        const result = this.createEmptyResult(ownerId, mlUserId);
+
+        const fetchAllIds = async (params: any) => {
+            let allIds: string[] = [];
+            let offset = 0;
+            const limit = 50;
+            let hasMore = true;
+
+            while (hasMore) {
+                const response = await axios.get(
+                    `https://api.mercadolibre.com/users/${mlUserId}/items/search`,
+                    {
+                        params: { ...params, limit, offset },
+                        headers: { Authorization: `Bearer ${accessToken}` }
+                    }
+                );
+                const results = response.data.results || [];
+                allIds = [...allIds, ...results];
+                if (results.length < limit || allIds.length >= 1000) hasMore = false;
+                else offset += limit;
+            }
+            return allIds;
+        };
+
+        // 1. Catálogo
+        try {
+            const catalogItemIds = await fetchAllIds({ tags: 'catalog_listing_eligible' });
+            result.catalog.data = { total: catalogItemIds.length, items: catalogItemIds };
+        } catch (err: any) {
+            result.catalog.status = 'error';
+            result.catalog.error = err.message;
+        }
+
+        // 2. Moderações
+        try {
+            const moderatedIds = await fetchAllIds({ status: 'under_review' });
+            const pausedIds = await fetchAllIds({ status: 'paused' });
+            const issuesIds = await fetchAllIds({ status: 'active', tags: 'poor_quality_thumbnail' });
+            const potentialItemIds = Array.from(new Set([...moderatedIds, ...pausedIds, ...issuesIds])).slice(0, 50);
+
+            const stats = [];
+            for (let i = 0; i < potentialItemIds.length; i += 5) {
+                const chunk = potentialItemIds.slice(i, i + 5);
+                const res = await Promise.all(chunk.map(itemId =>
+                    axios.get(`https://api.mercadolibre.com/moderations/last_moderation/${itemId}-ITM`, {
+                        headers: { Authorization: `Bearer ${accessToken}` }
+                    }).then(r => ({ itemId, moderation: r.data })).catch(() => null)
+                ));
+                stats.push(...res.filter(r => r !== null));
+                await new Promise(r => setTimeout(r, 200));
+            }
+            result.moderations.data = { total_verified: potentialItemIds.length, details: stats };
+        } catch (err: any) {
+            result.moderations.status = 'error';
+        }
+
+        // 3. Competição
+        try {
+            const inCatalogIds = await fetchAllIds({ catalog_listing: 'true' });
+            const sampleIds = inCatalogIds.slice(0, 20);
+            const stats = [];
+            for (let i = 0; i < sampleIds.length; i += 5) {
+                const chunk = sampleIds.slice(i, i + 5);
+                const res = await Promise.all(chunk.map(itemId =>
+                    axios.get(`https://api.mercadolibre.com/items/${itemId}/price_to_win?version=v2`, {
+                        headers: { Authorization: `Bearer ${accessToken}` }
+                    }).then(r => ({ itemId, data: r.data })).catch(() => null)
+                ));
+                stats.push(...res.filter(r => r !== null));
+                await new Promise(r => setTimeout(r, 200));
+            }
+            result.competition.data = { total_in_catalog: inCatalogIds.length, results: stats };
+        } catch (err: any) {
+            result.competition.status = 'error';
+        }
+
+        // 5. Categoria Incorreta (Domain Discovery)
+        try {
+            const recentResponse = await axios.get(
+                `https://api.mercadolibre.com/users/${mlUserId}/items/search`,
+                {
+                    params: {
+                        status: 'active',
+                        orders: 'start_time_desc',
+                        limit: 20,
+                        attributes: 'results'
+                    },
+                    headers: { Authorization: `Bearer ${accessToken}` }
+                }
+            );
+
+            const recentIds = recentResponse.data.results || [];
+            const categoryDivergences = [];
+
+            if (recentIds.length > 0) {
+                const itemsDetails = await axios.get(`https://api.mercadolibre.com/items?ids=${recentIds.join(',')}&attributes=id,title,category_id`, {
+                    headers: { Authorization: `Bearer ${accessToken}` }
+                });
+
+                for (const item of itemsDetails.data) {
+                    if (!item.body?.title) continue;
+                    const prediction = await axios.get(
+                        `https://api.mercadolibre.com/sites/MLB/domain_discovery/search?q=${encodeURIComponent(item.body.title)}`,
+                        { headers: { Authorization: `Bearer ${accessToken}` } }
+                    );
+
+                    const suggested = prediction.data[0];
+                    if (suggested && suggested.category_id !== item.body.category_id) {
+                        categoryDivergences.push({
+                            itemId: item.body.id,
+                            currentCategoryId: item.body.category_id,
+                            suggestedCategoryId: suggested.category_id,
+                            suggestedCategoryName: suggested.category_name,
+                            title: item.body.title
+                        });
+                    }
+                    await new Promise(r => setTimeout(r, 300));
+                }
+            }
+            result.categoryCheck.data = categoryDivergences;
+        } catch (err: any) {
+            result.categoryCheck.status = 'error';
+        }
+
+        // 6. Estoque Parado no FULL (Fulfillment)
+        try {
+            const fullResponse = await axios.get(
+                `https://api.mercadolibre.com/users/${mlUserId}/items/search`,
+                {
+                    params: {
+                        status: 'active',
+                        logistic_type: 'fulfillment',
+                        limit: 50
+                    },
+                    headers: { Authorization: `Bearer ${accessToken}` }
+                }
+            );
+
+            const fullIds = fullResponse.data.results || [];
+            const lowHealthItems: any[] = [];
+
+            if (fullIds.length > 0) {
+                for (let i = 0; i < fullIds.length; i += 20) {
+                    const chunk = fullIds.slice(i, i + 20);
+                    const itemsDetails = await axios.get(`https://api.mercadolibre.com/items?ids=${chunk.join(',')}&attributes=id,title,health,sold_quantity`, {
+                        headers: { Authorization: `Bearer ${accessToken}` }
+                    });
+
+                    itemsDetails.data.forEach((item: any) => {
+                        const health = item.body.health || 0;
+                        if (health < 0.3) {
+                            lowHealthItems.push({
+                                itemId: item.body.id,
+                                title: item.body.title,
+                                health: (health * 100).toFixed(0),
+                                total_sold: item.body.sold_quantity
+                            });
+                        }
+                    });
+                    if (i + 20 < fullIds.length) await new Promise(r => setTimeout(r, 400));
+                }
+            }
+            result.fullInventory.data = lowHealthItems;
+        } catch (err: any) {
+            result.fullInventory.status = 'error';
+        }
+
+        const { account, userRole } = await this.getAccountContext(ownerId);
+        if (userRole?.is_active === false) return;
+
+        const isGestao = userRole?.role === 'cliente' && account?.plano === 'Gestão';
+        const targetListId = isGestao ? await this.getGeraisListId(account?.list_id) : null;
+
+        await MLRobotService.processRobotLogic(result, targetListId, isGestao || false);
+
+        // --- NOVO: Enfileirar lotes de performance para 100% dos anúncios ---
+        try {
+            const { data: dbItems } = await supabase
+                .from('ml_listings')
+                .select('item_id')
+                .eq('owner_id', ownerId)
+                .eq('status', 'active')
+                .eq('catalog_listing', false);
+
+            const allItemIds = dbItems?.map(i => i.item_id) || [];
+            
+            if (allItemIds.length > 0) {
+                const batchSize = 50;
+                for (let i = 0; i < allItemIds.length; i += batchSize) {
+                    const batch = allItemIds.slice(i, i + batchSize);
+                    await performanceBatchQueue.add(`perf-${ownerId}-${i}`, {
+                        ownerId,
+                        itemIds: batch
+                    });
+                }
+                console.log(`[CLIENT_SCAN] ${allItemIds.length} anúncios enfileirados em lotes para ${ownerId}.`);
+            }
+        } catch (err: any) {
+            console.error(`[CLIENT_SCAN] Erro ao enfileirar lotes:`, err.message);
+        }
+    }
+
+    static async checkPricingDivergence(ownerId: string): Promise<void> {
+        const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken("", ownerId);
+        const result = this.createEmptyResult(ownerId, mlUserId);
+
+        try {
+            const { data: pricingData } = await supabase
+                .from('item_pricing')
+                .select('item_id, final_price')
+                .eq('owner_id', ownerId);
+
+            if (pricingData && pricingData.length > 0) {
+                const priceDivergences: any[] = [];
+                const itemsToScan = pricingData.slice(0, 100);
+
+                for (let i = 0; i < itemsToScan.length; i += 10) {
+                    const chunk = itemsToScan.slice(i, i + 10);
+                    const mlPrices = await Promise.all(chunk.map(async (p) => {
+                        try {
+                            const priceResponse = await axios.get(
+                                `https://api.mercadolibre.com/items/${p.item_id}/prices`,
+                                { headers: { Authorization: `Bearer ${accessToken}` } }
+                            );
+                            const prices = priceResponse.data?.prices
+                                ?.map((pr: any) => pr.amount)
+                                .filter((amount: number) => typeof amount === 'number' && amount > 0) || [];
+                            const currentBestPrice = prices.length > 0 ? Math.min(...prices) : null;
+                            return { itemId: p.item_id, dbPrice: p.final_price, mlPrice: currentBestPrice };
+                        } catch (e) { return null; }
+                    }));
+
+                    mlPrices.forEach(res => {
+                        if (res && res.mlPrice !== null && Math.abs(res.mlPrice - res.dbPrice) > 3.00) {
+                            priceDivergences.push(res);
+                        }
+                    });
+                    await new Promise(r => setTimeout(r, 300));
+                }
+                result.pricingCheck.data = priceDivergences;
+            }
+
+            const { account, userRole } = await this.getAccountContext(ownerId);
+            if (userRole?.is_active === false) return;
+            const isGestao = userRole?.role === 'cliente' && account?.plano === 'Gestão';
+            const targetListId = isGestao ? await this.getGeraisListId(account?.list_id) : null;
+
+            await MLRobotService.processRobotLogic(result, targetListId, isGestao || false);
+        } catch (err: any) {
+            console.error(`[RobotPricing] Erro:`, err.message);
+        }
+    }
+
+    static async checkPerformanceBatch(ownerId: string, itemIds: string[]): Promise<void> {
+        const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken("", ownerId);
+        const result = this.createEmptyResult(ownerId, mlUserId);
+        
+        const { account, userRole } = await this.getAccountContext(ownerId);
+        const thresholds = {
+            health: account?.health_threshold ?? 60,
+            experience: account?.experience_threshold ?? 100
+        };
+
+        try {
+            const qualityIssues: any[] = [];
+            const healthCacheItems: HealthData[] = [];
+
+            for (let i = 0; i < itemIds.length; i += 5) {
+                const chunk = itemIds.slice(i, i + 5);
+                const res = await Promise.all(chunk.map(itemId =>
+                    axios.get(`https://api.mercadolibre.com/item/${itemId}/performance`, {
+                        headers: { Authorization: `Bearer ${accessToken}` }
+                    }).then(r => ({ itemId, performance: r.data })).catch(err => {
+                        if (err.response?.status === 400 || err.response?.status === 404) return null;
+                        throw err;
+                    })
+                ));
+
+                const expRes = await Promise.all(chunk.map(itemId =>
+                    axios.get(`https://api.mercadolibre.com/reputation/items/${itemId}/purchase_experience/integrators`, {
+                        headers: { Authorization: `Bearer ${accessToken}` }
+                    }).then(r => ({ itemId, exp: r.data })).catch(err => {
+                        if (err.response?.status === 400 || err.response?.status === 404) return null;
+                        throw err;
+                    })
+                ));
+
+                const expMap = new Map(expRes.filter(Boolean).map((e: any) => [e.itemId, e.exp]));
+
+                res.forEach(item => {
+                    if (!item) return;
+                    const performance = item.performance;
+                    const itemId = item.itemId;
+                    const expData = expMap.get(itemId);
+                    const pendingVars: any[] = [];
+                    const allPendingTitles: string[] = [];
+
+                    for (const bucket of (performance.buckets || [])) {
+                        for (const variable of (bucket.variables || [])) {
+                            if (variable.status !== 'COMPLETED') {
+                                allPendingTitles.push(variable.title);
+                                if (this.QUALITY_KEYS.includes(variable.key)) {
+                                    pendingVars.push({ key: variable.key, title: variable.title, score: variable.score });
+                                }
+                            }
+                        }
+                    }
+
+                    healthCacheItems.push({
+                        itemId,
+                        healthScore: performance.score || 0,
+                        healthLevel: performance.level_wording || performance.level || 'Básica',
+                        healthPendingTitles: allPendingTitles,
+                        experienceColor: expData?.reputation?.color || 'gray',
+                        experienceValue: expData?.reputation?.value || 0,
+                        experienceSummary: expData?.metrics_details?.problems?.[0]?.level_three?.title?.text || expData?.title?.text || 'Sem problemas identificados'
+                    });
+
+                    if (pendingVars.length > 0 && (performance.score || 0) < thresholds.health) {
+                        qualityIssues.push({ itemId, pendingVariables: pendingVars, score: performance.score || 0 });
+                    }
+
+                    const expValue = expData?.reputation?.value ?? 100;
+                    if (expData && expValue < thresholds.experience) {
+                        result.purchaseExperience.data.push({
+                            itemId,
+                            color: expData.reputation.color,
+                            value: expValue,
+                            summary: expData.metrics_details?.problems?.[0]?.level_three?.title?.text || expData.title?.text
+                        });
+                    }
+                });
+                await new Promise(r => setTimeout(r, 400));
+            }
+
+            if (healthCacheItems.length > 0) await MLRobotService.updateHealthCache(ownerId, healthCacheItems);
+            result.quality.data = qualityIssues;
+
+            if (userRole?.is_active === false) return;
+            const isGestao = userRole?.role === 'cliente' && account?.plano === 'Gestão';
+            const targetListId = isGestao ? await this.getGeraisListId(account?.list_id) : null;
+
+            await MLRobotService.processRobotLogic(result, targetListId, isGestao || false);
+        } catch (err: any) {
+            console.error(`[RobotPerformance] Erro:`, err.message);
+        }
+    }
+
+    private static async getAccountContext(ownerId: string) {
+        const { data: account } = await supabase.from('ml_tokens').select('list_id, plano, health_threshold, experience_threshold').eq('owner_id', ownerId).single();
+        const { data: userRole } = await supabase.from('user_roles').select('role, is_active').eq('user_id', ownerId).single();
+        return { account, userRole };
+    }
+
+    private static async getGeraisListId(listId: string | undefined | null): Promise<string | null> {
+        if (!listId) return null;
+        try {
+            const folderLists = await ClickUpService.getFolderLists(listId);
+            const targetList = folderLists.find((l: any) => l.name.toLowerCase().includes('gerais'));
+            return targetList?.id || null;
+        } catch { return null; }
     }
 
     static async scanSingleClient(

@@ -8,28 +8,48 @@ on:
   workflow_dispatch: # Permite rodar manualmente pelo botão no GitHub
 
 jobs:
-  run-robot:
+  dispatcher:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
-
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '20'
           cache: 'npm'
           cache-dependency-path: api/package-lock.json
-
       - name: Install Dependencies
-        run: |
-          cd api
-          npm install
+        run: cd api && npm install
+      - name: Run Dispatcher
+        run: cd api && npm run dispatcher
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          REDIS_HOST: ${{ secrets.REDIS_HOST }}
+          REDIS_PORT: ${{ secrets.REDIS_PORT }}
+          REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
+          REDIS_TLS: "true"
 
+  worker:
+    needs: dispatcher
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        worker_id: [1, 2]
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: api/package-lock.json
+      - name: Install Dependencies
+        run: cd api && npm install
       - name: Run Robot Worker
-        run: |
-          cd api
-          npm run worker
+        run: cd api && npm run worker
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -37,4 +57,7 @@ jobs:
           ML_CLIENT_SECRET: ${{ secrets.ML_CLIENT_SECRET }}
           ML_TOKEN_ENCRYPTION_KEY: ${{ secrets.ML_TOKEN_ENCRYPTION_KEY }}
           CHAVE_CLICKUP: ${{ secrets.CHAVE_CLICKUP }}
-          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          REDIS_HOST: ${{ secrets.REDIS_HOST }}
+          REDIS_PORT: ${{ secrets.REDIS_PORT }}
+          REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
+          REDIS_TLS: "true"
