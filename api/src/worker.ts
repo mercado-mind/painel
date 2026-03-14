@@ -3,6 +3,7 @@ import { Worker } from "bullmq";
 import { redisConnection } from "./config/redis";
 import { clientQueue, performanceBatchQueue } from "./queues/robotQueue";
 import { MLRobotService } from "./services/mlRobotService";
+import { logSystemEvent } from "./utils/logger";
 
 dotenv.config();
 
@@ -23,6 +24,8 @@ async function runWorker() {
     });
 
     // Worker para Lotes de Performance
+    // concurrency: 1 → cada worker processa 1 lote por vez
+    // Com 2 workers → máximo 2 lotes simultâneos = 10 chamadas simultâneas ao ML (seguro)
     const performanceWorker = new Worker('performance-batch-queue', async (job: any) => {
         const { ownerId, itemIds } = job.data;
         console.log(`[WORKER] Processando Lote de Performance (${itemIds.length} itens) para ${ownerId}`);
@@ -31,15 +34,36 @@ async function runWorker() {
         
     }, { 
         connection: redisConnection,
-        concurrency: 2 // Pode processar 2 lotes simultâneos por worker
+        concurrency: 1 // Controlado: 1 lote por vez por worker para não estressar a API do ML
     });
 
-    clientWorker.on('failed', (job: any, err: any) => {
+    clientWorker.on('failed', async (job: any, err: any) => {
         console.error(`❌ [WORKER] Falha no job de auditoria ${job?.id}:`, err.message);
+        await logSystemEvent(
+            'critical',
+            `[ROBOT] Falha definitiva na auditoria geral do cliente: ${job?.data?.ownerId}`,
+            {
+                job_id: job?.id,
+                owner_id: job?.data?.ownerId,
+                attempts_made: job?.attemptsMade,
+            },
+            err.stack || err.message
+        );
     });
 
-    performanceWorker.on('failed', (job: any, err: any) => {
+    performanceWorker.on('failed', async (job: any, err: any) => {
         console.error(`❌ [WORKER] Falha no job de performance ${job?.id}:`, err.message);
+        await logSystemEvent(
+            'critical',
+            `[ROBOT] Falha definitiva no lote de performance para: ${job?.data?.ownerId}`,
+            {
+                job_id: job?.id,
+                owner_id: job?.data?.ownerId,
+                item_ids_count: job?.data?.itemIds?.length || 0,
+                attempts_made: job?.attemptsMade,
+            },
+            err.stack || err.message
+        );
     });
 
     console.log("✅ [WORKER] Workers aguardando tarefas no Redis.");

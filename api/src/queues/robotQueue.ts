@@ -15,6 +15,8 @@ export const clientQueue = new Queue('client-audit-queue', {
 });
 
 // Fila para processar lotes de performance (Saúde dos anúncios em massa)
+// RATE LIMIT: máximo 3 jobs simultâneos globalmente entre TODOS os workers
+// Isso garante no máximo 3 × 5 = 15 chamadas simultâneas ao ML (seguro)
 export const performanceBatchQueue = new Queue('performance-batch-queue', {
     connection: redisConnection,
     defaultJobOptions: {
