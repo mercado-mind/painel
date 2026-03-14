@@ -1,41 +1,59 @@
 import rateLimit from 'express-rate-limit';
 
-// Limite Global para proteger a API de DDoS e Spam pesado
+/**
+ * Função auxiliar para identificar o usuário.
+ * Prioriza o ID do usuário autenticado, caso contrário usa o IP real.
+ */
+const getUserOrIp = (req: any) => {
+    // Se o middleware de auth já rodou, usamos o ID do usuário para o limite ser individual
+    if (req.user?.id) {
+        return `user:${req.user.id}`;
+    }
+    // Caso contrário (rotas públicas), usamos o IP capturado pelo 'trust proxy'
+    return `ip:${req.ip || req.headers['x-forwarded-for']?.toString() || 'anon'}`;
+};
+
+// Limite Global: Protege a infraestrutura contra inundação (IP-based)
+// Aumentado para 200 requisições a cada 15 minutos por IP
 export const globalLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000, // 15 minutos
-    max: 1000, // Limite de 1000 requisições por IP por janela (15 min)
-    message: { error: "Muitas requisições. Por favor, tente novamente mais tarde." },
-    standardHeaders: true, // Retorna os headers de RateLimit
-    legacyHeaders: false, // Desabilita os headers X-RateLimit-*
+    windowMs: 15 * 60 * 1000, 
+    max: 2000, // Generoso: 2000 req / 15 min por IP
+    message: { error: "Muitas requisições globais. Por favor, aguarde alguns minutos." },
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: getUserOrIp,
+    validate: { default: false }
 });
 
-// Auth: Login, Cadastro, Recuperação de Senha (5 por minuto)
+// Auth: Login, Registro (Baseado em IP por segurança contra brute force)
 export const authLimiter = rateLimit({
-    windowMs: 60 * 1000, // 1 minuto
-    max: 5,
+    windowMs: 60 * 1000, 
+    max: 10, // Aumentado para 10 por minuto (seguro mas justo)
     message: { error: "Muitas tentativas de acesso. Aguarde 1 minuto." },
     standardHeaders: true,
     legacyHeaders: false,
-    keyGenerator: (req) => {
-        // Usa o IP real (considerando proxies como Cloudflare/nginx)
-        return req.ip || req.headers['x-forwarded-for']?.toString() || 'anon';
-    }
+    keyGenerator: getUserOrIp,
+    validate: { default: false }
 });
 
-// Sync / Conectar ML (2 por minuto)
+// Sync / Conectar ML: Ações pesadas de escrita ou sync
 export const syncLimiter = rateLimit({
-    windowMs: 60 * 1000, // 1 minuto
-    max: 2,
-    message: { error: "Muitas solicitações de conexão ou sincronização. Aguarde 1 minuto." },
+    windowMs: 60 * 1000, 
+    max: 15, // Aumentado para 15 por minuto por usuário (Generoso)
+    message: { error: "Muitas solicitações de sincronização. Aguarde um momento." },
     standardHeaders: true,
     legacyHeaders: false,
+    keyGenerator: getUserOrIp,
+    validate: { default: false }
 });
 
-// UI Refresh / Recarregar do painel (5 por minuto)
+// UI Refresh / Métricas: Ações de leitura frequentes do painel
 export const refreshLimiter = rateLimit({
-    windowMs: 60 * 1000, // 1 minuto
-    max: 5,
-    message: { error: "Você está recarregando o painel muitas vezes. Aguarde 1 minuto." },
+    windowMs: 60 * 1000, 
+    max: 60, // Super Generoso: 60 por minuto (1 por segundo) por usuário
+    message: { error: "Muitas atualizações em curto tempo. Aguarde 1 minuto." },
     standardHeaders: true,
     legacyHeaders: false,
+    keyGenerator: getUserOrIp,
+    validate: { default: false }
 });

@@ -23,6 +23,9 @@ import { globalLimiter } from "./middlewares/rateLimiter";
 const app = express();
 const port = process.env.PORT || 3000;
 
+// Permite capturar o IP real do cliente se estiver atrás de um proxy (Vercel, Cloudflare, etc)
+app.set('trust proxy', 1);
+
 // Apply global rate limiting to all requests
 app.use(globalLimiter);
 
