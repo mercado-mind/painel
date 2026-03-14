@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { apiGet, apiPut, apiPost } from "@/lib/api";
 import { SidebarTrigger } from "@/components/ui/sidebar";
+import { formatCPFCNPJ, formatPhone, formatCardNumber, formatExpiry, formatName } from "@/lib/utils";
 import {
     User,
     Settings as SettingsIcon,
@@ -148,31 +149,6 @@ export default function Settings() {
         }
     };
 
-    const formatCardNumber = (v: string) => {
-        const digits = v.replace(/\D/g, "");
-        return digits.replace(/(\d{4})(?=\d)/g, "$1 ").trim().slice(0, 19);
-    };
-
-    const formatCPF = (v: string) => {
-        const digits = v.replace(/\D/g, "");
-        if (digits.length <= 11) {
-            return digits.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/g, "$1.$2.$3-$4").slice(0, 14);
-        }
-        return digits.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/g, "$1.$2.$3/$4-$5").slice(0, 18);
-    };
-
-    const formatExpiry = (v: string) => {
-        const digits = v.replace(/\D/g, "");
-        if (digits.length > 2) {
-            return `${digits.slice(0, 2)}/${digits.slice(2, 4)}`;
-        }
-        return digits;
-    };
-
-    const formatPhone = (v: string) => {
-        const digits = v.replace(/\D/g, "");
-        return digits.replace(/(\d{2})(\d{5})(\d{4})/g, "($1) $2-$3").slice(0, 15);
-    };
 
     const handleUpdateTaxRate = async (ownerId: string) => {
         const value = parseFloat(taxRates[ownerId]?.replace(',', '.') || '0');
@@ -639,7 +615,7 @@ export default function Settings() {
                                                                 placeholder="Como está no cartão"
                                                                 className="bg-white"
                                                                 value={cardFormData.name || ""}
-                                                                onChange={(e) => setCardFormData({ ...cardFormData, name: e.target.value })}
+                                                                onChange={(e) => setCardFormData({ ...cardFormData, name: formatName(e.target.value) })}
                                                             />
                                                         </div>
 
@@ -649,7 +625,7 @@ export default function Settings() {
                                                                 placeholder="000.000.000-00"
                                                                 className="bg-white"
                                                                 value={cardFormData.cpfCnpj || ""}
-                                                                onChange={(e) => setCardFormData({ ...cardFormData, cpfCnpj: formatCPF(e.target.value) })}
+                                                                onChange={(e) => setCardFormData({ ...cardFormData, cpfCnpj: formatCPFCNPJ(e.target.value) })}
                                                             />
                                                         </div>
 

@@ -21,6 +21,7 @@ import {
 import { apiGet, apiPost } from "@/lib/api";
 import { useAuth } from "@/hooks/useAuth";
 import { useEffect } from "react";
+import { formatCPFCNPJ, formatPhone, formatCardNumber, formatExpiry, formatName } from "@/lib/utils";
 
 export default function Checkout() {
     const navigate = useNavigate();
@@ -64,23 +65,6 @@ export default function Checkout() {
         cardCvv: ""
     });
 
-    const formatCPF = (v: string) => {
-        v = v.replace(/\D/g, "");
-        if (v.length <= 11) {
-            return v.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.$2.$3-$4");
-        }
-        return v.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/, "$1.$2.$3/$4-$5");
-    };
-
-    const formatCardNumber = (v: string) => {
-        return v.replace(/\D/g, "").replace(/(\d{4})/g, "$1 ").trim().substring(0, 19);
-    };
-
-    const formatExpiry = (v: string) => {
-        v = v.replace(/\D/g, "");
-        if (v.length > 2) return v.substring(0, 2) + "/" + v.substring(2, 4);
-        return v;
-    };
 
     const handleCheckout = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -281,7 +265,7 @@ export default function Checkout() {
                                             id="name"
                                             placeholder="Ex: João Silva"
                                             value={formData.name}
-                                            onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                                            onChange={(e) => setFormData({ ...formData, name: formatName(e.target.value) })}
                                         />
                                     </div>
                                     <div className="space-y-2">
@@ -300,7 +284,7 @@ export default function Checkout() {
                                             id="cpf"
                                             placeholder="000.000.000-00"
                                             value={formData.cpfCnpj}
-                                            onChange={(e) => setFormData({ ...formData, cpfCnpj: formatCPF(e.target.value) })}
+                                            onChange={(e) => setFormData({ ...formData, cpfCnpj: formatCPFCNPJ(e.target.value) })}
                                         />
                                     </div>
                                     <div className="space-y-2">
@@ -309,7 +293,7 @@ export default function Checkout() {
                                             id="phone"
                                             placeholder="(11) 99999-9999"
                                             value={formData.phone}
-                                            onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                                            onChange={(e) => setFormData({ ...formData, phone: formatPhone(e.target.value) })}
                                         />
                                     </div>
                                 </div>
@@ -349,7 +333,7 @@ export default function Checkout() {
                                                     id="cardName"
                                                     placeholder="JOAO A SILVA"
                                                     value={formData.cardName}
-                                                    onChange={(e) => setFormData({ ...formData, cardName: e.target.value })}
+                                                    onChange={(e) => setFormData({ ...formData, cardName: formatName(e.target.value) })}
                                                     autoComplete="cc-name"
                                                 />
                                             </div>
@@ -393,25 +377,42 @@ export default function Checkout() {
                             <Card className="border-none shadow-sm bg-slate-900 text-white overflow-hidden">
                                 <CardHeader className="pb-4">
                                     <div className="flex items-center justify-between mb-4">
-                                        <Badge className="bg-blue-500/20 text-blue-400 border-none px-3 py-1">Plano Anual</Badge>
+                                        <Badge className="bg-blue-500/20 text-blue-400 border-none px-3 py-1">Plano Mensal</Badge>
                                         <Zap className="h-5 w-5 text-amber-400 fill-amber-400" />
                                     </div>
-                                    <CardTitle className="text-2xl font-black">Mercado Mind Pro</CardTitle>
+                                    <CardTitle className="text-2xl font-black">Plano Pro</CardTitle>
+
                                     <CardDescription className="text-slate-400">Assinatura mensal recorrente</CardDescription>
                                 </CardHeader>
                                 <CardContent className="space-y-6">
                                     <div className="space-y-3">
                                         <div className="flex items-center gap-2 text-sm text-slate-300">
                                             <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                                            Alertas ilimitados do Robô
+                                            Alertas ilimitados
                                         </div>
                                         <div className="flex items-center gap-2 text-sm text-slate-300">
                                             <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                                            Histórico completo de métricas
+                                            Acompanhamento da qualidade de seus anúncios
                                         </div>
                                         <div className="flex items-center gap-2 text-sm text-slate-300">
                                             <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                                            Pesquisa de mercado em massa
+                                            Anúncios pausados
+                                        </div>
+                                        <div className="flex items-center gap-2 text-sm text-slate-300">
+                                            <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                                            Alertas de produtos parados no full
+                                        </div>
+                                        <div className="flex items-center gap-2 text-sm text-slate-300">
+                                            <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                                            Alertas de produtos elegíveis para catálogo
+                                        </div>
+                                        <div className="flex items-center gap-2 text-sm text-slate-300">
+                                            <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                                            Alertas de produtos perdendo no catálogo
+                                        </div>
+                                        <div className="flex items-center gap-2 text-sm text-slate-300">
+                                            <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                                            Alertas de produtos com possibilidade de serem pausados
                                         </div>
                                     </div>
 
