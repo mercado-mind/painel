@@ -24,38 +24,79 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(() => {
-    const s = localStorage.getItem("mm_session");
-    return s ? JSON.parse(s) : null;
+    try {
+      const s = localStorage.getItem("mm_session");
+      if (!s || s === "undefined") return null;
+      return JSON.parse(s);
+    } catch (e) {
+      console.error("Erro ao carregar sessão:", e);
+      return null;
+    }
   });
   const [user, setUser] = useState<User | null>(() => {
-    const s = localStorage.getItem("mm_session");
-    return s ? JSON.parse(s)?.user || null : null;
+    try {
+      const s = localStorage.getItem("mm_session");
+      if (!s || s === "undefined") return null;
+      return JSON.parse(s)?.user || null;
+    } catch (e) {
+      return null;
+    }
   });
   const [roleData, setRoleData] = useState<any>(() => {
-    const p = localStorage.getItem("mm_profile");
-    return p ? JSON.parse(p) : null;
+    try {
+      const p = localStorage.getItem("mm_profile");
+      if (!p || p === "undefined") return null;
+      return JSON.parse(p);
+    } catch (e) {
+      console.error("Erro ao carregar perfil:", e);
+      return null;
+    }
   });
   const [role, setRole] = useState<UserRole>(() => {
-    const p = localStorage.getItem("mm_profile");
-    return p ? JSON.parse(p)?.role || null : null;
+    try {
+      const p = localStorage.getItem("mm_profile");
+      if (!p || p === "undefined") return null;
+      return JSON.parse(p)?.role || null;
+    } catch (e) {
+      return null;
+    }
   });
   const [tier, setTier] = useState<SubscriptionTier>(() => {
-    const p = localStorage.getItem("mm_profile");
-    return p ? JSON.parse(p)?.tier || "free" : null;
+    try {
+      const p = localStorage.getItem("mm_profile");
+      if (!p || p === "undefined") return "free";
+      return JSON.parse(p)?.tier || "free";
+    } catch (e) {
+      return "free";
+    }
   });
-  const [loading, setLoading] = useState(() => !localStorage.getItem("mm_session"));
+  const [loading, setLoading] = useState(() => {
+    const s = localStorage.getItem("mm_session");
+    return !s || s === "undefined";
+  });
   const navigate = useNavigate();
 
   const { data: authData, isLoading: authQueryLoading, error: authQueryError, refetch } = useMe();
 
   const login = useCallback((data: { session: any, user: any, roleData: any }) => {
-    localStorage.setItem('mm_session', JSON.stringify(data.session));
-    localStorage.setItem('mm_profile', JSON.stringify(data.roleData));
-    setSession(data.session);
+    if (data.session) {
+      localStorage.setItem('mm_session', JSON.stringify(data.session));
+      setSession(data.session);
+    }
+    
+    if (data.roleData) {
+      localStorage.setItem('mm_profile', JSON.stringify(data.roleData));
+      setRole(data.roleData.role as UserRole || null);
+      setRoleData(data.roleData);
+      setTier(data.roleData.tier as SubscriptionTier || "free");
+    } else {
+      localStorage.removeItem('mm_profile');
+      setRole(null);
+      setRoleData(null);
+      setTier("free");
+    }
+    
     setUser(data.user);
-    setRole(data.roleData?.role as UserRole || null);
-    setRoleData(data.roleData || null);
-    setTier(data.roleData?.tier as SubscriptionTier || "free");
     setLoading(false);
   }, []);
 

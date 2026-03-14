@@ -21,9 +21,13 @@ api.interceptors.request.use(async (config) => {
 
         // 2. Fallback para mm_session (usado pelo AuthProvider)
         if (!token) {
-            const mmSession = localStorage.getItem('mm_session');
-            if (mmSession) {
-                token = JSON.parse(mmSession)?.access_token;
+            try {
+                const mmSession = localStorage.getItem('mm_session');
+                if (mmSession && mmSession !== "undefined") {
+                    token = JSON.parse(mmSession)?.access_token;
+                }
+            } catch (e) {
+                console.warn("Erro ao ler mm_session no interceptor:", e);
             }
         }
 

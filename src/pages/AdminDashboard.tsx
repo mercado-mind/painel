@@ -17,14 +17,27 @@ import { Badge } from "@/components/ui/badge";
 
 export default function AdminDashboard() {
   const [stats, setStats] = useState(() => {
-    const saved = localStorage.getItem("admin_stats");
-    return saved ? JSON.parse(saved) : { totalUsers: 0, saasClients: 0, activeUsers: 0, alerts: 0 };
+    try {
+      const saved = localStorage.getItem("admin_stats");
+      if (!saved || saved === "undefined") return { totalUsers: 0, saasClients: 0, activeUsers: 0, alerts: 0 };
+      return JSON.parse(saved);
+    } catch (e) {
+      return { totalUsers: 0, saasClients: 0, activeUsers: 0, alerts: 0 };
+    }
   });
   const [recentLogs, setRecentLogs] = useState<any[]>(() => {
-    const saved = localStorage.getItem("admin_recent_logs");
-    return saved ? JSON.parse(saved) : [];
+    try {
+      const saved = localStorage.getItem("admin_recent_logs");
+      if (!saved || saved === "undefined") return [];
+      return JSON.parse(saved);
+    } catch (e) {
+      return [];
+    }
   });
-  const [loading, setLoading] = useState(!localStorage.getItem("admin_stats"));
+  const [loading, setLoading] = useState(() => {
+    const saved = localStorage.getItem("admin_stats");
+    return !saved || saved === "undefined";
+  });
 
   useEffect(() => {
     loadDashboardData();

@@ -73,8 +73,15 @@ export function AppSidebar() {
 
   // State to persist role and avoid "white screen" menu during navigation
   const [activeRole, setActiveRole] = useState<UserRole>(() => {
-    const p = localStorage.getItem("mm_profile");
-    return p ? JSON.parse(p)?.role || null : (localStorage.getItem("app_sidebar_role") as UserRole);
+    try {
+      const p = localStorage.getItem("mm_profile");
+      if (p && p !== "undefined") {
+        return JSON.parse(p)?.role || null;
+      }
+      return localStorage.getItem("app_sidebar_role") as UserRole;
+    } catch (e) {
+      return localStorage.getItem("app_sidebar_role") as UserRole;
+    }
   });
 
   useEffect(() => {

@@ -11,8 +11,13 @@ export function GlobalAnnouncements() {
   const { user, role } = useAuth();
   const [announcements, setAnnouncements] = useState<any[]>([]);
   const [dismissedIds, setDismissedIds] = useState<string[]>(() => {
-    const saved = localStorage.getItem("dismissed_announcements");
-    return saved ? JSON.parse(saved) : [];
+    try {
+      const saved = localStorage.getItem("dismissed_announcements");
+      if (!saved || saved === "undefined") return [];
+      return JSON.parse(saved);
+    } catch (e) {
+      return [];
+    }
   });
 
   useEffect(() => {

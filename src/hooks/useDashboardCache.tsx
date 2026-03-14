@@ -154,8 +154,13 @@ export const useDashboardCache = (userId: string | null, roleData: any, enabled:
     },
     placeholderData: (previousData) => {
       if (previousData) return previousData;
-      const cached = localStorage.getItem(`dashboard_cache_${userId}`);
-      return cached ? JSON.parse(cached) : undefined;
+      try {
+        const cached = localStorage.getItem(`dashboard_cache_${userId}`);
+        if (!cached || cached === "undefined") return undefined;
+        return JSON.parse(cached);
+      } catch (e) {
+        return undefined;
+      }
     },
     enabled: enabled && !!userId && (!!ownerId || role === "cliente" || role === "cliente_saas"),
     staleTime: 15 * 60 * 1000, // 15 minutes
