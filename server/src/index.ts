@@ -23,6 +23,22 @@ import { globalLimiter } from "./middlewares/rateLimiter";
 const app = express();
 const port = process.env.PORT || 3000;
 
+// Log de depuração para ver o que chega no Express (visível nos logs da Vercel)
+app.use((req, res, next) => {
+    console.log(`[EXPRESS] Request: ${req.method} ${req.url} - OriginalUrl: ${req.originalUrl}`);
+    next();
+});
+
+// Rota de Teste ABSOLUTA (Garante resposta da Ponte)
+app.get("/api/health-check", (req, res) => {
+    res.json({ 
+        status: "Funcionando!", 
+        message: "O Express está recebendo chamadas da Vercel", 
+        url_recebida: req.url,
+        timestamp: new Date().toISOString()
+    });
+});
+
 // Permite capturar o IP real do cliente se estiver atrás de um proxy (Vercel, Cloudflare, etc)
 app.set('trust proxy', 1);
 
@@ -48,17 +64,17 @@ app.use(cors({
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
-// Rotas
-app.use("/api/auth", authRoutes);
-app.use("/api/webhooks", webhookRoutes);
-app.use("/api/plans-action", plansActionRoutes);
-app.use("/api/ml", mlRoutes);
-app.use("/api/clickup", clickupRoutes);
-app.use("/api/market-research", marketResearchRoutes);
-app.use("/api/logs", logsRoutes);
-app.use("/api/asaas", asaasRoutes);
-app.use("/api/announcements", announcementRoutes);
-app.use("/api/support", supportRoutes);
+// Rotas (Suporte a caminhos com e sem prefixo /api)
+app.use(["/api/auth", "/auth"], authRoutes);
+app.use(["/api/webhooks", "/webhooks"], webhookRoutes);
+app.use(["/api/plans-action", "/plans-action"], plansActionRoutes);
+app.use(["/api/ml", "/ml"], mlRoutes);
+app.use(["/api/clickup", "/clickup"], clickupRoutes);
+app.use(["/api/market-research", "/market-research"], marketResearchRoutes);
+app.use(["/api/logs", "/logs"], logsRoutes);
+app.use(["/api/asaas", "/asaas"], asaasRoutes);
+app.use(["/api/announcements", "/announcements"], announcementRoutes);
+app.use(["/api/support", "/support"], supportRoutes);
 
 app.get("/", (req, res) => {
     res.send("🚀 Painel API rodando!");
