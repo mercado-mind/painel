@@ -54,6 +54,16 @@ app.get("/", (req, res) => {
     res.send("🚀 Painel API rodando!");
 });
 
+// Final catch-all for 404s inside Express
+app.use((req, res) => {
+    console.log(`[404] ${req.method} ${req.path}`);
+    res.status(404).json({ 
+        error: "Route not found inside Express", 
+        path: req.path,
+        method: req.method
+    });
+});
+
 // Isso permite que o Vercel use o app Express
 export default app;
 

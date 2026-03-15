@@ -12,5 +12,5 @@
       "@/*": ["../src/*"]
     }
   },
-  "include": ["index.ts", "../server/src/**/*"]
+  "include": ["server.ts", "test-backend.ts", "../server/src/**/*"]
 }
