@@ -20,6 +20,8 @@ import announcementRoutes from "./routes/announcementRoutes";
 import supportRoutes from "./routes/supportRoutes";
 import { globalLimiter } from "./middlewares/rateLimiter";
 
+const mainRouter = express.Router();
+
 const app = express();
 const port = process.env.PORT || 3000;
 
@@ -29,8 +31,8 @@ app.use((req, res, next) => {
     next();
 });
 
-// Rota de Teste UNIVERSAL (Responde em qualquer lugar que o Express estiver)
-app.get(["/api/health-check", "/health-check", "/status"], (req, res) => {
+// Rota de Teste UNIVERSAL dentro do roteador
+mainRouter.get(["/health-check", "/status"], (req, res) => {
     res.json({ 
         status: "ONLINE", 
         message: "Express detectado e respondendo!", 
@@ -57,26 +59,36 @@ app.use(cors({
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
-// Rotas (Suporte a caminhos com e sem prefixo /api)
-app.use(["/api/auth", "/auth"], authRoutes);
-app.use(["/api/webhooks", "/webhooks"], webhookRoutes);
-app.use(["/api/plans-action", "/plans-action"], plansActionRoutes);
-app.use(["/api/ml", "/ml"], mlRoutes);
-app.use(["/api/clickup", "/clickup"], clickupRoutes);
-app.use(["/api/market-research", "/market-research"], marketResearchRoutes);
-app.use(["/api/logs", "/logs"], logsRoutes);
-app.use(["/api/asaas", "/asaas"], asaasRoutes);
-app.use(["/api/announcements", "/announcements"], announcementRoutes);
-app.use(["/api/support", "/support"], supportRoutes);
+// Registrar todas as rotas no roteador principal (SEM o prefixo /api interno)
+mainRouter.use("/auth", authRoutes);
+mainRouter.use("/webhooks", webhookRoutes);
+mainRouter.use("/plans-action", plansActionRoutes);
+mainRouter.use("/ml", mlRoutes);
+mainRouter.use("/clickup", clickupRoutes);
+mainRouter.use("/market-research", marketResearchRoutes);
+mainRouter.use("/logs", logsRoutes);
+mainRouter.use("/asaas", asaasRoutes);
+mainRouter.use("/announcements", announcementRoutes);
+mainRouter.use("/support", supportRoutes);
+
+mainRouter.get("/", (req, res) => {
+    res.json({ message: "🚀 Painel API rodando!", note: "Se você vê isso, a rota raiz do roteador está funcionando." });
+});
+
+// Montar o roteador no Express em ambos os caminhos possíveis
+app.use("/api", mainRouter);
+app.use("/", mainRouter);
 
 app.get("/", (req, res) => {
     res.json({ message: "🚀 Painel API rodando!", note: "Se você vê isso, a rota raiz está funcionando." });
 });
 
-// Final catch-all for 404s inside Express
-app.use("/api/*", (req, res) => {
+// Final catch-all UNIVERSAL e em JSON
+app.use((req, res) => {
+    console.log(`[404 Global] ${req.method} ${req.url}`);
     res.status(404).json({ 
-        error: "Route not found inside Express", 
+        error: "Route not found inside Express (Catch-all)", 
+        url: req.url,
         path: req.path,
         method: req.method
     });
