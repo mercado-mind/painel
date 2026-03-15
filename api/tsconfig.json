@@ -1,16 +1,23 @@
 {
   "extends": "../tsconfig.json",
   "compilerOptions": {
-    "module": "ESNext",
-    "moduleResolution": "Bundler",
+    "module": "CommonJS",
+    "moduleResolution": "Node",
     "noEmit": false,
     "skipLibCheck": true,
     "allowJs": true,
     "checkJs": false,
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
     "baseUrl": ".",
     "paths": {
-      "@/*": ["../src/*"]
+      "@/*": [
+        "../src/*"
+      ]
     }
   },
-  "include": ["server.ts", "test-backend.ts", "../server/src/**/*"]
+  "include": [
+    "index.ts",
+    "../server/src/**/*"
+  ]
 }
