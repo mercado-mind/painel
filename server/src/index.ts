@@ -29,11 +29,12 @@ app.use((req, res, next) => {
     next();
 });
 
-// Rota de Teste ABSOLUTA (Garante resposta da Ponte)
-app.get("/api/health-check", (req, res) => {
+// Rota de Teste UNIVERSAL (Responde em qualquer lugar que o Express estiver)
+app.get(["/api/health-check", "/health-check", "/status"], (req, res) => {
     res.json({ 
-        status: "Funcionando!", 
-        message: "O Express está recebendo chamadas da Vercel", 
+        status: "ONLINE", 
+        message: "Express detectado e respondendo!", 
+        path_recebido: req.path,
         url_recebida: req.url,
         timestamp: new Date().toISOString()
     });
@@ -45,15 +46,7 @@ app.set('trust proxy', 1);
 // Apply global rate limiting to all requests
 app.use(globalLimiter);
 
-// Diagnostic route at the very top
-app.get("/api/health-check", (req, res) => {
-    res.json({ 
-        status: "ok", 
-        message: "Express is alive", 
-        timestamp: new Date().toISOString(),
-        path: req.path
-    });
-});
+// Reta de Teste Duplicada removida para limpeza
 
 app.use(cors({
     origin: '*',
@@ -77,7 +70,7 @@ app.use(["/api/announcements", "/announcements"], announcementRoutes);
 app.use(["/api/support", "/support"], supportRoutes);
 
 app.get("/", (req, res) => {
-    res.send("🚀 Painel API rodando!");
+    res.json({ message: "🚀 Painel API rodando!", note: "Se você vê isso, a rota raiz está funcionando." });
 });
 
 // Final catch-all for 404s inside Express
