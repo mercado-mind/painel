@@ -8,10 +8,10 @@ const rootPath = path.join(__dirname, "../../../");
 dotenv.config();
 
 // 2. Carrega o .env da raiz, permitindo override
-dotenv.config({ path: path.join(rootPath, ".env"), override: true });
+dotenv.config({ path: path.join(rootPath, ".env") });
 
 // 3. Por fim carrega o .env.local da raiz (desenvolvimento), com maior prioridade
-dotenv.config({ path: path.join(rootPath, ".env.local"), override: true });
+dotenv.config({ path: path.join(rootPath, ".env.local") });
 
 console.log("[ENV] Configurações carregadas.");
 console.log("[ENV] SUPABASE_URL:", process.env.SUPABASE_URL);
