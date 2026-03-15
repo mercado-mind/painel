@@ -242,3 +242,53 @@
 20:50:50.704 
 20:50:53.634 Build Completed in /vercel/output [31s]
 20:50:53.924 Deploying outputs...
+
+
+## logs
+
+21:05:47.370 Running build in Washington, D.C., USA (East) – iad1
+21:05:47.370 Build machine configuration: 2 cores, 8 GB
+21:05:47.478 Cloning github.com/mercado-mind/painel (Branch: homologacao, Commit: f0f2dfa)
+21:05:49.033 Cloning completed: 1.555s
+21:05:49.148 Restored build cache from previous deployment (B3DDiCsctnHMVXVFNj36yF97rM8E)
+21:05:49.438 Running "vercel build"
+21:05:50.052 Vercel CLI 50.32.4
+21:05:50.841 Installing dependencies...
+21:06:00.087 
+21:06:00.089 up to date in 9s
+21:06:00.090 
+21:06:00.091 108 packages are looking for funding
+21:06:00.091   run `npm fund` for details
+21:06:00.127 Running "npm run build"
+21:06:00.226 
+21:06:00.226 > vite_react_shadcn_ts@0.0.0 build
+21:06:00.227 > vite build
+21:06:00.227 
+21:06:00.604 [36mvite v5.4.19 [32mbuilding for production...[36m[39m
+21:06:00.659 transforming...
+21:06:00.962 Browserslist: browsers data (caniuse-lite) is 9 months old. Please run:
+21:06:00.962   npx update-browserslist-db@latest
+21:06:00.963   Why you should do it regularly: https://github.com/browserslist/update-db#readme
+21:06:11.779 [32m✓[39m 3567 modules transformed.
+21:06:12.412 rendering chunks...
+21:06:13.091 [1m[33m[plugin:vite:reporter][39m[22m [33m[plugin vite:reporter] 
+21:06:13.092 (!) /vercel/path0/src/lib/api.ts is dynamically imported by /vercel/path0/src/components/BulkPricingUpload.tsx, /vercel/path0/src/components/Clientes.tsx, /vercel/path0/src/components/CreateClientDialog.tsx, /vercel/path0/src/components/CreateClientDialog.tsx, /vercel/path0/src/components/CreateGeneralTaskDialog.tsx, /vercel/path0/src/components/CreateMarketResearchDialog.tsx, /vercel/path0/src/components/CreateTaskDialog.tsx, /vercel/path0/src/components/MarketResearchDetails.tsx, /vercel/path0/src/components/MarketResearchTab.tsx, /vercel/path0/src/hooks/useDashboardCache.tsx, /vercel/path0/src/hooks/useListingsCache.tsx, /vercel/path0/src/hooks/useListingsCache.tsx, /vercel/path0/src/hooks/useListingsCache.tsx, /vercel/path0/src/pages/AdminLogs.tsx, /vercel/path0/src/pages/AdminLogs.tsx, /vercel/path0/src/pages/Dashboard.tsx, /vercel/path0/src/pages/Dashboard.tsx, /vercel/path0/src/pages/Dashboard.tsx, /vercel/path0/src/pages/Dashboard.tsx, /vercel/path0/src/pages/PlanEditor.tsx but also statically imported by /vercel/path0/src/components/AnunciosPromocoes.tsx, /vercel/path0/src/components/Clientes.tsx, /vercel/path0/src/components/CreateClientDialog.tsx, /vercel/path0/src/components/GlobalAnnouncements.tsx, /vercel/path0/src/components/PlanReportDialog.tsx, /vercel/path0/src/hooks/useMLAccounts.tsx, /vercel/path0/src/hooks/useMe.tsx, /vercel/path0/src/hooks/useMetricsCache.tsx, /vercel/path0/src/hooks/usePricingCache.tsx, /vercel/path0/src/hooks/useQualityCache.tsx, /vercel/path0/src/hooks/useRobotAlertsCache.tsx, /vercel/path0/src/hooks/useScoresCache.tsx, /vercel/path0/src/hooks/useSyncStatus.tsx, /vercel/path0/src/pages/Admin.tsx, /vercel/path0/src/pages/AdminAnnouncements.tsx, /vercel/path0/src/pages/AdminDashboard.tsx, /vercel/path0/src/pages/Checkout.tsx, /vercel/path0/src/pages/ClientePricing.tsx, /vercel/path0/src/pages/Index.tsx, /vercel/path0/src/pages/Log.tsx, /vercel/path0/src/pages/PlanEditor.tsx, /vercel/path0/src/pages/PlanStructure.tsx, /vercel/path0/src/pages/PlanosAcao.tsx, /vercel/path0/src/pages/Settings.tsx, /vercel/path0/src/pages/TemplateEditor.tsx, /vercel/path0/src/pages/Templates.tsx, /vercel/path0/src/services/metricsService.ts, dynamic import will not move module into another chunk.
+21:06:13.092 [39m
+21:06:13.166 computing gzip size...
+21:06:13.259 [2mdist/[22m[32mindex.html                 [39m[1m[2m    1.37 kB[22m[1m[22m[2m │ gzip:   0.54 kB[22m
+21:06:13.260 [2mdist/[22m[2massets/[22m[35mindex-CZuvEoN2.css  [39m[1m[2m  102.12 kB[22m[1m[22m[2m │ gzip:  16.94 kB[22m
+21:06:13.260 [2mdist/[22m[2massets/[22m[36mutils-BeKxgCCE.js   [39m[1m[2m   20.63 kB[22m[1m[22m[2m │ gzip:   5.81 kB[22m
+21:06:13.261 [2mdist/[22m[2massets/[22m[36mui-BwZe6MCr.js      [39m[1m[2m  102.15 kB[22m[1m[22m[2m │ gzip:  30.92 kB[22m
+21:06:13.261 [2mdist/[22m[2massets/[22m[36mvendor-vakWOJff.js  [39m[1m[2m  346.55 kB[22m[1m[22m[2m │ gzip: 108.10 kB[22m
+21:06:13.264 [2mdist/[22m[2massets/[22m[36mindex-D0A1Ksli.js   [39m[1m[33m1,986.96 kB[39m[22m[2m │ gzip: 482.20 kB[22m
+21:06:13.264 [32m✓ built in 12.60s[39m
+21:06:13.264 [33m
+21:06:13.265 (!) Some chunks are larger than 1000 kB after minification. Consider:
+21:06:13.265 - Using dynamic import() to code-split the application
+21:06:13.265 - Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks
+21:06:13.265 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.[39m
+21:06:13.563 Using TypeScript 5.8.3 (local user-provided)
+21:06:22.861 Using TypeScript 5.8.3 (local user-provided)
+21:06:22.968 Build Completed in /vercel/output [32s]
+21:06:23.310 Deploying outputs...
+21:06:24.219 Warning: Provided `memory` setting in `vercel.json` is ignored on Active CPU billing. You can safely remove this setting from your configuration. Learn more: https://vercel.com/docs/fluid-compute/pricing

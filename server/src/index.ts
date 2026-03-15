@@ -29,6 +29,16 @@ app.set('trust proxy', 1);
 // Apply global rate limiting to all requests
 app.use(globalLimiter);
 
+// Diagnostic route at the very top
+app.get("/api/health-check", (req, res) => {
+    res.json({ 
+        status: "ok", 
+        message: "Express is alive", 
+        timestamp: new Date().toISOString(),
+        path: req.path
+    });
+});
+
 app.use(cors({
     origin: '*',
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
@@ -55,8 +65,7 @@ app.get("/", (req, res) => {
 });
 
 // Final catch-all for 404s inside Express
-app.use((req, res) => {
-    console.log(`[404] ${req.method} ${req.path}`);
+app.use("/api/*", (req, res) => {
     res.status(404).json({ 
         error: "Route not found inside Express", 
         path: req.path,

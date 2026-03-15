@@ -1,18 +1,13 @@
 {
   "version": 2,
   "rewrites": [
-    { "source": "/api/test-direct", "destination": "/api/test-backend.ts" },
-    { "source": "/api/bridge-status", "destination": "/api/server.ts" },
-    { "source": "/api/:path*", "destination": "/api/server.ts" },
-    { "source": "/(.*)", "destination": "/" }
-  ],
-  "functions": {
-    "api/server.ts": {
-      "memory": 1024,
-      "maxDuration": 30
+    {
+      "source": "/api/(.*)",
+      "destination": "/api/index.ts"
     },
-    "api/test-backend.ts": {
-      "memory": 512
+    {
+      "source": "/(.*)",
+      "destination": "/"
     }
-  }
+  ]
 }
