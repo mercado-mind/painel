@@ -477,6 +477,9 @@ export class MLListingService {
      */
     static async syncListings(userId: string, ownerId: string) {
         console.log(`[MLListingService] 🔄 Iniciando sincronização completa de anúncios para ${ownerId}`);
+        const { logSystemEvent } = await import("../utils/logger");
+        await logSystemEvent('info', `Iniciando sincronização de anúncios para conta ${ownerId}`, { ownerId });
+        
         await this.updateSyncStatus(ownerId, 'syncing', 5);
         const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken(userId, ownerId);
 
@@ -591,7 +594,12 @@ export class MLListingService {
                     const progress = 30 + Math.floor((syncedCount / allItemIds.length) * 40); // 30% a 70%
                     await this.updateSyncStatus(ownerId, 'syncing', progress);
                 }
-                console.log(`[MLListingService] Sincronizados ${syncedCount}/${allItemIds.length}...`);
+                const remainingCount = allItemIds.length - syncedCount;
+                const progressMsg = `Sincronizados ${syncedCount}/${allItemIds.length} anúncios para ${ownerId}. Faltam ${remainingCount} itens...`;
+                console.log(`[MLListingService] ${progressMsg}`);
+                
+                // Enviar para log de sistema para aparecer no Dashboard Admin
+                await logSystemEvent('info', progressMsg, { ownerId, syncedCount, total: allItemIds.length });
 
                 // Delay de segurança entre lotes para respeitar rate limits da API /prices
                 await new Promise(r => setTimeout(r, 500));
@@ -601,6 +609,7 @@ export class MLListingService {
         }
 
         console.log(`[MLListingService] ✅ Sincronização finalizada. ${syncedCount} anúncios salvos.`);
+        await logSystemEvent('info', `Sincronização de anúncios concluída para conta ${ownerId}`, { ownerId, syncedCount });
 
         // 3. Iniciar Camada 2: Sincronização de Saúde (Esteira)
         this.syncHealth(userId, ownerId).catch(async err => {
@@ -613,6 +622,8 @@ export class MLListingService {
 
     static async syncHealth(userId: string, ownerId: string) {
         console.log(`[MLListingService] 🚀 Iniciando Camada 2 (Saúde/Performance) para ${ownerId}`);
+        const { logSystemEvent } = await import("../utils/logger");
+        await logSystemEvent('info', `Iniciando sincronização de saúde/performance para conta ${ownerId}`, { ownerId });
 
         const { data: eligibleItems, error } = await supabase
             .from('ml_listings')
@@ -628,6 +639,8 @@ export class MLListingService {
 
         if (!eligibleItems || eligibleItems.length === 0) {
             console.log(`[MLListingService] ℹ️ Nenhum item qualificado para saúde encontrado.`);
+            await this.updateSyncStatus(ownerId, 'completed', 100);
+            setTimeout(() => this.updateSyncStatus(ownerId, 'idle', 0), 5000);
             return;
         }
 
@@ -637,70 +650,85 @@ export class MLListingService {
         const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
         const batchSize = 5;
 
-        for (let i = 0; i < eligibleItems.length; i += batchSize) {
-            const batch = eligibleItems.slice(i, i + batchSize);
+        try {
+            for (let i = 0; i < eligibleItems.length; i += batchSize) {
+                const batch = eligibleItems.slice(i, i + batchSize);
 
-            const results = await Promise.all(batch.map(async (item) => {
-                try {
-                    const perfResp = await axios.get(`https://api.mercadolibre.com/item/${item.item_id}/performance`, {
-                        headers: { Authorization: `Bearer ${accessToken}` }
-                    }).catch(err => {
-                        if (err.response?.status === 400) return { data: null };
-                        throw err;
-                    });
+                const results = await Promise.all(batch.map(async (item) => {
+                    try {
+                        const perfResp = await axios.get(`https://api.mercadolibre.com/item/${item.item_id}/performance`, {
+                            headers: { Authorization: `Bearer ${accessToken}` },
+                            timeout: 10000 // 10s timeout
+                        }).catch(err => {
+                            if (err.response?.status === 400) return { data: null };
+                            throw err;
+                        });
 
-                    const expResp = await axios.get(`https://api.mercadolibre.com/reputation/items/${item.item_id}/purchase_experience/integrators`, {
-                        headers: { Authorization: `Bearer ${accessToken}` }
-                    }).catch(err => {
-                        if (err.response?.status === 400) return { data: null };
-                        throw err;
-                    });
+                        const expResp = await axios.get(`https://api.mercadolibre.com/reputation/items/${item.item_id}/purchase_experience/integrators`, {
+                            headers: { Authorization: `Bearer ${accessToken}` },
+                            timeout: 10000 // 10s timeout
+                        }).catch(err => {
+                            if (err.response?.status === 400) return { data: null };
+                            throw err;
+                        });
 
-                    const perf = perfResp?.data;
-                    const exp = expResp?.data;
+                        const perf = perfResp?.data;
+                        const exp = expResp?.data;
 
-                    if (!perf && !exp) return null;
+                        if (!perf && !exp) return null;
 
-                    return {
-                        item_id: item.item_id,
-                        owner_id: ownerId,
-                        health_score: perf?.score || 0,
-                        health_level: perf?.level_wording || perf?.level || 'Básica',
-                        health_pending_titles: (perf?.buckets || []).flatMap((b: any) =>
-                            (b.variables || []).filter((v: any) => v.status !== 'COMPLETED').map((v: any) => {
-                                const title = v.title;
-                                const firstRuleWithLink = (v.rules || []).find((r: any) => r.status !== 'COMPLETED' && r.wordings?.link);
-                                const link = firstRuleWithLink ? firstRuleWithLink.wordings.link : null;
-                                return JSON.stringify({ title, link });
-                            })
-                        ),
-                        experience_color: exp?.reputation?.color || 'gray',
-                        experience_value: exp?.reputation?.value || 0,
-                        experience_summary: exp?.metrics_details?.problems?.[0]?.level_three?.title?.text || exp?.title?.text || 'Sem problemas',
-                        last_updated: new Date().toISOString()
-                    };
-                } catch (e: any) {
-                    return null;
+                        return {
+                            item_id: item.item_id,
+                            owner_id: ownerId,
+                            health_score: perf?.score || 0,
+                            health_level: perf?.level_wording || perf?.level || 'Básica',
+                            health_pending_titles: (perf?.buckets || []).flatMap((b: any) =>
+                                (b.variables || []).filter((v: any) => v.status !== 'COMPLETED').map((v: any) => {
+                                    const title = v.title;
+                                    const firstRuleWithLink = (v.rules || []).find((r: any) => r.status !== 'COMPLETED' && r.wordings?.link);
+                                    const link = firstRuleWithLink ? firstRuleWithLink.wordings.link : null;
+                                    return JSON.stringify({ title, link });
+                                })
+                            ),
+                            experience_color: exp?.reputation?.color || 'gray',
+                            experience_value: exp?.reputation?.value || 0,
+                            experience_summary: exp?.metrics_details?.problems?.[0]?.level_three?.title?.text || exp?.title?.text || 'Sem problemas',
+                            last_updated: new Date().toISOString()
+                        };
+                    } catch (e: any) {
+                        console.error(`[MLListingService] Erro ao processar item ${item.item_id}:`, e.message);
+                        return null;
+                    }
+                }));
+
+                const validResults = results.filter(Boolean);
+                if (validResults.length > 0) {
+                    await supabase.from('ml_item_health_cache').upsert(validResults, { onConflict: 'item_id,owner_id' });
                 }
-            }));
 
-            const validResults = results.filter(Boolean);
-            if (validResults.length > 0) {
-                // 1. Atualizar Cache de Saúde Detalhado
-                await supabase.from('ml_item_health_cache').upsert(validResults, { onConflict: 'item_id,owner_id' });
-            }
-
-            if (i + batchSize < eligibleItems.length) {
-                const healthProgress = 75 + Math.floor((i / eligibleItems.length) * 20); // 75% a 95%
+                const healthProgress = 75 + Math.floor((Math.min(i + batchSize, eligibleItems.length) / eligibleItems.length) * 25); 
                 await this.updateSyncStatus(ownerId, 'syncing', healthProgress);
-                await new Promise(r => setTimeout(r, 500));
+                
+                const remainingHealth = eligibleItems.length - Math.min(i + batchSize, eligibleItems.length);
+                const healthMsg = `Processando saúde para ${ownerId}: ${Math.min(i + batchSize, eligibleItems.length)}/${eligibleItems.length}. Faltam ${remainingHealth}.`;
+                await logSystemEvent('info', healthMsg, { ownerId });
+                
+                if (i + batchSize < eligibleItems.length) {
+                    await new Promise(r => setTimeout(r, 600)); // Delay um pouco maior para evitar Rate Limit
+                }
             }
+            
+            console.log(`[MLListingService] ✅ Camada 2 concluída para ${ownerId}.`);
+            await logSystemEvent('info', `Sincronização de saúde concluída para conta ${ownerId}`, { ownerId });
+            await this.updateSyncStatus(ownerId, 'completed', 100);
+        } catch (err: any) {
+            console.error(`[MLListingService] Erro fatal na sincronização de saúde:`, err.message);
+            await logSystemEvent('error', `Erro crítico na sincronização de saúde para ${ownerId}: ${err.message}`, { ownerId });
+            await this.updateSyncStatus(ownerId, 'error', 0);
+        } finally {
+            // Retorna para idle após 5 segundos independente de erro ou sucesso
+            setTimeout(() => this.updateSyncStatus(ownerId, 'idle', 0), 5000);
         }
-        console.log(`[MLListingService] ✅ Camada 2 concluída para ${ownerId}.`);
-        await this.updateSyncStatus(ownerId, 'completed', 100);
-        
-        // Retorna para idle após 5 segundos
-        setTimeout(() => this.updateSyncStatus(ownerId, 'idle', 0), 5000);
     }
 
     static async getListingsFromDb(ownerId: string) {

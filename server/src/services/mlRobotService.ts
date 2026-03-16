@@ -478,6 +478,9 @@ export class MLRobotService {
         try {
             const qualityIssues: any[] = [];
             const healthCacheItems: HealthData[] = [];
+            
+            console.log(`[RobotPerformance] 🔍 Processando lote de ${itemIds.length} itens para ${ownerId}...`);
+            await logSystemEvent('info', `Robô processando lote de performance para ${ownerId}: ${itemIds.length} itens.`, { ownerId, count: itemIds.length });
 
             for (let i = 0; i < itemIds.length; i += 5) {
                 const chunk = itemIds.slice(i, i + 5);
@@ -544,6 +547,12 @@ export class MLRobotService {
                         });
                     }
                 });
+                
+                const processed = Math.min(i + 5, itemIds.length);
+                if (processed % 10 === 0 || processed === itemIds.length) {
+                    await logSystemEvent('info', `Robô: ${processed}/${itemIds.length} anúncios do lote processados para ${ownerId}`, { ownerId, processed, total: itemIds.length });
+                }
+
                 await new Promise(r => setTimeout(r, 400));
             }
 

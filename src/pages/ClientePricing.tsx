@@ -103,6 +103,7 @@ export default function ClientePricing() {
   const isCurrentlySyncing = isSyncing || syncStatus?.status === 'syncing';
 
   const handleManualSync = async () => {
+    if (isCurrentlySyncing) return;
     setIsSyncing(true);
     try {
       await performSync();
@@ -622,8 +623,8 @@ export default function ClientePricing() {
     }
   };
 
-  // Persistent Syncing State UI
-  if (isCurrentlySyncing && (listings.length === 0 || (syncStatus?.progress || 0) < 100)) {
+  // Persistent Syncing State UI - APENAS na primeira sincronização (quando não há anúncios)
+  if (isCurrentlySyncing && listings.length === 0) {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 text-center">
         <div className="relative mb-10">
@@ -686,15 +687,15 @@ export default function ClientePricing() {
                     variant="outline"
                     size="sm"
                     onClick={handleManualSync}
-                    disabled={pricingLoading || isSyncing}
-                    className="font-bold h-9 bg-white border-slate-200 text-slate-700 hover:bg-slate-50 px-4 gap-2"
+                    disabled={isCurrentlySyncing}
+                    className="font-bold h-9 bg-white border-slate-200 text-slate-700 hover:bg-slate-50 px-4 gap-2 transition-all"
                   >
-                    {pricingLoading || isSyncing ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
+                    {isCurrentlySyncing ? (
+                      <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
                     ) : (
                       <RefreshCw className="h-4 w-4" />
                     )}
-                    Sincronizar
+                    {isCurrentlySyncing ? "Sincronizando..." : "Sincronizar"}
                   </Button>
                 )}
               </div>
@@ -832,14 +833,21 @@ export default function ClientePricing() {
               </DropdownMenu>
             </div>
 
-            {pricingLoading && (
-              <div className="space-y-2 mb-4">
-                <div className="flex justify-between text-xs font-medium text-blue-600 animate-pulse">
-                  <span>Sincronizando com Mercado Livre...</span>
-                  <span>Aguarde um momento</span>
+            {/* Barra de Progresso Discreta (quando já existem anúncios) */}
+            {isCurrentlySyncing && listings.length > 0 && (
+              <div className="space-y-1 mb-4">
+                <div className="flex justify-between items-center px-1">
+                  <span className="text-[10px] font-bold text-blue-600 uppercase tracking-tighter flex items-center gap-1.5">
+                    <RefreshCw className="h-3 w-3 animate-spin" />
+                    Atualizando anúncios ({syncStatus?.progress || 0}%)
+                  </span>
+                  <span className="text-[9px] font-medium text-slate-400">Varredura em segundo plano</span>
                 </div>
-                <div className="h-1.5 w-full bg-blue-50 overflow-hidden rounded-full">
-                  <div className="h-full bg-blue-600 animate-progress-buffer w-full origin-left" />
+                <div className="h-1 w-full bg-slate-100 rounded-full overflow-hidden">
+                  <div 
+                    className="h-full bg-blue-600 transition-all duration-500 ease-out"
+                    style={{ width: `${Math.max(syncStatus?.progress || 0, 2)}%` }}
+                  />
                 </div>
               </div>
             )}
@@ -879,11 +887,11 @@ export default function ClientePricing() {
                 ) : (
                   <Button
                     onClick={handleManualSync}
-                    disabled={isSyncing}
+                    disabled={isCurrentlySyncing}
                     className="bg-blue-600 hover:bg-blue-700 text-white font-black px-10 py-6 rounded-xl shadow-lg shadow-blue-200 transition-all hover:scale-105 active:scale-95 text-base"
                   >
-                    {isSyncing ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : <RefreshCw className="mr-2 h-5 w-5" />}
-                    SINCRONIZAR ANÚNCIOS AGORA
+                    {isCurrentlySyncing ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : <RefreshCw className="mr-2 h-5 w-5" />}
+                    {isCurrentlySyncing ? "SINCRONIZANDO..." : "SINCRONIZAR ANÚNCIOS AGORA"}
                   </Button>
                 )}
               </div>
