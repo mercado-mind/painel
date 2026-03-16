@@ -1160,7 +1160,7 @@ export default function ClientePricing() {
 
           {/* Pricing Dialog */}
           <Dialog open={pricingDialogOpen} onOpenChange={setPricingDialogOpen}>
-            <DialogContent className="max-w-lg">
+            <DialogContent className="max-w-md p-4 md:p-6">
               <DialogHeader className="pb-2">
                 <DialogTitle className="text-base">Precificar Anúncio</DialogTitle>
                 <DialogDescription className="text-xs line-clamp-1">
@@ -1306,22 +1306,22 @@ export default function ClientePricing() {
 
           {/* Performance (Quality) Dialog */}
           <Dialog open={performanceDialogOpen} onOpenChange={setPerformanceDialogOpen}>
-            <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl border-none shadow-2xl p-0">
-              <div className="bg-gradient-to-br from-blue-600 to-indigo-700 p-8 text-white relative overflow-hidden">
+            <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border-none shadow-2xl p-0">
+              <div className="bg-gradient-to-br from-blue-600 to-indigo-700 p-6 text-white relative overflow-hidden">
                 <div className="absolute top-0 right-0 p-8 opacity-10">
                   <BarChart3 className="h-24 w-24" />
                 </div>
-                <Badge className="bg-white/20 text-white border-white/30 mb-4 hover:bg-white/30 backdrop-blur-sm shadow-none">
+                <Badge className="bg-white/20 text-white border-white/30 mb-3 hover:bg-white/30 backdrop-blur-sm shadow-none text-[10px]">
                   Qualidade do Anúncio
                 </Badge>
-                <DialogTitle className="text-3xl font-black mb-2 leading-tight">
+                <DialogTitle className="text-xl font-black mb-2 leading-tight">
                   {selectedItem?.title}
                 </DialogTitle>
-                <div className="flex items-center gap-4 mt-6">
+                <div className="flex items-center gap-4 mt-4">
                   <div className="flex flex-col">
                     <span className="text-blue-100 text-[10px] font-bold uppercase tracking-wider mb-1">Score Atual</span>
                     <div className="flex items-end gap-1">
-                      <span className="text-2xl font-black">
+                      <span className="text-lg font-black">
                         {performanceData?.score !== undefined
                           ? `${performanceData.score}%`
                           : (itemScoreStates[selectedItem?.id || ''] === 'catalog' || itemScoreStates[selectedItem?.id || ''] === 'inactive')
@@ -1333,7 +1333,7 @@ export default function ClientePricing() {
                   <div className="w-px h-10 bg-white/20" />
                   <div className="flex flex-col">
                     <span className="text-blue-100 text-[10px] font-bold uppercase tracking-wider mb-1">Nível</span>
-                    <span className="text-xl font-black uppercase tracking-tight">
+                    <span className="text-lg font-black uppercase tracking-tight">
                       {performanceData?.level_wording ||
                         performanceData?.level ||
                         ((itemScoreStates[selectedItem?.id || ''] === 'catalog' || itemScoreStates[selectedItem?.id || ''] === 'inactive') ? 'CATÁLOGO / INATIVO' : '--')}
@@ -1342,7 +1342,7 @@ export default function ClientePricing() {
                 </div>
               </div>
 
-              <div className="p-8">
+              <div className="p-6">
                 {loadingPerformance ? (
                   <div className="flex flex-col items-center justify-center py-12">
                     <Loader2 className="h-10 w-10 animate-spin text-blue-600 mb-4" />
@@ -1400,7 +1400,7 @@ export default function ClientePricing() {
                 )}
               </div>
 
-              <DialogFooter className="p-6 bg-slate-50 border-t border-slate-100 rounded-b-2xl">
+              <DialogFooter className="p-4 bg-slate-50 border-t border-slate-100 rounded-b-2xl">
                 <Button
                   variant="ghost"
                   onClick={() => setPerformanceDialogOpen(false)}
