@@ -262,7 +262,7 @@ export class AuthController {
             }
 
             const userId = authData.user.id;
-            logSystemEvent('info', `Novo usuário registrado: ${email}`, { user_id: userId });
+            logSystemEvent('info', `Cadastro concluído: ${email}`, { user_id: userId });
 
             // 2. Criar role de cliente_saas
             const { error: roleError } = await supabase
@@ -506,6 +506,7 @@ export class AuthController {
             }
 
             console.log("✅ Senha atualizada com sucesso (Admin) para:", user.email);
+            logSystemEvent('info', `Senha atualizada para o usuário: ${user.email}`, { user_id: user.id });
 
             return res.json({ message: "Senha atualizada com sucesso" });
         } catch (error: any) {
@@ -649,6 +650,7 @@ export class AuthController {
             }
 
             console.log("User created successfully:", authData.user.id);
+            logSystemEvent('info', `Cadastro concluído: ${email}`, { user_id: authData.user.id });
 
             // Enviar e-mail de Boas-vindas
             try {
@@ -729,13 +731,22 @@ export class AuthController {
             const { data: adminCheck } = await supabase.from('user_roles').select('role').eq('user_id', user.id).single();
             if (adminCheck?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
 
-            // Busca usuários e assinaturas
-            const [usersRes, subsRes] = await Promise.all([
+            // Busca usuários, assinaturas e contagens globais
+            const [usersRes, subsRes, listingsCount, pricingCount, errorsCount] = await Promise.all([
                 supabase.from('user_roles').select('*').order('created_at', { ascending: false }),
-                supabase.from('subscriptions' as any).select('*')
+                supabase.from('subscriptions' as any).select('*'),
+                supabase.from('ml_listings').select('id', { count: 'exact', head: true }),
+                supabase.from('item_pricing').select('id', { count: 'exact', head: true }),
+                supabase.from('system_logs').select('id', { count: 'exact', head: true }).eq('level', 'error')
             ]);
 
             if (usersRes.error) throw usersRes.error;
+            if (listingsCount.error) console.error("Error listingCount:", listingsCount.error);
+            if (pricingCount.error) console.error("Error pricingCount:", pricingCount.error);
+
+            // Log de depuração para ver se realmente há dados
+            const { data: sampleListing } = await supabase.from('ml_listings').select('id').limit(1);
+            console.log(`[DashboardStats] Listings Count: ${listingsCount.count}, Sample Item:`, sampleListing?.[0] || 'NONE');
 
             const subscriptions = subsRes.data || [];
             
@@ -753,12 +764,19 @@ export class AuthController {
             const stats = {
                 totalUsers: usersWithTiers.length,
                 saasClients: usersWithTiers.filter(u => u.role === 'cliente_saas').length,
-                activeUsers: usersWithTiers.filter(u => u.is_active !== false).length
+                activeUsers: usersWithTiers.filter(u => u.is_active !== false).length,
+                totalListings: listingsCount.count || 0,
+                totalPriced: pricingCount.count || 0,
+                totalErrors: errorsCount.count || 0
             };
 
             return res.json({ 
                 users: usersWithTiers,
-                stats 
+                stats,
+                errors: {
+                    listings: listingsCount.error,
+                    pricing: pricingCount.error
+                }
             });
         } catch (error: any) {
             console.error("ListUsers Error:", error);

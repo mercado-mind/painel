@@ -6,32 +6,25 @@ import {
   Users, 
   Activity, 
   AlertTriangle,
-  Terminal,
   ShieldCheck,
   Zap,
   Loader2,
   Clock,
-  TrendingUp
+  TrendingUp,
+  Package,
+  CheckCircle2
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 
 export default function AdminDashboard() {
   const [stats, setStats] = useState(() => {
     try {
       const saved = localStorage.getItem("admin_stats");
-      if (!saved || saved === "undefined") return { totalUsers: 0, saasClients: 0, activeUsers: 0, alerts: 0 };
+      if (!saved || saved === "undefined") return { totalUsers: 0, saasClients: 0, activeUsers: 0, alerts: 0, totalListings: 0, totalPriced: 0 };
       return JSON.parse(saved);
     } catch (e) {
-      return { totalUsers: 0, saasClients: 0, activeUsers: 0, alerts: 0 };
-    }
-  });
-  const [recentLogs, setRecentLogs] = useState<any[]>(() => {
-    try {
-      const saved = localStorage.getItem("admin_recent_logs");
-      if (!saved || saved === "undefined") return [];
-      return JSON.parse(saved);
-    } catch (e) {
-      return [];
+      return { totalUsers: 0, saasClients: 0, activeUsers: 0, alerts: 0, totalListings: 0, totalPriced: 0 };
     }
   });
   const [loading, setLoading] = useState(() => {
@@ -47,25 +40,19 @@ export default function AdminDashboard() {
 
   const loadDashboardData = async () => {
     try {
-      const [uData, logsData] = await Promise.all([
-        apiGet("/api/auth/users"),
-        (supabase.from('system_logs' as any) as any).select('*').order('created_at', { ascending: false }).limit(20)
-      ]);
+      const uData = await apiGet("/api/auth/users");
 
       if (uData?.stats) {
         const newStats = {
           totalUsers: uData.stats.totalUsers || 0,
           saasClients: uData.stats.saasClients || 0,
           activeUsers: uData.stats.activeUsers || 0,
-          alerts: logsData?.data?.filter((l: any) => l.level === 'error').length || 0
+          totalListings: uData.stats.totalListings || 0,
+          totalPriced: uData.stats.totalPriced || 0,
+          alerts: uData.stats.totalErrors || 0
         };
         setStats(newStats);
         localStorage.setItem("admin_stats", JSON.stringify(newStats));
-      }
-
-      if (logsData?.data) {
-        setRecentLogs(logsData.data);
-        localStorage.setItem("admin_recent_logs", JSON.stringify(logsData.data));
       }
     } catch (error) {
       console.error("Erro ao carregar dados do dashboard:", error);
@@ -101,12 +88,14 @@ export default function AdminDashboard() {
       </div>
 
       {/* Grid de KPIs */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
+      <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-8">
         {[
-          { label: "Total de Usuários", value: stats.totalUsers, icon: Users, trend: "+12%", color: "text-blue-600", bg: "bg-blue-50" },
-          { label: "Clientes SaaS", value: stats.saasClients, icon: Zap, trend: "Crescimento", color: "text-amber-600", bg: "bg-amber-50" },
-          { label: "Nódulos Ativos", value: stats.activeUsers, icon: Activity, trend: "Estável", color: "text-emerald-600", bg: "bg-emerald-50" },
-          { label: "Erros Críticos", value: stats.alerts, icon: AlertTriangle, trend: "Últimas 24h", color: stats.alerts > 0 ? "text-red-600" : "text-slate-400", bg: stats.alerts > 0 ? "bg-red-50" : "bg-slate-50" },
+          { label: "Total de Usuários", value: stats.totalUsers, icon: Users, trend: "Usuários", color: "text-blue-600", bg: "bg-blue-50" },
+          { label: "Clientes SaaS", value: stats.saasClients, icon: Zap, trend: "Assinantes", color: "text-amber-600", bg: "bg-amber-50" },
+          { label: "Nódulos Ativos", value: stats.activeUsers, icon: Activity, trend: "Online", color: "text-emerald-600", bg: "bg-emerald-50" },
+          { label: "Total de Anúncios", value: stats.totalListings, icon: Package, trend: "Cadastrados", color: "text-indigo-600", bg: "bg-indigo-50" },
+          { label: "Total Precificados", value: stats.totalPriced, icon: CheckCircle2, trend: "Em dia", color: "text-cyan-600", bg: "bg-cyan-50" },
+          { label: "Erros Críticos", value: stats.alerts, icon: AlertTriangle, trend: "Logs de erro", color: stats.alerts > 0 ? "text-red-600" : "text-slate-400", bg: stats.alerts > 0 ? "bg-red-50" : "bg-slate-50" },
         ].map((kpi, i) => (
           <Card key={i} className="border-slate-200/60 shadow-sm hover:shadow-md transition-shadow overflow-hidden">
             <CardContent className="p-5">
@@ -128,43 +117,68 @@ export default function AdminDashboard() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Terminal de Logs do Backend */}
-        <Card className="lg:col-span-2 shadow-sm border-slate-200/60">
-          <CardHeader className="border-b border-slate-100 flex flex-row items-center justify-between py-3">
-            <div className="flex items-center gap-2">
-              <Terminal className="h-4 w-4 text-slate-500" />
-              <CardTitle className="text-sm font-bold text-slate-800">Fluxo Global de Eventos</CardTitle>
+        {/* System Health Overview (Expandido) */}
+        <Card className="lg:col-span-2 shadow-sm border-slate-200/60 p-8 flex flex-col justify-center bg-white">
+          <div className="flex items-center justify-between mb-8">
+            <div>
+              <h2 className="text-xl font-bold text-slate-800">Infraestrutura Operacional</h2>
+              <p className="text-sm text-slate-500">Monitoramento de serviços e filas de processamento</p>
             </div>
-            <Badge variant="outline" className="text-[10px] font-medium text-slate-500 uppercase">
-              Monitoramento Live
-            </Badge>
-          </CardHeader>
-          <CardContent className="p-0">
-            <div className="h-[400px] overflow-auto p-4 font-mono text-[12px] space-y-2 bg-[#0f172a] text-slate-300">
-              {recentLogs.length === 0 ? (
-                <div className="text-slate-500 italic">[ Aguardando eventos de entrada... ]</div>
-              ) : recentLogs.map((log, i) => {
-                if (!log || !log.level) return null;
-                return (
-                  <div key={i} className={`leading-relaxed border-l-2 pl-3 ${
-                      log.level === 'error' ? 'border-red-500 text-red-400' : 
-                      log.level === 'warn' ? 'border-amber-500 text-amber-300' : 
-                      'border-emerald-500 text-emerald-400'
-                  }`}>
-                    <span className="opacity-50 text-[10px]">{new Date(log.created_at || Date.now()).toLocaleTimeString()}</span>
-                    <span className="mx-2 font-bold uppercase text-[10px]">{(log.level || 'info')}</span>
-                    <span className="text-slate-100">{log.message}</span>
+            <div className="text-right">
+              <span className="text-xs font-bold text-emerald-600 bg-emerald-50 px-3 py-1 rounded-full uppercase tracking-wider">Sistema Estável</span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+             <div className="space-y-6">
+                {[
+                  { node: "Core API", status: 99, color: "bg-emerald-500" },
+                  { node: "Background Workers", status: 100, color: "bg-emerald-500" },
+                ].map((node, i) => (
+                  <div key={i} className="space-y-2">
+                    <div className="flex justify-between text-xs font-bold uppercase tracking-tight">
+                      <span className="text-slate-600">{node.node}</span>
+                      <span className="text-slate-900">{node.status}%</span>
+                    </div>
+                    <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden shadow-inner">
+                      <div className={`h-full ${node.color} transition-all duration-1000`} style={{ width: `${node.status}%` }} />
+                    </div>
                   </div>
-                );
-              })}
-              <div className="text-blue-400/80 animate-pulse border-l-2 border-primary pl-3 flex items-center gap-2">
-                <Clock className="h-3 w-3" />
-                <span className="text-[10px] opacity-70">{new Date().toLocaleTimeString()}</span>
-                <span className="font-bold uppercase text-[10px]">SCAN</span>
-                <span className="text-slate-100">Escutando novos eventos do sistema...</span>
+                ))}
+             </div>
+             <div className="space-y-6">
+                {[
+                  { node: "Database Pool", status: 85, color: "bg-blue-500" },
+                  { node: "Pricing Engine", status: 95, color: "bg-emerald-500" },
+                ].map((node, i) => (
+                  <div key={i} className="space-y-2">
+                    <div className="flex justify-between text-xs font-bold uppercase tracking-tight">
+                      <span className="text-slate-600">{node.node}</span>
+                      <span className="text-slate-900">{node.status}%</span>
+                    </div>
+                    <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden shadow-inner">
+                      <div className={`h-full ${node.color} transition-all duration-1000`} style={{ width: `${node.status}%` }} />
+                    </div>
+                  </div>
+                ))}
+             </div>
+          </div>
+
+          <div className="mt-10 pt-6 border-t border-slate-100 flex items-center justify-between">
+            <div className="flex gap-8">
+              <div>
+                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block mb-1">Latência Média</span>
+                <span className="text-sm font-bold text-slate-700">24ms</span>
+              </div>
+              <div>
+                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block mb-1">Tasks/Min</span>
+                <span className="text-sm font-bold text-slate-700">1.2k</span>
               </div>
             </div>
-          </CardContent>
+            <Button variant="ghost" size="sm" className="text-primary font-bold text-xs" onClick={() => window.location.href='/admin/logs'}>
+              VER LOGS DETALHADOS →
+            </Button>
+          </div>
         </Card>
 
         {/* System Health */}

@@ -61,7 +61,7 @@ export const usePlanKpisCache = (ownerId: string | null, enabled: boolean = true
         queryKey: ["plan-kpis", ownerId],
         queryFn: async () => {
             if (!ownerId) return null;
-            const res = await apiGet(`/api/plans/client-kpis?owner_id=${ownerId}`);
+            const res = await apiGet(`/api/plans-action/kpis?owner_id=${ownerId}`);
             return res;
         },
         enabled: enabled && !!ownerId,
