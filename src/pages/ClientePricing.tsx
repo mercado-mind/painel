@@ -433,7 +433,15 @@ export default function ClientePricing() {
         extra_cost: parseFloat(pricingExtraCost || "0")
       });
 
-      setPricingResult(data);
+      setPricingResult({
+        ...data,
+        profit: Number(data.profit || 0),
+        profit_margin: Number(data.profit_margin || 0),
+        ml_fee: Number(data.ml_fee || 0),
+        tax_amount: Number(data.tax_amount || 0),
+        shipping_cost: Number(data.shipping_cost || 0),
+        tax_rate: Number(data.tax_rate || 0)
+      });
 
       toast({
         title: "Cálculo realizado",
@@ -1006,11 +1014,11 @@ export default function ClientePricing() {
                             {itemPricingData[item.id]?.profit_margin !== undefined ? (
                               <Tooltip>
                                 <TooltipTrigger asChild>
-                                  <Badge className={`text-xs font-bold shadow-none cursor-help transition-all hover:scale-105 ${itemPricingData[item.id].profit_margin > 0
+                                  <Badge className={`text-xs font-bold shadow-none cursor-help transition-all hover:scale-105 ${Number(itemPricingData[item.id].profit_margin || 0) > 0
                                     ? 'bg-emerald-50 text-emerald-600 border-emerald-100'
                                     : 'bg-red-50 text-red-600 border-red-100'
                                     }`}>
-                                    {itemPricingData[item.id].profit_margin.toFixed(2)}%
+                                    {Number(itemPricingData[item.id].profit_margin || 0).toFixed(2)}%
                                   </Badge>
                                 </TooltipTrigger>
                                 <TooltipContent side="left" className="p-0 border-none shadow-2xl rounded-2xl overflow-hidden min-w-[200px]">
@@ -1174,15 +1182,15 @@ export default function ClientePricing() {
                       </div>
                       <div className="flex justify-between items-center text-xs">
                         <span className="text-muted-foreground font-medium">Taxa ML</span>
-                        <span className="font-bold">R$ {pricingResult.ml_fee?.toFixed(2) || '0.00'}</span>
+                        <span className="font-bold">R$ {Number(pricingResult.ml_fee || 0).toFixed(2)}</span>
                       </div>
                       <div className="flex justify-between items-center text-xs">
                         <span className="text-muted-foreground font-medium">Imposto ({currentAccount?.tax_rate || 0}%)</span>
-                        <span className="font-bold">R$ {pricingResult.tax_amount?.toFixed(2) || '0.00'}</span>
+                        <span className="font-bold">R$ {Number(pricingResult.tax_amount || 0).toFixed(2)}</span>
                       </div>
                       <div className="flex justify-between items-center text-xs">
                         <span className="text-muted-foreground font-medium">Frete</span>
-                        <span className="font-bold">R$ {pricingResult.shipping_cost?.toFixed(2) || '0.00'}</span>
+                        <span className="font-bold">R$ {Number(pricingResult.shipping_cost || 0).toFixed(2)}</span>
                       </div>
                       <div className="border-t pt-1.5 mt-1.5">
                         <div className="flex justify-between items-center">
@@ -1204,13 +1212,13 @@ export default function ClientePricing() {
                         <div className="flex justify-between items-center">
                           <span className="text-sm font-semibold text-green-600">Margem de contribuição</span>
                           <span className="font-bold text-green-600">
-                            R$ {pricingResult.profit?.toFixed(2) || '0.00'}
+                            R$ {Number(pricingResult.profit || 0).toFixed(2)}
                           </span>
                         </div>
                         <div className="flex justify-between items-center mt-1">
                           <span className="text-xs text-muted-foreground">Margem %</span>
-                          <span className={`text-sm font-semibold ${(pricingResult.profit_margin || 0) > 10 ? 'text-green-600' : 'text-orange-600'}`}>
-                            {pricingResult.profit_margin?.toFixed(1) || '0.0'}%
+                          <span className={`text-sm font-semibold ${(Number(pricingResult.profit_margin || 0)) > 10 ? 'text-green-600' : 'text-orange-600'}`}>
+                            {Number(pricingResult.profit_margin || 0).toFixed(1)}%
                           </span>
                         </div>
                       </div>

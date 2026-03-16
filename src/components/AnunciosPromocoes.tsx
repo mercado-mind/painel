@@ -358,8 +358,8 @@ export function AnunciosPromocoes({
       });
 
       setPricingResult(data);
-      setPricingProfit(data.profit);
-      setPricingMargin(data.profit_margin);
+      setPricingProfit(Number(data.profit || 0));
+      setPricingMargin(Number(data.profit_margin || 0));
     } catch (error: any) {
       toast({
         title: "Erro ao calcular precificação",
@@ -476,7 +476,14 @@ export function AnunciosPromocoes({
         extra_cost: parseFloat(skuPricingExtraCost || "0"),
         promotional_price: parseFloat(skuPricingFinalPrice)
       });
-      setSkuPricingResult(data);
+      setSkuPricingResult({
+        ...data,
+        profit: Number(data.profit || 0),
+        profit_margin: Number(data.profit_margin || 0),
+        ml_fee: Number(data.ml_fee || 0),
+        tax_amount: Number(data.tax_amount || 0),
+        shipping_cost: Number(data.shipping_cost || 0)
+      });
     } catch (error: any) {
       toast({
         title: "Erro ao calcular precificação",
@@ -949,7 +956,7 @@ export function AnunciosPromocoes({
                                 }}
                                 title="Clique para editar"
                               >
-                                R$ {pricingData[item.id].final_price?.toFixed(2)}
+                                  R$ {Number(pricingData[item.id].final_price || 0).toFixed(2)}
                               </span>
                               {item.price &&
                                 Math.abs(pricingData[item.id].final_price - item.price) > 0.01 && (
@@ -970,21 +977,21 @@ export function AnunciosPromocoes({
                         <div className="flex items-center gap-2">
                           <span className="text-xs text-muted-foreground">Custo:</span>
                           <span className="text-sm font-medium">
-                            R$ {pricingData[item.id].cost_price?.toFixed(2) || '0.00'}
+                            R$ {Number(pricingData[item.id].cost_price || 0).toFixed(2)}
                           </span>
                         </div>
                         <div className="flex items-center gap-2">
                           <span className="text-xs text-muted-foreground">Margem R$:</span>
-                          <span className={`text-sm font-semibold ${pricingData[item.id].profit > 0 ? 'text-green-600' : 'text-orange-600'
+                          <span className={`text-sm font-semibold ${Number(pricingData[item.id].profit || 0) > 0 ? 'text-green-600' : 'text-orange-600'
                             }`}>
-                            R$ {pricingData[item.id].profit?.toFixed(2) || '0.00'}
+                            R$ {Number(pricingData[item.id].profit || 0).toFixed(2)}
                           </span>
                         </div>
                         <div className="flex items-center gap-2">
                           <span className="text-xs text-muted-foreground">Margem %:</span>
-                          <span className={`text-sm font-semibold ${pricingData[item.id].profit_margin > 10 ? 'text-green-600' : 'text-orange-600'
+                          <span className={`text-sm font-semibold ${Number(pricingData[item.id].profit_margin || 0) > 10 ? 'text-green-600' : 'text-orange-600'
                             }`}>
-                            {pricingData[item.id].profit_margin?.toFixed(1)}%
+                            {Number(pricingData[item.id].profit_margin || 0).toFixed(1)}%
                           </span>
                         </div>
                       </div>
@@ -1116,15 +1123,15 @@ export function AnunciosPromocoes({
                   </div>
                   <div className="flex justify-between items-center text-xs sm:text-sm">
                     <span className="text-muted-foreground">Taxa ML</span>
-                    <span className="font-medium">R$ {pricingResult?.ml_fee?.toFixed(2) || '0.00'}</span>
+                    <span className="font-medium">R$ {Number(pricingResult?.ml_fee || 0).toFixed(2)}</span>
                   </div>
                   <div className="flex justify-between items-center text-xs sm:text-sm">
                     <span className="text-muted-foreground">Imposto ({currentAccount?.tax_rate || 0}%)</span>
-                    <span className="font-medium">R$ {pricingResult?.tax_amount?.toFixed(2) || '0.00'}</span>
+                    <span className="font-medium">R$ {Number(pricingResult?.tax_amount || 0).toFixed(2)}</span>
                   </div>
                   <div className="flex justify-between items-center text-xs sm:text-sm">
                     <span className="text-muted-foreground">Frete</span>
-                    <span className="font-medium">R$ {pricingResult?.shipping_cost?.toFixed(2) || '0.00'}</span>
+                    <span className="font-medium">R$ {Number(pricingResult?.shipping_cost || 0).toFixed(2)}</span>
                   </div>
                   <div className="border-t pt-2 mt-2">
                     <div className="flex justify-between items-center">
@@ -1145,13 +1152,13 @@ export function AnunciosPromocoes({
                     <div className="flex justify-between items-center mb-2">
                       <span className="text-sm sm:text-base font-semibold text-green-600">Margem de contribuição</span>
                       <span className="font-bold text-green-600 text-base sm:text-lg">
-                        R$ {pricingProfit.toFixed(2)}
+                        R$ {Number(pricingProfit || 0).toFixed(2)}
                       </span>
                     </div>
                     <div className="flex justify-between items-center">
                       <span className="text-xs sm:text-sm text-muted-foreground">Margem %</span>
-                      <span className={`text-sm sm:text-base font-semibold ${pricingMargin > 10 ? 'text-green-600' : 'text-orange-600'}`}>
-                        {pricingMargin.toFixed(1)}%
+                      <span className={`text-sm sm:text-base font-semibold ${Number(pricingMargin || 0) > 10 ? 'text-green-600' : 'text-orange-600'}`}>
+                        {Number(pricingMargin || 0).toFixed(1)}%
                       </span>
                     </div>
                   </div>

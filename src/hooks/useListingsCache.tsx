@@ -83,7 +83,17 @@ export const useListingsCache = (ownerId: string | null, enabled: boolean = true
       const pricingMap: Record<string, any> = {};
       const pricingResults = pricingData.results || [];
       pricingResults.forEach((item: any) => {
-        pricingMap[item.item_id] = item;
+        pricingMap[item.item_id] = {
+          ...item,
+          final_price: item.final_price !== null ? Number(item.final_price) : null,
+          cost_price: item.cost_price !== null ? Number(item.cost_price) : null,
+          profit: item.profit !== null ? Number(item.profit) : null,
+          profit_margin: item.profit_margin !== null ? Number(item.profit_margin) : null,
+          ml_fee: item.ml_fee !== null ? Number(item.ml_fee) : null,
+          tax_amount: item.tax_amount !== null ? Number(item.tax_amount) : null,
+          shipping_cost: item.shipping_cost !== null ? Number(item.shipping_cost) : null,
+          extra_cost: item.extra_cost !== null ? Number(item.extra_cost) : null,
+        };
       });
 
       return {
