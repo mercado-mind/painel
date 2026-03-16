@@ -113,7 +113,7 @@ export class SupportController {
 
                 try {
                     const clickupTask = await ClickUpService.getTask(ticket.task_id);
-                    if (clickupTask && clickupTask.status && clickupTask.status.status !== ticket.status) {
+                    if (clickupTask?.status?.status && clickupTask.status.status !== ticket.status) {
                         // Atualizar no banco em background
                         supabase
                             .from("support_tickets")

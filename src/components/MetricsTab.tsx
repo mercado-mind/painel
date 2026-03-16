@@ -79,7 +79,9 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
     
     // Check if account is actually connected
     const { data: accountsData } = useMLAccounts();
-    const isConnected = accountsData?.accounts?.some(a => a.owner_id === ownerId);
+    const currentAccount = accountsData?.accounts?.find(a => a.owner_id === ownerId);
+    const isConnected = !!currentAccount;
+    const isSaasClient = currentAccount?.role === 'cliente_saas';
 
     // Using new Cache Hooks
     const { data, isLoading: loading, refetch: refetchMetrics } = useRangeMetricsCache(
@@ -99,7 +101,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
 
     const { data: planKpis = null } = usePlanKpisCache(
         ownerId || null,
-        !!ownerId && ownerId !== "todos" && isConnected
+        !!ownerId && ownerId !== "todos" && isConnected && !isSaasClient
     );
 
     // Removed manual fetchMetrics, React Query handles it via keys

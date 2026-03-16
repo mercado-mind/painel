@@ -55,20 +55,18 @@ export class MLAccountController {
             
 
             // 3. Buscar informações adicionais de roles
-            let finalAccounts = [];
-
             const { data: clientRoles } = await supabase
                 .from('user_roles')
-                .select('user_id, linked_owner_id, is_active, market_research_extra_access')
-                .eq('role', 'cliente');
+                .select('user_id, linked_owner_id, is_active, market_research_extra_access, role')
+                .in('role', ['cliente', 'cliente_saas']);
 
             const { data: authUsers } = await supabase.auth.admin.listUsers({
                 perPage: 1000
             });
 
-            finalAccounts = (accounts || []).map((acc: any) => {
-                const role = clientRoles?.find(r => r.linked_owner_id === acc.owner_id);
-                const authUser = (role && authUsers?.users) ? (authUsers.users as any[]).find(u => u.id === role.user_id) : null;
+            const finalAccounts = (accounts || []).map((acc: any) => {
+                const roleData = clientRoles?.find(r => r.linked_owner_id === acc.owner_id);
+                const authUser = (roleData && authUsers?.users) ? (authUsers.users as any[]).find(u => u.id === roleData.user_id) : null;
 
                 // Limpar ml_user_data para conter apenas o básico
                 const mlUserData = acc.ml_user_data ? {
@@ -85,8 +83,9 @@ export class MLAccountController {
                     tax_rate: acc.tax_rate,
                     ml_user_data: mlUserData,
                     auth_email: authUser?.email || acc.ml_user_data?.email || null,
-                    is_active: role?.is_active ?? true,
-                    market_research_extra_access: role?.market_research_extra_access ?? false,
+                    is_active: roleData?.is_active ?? true,
+                    market_research_extra_access: roleData?.market_research_extra_access ?? false,
+                    role: roleData?.role || (acc.owner_id === acc.ml_user_id ? 'cliente_saas' : 'cliente'), // Fallback de role
                     health_threshold: acc.health_threshold,
                     experience_threshold: acc.experience_threshold,
                     low_stock_threshold: acc.low_stock_threshold,

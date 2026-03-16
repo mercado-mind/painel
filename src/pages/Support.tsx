@@ -29,7 +29,7 @@ import {
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { Loader2, PlusCircle, HelpCircle, Paperclip, X } from "lucide-react";
-import api from "@/services/api";
+import { apiGet, apiPostMultipart } from "@/lib/api";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
@@ -61,8 +61,8 @@ export default function Support() {
     const fetchTickets = async () => {
         try {
             setLoading(true);
-            const response = await api.get("/support/tickets");
-            setTickets(response.data.tickets);
+            const response = await apiGet("/support/tickets");
+            setTickets(response.tickets || []);
         } catch (error) {
             console.error("Erro ao buscar tickets:", error);
             toast.error("Erro ao carregar seus chamados.");
@@ -99,11 +99,7 @@ export default function Support() {
                 formData.append("files", file);
             });
 
-            await api.post("/support/tickets", formData, {
-                headers: {
-                    "Content-Type": "multipart/form-data",
-                },
-            });
+            await apiPostMultipart("/support/tickets", formData);
 
             toast.success("Ticket aberto com sucesso!");
             setTitle("");
@@ -200,7 +196,7 @@ export default function Support() {
                                             />
                                         </div>
 
-                                        {files.length > 0 && (
+                                         {(files?.length || 0) > 0 && (
                                             <div className="flex flex-wrap gap-2 mt-2">
                                                 {files.map((file, index) => (
                                                     <div key={index} className="flex items-center gap-2 bg-blue-50 px-3 py-1.5 rounded-lg border border-blue-100 group">
@@ -252,7 +248,7 @@ export default function Support() {
                                 <Loader2 className="h-10 w-10 text-[#124675] animate-spin" />
                                 <p className="text-slate-400 font-bold">Carregando seus tickets...</p>
                             </div>
-                        ) : tickets.length === 0 ? (
+                        ) : (tickets?.length || 0) === 0 ? (
                             <div className="flex flex-col items-center justify-center py-20 gap-4">
                                 <div className="bg-slate-100 h-16 w-16 rounded-full flex items-center justify-center">
                                     <HelpCircle className="h-8 w-8 text-slate-300" />
@@ -271,7 +267,7 @@ export default function Support() {
                                         </TableRow>
                                     </TableHeader>
                                     <TableBody>
-                                        {tickets.map((ticket) => (
+                                        {tickets?.map((ticket) => (
                                             <TableRow key={ticket.id} className="border-b border-slate-100 hover:bg-slate-50 transition-colors group last:border-none">
                                                 <TableCell className="text-slate-500 font-medium py-4 pl-6">
                                                     {format(new Date(ticket.created_at), "dd MMM, HH:mm", { locale: ptBR })}

@@ -7,6 +7,7 @@ interface MLAccount {
   ml_user_data: any;
   client_name?: string | null;
   tax_rate?: number | null;
+  role?: string;
 }
 
 interface AccountsResponse {
