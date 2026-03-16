@@ -27,15 +27,15 @@ export default function Metrics() {
             <div className="flex-1 flex flex-col">
                 {/* Header */}
                 <div className="border-b bg-white sticky top-0 z-50 shadow-sm">
-                    <div className="px-6 py-4 flex items-center justify-between">
+                    <div className="px-4 py-3 md:px-6 md:py-4 flex items-center justify-between">
                         <div>
-                            <h1 className="text-2xl font-bold text-slate-900">Métricas</h1>
+                            <h1 className="text-xl md:text-2xl font-bold text-slate-900">Métricas</h1>
                         </div>
                     </div>
                 </div>
 
                 {/* Content */}
-                <div className="flex-1 p-6">
+                <div className="flex-1 p-4 md:p-8 pb-32 md:pb-8">
                     <MetricsTab ownerId={selectedOwnerId || ""} />
                 </div>
             </div>

@@ -7,6 +7,7 @@ import { useEffect } from "react";
 import { cn } from "@/lib/utils";
 
 import { GlobalAnnouncements } from "./GlobalAnnouncements";
+import { MobileNav } from "./MobileNav";
 
 export function Layout({ children }: { children: React.ReactNode }) {
     const { role, loading, tier } = useAuth();
@@ -75,17 +76,37 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
     return (
         <SidebarProvider>
-            <div className="flex min-h-screen w-full bg-slate-50">
-                <AppSidebar />
+            <div className={cn(
+                "flex min-h-screen w-full bg-slate-50",
+                isCliente(role) && "pb-24' md:pb-0" // Space for mobile nav
+            )}>
+                {/* Hide sidebar on mobile for clients */}
+                <div className={cn(isCliente(role) && "hidden md:block")}>
+                    <AppSidebar />
+                </div>
+                
                 <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
                     <main className="flex-1 overflow-y-auto overflow-x-hidden">
                         <div className="px-6 pt-6">
                             <GlobalAnnouncements />
                         </div>
-                        {children}
+                        <div className={cn(isCliente(role) && "pb-24 md:pb-0")}>
+                            {children}
+                        </div>
                     </main>
                 </div>
+
+                {isCliente(role) && <MobileNav />}
             </div>
+
+            {/* Global style to hide SidebarTrigger on mobile for clients */}
+            {isCliente(role) && (
+                <style dangerouslySetInnerHTML={{ __html: `
+                    @media (max-width: 768px) {
+                        [data-sidebar="trigger"] { display: none !important; }
+                    }
+                `}} />
+            )}
         </SidebarProvider>
     );
 }

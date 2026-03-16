@@ -205,15 +205,15 @@ export default function ClienteOverview() {
             <div className="flex-1 flex flex-col">
                 {/* Header */}
                 <div className="border-b bg-white sticky top-0 z-50 shadow-sm">
-                    <div className="px-6 py-4 flex items-center justify-between">
-                        <div>
-                            <h1 className="text-2xl font-bold text-slate-900">Visão Geral</h1>
+                    <div className="px-4 py-3 md:px-6 md:py-4 flex items-center justify-between">
+                        <div className="flex items-center gap-3">
+                            <h1 className="text-xl md:text-2xl font-bold text-slate-900">Visão Geral</h1>
                         </div>
                         <div className="flex items-center gap-3">
                             <Button
                                 variant="outline"
                                 size="sm"
-                                className="gap-2 h-9 px-4 bg-white border-slate-200 text-slate-700 font-bold hover:bg-slate-50"
+                                className="gap-2 h-8 md:h-9 px-3 md:px-4 bg-white border-slate-200 text-slate-700 font-bold hover:bg-slate-50"
                                 onClick={handleRefresh}
                                 disabled={isRefreshing || isLoading}
                             >
@@ -228,8 +228,8 @@ export default function ClienteOverview() {
                     </div>
                 </div>
 
-                {/* Content */}
-                <div className="flex-1 p-6 space-y-6 bg-slate-50/50">
+            {/* Content */}
+            <div className="flex-1 p-4 md:p-6 space-y-6 bg-slate-50/50">
                     {isLoading ? (
                         <div className="flex-1 flex items-center justify-center h-[400px]">
                             <RefreshCw className="h-8 w-8 animate-spin text-blue-500" />
@@ -237,7 +237,7 @@ export default function ClienteOverview() {
                     ) : (
                         <>
                             {/* Overview Cards */}
-                            <div className={`grid gap-4 ${tier === 'full' ? 'grid-cols-2 lg:grid-cols-4' : 'grid-cols-2 lg:grid-cols-3'}`}>
+                            <div className={`grid gap-4 ${tier === 'full' ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4' : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'}`}>
                                 {/* Today's Ad Investment */}
                                 <Card className="border-none shadow-md bg-white hover:shadow-lg transition-shadow">
                                     <CardContent className="p-5">
@@ -344,7 +344,7 @@ export default function ClienteOverview() {
                                         </CardContent>
                                     </Card>
                                 ) : (
-                                    <div className="grid gap-4 lg:grid-cols-3">
+                                    <div className="grid gap-4 grid-cols-1 lg:grid-cols-3">
                                         {/* Robot Alerts */}
                                         <Card className="border-none shadow-md bg-white relative overflow-hidden">
                                             {tier === 'free' && (

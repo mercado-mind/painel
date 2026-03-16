@@ -133,9 +133,9 @@ export default function Support() {
         <div className="flex-1 flex flex-col">
             {/* Header */}
             <div className="border-b bg-white sticky top-0 z-50 shadow-sm">
-                <div className="px-6 py-4 flex items-center justify-between">
+                <div className="px-4 py-3 md:px-6 md:py-4 flex items-center justify-between">
                     <div>
-                        <h1 className="text-2xl font-bold text-slate-900">Suporte</h1>
+                        <h1 className="text-xl md:text-2xl font-bold text-slate-900">Suporte</h1>
                     </div>
                     <div>
                         <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
@@ -143,50 +143,51 @@ export default function Support() {
                                 <Button
                                     variant="outline"
                                     size="sm"
-                                    className="gap-2 h-9 px-4 bg-white border-slate-200 text-slate-700 font-bold hover:bg-slate-50"
+                                    className="gap-2 h-8 md:h-9 px-3 md:px-4 bg-white border-slate-200 text-slate-700 font-bold hover:bg-slate-50 shadow-sm"
                                 >
                                     <PlusCircle className="h-4 w-4" />
-                                    Abrir Novo Ticket
+                                    <span className="hidden sm:inline">Abrir Novo Ticket</span>
+                                    <span className="sm:hidden">Novo Ticket</span>
                                 </Button>
                             </DialogTrigger>
-                            <DialogContent className="sm:max-w-[500px] bg-white border-none rounded-2xl">
+                            <DialogContent className="w-[95vw] sm:max-w-[500px] bg-white border-none rounded-2xl p-4 md:p-6 overflow-y-auto max-h-[90vh]">
                                 <DialogHeader>
-                                    <DialogTitle className="text-xl font-bold text-slate-900">Como podemos ajudar?</DialogTitle>
-                                    <DialogDescription className="text-slate-500">
+                                    <DialogTitle className="text-lg md:text-xl font-bold text-slate-900">Como podemos ajudar?</DialogTitle>
+                                    <DialogDescription className="text-sm text-slate-500">
                                         Descreva o problema ou dúvida que você está enfrentando.
                                     </DialogDescription>
                                 </DialogHeader>
-                                <form onSubmit={handleCreateTicket} className="space-y-6 pt-4">
+                                <form onSubmit={handleCreateTicket} className="space-y-4 md:space-y-6 pt-4">
                                     <div className="space-y-2">
-                                        <Label htmlFor="title" className="text-sm font-bold text-slate-700">Resumo do Problema (Título)</Label>
+                                        <Label htmlFor="title" className="text-xs font-bold text-slate-700 uppercase tracking-wider">Resumo do Problema (Título)</Label>
                                         <Input
                                             id="title"
                                             placeholder="Ex: Não consigo sincronizar anúncios"
                                             value={title}
                                             onChange={(e) => setTitle(e.target.value)}
-                                            className="border-slate-200 focus:border-blue-500 transition-all rounded-xl"
+                                            className="h-11 border-slate-200 focus:border-blue-500 transition-all rounded-xl text-sm"
                                             required
                                         />
                                     </div>
                                     <div className="space-y-2">
-                                        <Label htmlFor="description" className="text-sm font-bold text-slate-700">Descrição Detalhada</Label>
+                                        <Label htmlFor="description" className="text-xs font-bold text-slate-700 uppercase tracking-wider">Descrição Detalhada</Label>
                                         <Textarea
                                             id="description"
                                             placeholder="Explique com detalhes o que está acontecendo..."
                                             value={description}
                                             onChange={(e) => setDescription(e.target.value)}
-                                            className="border-slate-200 min-h-[120px] focus:border-blue-500 transition-all rounded-xl"
+                                            className="border-slate-200 min-h-[100px] focus:border-blue-500 transition-all rounded-xl text-sm"
                                         />
                                     </div>
 
                                     <div className="space-y-3">
-                                        <Label className="text-sm font-bold text-slate-700">Anexar Arquivos (Opcional)</Label>
+                                        <Label className="text-xs font-bold text-slate-700 uppercase tracking-wider">Anexar Arquivos (Opcional)</Label>
                                         <div
                                             onClick={() => fileInputRef.current?.click()}
-                                            className="border-2 border-dashed border-slate-200 rounded-xl p-6 flex flex-col items-center justify-center gap-2 cursor-pointer hover:bg-slate-50 hover:border-blue-300 transition-all"
+                                            className="border-2 border-dashed border-slate-200 rounded-xl p-4 flex flex-col items-center justify-center gap-2 cursor-pointer hover:bg-slate-50 hover:border-blue-300 transition-all"
                                         >
-                                            <Paperclip className="h-6 w-6 text-slate-400" />
-                                            <span className="text-sm font-bold text-slate-500">Clique para anexar imagens ou documentos</span>
+                                            <Paperclip className="h-5 w-5 text-slate-400" />
+                                            <span className="text-xs font-bold text-slate-500 text-center">Clique para anexar imagens ou documentos</span>
                                             <input
                                                 type="file"
                                                 multiple
@@ -200,7 +201,7 @@ export default function Support() {
                                             <div className="flex flex-wrap gap-2 mt-2">
                                                 {files.map((file, index) => (
                                                     <div key={index} className="flex items-center gap-2 bg-blue-50 px-3 py-1.5 rounded-lg border border-blue-100 group">
-                                                        <span className="text-xs font-bold text-blue-700 max-w-[120px] truncate">{file.name}</span>
+                                                        <span className="text-[10px] font-bold text-blue-700 max-w-[100px] truncate">{file.name}</span>
                                                         <button
                                                             type="button"
                                                             onClick={(e) => { e.stopPropagation(); removeFile(index); }}
@@ -214,11 +215,11 @@ export default function Support() {
                                         )}
                                     </div>
 
-                                    <DialogFooter>
+                                    <DialogFooter className="pt-2">
                                         <Button
                                             type="submit"
                                             disabled={submitting}
-                                            className="w-full bg-[#124675] hover:bg-[#124675]/90 text-white font-bold py-6 rounded-xl"
+                                            className="w-full bg-[#124675] hover:bg-[#124675]/90 text-white font-bold py-5 md:py-6 rounded-xl"
                                         >
                                             {submitting ? (
                                                 <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Enviando...</>
@@ -235,77 +236,102 @@ export default function Support() {
             </div>
 
             {/* Content */}
-            <div className="flex-1 p-6 space-y-8 bg-slate-50/50">
+            <div className="flex-1 p-4 md:p-8 space-y-6 md:space-y-8 bg-slate-50/50 pb-32 md:pb-8">
 
-                <Card className="bg-white border-none shadow-sm rounded-xl overflow-hidden">
-                    <CardHeader className="border-b border-slate-100 pb-4">
+                <Card className="bg-white border-none shadow-md rounded-2xl overflow-hidden">
+                    <CardHeader className="border-b border-slate-50 pb-4">
                         <CardTitle className="text-lg font-bold text-slate-900">Seus Chamados</CardTitle>
-                        <CardDescription className="text-slate-500">Acompanhe o status de todos os seus tickets em tempo real.</CardDescription>
+                        <CardDescription className="text-sm text-slate-500">Acompanhe o status de todos os seus tickets em tempo real.</CardDescription>
                     </CardHeader>
                     <CardContent className="p-0">
                         {loading ? (
                             <div className="flex flex-col items-center justify-center py-24 gap-4">
-                                <Loader2 className="h-10 w-10 text-[#124675] animate-spin" />
-                                <p className="text-slate-400 font-bold">Carregando seus tickets...</p>
+                                <Loader2 className="h-10 w-10 text-blue-600 animate-spin" />
+                                <p className="text-slate-400 font-bold text-sm uppercase tracking-widest">Carregando...</p>
                             </div>
                         ) : (tickets?.length || 0) === 0 ? (
-                            <div className="flex flex-col items-center justify-center py-20 gap-4">
+                            <div className="flex flex-col items-center justify-center py-20 gap-4 text-center px-6">
                                 <div className="bg-slate-100 h-16 w-16 rounded-full flex items-center justify-center">
                                     <HelpCircle className="h-8 w-8 text-slate-300" />
                                 </div>
-                                <p className="text-slate-900 text-base font-bold">Você ainda não abriu nenhum ticket.</p>
-                                <p className="text-slate-400 text-sm">Seus futuros chamados aparecerão aqui.</p>
+                                <div>
+                                    <p className="text-slate-900 text-lg font-bold">Você ainda não abriu nenhum ticket.</p>
+                                    <p className="text-slate-400 text-sm">Seus futuros chamados aparecerão nesta lista.</p>
+                                </div>
                             </div>
                         ) : (
-                            <div className="overflow-x-auto">
-                                <Table>
-                                    <TableHeader className="bg-slate-50/50">
-                                        <TableRow className="border-none hover:bg-transparent">
-                                            <TableHead className="text-slate-500 font-bold py-4 pl-6 uppercase tracking-wider text-[11px]">Data de Abertura</TableHead>
-                                            <TableHead className="text-slate-500 font-bold py-4 uppercase tracking-wider text-[11px]">Ticket / Assunto</TableHead>
-                                            <TableHead className="text-slate-500 font-bold py-4 uppercase tracking-wider text-[11px]">Status</TableHead>
-                                        </TableRow>
-                                    </TableHeader>
-                                    <TableBody>
-                                        {tickets?.map((ticket) => (
-                                            <TableRow key={ticket.id} className="border-b border-slate-100 hover:bg-slate-50 transition-colors group last:border-none">
-                                                <TableCell className="text-slate-500 font-medium py-4 pl-6">
+                            <>
+                                {/* Mobile Cards View */}
+                                <div className="block md:hidden divide-y divide-slate-50">
+                                    {tickets?.map((ticket) => (
+                                        <div key={ticket.id} className="p-4 space-y-3">
+                                            <div className="flex justify-between items-start">
+                                                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                                                     {format(new Date(ticket.created_at), "dd MMM, HH:mm", { locale: ptBR })}
-                                                </TableCell>
-                                                <TableCell className="py-4">
-                                                    <div className="font-bold text-slate-900 text-sm">
-                                                        {ticket.title}
-                                                    </div>
-                                                    {ticket.description && (
-                                                        <div className="text-xs text-slate-400 mt-1 line-clamp-1 max-w-md font-medium">
-                                                            {ticket.description}
-                                                        </div>
-                                                    )}
-                                                </TableCell>
-                                                <TableCell className="py-6">
-                                                    {getStatusBadge(ticket.status)}
-                                                </TableCell>
+                                                </span>
+                                                {getStatusBadge(ticket.status)}
+                                            </div>
+                                            <div>
+                                                <h3 className="font-bold text-slate-900 text-sm leading-tight">{ticket.title}</h3>
+                                                {ticket.description && (
+                                                    <p className="text-xs text-slate-500 mt-1 line-clamp-2">{ticket.description}</p>
+                                                )}
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+
+                                {/* Desktop Table View */}
+                                <div className="hidden md:block overflow-x-auto">
+                                    <Table>
+                                        <TableHeader className="bg-slate-50/50">
+                                            <TableRow className="border-none hover:bg-transparent">
+                                                <TableHead className="text-slate-500 font-bold py-4 pl-6 uppercase tracking-wider text-[11px]">Data de Abertura</TableHead>
+                                                <TableHead className="text-slate-500 font-bold py-4 uppercase tracking-wider text-[11px]">Ticket / Assunto</TableHead>
+                                                <TableHead className="text-slate-500 font-bold py-4 uppercase tracking-wider text-[11px] text-right pr-6">Status</TableHead>
                                             </TableRow>
-                                        ))}
-                                    </TableBody>
-                                </Table>
-                            </div>
+                                        </TableHeader>
+                                        <TableBody>
+                                            {tickets?.map((ticket) => (
+                                                <TableRow key={ticket.id} className="border-b border-slate-100 hover:bg-slate-50/50 transition-colors group last:border-none">
+                                                    <TableCell className="text-slate-500 font-medium py-4 pl-6 text-sm">
+                                                        {format(new Date(ticket.created_at), "dd MMM, HH:mm", { locale: ptBR })}
+                                                    </TableCell>
+                                                    <TableCell className="py-4">
+                                                        <div className="font-bold text-slate-900 text-sm">
+                                                            {ticket.title}
+                                                        </div>
+                                                        {ticket.description && (
+                                                            <div className="text-xs text-slate-400 mt-1 line-clamp-1 max-w-md font-medium">
+                                                                {ticket.description}
+                                                            </div>
+                                                        )}
+                                                    </TableCell>
+                                                    <TableCell className="py-4 text-right pr-6">
+                                                        {getStatusBadge(ticket.status)}
+                                                    </TableCell>
+                                                </TableRow>
+                                            ))}
+                                        </TableBody>
+                                    </Table>
+                                </div>
+                            </>
                         )}
                     </CardContent>
                 </Card>
 
-                <div className="grid md:grid-cols-3 gap-4">
-                    <div className="p-6 bg-white rounded-xl shadow-sm border border-slate-100 hover:shadow-md transition-all">
-                        <h3 className="font-bold text-slate-900 mb-2">Prazos de Atendimento</h3>
-                        <p className="text-sm text-slate-500 leading-relaxed">Respondemos todos os chamados em até 24 horas úteis, priorizando casos críticos.</p>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div className="p-5 md:p-6 bg-white rounded-2xl shadow-sm border border-slate-100 hover:shadow-md transition-all">
+                        <h3 className="font-bold text-slate-900 mb-2 text-sm md:text-base">Prazos de Atendimento</h3>
+                        <p className="text-xs md:text-sm text-slate-500 leading-relaxed">Respondemos todos os chamados em até 24 horas úteis, priorizando casos críticos.</p>
                     </div>
-                    <div className="p-6 bg-white rounded-xl shadow-sm border border-slate-100 hover:shadow-md transition-all">
-                        <h3 className="font-bold text-slate-900 mb-2">Horário de Suporte</h3>
-                        <p className="text-sm text-slate-500 leading-relaxed">Nossa equipe está disponível de segunda a sexta-feira, das 08h às 18h.</p>
+                    <div className="p-5 md:p-6 bg-white rounded-2xl shadow-sm border border-slate-100 hover:shadow-md transition-all">
+                        <h3 className="font-bold text-slate-900 mb-2 text-sm md:text-base">Horário de Suporte</h3>
+                        <p className="text-xs md:text-sm text-slate-500 leading-relaxed">Nossa equipe está disponível de segunda a sexta-feira, das 08h às 18h.</p>
                     </div>
-                    <div className="p-6 bg-white rounded-xl shadow-sm border border-slate-100 hover:shadow-md transition-all">
-                        <h3 className="font-bold text-slate-900 mb-2">Central de Ajuda</h3>
-                        <p className="text-sm text-slate-500 leading-relaxed">Acesse tutoriais e guias rápidos em nossa base de conhecimento exclusiva.</p>
+                    <div className="p-5 md:p-6 bg-white rounded-2xl shadow-sm border border-slate-100 hover:shadow-md transition-all">
+                        <h3 className="font-bold text-slate-900 mb-2 text-sm md:text-base">Central de Ajuda</h3>
+                        <p className="text-xs md:text-sm text-slate-500 leading-relaxed">Acesse tutoriais e guias rápidos em nossa base de conhecimento exclusiva.</p>
                     </div>
                 </div>
             </div>

@@ -12,6 +12,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
 import { Loader2, LogOut, DollarSign, Package, Search, AlertTriangle, RefreshCw, MoreVertical, CheckCircle2, ShoppingBag, Layers, ExternalLink, BarChart3, Tag, Filter, Database, ChevronDown, Zap, Link } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
+import { cn } from "@/lib/utils";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { UpgradeModal } from "@/components/UpgradePrompt";
 import { Input } from "@/components/ui/input";
@@ -677,11 +678,11 @@ export default function ClientePricing() {
 
         <div className="flex-1 flex flex-col">
           <div className="border-b bg-white sticky top-0 z-50 shadow-sm">
-            <div className="px-6 py-4 flex items-center justify-between">
-              <div>
-                <h1 className="text-2xl font-bold text-slate-900">Meus Anúncios</h1>
-              </div>
-              <div className="flex items-center gap-2">
+              <div className="px-4 py-3 md:px-6 md:py-4 flex items-center justify-between">
+                <div>
+                  <h1 className="text-xl md:text-2xl font-bold text-slate-900">Meus Anúncios</h1>
+                </div>
+                <div className="flex items-center gap-2">
                 {!currentAccount && isCliente(role) ? (
                   <Button
                     onClick={() => window.location.href = '/autorizar-ml'}
@@ -696,14 +697,15 @@ export default function ClientePricing() {
                     size="sm"
                     onClick={handleManualSync}
                     disabled={isCurrentlySyncing}
-                    className="font-bold h-9 bg-white border-slate-200 text-slate-700 hover:bg-slate-50 px-4 gap-2 transition-all"
+                    className="font-bold h-8 md:h-9 bg-white border-slate-200 text-slate-700 hover:bg-slate-50 px-3 md:px-4 gap-2 transition-all"
                   >
                     {isCurrentlySyncing ? (
                       <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
                     ) : (
                       <RefreshCw className="h-4 w-4" />
                     )}
-                    {isCurrentlySyncing ? "Sincronizando..." : "Sincronizar"}
+                    <span className="hidden sm:inline">{isCurrentlySyncing ? "Sincronizando..." : "Sincronizar"}</span>
+                    {isCurrentlySyncing && <span className="sm:hidden">Sinc...</span>}
                   </Button>
                 )}
               </div>
@@ -740,7 +742,7 @@ export default function ClientePricing() {
             </DialogContent>
           </Dialog>
 
-          <div className="flex-1 px-6 py-8 space-y-6">
+          <div className="flex-1 px-4 py-6 md:px-6 md:py-8 space-y-6">
             {/* High Level Stats */}
             {/* High Level Stats */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -772,7 +774,6 @@ export default function ClientePricing() {
                 </CardContent>
               </Card>
             </div>
-
             {/* Search and Filter */}
             <div className="flex flex-col md:flex-row gap-3">
               <div className="relative flex-1">
@@ -781,7 +782,7 @@ export default function ClientePricing() {
                   placeholder="Buscar título ou ID..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="pl-12 h-12 bg-white border-slate-200 shadow-sm rounded-xl focus:ring-blue-600 focus:border-blue-600 transition-all text-sm font-medium"
+                  className="pl-12 h-11 md:h-12 bg-white border-slate-200 shadow-sm rounded-xl focus:ring-blue-600 focus:border-blue-600 transition-all text-sm font-medium"
                 />
                 {skuLoading && (
                   <div className="absolute right-4 top-1/2 transform -translate-y-1/2">
@@ -790,55 +791,67 @@ export default function ClientePricing() {
                 )}
               </div>
 
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="outline" className={`h-12 px-6 rounded-xl border-slate-200 bg-white shadow-sm flex items-center gap-3 font-bold transition-all ${activeFilters.length > 0 ? "text-blue-600 border-blue-100 bg-blue-50/30" : "text-slate-600 hover:bg-slate-50"}`}>
-                    <Filter className="h-4 w-4" />
-                    <span className="text-sm">
-                      {activeFilters.length === 0
-                        ? "Filtros"
-                        : `${activeFilters.length} ${activeFilters.length === 1 ? "Filtro" : "Filtros"}`}
-                    </span>
-                    <ChevronDown className="h-4 w-4 opacity-50 ml-1" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-64 p-1.5 rounded-xl border-slate-100 shadow-xl overflow-hidden">
-                  <div className="px-3 py-2 border-b border-slate-100 mb-1 flex items-center justify-between">
-                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Filtrar por (Máx 3)</span>
-                    {activeFilters.length > 0 && (
-                      <button
-                        onClick={() => setActiveFilters([])}
-                        className="text-[10px] font-bold text-blue-600 hover:underline"
-                      >
-                        Limpar
-                      </button>
-                    )}
-                  </div>
-                  {filterOptions.map((opt) => {
-                    const Icon = opt.icon;
-                    const isActive = activeFilters.includes(opt.id);
-                    return (
+              <div className="flex gap-2">
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="outline" className={`h-11 md:h-12 flex-1 md:flex-none px-4 md:px-6 rounded-xl border-slate-200 bg-white shadow-sm flex items-center gap-3 font-bold transition-all ${activeFilters.length > 0 ? "text-blue-600 border-blue-100 bg-blue-50/30" : "text-slate-600 hover:bg-slate-50"}`}>
+                      <Filter className="h-4 w-4" />
+                      <span className="text-sm">
+                        {activeFilters.length === 0
+                          ? "Filtros"
+                          : `${activeFilters.length} ${activeFilters.length === 1 ? "Filtro" : "Filtros"}`}
+                      </span>
+                      <ChevronDown className="h-4 w-4 opacity-50" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-[85vw] md:w-64 rounded-xl shadow-xl border-slate-100 p-2">
+                    <div className="p-2 border-b border-slate-50 mb-1">
+                      <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Filtrar por Categoria</p>
+                    </div>
+                    {filterOptions.map((option) => (
                       <DropdownMenuItem
-                        key={opt.id}
-                        onSelect={(e) => {
-                          e.preventDefault(); // Keep menu open for multi-select
-                          toggleFilter(opt.id);
+                        key={option.id}
+                        className={cn(
+                          "flex items-center justify-between py-3 px-3 rounded-lg cursor-pointer transition-colors mb-0.5",
+                          activeFilters.includes(option.id) ? "bg-blue-50 text-blue-700" : "text-slate-600 hover:bg-slate-50"
+                        )}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          toggleFilter(option.id);
                         }}
-                        className={`flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer transition-all ${isActive
-                          ? "bg-blue-50 text-blue-600 font-bold"
-                          : "text-slate-600 hover:bg-slate-50 font-medium"
-                          }`}
                       >
-                        <div className={`p-1.5 rounded-md ${isActive ? "bg-blue-100 text-blue-600" : "bg-slate-100 text-slate-500"}`}>
-                          <Icon className="h-4 w-4" />
+                        <div className="flex items-center gap-3">
+                          <option.icon className={cn("h-4 w-4", activeFilters.includes(option.id) ? "text-blue-600" : "text-slate-400")} />
+                          <span className="text-xs font-bold">{option.label}</span>
                         </div>
-                        <span className="text-sm flex-1">{opt.label}</span>
-                        {isActive && <CheckCircle2 className="h-4 w-4 text-blue-600" />}
+                        {activeFilters.includes(option.id) && (
+                          <div className="h-1.5 w-1.5 rounded-full bg-blue-600" />
+                        )}
                       </DropdownMenuItem>
-                    );
-                  })}
-                </DropdownMenuContent>
-              </DropdownMenu>
+                    ))}
+                    {activeFilters.length > 0 && (
+                      <>
+                        <div className="h-px bg-slate-100 my-1" />
+                        <DropdownMenuItem
+                          className="text-xs font-bold text-red-600 focus:text-red-700 focus:bg-red-50 py-3 px-3 rounded-lg justify-center cursor-pointer"
+                          onClick={() => setActiveFilters([])}
+                        >
+                          Limpar Filtros
+                        </DropdownMenuItem>
+                      </>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+
+                <Button
+                  variant="outline"
+                  size="icon"
+                  className="h-11 md:h-12 w-11 md:w-12 rounded-xl border-slate-200 bg-white"
+                  onClick={handleUpdateTaxRate}
+                >
+                  <DollarSign className="h-5 w-5 text-slate-600" />
+                </Button>
+              </div>
             </div>
 
             {/* Barra de Progresso Discreta (quando já existem anúncios) */}
@@ -903,205 +916,247 @@ export default function ClientePricing() {
                   </Button>
                 )}
               </div>
+            ) : (
+              <>
+                {/* Active Filters Display */}
+                {activeFilters.length > 0 && (
+                  <div className="flex flex-wrap gap-2 mb-4">
+                    {activeFilters.map(filterId => {
+                      const label = filterOptions.find(o => o.id === filterId)?.label;
+                      return (
+                        <Badge key={filterId} className="bg-blue-100 text-blue-700 hover:bg-blue-200 border-none px-3 py-1 text-[10px] font-black uppercase tracking-wider flex items-center gap-2">
+                          {label}
+                          <button onClick={() => toggleFilter(filterId)} className="p-0.5 hover:bg-blue-200 rounded-full transition-colors">
+                            <Loader2 className="h-3 w-3 rotate-45" /> {/* Close icon substitute if missing */}
+                          </button>
+                        </Badge>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Content Area */}
+            {pricingLoading ? (
+              <div className="grid grid-cols-1 gap-4">
+                {[1, 2, 3, 4, 5].map(i => (
+                  <Skeleton key={i} className="h-32 w-full rounded-2xl" />
+                ))}
+              </div>
             ) : filteredListings.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-20 bg-white rounded-2xl border border-dashed border-slate-300">
-                <Package className="h-12 w-12 text-slate-300 mb-4" />
-                <p className="text-slate-500 font-medium">Nenhum anúncio encontrado para esta busca/filtro</p>
+              <div className="flex flex-col items-center justify-center py-20 text-center space-y-4">
+                <div className="h-20 w-20 bg-slate-100 rounded-full flex items-center justify-center">
+                  <Package className="h-10 w-10 text-slate-300" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold text-slate-900">Nenhum anúncio encontrado</h3>
+                  <p className="text-sm text-slate-500">Tente ajustar seus filtros ou busca.</p>
+                </div>
               </div>
             ) : (
-              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-                <div className="overflow-x-auto">
-                  <Table className="w-full">
-                    <TableHeader className="bg-slate-50/50">
-                      <TableRow className="hover:bg-transparent border-slate-100">
-                        <TableHead className="py-4 px-6 text-[11px] font-bold text-slate-500 uppercase tracking-wider">Produto</TableHead>
-                        <TableHead className="text-center text-[11px] font-bold text-slate-500 uppercase tracking-wider">Status</TableHead>
-                        <TableHead className="text-center text-[11px] font-bold text-slate-500 uppercase tracking-wider">Score</TableHead>
-                        <TableHead className="text-right text-[11px] font-bold text-slate-500 uppercase tracking-wider">Preço</TableHead>
-                        <TableHead className="text-right text-[11px] font-bold text-slate-500 uppercase tracking-wider">Estoque</TableHead>
-                        <TableHead className="text-right text-[11px] font-bold text-slate-500 uppercase tracking-wider">Margem</TableHead>
-                        <TableHead className="text-right text-[11px] font-bold text-slate-500 uppercase tracking-wider px-6">Ações</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {filteredListings.map((item) => (
-                        <TableRow key={item.id} className="hover:bg-slate-50/50 transition-colors border-slate-100">
-                          <TableCell className="py-4 px-6">
-                            <div className="flex items-center gap-4">
-                              <div className="h-12 w-12 rounded-lg border border-slate-100 p-0.5 bg-white shrink-0 overflow-hidden">
-                                <img
-                                  src={item.thumbnail}
-                                  alt=""
-                                  className="h-full w-full object-contain"
-                                />
-                              </div>
-                              <div className="min-w-0 flex flex-col gap-0.5">
-                                <div className="flex items-center gap-2">
-                                  <span className="font-bold text-slate-900 text-[13px] line-clamp-1 leading-tight">{item.title}</span>
-                                  {item.logistic_type === 'fulfillment' && (
-                                    <Badge className="bg-emerald-500 hover:bg-emerald-600 text-white border-none text-[9px] font-black h-4 px-1 shadow-sm flex items-center gap-0.5 shrink-0">
-                                      <Zap className="h-2.5 w-2.5 fill-current text-white" />
-                                      FULL
-                                    </Badge>
-                                  )}
-                                </div>
-                                <div className="flex items-center gap-1.5">
-                                  {item.catalog_listing && (
-                                    <Badge variant="secondary" className="bg-amber-50 text-amber-700 border-amber-200 text-[10px] font-bold h-5">CATÁLOGO</Badge>
-                                  )}
-                                  <span className="text-[10px] font-bold text-slate-400 uppercase">{item.id}</span>
-                                  <span className="text-[10px] font-bold text-slate-400">•</span>
-                                  <span className="text-[10px] font-bold text-slate-400 uppercase">{item.sku || 'SEM SKU'}</span>
-                                  <span className="text-[10px] font-bold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded uppercase tracking-tight">GOLD SPECIAL</span>
-                                </div>
-                              </div>
-                            </div>
-                          </TableCell>
-                          <TableCell className="text-center">
-                            <Badge
-                              className={`rounded-md px-2 py-0.5 text-[10px] font-black uppercase border-none shadow-none ${item.status === 'active'
-                                ? 'bg-emerald-100 text-emerald-700'
-                                : 'bg-orange-100 text-orange-700'
-                                }`}
-                            >
-                              {item.status === 'active' ? 'Ativo' : 'Pausado'}
-                            </Badge>
-                          </TableCell>
-                          <TableCell className="text-center">
-                            {itemScores[item.id] !== undefined ? (
-                              <Badge className={`text-xs font-bold shadow-none ${itemScores[item.id] >= 70
-                                ? 'bg-emerald-50 text-emerald-600 border-emerald-100'
-                                : itemScores[item.id] >= 40
-                                  ? 'bg-yellow-50 text-yellow-600 border-yellow-100'
-                                  : 'bg-red-50 text-red-600 border-red-100'
-                                }`}>
-                                {itemScores[item.id]}%
-                              </Badge>
-                            ) : (itemScoreStates[item.id] === 'catalog' || itemScoreStates[item.id] === 'inactive') ? (
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <div className="flex justify-center cursor-help">
-                                    <AlertTriangle className="h-4 w-4 text-orange-400" />
-                                  </div>
-                                </TooltipTrigger>
-                                <TooltipContent>
-                                  <p className="text-[10px] font-bold">Catálogo ou Inativo</p>
-                                </TooltipContent>
-                              </Tooltip>
-                            ) : itemScoreStates[item.id] === 'loading' ? (
-                              <Loader2 className="h-3 w-3 animate-spin mx-auto text-slate-400" />
-                            ) : (
-                              <span className="text-slate-300 text-xs">—</span>
-                            )}
-                          </TableCell>
-                          <TableCell className="text-right">
-                            <span className="font-bold text-slate-900 text-sm">
-                              {item.price ? `R$ ${item.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}` : '-'}
-                            </span>
-                          </TableCell>
-                          <TableCell className="text-right">
-                            <div className="flex flex-col items-end">
-                              <span className={`font-bold text-sm ${(item.available_quantity || 0) < 5
-                                ? 'text-red-600'
-                                : 'text-slate-900'
-                                }`}>{item.available_quantity || 0}</span>
-                              {(item.available_quantity || 0) < 5 && (
-                                <span className="text-[9px] font-black text-red-600 uppercase tracking-tighter">Baixo</span>
-                              )}
-                            </div>
-                          </TableCell>
-                          <TableCell className="text-right">
-                            {itemPricingData[item.id]?.profit_margin !== undefined ? (
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <Badge className={`text-xs font-bold shadow-none cursor-help transition-all hover:scale-105 ${Number(itemPricingData[item.id].profit_margin || 0) > 0
-                                    ? 'bg-emerald-50 text-emerald-600 border-emerald-100'
-                                    : 'bg-red-50 text-red-600 border-red-100'
-                                    }`}>
-                                    {Number(itemPricingData[item.id].profit_margin || 0).toFixed(2)}%
-                                  </Badge>
-                                </TooltipTrigger>
-                                <TooltipContent side="left" className="p-0 border-none shadow-2xl rounded-2xl overflow-hidden min-w-[200px]">
-                                  <div className="bg-[#124675] p-3 text-white border-b border-white/10">
-                                    <p className="text-[10px] font-bold uppercase tracking-wider opacity-70">Estrutura de Preço</p>
-                                    <p className="font-bold text-sm truncate">{item.title}</p>
-                                  </div>
-                                  <div className="bg-white p-4 space-y-3">
-                                    <div className="flex items-center justify-between gap-8">
-                                      <span className="text-xs font-medium text-slate-500">Custo do Produto</span>
-                                      <span className="text-xs font-bold text-slate-900">
-                                        {itemPricingData[item.id].cost_price ? `R$ ${itemPricingData[item.id].cost_price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}` : '-'}
-                                      </span>
-                                    </div>
-                                    <div className="flex items-center justify-between gap-8">
-                                      <span className="text-xs font-medium text-slate-500">Preço Final</span>
-                                      <span className="text-xs font-bold text-slate-900">
-                                        {itemPricingData[item.id].final_price ? `R$ ${itemPricingData[item.id].final_price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}` : '-'}
-                                      </span>
-                                    </div>
-                                    <div className="h-px bg-slate-100" />
-                                    <div className="flex items-center justify-between gap-8">
-                                      <span className="text-xs font-bold text-emerald-600">Lucro Bruto</span>
-                                      <span className="text-xs font-black text-emerald-600">
-                                        {itemPricingData[item.id].profit ? `R$ ${itemPricingData[item.id].profit.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}` : '-'}
-                                      </span>
-                                    </div>
-                                  </div>
-                                </TooltipContent>
-                              </Tooltip>
-                            ) : (
-                              <span className="text-slate-300 text-xs">—</span>
-                            )}
-                          </TableCell>
-                          <TableCell className="text-right px-6">
-                            <div className="flex items-center justify-end gap-2">
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="h-8 rounded-lg text-xs font-bold text-blue-600 bg-blue-50 border-blue-100 hover:bg-blue-100 hover:text-blue-700 transition-all border shadow-none px-4"
-                                onClick={() => {
-                                  if (tier === 'free') {
-                                    setShowUpgradeModal(true);
-                                  } else {
-                                    openPerformanceDialog(item);
-                                  }
-                                }}
-                              >
-                                Detalhes
-                              </Button>
+              <div className="space-y-4">
+                {/* Mobile View / Desktop Switcher */}
+                {/* Mobile Cards */}
+                <div className="grid grid-cols-1 md:hidden gap-4">
+                  {filteredListings.map(item => (
+                    <Card key={item.id} className="border-none shadow-md bg-white overflow-hidden rounded-2xl">
+                      <CardContent className="p-4">
+                        <div className="flex items-start gap-3">
+                          <div className="h-16 w-16 rounded-xl border border-slate-100 p-0.5 bg-white shrink-0 overflow-hidden">
+                            <img src={item.thumbnail} alt="" className="h-full w-full object-contain" />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-start justify-between gap-2">
+                              <h3 className="font-bold text-slate-900 text-sm line-clamp-2 leading-tight">{item.title}</h3>
                               <DropdownMenu>
                                 <DropdownMenuTrigger asChild>
-                                  <Button variant="ghost" size="sm" className="h-8 w-8 p-0 text-slate-400 hover:text-slate-600">
+                                  <Button variant="ghost" size="sm" className="h-8 w-8 p-0 text-slate-400">
                                     <MoreVertical className="h-4 w-4" />
                                   </Button>
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent align="end" className="w-48 rounded-xl shadow-lg border-slate-100">
-                                  <DropdownMenuItem
-                                    className="text-xs font-bold text-slate-600 focus:bg-slate-50 focus:text-blue-600 cursor-pointer py-2.5 px-3"
-                                    onClick={() => openPricingDialog(item)}
-                                  >
-                                    <DollarSign className="h-3.5 w-3.5 mr-2" />
-                                    Precificação
+                                  <DropdownMenuItem className="text-xs font-bold py-2.5" onClick={() => openPricingDialog(item)}>
+                                    <DollarSign className="h-3.5 w-3.5 mr-2" /> Precificação
                                   </DropdownMenuItem>
-                                  <DropdownMenuItem
-                                    className="text-xs font-bold text-slate-600 focus:bg-slate-50 focus:text-blue-600 cursor-pointer py-2.5 px-3"
-                                    onClick={() => window.open(item.permalink, '_blank')}
-                                  >
-                                    <ExternalLink className="h-3.5 w-3.5 mr-2" />
-                                    Ver no Mercado Livre
+                                  <DropdownMenuItem className="text-xs font-bold py-2.5" onClick={() => window.open(item.permalink, '_blank')}>
+                                    <ExternalLink className="h-3.5 w-3.5 mr-2" /> Ver no ML
                                   </DropdownMenuItem>
                                 </DropdownMenuContent>
                               </DropdownMenu>
                             </div>
-                          </TableCell>
+                            <div className="flex items-center gap-2 mt-1">
+                              {item.logistic_type === 'fulfillment' && (
+                                <Badge className="bg-emerald-500 text-white border-none text-[8px] font-black h-4 px-1">FULL</Badge>
+                              )}
+                              <span className="text-[9px] font-bold text-slate-400 uppercase">{item.id}</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-2 mt-4 pt-4 border-t border-slate-50">
+                          <div className="text-center">
+                            <p className="text-[9px] font-bold text-slate-400 uppercase tracking-tighter mb-1">Preço</p>
+                            <p className="font-bold text-slate-900 text-xs truncate">
+                              {item.price ? `R$ ${item.price.toLocaleString('pt-BR')}` : '-'}
+                            </p>
+                          </div>
+                          <div className="text-center">
+                            <p className="text-[9px] font-bold text-slate-400 uppercase tracking-tighter mb-1">Estoque</p>
+                            <p className={cn("font-bold text-xs", (item.available_quantity || 0) < 5 ? "text-red-600" : "text-slate-900")}>
+                              {item.available_quantity || 0}
+                            </p>
+                          </div>
+                          <div className="text-center">
+                            <p className="text-[9px] font-bold text-slate-400 uppercase tracking-tighter mb-1">Margem</p>
+                            {itemPricingData[item.id]?.profit_margin !== undefined ? (
+                              <Badge className={cn("text-[10px] font-black h-5 px-1.5 shadow-none", Number(itemPricingData[item.id].profit_margin) > 0 ? "bg-emerald-50 text-emerald-600" : "bg-red-50 text-red-600")}>
+                                {Number(itemPricingData[item.id].profit_margin).toFixed(1)}%
+                              </Badge>
+                            ) : <span className="text-slate-300 text-[10px]">—</span>}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 mt-3">
+                          <Button 
+                            variant="outline" 
+                            size="sm" 
+                            className="h-9 rounded-xl text-xs font-bold border-blue-100 text-blue-600"
+                            onClick={() => {
+                              if (tier === 'free') setShowUpgradeModal(true);
+                              else openPerformanceDialog(item);
+                            }}
+                          >
+                            Qualidade
+                          </Button>
+                          <Button 
+                            size="sm" 
+                            className="h-9 rounded-xl text-xs font-bold bg-blue-600"
+                            onClick={() => openPricingDialog(item)}
+                          >
+                            Precificar
+                          </Button>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  ))}
+                </div>
+
+                {/* Desktop Table View */}
+                <div className="hidden md:block bg-white rounded-2xl shadow-md border-none overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <Table>
+                      <TableHeader className="bg-slate-50/50">
+                        <TableRow className="hover:bg-transparent border-slate-100">
+                          <TableHead className="px-6 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Anúncio</TableHead>
+                          <TableHead className="text-center px-4 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Status</TableHead>
+                          <TableHead className="text-center px-4 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Qualidade</TableHead>
+                          <TableHead className="px-4 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right">Preço ML</TableHead>
+                          <TableHead className="px-4 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right">Qtd Dispo.</TableHead>
+                          <TableHead className="px-4 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right">Margem %</TableHead>
+                          <TableHead className="px-6 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right">Ações</TableHead>
                         </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
+                      </TableHeader>
+                      <TableBody>
+                        {filteredListings.map((item) => (
+                          <TableRow key={item.id} className="hover:bg-slate-50/30 transition-colors border-slate-100">
+                            <TableCell className="px-6 py-4">
+                              <div className="flex items-center gap-4">
+                                <div className="h-12 w-12 rounded-lg border border-slate-100 p-0.5 bg-white shrink-0 overflow-hidden">
+                                  <img src={item.thumbnail} alt="" className="h-full w-full object-contain" />
+                                </div>
+                                <div className="min-w-0 flex flex-col gap-0.5">
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-bold text-slate-900 text-[13px] line-clamp-1 leading-tight">{item.title}</span>
+                                    {item.logistic_type === 'fulfillment' && (
+                                      <Badge className="bg-emerald-500 text-white border-none text-[9px] font-black h-4 px-1 shadow-sm flex items-center gap-0.5 shrink-0">
+                                        <Zap className="h-2.5 w-2.5 fill-current" /> FULL
+                                      </Badge>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-1.5">
+                                    {item.catalog_listing && (
+                                      <Badge variant="secondary" className="bg-amber-50 text-amber-700 border-amber-200 text-[10px] font-bold h-5 uppercase">CATÁLOGO</Badge>
+                                    )}
+                                    <span className="text-[10px] font-bold text-slate-400 uppercase">{item.id}</span>
+                                    <span className="text-[10px] font-bold text-slate-400">•</span>
+                                    <span className="text-[10px] font-bold text-slate-400 uppercase truncate max-w-[80px]">{item.sku || 'SEM SKU'}</span>
+                                  </div>
+                                </div>
+                              </div>
+                            </TableCell>
+                            <TableCell className="text-center p-4">
+                              <Badge className={cn("rounded-md px-2 py-0.5 text-[10px] font-black uppercase border-none shadow-none", item.status === 'active' ? "bg-emerald-100 text-emerald-700" : "bg-orange-100 text-orange-700")}>
+                                {item.status === 'active' ? 'Ativo' : 'Pausado'}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className="text-center p-4">
+                              {itemScores[item.id] !== undefined ? (
+                                <Badge className={cn("text-xs font-bold shadow-none", itemScores[item.id] >= 70 ? "bg-emerald-50 text-emerald-600 border-emerald-100" : itemScores[item.id] >= 40 ? "bg-yellow-50 text-yellow-600 border-yellow-100" : "bg-red-50 text-red-600 border-red-100")}>
+                                  {itemScores[item.id]}%
+                                </Badge>
+                              ) : (itemScoreStates[item.id] === 'catalog' || itemScoreStates[item.id] === 'inactive') ? (
+                                <div className="flex justify-center"><AlertTriangle className="h-4 w-4 text-orange-400" /></div>
+                              ) : <span className="text-slate-300 text-xs">—</span>}
+                            </TableCell>
+                            <TableCell className="text-right p-4">
+                              <span className="font-bold text-slate-900 text-sm">
+                                {item.price ? `R$ ${item.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}` : '-'}
+                              </span>
+                            </TableCell>
+                            <TableCell className="text-right p-4">
+                              <div className="flex flex-col items-end">
+                                <span className={cn("font-bold text-sm", (item.available_quantity || 0) < 5 ? "text-red-600" : "text-slate-900")}>
+                                  {item.available_quantity || 0}
+                                </span>
+                              </div>
+                            </TableCell>
+                            <TableCell className="text-right p-4">
+                              {itemPricingData[item.id]?.profit_margin !== undefined ? (
+                                <Badge className={cn("text-xs font-bold shadow-none", Number(itemPricingData[item.id].profit_margin) > 0 ? "bg-emerald-50 text-emerald-600 border-emerald-100" : "bg-red-50 text-red-600 border-red-100")}>
+                                  {Number(itemPricingData[item.id].profit_margin).toFixed(2)}%
+                                </Badge>
+                              ) : <span className="text-slate-300 text-xs">—</span>}
+                            </TableCell>
+                            <TableCell className="text-right px-6 py-4">
+                              <div className="flex items-center justify-end gap-2">
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  className="h-8 rounded-lg text-xs font-bold text-blue-600 bg-blue-50 border-blue-100 hover:bg-blue-100 px-4"
+                                  onClick={() => {
+                                    if (tier === 'free') setShowUpgradeModal(true);
+                                    else openPerformanceDialog(item);
+                                  }}
+                                >
+                                  Detalhes
+                                </Button>
+                                <DropdownMenu>
+                                  <DropdownMenuTrigger asChild>
+                                    <Button variant="ghost" size="sm" className="h-8 w-8 p-0 text-slate-400">
+                                      <MoreVertical className="h-4 w-4" />
+                                    </Button>
+                                  </DropdownMenuTrigger>
+                                  <DropdownMenuContent align="end" className="w-48 rounded-xl shadow-lg">
+                                    <DropdownMenuItem className="text-xs font-bold py-2.5" onClick={() => openPricingDialog(item)}>
+                                      <DollarSign className="h-3.5 w-3.5 mr-2 text-emerald-600" /> Precificação
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem className="text-xs font-bold py-2.5" onClick={() => window.open(item.permalink, '_blank')}>
+                                      <ExternalLink className="h-3.5 w-3.5 mr-2 text-blue-600" /> Ver no ML
+                                    </DropdownMenuItem>
+                                  </DropdownMenuContent>
+                                </DropdownMenu>
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
                 </div>
               </div>
             )}
-          </div>
+          </>
+        )}
+      </div>
 
           {/* Pricing Dialog */}
           <Dialog open={pricingDialogOpen} onOpenChange={setPricingDialogOpen}>
