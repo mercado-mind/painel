@@ -61,7 +61,7 @@ export default function Support() {
     const fetchTickets = async () => {
         try {
             setLoading(true);
-            const response = await apiGet("/support/tickets");
+            const response = await apiGet("/api/support/tickets");
             setTickets(response.tickets || []);
         } catch (error) {
             console.error("Erro ao buscar tickets:", error);
@@ -99,7 +99,7 @@ export default function Support() {
                 formData.append("files", file);
             });
 
-            await apiPostMultipart("/support/tickets", formData);
+            await apiPostMultipart("/api/support/tickets", formData);
 
             toast.success("Ticket aberto com sucesso!");
             setTitle("");

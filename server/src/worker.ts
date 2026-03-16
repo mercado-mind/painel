@@ -1,7 +1,7 @@
 import dotenv from "dotenv";
 import { Worker } from "bullmq";
 import { redisConnection } from "./config/redis";
-import { clientQueue, performanceBatchQueue } from "./queues/robotQueue";
+import { getClientQueue, getPerformanceBatchQueue } from "./queues/robotQueue";
 import { MLRobotService } from "./services/mlRobotService";
 import { logSystemEvent } from "./utils/logger";
 
@@ -75,8 +75,8 @@ async function runWorker() {
     const resetIdleTimeout = () => {
         if (idleTimeout) clearTimeout(idleTimeout);
         idleTimeout = setTimeout(async () => {
-            const clientJobs = await clientQueue.getWaitingCount();
-            const perfJobs = await performanceBatchQueue.getWaitingCount();
+        const clientJobs = await getClientQueue().getWaitingCount();
+        const perfJobs = await getPerformanceBatchQueue().getWaitingCount();
             
             if (clientJobs === 0 && perfJobs === 0) {
                 console.log("💤 [WORKER] Filas vazias por 30s. Encerrando worker para economizar recursos.");

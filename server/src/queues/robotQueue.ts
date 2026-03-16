@@ -1,30 +1,47 @@
 import { Queue } from "bullmq";
 import { redisConnection } from "../config/redis";
 
-// Fila para auditoria geral do cliente (Moderação, Preços, etc)
-export const clientQueue = new Queue('client-audit-queue', {
-    connection: redisConnection,
-    defaultJobOptions: {
-        attempts: 3,
-        backoff: {
-            type: 'exponential',
-            delay: 5000,
-        },
-        removeOnComplete: true,
-    }
-});
+let _clientQueue: Queue | null = null;
+let _performanceBatchQueue: Queue | null = null;
 
-// Fila para processar lotes de performance (Saúde dos anúncios em massa)
-// RATE LIMIT: máximo 3 jobs simultâneos globalmente entre TODOS os workers
-// Isso garante no máximo 3 × 5 = 15 chamadas simultâneas ao ML (seguro)
-export const performanceBatchQueue = new Queue('performance-batch-queue', {
-    connection: redisConnection,
-    defaultJobOptions: {
-        attempts: 2,
-        backoff: {
-            type: 'fixed',
-            delay: 10000,
-        },
-        removeOnComplete: true,
+/**
+ * Retorna a fila de auditoria de clientes.
+ * A conexão com o Redis só é aberta na primeira vez que esta função é chamada.
+ */
+export const getClientQueue = () => {
+    if (!_clientQueue) {
+        _clientQueue = new Queue('client-audit-queue', {
+            connection: redisConnection,
+            defaultJobOptions: {
+                attempts: 3,
+                backoff: {
+                    type: 'exponential',
+                    delay: 5000,
+                },
+                removeOnComplete: true,
+            }
+        });
     }
-});
+    return _clientQueue;
+};
+
+/**
+ * Retorna a fila de lotes de performance.
+ * A conexão com o Redis só é aberta na primeira vez que esta função é chamada.
+ */
+export const getPerformanceBatchQueue = () => {
+    if (!_performanceBatchQueue) {
+        _performanceBatchQueue = new Queue('performance-batch-queue', {
+            connection: redisConnection,
+            defaultJobOptions: {
+                attempts: 2,
+                backoff: {
+                    type: 'fixed',
+                    delay: 10000,
+                },
+                removeOnComplete: true,
+            }
+        });
+    }
+    return _performanceBatchQueue;
+};

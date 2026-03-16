@@ -2,7 +2,7 @@ import { supabase } from "../config/supabase";
 import { MLTokenService } from "./mlTokenService";
 import { ClickUpService, ClickUpTask } from "./clickupService";
 import { logSystemEvent } from "../utils/logger";
-import { clientQueue, performanceBatchQueue } from "../queues/robotQueue";
+import { getClientQueue, getPerformanceBatchQueue } from "../queues/robotQueue";
 import axios from "axios";
 
 export interface RobotScanResult {
@@ -118,7 +118,7 @@ export class MLRobotService {
                 continue;
             }
 
-            await clientQueue.add(`audit-${account.owner_id}`, { 
+            await getClientQueue().add(`audit-${account.owner_id}`, { 
                 ownerId: account.owner_id 
             });
             enqueuedCount++;
@@ -402,7 +402,7 @@ export class MLRobotService {
                 const batchSize = 50;
                 for (let i = 0; i < allItemIds.length; i += batchSize) {
                     const batch = allItemIds.slice(i, i + batchSize);
-                    await performanceBatchQueue.add(`perf-${ownerId}-${i}`, {
+                    await getPerformanceBatchQueue().add(`perf-${ownerId}-${i}`, {
                         ownerId,
                         itemIds: batch
                     });
