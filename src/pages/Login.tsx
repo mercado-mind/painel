@@ -10,6 +10,7 @@ type AuthView = "login" | "register";
 
 export default function Login() {
   const [view, setView] = useState<AuthView>("login");
+  const [regSuccess, setRegSuccess] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
@@ -115,8 +116,43 @@ export default function Login() {
     }
   };
 
+  const handleNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    // Remove números do nome
+    const value = e.target.value.replace(/[0-9]/g, "");
+    setName(value);
+  };
+
+  const handlePhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    // Remove tudo que não for número
+    let value = e.target.value.replace(/\D/g, "");
+    
+    // Limita a 11 dígitos
+    if (value.length > 11) value = value.slice(0, 11);
+
+    // Aplica máscara (00) 00000-0000
+    if (value.length > 10) {
+      value = value.replace(/^(\d{2})(\d{5})(\d{4}).*/, "($1) $2-$3");
+    } else if (value.length > 5) {
+      value = value.replace(/^(\d{2})(\d{4})(\d{0,4}).*/, "($1) $2-$3");
+    } else if (value.length > 2) {
+      value = value.replace(/^(\d{2})(\d{0,5}).*/, "($1) $2");
+    } else {
+      value = value.replace(/^(\d*)/, "($1");
+    }
+    
+    setPhone(value);
+  };
+
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
+    
+    // Validação extra antes de enviar
+    const cleanPhone = phone.replace(/\D/g, "");
+    if (cleanPhone.length < 10) {
+      toast.error("Por favor, insira um WhatsApp válido.");
+      return;
+    }
+
     setLoading(true);
 
     try {
@@ -126,19 +162,31 @@ export default function Login() {
         headers: {
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify({ email, password, name, phone })
+        body: JSON.stringify({ email, password, name, phone: cleanPhone })
       });
 
       const data = await response.json();
 
       if (!response.ok) {
+        // Se o erro for de usuário já existente, mostramos a mensagem amigável do backend
+        if (data.message && response.status === 400) {
+           toast.error(data.error, {
+             description: data.message,
+             duration: 6000
+           });
+           return;
+        }
         const error: any = new Error(data.error || "Erro ao realizar cadastro");
         error.status = response.status;
         throw error;
       }
 
-      toast.success(data.message || "Cadastro realizado com sucesso!");
-      setView("login");
+      // Sucesso no cadastro
+      setRegSuccess(true);
+      toast.success("Conta criada com sucesso!", {
+        description: "Verifique seu e-mail agora mesmo.",
+        duration: 8000
+      });
 
     } catch (error: any) {
       if (error.status === 429) {
@@ -266,7 +314,55 @@ export default function Login() {
         </div>
 
         <div className="w-full max-w-[440px]">
-          {view === "login" ? (
+          {regSuccess ? (
+            <div className="animate-in fade-in slide-in-from-top-4 duration-700">
+              <div className="mb-10 text-center lg:text-left">
+                <Button
+                  variant="ghost"
+                  className="w-fit -ml-2 text-slate-400 hover:text-slate-900 font-bold gap-2 hover:bg-slate-50 rounded-xl mb-6"
+                  onClick={() => { setView("login"); setRegSuccess(false); }}
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                  Voltar
+                </Button>
+                <div className="flex flex-col items-center lg:items-start">
+                    <div className="h-20 w-20 bg-emerald-50 rounded-full flex items-center justify-center mb-6 animate-bounce shadow-inner">
+                        <Mail className="h-10 w-10 text-emerald-500" />
+                    </div>
+                    <h2 className="text-4xl font-black text-slate-900 tracking-tight">Verifique seu E-mail</h2>
+                    <p className="text-slate-600 font-medium mt-4 leading-relaxed">
+                        Um e-mail de confirmação foi enviado para <span className="text-blue-600 font-bold">{email}</span>.
+                    </p>
+                </div>
+              </div>
+
+              <div className="bg-blue-50/50 border border-blue-100 p-8 rounded-[2rem] space-y-4">
+                <div className="flex gap-4">
+                    <div className="h-6 w-6 mt-1 flex-shrink-0 bg-blue-500 rounded-full flex items-center justify-center text-white text-[10px] font-bold">1</div>
+                    <p className="text-slate-700 text-sm font-medium">Acesse sua caixa de entrada (ou spam)</p>
+                </div>
+                <div className="flex gap-4">
+                    <div className="h-6 w-6 mt-1 flex-shrink-0 bg-blue-500 rounded-full flex items-center justify-center text-white text-[10px] font-bold">2</div>
+                    <p className="text-slate-700 text-sm font-medium">Clique no botão <span className="font-bold">"Confirmar E-mail"</span></p>
+                </div>
+                <div className="flex gap-4">
+                    <div className="h-6 w-6 mt-1 flex-shrink-0 bg-blue-500 rounded-full flex items-center justify-center text-white text-[10px] font-bold">3</div>
+                    <p className="text-slate-700 text-sm font-medium">Você será redirecionado para o painel</p>
+                </div>
+              </div>
+
+              <div className="mt-10 space-y-4 text-center">
+                <Button 
+                    variant="link" 
+                    className="text-blue-600 font-bold block mx-auto py-1 px-4 hover:bg-blue-50 rounded-[1.25rem] transition-all"
+                    onClick={() => { setView("login"); setRegSuccess(false); }}
+                >
+                    Ir para tela de login
+                </Button>
+                <p className="text-xs text-slate-400 font-medium">Não recebeu? Verifique a pasta de lixo eletrônico.</p>
+              </div>
+            </div>
+          ) : view === "login" ? (
             <div className="animate-in fade-in slide-in-from-bottom-4 duration-700">
               <div className="mb-10 text-center lg:text-left">
                 <h2 className="text-4xl font-black text-slate-900 tracking-tight">Login</h2>
@@ -388,7 +484,7 @@ export default function Login() {
                       <Input
                         type="text"
                         value={name}
-                        onChange={(e) => setName(e.target.value)}
+                        onChange={handleNameChange}
                         placeholder="Nome Sobrenome"
                         className="pl-12 h-13 bg-slate-50 border-slate-200 focus:bg-white focus:ring-4 focus:ring-blue-100/5 rounded-2xl transition-all"
                         required
@@ -406,7 +502,7 @@ export default function Login() {
                       <Input
                         type="tel"
                         value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
+                        onChange={handlePhoneChange}
                         placeholder="(00) 00000-0000"
                         className="pl-12 h-13 bg-slate-50 border-slate-200 focus:bg-white focus:ring-4 focus:ring-blue-100/5 rounded-2xl transition-all"
                         required

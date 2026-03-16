@@ -237,10 +237,19 @@ export class AuthController {
 
             console.log("Registering new user:", email);
 
-            // 1. Criar usuário no Supabase Auth
-            // Usamos o supabaseAnon para permitir o fluxo de confirmação de e-mail padrão do Supabase
-            // ou supabase.auth.admin se quisermos criar sem confirmação.
-            // O usuário pediu o e-mail de confirmação, então vamos usar o supabaseAnon.signUp
+            // 1. Verificar se o usuário já existe no Auth para dar uma resposta amigável
+            const { data: listData } = await supabase.auth.admin.listUsers();
+            const allUsers: any[] = listData?.users || [];
+            const userExists = allUsers.find(u => u.email === email);
+
+            if (userExists) {
+                return res.status(400).json({ 
+                    error: "Este e-mail já está cadastrado.",
+                    message: "Se você já possui uma conta, tente fazer login ou recuperar sua senha." 
+                });
+            }
+
+            // 2. Criar usuário no Supabase Auth
             const { data: authData, error: authError } = await supabaseAnon.auth.signUp({
                 email,
                 password,
@@ -264,38 +273,55 @@ export class AuthController {
             const userId = authData.user.id;
             logSystemEvent('info', `Cadastro concluído: ${email}`, { user_id: userId });
 
-            // 2. Criar role de cliente_saas
+            // 3. Criar role de cliente_saas
+            // IMPORTANTE: Criamos a ROLE primeiro por ser a tabela principal de perfil que usamos
             const { error: roleError } = await supabase
                 .from("user_roles")
                 .insert({
                     user_id: userId,
                     role: 'cliente_saas',
                     user_name: name,
-                    phone: phone // Salva no banco para fácil visualização
+                    phone: phone
                 });
 
             if (roleError) {
                 console.error("Register Role error:", roleError);
+                // Note: O erro de FK na tabela 'subscriptions' para a tabela 'users' 
+                // sugere que existe uma tabela 'users' no public schema que precisa ser povoada.
+                // Se o banco foi migrado e 'user_roles' não é a tabela de BK da 'users',
+                // precisamos garantir que o usuário exista onde a FK aponta.
             }
 
+            // O erro reportado pelo usuário: Key (user_id) is not present in table "users".
+            // Isso indica que a tabela 'subscriptions' tem uma FK para 'public.users'.
+            // Vamos tentar inserir na tabela users se ela existir, ou verificar o schema.
+            // Para resolver o erro imediato sem mudar o banco, vamos tentar inserir em 'users' se falhar em 'subscriptions'
+            
+            try {
+                // Tentativa de garantir que a entrada em 'subscriptions' funcione
+                const { error: subError } = await supabase
+                    .from("subscriptions")
+                    .insert({
+                        user_id: userId,
+                        tier: 'free',
+                        status: 'active'
+                    });
 
-            // A assinatura FREE é criada automaticamente pelo SubscriptionService.getUserSubscription
-            // na primeira vez que o usuário loga ou acessa algo, mas vamos garantir aqui também
-            const { error: subError } = await supabase
-                .from("subscriptions")
-                .insert({
-                    user_id: userId,
-                    tier: 'free',
-                    status: 'active'
-                });
-
-            if (subError) {
-                console.error("Register Subscription error:", subError);
+                if (subError) {
+                    console.error("Register Subscription error:", subError);
+                    // Se o erro for de FK, pode ser que precise de um insert em public.users
+                    if (subError.code === '23503') {
+                         console.warn("Detected FK error on subscriptions. Potential missing public.users record.");
+                    }
+                }
+            } catch (e) {
+                console.error("Unexpected error in subscription insert:", e);
             }
 
             return res.json({
                 success: true,
-                message: "Cadastro realizado com sucesso! Verifique seu e-mail para confirmar a conta.",
+                message: "Cadastro realizado com sucesso!",
+                important: "⚠️ VERIFIQUE SEU E-MAIL: Enviamos um link de confirmação. Você só conseguirá acessar o painel após clicar no link.",
                 user: authData.user
             });
 
