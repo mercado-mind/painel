@@ -48,6 +48,7 @@ export class LogsController {
     async deleteAllLogs(req: AuthenticatedRequest, res: Response) {
         try {
             const user = req.user;
+            const days = req.query.days; // opcional: 7, 15, 30 ou 'all'
 
             if (!user) {
                 return res.status(401).json({ error: 'Unauthorized' });
@@ -64,28 +65,129 @@ export class LogsController {
                 return res.status(403).json({ error: 'Forbidden: Admin role required' });
             }
 
-            console.log("Deleting all logs...");
+            let query = supabase.from('system_logs').delete();
 
-            // Delete all logs
-            const { error: deleteError } = await supabase
-                .from('system_logs')
-                .delete()
-                .neq('id', '0'); // Delete all
+            if (days && days !== 'all') {
+                const date = new Date();
+                date.setDate(date.getDate() - Number(days));
+                query = query.lt('created_at', date.toISOString());
+                console.log(`Deleting system logs older than ${days} days...`);
+            } else {
+                query = query.neq('id', '0');
+                console.log("Deleting all system logs...");
+            }
+
+            const { error: deleteError } = await query;
 
             if (deleteError) {
-                console.error("Error deleting logs:", deleteError);
+                console.error("Error deleting system logs:", deleteError);
                 throw deleteError;
             }
 
-            console.log("All logs deleted successfully");
-
             return res.json({
                 success: true,
-                message: 'Todos os logs foram removidos com sucesso'
+                message: days && days !== 'all' 
+                    ? `Logs do sistema com mais de ${days} dias removidos` 
+                    : 'Todos os logs do sistema foram removidios com sucesso'
             });
 
         } catch (error: any) {
             console.error("=== ERROR IN DELETE-LOGS ===");
+            console.error(error);
+            return res.status(500).json({ error: error.message || "Erro interno do servidor" });
+        }
+    }
+
+    // GET /api/logs/actions
+    async getActionLogs(req: AuthenticatedRequest, res: Response) {
+        try {
+            const user = req.user;
+
+            if (!user) {
+                return res.status(401).json({ error: 'Unauthorized' });
+            }
+
+            // Validate user has admin or funcionario role
+            const { data: userRoleData, error: userRoleError } = await supabase
+                .from('user_roles')
+                .select('role')
+                .eq('user_id', user.id)
+                .single();
+
+            if (userRoleError || !userRoleData || !['admin', 'funcionario'].includes(userRoleData.role)) {
+                return res.status(403).json({ error: 'Forbidden: Admin or Funcionário role required' });
+            }
+
+            // Get action logs ordered by created_at descending
+            const { data: logs, error: logsError } = await supabase
+                .from('action_logs')
+                .select('*')
+                .order('created_at', { ascending: false })
+                .limit(200);
+
+            if (logsError) {
+                console.error("Error fetching action logs:", logsError);
+                throw logsError;
+            }
+
+            return res.json({ logs: logs || [] });
+
+        } catch (error: any) {
+            console.error("=== ERROR IN GET-ACTION-LOGS ===");
+            console.error(error);
+            return res.status(500).json({ error: error.message || "Erro interno do servidor" });
+        }
+    }
+
+    // DELETE /api/logs/actions
+    async deleteActionLogs(req: AuthenticatedRequest, res: Response) {
+        try {
+            const user = req.user;
+            const days = req.query.days; // opcional: 7, 15, 30 ou 'all'
+
+            if (!user) {
+                return res.status(401).json({ error: 'Unauthorized' });
+            }
+
+            // Validate user has admin or funcionario role
+            const { data: userRoleData, error: userRoleError } = await supabase
+                .from('user_roles')
+                .select('role')
+                .eq('user_id', user.id)
+                .single();
+
+            if (userRoleError || !userRoleData || !['admin', 'funcionario'].includes(userRoleData.role)) {
+                return res.status(403).json({ error: 'Forbidden: Admin or Funcionário role required' });
+            }
+
+            let query = supabase.from('action_logs').delete();
+
+            if (days && days !== 'all') {
+                const date = new Date();
+                date.setDate(date.getDate() - Number(days));
+                query = query.lt('created_at', date.toISOString());
+                console.log(`Deleting action logs older than ${days} days (before ${date.toISOString()})...`);
+            } else {
+                query = query.neq('id', '00000000-0000-0000-0000-000000000000');
+                console.log("Deleting all action logs...");
+            }
+
+            const { error: deleteError } = await query;
+
+            if (deleteError) {
+                console.error("Error deleting action logs:", deleteError);
+                throw deleteError;
+            }
+
+            return res.json({
+                success: true,
+                message: days && days !== 'all' 
+                    ? `Logs com mais de ${days} dias foram removidos` 
+                    : 'Todos os logs de ações foram removidos com sucesso'
+            });
+
+        } catch (error: any) {
+            console.error("=== ERROR IN DELETE-ACTION-LOGS ===");
             console.error(error);
             return res.status(500).json({ error: error.message || "Erro interno do servidor" });
         }

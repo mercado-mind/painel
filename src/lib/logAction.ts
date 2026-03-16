@@ -8,7 +8,7 @@ export interface LogActionParams {
 
 export async function logAction(params: LogActionParams): Promise<void> {
     try {
-        await apiPost('/api/logs', params);
+        await apiPost('/api/logs/actions', params);
     } catch (error) {
         console.error('Error logging action:', error);
         // Don't throw - logging should not break the main flow

@@ -59,7 +59,7 @@ export default function Log() {
   const loadLogs = async () => {
     try {
       setLoading(true);
-      const data = await apiRequest("/api/logs");
+      const data = await apiRequest("/api/logs/actions");
 
       setLogs(data.logs || []);
       setFilteredLogs(data.logs || []);
@@ -75,11 +75,11 @@ export default function Log() {
     }
   };
 
-  const handleDeleteAllLogs = async () => {
-    if (userRole !== "admin") {
+  const handleDeleteLogsByPeriod = async (period: string) => {
+    if (authRole !== "admin" && authRole !== "funcionario") {
       toast({
         title: "Acesso negado",
-        description: "Apenas administradores podem deletar logs",
+        description: "Você não tem permissão para deletar logs",
         variant: "destructive",
       });
       return;
@@ -87,16 +87,17 @@ export default function Log() {
 
     try {
       setDeletingAll(true);
-      const data = await apiDelete('/api/logs');
+      const url = period === 'all' ? '/api/logs/actions?days=all' : `/api/logs/actions?days=${period}`;
+      const data = await apiDelete(url);
 
       if (data.error) throw new Error(data.error);
 
       toast({
         title: "Logs deletados",
-        description: "Todos os logs foram removidos com sucesso",
+        description: data.message || "Logs removidos com sucesso",
       });
 
-      setLogs([]);
+      loadLogs();
       setDeleteDialogOpen(false);
     } catch (error: any) {
       console.error("Error deleting logs:", error);
@@ -197,14 +198,46 @@ export default function Log() {
               Acompanhe todas as ações realizadas no sistema
             </p>
           </div>
-          {userRole === "admin" && logs.length > 0 && (
-            <Button
-              variant="destructive"
-              onClick={() => setDeleteDialogOpen(true)}
-            >
-              <Trash2 className="h-4 w-4 mr-2" />
-              Limpar Todos os Logs
-            </Button>
+          {(authRole === "admin" || authRole === "funcionario") && logs.length > 0 && (
+            <div className="flex gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => handleDeleteLogsByPeriod("7")}
+                disabled={deletingAll}
+                className="text-xs"
+              >
+                Limpar +7 dias
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => handleDeleteLogsByPeriod("15")}
+                disabled={deletingAll}
+                className="text-xs"
+              >
+                Limpar +15 dias
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => handleDeleteLogsByPeriod("30")}
+                disabled={deletingAll}
+                className="text-xs"
+              >
+                Limpar +30 dias
+              </Button>
+              <Button
+                variant="destructive"
+                size="sm"
+                onClick={() => setDeleteDialogOpen(true)}
+                disabled={deletingAll}
+                className="text-xs"
+              >
+                <Trash2 className="h-3.5 w-3.5 mr-1" />
+                Limpar Tudo
+              </Button>
+            </div>
           )}
         </div>
 
@@ -313,7 +346,7 @@ export default function Log() {
                         </span>
                       </div>
                       <CardTitle className="text-base">
-                        Ação realizada por: {log.user_name}
+                        Ação realizada por: {log.user_name || 'Sistema'}
                       </CardTitle>
                     </div>
                   </div>
@@ -338,7 +371,7 @@ export default function Log() {
           <AlertDialogFooter>
             <AlertDialogCancel>Cancelar</AlertDialogCancel>
             <AlertDialogAction
-              onClick={handleDeleteAllLogs}
+              onClick={() => handleDeleteLogsByPeriod("all")}
               disabled={deletingAll}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >

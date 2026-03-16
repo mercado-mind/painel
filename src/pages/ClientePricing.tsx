@@ -341,7 +341,7 @@ export default function ClientePricing() {
     try {
       if (!linkedOwnerId || !roleData) return;
 
-      await apiPost('/api/logs', {
+      await apiPost('/api/logs/actions', {
         owner_id: linkedOwnerId,
         user_name: roleData.user_name || 'Usuário',
         action_type: actionType,

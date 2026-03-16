@@ -6,8 +6,13 @@ const router = Router();
 const logsController = new LogsController();
 
 // All routes require authentication
+// System logs
 router.get("/", authenticateUser, logsController.getLogs.bind(logsController));
-router.post("/", authenticateUser, logsController.createLog.bind(logsController));
 router.delete("/", authenticateUser, logsController.deleteAllLogs.bind(logsController));
+
+// Action logs
+router.get("/actions", authenticateUser, logsController.getActionLogs.bind(logsController));
+router.post("/actions", authenticateUser, logsController.createLog.bind(logsController));
+router.delete("/actions", authenticateUser, logsController.deleteActionLogs.bind(logsController));
 
 export default router;
