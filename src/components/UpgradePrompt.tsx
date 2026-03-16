@@ -24,7 +24,7 @@ export function UpgradeModal({ open, onClose, feature }: UpgradeModalProps) {
                         <Sparkles className="h-8 w-8 text-white" />
                     </div>
                     <DialogTitle className="text-xl font-black text-slate-900">
-                        Desbloqueie o Mercado Mind Pro
+                        Desbloqueie o Plano Pro
                     </DialogTitle>
                     <DialogDescription className="text-sm text-slate-500 mt-1">
                         {feature

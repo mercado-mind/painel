@@ -1,11 +1,10 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
-import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
-import { Eye, EyeOff, Lock, Mail, Loader2, User, Phone, ArrowLeft } from "lucide-react";
+import { Eye, EyeOff, Lock, Mail, Loader2, User, Phone, ArrowLeft, TrendingUp, Calculator, BarChart3, CheckCircle2 } from "lucide-react";
 
 type AuthView = "login" | "register";
 
@@ -79,7 +78,6 @@ export default function Login() {
 
       if (data.session) {
         setStatusText("Carregando perfil...");
-        // Use o login do context para atualizar o estado global IMEDIATAMENTE
         login({
           session: data.session,
           user: data.user,
@@ -88,9 +86,7 @@ export default function Login() {
       }
 
       const roleData = data.roleData;
-
       setStatusText("Iniciando painel...");
-      // Delay pequeno para garantir que o AuthProvider pegue o localStorage antes da navegação
       await new Promise(resolve => setTimeout(resolve, 800));
 
       const role = roleData?.role;
@@ -100,19 +96,16 @@ export default function Login() {
       } else if (role === "funcionario") {
         navigate("/", { replace: true });
       } else if (role === "cliente" || role === "cliente_saas") {
-        // Se for cliente, tenta já salvar o ID dele como selecionado se ele não tiver nada selecionado
         const ownerId = roleData?.linked_owner_id || data.user.id;
         if (!localStorage.getItem('selected_owner_id')) {
           localStorage.setItem('selected_owner_id', ownerId);
         }
         navigate("/pricing", { replace: true });
       } else {
-        console.warn("Usuário logado sem role definida ou desconhecida:", role);
         navigate("/", { replace: true });
       }
 
     } catch (error: any) {
-      console.error("Erro no login:", error);
       if (error.status === 429) {
         toast.info("Aguarde um momento. Muitas tentativas de login. Por favor, tente novamente em 1 minuto.");
       } else {
@@ -128,7 +121,6 @@ export default function Login() {
 
     try {
       const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
-
       const response = await fetch(`${apiUrl}/api/auth/register`, {
         method: 'POST',
         headers: {
@@ -160,70 +152,175 @@ export default function Login() {
   };
 
   return (
-    <div className="min-h-screen w-full flex items-center justify-center bg-[#F8FAFC] relative overflow-hidden font-sans text-slate-900">
-      {/* Background decoration */}
-      <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] bg-blue-500/5 rounded-full blur-[120px] pointer-events-none" />
-      <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] bg-indigo-500/5 rounded-full blur-[120px] pointer-events-none" />
-      <div className="absolute top-[20%] right-[10%] w-[20%] h-[20%] bg-purple-500/5 rounded-full blur-[100px] pointer-events-none" />
+    <div className="min-h-screen w-full flex flex-col lg:flex-row bg-white lg:bg-[#F8FAFC] font-sans selection:bg-blue-100 selection:text-blue-900">
 
-      <div className="w-full max-w-[420px] px-6 relative z-10 py-8">
-        <div className="flex flex-col items-center mb-6">
-          <div className="h-14 w-14 p-3 bg-white rounded-2xl shadow-xl shadow-blue-500/10 mb-4 flex items-center justify-center border border-white/50">
-            <img src="/favicon.png" alt="Mercado Mind Logo" className="w-full h-full object-contain" />
+      {/* Left Side: Marketing & Benefits */}
+      <div className="hidden lg:flex lg:w-1/2 relative overflow-hidden bg-[#124675] p-16 flex-col justify-between">
+        {/* Animated Background Elements */}
+        <div className="absolute top-[-20%] right-[-10%] w-[70%] h-[70%] bg-blue-500/20 rounded-full blur-[140px] animate-pulse" />
+        <div className="absolute bottom-[0%] left-[-10%] w-[50%] h-[50%] bg-indigo-500/10 rounded-full blur-[120px]" />
+
+        {/* Premium Mockup Elements (CSS Only) */}
+        <div className="absolute top-0 left-0 w-full h-full pointer-events-none">
+          {/* Margins Mockup */}
+          <div className="absolute top-[25%] right-[15%] w-48 bg-white/10 backdrop-blur-xl rounded-2xl border border-white/20 p-5 shadow-2xl animate-float group hover:bg-white/15 transition-colors duration-500">
+            <div className="flex items-center justify-between mb-4">
+              <div className="h-8 w-8 rounded-lg bg-emerald-500/20 flex items-center justify-center">
+                <TrendingUp className="h-4 w-4 text-emerald-400" />
+              </div>
+              <div className="px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20">
+                <span className="text-[10px] font-bold text-emerald-400">MARGEM REAL</span>
+              </div>
+            </div>
+            <div className="space-y-2">
+              <div className="h-2 w-24 bg-white/20 rounded-full" />
+              <div className="h-4 w-12 bg-white/60 rounded-full font-bold text-white text-xs flex items-center justify-center">32%</div>
+            </div>
           </div>
-          <h1 className="text-2xl font-black tracking-tight text-[#124675]">
-            Mercado <span className="text-blue-500">Mind</span>
+
+          {/* Pricing Mockup */}
+          <div className="absolute bottom-[20%] right-[10%] w-56 bg-white/5 backdrop-blur-lg rounded-3xl border border-white/10 p-6 shadow-2xl animate-float-delayed">
+            <div className="flex items-center gap-3 mb-4">
+              <div className="h-10 w-10 rounded-xl bg-blue-500/20 flex items-center justify-center">
+                <Calculator className="h-5 w-5 text-blue-300" />
+              </div>
+              <div className="h-2 w-20 bg-white/20 rounded-full" />
+            </div>
+            <div className="space-y-3">
+              <div className="flex justify-between items-center">
+                <div className="h-1.5 w-12 bg-white/10 rounded-full" />
+                <div className="h-1.5 w-8 bg-white/30 rounded-full" />
+              </div>
+              <div className="flex justify-between items-center">
+                <div className="h-1.5 w-16 bg-white/10 rounded-full" />
+                <div className="h-1.5 w-10 bg-white/30 rounded-full" />
+              </div>
+              <div className="pt-2 border-t border-white/10 flex justify-between">
+                <div className="h-2 w-14 bg-blue-400/40 rounded-full" />
+                <div className="h-2 w-10 bg-blue-300/80 rounded-full" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="relative z-10 w-full">
+          <div className="flex items-center gap-4 mb-20 group cursor-default">
+            <div className="h-12 w-12 p-1 flex items-center justify-center transition-all duration-500 group-hover:rotate-6 group-hover:scale-110">
+              <img src="/favicon.png" alt="Logo" className="w-full h-full object-contain" />
+            </div>
+            <div>
+              <h1 className="text-2xl font-black tracking-tight text-white uppercase leading-none">
+                Mercado <span className="text-blue-400">Mind</span>
+              </h1>
+              <p className="text-[10px] font-bold text-blue-400/60 uppercase tracking-[0.2em] mt-1">Inteligência Estratégica</p>
+            </div>
+          </div>
+
+          <div className="max-w-xl space-y-8">
+            <h2 className="text-5xl xl:text-6xl font-extrabold text-white leading-[1.1] tracking-tight">
+              A inteligência que seu <span className="relative inline-block">
+                <span className="relative z-10 text-transparent bg-clip-text bg-gradient-to-r from-blue-300 to-indigo-200">e-commerce</span>
+                <span className="absolute bottom-2 left-0 w-full h-3 bg-blue-500/20 -z-0 rounded-full blur-[2px]" />
+              </span> precisa.
+            </h2>
+            <p className="text-xl text-blue-100/70 font-medium max-w-md leading-relaxed">
+              Poupe horas de trabalho manual e tenha controle total sobre seus anúncios no Mercado Livre.
+            </p>
+          </div>
+        </div>
+
+        <div className="relative z-10 grid grid-cols-1 gap-6 max-w-lg">
+          <div className="flex items-center gap-5 p-2 transition-all duration-300 hover:translate-x-2">
+            <div className="p-3 bg-blue-500/10 rounded-xl text-blue-300 border border-white/5">
+              <Calculator className="h-6 w-6" />
+            </div>
+            <div>
+              <h3 className="font-bold text-white text-lg">Precifique sem Erros</h3>
+              <p className="text-sm text-blue-200/50">Custo, frete, comissões e taxas em um só lugar.</p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-5 p-2 transition-all duration-300 hover:translate-x-2">
+            <div className="p-3 bg-emerald-500/10 rounded-xl text-emerald-400 border border-white/5">
+              <TrendingUp className="h-6 w-6" />
+            </div>
+            <div>
+              <h3 className="font-bold text-white text-lg">Margens em Tempo Real</h3>
+              <p className="text-sm text-blue-200/50">Saiba exatamente quanto lucra em cada venda.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Right Side: Auth Forms */}
+      <div className="flex-1 flex flex-col justify-center items-center px-6 py-12 lg:px-24 bg-white relative">
+        {/* Mobile Header */}
+        <div className="lg:hidden flex flex-col items-center mb-12">
+          <div className="h-16 w-16 p-1 flex items-center justify-center mb-5">
+            <img src="/favicon.png" alt="Logo" className="w-full h-full object-contain" />
+          </div>
+          <p className="text-blue-600 text-xs font-black uppercase tracking-[0.3em] mb-1">Mercado Mind</p>
+          <h1 className="text-3xl font-black tracking-tight text-slate-900">
+            Bem-vindo
           </h1>
         </div>
 
-        <div className="bg-white/80 backdrop-blur-xl border border-white p-6 rounded-[1.5rem] shadow-2xl shadow-blue-900/5 overflow-hidden transition-all duration-500 min-h-[440px]">
+        <div className="w-full max-w-[440px]">
           {view === "login" ? (
-            <div key="login" className="animate-in fade-in slide-in-from-left duration-500 h-full flex flex-col">
-              <div className="mb-6">
-                <h2 className="text-lg font-bold text-slate-900">Bem-vindo</h2>
-                <p className="text-sm text-slate-500">Insira suas credenciais para acessar</p>
+            <div className="animate-in fade-in slide-in-from-bottom-4 duration-700">
+              <div className="mb-10 text-center lg:text-left">
+                <h2 className="text-4xl font-black text-slate-900 tracking-tight">Login</h2>
+                <p className="text-slate-500 font-medium mt-2">Identifique-se para continuar ao seu painel</p>
               </div>
 
-              <form onSubmit={handleLogin} className="space-y-4 flex-1">
-                <div className="space-y-1.5">
-                  <label htmlFor="email" className="text-xs font-bold uppercase tracking-wider text-slate-400 ml-1">E-mail</label>
+              <form onSubmit={handleLogin} className="space-y-6">
+                <div className="space-y-2">
+                  <label className="text-[13px] font-bold text-slate-500 ml-1 uppercase tracking-wider">E-mail</label>
                   <div className="relative group">
-                    <div className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-blue-500 transition-colors">
+                    <div className="absolute left-5 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-blue-600 transition-colors">
                       <Mail className="h-5 w-5" />
                     </div>
                     <Input
-                      id="email"
                       type="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder="exemplo@mercado.com"
-                      className="pl-12 h-11 bg-slate-50/50 border-slate-200 rounded-xl focus:ring-blue-500 focus:border-blue-500 transition-all text-slate-900 placeholder:text-slate-400"
+                      placeholder="Ex: seu@email.com"
+                      className="pl-13 h-14 bg-slate-50 border-slate-200 focus:bg-white focus:ring-4 focus:ring-blue-500/5 focus:border-blue-500 transition-all font-medium text-slate-900 rounded-[1.25rem]"
                       required
                       disabled={loading}
                     />
                   </div>
                 </div>
 
-                <div className="space-y-1.5">
-                  <label htmlFor="password" className="text-xs font-bold uppercase tracking-wider text-slate-400 ml-1">Senha</label>
+                <div className="space-y-2">
+                  <div className="flex justify-between items-center px-1">
+                    <label className="text-[13px] font-bold text-slate-500 uppercase tracking-wider">Senha</label>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/forgot-password')}
+                      className="text-xs font-bold text-blue-600 hover:text-blue-700 hover:underline underline-offset-4 transition-all"
+                      disabled={loading}
+                    >
+                      Esqueceu sua senha?
+                    </button>
+                  </div>
                   <div className="relative group">
-                    <div className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-blue-500 transition-colors">
+                    <div className="absolute left-5 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-blue-600 transition-colors">
                       <Lock className="h-5 w-5" />
                     </div>
                     <Input
-                      id="password"
                       type={showPassword ? "text" : "password"}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="••••••••"
-                      className="pl-12 pr-12 h-11 bg-slate-50/50 border-slate-200 rounded-xl focus:ring-blue-500 focus:border-blue-500 transition-all text-slate-900 placeholder:text-slate-400"
+                      className="pl-13 pr-13 h-14 bg-slate-50 border-slate-200 focus:bg-white focus:ring-4 focus:ring-blue-500/5 focus:border-blue-500 transition-all font-medium text-slate-900 rounded-[1.25rem]"
                       required
                       disabled={loading}
                     />
                     <button
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors focus:outline-none"
+                      className="absolute right-5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors focus:outline-none"
                       disabled={loading}
                     >
                       {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
@@ -231,112 +328,106 @@ export default function Login() {
                   </div>
                 </div>
 
-                <div className="flex justify-between items-center pt-1">
-                  <button
-                    type="button"
-                    onClick={() => navigate('/forgot-password')}
-                    className="text-xs font-bold text-slate-400 hover:text-blue-600 transition-colors"
-                    disabled={loading}
-                  >
-                    Esqueceu sua senha?
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => { setView("register"); setPassword(""); }}
-                    className="text-xs font-bold text-blue-600 hover:text-blue-700 transition-colors"
-                    disabled={loading}
-                  >
-                    Criar uma conta
-                  </button>
-                </div>
-
                 <Button
                   type="submit"
                   disabled={loading}
-                  className="w-full h-11 bg-[#124675] hover:bg-[#0d3458] text-white rounded-xl font-bold text-sm shadow-lg shadow-blue-900/20 transition-all active:scale-[0.98] mt-4"
+                  className="w-full h-14 bg-[#124675] hover:bg-[#0d3458] text-white rounded-[1.25rem] font-bold text-lg shadow-2xl shadow-blue-900/10 transition-all active:scale-[0.98] mt-4 relative overflow-hidden group"
                 >
-                  {loading ? (
-                    <div className="flex items-center gap-2">
-                      <Loader2 className="h-5 w-5 animate-spin" />
-                      <span>{statusText}</span>
-                    </div>
-                  ) : (
-                    "Acessar Painel"
-                  )}
+                  <span className="relative z-10 flex items-center justify-center gap-3">
+                    {loading ? (
+                      <>
+                        <Loader2 className="h-5 w-5 animate-spin" />
+                        <span>{statusText}</span>
+                      </>
+                    ) : (
+                      "Entrar no Sistema"
+                    )}
+                  </span>
+                  <div className="absolute inset-0 bg-gradient-to-r from-blue-600/0 via-white/5 to-blue-600/0 -translate-x-full group-hover:animate-shimmer transition-transform" />
                 </Button>
               </form>
+
+              <div className="mt-12 text-center">
+                <p className="text-slate-500 font-medium">
+                  Ainda não tem acesso?{" "}
+                  <button
+                    onClick={() => { setView("register"); setPassword(""); }}
+                    className="text-blue-600 font-black hover:text-blue-700 transition-colors py-1 px-2 hover:bg-blue-50 rounded-lg"
+                  >
+                    Criar conta gratuita
+                  </button>
+                </p>
+              </div>
             </div>
           ) : (
-            <div key="register" className="animate-in fade-in slide-in-from-right duration-500 h-full flex flex-col">
-              <div className="mb-6 flex items-center gap-2">
+            <div className="animate-in fade-in slide-in-from-top-4 duration-700">
+              <div className="mb-10 flex flex-col gap-6 items-center lg:items-start text-center lg:text-left">
                 <Button
                   variant="ghost"
-                  size="icon"
-                  className="h-8 w-8 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-full"
+                  className="w-fit -ml-2 text-slate-400 hover:text-slate-900 font-bold gap-2 hover:bg-slate-50 rounded-xl"
                   onClick={() => setView("login")}
                   disabled={loading}
                 >
                   <ArrowLeft className="h-4 w-4" />
+                  Voltar
                 </Button>
                 <div>
-                  <h2 className="text-lg font-bold text-slate-900">Criar conta</h2>
-                  <p className="text-sm text-slate-500">Inicie seu teste gratuito</p>
+                  <h2 className="text-4xl font-black text-slate-900 tracking-tight">Criar Conta</h2>
+                  <p className="text-slate-500 font-medium mt-2">Comece a transformar seu e-commerce hoje</p>
                 </div>
               </div>
 
-              <form onSubmit={handleRegister} className="space-y-3 flex-1">
-                <div className="space-y-1.5">
-                  <label htmlFor="reg-name" className="text-xs font-bold uppercase tracking-wider text-slate-400 ml-1">Nome Completo</label>
-                  <div className="relative group">
-                    <div className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-blue-500 transition-colors">
-                      <User className="h-5 w-5" />
+              <form onSubmit={handleRegister} className="space-y-4">
+                <div className="grid grid-cols-1 gap-4">
+                  <div className="space-y-1.5">
+                    <label className="text-[13px] font-bold text-slate-500 ml-1 uppercase tracking-wider">Nome Completo</label>
+                    <div className="relative group">
+                      <div className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-blue-600 transition-colors">
+                        <User className="h-5 w-5" />
+                      </div>
+                      <Input
+                        type="text"
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        placeholder="Nome Sobrenome"
+                        className="pl-12 h-13 bg-slate-50 border-slate-200 focus:bg-white focus:ring-4 focus:ring-blue-100/5 rounded-2xl transition-all"
+                        required
+                        disabled={loading}
+                      />
                     </div>
-                    <Input
-                      id="reg-name"
-                      type="text"
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      placeholder="Seu nome"
-                      className="pl-12 h-11 bg-slate-50/50 border-slate-200 rounded-xl focus:ring-blue-500 focus:border-blue-500 transition-all text-slate-900 placeholder:text-slate-400"
-                      required
-                      disabled={loading}
-                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-[13px] font-bold text-slate-500 ml-1 uppercase tracking-wider">WhatsApp</label>
+                    <div className="relative group">
+                      <div className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-blue-600 transition-colors">
+                        <Phone className="h-5 w-5" />
+                      </div>
+                      <Input
+                        type="tel"
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        placeholder="(00) 00000-0000"
+                        className="pl-12 h-13 bg-slate-50 border-slate-200 focus:bg-white focus:ring-4 focus:ring-blue-100/5 rounded-2xl transition-all"
+                        required
+                        disabled={loading}
+                      />
+                    </div>
                   </div>
                 </div>
 
                 <div className="space-y-1.5">
-                  <label htmlFor="reg-phone" className="text-xs font-bold uppercase tracking-wider text-slate-400 ml-1">Telefone / WhatsApp</label>
+                  <label className="text-[13px] font-bold text-slate-500 ml-1 uppercase tracking-wider">E-mail</label>
                   <div className="relative group">
-                    <div className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-blue-500 transition-colors">
-                      <Phone className="h-5 w-5" />
-                    </div>
-                    <Input
-                      id="reg-phone"
-                      type="tel"
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      placeholder="(00) 0 0000-0000"
-                      className="pl-12 h-11 bg-slate-50/50 border-slate-200 rounded-xl focus:ring-blue-500 focus:border-blue-500 transition-all text-slate-900 placeholder:text-slate-400"
-                      required
-                      disabled={loading}
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label htmlFor="reg-email" className="text-xs font-bold uppercase tracking-wider text-slate-400 ml-1">E-mail</label>
-                  <div className="relative group">
-                    <div className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-blue-500 transition-colors">
+                    <div className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-blue-600 transition-colors">
                       <Mail className="h-5 w-5" />
                     </div>
                     <Input
-                      id="reg-email"
                       type="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="exemplo@mercado.com"
-                      className="pl-12 h-11 bg-slate-50/50 border-slate-200 rounded-xl focus:ring-blue-500 focus:border-blue-500 transition-all text-slate-900 placeholder:text-slate-400"
+                      className="pl-12 h-13 bg-slate-50 border-slate-200 focus:bg-white focus:ring-4 focus:ring-blue-100/5 rounded-2xl transition-all"
                       required
                       disabled={loading}
                     />
@@ -344,18 +435,17 @@ export default function Login() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <label htmlFor="reg-password" className="text-xs font-bold uppercase tracking-wider text-slate-400 ml-1">Senha</label>
+                  <label className="text-[13px] font-bold text-slate-500 ml-1 uppercase tracking-wider">Senha</label>
                   <div className="relative group">
-                    <div className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-blue-500 transition-colors">
+                    <div className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-blue-600 transition-colors">
                       <Lock className="h-5 w-5" />
                     </div>
                     <Input
-                      id="reg-password"
                       type={showPassword ? "text" : "password"}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder="••••••••"
-                      className="pl-12 pr-12 h-11 bg-slate-50/50 border-slate-200 rounded-xl focus:ring-blue-500 focus:border-blue-500 transition-all text-slate-900 placeholder:text-slate-400"
+                      placeholder="Mínimo 6 caracteres"
+                      className="pl-12 pr-12 h-13 bg-slate-50 border-slate-200 focus:bg-white focus:ring-4 focus:ring-blue-100/5 rounded-2xl transition-all"
                       required
                       disabled={loading}
                       minLength={6}
@@ -363,8 +453,7 @@ export default function Login() {
                     <button
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors focus:outline-none"
-                      disabled={loading}
+                      className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors"
                     >
                       {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
                     </button>
@@ -374,33 +463,58 @@ export default function Login() {
                 <Button
                   type="submit"
                   disabled={loading}
-                  className="w-full h-11 bg-[#124675] hover:bg-[#0d3458] text-white rounded-xl font-bold text-sm shadow-lg shadow-blue-900/20 transition-all active:scale-[0.98] mt-4"
+                  className="w-full h-14 bg-[#124675] hover:bg-[#0d3458] text-white rounded-[1.25rem] font-bold text-lg shadow-lg transition-all active:scale-[0.98] mt-6"
                 >
                   {loading ? (
                     <div className="flex items-center gap-2">
                       <Loader2 className="h-5 w-5 animate-spin" />
-                      <span>Criando conta...</span>
+                      <span>Processando...</span>
                     </div>
                   ) : (
-                    "Cadastrar Agora"
+                    "Finalizar Cadastro"
                   )}
                 </Button>
-
-                <div className="text-center pt-2">
-                  <p className="text-xs text-slate-500">
-                    Já tem conta?{" "}
-                    <button type="button" onClick={() => setView("login")} className="font-bold text-blue-600 hover:text-blue-700 transition-colors">Fazer login</button>
-                  </p>
-                </div>
               </form>
+
+              <p className="mt-8 text-[11px] text-center text-slate-400 px-8 leading-relaxed font-medium">
+                Ao clicar em finalizar, você declara que leu e concorda com os <button className="underline hover:text-blue-600">Termos de Uso</button>.
+              </p>
             </div>
           )}
         </div>
-
-        <div className="mt-8 text-center text-slate-400 text-[10px] font-medium">
-          &copy; {new Date().getFullYear()} Mercado Mind. Todos os direitos reservados.
-        </div>
       </div>
+
+      <style>{`
+        @keyframes float {
+          0%, 100% { transform: translate(0, 0) rotate(5deg); }
+          50% { transform: translate(15px, -25px) rotate(8deg); }
+        }
+        @keyframes float-delayed {
+          0%, 100% { transform: translate(0, 0) rotate(-6deg); }
+          50% { transform: translate(-20px, 20px) rotate(-10deg); }
+        }
+        @keyframes shimmer {
+          100% { transform: translateX(100%); }
+        }
+        .animate-float {
+          animation: float 8s ease-in-out infinite;
+        }
+        .animate-float-delayed {
+          animation: float-delayed 10s ease-in-out infinite;
+        }
+        .animate-shimmer {
+          animation: shimmer 2s infinite;
+        }
+        .h-13 {
+          height: 3.25rem;
+        }
+        .pl-13 {
+           padding-left: 3.5rem;
+        }
+        .pr-13 {
+           padding-right: 3.5rem;
+        }
+      `}</style>
     </div>
   );
 }

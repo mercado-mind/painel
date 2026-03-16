@@ -10,9 +10,9 @@ export const useMe = (enabled: boolean = true) => {
       return await apiGet('/api/auth/me');
     },
     enabled,
-    staleTime: 10 * 60 * 1000, // 10 minutos de cache absoluto
+    staleTime: 30 * 1000, // 30 segundos de cache para permitir atualizações mais rápidas
     gcTime: 30 * 60 * 1000,
     retry: 1,
-    refetchOnWindowFocus: false, // Impede de chamar a API só porque você clicou na aba
+    refetchOnWindowFocus: true, // Habilitado para garantir dados frescos ao trocar de aba
   });
 };

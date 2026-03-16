@@ -25,7 +25,7 @@ import { formatCPFCNPJ, formatPhone, formatCardNumber, formatExpiry, formatName 
 
 export default function Checkout() {
     const navigate = useNavigate();
-    const { user } = useAuth();
+    const { user, refreshAuth } = useAuth();
     const [loading, setLoading] = useState(false);
     const [paymentMethod, setPaymentMethod] = useState<"CREDIT_CARD" | "PIX">("CREDIT_CARD");
     const [successData, setSuccessData] = useState<any>(null);
@@ -40,6 +40,7 @@ export default function Checkout() {
                     const response = await apiGet("/api/asaas/status");
                     if (response.subscription?.status === 'active' && response.subscription?.tier === 'pro') {
                         toast.success("Pagamento confirmado!");
+                        await refreshAuth(); // Atualiza os dados do usuário IMEDIATAMENTE
                         setSuccessData({ ...successData, confirmed: true });
                         clearInterval(interval);
                     }
@@ -52,7 +53,7 @@ export default function Checkout() {
         return () => {
             if (interval) clearInterval(interval);
         };
-    }, [successData]);
+    }, [successData, refreshAuth]);
 
     const [formData, setFormData] = useState({
         name: user?.user_metadata?.full_name || "",
@@ -142,7 +143,7 @@ export default function Checkout() {
                             <h2 className="text-2xl font-black text-slate-900">Tudo pronto!</h2>
                             <p className="text-slate-500">Sua assinatura Pro foi ativada com sucesso. Aproveite todas as ferramentas!</p>
                         </div>
-                        <Button className="w-full h-12 font-bold bg-blue-600 hover:bg-blue-700" onClick={() => window.location.href = "/overview"}>
+                        <Button className="w-full h-12 font-bold bg-blue-600 hover:bg-blue-700" onClick={() => navigate("/overview")}>
                             Acessar Painel Agora
                         </Button>
                     </CardContent>
