@@ -18,11 +18,11 @@ jobs:
         with:
           node-version: '20'
           cache: 'npm'
-          cache-dependency-path: api/package-lock.json
+          cache-dependency-path: server/package-lock.json
       - name: Install Dependencies
-        run: cd api && npm install
+        run: cd server && npm install
       - name: Run Dispatcher
-        run: cd api && npm run dispatcher
+        run: cd server && npm run dispatcher
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -45,11 +45,11 @@ jobs:
         with:
           node-version: '20'
           cache: 'npm'
-          cache-dependency-path: api/package-lock.json
+          cache-dependency-path: server/package-lock.json
       - name: Install Dependencies
-        run: cd api && npm install
+        run: cd server && npm install
       - name: Run Robot Worker
-        run: cd api && npm run worker
+        run: cd server && npm run worker
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
