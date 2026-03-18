@@ -14,7 +14,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Megaphone,
-  LifeBuoy
+  LifeBuoy,
+  Bell,
+  AlertTriangle
 } from "lucide-react";
 import { NavLink, useLocation } from "react-router-dom";
 import {
@@ -53,6 +55,7 @@ const allItems = [
   { title: "Visão Geral", url: "/overview", icon: Home, value: "overview", roles: ["cliente", "cliente_saas"] },
   { title: "Meus Anúncios", url: "/pricing", icon: Package, value: "pricing", roles: ["cliente", "cliente_saas"] },
   { title: "Métricas", url: "/metrics", icon: BarChart3, value: "metrics", roles: ["funcionario", "cliente", "cliente_saas"] },
+  { title: "Alertas", url: "/alertas", icon: Bell, value: "alertas", roles: ["cliente", "cliente_saas"] },
   { title: "Tarefas", url: "/dashboard", icon: ClipboardList, value: "dashboard", roles: ["funcionario", "cliente", "cliente_saas"], requiredTier: "full" },
   { title: "Plano de Ação", url: "/planos", icon: Activity, value: "planos", roles: ["funcionario", "cliente", "cliente_saas"], requiredTier: "full" },
   { title: "Suporte", url: "/support", icon: LifeBuoy, value: "support", roles: ["cliente_saas"] },
@@ -115,6 +118,7 @@ export function AppSidebar() {
     if (value === "overview") return location.pathname === "/overview";
     if (value === "dashboard") return location.pathname === "/dashboard";
     if (value === "metrics") return location.pathname === "/metrics";
+    if (value === "alertas") return location.pathname === "/alertas";
     if (value === "pricing") return location.pathname === "/pricing";
     if (value === "settings") return location.pathname === "/settings";
     if (value === "support") return location.pathname === "/support";

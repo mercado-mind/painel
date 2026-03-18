@@ -1,4 +1,4 @@
-import { Home, Package, BarChart3, LifeBuoy, LogOut, ClipboardList } from "lucide-react";
+import { Home, Package, BarChart3, LifeBuoy, LogOut, ClipboardList, Bell } from "lucide-react";
 import { NavLink, useLocation } from "react-router-dom";
 import { useAuth, isCliente } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
@@ -13,11 +13,7 @@ export function MobileNav() {
     { title: "Início", url: "/overview", icon: Home },
     { title: "Anúncios", url: "/pricing", icon: Package },
     { title: "Métricas", url: "/metrics", icon: BarChart3 },
-    { 
-        title: tier === 'full' ? "Tarefas" : "Suporte", 
-        url: tier === 'full' ? "/dashboard" : "/support", 
-        icon: tier === 'full' ? ClipboardList : LifeBuoy 
-    },
+    { title: "Alertas", url: "/alertas", icon: Bell },
     { title: "Sair", url: "#", icon: LogOut, onClick: signOut },
   ];
 

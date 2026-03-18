@@ -19,6 +19,7 @@ import MlbCallback from "./pages/MlbCallback";
 import AutorizarML from "./pages/AutorizarML";
 import Metrics from "./pages/Metrics";
 import ResetPassword from "./pages/ResetPassword";
+import Alertas from "./pages/Alertas";
 import ForgotPassword from "./pages/ForgotPassword";
 import PlanosAcao from "./pages/PlanosAcao";
 import PlanEditor from "./pages/PlanEditor";
@@ -52,6 +53,7 @@ const App = () => (
               <Route path="/admin-logs" element={<AdminLogs />} />
               <Route path="/dashboard" element={<Dashboard />} />
               <Route path="/metrics" element={<Metrics />} />
+              <Route path="/alertas" element={<Alertas />} />
               <Route path="/pricing" element={<ClientePricing />} />
               <Route path="/overview" element={<ClienteOverview />} />
               <Route path="/log" element={<Log />} />
