@@ -601,29 +601,63 @@ export class MLListingService {
                 // Enviar para log de sistema para aparecer no Dashboard Admin
                 await logSystemEvent('info', progressMsg, { ownerId, syncedCount, total: allItemIds.length });
 
-                // Delay de segurança entre lotes para respeitar rate limits da API /prices
-                await new Promise(r => setTimeout(r, 500));
+                // Redução do delay para suportar Vercel (limite 10s-60s)
+                // Usando delay menor apenas se houver muitos itens
+                if (allItemIds.length > 100) {
+                    await new Promise(r => setTimeout(r, 100));
+                }
             } catch (err: any) {
                 console.error(`[MLListingService] Erro ao sincronizar lote:`, err.message);
             }
         }
 
-        console.log(`[MLListingService] ✅ Sincronização finalizada. ${syncedCount} anúncios salvos.`);
+        console.log(`[MLListingService] ✅ Camada 1 concluída para ${ownerId}. Foram ${syncedCount} itens sincronizados.`);
         await logSystemEvent('info', `Sincronização de anúncios concluída para conta ${ownerId}`, { ownerId, syncedCount });
 
-        // 3. Iniciar Camada 2: Sincronização de Saúde (Esteira)
-        this.syncHealth(userId, ownerId).catch(async err => {
-            console.error(`[MLListingService] Erro na esteira de saúde:`, err.message);
-            await this.updateSyncStatus(ownerId, 'error', 0);
-        });
+        // IMPORTANTE: Marca como completo IMEDIATAMENTE após a Camada 1.
+        // Isso evita que o frontend fique travado no "Loading Loop" se a Camada 2 (Saúde) demorar ou for morta pelo Vercel.
+        await this.updateSyncStatus(ownerId, 'completed', 100);
+
+        // --- ETAPA 2: CAMADA DE SAÚDE (Análise de Qualidade e Melhorias ML) ---
+        // Tenta enfileirar via BullMQ se disponível, senão roda em background process (arriscado no Vercel)
+        try {
+            const { getPerformanceBatchQueue } = await import("../queues/robotQueue");
+            const queue = getPerformanceBatchQueue();
+            if (queue && allItemIds.length > 0) {
+                const healthBatchSize = 50;
+                for (let i = 0; i < allItemIds.length; i += healthBatchSize) {
+                    const batch = allItemIds.slice(i, i + healthBatchSize);
+                    await queue.add(`sync-health-${ownerId}-${i}`, {
+                        ownerId,
+                        itemIds: batch
+                    });
+                }
+                console.log(`[MLListingService] 🚀 Camada 2 (Saúde) enfileirada via BullMQ para ${ownerId}.`);
+            } else {
+                throw new Error("Fila indisponível");
+            }
+        } catch (err) {
+            console.log(`[MLListingService] 🚀 Iniciando Camada 2 (Saúde) em background process para ${ownerId}...`);
+            this.syncHealth(userId, ownerId).catch(errSync => {
+                console.error(`[MLListingService] Erro na esteira de saúde (background):`, errSync.message);
+            });
+        }
+        
+        // Retorna para IDLE após 5 segundos
+        setTimeout(() => this.updateSyncStatus(ownerId, 'idle', 0), 5000);
 
         return { count: syncedCount };
     }
 
     static async syncHealth(userId: string, ownerId: string) {
-        console.log(`[MLListingService] 🚀 Iniciando Camada 2 (Saúde/Performance) para ${ownerId}`);
+        console.log(`[MLListingService] 🏥 Analisando saúde dos anúncios para ${ownerId}...`);
+        
+        // Nota: Não chamamos updateSyncStatus para 'syncing' aqui se rodar em background 
+        // para dar por encerrado o fluxo principal no frontend.
+        // O progresso da saúde agora é enriquecimento em background.
+        
         const { logSystemEvent } = await import("../utils/logger");
-        await logSystemEvent('info', `Iniciando sincronização de saúde/performance para conta ${ownerId}`, { ownerId });
+        await logSystemEvent('info', `Iniciando sincronização de saúde/performance em background para conta ${ownerId}`, { ownerId });
 
         const { data: eligibleItems, error } = await supabase
             .from('ml_listings')
@@ -639,13 +673,8 @@ export class MLListingService {
 
         if (!eligibleItems || eligibleItems.length === 0) {
             console.log(`[MLListingService] ℹ️ Nenhum item qualificado para saúde encontrado.`);
-            await this.updateSyncStatus(ownerId, 'completed', 100);
-            setTimeout(() => this.updateSyncStatus(ownerId, 'idle', 0), 5000);
             return;
         }
-
-        console.log(`[MLListingService] 🩺 Processando saúde de ${eligibleItems.length} itens qualificados...`);
-        await this.updateSyncStatus(ownerId, 'syncing', 75);
 
         const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
         const batchSize = 5;
@@ -656,17 +685,15 @@ export class MLListingService {
 
                 const results = await Promise.all(batch.map(async (item) => {
                     try {
-                        const perfResp = await axios.get(`https://api.mercadolibre.com/item/${item.item_id}/performance`, {
-                            headers: { Authorization: `Bearer ${accessToken}` },
-                            timeout: 10000 // 10s timeout
+                        const perfResp = await MLApiClient.get(`/item/${item.item_id}/performance`, {
+                            headers: { Authorization: `Bearer ${accessToken}` }
                         }).catch(err => {
                             if (err.response?.status === 400) return { data: null };
                             throw err;
                         });
 
-                        const expResp = await axios.get(`https://api.mercadolibre.com/reputation/items/${item.item_id}/purchase_experience/integrators`, {
-                            headers: { Authorization: `Bearer ${accessToken}` },
-                            timeout: 10000 // 10s timeout
+                        const expResp = await MLApiClient.get(`/reputation/items/${item.item_id}/purchase_experience/integrators`, {
+                            headers: { Authorization: `Bearer ${accessToken}` }
                         }).catch(err => {
                             if (err.response?.status === 400) return { data: null };
                             throw err;
@@ -707,7 +734,6 @@ export class MLListingService {
                 }
 
                 const healthProgress = 75 + Math.floor((Math.min(i + batchSize, eligibleItems.length) / eligibleItems.length) * 25); 
-                await this.updateSyncStatus(ownerId, 'syncing', healthProgress);
                 
                 const remainingHealth = eligibleItems.length - Math.min(i + batchSize, eligibleItems.length);
                 const healthMsg = `Processando saúde para ${ownerId}: ${Math.min(i + batchSize, eligibleItems.length)}/${eligibleItems.length}. Faltam ${remainingHealth}.`;

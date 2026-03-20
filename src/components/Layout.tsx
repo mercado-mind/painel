@@ -51,6 +51,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                     "/dashboard",
                     "/planos",
                     "/metrics",
+                    "/alertas",
                     "/overview",
                     "/settings",
                     "/support",

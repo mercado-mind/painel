@@ -103,6 +103,7 @@ export default function ClientePricing() {
   const [isSyncing, setIsSyncing] = useState(false);
   const isCurrentlySyncing = isSyncing || syncStatus?.status === 'syncing';
 
+
   const handleManualSync = async () => {
     if (isCurrentlySyncing) return;
     setIsSyncing(true);
@@ -132,6 +133,21 @@ export default function ClientePricing() {
 
 
   const [listings, setListings] = useState<ListingItem[]>([]);
+
+  // Resiliência: Se estiver sincronizando e não houver anúncios na tela, tenta atualizar a cada 5s
+  // Isso garante que os itens apareçam assim que forem salvos, mesmo se o request inicial der timeout (504)
+  useEffect(() => {
+    let interval: any;
+    if (isCurrentlySyncing && listings.length === 0) {
+      interval = setInterval(() => {
+        console.log("[Pricing] Refetching listings during active sync...");
+        refetchPricing();
+      }, 5000);
+    }
+    return () => {
+      if (interval) clearInterval(interval);
+    };
+  }, [isCurrentlySyncing, listings.length, refetchPricing]);
   const [currentAccount, setCurrentAccount] = useState<any>(null);
   const [isInitialLoad, setIsInitialLoad] = useState(true);
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
