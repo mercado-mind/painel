@@ -36,7 +36,7 @@ export class MLListingController {
                 items = await MLListingService.getListingsFromDb(targetOwnerId);
             }
 
-            
+
             return res.json({ items });
 
         } catch (error: unknown) {
@@ -109,7 +109,7 @@ export class MLListingController {
                 throw error;
             }
 
-            
+
             return res.json({ result: data });
 
         } catch (error: unknown) {
@@ -430,14 +430,19 @@ export class MLListingController {
      */
     async getSyncStatus(req: AuthenticatedRequest, res: Response) {
         try {
-            const { owner_id } = req.query;
+            const { owner_id, ml_user_id } = req.query;
             if (!owner_id) return res.status(400).json({ error: "owner_id é obrigatório" });
 
-            const { data, error } = await supabase
+            let query = supabase
                 .from('ml_tokens')
                 .select('sync_status, sync_progress')
-                .eq('owner_id', owner_id)
-                .maybeSingle();
+                .eq('owner_id', owner_id);
+            
+            if (ml_user_id) {
+                query = query.eq('ml_user_id', ml_user_id);
+            }
+
+            const { data, error } = await query.limit(1).maybeSingle();
 
             if (error) throw error;
 

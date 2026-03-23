@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { useAuth } from "@/hooks/useAuth";
+import { useAuth, isCliente } from "@/hooks/useAuth";
 import { useRobotAlertsCache } from "@/hooks/useRobotAlertsCache";
 import { UpgradeModal } from "@/components/UpgradePrompt";
 import { Input } from "@/components/ui/input";
@@ -45,7 +45,7 @@ export default function Alertas() {
 
   useEffect(() => {
     if (!authLoading && !user) navigate("/login");
-    if (!authLoading && user && role && role !== "cliente" && role !== "cliente_saas") navigate("/");
+    if (!authLoading && user && role && !isCliente(role)) navigate("/");
   }, [user, role, authLoading, navigate]);
 
   const [searchMLB, setSearchMLB] = useState("");

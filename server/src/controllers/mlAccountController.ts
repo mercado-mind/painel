@@ -28,16 +28,31 @@ export class MLAccountController {
                 query = supabase
                     .from('ml_tokens')
                     .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao');
-            } else if (roleData && (roleData.role === 'cliente' || roleData.role === 'cliente_saas')) {
+            } else if (roleData && roleData.role === 'aluno_white_label') {
+                // Aluno White Label (Gestor) vê as contas de seus clientes vinculados
+                const { data: clients } = await supabase
+                    .from('user_roles')
+                    .select('user_id')
+                    .eq('linked_owner_id', userId);
+                
+                const clientIds = (clients || []).map(c => c.user_id);
+                clientIds.push(userId); // Ver a própria conta também
+
+                query = supabase
+                    .from('ml_tokens')
+                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao')
+                    .in('owner_id', clientIds);
+            } else if (roleData && (roleData.role === 'cliente' || roleData.role === 'cliente_saas' || roleData.role === 'cliente_white_label')) {
                 // Ao ser cliente, vê sua própria conta
-                const ownerId = roleData.linked_owner_id || userId;
-                // Client fetching account
+                // White Label clients always see their own tokens (owner_id === userId)
+                // Regular clients see linked account (gestor) or their own
+                const ownerId = (roleData.role === 'cliente_white_label') ? userId : (roleData.linked_owner_id || userId);
+                
                 query = supabase
                     .from('ml_tokens')
                     .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao')
                     .eq('owner_id', ownerId);
             } else {
-                // Fallback: tenta carregar pela própria ID
                 // Fallback: carregar pela própria ID
                 query = supabase
                     .from('ml_tokens')
@@ -58,14 +73,15 @@ export class MLAccountController {
             const { data: clientRoles } = await supabase
                 .from('user_roles')
                 .select('user_id, linked_owner_id, is_active, market_research_extra_access, role')
-                .in('role', ['cliente', 'cliente_saas']);
+                .in('role', ['cliente', 'cliente_saas', 'cliente_white_label']);
 
             const { data: authUsers } = await supabase.auth.admin.listUsers({
                 perPage: 1000
             });
 
             const finalAccounts = (accounts || []).map((acc: any) => {
-                const roleData = clientRoles?.find(r => r.linked_owner_id === acc.owner_id);
+                // Find roles: match by user_id preferably, then linked_owner_id
+                const roleData = clientRoles?.find(r => r.user_id === acc.owner_id || r.linked_owner_id === acc.owner_id);
                 const authUser = (roleData && authUsers?.users) ? (authUsers.users as any[]).find(u => u.id === roleData.user_id) : null;
 
                 // Limpar ml_user_data para conter apenas o básico

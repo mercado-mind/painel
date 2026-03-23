@@ -17,6 +17,7 @@ router.post("/create-employee", authenticateUser, authController.createEmployee.
 router.put("/update-client", authenticateUser, authController.updateClient.bind(authController));
 router.put("/update-user", authenticateUser, authController.updateUser.bind(authController));
 router.get("/users", authenticateUser, authController.listUsers.bind(authController));
+router.get("/my-clients", authenticateUser, authController.listMyClients.bind(authController));
 router.delete("/delete-client", authenticateUser, authController.deleteClient.bind(authController));
 
 // Debug endpoint (apenas desenvolvimento)

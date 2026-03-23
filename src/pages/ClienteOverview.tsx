@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { useAuth } from "@/hooks/useAuth";
+import { useAuth, isCliente } from "@/hooks/useAuth";
 import { usePricingCache } from "@/hooks/usePricingCache";
 import { useDashboardCache } from "@/hooks/useDashboardCache";
 import { useQualityCache, PendingAction, PendingBucket, PendingVariable } from "@/hooks/useQualityCache";
@@ -59,8 +59,8 @@ export default function ClienteOverview() {
     // Check if account is actually connected
     const { data: accountsData, refetch: refetchAccounts } = useMLAccounts();
     const isConnected = accountsData?.accounts?.some(a => 
-        (role === 'cliente' || role === 'cliente_saas') 
-        ? a.owner_id === (roleData?.linked_owner_id || user?.id)
+        isCliente(role) 
+        ? a.owner_id === (role === 'cliente_white_label' ? user?.id : (roleData?.linked_owner_id || user?.id))
         : a.owner_id === effectiveOwnerId
     );
 
@@ -75,14 +75,14 @@ export default function ClienteOverview() {
     const { data: dashboardData, isLoading: dashboardLoading, refetchDashboard } = useDashboardCache(
         user?.id || null,
         roleData,
-        isConnected && (role === "cliente" || role === "cliente_saas" || !!effectiveOwnerId),
+        isConnected && (isCliente(role) || !!effectiveOwnerId),
         effectiveOwnerId
     );
 
     // Today's metrics (ads investment & revenue)
     const { data: metricsData, isLoading: metricsLoading, refetch: refetchMetrics } = useMetricsCache(
         pricingData?.linkedOwnerId || null,
-        isConnected && (role === "cliente" || role === "cliente_saas" || !!effectiveOwnerId)
+        isConnected && (isCliente(role) || !!effectiveOwnerId)
     );
 
     // Quality alerts — items with pending improvements (using cache)
@@ -91,14 +91,14 @@ export default function ClienteOverview() {
         role,
         pricingData?.listings || [],
         pricingData?.linkedOwnerId || null,
-        isConnected && (role === "cliente" || role === "cliente_saas")
+        isConnected && isCliente(role)
     );
 
     // Robot alerts (using cache)
     const { data: robotAlerts = [], isLoading: robotLoading, refetch: refetchRobot, markAlertAsRead } = useRobotAlertsCache(
         user?.id || null,
         role,
-        isConnected && (role === "cliente" || role === "cliente_saas")
+        isConnected && isCliente(role)
     );
 
     // Dialog state for quality detail
@@ -110,7 +110,7 @@ export default function ClienteOverview() {
 
     // Only clientes
     useEffect(() => {
-        if (!authLoading && role !== "cliente" && role !== "cliente_saas" && role !== "admin" && role !== "funcionario") {
+        if (!authLoading && !isCliente(role) && role !== "admin" && role !== "funcionario") {
             navigate("/");
         }
     }, [authLoading, role, navigate]);

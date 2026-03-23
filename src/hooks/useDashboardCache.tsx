@@ -68,9 +68,9 @@ export const useDashboardCache = (userId: string | null, roleData: any, enabled:
 
       // Extract role and linkedOwnerId safely whether roleData is string or object
       const currentRole = typeof roleData === 'string' ? roleData : roleData?.role;
-      const linkedOwnerId = ownerId || (typeof roleData === 'object' ? roleData?.linked_owner_id : null);
+      const linkedOwnerId = ownerId || (currentRole === 'cliente_white_label' ? userId : (typeof roleData === 'object' ? roleData?.linked_owner_id : null));
 
-      if (!linkedOwnerId && currentRole !== 'admin' && currentRole !== 'funcionario') {
+      if (!linkedOwnerId && currentRole !== 'admin' && currentRole !== 'funcionario' && currentRole !== 'cliente_white_label') {
         console.warn("[useDashboardCache] No linkedOwnerId found and user is not admin/employee");
         return null;
       }
@@ -162,7 +162,7 @@ export const useDashboardCache = (userId: string | null, roleData: any, enabled:
         return undefined;
       }
     },
-    enabled: enabled && !!userId && (!!ownerId || role === "cliente" || role === "cliente_saas"),
+    enabled: enabled && !!userId && (!!ownerId || role === "cliente" || role === "cliente_saas" || role === "cliente_white_label"),
     staleTime: 15 * 60 * 1000, // 15 minutes
     gcTime: 30 * 60 * 1000, // 30 minutes
     retry: 1,

@@ -68,7 +68,7 @@ export const usePricingCache = (userId: string | null, roleData: any, enabled: b
     queryFn: async (): Promise<PricingData | null> => {
       if (!userId) return null;
 
-      let linkedOwnerId: string | null = ownerId || (roleData?.linked_owner_id as string) || null;
+      let linkedOwnerId: string | null = ownerId || (role === 'cliente_white_label' ? userId : (roleData?.linked_owner_id as string)) || null;
 
       if (!linkedOwnerId) return null;
 
@@ -132,7 +132,7 @@ export const usePricingCache = (userId: string | null, roleData: any, enabled: b
       // Note: we can't easily get linkedOwnerId here as it's computed in the queryFn
       // So we'll try to find any cache for this user as a fallback, 
       // but ideally we should match the current ownerId.
-      const currentLinkedOwnerId = ownerId || (roleData?.linked_owner_id as string);
+      const currentLinkedOwnerId = ownerId || (role === 'cliente_white_label' ? userId : (roleData?.linked_owner_id as string));
       if (currentLinkedOwnerId) {
         const cached = localStorage.getItem(`pricing_cache_${userId}_${currentLinkedOwnerId}`);
         if (cached) {
@@ -145,7 +145,7 @@ export const usePricingCache = (userId: string | null, roleData: any, enabled: b
       }
       return undefined;
     },
-    enabled: enabled && !!userId && (!!ownerId || role === "cliente" || role === "cliente_saas"),
+    enabled: enabled && !!userId && (!!ownerId || role === "cliente" || role === "cliente_saas" || role === "cliente_white_label"),
     staleTime: 15 * 60 * 1000, // 15 minutes fresh
     gcTime: 60 * 60 * 1000, // 60 minutes
     retry: 1,
@@ -160,7 +160,7 @@ export const usePricingCache = (userId: string | null, roleData: any, enabled: b
   };
 
   const performSync = async () => {
-    let linkedOwnerId: string | null = ownerId || (roleData?.linked_owner_id as string) || null;
+    let linkedOwnerId: string | null = ownerId || (role === 'cliente_white_label' ? userId : (roleData?.linked_owner_id as string)) || null;
     if (!linkedOwnerId) return;
     
     await apiRequest(`/api/ml/listings?owner_id=${linkedOwnerId}&sync=true`);

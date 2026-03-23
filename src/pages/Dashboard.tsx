@@ -3,7 +3,7 @@ import { MarketResearchTypeSelector } from "@/components/MarketResearchTypeSelec
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { SidebarTrigger } from "@/components/ui/sidebar";
-import { useAuth } from "@/hooks/useAuth";
+import { useAuth, isCliente } from "@/hooks/useAuth";
 import { useDashboardCache } from "@/hooks/useDashboardCache";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -125,7 +125,7 @@ export default function Dashboard() {
   const { data: dashboardData, isLoading: dashboardLoading, refetchDashboard } = useDashboardCache(
     user?.id || null,
     roleData,
-    role === "cliente" || role === "cliente_saas"
+    isCliente(role)
   );
 
   const [clients, setClients] = useState<any[]>([]);
@@ -168,7 +168,7 @@ export default function Dashboard() {
 
       const handleUpdate = () => {
         loadClients();
-        if (role === 'cliente' || role === 'cliente_saas') refetchDashboard();
+        if (isCliente(role)) refetchDashboard();
       };
 
       window.addEventListener('clients-updated', handleUpdate);
@@ -180,7 +180,7 @@ export default function Dashboard() {
   }, [authLoading, user, clientData.market_research_extra_access, role]);
 
   useEffect(() => {
-    if ((role === "cliente" || role === "cliente_saas") && dashboardData) {
+    if (isCliente(role) && dashboardData) {
       setTasks(dashboardData.tasks);
       const ownerId = dashboardData.clientData?.owner_id || roleData?.linked_owner_id;
       if (ownerId) setSelectedClientId(ownerId);
@@ -225,7 +225,7 @@ export default function Dashboard() {
   }, [dashboardData, role, showAllTasks]);
 
   useEffect(() => {
-    if ((role !== "cliente" && role !== "cliente_saas") || !dashboardData) { if (role === "cliente" || role === "cliente_saas") setFilteredTasks([]); return; }
+    if (!isCliente(role) || !dashboardData) { if (isCliente(role)) setFilteredTasks([]); return; }
     const { cutoffTimestamp } = getCutoffDate(
       dashboardData.clientData.data_inicio,
       dashboardData.clientData.format_contrat,
@@ -395,7 +395,7 @@ export default function Dashboard() {
   };
 
   useEffect(() => {
-    if (role === "cliente" || role === "cliente_saas") return;
+    if (isCliente(role)) return;
     if (!dateFilter.start && !dateFilter.end) { setFilteredTasks(tasks); return; }
     setFilteredTasks(tasks.filter(t => {
       const d = new Date(parseInt(t.date_created));
@@ -417,14 +417,14 @@ export default function Dashboard() {
           </div>
 
           <div className="flex items-center gap-2">
-            {(selectedClientId && selectedClientId !== "todos" && (role === 'cliente' || role === 'cliente_saas' || demandaAnuncioListId)) && (
+            {(selectedClientId && selectedClientId !== "todos" && (isCliente(role) || demandaAnuncioListId)) && (
               <>
                 <Button variant="default" size="sm" onClick={() => setTaskTypeSelectorOpen(true)} className="font-bold">
                   <Plus className="h-4 w-4 mr-2" />
                   Criar tarefa
                 </Button>
                 <Button variant="outline" size="sm" onClick={() => {
-                  if (role === "cliente" || role === "cliente_saas") refetchDashboard();
+                  if (isCliente(role)) refetchDashboard();
                   else loadTasksForClient(clients.find(c => c.owner_id === selectedClientId), showAllTasks);
                   toast.success("Tarefas recarregadas");
                 }} className="font-bold">
@@ -444,7 +444,7 @@ export default function Dashboard() {
       </div>
 
       <main className="flex-1 p-6 overflow-auto bg-slate-50/50 space-y-6">
-        {(role === "cliente" || role === "cliente_saas") && dashboardLoading && (
+        {isCliente(role) && dashboardLoading && (
           <div className="flex items-center justify-center h-[calc(100vh-10rem)]">
             <div className="text-center space-y-4">
               <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto"></div>
@@ -606,7 +606,7 @@ export default function Dashboard() {
             listId={demandaGeraisListId}
             owner_id={selectedClientId}
             onTaskCreated={() => {
-              if (role === "cliente" || role === "cliente_saas") refetchDashboard();
+              if (isCliente(role)) refetchDashboard();
               else loadTasksForClient(clients.find(c => c.owner_id === selectedClientId), showAllTasks);
             }}
             open={createGeneralOpen}

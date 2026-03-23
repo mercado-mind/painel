@@ -16,16 +16,22 @@ import {
   Package,
   RefreshCw,
   ShoppingBag,
-  Link
+  Link,
+  Filter
 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { useSyncStatus } from "@/hooks/useSyncStatus";
 import { useMLAccounts } from "@/hooks/useMLAccounts";
 import { useAuth, isCliente } from "@/hooks/useAuth";
+import { useAccountSelection } from "@/hooks/useAccountSelection";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
+  DropdownMenuCheckboxItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import {
   Dialog,
@@ -59,6 +65,7 @@ interface ListingItem {
   catalog_listing?: boolean;
   date_created?: string;
   original_price?: number;
+  ml_user_id?: string;
 }
 
 interface PricingInfo {
@@ -104,10 +111,24 @@ export function AnunciosPromocoes({
 
   const [listingsWithPrices, setListingsWithPrices] = useState<ListingItem[]>(listings);
 
+  const handleFilterChange = (setter: (val: boolean) => void, currentVal: boolean) => {
+    const activeFiltersCount = [showCatalog, showActive, showRecent, showPriceMismatch, showUnpriced, showPriced].filter(Boolean).length;
+    if (!currentVal && activeFiltersCount >= 3) {
+      toast({
+        title: "Limite de filtros",
+        description: "Você só pode selecionar até 3 filtros simultâneos.",
+        variant: "destructive"
+      });
+      return;
+    }
+    setter(!currentVal);
+  };
+
   const [successDialogOpen, setSuccessDialogOpen] = useState(false);
   const [successData, setSuccessData] = useState<{ mlb: string; permalink: string } | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
-  const { data: syncStatus } = useSyncStatus(selectedOwnerId, true);
+  const { selectedMLUserId } = useAccountSelection();
+  const { data: syncStatus } = useSyncStatus(selectedOwnerId, selectedMLUserId, true);
   const isCurrentlySyncing = isSyncing || syncStatus?.status === 'syncing';
 
   const handleManualSync = async () => {
@@ -234,6 +255,11 @@ export function AnunciosPromocoes({
 
   const filteredListings = listingsWithPrices
     .filter((item) => {
+      // 1. Filter by ML User ID se houver para não misturar anúncios
+      if (selectedMLUserId && item.ml_user_id && item.ml_user_id !== selectedMLUserId) {
+         return false;
+      }
+
       const isSkuMatch = skuMatchIds.has(item.id);
       const q = searchQuery.toLowerCase();
       const matchesText = searchQuery === "" ||
@@ -713,71 +739,68 @@ export function AnunciosPromocoes({
 
   return (
     <div className="space-y-4">
-      <div className="flex gap-4 mb-4 items-start flex-wrap">
-        <Card className="p-4 flex flex-col justify-center min-w-[140px]">
-          <span className="text-xs text-muted-foreground mb-1">Total de Anúncios</span>
-          <div className="flex items-center gap-2">
-            <Package className="h-4 w-4 text-primary" />
-            <span className="text-2xl font-bold">
+      <div className="flex gap-3 mb-6 items-center flex-wrap bg-white p-4 rounded-2xl shadow-sm border border-slate-100">
+        <div className="px-5 py-2 flex flex-col justify-center min-w-[130px] border-r border-slate-100">
+          <span className="text-[10px] uppercase font-black text-slate-400 tracking-widest mb-0.5">Anúncios</span>
+          <div className="flex items-baseline gap-1">
+            <span className="text-2xl font-black text-slate-900 leading-none">
               {filteredListings.length}
-              {filteredListings.length !== listings.length && (
-                <span className="text-sm font-normal text-muted-foreground ml-1">
-                  / {listings.length}
-                </span>
-              )}
             </span>
+            {filteredListings.length !== listings.length && (
+              <span className="text-xs font-bold text-slate-400">
+                / {listings.length}
+              </span>
+            )}
           </div>
-        </Card>
+        </div>
 
-        <Card className="p-4">
-          <h3 className="text-sm font-semibold mb-3">Filtros Combinados</h3>
-          <div className="grid grid-cols-2 gap-3">
-            {[
-              { label: "Catálogo", state: showCatalog, setter: setShowCatalog },
-              { label: "Ativos", state: showActive, setter: setShowActive },
-              { label: "Mais Recentes", state: showRecent, setter: setShowRecent },
-              { label: "Preço ≠ Final", state: showPriceMismatch, setter: setShowPriceMismatch },
-              { label: "Não Precificados", state: showUnpriced, setter: setShowUnpriced },
-              { label: "Precificados", state: showPriced, setter: setShowPriced },
-            ].map((f) => (
-              <label key={f.label} className="flex items-center space-x-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={f.state}
-                  onChange={(e) => f.setter(e.target.checked)}
-                  className="rounded border-border"
-                />
-                <span className="text-sm">{f.label}</span>
-              </label>
-            ))}
-          </div>
-        </Card>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="outline" className="h-11 px-5 gap-2 border-slate-200 rounded-xl font-bold text-slate-600 hover:bg-slate-50 transition-all active:scale-95">
+              <Filter className="h-4 w-4" />
+              Filtros
+              {(showCatalog || showActive || showRecent || showPriceMismatch || showUnpriced || showPriced) && (
+                <Badge className="ml-1 h-5 w-5 p-0 flex items-center justify-center bg-blue-600 text-white rounded-full text-[10px] border-none">
+                  {[showCatalog, showActive, showRecent, showPriceMismatch, showUnpriced, showPriced].filter(Boolean).length}
+                </Badge>
+              )}
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-60 p-2 rounded-2xl border-slate-100 shadow-2xl">
+            <DropdownMenuLabel className="text-[10px] font-black uppercase text-slate-400 tracking-widest px-3 py-2 flex justify-between items-center">
+              Filtros Combinados <Badge variant="secondary" className="text-[9px] px-1.5 h-4 bg-slate-100">Máx 3</Badge>
+            </DropdownMenuLabel>
+            <DropdownMenuSeparator className="bg-slate-100 my-1" />
+            <div className="space-y-0.5">
+              <DropdownMenuCheckboxItem checked={showCatalog} onCheckedChange={() => handleFilterChange(setShowCatalog, showCatalog)} className="rounded-xl font-bold text-slate-600 py-2.5 focus:bg-blue-50 focus:text-blue-700">Catálogo</DropdownMenuCheckboxItem>
+              <DropdownMenuCheckboxItem checked={showActive} onCheckedChange={() => handleFilterChange(setShowActive, showActive)} className="rounded-xl font-bold text-slate-600 py-2.5 focus:bg-blue-50 focus:text-blue-700">Ativos</DropdownMenuCheckboxItem>
+              <DropdownMenuCheckboxItem checked={showRecent} onCheckedChange={() => handleFilterChange(setShowRecent, showRecent)} className="rounded-xl font-bold text-slate-600 py-2.5 focus:bg-blue-50 focus:text-blue-700">Mais Recentes</DropdownMenuCheckboxItem>
+              <DropdownMenuCheckboxItem checked={showPriceMismatch} onCheckedChange={() => handleFilterChange(setShowPriceMismatch, showPriceMismatch)} className="rounded-xl font-bold text-slate-600 py-2.5 focus:bg-blue-50 focus:text-blue-700">Preço ≠ Final</DropdownMenuCheckboxItem>
+              <DropdownMenuCheckboxItem checked={showUnpriced} onCheckedChange={() => handleFilterChange(setShowUnpriced, showUnpriced)} className="rounded-xl font-bold text-slate-600 py-2.5 focus:bg-blue-50 focus:text-blue-700">Não Precificados</DropdownMenuCheckboxItem>
+              <DropdownMenuCheckboxItem checked={showPriced} onCheckedChange={() => handleFilterChange(setShowPriced, showPriced)} className="rounded-xl font-bold text-slate-600 py-2.5 focus:bg-blue-50 focus:text-blue-700">Precificados</DropdownMenuCheckboxItem>
+            </div>
+          </DropdownMenuContent>
+        </DropdownMenu>
 
-        <div className="relative flex-1">
-          <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
+        <div className="relative flex-1 min-w-[240px]">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
           <Input
             placeholder="Pesquisar por MLB ou SKU..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="pl-8"
+            className="pl-10 h-11 bg-slate-50 border-none rounded-xl font-medium focus-visible:ring-blue-500/20"
           />
-          {skuLoading && (
-            <span className="absolute right-2 top-2.5 text-xs text-muted-foreground">
-              Buscando SKU...
-            </span>
-          )}
         </div>
 
         <Button
-          variant="default"
           onClick={openSkuPricingDialog}
-          className="whitespace-nowrap"
+          className="h-11 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold px-6 shadow-lg shadow-blue-200 border-none transition-all active:scale-95"
         >
           <DollarSign className="mr-2 h-4 w-4" />
           Precificar por SKU
         </Button>
 
-        {isCliente(role as any) && !currentAccount ? (
+        {isCliente(role as any) && !currentAccount && (
           <Button
             variant="default"
             onClick={() => window.location.href = '/autorizar-ml'}
@@ -786,22 +809,7 @@ export function AnunciosPromocoes({
             <Link className="mr-2 h-4 w-4" />
             CONECTAR CONTA
           </Button>
-        ) : currentAccount ? (
-          <Button
-            variant="outline"
-            onClick={handleRefresh}
-            disabled={isCurrentlySyncing}
-            className="font-black border-blue-200 text-blue-700 hover:bg-blue-50 h-10 px-4 transition-all"
-            title="Sincronizar com Mercado Livre"
-          >
-            {isCurrentlySyncing ? (
-              <Loader2 className="mr-2 h-4 w-4 animate-spin text-blue-600" />
-            ) : (
-              <RefreshCw className="mr-2 h-4 w-4" />
-            )}
-            {isCurrentlySyncing ? "Sincronizando..." : "Sincronizar"}
-          </Button>
-        ) : null}
+        )}
       </div>
 
       {/* Barra de Progresso Discreta (quando já existem anúncios) */}
@@ -815,7 +823,7 @@ export function AnunciosPromocoes({
             <span className="text-[9px] font-medium text-slate-400">Varredura em segundo plano</span>
           </div>
           <div className="h-1 w-full bg-slate-100 rounded-full overflow-hidden">
-            <div 
+            <div
               className="h-full bg-blue-600 transition-all duration-500 ease-out"
               style={{ width: `${Math.max(syncStatus?.progress || 0, 2)}%` }}
             />
@@ -956,7 +964,7 @@ export function AnunciosPromocoes({
                                 }}
                                 title="Clique para editar"
                               >
-                                  R$ {Number(pricingData[item.id].final_price || 0).toFixed(2)}
+                                R$ {Number(pricingData[item.id].final_price || 0).toFixed(2)}
                               </span>
                               {item.price &&
                                 Math.abs(pricingData[item.id].final_price - item.price) > 0.01 && (

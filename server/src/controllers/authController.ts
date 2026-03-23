@@ -131,14 +131,14 @@ export class AuthController {
                 });
             }
 
-            // 4. Vínculo Automático para Clientes (SaaS ou Manual)
+            // 4. Vínculo Automático para Clientes (SaaS ou Manual) apenas se não houver gestor vinculado
             const { data: roleData } = await supabase
                 .from('user_roles')
-                .select('role')
+                .select('role, linked_owner_id')
                 .eq('user_id', ownerId)
                 .maybeSingle();
 
-            if (roleData?.role === 'cliente' || roleData?.role === 'cliente_saas') {
+            if ((roleData?.role === 'cliente' || roleData?.role === 'cliente_saas' || roleData?.role === 'cliente_white_label') && !roleData.linked_owner_id) {
                 await supabase
                     .from('user_roles')
                     .update({ linked_owner_id: ownerId })
@@ -189,7 +189,11 @@ export class AuthController {
                 .maybeSingle();
 
             let currentTier = "free";
-            if (subData?.tier === 'pro' || subData?.tier === 'full') {
+
+            // White Label clients and Gestão Clients get 'full' tier automatically
+            if (roleData?.role === 'cliente_white_label' || roleData?.role === 'cliente') {
+                currentTier = 'full';
+            } else if (subData?.tier === 'pro' || subData?.tier === 'full') {
                 const now = new Date();
                 const periodEnd = subData.current_period_end ? new Date(subData.current_period_end) : null;
                 const failureDate = subData.billing_failure_date ? new Date(subData.billing_failure_date) : null;
@@ -589,16 +593,16 @@ export class AuthController {
                 return res.status(401).json({ error: 'Unauthorized' });
             }
 
-            // Validate user has admin or funcionario role
+            // Validate user has admin, funcionario, or aluno_white_label role
             const { data: userRoleData, error: userRoleError } = await supabase
                 .from('user_roles')
                 .select('role')
                 .eq('user_id', user.id)
                 .single();
 
-            if (userRoleError || !userRoleData || !['admin', 'funcionario'].includes(userRoleData.role)) {
+            if (userRoleError || !userRoleData || !['admin', 'funcionario', 'aluno_white_label'].includes(userRoleData.role)) {
                 console.error("User role validation failed", { userRoleError, userRoleData });
-                return res.status(403).json({ error: 'Forbidden: Admin or Funcionário role required' });
+                return res.status(403).json({ error: 'Forbidden: Admin, Funcionário or Aluno White Label role required' });
             }
 
             console.log("=== CREATE EMPLOYEE REQUEST ===");
@@ -612,8 +616,14 @@ export class AuthController {
                 .trim()
                 .toLowerCase();
 
-            const normalizedRole = rawRole === 'cliente' ? 'cliente' : rawRole === 'admin' ? 'admin' : 'funcionario';
-            const linkedOwnerId = (requestBody.linked_owner_id ?? requestBody.linkedOwnerId ?? requestBody.linkedOwner ?? requestBody.owner_id) || null;
+            let normalizedRole = rawRole === 'cliente' ? 'cliente' : rawRole === 'admin' ? 'admin' : 'funcionario';
+            let linkedOwnerId = (requestBody.linked_owner_id ?? requestBody.linkedOwnerId ?? requestBody.linkedOwner ?? requestBody.owner_id) || null;
+
+            // Aluno White Label restrictions
+            if (userRoleData.role === 'aluno_white_label') {
+                normalizedRole = 'cliente_white_label';
+                linkedOwnerId = user.id; // Force link to the Aluno creating the account
+            }
             const listId = requestBody.list_id || null;
             const reunioes = requestBody.reunioes ?? 0;
             const anuncios = requestBody.anuncios ?? 0;
@@ -666,9 +676,9 @@ export class AuthController {
                 user_name: userName || null,
             };
 
-            if (normalizedRole === 'cliente' && linkedOwnerId) {
+            if ((normalizedRole === 'cliente' || normalizedRole === 'cliente_white_label') && linkedOwnerId) {
                 roleInsertData.linked_owner_id = linkedOwnerId;
-                console.log("Linking cliente to owner:", linkedOwnerId);
+                console.log("Linking cliente/cliente_white_label to owner:", linkedOwnerId);
             }
 
             // Insert role in user_roles table
@@ -687,7 +697,7 @@ export class AuthController {
             }
 
             // If cliente, update ml_tokens with additional information
-            if (normalizedRole === 'cliente' && linkedOwnerId) {
+            if ((normalizedRole === 'cliente' || normalizedRole === 'cliente_white_label') && linkedOwnerId) {
                 console.log("Updating ml_tokens with client limits...");
                 const { error: updateError } = await supabase
                     .from('ml_tokens')
@@ -781,6 +791,58 @@ export class AuthController {
         } catch (error: any) {
             console.error("ListUsers Error:", error);
             res.status(500).json({ error: error.message });
+        }
+    }
+
+    // GET /api/auth/my-clients
+    async listMyClients(req: AuthenticatedRequest, res: Response) {
+        try {
+            const user = req.user;
+            if (!user) return res.status(401).json({ error: 'Unauthorized' });
+
+            // Busca os clientes vinculados ao usuário gestor, excluindo o próprio gestor
+            const { data: clients, error } = await supabase
+                .from('user_roles')
+                .select('*')
+                .eq('linked_owner_id', user.id)
+                .eq('role', 'cliente_white_label')
+                .neq('user_id', user.id);
+
+            if (error) throw error;
+
+            if (!clients || clients.length === 0) {
+                return res.json([]);
+            }
+
+            // Busca detalhes de email nos auth.users (usando admin auth config do supabase)
+            const { data: authUsers } = await supabase.auth.admin.listUsers({ perPage: 1000 });
+            
+            // Verifica os tokens conectados para saber o status
+            const clientIds = clients.map(c => c.user_id);
+            const { data: mlTokens } = await supabase
+                .from('ml_tokens')
+                .select('owner_id, ml_user_id')
+                .in('owner_id', clientIds);
+
+            const results = (clients || []).map(c => {
+                 const currentUsers = (authUsers?.users || []) as any[];
+                 const currentTokens = (mlTokens || []) as any[];
+                 const authUser = currentUsers.find(u => u.id === c.user_id);
+                 const hasToken = currentTokens.find(t => t.owner_id === c.user_id);
+                 return {
+                     id: c.user_id,
+                     name: c.user_name || 'Sem nome',
+                     email: authUser?.email || '',
+                     created_at: c.created_at,
+                     has_ml_connected: !!hasToken,
+                     ml_user_id: hasToken?.ml_user_id,
+                 }
+            });
+
+            return res.json(results);
+        } catch (error: any) {
+             console.error("Error in listMyClients:", error);
+             return res.status(500).json({ error: error.message });
         }
     }
 

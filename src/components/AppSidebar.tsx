@@ -38,7 +38,7 @@ import { AccountSwitcher } from "./AccountSwitcher";
 import { useAccountSelection } from "@/hooks/useAccountSelection";
 import { Button } from "./ui/button";
 
-type UserRole = "admin" | "funcionario" | "cliente" | "cliente_saas" | null;
+type UserRole = "admin" | "funcionario" | "cliente" | "cliente_saas" | "aluno_white_label" | "cliente_white_label" | null;
 
 const allItems = [
   // Admin Exclusive Items
@@ -47,19 +47,27 @@ const allItems = [
   { title: "Monitor de Backend", url: "/admin-logs", icon: Activity, value: "admin_logs", roles: ["admin"] },
   { title: "Comunicados", url: "/admin-announcements", icon: Megaphone, value: "admin_announcements", roles: ["admin"] },
   
+  // White Label Aluno (O Gestor)
+  { title: "Dashboard", url: "/white-label/dashboard", icon: LayoutDashboard, value: "wl_dashboard", roles: ["aluno_white_label"] },
+  { title: "Anúncios", url: "/white-label/ads", icon: Package, value: "wl_ads", roles: ["aluno_white_label"] },
+  { title: "Métricas", url: "/white-label/metrics", icon: BarChart3, value: "wl_metrics", roles: ["aluno_white_label"] },
+  { title: "Tarefas Internas", url: "/white-label/tasks", icon: ClipboardList, value: "wl_tasks", roles: ["aluno_white_label"] },
+  { title: "Licenças", url: "/white-label/licenses", icon: DollarSign, value: "wl_licenses", roles: ["aluno_white_label"] },
+  { title: "Configurações", url: "/white-label/settings", icon: Settings, value: "wl_settings", roles: ["aluno_white_label"] },
+
   // Employee Exclusive Items
   { title: "Anúncios", url: "/?tab=operador", icon: Package, value: "operador", roles: ["funcionario"] },
   { title: "Clientes", url: "/?tab=clientes", icon: Users, value: "clientes", roles: ["funcionario"] },
 
   // Cliente / Cliente_SaaS items
-  { title: "Visão Geral", url: "/overview", icon: Home, value: "overview", roles: ["cliente", "cliente_saas"] },
-  { title: "Meus Anúncios", url: "/pricing", icon: Package, value: "pricing", roles: ["cliente", "cliente_saas"] },
-  { title: "Métricas", url: "/metrics", icon: BarChart3, value: "metrics", roles: ["funcionario", "cliente", "cliente_saas"] },
-  { title: "Alertas", url: "/alertas", icon: Bell, value: "alertas", roles: ["cliente", "cliente_saas"] },
-  { title: "Tarefas", url: "/dashboard", icon: ClipboardList, value: "dashboard", roles: ["funcionario", "cliente", "cliente_saas"], requiredTier: "full" },
+  { title: "Visão Geral", url: "/overview", icon: Home, value: "overview", roles: ["cliente", "cliente_saas", "cliente_white_label"] },
+  { title: "Meus Anúncios", url: "/pricing", icon: Package, value: "pricing", roles: ["cliente", "cliente_saas", "cliente_white_label"] },
+  { title: "Métricas", url: "/metrics", icon: BarChart3, value: "metrics", roles: ["funcionario", "cliente", "cliente_saas", "cliente_white_label"] },
+  { title: "Alertas", url: "/alertas", icon: Bell, value: "alertas", roles: ["cliente", "cliente_saas", "cliente_white_label"] },
+  { title: "Tarefas", url: "/dashboard", icon: ClipboardList, value: "dashboard", roles: ["funcionario", "cliente", "cliente_saas", "cliente_white_label"], requiredTier: "full" },
   { title: "Plano de Ação", url: "/planos", icon: Activity, value: "planos", roles: ["funcionario", "cliente", "cliente_saas"], requiredTier: "full" },
-  { title: "Suporte", url: "/support", icon: LifeBuoy, value: "support", roles: ["cliente_saas"] },
-  { title: "Configurações", url: "/settings", icon: Settings, value: "settings", roles: ["cliente", "cliente_saas"] },
+  { title: "Configurações", url: "/settings", icon: Settings, value: "settings", roles: ["cliente", "cliente_saas", "cliente_white_label"] },
+  { title: "Suporte", url: "/support", icon: LifeBuoy, value: "support", roles: ["cliente_saas", "cliente_white_label"] },
 
   // Other items
   { title: "Logs de Uso", url: "/log", icon: ScrollText, value: "log", roles: ["funcionario"] },
@@ -102,7 +110,7 @@ export function AppSidebar() {
     // Primeiro: verifica se o role tem acesso
     if (!activeRole || !item.roles.includes(activeRole)) return false;
     // Segundo: se o item exige um tier específico, verifica
-    // Admin e funcionário sempre passam (eles não têm tier)
+    // Admin, funcionário e White Label sempre passam (WL tem acesso controlado pelo seu próprio gestor)
     if (item.requiredTier && (activeRole === 'cliente' || activeRole === 'cliente_saas')) {
       return tier === item.requiredTier;
     }
@@ -123,6 +131,12 @@ export function AppSidebar() {
     if (value === "settings") return location.pathname === "/settings";
     if (value === "support") return location.pathname === "/support";
     if (value === "planos") return location.pathname === "/planos" || location.pathname.startsWith("/planos/");
+    if (value === "wl_dashboard") return location.pathname === "/white-label" || location.pathname === "/white-label/dashboard";
+    if (value === "wl_ads") return location.pathname === "/white-label/ads";
+    if (value === "wl_metrics") return location.pathname === "/white-label/metrics";
+    if (value === "wl_tasks") return location.pathname === "/white-label/tasks";
+    if (value === "wl_licenses") return location.pathname === "/white-label/licenses";
+    if (value === "wl_settings") return location.pathname === "/white-label/settings";
     return currentTab === value;
   };
 

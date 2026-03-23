@@ -16,7 +16,7 @@ import {
 import { supabase } from "@/integrations/supabase/client";
 import { invokeFunction } from "@/lib/supabaseClient";
 import { apiPost } from "@/lib/api";
-import { Loader2, ShoppingBag, CheckCircle, XCircle, AlertCircle, LogOut, Copy, Package, User } from "lucide-react";
+import { Loader2, ShoppingBag, CheckCircle, XCircle, AlertCircle, LogOut, Copy, Package, User, RefreshCw } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth, isCliente } from "@/hooks/useAuth";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
@@ -71,7 +71,10 @@ const Index = () => {
 
   useEffect(() => {
     if (!authLoading && user) {
-      const destination = role === "admin" ? "/admin-dashboard" : (isCliente(role) ? "/pricing" : null);
+      const destination = 
+        role === "admin" ? "/admin-dashboard" : 
+        role === "aluno_white_label" ? "/white-label" :
+        (isCliente(role) ? "/pricing" : null);
       const currentPath = location.pathname;
 
       if (destination && currentPath !== destination) {
@@ -428,9 +431,19 @@ const Index = () => {
                     Painel Admin
                   </Button>
                 )}
-                <Button variant="outline" size="sm" onClick={handleLogout} className="hover:bg-destructive hover:text-destructive-foreground transition-colors">
-                  <LogOut className="mr-2 h-4 w-4" />
-                  Sair
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={async () => { await refetchListings(true); }}
+                  disabled={isLoadingListings}
+                  className="font-bold h-8 md:h-9 bg-white border-slate-200 text-slate-700 hover:bg-slate-50 px-3 md:px-4 gap-2 transition-all"
+                >
+                  {isLoadingListings ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
+                  ) : (
+                    <RefreshCw className="h-4 w-4" />
+                  )}
+                  <span className="hidden sm:inline">{isLoadingListings ? "Sincronizando..." : "Sincronizar"}</span>
                 </Button>
               </div>
             </div>

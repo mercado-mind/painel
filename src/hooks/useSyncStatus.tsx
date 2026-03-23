@@ -6,12 +6,15 @@ export interface SyncStatus {
     progress: number;
 }
 
-export const useSyncStatus = (ownerId: string | null, enabled: boolean = true) => {
+export const useSyncStatus = (ownerId: string | null, mlUserId: string | null = null, enabled: boolean = true) => {
     return useQuery<SyncStatus>({
-        queryKey: ["syncStatus", ownerId],
+        queryKey: ["syncStatus", ownerId, mlUserId],
         queryFn: async () => {
             if (!ownerId) return { status: 'idle', progress: 0 };
-            const data = await apiRequest(`/api/ml/sync-status?owner_id=${ownerId}`);
+            const url = mlUserId 
+                ? `/api/ml/sync-status?owner_id=${ownerId}&ml_user_id=${mlUserId}`
+                : `/api/ml/sync-status?owner_id=${ownerId}`;
+            const data = await apiRequest(url);
             return data;
         },
         enabled: enabled && !!ownerId,

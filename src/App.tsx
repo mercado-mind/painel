@@ -29,6 +29,7 @@ import TemplateEditor from "./pages/TemplateEditor";
 import Settings from "./pages/Settings";
 import Checkout from "./pages/Checkout";
 import Support from "./pages/Support";
+import WhiteLabelAdmin from "./pages/WhiteLabelAdmin";
 import NotFound from "./pages/NotFound";
 import { MarketResearchDetails } from "./components/MarketResearchDetails";
 
@@ -58,6 +59,8 @@ const App = () => (
               <Route path="/overview" element={<ClienteOverview />} />
               <Route path="/log" element={<Log />} />
               <Route path="/autorizar-ml" element={<AutorizarML />} />
+              <Route path="/white-label" element={<WhiteLabelAdmin />} /> 
+              <Route path="/white-label/:tab" element={<WhiteLabelAdmin />} />
               <Route path="/forgot-password" element={<ForgotPassword />} />
               <Route path="/reset-password" element={<ResetPassword />} />
               <Route path="/obrigado" element={<Obrigado />} />

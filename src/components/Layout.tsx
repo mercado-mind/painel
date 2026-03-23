@@ -35,13 +35,26 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 }
             }
 
-            // 2. Cliente redirection logic
+            // 2. White Label Aluno (Gestor) redirection logic
+            if (role === 'aluno_white_label') {
+                const wlAllowedPaths = ["/white-label", "/white-label/dashboard", "/white-label/ads", "/white-label/metrics", "/white-label/licenses", "/white-label/clients", "/white-label/tasks", "/settings", "/log"];
+                const isWlAllowed = wlAllowedPaths.includes(currentPath);
+
+                if (!isWlAllowed && !isNoSidebarPath) {
+                    navigate("/white-label", { replace: true });
+                    return;
+                }
+            }
+
+            // 3. Cliente / Cliente White Label redirection logic
             if (isCliente(role)) {
                 // Tier access control (Gestão = 'full')
                 const restrictedTierPaths = ["/dashboard", "/planos"];
                 const isRestrictedForTier = restrictedTierPaths.some(p => currentPath === p || currentPath.startsWith(p + "/"));
 
-                if (isRestrictedForTier && tier !== 'full') {
+                // Clientes White Label não têm tier por enquanto, vamos tratar como acesso básico ou conforme o plano deles.
+                // Mas por enquanto vamos manter a lógica de restrição se tier não for full para os clientes normais.
+                if (isRestrictedForTier && tier !== 'full' && role !== 'cliente_white_label') {
                     navigate("/overview", { replace: true });
                     return;
                 }
@@ -65,7 +78,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                     currentPath.startsWith("/pesquisa-mercado/");
 
                 if (!isAllowed && !isNoSidebarPath) {
-                    navigate("/pricing", { replace: true });
+                    navigate("/overview", { replace: true });
                 }
             }
         }

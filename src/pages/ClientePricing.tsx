@@ -81,8 +81,8 @@ export default function ClientePricing() {
   // Check if account is actually connected
   const { data: accountsData } = useMLAccounts();
   const isConnected = accountsData?.accounts?.some(a => 
-      (role === 'cliente' || role === 'cliente_saas') 
-      ? a.owner_id === (roleData?.linked_owner_id || user?.id)
+      isCliente(role) 
+      ? a.owner_id === (role === 'cliente_white_label' ? user?.id : (roleData?.linked_owner_id || user?.id))
       : a.owner_id === effectiveOwnerId
   );
 
@@ -97,6 +97,7 @@ export default function ClientePricing() {
   
   const { data: syncStatus } = useSyncStatus(
     effectiveOwnerId || linkedOwnerId || (roleData?.linked_owner_id as string), 
+    null,
     true
   );
 
@@ -189,7 +190,7 @@ export default function ClientePricing() {
   const { data: scoresData = { scores: {}, states: {} }, isLoading: scoresLoading } = useScoresCache(
     linkedOwnerId,
     listings,
-    role === "cliente" || role === "cliente_saas"
+    isCliente(role)
   );
 
   const itemScores = scoresData.scores;
@@ -207,7 +208,7 @@ export default function ClientePricing() {
 
   // Only clientes, admins and employees can access pricing
   useEffect(() => {
-    if (!authLoading && role !== "cliente" && role !== "cliente_saas" && role !== "admin" && role !== "funcionario") {
+    if (!authLoading && !isCliente(role) && role !== "admin" && role !== "funcionario") {
       navigate("/");
     }
   }, [authLoading, role, navigate]);
