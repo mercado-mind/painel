@@ -18,6 +18,7 @@ import plansActionRoutes from "./routes/plansActionRoutes";
 import asaasRoutes from "./routes/asaasRoutes";
 import announcementRoutes from "./routes/announcementRoutes";
 import supportRoutes from "./routes/supportRoutes";
+import whiteLabelTasksRoutes from "./routes/whiteLabelTasksRoutes";
 import { globalLimiter } from "./middlewares/rateLimiter";
 
 const mainRouter = express.Router();
@@ -70,6 +71,7 @@ mainRouter.use("/logs", logsRoutes);
 mainRouter.use("/asaas", asaasRoutes);
 mainRouter.use("/announcements", announcementRoutes);
 mainRouter.use("/support", supportRoutes);
+mainRouter.use("/white-label-tasks", whiteLabelTasksRoutes);
 
 mainRouter.get("/", (req, res) => {
     res.json({ message: "🚀 Painel API rodando!", note: "Se você vê isso, a rota raiz do roteador está funcionando." });

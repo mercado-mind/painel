@@ -1,11 +1,11 @@
 import { useState, useEffect } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { 
-  Users, 
-  DollarSign, 
-  TrendingUp, 
-  Plus, 
+import {
+  Users,
+  DollarSign,
+  TrendingUp,
+  Plus,
   MoreVertical,
   ClipboardList,
   Mail,
@@ -21,19 +21,23 @@ import {
   Link,
   User,
   BarChart3,
-  Settings
+  Settings,
+  Search,
+  CheckCircle2,
+  CheckCircle
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
-import { 
-  Dialog, 
-  DialogContent, 
-  DialogDescription, 
-  DialogHeader, 
-  DialogTitle 
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle
 } from "@/components/ui/dialog";
+import { SidebarTrigger } from "@/components/ui/sidebar";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 import { AnunciosPromocoes } from "@/components/AnunciosPromocoes";
@@ -41,19 +45,30 @@ import { MetricsTab } from "@/components/MetricsTab";
 import { useMLAccounts } from "@/hooks/useMLAccounts";
 import { apiGet, apiPost } from "@/lib/api";
 import { useAccountSelection } from "@/hooks/useAccountSelection";
+import { cn } from "@/lib/utils";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from "@/components/ui/select";
+import { useWhiteLabelTasks } from "@/hooks/useWhiteLabelTasks";
+import { ChevronRight, Clock, Info } from "lucide-react";
 
 export default function WhiteLabelAdmin() {
   const { tab: urlTab } = useParams();
   const navigate = useNavigate();
   const { toast } = useToast();
   const { user, role } = useAuth();
-  
+
   // Explicitly determine the section from URL
   const activeSection = urlTab || "dashboard";
-  
+
   const [licenses, setLicenses] = useState({ total: 10, used: 0 });
   const [loading, setLoading] = useState(true);
-  
+  const { tasks: wlTasks, isLoading: wlLoading, updateStatus } = useWhiteLabelTasks();
+
   // Data for Ads and Metrics
   const { selectedOwnerId } = useAccountSelection();
   const { data: accountsData, isLoading: accountsLoading } = useMLAccounts();
@@ -84,10 +99,10 @@ export default function WhiteLabelAdmin() {
       setLoading(false);
     } catch (e: any) {
       console.error("Erro ao carregar licenças:", e);
-      toast({ 
-        title: "Erro de Conexão", 
+      toast({
+        title: "Erro de Conexão",
         description: "Não foi possível carregar a lista de clientes. Tente atualizar a página.",
-        variant: "destructive" 
+        variant: "destructive"
       });
       setLoading(false);
     }
@@ -98,15 +113,15 @@ export default function WhiteLabelAdmin() {
       setListings([]);
       return;
     }
-    
+
     setLoadingAds(true);
     try {
-      const response = await apiGet('/api/ml/listings', { 
-        owner_id: selectedOwnerId, 
+      const response = await apiGet('/api/ml/listings', {
+        owner_id: selectedOwnerId,
         sync: sync ? 'true' : 'false'
       });
       setListings(response.items || response.listings || []);
-      
+
       const pricingRes = await apiGet('/api/ml/pricing', { owner_id: selectedOwnerId });
       const pMap: any = {};
       pricingRes.results?.forEach((p: any) => pMap[p.item_id] = p);
@@ -129,10 +144,10 @@ export default function WhiteLabelAdmin() {
   const handleCreateClient = async (e: React.FormEvent) => {
     e.preventDefault();
     if (licenses.used >= licenses.total) {
-      toast({ 
-        title: "Limite de Licenças", 
+      toast({
+        title: "Limite de Licenças",
         description: "Você não possui slots disponíveis. Adquira mais licenças para continuar.",
-        variant: "destructive" 
+        variant: "destructive"
       });
       return;
     }
@@ -147,17 +162,17 @@ export default function WhiteLabelAdmin() {
         plano: "White Label",
         format_contrat: "mensal"
       });
-      
+
       toast({ title: "Sucesso!", description: "Novo cliente cadastrado com sucesso." });
       setShowCreateDialog(false);
       setFormData({ name: "", email: "", password: "" });
       // Optionally reload accounts here
       await loadLicenses();
     } catch (error: any) {
-      toast({ 
-        title: "Erro ao criar", 
+      toast({
+        title: "Erro ao criar",
         description: "Não foi possível criar o usuário no momento.",
-        variant: "destructive" 
+        variant: "destructive"
       });
     } finally {
       setCreating(false);
@@ -165,293 +180,380 @@ export default function WhiteLabelAdmin() {
   };
 
   const renderContent = () => {
+    // Standard internal header for WL Admin sections
+    const SectionHeader = ({ title, actions }: { title: string; actions?: React.ReactNode }) => (
+      <div className="border-b bg-white sticky top-0 z-50 shadow-sm px-6 py-4 flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <h1 className="text-lg font-semibold text-slate-900">{title}</h1>
+        </div>
+        <div className="flex items-center gap-2">
+          {actions}
+        </div>
+      </div>
+    );
+
     switch (activeSection) {
       case "dashboard":
         return (
-          <div className="space-y-6">
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-              <Card className="border-none shadow-sm bg-white">
-                <CardContent className="p-6">
-                  <div className="flex items-center gap-4 pb-2">
-                    <div className="p-3 bg-blue-50 rounded-2xl">
-                      <Users className="h-6 w-6 text-blue-600" />
+          <div className="flex-1 flex flex-col bg-slate-50 min-h-screen">
+            <SectionHeader title="Visão Geral" />
+            <div className="p-4 md:p-8 space-y-6">
+              <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+                <Card className="border-none shadow-sm bg-white hover:shadow-md transition-shadow">
+                  <CardContent className="p-6">
+                    <div className="flex items-center gap-4 pb-2">
+                      <div className="p-3 bg-blue-50 rounded-2xl">
+                        <Users className="h-6 w-6 text-blue-600" />
+                      </div>
+                      <div>
+                        <p className="text-sm font-bold text-slate-500 uppercase tracking-widest">Clientes</p>
+                        <p className="text-2xl font-black text-slate-900 leading-tight">{myClients.length}</p>
+                      </div>
                     </div>
-                    <div>
-                      <p className="text-sm font-bold text-slate-500 uppercase tracking-widest">Clientes</p>
-                      <p className="text-2xl font-black text-slate-900 leading-tight">{myClients.length}</p>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
+                  </CardContent>
+                </Card>
 
-              <Card className="border-none shadow-sm bg-white">
-                <CardContent className="p-6">
-                  <div className="flex items-center gap-4 pb-2">
-                    <div className="p-3 bg-amber-50 rounded-2xl">
-                      <DollarSign className="h-6 w-6 text-amber-600" />
+                <Card className="border-none shadow-sm bg-white hover:shadow-md transition-shadow">
+                  <CardContent className="p-6">
+                    <div className="flex items-center gap-4 pb-2">
+                      <div className="p-3 bg-amber-50 rounded-2xl">
+                        <DollarSign className="h-6 w-6 text-amber-600" />
+                      </div>
+                      <div>
+                        <p className="text-sm font-bold text-slate-500 uppercase tracking-widest">Saldo Licenças</p>
+                        <p className="text-2xl font-black text-slate-900 leading-tight">{licenses.total - licenses.used}</p>
+                      </div>
                     </div>
-                    <div>
-                      <p className="text-sm font-bold text-slate-500 uppercase tracking-widest">Saldo Licenças</p>
-                      <p className="text-2xl font-black text-slate-900 leading-tight">{licenses.total - licenses.used}</p>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            </div>
-            
-            <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-7">
-               <Card className="col-span-full border-none shadow-sm bg-[#124675]/5 border-2 border-dashed border-[#124675]/20">
-                 <CardContent className="flex flex-col items-center justify-center p-12 text-center">
-                   <div className="p-6 bg-white rounded-full shadow-xl mb-6">
+                  </CardContent>
+                </Card>
+              </div>
+
+              <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-7">
+                <Card className="col-span-full border-none shadow-sm bg-[#124675]/5 border-2 border-dashed border-[#124675]/20">
+                  <CardContent className="flex flex-col items-center justify-center p-12 text-center">
+                    <div className="p-6 bg-white rounded-full shadow-xl mb-6">
                       <TrendingUp className="h-12 w-12 text-[#124675]" />
-                   </div>
-                   <h3 className="text-2xl font-black text-[#124675] mb-2">Resumo Consolidado</h3>
-                   <p className="text-slate-500 max-w-sm mb-8">Em breve você visualizará aqui o faturamento consolidado de todos os seus clientes em tempo real.</p>
-                   <Badge className="bg-[#124675] text-white px-4 py-1 text-xs font-bold uppercase tracking-widest">Em Desenvolvimento</Badge>
-                 </CardContent>
-               </Card>
+                    </div>
+                    <h3 className="text-2xl font-black text-[#124675] mb-2">Resumo Consolidado</h3>
+                    <p className="text-slate-500 max-w-sm mb-8 font-medium">Em breve você visualizará aqui o faturamento consolidado de todos os seus clientes em tempo real.</p>
+                    <Badge className="bg-[#124675] text-white px-4 py-1 text-xs font-bold uppercase tracking-widest rounded-full">Em Desenvolvimento</Badge>
+                  </CardContent>
+                </Card>
+              </div>
             </div>
           </div>
         );
+
       case "ads":
         return (
-          <div className="flex-1 flex flex-col -m-8 mt-0 bg-slate-50">
-            {/* Header Padrao */}
-            <div className="border-b bg-white sticky top-0 z-50 shadow-sm">
-              <div className="px-4 py-3 md:px-6 md:py-4 flex items-center justify-between">
-                <div>
-                  <h1 className="text-xl md:text-2xl font-bold text-slate-900">Meus Anúncios</h1>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => loadAds(true)}
-                    disabled={loadingAds}
-                    className="font-bold h-8 md:h-9 bg-white border-slate-200 text-slate-700 hover:bg-slate-50 px-3 md:px-4 gap-2 transition-all"
-                  >
-                    {loadingAds ? (
-                      <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
-                    ) : (
-                      <RefreshCw className="h-4 w-4" />
-                    )}
-                    <span className="hidden sm:inline">{loadingAds ? "Sincronizando..." : "Sincronizar"}</span>
-                  </Button>
-                </div>
-              </div>
-            </div>
+          <div className="flex-1 flex flex-col bg-slate-50 min-h-screen">
+            <SectionHeader
+              title="Central de Anúncios"
+              actions={
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => loadAds(true)}
+                  disabled={loadingAds}
+                  className="font-bold h-9 bg-white border-slate-200 text-slate-700 hover:bg-slate-50 px-4 gap-2 transition-all shadow-sm"
+                >
+                  {loadingAds ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
+                  ) : (
+                    <RefreshCw className="h-4 w-4" />
+                  )}
+                  <span>{loadingAds ? "Sincronizando..." : "Sincronizar"}</span>
+                </Button>
+              }
+            />
 
             <div className="p-4 md:p-8 space-y-6">
               {!selectedOwnerId ? (
-                 <Card className="p-20 text-center border-dashed border-2 bg-white flex flex-col items-center justify-center space-y-4">
-                    <ShoppingBag className="h-12 w-12 text-slate-200" />
-                    <h3 className="text-xl font-bold text-slate-800">Selecione uma conta no menu lateral</h3>
-                    <p className="text-slate-500 max-w-sm font-medium">Use o seletor de contas na barra lateral esquerda para gerenciar os anúncios de um cliente.</p>
-                 </Card>
+                <Card className="p-20 text-center border-dashed border-2 bg-white flex flex-col items-center justify-center space-y-4">
+                  <ShoppingBag className="h-12 w-12 text-slate-200" />
+                  <h3 className="text-xl font-bold text-slate-800">Selecione uma conta no menu lateral</h3>
+                  <p className="text-slate-500 max-w-sm font-medium">Use o seletor de contas na barra lateral esquerda para gerenciar os anúncios de um cliente.</p>
+                </Card>
               ) : (
-                 <>
-                    {/* O cabeçalho secundário e estatísticas foram removidos para reduzir a redundância conforme solicitado */}
-                    <AnunciosPromocoes 
-                      listings={listings} 
-                      selectedOwnerId={selectedOwnerId}
-                      onRefresh={loadAds}
-                      pricingData={pricingData}
-                      role="funcionario"
-                    />
-                 </>
+                <AnunciosPromocoes
+                  listings={listings}
+                  selectedOwnerId={selectedOwnerId}
+                  onRefresh={loadAds}
+                  pricingData={pricingData}
+                  role="funcionario"
+                />
               )}
             </div>
           </div>
         );
+
       case "metrics":
         return (
-          <div className="flex-1 flex flex-col -m-8 mt-0 bg-slate-50">
-             {/* Header Padrao */}
-             <div className="border-b bg-white sticky top-0 z-50 shadow-sm">
-                <div className="px-4 py-3 md:px-6 md:py-4 flex items-center justify-between">
-                    <div>
-                        <h1 className="text-xl md:text-2xl font-bold text-slate-900">Métricas</h1>
-                    </div>
-                </div>
-            </div>
-
+          <div className="flex-1 flex flex-col bg-slate-50 min-h-screen">
+            <SectionHeader title="Análise de Desempenho" />
             <div className="p-4 md:p-8">
               {!selectedOwnerId ? (
-                 <Card className="p-20 text-center border-dashed border-2 bg-white flex flex-col items-center justify-center space-y-4">
-                    <Activity className="h-12 w-12 text-slate-200" />
-                    <h3 className="text-xl font-bold text-slate-800">Selecione uma conta</h3>
-                    <p className="text-slate-500 max-w-sm font-medium">Use o menu lateral para selecionar o cliente cujas métricas você deseja analisar.</p>
-                 </Card>
+                <Card className="p-20 text-center border-dashed border-2 bg-white flex flex-col items-center justify-center space-y-4">
+                  <Activity className="h-12 w-12 text-slate-200" />
+                  <h3 className="text-xl font-bold text-slate-800">Selecione uma conta</h3>
+                  <p className="text-slate-500 max-w-sm font-medium">Use o menu lateral para selecionar o cliente cujas métricas você deseja analisar.</p>
+                </Card>
               ) : (
-                 <MetricsTab ownerId={selectedOwnerId} />
+                <MetricsTab ownerId={selectedOwnerId} />
               )}
             </div>
           </div>
         );
+
       case "licenses":
         return (
-          <div className="space-y-6">
-            <div className="grid gap-6 md:grid-cols-3">
-               <Card className="border-none shadow-sm bg-[#124675] text-white overflow-hidden relative">
-                 <div className="absolute top-0 right-0 p-4 opacity-10">
-                   <DollarSign className="h-24 w-24" />
-                 </div>
-                 <CardContent className="p-8">
-                   <p className="text-blue-100 text-xs font-bold uppercase tracking-widest mb-2">Total Contratado</p>
-                   <div className="text-4xl font-black">{licenses.total} Licenças</div>
-                 </CardContent>
-               </Card>
+          <div className="flex-1 flex flex-col bg-slate-50 min-h-screen">
+            <SectionHeader
+              title="Licenças & Clientes"
+              actions={
+                <Button
+                  onClick={() => setShowCreateDialog(true)}
+                  className="bg-[#124675] hover:bg-[#124675]/90 text-white shadow-md h-9 px-4 rounded-xl font-bold"
+                >
+                  <Plus className="mr-2 h-4 w-4" /> NOVO CLIENTE
+                </Button>
+              }
+            />
 
-               <Card className="border-none shadow-sm bg-white overflow-hidden border border-slate-100">
-                 <CardContent className="p-8 text-center flex flex-col items-center justify-center">
-                   <p className="text-slate-400 text-xs font-bold uppercase tracking-widest mb-2">Licenças Utilizadas</p>
-                   <div className="text-4xl font-black text-slate-900 mb-4">{licenses.used}</div>
-                   <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden mb-2">
-                      <div className="bg-blue-600 h-full" style={{ width: `${(licenses.used/licenses.total)*100}%` }} />
-                   </div>
-                   <p className="text-[10px] text-slate-400 font-bold uppercase tracking-tighter">{(licenses.used/licenses.total*100).toFixed(0)}% ocupado</p>
-                 </CardContent>
-               </Card>
+            <div className="p-4 md:p-8 space-y-6">
+              <div className="grid gap-6 md:grid-cols-3">
+                <Card className="border-none shadow-sm bg-[#124675] text-white overflow-hidden relative min-h-[140px]">
+                  <div className="absolute top-0 right-0 p-4 opacity-10">
+                    <DollarSign className="h-24 w-24" />
+                  </div>
+                  <CardContent className="p-8">
+                    <p className="text-blue-100 text-[10px] font-bold uppercase tracking-widest mb-2">Total Contratado</p>
+                    <div className="text-4xl font-black">{licenses.total} Licenças</div>
+                  </CardContent>
+                </Card>
 
-               <Card className="border-none shadow-sm bg-white border border-slate-100">
-                 <CardContent className="p-8 flex flex-col items-center justify-center text-center h-full">
-                   <p className="text-slate-400 text-xs font-bold uppercase tracking-widest mb-4">Novo fôlego para sua agência?</p>
-                   <Button className="bg-[#124675] text-white hover:bg-[#124675]/90 font-black h-12 px-8 rounded-2xl w-full flex items-center gap-2">
-                      <Zap className="h-5 w-5 fill-amber-400 text-amber-400 border-none" /> COMPRAR MAIS
-                   </Button>
-                 </CardContent>
-               </Card>
-            </div>
+                <Card className="border-none shadow-sm bg-white overflow-hidden border border-slate-100 min-h-[140px]">
+                  <CardContent className="p-6 text-center flex flex-col items-center justify-center h-full">
+                    <p className="text-slate-400 text-[10px] font-bold uppercase tracking-widest mb-2">Licenças Utilizadas</p>
+                    <div className="text-4xl font-black text-slate-900 mb-4">{licenses.used}</div>
+                    <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden mb-2">
+                      <div className="bg-blue-600 h-full rounded-full" style={{ width: `${(licenses.used / licenses.total) * 100}%` }} />
+                    </div>
+                    <p className="text-[10px] text-slate-400 font-bold uppercase tracking-tighter">{(licenses.used / licenses.total * 100).toFixed(0)}% ocupado</p>
+                  </CardContent>
+                </Card>
 
-            <Card className="border-none shadow-sm bg-white overflow-hidden">
-              <CardHeader className="border-b border-slate-100 flex flex-row items-center justify-between pb-4">
-                <div>
-                  <CardTitle className="text-xl font-bold text-slate-800">Seus Clientes</CardTitle>
-                  <CardDescription>Lista de clientes gerenciados sob sua white label.</CardDescription>
-                </div>
-              </CardHeader>
-              <CardContent className="p-0">
-                 <div className="overflow-x-auto">
-                   <table className="w-full text-left border-collapse">
-                     <thead>
-                       <tr className="bg-slate-50 border-b border-slate-100">
-                         <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-widest">Cliente</th>
-                         <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-widest">Plano</th>
-                         <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-widest">Status</th>
-                         <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-widest text-right">Ações</th>
-                       </tr>
-                     </thead>
-                     <tbody className="divide-y divide-slate-50">
-                       {loading ? (
-                          <tr><td colSpan={6} className="p-20 text-center"><Loader2 className="h-8 w-8 animate-spin mx-auto text-slate-200" /></td></tr>
-                       ) : myClients.length === 0 ? (
-                          <tr><td colSpan={6} className="p-20 text-center text-slate-400 font-medium">Nenhum cliente cadastrado. Clique em NOVO CLIENTE para começar.</td></tr>
-                       ) : myClients.map((client: any) => (
-                         <tr key={client.id} className="hover:bg-slate-50/50 transition-colors">
-                           <td className="px-6 py-4">
-                             <div className="flex items-center gap-3">
-                                <div className="h-10 w-10 rounded-full bg-slate-100 flex items-center justify-center font-bold text-slate-500 text-xs">
-                                   <User className="h-4 w-4" />
+                <Card className="border-none shadow-sm bg-white border border-slate-100 min-h-[140px]">
+                  <CardContent className="p-6 flex flex-col items-center justify-center text-center h-full">
+                    <p className="text-slate-400 text-[10px] font-bold uppercase tracking-widest mb-4">Novo fôlego para sua agência?</p>
+                    <Button className="bg-[#124675] text-white hover:bg-[#124675]/90 font-black h-10 px-8 rounded-2xl w-full flex items-center gap-2 shadow-sm">
+                      <Zap className="h-4 w-4 fill-amber-400 text-amber-400 border-none" /> COMPRAR MAIS
+                    </Button>
+                  </CardContent>
+                </Card>
+              </div>
+
+              <Card className="border-none shadow-sm bg-white overflow-hidden rounded-2xl">
+                <CardHeader className="border-b border-slate-50 flex flex-row items-center justify-between pb-4">
+                  <div>
+                    <CardTitle className="text-xl font-bold text-slate-800">Seus Clientes</CardTitle>
+                    <CardDescription className="text-slate-400 font-medium">Lista de clientes gerenciados sob sua white label.</CardDescription>
+                  </div>
+                </CardHeader>
+                <CardContent className="p-0">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="bg-slate-50/50 border-b border-slate-100">
+                          <th className="px-6 py-4 text-[10px] font-bold text-slate-400 uppercase tracking-widest">Cliente</th>
+                          <th className="px-6 py-4 text-[10px] font-bold text-slate-400 uppercase tracking-widest">Plano</th>
+                          <th className="px-6 py-4 text-[10px] font-bold text-slate-400 uppercase tracking-widest">Status</th>
+                          <th className="px-6 py-4 text-[10px] font-bold text-slate-400 uppercase tracking-widest text-right">Ações</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-50">
+                        {loading ? (
+                          <tr><td colSpan={4} className="p-20 text-center"><Loader2 className="h-8 w-8 animate-spin mx-auto text-blue-600/20" /></td></tr>
+                        ) : myClients.length === 0 ? (
+                          <tr><td colSpan={4} className="p-20 text-center text-slate-400 font-medium">Nenhum cliente cadastrado. Clique em NOVO CLIENTE para começar.</td></tr>
+                        ) : myClients.map((client: any) => (
+                          <tr key={client.id} className="hover:bg-slate-50/50 transition-colors group">
+                            <td className="px-6 py-4">
+                              <div className="flex items-center gap-3">
+                                <div className="h-10 w-10 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center font-bold text-xs">
+                                  {client.name?.charAt(0) || <User className="h-4 w-4" />}
                                 </div>
                                 <div>
-                                  <div className="font-bold text-slate-900">{client.name || "Cliente"}</div>
-                                  <div className="text-xs text-slate-500">{client.email}</div>
+                                  <div className="font-bold text-slate-800 group-hover:text-blue-600 transition-colors">{client.name || "Cliente"}</div>
+                                  <div className="text-xs text-slate-400 font-medium">{client.email}</div>
                                 </div>
-                             </div>
-                           </td>
-                           <td className="px-6 py-4">
-                             <Badge variant="outline" className="font-bold bg-blue-50 text-blue-700 border-blue-100">White Label</Badge>
-                           </td>
-                           <td className="px-6 py-4">
-                             <Badge className={client.has_ml_connected ? 'bg-emerald-500' : 'bg-orange-500'}>
-                               {client.has_ml_connected ? 'Conectado' : 'Pendente ML'}
-                             </Badge>
-                           </td>
-                           <td className="px-6 py-4 text-right">
-                             <Button variant="ghost" size="icon" className="hover:bg-slate-200 rounded-xl">
-                               <MoreVertical className="h-4 w-4 text-slate-400" />
-                               <span className="sr-only">Menu</span>
-                             </Button>
-                           </td>
-                         </tr>
-                       ))}
-                     </tbody>
-                   </table>
-                 </div>
-              </CardContent>
-            </Card>
+                              </div>
+                            </td>
+                            <td className="px-6 py-4">
+                              <Badge variant="outline" className="font-bold bg-white text-slate-600 border-slate-200 rounded-full text-[10px]">White Label</Badge>
+                            </td>
+                            <td className="px-6 py-4">
+                              <Badge className={cn(
+                                "font-bold text-[10px] rounded-full px-2.5 py-0.5",
+                                client.has_ml_connected ? 'bg-emerald-500 text-white' : 'bg-orange-100 text-orange-600 border-orange-200'
+                              )}>
+                                {client.has_ml_connected ? 'CONECTADO' : 'PENDENTE ML'}
+                              </Badge>
+                            </td>
+                            <td className="px-6 py-4 text-right">
+                              <Button variant="ghost" size="icon" className="hover:bg-slate-100 rounded-lg">
+                                <MoreVertical className="h-4 w-4 text-slate-400" />
+                              </Button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </CardContent>
+              </Card>
+            </div>
           </div>
         );
-      case "ads":
-        return <PlaceholderSection title="Central de Anúncios" icon={Package} />;
-      case "metrics":
-        return <PlaceholderSection title="Análise de Desempenho" icon={BarChart3} />;
+
+      case "tasks":
+        return (
+          <div className="flex-1 flex flex-col bg-slate-50 min-h-screen">
+            <SectionHeader title="Tarefas Internas Recebidas" />
+            <div className="p-8">
+              {wlLoading ? (
+                <div className="flex items-center justify-center p-12">
+                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+                </div>
+              ) : wlTasks && wlTasks.length > 0 ? (
+                <div className="space-y-4 max-w-5xl mx-auto">
+                  {wlTasks.map((task) => (
+                    <Card key={task.id} className="overflow-hidden hover:shadow-md transition-shadow">
+                      <div className="flex">
+                        <div className={cn(
+                          "w-1.5",
+                          task.priority === 'alta' ? 'bg-destructive' : 
+                          task.priority === 'media' ? 'bg-orange-500' : 'bg-slate-300'
+                        )} />
+                        <div className="flex-1 p-5">
+                          <div className="flex items-start justify-between mb-4">
+                            <div>
+                              <h3 className="text-base font-semibold text-slate-900 mb-1">{task.title}</h3>
+                              <div className="flex items-center gap-2">
+                                <Badge variant="secondary" className="text-[10px] font-bold uppercase">
+                                  {task.priority}
+                                </Badge>
+                                <span className="text-[10px] text-slate-400 font-medium uppercase tracking-wider flex items-center">
+                                  <Clock className="h-3 w-3 mr-1" />
+                                  {new Date(task.created_at).toLocaleDateString('pt-BR')}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <Select 
+                                defaultValue={task.status} 
+                                onValueChange={(val) => updateStatus({ id: task.id, status: val as any })}
+                              >
+                                <SelectTrigger className={cn(
+                                  "h-8 text-[11px] font-bold uppercase min-w-[130px]",
+                                  task.status === 'concluida' ? 'bg-emerald-50 text-emerald-600 border-emerald-200' :
+                                  task.status === 'pendente' ? 'bg-orange-50 text-orange-600 border-orange-200' :
+                                  'bg-blue-50 text-blue-600 border-blue-200'
+                                )}>
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="pendente">Pendente</SelectItem>
+                                  <SelectItem value="em_progresso">Em Progresso</SelectItem>
+                                  <SelectItem value="concluida">Concluída</SelectItem>
+                                  <SelectItem value="cancelada">Cancelada</SelectItem>
+                                </SelectContent>
+                              </Select>
+                            </div>
+                          </div>
+                          
+                          <div className="bg-slate-50 rounded-lg p-3 text-sm text-slate-600 mb-3">
+                            <div className="flex items-start gap-2">
+                              <Info className="h-4 w-4 text-slate-400 shrink-0 mt-0.5" />
+                              <p className="whitespace-pre-wrap">{task.description || "Sem descrição adicional."}</p>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </Card>
+                  ))}
+                </div>
+              ) : (
+                <div className="max-w-md mx-auto mt-20">
+                  <PlaceholderSection 
+                    title="Nenhuma tarefa interna" 
+                    icon={ClipboardList} 
+                    className="opacity-60"
+                  />
+                  <p className="text-center text-slate-400 text-sm mt-4">
+                    As solicitações criadas pelos seus clientes White Label aparecerão aqui.
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+
       case "settings":
-        return <PlaceholderSection title="Configurações White Label" icon={Settings} />;
+        return (
+          <div className="flex-1 flex flex-col bg-slate-50 min-h-screen">
+            <SectionHeader title="Configurações do Painel" />
+            <div className="p-8">
+              <PlaceholderSection title="Personalização White Label" icon={Settings} />
+            </div>
+          </div>
+        );
+
       default:
-        return <div>Seção não encontrada</div>;
+        return (
+          <div className="flex-1 flex flex-col bg-slate-50 min-h-screen">
+            <SectionHeader title="Seção Independente" />
+            <div className="p-20 text-center">
+              <LayoutDashboard className="h-16 w-16 text-slate-100 mx-auto mb-4" />
+              <h3 className="text-xl font-bold text-slate-800">Conteúdo não mapeado</h3>
+              <p className="text-slate-400">Esta seção ainda não foi configurada no roteamento interno.</p>
+            </div>
+          </div>
+        );
     }
   };
 
   return (
-    <div className="flex-1 p-8 pt-6 space-y-8 bg-slate-50/50 min-h-screen">
-      {(activeSection === "dashboard" || activeSection === "licenses" || activeSection === "tasks" || activeSection === "settings" || activeSection === "ads" || activeSection === "metrics") && (
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <h2 className="text-3xl font-bold tracking-tight text-[#124675]">Gestão White Label</h2>
-            <p className="text-slate-500">
-              {String(activeSection) === 'dashboard' ? 'Visão Geral' : 
-               String(activeSection) === 'ads' ? 'Central de Anúncios' : 
-               String(activeSection) === 'metrics' ? 'Análise de Desempenho' : 
-               String(activeSection) === 'tasks' ? 'Fluxo de Trabalho' :
-               String(activeSection) === 'licenses' ? 'Controle de Licenças' : 'Configurações do Painel'}
-            </p>
-          </div>
-          
-          {activeSection === "licenses" && (
-            <div className="flex items-center space-x-2">
-              <Button 
-                onClick={() => setShowCreateDialog(true)}
-                className="bg-[#124675] hover:bg-[#124675]/90 text-white shadow-lg h-11 px-6 rounded-xl font-bold"
-              >
-                <Plus className="mr-2 h-5 w-5" /> NOVO CLIENTE
-              </Button>
-            </div>
-          )}
-        </div>
-      )}
-
-      <div className={activeSection === 'ads' || activeSection === 'metrics' ? "" : "flex-1"}>
-        {renderContent()}
-      </div>
+    <div className="flex-1 flex flex-col min-h-screen bg-slate-50 overflow-hidden">
+      {renderContent()}
 
       {/* NOVO CLIENTE DIALOG */}
       <Dialog open={showCreateDialog} onOpenChange={setShowCreateDialog}>
         <DialogContent className="sm:max-w-[450px] p-0 overflow-hidden border-none rounded-3xl shadow-2xl">
           <div className="bg-[#124675] p-8 text-white">
-             <div className="flex items-center gap-4 mb-4">
-                <div className="p-3 bg-white/10 rounded-2xl backdrop-blur-md">
-                   <UserPlus className="h-8 w-8 text-white" />
-                </div>
-                <div>
-                  <DialogTitle className="text-2xl font-black">Novo Cliente WL</DialogTitle>
-                  <DialogDescription className="text-blue-100/70 font-medium">
-                    Cadastre um novo cliente na sua plataforma.
-                  </DialogDescription>
-                </div>
-             </div>
+            <div className="flex items-center gap-4 mb-4">
+              <div className="p-3 bg-white/10 rounded-2xl backdrop-blur-md">
+                <UserPlus className="h-8 w-8 text-white" />
+              </div>
+              <div>
+                <DialogTitle className="text-2xl font-black">Novo Cliente WL</DialogTitle>
+                <DialogDescription className="text-blue-100/70 font-medium">
+                  Cadastre um novo cliente na sua plataforma.
+                </DialogDescription>
+              </div>
+            </div>
           </div>
-          
+
           <form onSubmit={handleCreateClient}>
             <div className="p-8 space-y-5 bg-white">
               <div className="space-y-2">
                 <Label htmlFor="create-name" className="text-xs font-black uppercase text-slate-400 tracking-wider">Nome Completo</Label>
                 <div className="relative">
                   <User className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-slate-400" />
-                  <Input 
-                    id="create-name" 
+                  <Input
+                    id="create-name"
                     className="pl-10 h-12 bg-slate-50 border-none rounded-xl font-medium"
-                    placeholder="Ex: João Silva" 
+                    placeholder="Ex: João Silva"
                     value={formData.name}
                     onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                     required
@@ -462,11 +564,11 @@ export default function WhiteLabelAdmin() {
                 <Label htmlFor="create-email" className="text-xs font-black uppercase text-slate-400 tracking-wider">E-mail de Acesso</Label>
                 <div className="relative">
                   <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-slate-400" />
-                  <Input 
-                    id="create-email" 
+                  <Input
+                    id="create-email"
                     type="email"
                     className="pl-10 h-12 bg-slate-50 border-none rounded-xl font-medium"
-                    placeholder="email@cliente.com" 
+                    placeholder="email@cliente.com"
                     value={formData.email}
                     onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                     required
@@ -477,8 +579,8 @@ export default function WhiteLabelAdmin() {
                 <Label htmlFor="create-password" className="text-xs font-black uppercase text-slate-400 tracking-wider">Senha Provisória</Label>
                 <div className="relative">
                   <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-slate-400" />
-                  <Input 
-                    id="create-password" 
+                  <Input
+                    id="create-password"
                     type="password"
                     className="pl-10 h-12 bg-slate-50 border-none rounded-xl font-medium"
                     value={formData.password}
@@ -488,10 +590,10 @@ export default function WhiteLabelAdmin() {
                 </div>
               </div>
             </div>
-            
+
             <div className="p-8 pb-10 bg-white">
-              <Button 
-                type="submit" 
+              <Button
+                type="submit"
                 className="w-full h-14 bg-[#124675] hover:bg-[#124675]/90 text-white font-black text-lg rounded-2xl shadow-xl shadow-[#124675]/20 group transition-all"
                 disabled={creating}
               >

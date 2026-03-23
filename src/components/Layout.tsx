@@ -37,7 +37,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
             // 2. White Label Aluno (Gestor) redirection logic
             if (role === 'aluno_white_label') {
-                const wlAllowedPaths = ["/white-label", "/white-label/dashboard", "/white-label/ads", "/white-label/metrics", "/white-label/licenses", "/white-label/clients", "/white-label/tasks", "/settings", "/log"];
+                const wlAllowedPaths = ["/white-label", "/white-label/dashboard", "/white-label/ads", "/white-label/metrics", "/white-label/licenses", "/white-label/clients", "/white-label/tasks", "/white-label/settings", "/settings", "/log"];
                 const isWlAllowed = wlAllowedPaths.includes(currentPath);
 
                 if (!isWlAllowed && !isNoSidebarPath) {
