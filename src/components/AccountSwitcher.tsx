@@ -37,14 +37,26 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId: propOwnerId, 
   const handleChange = onAccountChange || setSelectedAccount;
 
   const { data: accountsData, isLoading: loading } = useMLAccounts();
-  const accounts = accountsData?.accounts || [];
+  // Filtrar somente contas com ml_user_id válido (excluir clientes sem conexão ML)
+  const accounts = (accountsData?.accounts || []).filter(acc => acc.ml_user_id && acc.ml_user_id !== 'null');
 
   useEffect(() => {
     // Se houver contas e nenhuma selecionada, seleciona a primeira
     if (accounts.length > 0 && !currentOwnerId && handleChange) {
       handleChange(accounts[0].owner_id, accounts[0].ml_user_id);
     }
-  }, [accounts, currentOwnerId, handleChange]);
+    // Se a conta selecionada não existir entre as contas válidas, limpar a seleção
+    if (currentOwnerId && accounts.length >= 0) {
+      const isValid = accounts.some(acc => acc.owner_id === currentOwnerId);
+      if (!isValid && accounts.length === 0) {
+        // sem contas válidas, limpar seleção
+        setSelectedAccount(null, null);
+      } else if (!isValid && accounts.length > 0) {
+        // conta selecionada não é válida, selecionar a primeira válida
+        handleChange(accounts[0].owner_id, accounts[0].ml_user_id);
+      }
+    }
+  }, [accounts, currentOwnerId]);
 
   const getAccountName = (account: MLAccount) => {
     // Priorizar client_name definido pelo usuário
@@ -58,7 +70,7 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId: propOwnerId, 
     if (account.ml_user_data?.first_name && account.ml_user_data?.last_name) {
       return `${account.ml_user_data.first_name} ${account.ml_user_data.last_name}`;
     }
-    return `Conta ${account.ml_user_id}`;
+    return `Conta ${account.ml_user_id}` || 'Conta sem nome';
   };
 
   const currentAccount = accounts.find(acc => acc.owner_id === currentOwnerId && acc.ml_user_id === selectedMLUserId) || 

@@ -90,7 +90,7 @@ export const usePricingCache = (userId: string | null, roleData: any, enabled: b
       let currentAccount = null;
       try {
         const accountsData = await apiRequest('/api/ml/accounts');
-        currentAccount = accountsData?.accounts?.find((a: any) => a.owner_id === linkedOwnerId) || null;
+        currentAccount = accountsData?.accounts?.find((a: any) => a.owner_id === linkedOwnerId && a.ml_user_id && a.ml_user_id !== 'null') || null;
       } catch (error) {
         console.error("Error loading account:", error);
       }

@@ -81,9 +81,10 @@ export default function ClientePricing() {
   // Check if account is actually connected
   const { data: accountsData } = useMLAccounts();
   const isConnected = accountsData?.accounts?.some(a => 
-      isCliente(role) 
+      (isCliente(role) 
       ? a.owner_id === (role === 'cliente_white_label' ? user?.id : (roleData?.linked_owner_id || user?.id))
-      : a.owner_id === effectiveOwnerId
+      : a.owner_id === effectiveOwnerId)
+      && a.ml_user_id && a.ml_user_id !== 'null'
   );
 
   const { data: pricingData, isLoading: pricingLoading, refetchPricing, performSync } = usePricingCache(
@@ -700,7 +701,7 @@ export default function ClientePricing() {
                   <h1 className="text-xl md:text-2xl font-bold text-slate-900">Meus Anúncios</h1>
                 </div>
                 <div className="flex items-center gap-2">
-                {!currentAccount && isCliente(role) ? (
+                {(!currentAccount || !currentAccount.ml_user_id || currentAccount.ml_user_id === 'null') && isCliente(role) ? (
                   <Button
                     onClick={() => window.location.href = '/autorizar-ml'}
                     className="font-bold h-9 bg-blue-600 hover:bg-blue-700 text-white px-4 gap-2"
@@ -907,14 +908,14 @@ export default function ClientePricing() {
                   <ShoppingBag className="h-8 w-8 text-blue-600" />
                 </div>
                 <h3 className="text-xl font-black text-slate-900 mb-2">
-                  {!currentAccount && isCliente(role) ? "Conecte sua conta" : "Sua conta está vazia"}
+                  {(!currentAccount || !currentAccount.ml_user_id || currentAccount.ml_user_id === 'null') && isCliente(role) ? "Conecte sua conta" : "Sua conta está vazia"}
                 </h3>
                 <p className="text-slate-500 font-medium text-center max-w-sm mb-8">
-                  {!currentAccount && isCliente(role) 
+                  {(!currentAccount || !currentAccount.ml_user_id || currentAccount.ml_user_id === 'null') && isCliente(role) 
                     ? "Para visualizar seus anúncios e começar a precificar, você precisa conectar sua conta do Mercado Livre."
                     : "Ainda não sincronizamos seus anúncios. Clique no botão abaixo para começar a sincronização completa."}
                 </p>
-                {!currentAccount && isCliente(role) ? (
+                {(!currentAccount || !currentAccount.ml_user_id || currentAccount.ml_user_id === 'null') && isCliente(role) ? (
                   <Button
                     onClick={() => window.location.href = '/autorizar-ml'}
                     className="bg-blue-600 hover:bg-blue-700 text-white font-black px-10 py-6 rounded-xl shadow-lg shadow-blue-200 transition-all hover:scale-105 active:scale-95 text-base"

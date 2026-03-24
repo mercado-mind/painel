@@ -171,7 +171,7 @@ export function AnunciosPromocoes({
   const [pricingResult, setPricingResult] = useState<any>(null);
 
   const { data: accountsData } = useMLAccounts();
-  const currentAccount = accountsData?.accounts?.find((a: any) => a.owner_id === selectedOwnerId) || null;
+  const currentAccount = accountsData?.accounts?.find((a: any) => a.owner_id === selectedOwnerId && a.ml_user_id && a.ml_user_id !== 'null') || null;
 
   // Bulk pricing by SKU dialog states
   const [skuPricingDialogOpen, setSkuPricingDialogOpen] = useState(false);
@@ -800,7 +800,7 @@ export function AnunciosPromocoes({
           Precificar por SKU
         </Button>
 
-        {isCliente(role as any) && !currentAccount && (
+        {isCliente(role as any) && (!currentAccount || !currentAccount.ml_user_id || currentAccount.ml_user_id === 'null') && (
           <Button
             variant="default"
             onClick={() => window.location.href = '/autorizar-ml'}
@@ -836,7 +836,7 @@ export function AnunciosPromocoes({
           <div className="h-16 w-16 bg-blue-100 rounded-full flex items-center justify-center mb-6">
             <ShoppingBag className="h-8 w-8 text-blue-600" />
           </div>
-          {isCliente(role as any) && !currentAccount ? (
+          {isCliente(role as any) && (!currentAccount || !currentAccount.ml_user_id || currentAccount.ml_user_id === 'null') ? (
             <>
               <h3 className="text-xl font-black text-slate-900 mb-2">Conecte sua conta</h3>
               <p className="text-slate-500 font-medium text-center max-w-sm mb-8">

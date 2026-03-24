@@ -125,7 +125,7 @@ const Index = () => {
   // Auto-selecionar primeira conta se nenhuma estiver selecionada e existirem contas vinculadas
   const { data: accountsData } = useMLAccounts(!!user);
   const accounts = accountsData?.accounts || [];
-  const isMLConnected = accounts.some(a => a.owner_id === selectedOwnerId);
+  const isMLConnected = accounts.some(a => a.owner_id === selectedOwnerId && a.ml_user_id && a.ml_user_id !== 'null');
 
   useEffect(() => {
     if (user && !selectedOwnerId && accounts.length > 0 && setSelectedAccount) {

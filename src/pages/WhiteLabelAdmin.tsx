@@ -32,7 +32,12 @@ import {
   Image as ImageIcon,
   Edit,
   Ban,
-  Trash2
+  Trash2,
+  AlertCircle,
+  Calendar,
+  PieChart,
+  Clock,
+  ArrowRight
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -70,7 +75,7 @@ import {
 } from "@/components/ui/select";
 import { WhiteLabelTaskDetailsDialog } from "@/components/WhiteLabelTaskDetailsDialog";
 import { useWhiteLabelTasks } from "@/hooks/useWhiteLabelTasks";
-import { ChevronRight, Clock, Info } from "lucide-react";
+import { ChevronRight, Info } from "lucide-react";
 import { WhiteLabelFormBuilder } from "@/components/WhiteLabelFormBuilder";
 
 export default function WhiteLabelAdmin() {
@@ -99,9 +104,9 @@ export default function WhiteLabelAdmin() {
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   const [creating, setCreating] = useState(false);
   const [editingClientId, setEditingClientId] = useState<string | null>(null);
-  const [formData, setFormData] = useState({ 
-    name: "", 
-    email: "", 
+  const [formData, setFormData] = useState({
+    name: "",
+    email: "",
     password: "",
     contract_value: "",
     format_contrat: "mensal",
@@ -244,18 +249,18 @@ export default function WhiteLabelAdmin() {
       if (editingClientId) {
         // Atualiza cliente
         const updatePayload: any = {
-           owner_id: editingClientId,
-           user_name: formData.name,
-           email: formData.email,
-           plano: "White Label",
-           format_contrat: formData.format_contrat,
-           contract_value: Number(formData.contract_value) || 0,
-           data_inicio: formData.data_inicio || null,
-           data_conclusao: formData.data_conclusao || null
+          owner_id: editingClientId,
+          user_name: formData.name,
+          email: formData.email,
+          plano: "White Label",
+          format_contrat: formData.format_contrat,
+          contract_value: Number(formData.contract_value) || 0,
+          data_inicio: formData.data_inicio || null,
+          data_conclusao: formData.data_conclusao || null
         };
         if (formData.password) {
-           // updatePassword backend logic normally handles it or specific endpoint
-           // for now we trust backend might use it or we skip if blank
+          // updatePassword backend logic normally handles it or specific endpoint
+          // for now we trust backend might use it or we skip if blank
         }
         await apiPut('/api/auth/update-client', updatePayload);
         toast({ title: "Sucesso!", description: "Cliente atualizado com sucesso." });
@@ -274,7 +279,7 @@ export default function WhiteLabelAdmin() {
         });
         toast({ title: "Sucesso!", description: "Novo cliente cadastrado com sucesso." });
       }
-      
+
       setShowCreateDialog(false);
       await loadLicenses();
     } catch (error: any) {
@@ -302,7 +307,34 @@ export default function WhiteLabelAdmin() {
     );
 
     switch (activeSection) {
-      case "dashboard":
+      case "dashboard": {
+        // Computed stats
+        const mlTokensConnected = myClients.filter(c => c.has_ml_connected).length;
+        const mlTokensPending = myClients.length - mlTokensConnected;
+        
+        const totalMensal = myClients.filter(c => c.format_contrat !== 'contrato').length;
+        const totalContrato = myClients.filter(c => c.format_contrat === 'contrato').length;
+
+        const sixtyDaysFromNow = new Date();
+        sixtyDaysFromNow.setDate(sixtyDaysFromNow.getDate() + 60);
+
+        const thirtyDaysAgo = new Date();
+        thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+
+        const expiringContracts = myClients.filter(c => {
+          const tipo = (c.format_contrat || '').toLowerCase();
+          if (tipo === 'contrato' && c.data_conclusao) {
+            const dueDate = new Date(c.data_conclusao);
+            // Mostrar: vencidos nos últimos 30 dias OU que vencem nos próximos 60 dias
+            return dueDate >= thirtyDaysAgo && dueDate <= sixtyDaysFromNow;
+          }
+          return false;
+        }).sort((a,b) => new Date(a.data_conclusao).getTime() - new Date(b.data_conclusao).getTime());
+
+        const pendingTasks = wlTasks?.filter(t => t.status !== 'concluida')
+          .sort((a, b) => new Date(a.due_date || a.created_at).getTime() - new Date(b.due_date || b.created_at).getTime())
+          .slice(0, 4) || [];
+
         return (
           <div className="flex-1 flex flex-col bg-slate-50 min-h-screen">
             <SectionHeader title="Visão Geral" />
@@ -326,7 +358,7 @@ export default function WhiteLabelAdmin() {
                   <CardContent className="p-6">
                     <div className="flex items-center gap-4 pb-2">
                       <div className="p-3 bg-amber-50 rounded-2xl">
-                        <DollarSign className="h-6 w-6 text-amber-600" />
+                        <Package className="h-6 w-6 text-amber-600" />
                       </div>
                       <div>
                         <p className="text-sm font-bold text-slate-500 uppercase tracking-widest">Saldo Licenças</p>
@@ -335,23 +367,239 @@ export default function WhiteLabelAdmin() {
                     </div>
                   </CardContent>
                 </Card>
-              </div>
 
-              <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-7">
-                <Card className="col-span-full border-none shadow-sm bg-[#124675]/5 border-2 border-dashed border-[#124675]/20">
-                  <CardContent className="flex flex-col items-center justify-center p-12 text-center">
-                    <div className="p-6 bg-white rounded-full shadow-xl mb-6">
-                      <TrendingUp className="h-12 w-12 text-[#124675]" />
+                <Card className="border-none shadow-sm bg-white hover:shadow-md transition-shadow">
+                  <CardContent className="p-6">
+                    <div className="flex items-center gap-4 pb-2">
+                      <div className="p-3 bg-emerald-50 rounded-2xl">
+                        <DollarSign className="h-6 w-6 text-emerald-600" />
+                      </div>
+                      <div>
+                        <p className="text-sm font-bold text-slate-500 uppercase tracking-widest">Receita Total</p>
+                        <p className="text-2xl font-black text-slate-900 leading-tight">
+                          {new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(myClients.reduce((sum, c) => sum + (Number(c.contract_value) || 0), 0))}
+                        </p>
+                      </div>
                     </div>
-                    <h3 className="text-2xl font-black text-[#124675] mb-2">Resumo Consolidado</h3>
-                    <p className="text-slate-500 max-w-sm mb-8 font-medium">Em breve você visualizará aqui o faturamento consolidado de todos os seus clientes em tempo real.</p>
-                    <Badge className="bg-[#124675] text-white px-4 py-1 text-xs font-bold uppercase tracking-widest rounded-full">Em Desenvolvimento</Badge>
                   </CardContent>
                 </Card>
+
+                <Card className="border-none shadow-sm bg-white hover:shadow-md transition-shadow">
+                  <CardContent className="p-6">
+                    <div className="flex items-center gap-4 pb-2">
+                      <div className="p-3 bg-indigo-50 rounded-2xl">
+                        <Link className="h-6 w-6 text-indigo-600" />
+                      </div>
+                      <div>
+                        <p className="text-sm font-bold text-slate-500 uppercase tracking-widest">Integrações</p>
+                        <div className="flex items-baseline gap-2">
+                          <p className="text-2xl font-black text-slate-900 leading-tight">{mlTokensConnected}</p>
+                          <span className="text-xs font-bold text-slate-400">/{myClients.length} OK</span>
+                        </div>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              </div>
+
+              <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-7 h-full items-start">
+                
+                {/* Lado Esquerdo - Tarefas (col-span-4) */}
+                <Card className="col-span-4 border-none shadow-sm bg-white min-h-[400px]">
+                  <CardHeader className="border-b border-slate-50 flex flex-row items-center justify-between">
+                    <div>
+                      <CardTitle className="text-xl font-bold flex items-center gap-2">
+                        <ClipboardList className="h-5 w-5 text-blue-600" /> 
+                        Tarefas Recentes
+                      </CardTitle>
+                      <CardDescription className="font-medium text-slate-500">Próximos passos operacionais pendentes</CardDescription>
+                    </div>
+                    <Button 
+                      variant="ghost" 
+                      onClick={() => navigate(`/white-label/tasks`)}
+                      className="text-blue-600 font-bold hover:bg-blue-50"
+                    >
+                      Ver Todas <ArrowRight className="ml-2 h-4 w-4" />
+                    </Button>
+                  </CardHeader>
+                  <CardContent className="p-6">
+                    {pendingTasks.length === 0 ? (
+                      <div className="flex flex-col items-center justify-center p-10 text-center text-slate-400">
+                        <CheckCircle2 className="h-12 w-12 mb-3 text-emerald-100" />
+                        <p className="font-bold">Nenhuma tarefa pendente!</p>
+                        <p className="text-sm">Sua operação está em dia.</p>
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {pendingTasks.map((task: any) => {
+                          const priorityConfig: Record<string, {color: string; label: string}> = {
+                            alta:  { color: 'bg-red-500',   label: 'Alta' },
+                            media: { color: 'bg-amber-500', label: 'Média' },
+                            baixa: { color: 'bg-blue-400',  label: 'Baixa' },
+                          };
+                          const statusConfig: Record<string, {bg: string; text: string; label: string}> = {
+                            pendente:     { bg: 'bg-slate-100', text: 'text-slate-600', label: 'Pendente' },
+                            em_progresso: { bg: 'bg-blue-100',  text: 'text-blue-700',  label: 'Em Progresso' },
+                            concluida:    { bg: 'bg-emerald-100',text:'text-emerald-700',label: 'Concluída' },
+                            cancelada:    { bg: 'bg-red-100',   text: 'text-red-700',   label: 'Cancelada' },
+                          };
+                          const prio = priorityConfig[task.priority] || priorityConfig.baixa;
+                          const stat = statusConfig[task.status] || statusConfig.pendente;
+                          return (
+                            <div key={task.id} className="flex items-start gap-3 p-4 rounded-2xl bg-slate-50 border border-slate-100/50 hover:bg-blue-50/30 transition-colors cursor-pointer"
+                              onClick={() => setSelectedTask(task)}
+                            >
+                              <div className={cn("mt-1.5 w-2.5 h-2.5 rounded-full shrink-0", prio.color)} />
+                              <div className="flex-1 min-w-0">
+                                <div className="flex items-start justify-between gap-2 mb-1">
+                                  <h4 className="font-bold text-slate-800 text-sm leading-tight">{task.title}</h4>
+                                  <span className={cn("shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full", stat.bg, stat.text)}>{stat.label}</span>
+                                </div>
+                                {task.description && (
+                                  <p className="text-xs text-slate-500 line-clamp-1 mb-1.5">{task.description}</p>
+                                )}
+                                <div className="flex items-center gap-3 flex-wrap">
+                                  {task.client_name && (
+                                    <span className="flex items-center gap-1 text-[10px] font-bold text-slate-400">
+                                      <User className="h-3 w-3" /> {task.client_name}
+                                    </span>
+                                  )}
+                                  {task.due_date && (
+                                    <span className="flex items-center gap-1 text-[10px] font-bold text-slate-400">
+                                      <Clock className="h-3 w-3" />
+                                      {new Date(task.due_date).toLocaleDateString('pt-BR')}
+                                    </span>
+                                  )}
+                                  <span className="text-[10px] font-bold text-slate-300">Prioridade: {prio.label}</span>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+
+                {/* Lado Direito - Sidebar (col-span-3) */}
+                <div className="col-span-3 space-y-6">
+                  {/* Card Avisos Renovação */}
+                  <Card className="border-none shadow-sm bg-white">
+                    <CardHeader className="border-b border-slate-50 pb-4">
+                      <CardTitle className="text-lg font-bold flex items-center gap-2">
+                        <AlertCircle className="h-5 w-5 text-amber-500" />
+                        Atenção a Renovações
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent className="p-4 px-6 pt-5">
+                      {expiringContracts.length === 0 ? (
+                        <p className="text-sm text-slate-500 font-medium text-center py-4">Nenhum contrato vencendo nos próximos 60 dias.</p>
+                      ) : (
+                        <div className="space-y-3">
+                          {expiringContracts.map((client: any) => {
+                            const dueDate = new Date(client.data_conclusao);
+                            const today = new Date();
+                            const isExpired = dueDate < today;
+                            const daysLeft = Math.ceil((dueDate.getTime() - today.getTime()) / (1000 * 3600 * 24));
+                            return (
+                              <div key={client.id} className={cn(
+                                "flex items-center justify-between p-3 rounded-xl border",
+                                isExpired ? "bg-red-50/60 border-red-100" : "bg-orange-50/50 border-orange-100"
+                              )}>
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-2">
+                                    <p className="font-bold text-slate-800 text-sm truncate">{client.name}</p>
+                                    {isExpired && (
+                                      <span className="text-[9px] font-black uppercase bg-red-500 text-white px-1.5 py-0.5 rounded-full">Vencido</span>
+                                    )}
+                                  </div>
+                                  <p className="text-[10px] uppercase font-bold text-slate-400">
+                                    {dueDate.toLocaleDateString('pt-BR')} {isExpired ? `(há ${Math.abs(daysLeft)} dias)` : `(em ${daysLeft} dias)`}
+                                  </p>
+                                </div>
+                                <Badge className={cn("ml-3 max-w-fit font-bold", isExpired ? 'bg-red-500 text-white' : daysLeft <= 15 ? 'bg-orange-500 text-white' : 'bg-orange-100 text-orange-700')}>
+                                  R$ {Number(client.contract_value).toLocaleString('pt-BR')}
+                                </Badge>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </CardContent>
+                  </Card>
+
+                  <Card className="border-none shadow-sm bg-white">
+                    <CardHeader className="border-b border-slate-50 pb-4">
+                      <CardTitle className="text-lg font-bold flex items-center gap-2">
+                        <PieChart className="h-5 w-5 text-[#124675]" />
+                        Perfil da Carteira
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent className="p-6">
+                      {myClients.length === 0 ? (
+                        <p className="text-sm text-slate-400 text-center py-4">Nenhum cliente cadastrado.</p>
+                      ) : (
+                        <div className="flex items-center gap-6">
+                          {/* SVG Donut Chart */}
+                          <div className="relative shrink-0">
+                            <svg width="110" height="110" viewBox="0 0 110 110">
+                              <circle cx="55" cy="55" r="40" fill="none" stroke="#e2e8f0" strokeWidth="18" />
+                              {totalMensal > 0 && (
+                                <circle
+                                  cx="55" cy="55" r="40"
+                                  fill="none"
+                                  stroke="#60a5fa"
+                                  strokeWidth="18"
+                                  strokeDasharray={`${(totalMensal / myClients.length) * 251.2} 251.2`}
+                                  strokeDashoffset="62.8"
+                                  strokeLinecap="round"
+                                  transform="rotate(-90 55 55)"
+                                />
+                              )}
+                              {totalContrato > 0 && (
+                                <circle
+                                  cx="55" cy="55" r="40"
+                                  fill="none"
+                                  stroke="#124675"
+                                  strokeWidth="18"
+                                  strokeDasharray={`${(totalContrato / myClients.length) * 251.2} 251.2`}
+                                  strokeDashoffset={`${62.8 - (totalMensal / myClients.length) * 251.2}`}
+                                  strokeLinecap="round"
+                                  transform="rotate(-90 55 55)"
+                                />
+                              )}
+                              <text x="55" y="52" textAnchor="middle" className="text-lg" fontSize="16" fontWeight="800" fill="#0f172a">{myClients.length}</text>
+                              <text x="55" y="67" textAnchor="middle" fontSize="9" fontWeight="600" fill="#94a3b8">CLIENTES</text>
+                            </svg>
+                          </div>
+                          {/* Legenda */}
+                          <div className="space-y-3 flex-1">
+                            <div className="flex items-center justify-between">
+                              <div className="flex items-center gap-2">
+                                <div className="w-3 h-3 rounded-full bg-blue-400" />
+                                <span className="text-sm font-bold text-slate-600">Mensal</span>
+                              </div>
+                              <span className="font-black text-slate-900">{totalMensal}</span>
+                            </div>
+                            <div className="flex items-center justify-between">
+                              <div className="flex items-center gap-2">
+                                <div className="w-3 h-3 rounded-full bg-[#124675]" />
+                                <span className="text-sm font-bold text-slate-600">Contrato</span>
+                              </div>
+                              <span className="font-black text-slate-900">{totalContrato}</span>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </CardContent>
+                  </Card>
+                </div>
+
               </div>
             </div>
           </div>
         );
+      }
 
       case "ads":
         return (
@@ -462,17 +710,14 @@ export default function WhiteLabelAdmin() {
                 </Card>
               </div>
 
-                <Card className="border-none shadow-sm bg-white overflow-hidden rounded-2xl">
-                  <CardHeader className="border-b border-slate-50 flex flex-row items-center justify-between pb-4">
-                    <div>
-                      <CardTitle className="text-xl font-bold text-slate-800">Seus Clientes</CardTitle>
-                      <CardDescription className="text-slate-400 font-medium">Lista de clientes gerenciados sob sua white label.</CardDescription>
-                    </div>
-                    <Button onClick={openCreateDialog} className="bg-[#124675] hover:bg-[#124675]/90 text-white font-bold h-10 px-6 rounded-xl flex items-center gap-2">
-                       <Plus className="h-4 w-4" /> NOVO CLIENTE
-                    </Button>
-                  </CardHeader>
-                  <CardContent className="p-0">
+              <Card className="border-none shadow-sm bg-white overflow-hidden rounded-2xl">
+                <CardHeader className="border-b border-slate-50 flex flex-row items-center justify-between pb-4">
+                  <div>
+                    <CardTitle className="text-xl font-bold text-slate-800">Seus Clientes</CardTitle>
+                    <CardDescription className="text-slate-400 font-medium">Lista de clientes gerenciados sob sua gerência.</CardDescription>
+                  </div>
+                </CardHeader>
+                <CardContent className="p-0">
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse">
                       <thead>
@@ -534,20 +779,20 @@ export default function WhiteLabelAdmin() {
                                   </Button>
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent align="end" className="w-48 font-medium shadow-xl border-slate-100 rounded-2xl p-2 bg-white">
-                                  <DropdownMenuItem 
+                                  <DropdownMenuItem
                                     className="cursor-pointer gap-2 focus:bg-slate-50 p-2 rounded-xl transition-colors font-bold text-slate-700"
                                     onClick={() => openEditClient(client)}
                                   >
                                     <Edit className="h-4 w-4 text-blue-600" /> Editar Tudo
                                   </DropdownMenuItem>
-                                  <DropdownMenuItem 
+                                  <DropdownMenuItem
                                     className="cursor-pointer gap-2 focus:bg-amber-50 focus:text-amber-700 p-2 rounded-xl text-amber-600 font-bold transition-colors"
                                     onClick={() => handleBlockClient(client.id)}
                                   >
                                     <Ban className="h-4 w-4" /> Bloquear Acesso
                                   </DropdownMenuItem>
                                   <DropdownMenuSeparator className="bg-slate-100 my-1" />
-                                  <DropdownMenuItem 
+                                  <DropdownMenuItem
                                     className="cursor-pointer gap-2 focus:bg-red-50 focus:text-red-700 p-2 rounded-xl text-red-600 font-bold transition-colors"
                                     onClick={() => handleDeleteClient(client.id)}
                                   >
@@ -854,7 +1099,7 @@ export default function WhiteLabelAdmin() {
           <form onSubmit={handleCreateClient}>
             <div className="p-6 bg-white">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-start">
-                
+
                 {/* Lado Esquerdo - Dados do Usuário */}
                 <div className="space-y-5">
                   <div className="space-y-2">
@@ -915,7 +1160,7 @@ export default function WhiteLabelAdmin() {
                       Detalhes do Contrato
                     </h3>
                   </div>
-                  
+
                   <div className="space-y-4">
                     <div className="grid grid-cols-2 gap-3">
                       <div className="space-y-1.5">
@@ -931,11 +1176,11 @@ export default function WhiteLabelAdmin() {
                           />
                         </div>
                       </div>
-                      
+
                       <div className="space-y-1.5">
                         <Label className="text-[9px] font-black uppercase text-slate-400">Tipo Mínimo</Label>
-                        <Select 
-                          value={formData.format_contrat} 
+                        <Select
+                          value={formData.format_contrat}
                           onValueChange={(val) => setFormData({ ...formData, format_contrat: val })}
                         >
                           <SelectTrigger className="h-10 bg-white border border-slate-200 rounded-xl text-xs font-bold shadow-sm focus:ring-[#124675]">
