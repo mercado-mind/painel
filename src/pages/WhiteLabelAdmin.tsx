@@ -22,13 +22,17 @@ import {
   User,
   BarChart3,
   Settings,
+  Settings2,
   Search,
   CheckCircle2,
   CheckCircle,
   Download,
   ExternalLink,
   FileText,
-  Image as ImageIcon
+  Image as ImageIcon,
+  Edit,
+  Ban,
+  Trash2
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -41,13 +45,20 @@ import {
   DialogHeader,
   DialogTitle
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  DropdownMenuSeparator
+} from "@/components/ui/dropdown-menu";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 import { AnunciosPromocoes } from "@/components/AnunciosPromocoes";
 import { MetricsTab } from "@/components/MetricsTab";
 import { useMLAccounts } from "@/hooks/useMLAccounts";
-import { apiGet, apiPost } from "@/lib/api";
+import { apiGet, apiPost, apiPut, apiDelete } from "@/lib/api";
 import { useAccountSelection } from "@/hooks/useAccountSelection";
 import { cn } from "@/lib/utils";
 import {
@@ -84,13 +95,18 @@ export default function WhiteLabelAdmin() {
 
   const [myClients, setMyClients] = useState<any[]>([]);
 
-  // Create Client State (This part still uses mockup as it depends on a specific backend creation endpoint)
+  // Create Client State
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [formData, setFormData] = useState({
-    name: "",
-    email: "",
+  const [editingClientId, setEditingClientId] = useState<string | null>(null);
+  const [formData, setFormData] = useState({ 
+    name: "", 
+    email: "", 
     password: "",
+    contract_value: "",
+    format_contrat: "mensal",
+    data_inicio: new Date().toISOString().split('T')[0],
+    data_conclusao: ""
   });
 
   // Task filtering states
@@ -161,9 +177,60 @@ export default function WhiteLabelAdmin() {
     }
   }, [activeSection, selectedOwnerId]);
 
+  const openCreateDialog = () => {
+    setEditingClientId(null);
+    setFormData({
+      name: "",
+      email: "",
+      password: "",
+      contract_value: "",
+      format_contrat: "mensal",
+      data_inicio: new Date().toISOString().split('T')[0],
+      data_conclusao: ""
+    });
+    setShowCreateDialog(true);
+  };
+
+  const openEditClient = (client: any) => {
+    setEditingClientId(client.id);
+    setFormData({
+      name: client.name || "",
+      email: client.email || "",
+      password: "", // Deixe em branco se não quiser alterar a senha (depende da sua lógica de backend, mas geralmente é assim)
+      contract_value: client.contract_value !== undefined ? String(client.contract_value) : "",
+      format_contrat: client.format_contrat || "mensal",
+      data_inicio: client.data_inicio ? new Date(client.data_inicio).toISOString().split('T')[0] : "",
+      data_conclusao: client.data_conclusao ? new Date(client.data_conclusao).toISOString().split('T')[0] : ""
+    });
+    setShowCreateDialog(true);
+  };
+
+  const handleDeleteClient = async (clientId: string) => {
+    if (!window.confirm("Atenção! Esta ação é irreversível. Deseja realmente excluir este cliente e todos os seus dados vinculados?")) return;
+    try {
+      await apiDelete('/api/auth/delete-client', { owner_id: clientId });
+      toast({ title: "Excluído", description: "Cliente removido com sucesso." });
+      loadLicenses();
+    } catch (error: any) {
+      toast({ title: "Erro ao excluir", description: error.message || "Tente novamente mais tarde.", variant: "destructive" });
+    }
+  };
+
+  const handleBlockClient = async (clientId: string) => {
+    if (!window.confirm("Deseja bloquear o acesso deste cliente temporariamente?")) return;
+    try {
+      await apiPut('/api/auth/update-client', { owner_id: clientId, is_active: false });
+      toast({ title: "Bloqueado", description: "Acesso bloqueado com sucesso." });
+      // Lógica local para atualizar listagem se is_active vier, senão só recarrega:
+      loadLicenses();
+    } catch (error: any) {
+      toast({ title: "Erro", description: error.message || "Falha ao bloquear o cliente.", variant: "destructive" });
+    }
+  };
+
   const handleCreateClient = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (licenses.used >= licenses.total) {
+    if (!editingClientId && licenses.used >= licenses.total) {
       toast({
         title: "Limite de Licenças",
         description: "Você não possui slots disponíveis. Adquira mais licenças para continuar.",
@@ -174,24 +241,46 @@ export default function WhiteLabelAdmin() {
 
     setCreating(true);
     try {
-      await apiPost('/api/auth/create-employee', {
-        name: formData.name,
-        email: formData.email,
-        password: formData.password,
-        role: "cliente_white_label",
-        plano: "White Label",
-        format_contrat: "mensal"
-      });
-
-      toast({ title: "Sucesso!", description: "Novo cliente cadastrado com sucesso." });
+      if (editingClientId) {
+        // Atualiza cliente
+        const updatePayload: any = {
+           owner_id: editingClientId,
+           user_name: formData.name,
+           email: formData.email,
+           plano: "White Label",
+           format_contrat: formData.format_contrat,
+           contract_value: Number(formData.contract_value) || 0,
+           data_inicio: formData.data_inicio || null,
+           data_conclusao: formData.data_conclusao || null
+        };
+        if (formData.password) {
+           // updatePassword backend logic normally handles it or specific endpoint
+           // for now we trust backend might use it or we skip if blank
+        }
+        await apiPut('/api/auth/update-client', updatePayload);
+        toast({ title: "Sucesso!", description: "Cliente atualizado com sucesso." });
+      } else {
+        // Cria cliente novo
+        await apiPost('/api/auth/create-employee', {
+          name: formData.name,
+          email: formData.email,
+          password: formData.password,
+          role: "cliente_white_label",
+          plano: "White Label",
+          format_contrat: formData.format_contrat,
+          contract_value: Number(formData.contract_value) || 0,
+          data_inicio: formData.data_inicio || null,
+          data_conclusao: formData.data_conclusao || null
+        });
+        toast({ title: "Sucesso!", description: "Novo cliente cadastrado com sucesso." });
+      }
+      
       setShowCreateDialog(false);
-      setFormData({ name: "", email: "", password: "" });
-      // Optionally reload accounts here
       await loadLicenses();
     } catch (error: any) {
       toast({
-        title: "Erro ao criar",
-        description: "Não foi possível criar o usuário no momento.",
+        title: editingClientId ? "Erro ao atualizar" : "Erro ao criar",
+        description: error.message || "Não foi possível concluir a operação.",
         variant: "destructive"
       });
     } finally {
@@ -373,29 +462,33 @@ export default function WhiteLabelAdmin() {
                 </Card>
               </div>
 
-              <Card className="border-none shadow-sm bg-white overflow-hidden rounded-2xl">
-                <CardHeader className="border-b border-slate-50 flex flex-row items-center justify-between pb-4">
-                  <div>
-                    <CardTitle className="text-xl font-bold text-slate-800">Seus Clientes</CardTitle>
-                    <CardDescription className="text-slate-400 font-medium">Lista de clientes gerenciados sob sua white label.</CardDescription>
-                  </div>
-                </CardHeader>
-                <CardContent className="p-0">
+                <Card className="border-none shadow-sm bg-white overflow-hidden rounded-2xl">
+                  <CardHeader className="border-b border-slate-50 flex flex-row items-center justify-between pb-4">
+                    <div>
+                      <CardTitle className="text-xl font-bold text-slate-800">Seus Clientes</CardTitle>
+                      <CardDescription className="text-slate-400 font-medium">Lista de clientes gerenciados sob sua white label.</CardDescription>
+                    </div>
+                    <Button onClick={openCreateDialog} className="bg-[#124675] hover:bg-[#124675]/90 text-white font-bold h-10 px-6 rounded-xl flex items-center gap-2">
+                       <Plus className="h-4 w-4" /> NOVO CLIENTE
+                    </Button>
+                  </CardHeader>
+                  <CardContent className="p-0">
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse">
                       <thead>
                         <tr className="bg-slate-50/50 border-b border-slate-100">
                           <th className="px-6 py-4 text-[10px] font-bold text-slate-400 uppercase tracking-widest">Cliente</th>
-                          <th className="px-6 py-4 text-[10px] font-bold text-slate-400 uppercase tracking-widest">Plano</th>
+                          <th className="px-6 py-4 text-[10px] font-bold text-slate-400 uppercase tracking-widest">Contrato</th>
+                          <th className="px-6 py-4 text-[10px] font-bold text-slate-400 uppercase tracking-widest">Período</th>
                           <th className="px-6 py-4 text-[10px] font-bold text-slate-400 uppercase tracking-widest">Status</th>
                           <th className="px-6 py-4 text-[10px] font-bold text-slate-400 uppercase tracking-widest text-right">Ações</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-50">
                         {loading ? (
-                          <tr><td colSpan={4} className="p-20 text-center"><Loader2 className="h-8 w-8 animate-spin mx-auto text-blue-600/20" /></td></tr>
+                          <tr><td colSpan={5} className="p-20 text-center"><Loader2 className="h-8 w-8 animate-spin mx-auto text-blue-600/20" /></td></tr>
                         ) : myClients.length === 0 ? (
-                          <tr><td colSpan={4} className="p-20 text-center text-slate-400 font-medium">Nenhum cliente cadastrado. Clique em NOVO CLIENTE para começar.</td></tr>
+                          <tr><td colSpan={5} className="p-20 text-center text-slate-400 font-medium">Nenhum cliente cadastrado. Clique em NOVO CLIENTE para começar.</td></tr>
                         ) : myClients.map((client: any) => (
                           <tr key={client.id} className="hover:bg-slate-50/50 transition-colors group">
                             <td className="px-6 py-4">
@@ -410,7 +503,20 @@ export default function WhiteLabelAdmin() {
                               </div>
                             </td>
                             <td className="px-6 py-4">
-                              <Badge variant="outline" className="font-bold bg-white text-slate-600 border-slate-200 rounded-full text-[10px]">White Label</Badge>
+                              <div className="font-black text-slate-800 text-sm">
+                                {client.contract_value ? new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(client.contract_value) : 'R$ 0,00'}
+                              </div>
+                              <div className="text-[10px] uppercase tracking-widest font-bold text-blue-600">
+                                {client.format_contrat === 'contrato' ? 'Contrato' : 'Mensal'}
+                              </div>
+                            </td>
+                            <td className="px-6 py-4">
+                              <div className="text-xs font-bold text-slate-700 whitespace-nowrap">
+                                Início: {client.data_inicio ? new Date(client.data_inicio).toLocaleDateString('pt-BR', { timeZone: 'UTC' }) : 'N/A'}
+                              </div>
+                              <div className="text-[10px] text-slate-400 font-medium whitespace-nowrap">
+                                Término: {client.format_contrat === 'contrato' && client.data_conclusao ? new Date(client.data_conclusao).toLocaleDateString('pt-BR', { timeZone: 'UTC' }) : 'Indeterminado'}
+                              </div>
                             </td>
                             <td className="px-6 py-4">
                               <Badge className={cn(
@@ -421,9 +527,34 @@ export default function WhiteLabelAdmin() {
                               </Badge>
                             </td>
                             <td className="px-6 py-4 text-right">
-                              <Button variant="ghost" size="icon" className="hover:bg-slate-100 rounded-lg">
-                                <MoreVertical className="h-4 w-4 text-slate-400" />
-                              </Button>
+                              <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
+                                  <Button variant="ghost" size="icon" className="hover:bg-slate-100 rounded-lg">
+                                    <MoreVertical className="h-4 w-4 text-slate-400" />
+                                  </Button>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent align="end" className="w-48 font-medium shadow-xl border-slate-100 rounded-2xl p-2 bg-white">
+                                  <DropdownMenuItem 
+                                    className="cursor-pointer gap-2 focus:bg-slate-50 p-2 rounded-xl transition-colors font-bold text-slate-700"
+                                    onClick={() => openEditClient(client)}
+                                  >
+                                    <Edit className="h-4 w-4 text-blue-600" /> Editar Tudo
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem 
+                                    className="cursor-pointer gap-2 focus:bg-amber-50 focus:text-amber-700 p-2 rounded-xl text-amber-600 font-bold transition-colors"
+                                    onClick={() => handleBlockClient(client.id)}
+                                  >
+                                    <Ban className="h-4 w-4" /> Bloquear Acesso
+                                  </DropdownMenuItem>
+                                  <DropdownMenuSeparator className="bg-slate-100 my-1" />
+                                  <DropdownMenuItem 
+                                    className="cursor-pointer gap-2 focus:bg-red-50 focus:text-red-700 p-2 rounded-xl text-red-600 font-bold transition-colors"
+                                    onClick={() => handleDeleteClient(client.id)}
+                                  >
+                                    <Trash2 className="h-4 w-4" /> Excluir Cliente
+                                  </DropdownMenuItem>
+                                </DropdownMenuContent>
+                              </DropdownMenu>
                             </td>
                           </tr>
                         ))}
@@ -611,11 +742,11 @@ export default function WhiteLabelAdmin() {
                               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mt-4 pt-4 border-t border-slate-100">
                                 {Object.entries(task.custom_fields).map(([key, value]: [string, any]) => {
                                   if (key === 'form_id' || key === 'form_title') return null;
-                                  
+
                                   const renderValue = () => {
                                     const valueArray = Array.isArray(value) ? value : (value ? String(value).split(',') : []);
                                     const hasUrls = valueArray.some(v => typeof v === 'string' && (v.startsWith('http') || v.includes('supabase.co/storage')));
-                                    
+
                                     if (hasUrls) {
                                       return (
                                         <div className="flex items-center gap-1.5 text-primary">
@@ -624,7 +755,7 @@ export default function WhiteLabelAdmin() {
                                         </div>
                                       );
                                     }
-                                    
+
                                     const valStr = String(value);
                                     return valStr.length > 30 ? valStr.substring(0, 27) + "..." : valStr;
                                   };
@@ -661,7 +792,7 @@ export default function WhiteLabelAdmin() {
               )}
             </div>
 
-            <WhiteLabelTaskDetailsDialog 
+            <WhiteLabelTaskDetailsDialog
               open={!!selectedTask}
               onOpenChange={(open) => !open && setSelectedTask(null)}
               task={selectedTask}
@@ -705,78 +836,168 @@ export default function WhiteLabelAdmin() {
 
       {/* NOVO CLIENTE DIALOG */}
       <Dialog open={showCreateDialog} onOpenChange={setShowCreateDialog}>
-        <DialogContent className="sm:max-w-[450px] p-0 overflow-hidden border-none rounded-3xl shadow-2xl">
-          <div className="bg-[#124675] p-8 text-white">
-            <div className="flex items-center gap-4 mb-4">
+        <DialogContent className="sm:max-w-[700px] p-0 border-none rounded-3xl shadow-2xl">
+          <div className="bg-[#124675] p-6 text-white shrink-0">
+            <div className="flex items-center gap-4">
               <div className="p-3 bg-white/10 rounded-2xl backdrop-blur-md">
-                <UserPlus className="h-8 w-8 text-white" />
+                <UserPlus className="h-7 w-7 text-white" />
               </div>
               <div>
-                <DialogTitle className="text-2xl font-black">Novo Cliente WL</DialogTitle>
-                <DialogDescription className="text-blue-100/70 font-medium">
-                  Cadastre um novo cliente na sua plataforma.
+                <DialogTitle className="text-xl font-black">{editingClientId ? "Editar Cliente" : "Novo Cliente"}</DialogTitle>
+                <DialogDescription className="text-blue-100/70 font-medium text-sm mt-1">
+                  {editingClientId ? "Atualize as informações e detalhes do contrato do cliente." : "Cadastre um novo cliente na sua plataforma."}
                 </DialogDescription>
               </div>
             </div>
           </div>
 
           <form onSubmit={handleCreateClient}>
-            <div className="p-8 space-y-5 bg-white">
-              <div className="space-y-2">
-                <Label htmlFor="create-name" className="text-xs font-black uppercase text-slate-400 tracking-wider">Nome Completo</Label>
-                <div className="relative">
-                  <User className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-slate-400" />
-                  <Input
-                    id="create-name"
-                    className="pl-10 h-12 bg-slate-50 border-none rounded-xl font-medium"
-                    placeholder="Ex: João Silva"
-                    value={formData.name}
-                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                    required
-                  />
+            <div className="p-6 bg-white">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-start">
+                
+                {/* Lado Esquerdo - Dados do Usuário */}
+                <div className="space-y-5">
+                  <div className="space-y-2">
+                    <Label htmlFor="create-name" className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Nome Completo</Label>
+                    <div className="relative">
+                      <User className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                      <Input
+                        id="create-name"
+                        className="pl-9 h-11 bg-slate-50 border-none rounded-xl font-medium text-sm"
+                        placeholder="Ex: João Silva"
+                        value={formData.name}
+                        onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                        required
+                      />
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="create-email" className="text-[10px] font-black uppercase text-slate-400 tracking-wider">E-mail de Acesso</Label>
+                    <div className="relative">
+                      <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                      <Input
+                        id="create-email"
+                        type="email"
+                        className="pl-9 h-11 bg-slate-50 border-none rounded-xl font-medium text-sm"
+                        placeholder="email@cliente.com"
+                        value={formData.email}
+                        onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                        required
+                      />
+                    </div>
+                  </div>
+                  {!editingClientId && (
+                    <div className="space-y-2">
+                      <Label htmlFor="create-password" className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Senha Provisória</Label>
+                      <div className="relative">
+                        <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                        <Input
+                          id="create-password"
+                          type="password"
+                          className="pl-9 h-11 bg-slate-50 border-none rounded-xl font-medium text-sm"
+                          placeholder="Senha"
+                          value={formData.password}
+                          onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                          required
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="create-email" className="text-xs font-black uppercase text-slate-400 tracking-wider">E-mail de Acesso</Label>
-                <div className="relative">
-                  <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-slate-400" />
-                  <Input
-                    id="create-email"
-                    type="email"
-                    className="pl-10 h-12 bg-slate-50 border-none rounded-xl font-medium"
-                    placeholder="email@cliente.com"
-                    value={formData.email}
-                    onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                    required
-                  />
+
+                {/* Lado Direito - Contrato */}
+                <div className="space-y-5 bg-slate-50/50 p-5 rounded-2xl border border-slate-100">
+                  <div className="flex items-center gap-3 mb-1">
+                    <div className="p-2 bg-blue-100/50 rounded-lg">
+                      <Settings2 className="h-4 w-4 text-blue-600" />
+                    </div>
+                    <h3 className="text-[11px] font-black text-slate-900 uppercase tracking-widest">
+                      Detalhes do Contrato
+                    </h3>
+                  </div>
+                  
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="space-y-1.5">
+                        <Label className="text-[9px] font-black uppercase text-slate-400">Valor Acordado</Label>
+                        <div className="relative">
+                          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">R$</span>
+                          <Input
+                            type="number"
+                            className="pl-9 h-10 bg-white border border-slate-200 rounded-xl text-xs font-bold shadow-sm"
+                            placeholder="0,00"
+                            value={formData.contract_value}
+                            onChange={(e) => setFormData({ ...formData, contract_value: e.target.value })}
+                          />
+                        </div>
+                      </div>
+                      
+                      <div className="space-y-1.5">
+                        <Label className="text-[9px] font-black uppercase text-slate-400">Tipo Mínimo</Label>
+                        <Select 
+                          value={formData.format_contrat} 
+                          onValueChange={(val) => setFormData({ ...formData, format_contrat: val })}
+                        >
+                          <SelectTrigger className="h-10 bg-white border border-slate-200 rounded-xl text-xs font-bold shadow-sm focus:ring-[#124675]">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="mensal">Mensal</SelectItem>
+                            <SelectItem value="contrato">Contrato</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="space-y-1.5">
+                        <Label className="text-[9px] font-black uppercase text-slate-400">Data de Início</Label>
+                        <Input
+                          type="date"
+                          className="h-10 bg-white border border-slate-200 rounded-xl text-xs font-bold px-3 shadow-sm"
+                          value={formData.data_inicio}
+                          onChange={(e) => setFormData({ ...formData, data_inicio: e.target.value })}
+                        />
+                      </div>
+
+                      {formData.format_contrat === 'contrato' ? (
+                        <div className="space-y-1.5 animate-in fade-in slide-in-from-top-1 duration-200">
+                          <Label className="text-[9px] font-black uppercase text-slate-400">Data de Término</Label>
+                          <Input
+                            type="date"
+                            className="h-10 bg-white border border-slate-200 rounded-xl text-xs font-bold px-3 shadow-sm"
+                            value={formData.data_conclusao}
+                            onChange={(e) => setFormData({ ...formData, data_conclusao: e.target.value })}
+                          />
+                        </div>
+                      ) : (
+                        <div className="space-y-1.5 opacity-50 pointer-events-none">
+                          <Label className="text-[9px] font-black uppercase text-slate-400">Data de Término</Label>
+                          <Input
+                            type="text"
+                            disabled
+                            className="h-10 bg-white border border-slate-200 rounded-xl text-xs font-bold px-3 shadow-sm"
+                            value="Indeterminado"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 </div>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="create-password" className="text-xs font-black uppercase text-slate-400 tracking-wider">Senha Provisória</Label>
-                <div className="relative">
-                  <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-slate-400" />
-                  <Input
-                    id="create-password"
-                    type="password"
-                    className="pl-10 h-12 bg-slate-50 border-none rounded-xl font-medium"
-                    value={formData.password}
-                    onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                    required
-                  />
-                </div>
+
               </div>
             </div>
 
-            <div className="p-8 pb-10 bg-white">
+            <div className="p-6 pt-0 bg-white rounded-b-3xl shrink-0">
               <Button
                 type="submit"
-                className="w-full h-14 bg-[#124675] hover:bg-[#124675]/90 text-white font-black text-lg rounded-2xl shadow-xl shadow-[#124675]/20 group transition-all"
+                className="w-full h-12 bg-[#124675] hover:bg-[#124675]/90 text-white font-black text-sm rounded-xl shadow-lg shadow-[#124675]/20 group transition-all"
                 disabled={creating}
               >
                 {creating ? (
-                  <Loader2 className="h-6 w-6 animate-spin" />
+                  <Loader2 className="h-5 w-5 animate-spin" />
                 ) : (
-                  <>ATIVAR AGORA <TrendingUp className="ml-2 h-5 w-5 group-hover:translate-x-1 group-hover:-translate-y-1 transition-transform" /></>
+                  <>{editingClientId ? "SALVAR ALTERAÇÕES" : "ATIVAR NOVO CLIENTE"}</>
                 )}
               </Button>
             </div>
