@@ -55,6 +55,7 @@ import {
 } from "@/components/ui/select";
 import { useWhiteLabelTasks } from "@/hooks/useWhiteLabelTasks";
 import { ChevronRight, Clock, Info } from "lucide-react";
+import { WhiteLabelFormBuilder } from "@/components/WhiteLabelFormBuilder";
 
 export default function WhiteLabelAdmin() {
   const { tab: urlTab } = useParams();
@@ -85,6 +86,18 @@ export default function WhiteLabelAdmin() {
     name: "",
     email: "",
     password: "",
+  });
+
+  // Task filtering states
+  const [filterStatus, setFilterStatus] = useState<string>("todos");
+  const [filterPriority, setFilterPriority] = useState<string>("todos");
+  const [filterClient, setFilterClient] = useState<string>("todos");
+
+  const filteredWlTasks = wlTasks?.filter(task => {
+    const matchesStatus = filterStatus === "todos" || task.status === filterStatus;
+    const matchesPriority = filterPriority === "todos" || task.priority === filterPriority;
+    const matchesClient = filterClient === "todos" || task.client_id === filterClient;
+    return matchesStatus && matchesPriority && matchesClient;
   });
 
   useEffect(() => {
@@ -420,78 +433,196 @@ export default function WhiteLabelAdmin() {
         return (
           <div className="flex-1 flex flex-col bg-slate-50 min-h-screen">
             <SectionHeader title="Tarefas Internas Recebidas" />
-            <div className="p-8">
+            <div className="p-8 space-y-8">
+              {/* Summary Cards */}
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-4 max-w-5xl mx-auto">
+                <Card className="border-none shadow-sm bg-white">
+                  <CardContent className="p-4 flex items-center gap-4">
+                    <div className="p-2 bg-slate-50 rounded-lg">
+                      <ClipboardList className="h-5 w-5 text-slate-500" />
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-bold text-slate-400 uppercase">Total</p>
+                      <p className="text-xl font-black">{wlTasks?.length || 0}</p>
+                    </div>
+                  </CardContent>
+                </Card>
+                <Card className="border-none shadow-sm bg-white">
+                  <CardContent className="p-4 flex items-center gap-4">
+                    <div className="p-2 bg-orange-50 rounded-lg">
+                      <Clock className="h-5 w-5 text-orange-500" />
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-bold text-slate-400 uppercase">Pendentes</p>
+                      <p className="text-xl font-black">{wlTasks?.filter(t => t.status === 'pendente').length || 0}</p>
+                    </div>
+                  </CardContent>
+                </Card>
+                <Card className="border-none shadow-sm bg-white">
+                  <CardContent className="p-4 flex items-center gap-4">
+                    <div className="p-2 bg-blue-50 rounded-lg">
+                      <Activity className="h-5 w-5 text-blue-500" />
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-bold text-slate-400 uppercase">Em Progresso</p>
+                      <p className="text-xl font-black">{wlTasks?.filter(t => t.status === 'em_progresso').length || 0}</p>
+                    </div>
+                  </CardContent>
+                </Card>
+                <Card className="border-none shadow-sm bg-white">
+                  <CardContent className="p-4 flex items-center gap-4">
+                    <div className="p-2 bg-emerald-50 rounded-lg">
+                      <CheckCircle className="h-5 w-5 text-emerald-500" />
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-bold text-slate-400 uppercase">Concluídas</p>
+                      <p className="text-xl font-black">{wlTasks?.filter(t => t.status === 'concluida').length || 0}</p>
+                    </div>
+                  </CardContent>
+                </Card>
+              </div>
+
+              {/* Filters */}
+              <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-wrap gap-4 max-w-5xl mx-auto">
+                <div className="flex-1 min-w-[200px] space-y-1.5">
+                  <Label className="text-[10px] font-bold uppercase text-slate-400 ml-1">Filtrar por Cliente</Label>
+                  <Select value={filterClient} onValueChange={setFilterClient}>
+                    <SelectTrigger className="h-10 bg-slate-50 border-none">
+                      <SelectValue placeholder="Todos os clientes" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="todos">Todos os Clientes</SelectItem>
+                      {myClients.map(c => (
+                        <SelectItem key={c.id} value={c.id}>{c.name || c.email}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="w-[180px] space-y-1.5">
+                  <Label className="text-[10px] font-bold uppercase text-slate-400 ml-1">Status</Label>
+                  <Select value={filterStatus} onValueChange={setFilterStatus}>
+                    <SelectTrigger className="h-10 bg-slate-50 border-none">
+                      <SelectValue placeholder="Todos" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="todos">Todos os Status</SelectItem>
+                      <SelectItem value="pendente">Pendente</SelectItem>
+                      <SelectItem value="em_progresso">Em Progresso</SelectItem>
+                      <SelectItem value="concluida">Concluída</SelectItem>
+                      <SelectItem value="cancelada">Cancelada</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="w-[180px] space-y-1.5">
+                  <Label className="text-[10px] font-bold uppercase text-slate-400 ml-1">Prioridade</Label>
+                  <Select value={filterPriority} onValueChange={setFilterPriority}>
+                    <SelectTrigger className="h-10 bg-slate-50 border-none">
+                      <SelectValue placeholder="Todas" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="todos">Todas as Prioridades</SelectItem>
+                      <SelectItem value="baixa">Baixa</SelectItem>
+                      <SelectItem value="media">Média</SelectItem>
+                      <SelectItem value="alta">Alta</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
               {wlLoading ? (
                 <div className="flex items-center justify-center p-12">
                   <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
                 </div>
-              ) : wlTasks && wlTasks.length > 0 ? (
+              ) : filteredWlTasks && filteredWlTasks.length > 0 ? (
                 <div className="space-y-4 max-w-5xl mx-auto">
-                  {wlTasks.map((task) => (
-                    <Card key={task.id} className="overflow-hidden hover:shadow-md transition-shadow">
-                      <div className="flex">
-                        <div className={cn(
-                          "w-1.5",
-                          task.priority === 'alta' ? 'bg-destructive' : 
-                          task.priority === 'media' ? 'bg-orange-500' : 'bg-slate-300'
-                        )} />
-                        <div className="flex-1 p-5">
-                          <div className="flex items-start justify-between mb-4">
-                            <div>
-                              <h3 className="text-base font-semibold text-slate-900 mb-1">{task.title}</h3>
+                  {filteredWlTasks.map((task) => {
+                    const client = myClients.find(c => c.id === task.client_id);
+                    return (
+                      <Card key={task.id} className="overflow-hidden hover:shadow-md transition-shadow">
+                        <div className="flex">
+                          <div className={cn(
+                            "w-1.5",
+                            task.priority === 'alta' ? 'bg-destructive' : 
+                            task.priority === 'media' ? 'bg-orange-500' : 'bg-slate-300'
+                          )} />
+                          <div className="flex-1 p-5">
+                            <div className="flex items-start justify-between mb-4">
+                              <div>
+                                <div className="flex items-center gap-2 mb-1">
+                                  <h3 className="text-base font-semibold text-slate-900">{task.title}</h3>
+                                  <Badge variant="outline" className="text-[9px] font-black uppercase text-blue-600 border-blue-100 bg-blue-50/30">
+                                    {client?.name || 'Cliente'}
+                                  </Badge>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  <Badge variant="secondary" className="text-[10px] font-bold uppercase">
+                                    {task.priority}
+                                  </Badge>
+                                  <span className="text-[10px] text-slate-400 font-medium uppercase tracking-wider flex items-center">
+                                    <Clock className="h-3 w-3 mr-1" />
+                                    {new Date(task.created_at).toLocaleDateString('pt-BR')}
+                                  </span>
+                                </div>
+                              </div>
                               <div className="flex items-center gap-2">
-                                <Badge variant="secondary" className="text-[10px] font-bold uppercase">
-                                  {task.priority}
-                                </Badge>
-                                <span className="text-[10px] text-slate-400 font-medium uppercase tracking-wider flex items-center">
-                                  <Clock className="h-3 w-3 mr-1" />
-                                  {new Date(task.created_at).toLocaleDateString('pt-BR')}
-                                </span>
+                                <Select 
+                                  defaultValue={task.status} 
+                                  onValueChange={(val) => updateStatus({ id: task.id, status: val as any })}
+                                >
+                                  <SelectTrigger className={cn(
+                                    "h-8 text-[11px] font-bold uppercase min-w-[130px]",
+                                    task.status === 'concluida' ? 'bg-emerald-50 text-emerald-600 border-emerald-200' :
+                                    task.status === 'pendente' ? 'bg-orange-50 text-orange-600 border-orange-200' :
+                                    'bg-blue-50 text-blue-600 border-blue-200'
+                                  )}>
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="pendente">Pendente</SelectItem>
+                                    <SelectItem value="em_progresso">Em Progresso</SelectItem>
+                                    <SelectItem value="concluida">Concluída</SelectItem>
+                                    <SelectItem value="cancelada">Cancelada</SelectItem>
+                                  </SelectContent>
+                                </Select>
                               </div>
                             </div>
-                            <div className="flex items-center gap-2">
-                              <Select 
-                                defaultValue={task.status} 
-                                onValueChange={(val) => updateStatus({ id: task.id, status: val as any })}
-                              >
-                                <SelectTrigger className={cn(
-                                  "h-8 text-[11px] font-bold uppercase min-w-[130px]",
-                                  task.status === 'concluida' ? 'bg-emerald-50 text-emerald-600 border-emerald-200' :
-                                  task.status === 'pendente' ? 'bg-orange-50 text-orange-600 border-orange-200' :
-                                  'bg-blue-50 text-blue-600 border-blue-200'
-                                )}>
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="pendente">Pendente</SelectItem>
-                                  <SelectItem value="em_progresso">Em Progresso</SelectItem>
-                                  <SelectItem value="concluida">Concluída</SelectItem>
-                                  <SelectItem value="cancelada">Cancelada</SelectItem>
-                                </SelectContent>
-                              </Select>
+                            
+                            <div className="bg-slate-50 rounded-lg p-3 text-sm text-slate-600 mb-3">
+                              <div className="flex items-start gap-2">
+                                <Info className="h-4 w-4 text-slate-400 shrink-0 mt-0.5" />
+                                <p className="whitespace-pre-wrap">{task.description || "Sem descrição adicional."}</p>
+                              </div>
                             </div>
-                          </div>
-                          
-                          <div className="bg-slate-50 rounded-lg p-3 text-sm text-slate-600 mb-3">
-                            <div className="flex items-start gap-2">
-                              <Info className="h-4 w-4 text-slate-400 shrink-0 mt-0.5" />
-                              <p className="whitespace-pre-wrap">{task.description || "Sem descrição adicional."}</p>
-                            </div>
+
+                            {task.custom_fields && Object.keys(task.custom_fields).length > 0 && (
+                              <div className="grid grid-cols-2 md:grid-cols-3 gap-4 mt-4 pt-4 border-t border-slate-100">
+                                {Object.entries(task.custom_fields).map(([key, value]: [string, any]) => (
+                                  <div key={key}>
+                                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">{key}</p>
+                                    <p className="text-xs font-semibold text-slate-700">{String(value)}</p>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
                           </div>
                         </div>
-                      </div>
-                    </Card>
-                  ))}
+                      </Card>
+                    );
+                  })}
                 </div>
               ) : (
                 <div className="max-w-md mx-auto mt-20">
                   <PlaceholderSection 
-                    title="Nenhuma tarefa interna" 
+                    title="Nenhuma tarefa encontrada" 
                     icon={ClipboardList} 
                     className="opacity-60"
                   />
                   <p className="text-center text-slate-400 text-sm mt-4">
-                    As solicitações criadas pelos seus clientes White Label aparecerão aqui.
+                    {filterStatus !== "todos" || filterPriority !== "todos" || filterClient !== "todos" 
+                      ? "Experimente ajustar os filtros para encontrar o que procura."
+                      : "As solicitações criadas pelos seus clientes White Label aparecerão aqui."}
                   </p>
                 </div>
               )}
@@ -503,8 +634,8 @@ export default function WhiteLabelAdmin() {
         return (
           <div className="flex-1 flex flex-col bg-slate-50 min-h-screen">
             <SectionHeader title="Configurações do Painel" />
-            <div className="p-8">
-              <PlaceholderSection title="Personalização White Label" icon={Settings} />
+            <div className="p-8 max-w-6xl mx-auto w-full">
+              <WhiteLabelFormBuilder />
             </div>
           </div>
         );
