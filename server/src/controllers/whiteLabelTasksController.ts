@@ -93,31 +93,103 @@ export class WhiteLabelTasksController {
 
   /**
    * PATCH /api/white-label-tasks/:id
-   * Atualiza o status de uma tarefa
+   * Atualiza uma tarefa (status, descrição, campos customizados, etc)
    */
-  async updateTaskStatus(req: AuthenticatedRequest, res: Response) {
+  async updateTask(req: AuthenticatedRequest, res: Response) {
     try {
       const user = req.user;
       const { id } = req.params;
-      const { status } = req.body;
+      const updates = req.body;
 
       if (!user) return res.status(401).json({ error: "Unauthorized" });
 
+      // Removendo campos que não devem ser alterados pelo PATCH genérico
+      delete updates.id;
+      delete updates.created_at;
+      delete updates.aluno_id;
+      delete updates.client_id;
+
       const { data, error } = await supabase
         .from('tarefas_white_label')
-        .update({ status })
+        .update(updates)
         .eq('id', id)
-        // Segurança: apenas o cliente criador ou o aluno responsável podem dar update
         .or(`client_id.eq.${user.id},aluno_id.eq.${user.id}`)
         .select()
         .single();
 
-      if (error) throw error;
+      if (error) {
+        if (error.code === 'PGRST116') {
+          return res.status(404).json({ error: "Tarefa não encontrada ou sem permissão para editar." });
+        }
+        throw error;
+      };
 
       return res.json(data);
     } catch (error: any) {
       console.error("[WhiteLabelTasksController] Erro ao atualizar tarefa:", error);
       return res.status(500).json({ error: error.message || "Erro ao atualizar tarefa" });
+    }
+  }
+
+  /**
+   * DELETE /api/white-label-tasks/:id
+   * Exclui uma tarefa
+   */
+  async deleteTask(req: AuthenticatedRequest, res: Response) {
+    try {
+      const user = req.user;
+      const { id } = req.params;
+
+      if (!user) return res.status(401).json({ error: "Unauthorized" });
+
+      // 1. Buscar a tarefa antes de deletar para pegar os anexos
+      const { data: task, error: fetchError } = await supabase
+        .from('tarefas_white_label')
+        .select('*')
+        .eq('id', id)
+        .eq('client_id', user.id)
+        .single();
+
+      if (fetchError || !task) {
+        return res.status(404).json({ error: "Tarefa não encontrada ou sem permissão para excluir." });
+      }
+
+      // 2. Coletar todos os URLs de arquivos dos custom_fields
+      const filesToDelete: string[] = [];
+      if (task.custom_fields) {
+        Object.values(task.custom_fields).forEach((value: any) => {
+          const vals = Array.isArray(value) ? value : [value];
+          vals.forEach(val => {
+            if (typeof val === 'string' && val.includes('white-label-tasks')) {
+              // Extrair o path do arquivo da URL (tudo após o nome do bucket)
+              const parts = val.split('/white-label-tasks/');
+              if (parts.length > 1) {
+                filesToDelete.push(parts[1]);
+              }
+            }
+          });
+        });
+      }
+
+      // 3. Remover arquivos do Storage (se houver)
+      if (filesToDelete.length > 0) {
+        await supabase.storage
+          .from('white-label-tasks')
+          .remove(filesToDelete);
+      }
+
+      // 4. Deletar o registro da tarefa
+      const { error: deleteError } = await supabase
+        .from('tarefas_white_label')
+        .delete()
+        .eq('id', id);
+
+      if (deleteError) throw deleteError;
+
+      return res.json({ success: true });
+    } catch (error: any) {
+      console.error("[WhiteLabelTasksController] Erro ao excluir tarefa:", error);
+      return res.status(500).json({ error: error.message || "Erro ao excluir tarefa" });
     }
   }
 }

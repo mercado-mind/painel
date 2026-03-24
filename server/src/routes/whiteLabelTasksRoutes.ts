@@ -22,8 +22,14 @@ router.post("/", (req, res) => controller.createTask(req as AuthenticatedRequest
 
 /**
  * PATCH /api/white-label-tasks/:id
- * Atualiza o status de uma tarefa interna
+ * Atualiza uma tarefa interna (status, campos, etc)
  */
-router.patch("/:id", (req, res) => controller.updateTaskStatus(req as AuthenticatedRequest, res));
+router.patch("/:id", (req, res) => controller.updateTask(req as AuthenticatedRequest, res));
+
+/**
+ * DELETE /api/white-label-tasks/:id
+ * Exclui uma tarefa interna
+ */
+router.delete("/:id", (req, res) => controller.deleteTask(req as AuthenticatedRequest, res));
 
 export default router;

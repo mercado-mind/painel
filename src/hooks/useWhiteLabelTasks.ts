@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { apiGet, apiPost, apiPatch } from "@/lib/api";
+import { apiGet, apiPost, apiPatch, apiDelete } from "@/lib/api";
 import { useAuth } from "./useAuth";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -63,6 +63,25 @@ export function useWhiteLabelTasks() {
     createTask: createTaskMutation.mutate,
     isCreating: createTaskMutation.isPending,
     updateStatus: updateStatusMutation.mutate,
-    isUpdating: updateStatusMutation.isPending
+    isUpdating: updateStatusMutation.isPending,
+    updateTask: useMutation({
+      mutationFn: async (updatedTask: Partial<WhiteLabelTask>) => {
+        const response = await apiPatch(`/api/white-label-tasks/${updatedTask.id}`, updatedTask);
+        return response as WhiteLabelTask;
+      },
+      onSuccess: () => {
+        queryClient.invalidateQueries({ queryKey: ['white-label-tasks'] });
+        toast.success("Tarefa atualizada com sucesso!");
+      }
+    }).mutate,
+    deleteTask: useMutation({
+      mutationFn: async (id: string) => {
+        await apiDelete(`/api/white-label-tasks/${id}`);
+      },
+      onSuccess: () => {
+        queryClient.invalidateQueries({ queryKey: ['white-label-tasks'] });
+        toast.success("Tarefa excluída com sucesso!");
+      }
+    }).mutate
   };
 }

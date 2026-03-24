@@ -1,12 +1,12 @@
-import { apiGet, apiPost, apiDelete } from "@/lib/api";
+import { apiGet, apiPost, apiDelete, apiPatch } from "@/lib/api";
 import { useAuth } from "./useAuth";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 export interface WhiteLabelFormField {
   name: string;
-  type: 'text' | 'enum' | 'attachment';
-  options?: string[]; // Para Enums como "Sim, Não"
+  type: 'text' | 'enum' | 'attachment' | 'checkbox';
+  options?: string[]; // Para Enums e Checkbox
   required?: boolean;
 }
 
@@ -46,6 +46,20 @@ export function useWhiteLabelForms() {
     }
   });
 
+  const updateFormMutation = useMutation({
+    mutationFn: async ({ id, ...updates }: Partial<WhiteLabelForm> & { id: string }) => {
+      const response = await apiPatch(`/api/white-label-forms/${id}`, updates);
+      return response as WhiteLabelForm;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['white-label-forms'] });
+      toast.success("Formulário atualizado!");
+    },
+    onError: (error: any) => {
+      toast.error(error.message || "Erro ao atualizar formulário.");
+    }
+  });
+
   const deleteFormMutation = useMutation({
     mutationFn: async (id: string) => {
       await apiDelete(`/api/white-label-forms/${id}`);
@@ -61,6 +75,8 @@ export function useWhiteLabelForms() {
     isLoading,
     createForm: createFormMutation.mutate,
     isCreating: createFormMutation.isPending,
+    updateForm: updateFormMutation.mutate,
+    isUpdating: updateFormMutation.isPending,
     deleteForm: deleteFormMutation.mutate,
     isDeleting: deleteFormMutation.isPending
   };

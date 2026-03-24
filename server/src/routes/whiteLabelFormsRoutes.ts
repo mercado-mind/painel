@@ -19,6 +19,8 @@ router.get("/", (req, res) => controller.getForms(req as AuthenticatedRequest, r
  */
 router.post("/", (req, res) => controller.createForm(req as AuthenticatedRequest, res));
 
+router.patch("/:id", (req, res) => controller.updateForm(req as AuthenticatedRequest, res));
+
 /**
  * DELETE /api/white-label-forms/:id
  * Remove um formulário

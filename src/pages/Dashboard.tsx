@@ -16,13 +16,24 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
-import { TrendingUp, FileText, Calendar, RefreshCw, Plus, Users, ClipboardList, ChevronRight } from "lucide-react";
+import { TrendingUp, FileText, Calendar, RefreshCw, Plus, Users, ClipboardList, ChevronRight, Pencil, Trash2, Info } from "lucide-react";
+import { 
+  AlertDialog, 
+  AlertDialogAction, 
+  AlertDialogCancel, 
+  AlertDialogContent, 
+  AlertDialogDescription, 
+  AlertDialogFooter, 
+  AlertDialogHeader, 
+  AlertDialogTitle 
+} from "@/components/ui/alert-dialog";
 import { CreateTaskDialog } from "@/components/CreateTaskDialog";
 import CreateMarketResearchDialog from "@/components/CreateMarketResearchDialog";
 import CreateGeneralTaskDialog from "@/components/CreateGeneralTaskDialog";
 import { MarketResearchTab } from "@/components/MarketResearchTab";
 import { useWhiteLabelTasks } from "@/hooks/useWhiteLabelTasks";
 import { CreateWhiteLabelTaskDialog } from "@/components/CreateWhiteLabelTaskDialog";
+import { WhiteLabelTaskDetailsDialog } from "@/components/WhiteLabelTaskDetailsDialog";
 
 interface Task {
   id: string;
@@ -150,9 +161,12 @@ export default function Dashboard() {
   const [createMarketResearchOpen, setCreateMarketResearchOpen] = useState(false);
   const [createGeneralOpen, setCreateGeneralOpen] = useState(false);
   const [createWhiteLabelOpen, setCreateWhiteLabelOpen] = useState(false);
+  const [editingTask, setEditingTask] = useState<any>(null);
+  const [selectedWLTask, setSelectedWLTask] = useState<any>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   
   // White Label Tasks Hook
-  const { tasks: wlTasks, isLoading: wlLoading } = useWhiteLabelTasks();
+  const { tasks: wlTasks, isLoading: wlLoading, deleteTask } = useWhiteLabelTasks();
   const [selectedResearchType, setSelectedResearchType] = useState<"catalogo" | "individual" | "marca">("catalogo");
   const [calculatedTotals, setCalculatedTotals] = useState<any>(null);
   const [isMarketResearchEnabled, setIsMarketResearchEnabled] = useState(false);
@@ -567,25 +581,54 @@ export default function Dashboard() {
                     ) : wlTasks && wlTasks.length > 0 ? (
                       <div className="grid gap-3">
                         {wlTasks.map(task => (
-                          <Card key={task.id} className="border-none shadow-sm hover:shadow-md transition-all border-l-4 border-l-primary overflow-hidden bg-white">
+                          <Card 
+                            key={task.id} 
+                            className="border-none shadow-sm hover:shadow-md transition-all border-l-4 border-l-primary overflow-hidden bg-white cursor-pointer active:scale-[0.98]"
+                            onClick={() => setSelectedWLTask(task)}
+                          >
                             <CardContent className="p-6">
                               <div className="flex items-center justify-between gap-6">
                                 <div className="flex-1 min-w-0">
                                   <h3 className="font-bold text-slate-900 truncate mb-1">{task.title}</h3>
                                   <p className="text-xs text-slate-500 line-clamp-1">{task.description || "Sem detalhes adicionais."}</p>
                                 </div>
-                                <div className="flex items-center gap-4 shrink-0">
-                                  <div className="text-right">
-                                    <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mb-1">Status</p>
+                                <div className="flex items-center gap-3 shrink-0">
+                                  <div className="flex items-center gap-1">
+                                    <Button 
+                                      variant="ghost" 
+                                      size="icon" 
+                                      className="h-8 w-8 text-slate-400 hover:text-blue-600 hover:bg-blue-50"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setEditingTask(task);
+                                        setCreateWhiteLabelOpen(true);
+                                      }}
+                                    >
+                                      <Pencil className="h-3.5 w-3.5" />
+                                    </Button>
+                                    <Button 
+                                      variant="ghost" 
+                                      size="icon" 
+                                      className="h-8 w-8 text-slate-400 hover:text-red-500 hover:bg-red-50"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setDeletingId(task.id);
+                                      }}
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </Button>
+                                  </div>
+                                  <div className="text-right border-l pl-3">
+                                    <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mb-0.5">Status</p>
                                     <Badge className={cn(
-                                      "font-bold text-[10px] rounded-full px-3 py-1 uppercase tracking-tighter",
+                                      "font-bold text-[9px] rounded-full px-2 py-0.5 uppercase tracking-tighter",
                                       task.status === 'concluida' ? 'bg-emerald-500 text-white' : 
                                       task.status === 'pendente' ? 'bg-orange-100 text-orange-600' : 'bg-blue-100 text-blue-600'
                                     )}>
                                       {(task.status || 'pendente').replace('_', ' ').toUpperCase()}
                                     </Badge>
                                   </div>
-                                  <ChevronRight className="h-4 w-4 text-slate-300" />
+                                  <ChevronRight className="h-4 w-4 text-slate-200" />
                                 </div>
                               </div>
                             </CardContent>
@@ -705,8 +748,42 @@ export default function Dashboard() {
 
       <CreateWhiteLabelTaskDialog 
         open={createWhiteLabelOpen} 
-        onOpenChange={setCreateWhiteLabelOpen} 
+        onOpenChange={(open) => {
+          setCreateWhiteLabelOpen(open);
+          if (!open) setEditingTask(null);
+        }} 
+        taskToEdit={editingTask}
       />
+
+      <WhiteLabelTaskDetailsDialog
+        open={!!selectedWLTask}
+        onOpenChange={(open) => !open && setSelectedWLTask(null)}
+        task={selectedWLTask}
+      />
+
+      {/* Delete Task Confirmation */}
+      <AlertDialog open={!!deletingId} onOpenChange={(open) => !open && setDeletingId(null)}>
+        <AlertDialogContent className="rounded-2xl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Tem certeza que deseja excluir?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Esta ação não pode ser desfeita. A tarefa será removida permanentemente.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="rounded-xl font-bold">CANCELAR</AlertDialogCancel>
+            <AlertDialogAction 
+              onClick={() => {
+                if (deletingId) deleteTask(deletingId);
+                setDeletingId(null);
+              }}
+              className="bg-red-600 hover:bg-red-700 text-white rounded-xl font-bold"
+            >
+              SIM, EXCLUIR
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <TaskTypeSelector
         open={taskTypeSelectorOpen}

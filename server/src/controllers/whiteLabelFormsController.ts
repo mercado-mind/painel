@@ -96,4 +96,33 @@ export class WhiteLabelFormsController {
       return res.status(500).json({ error: error.message || "Erro ao deletar form" });
     }
   }
+
+  async updateForm(req: AuthenticatedRequest, res: Response) {
+    try {
+      const user = req.user;
+      const { id } = req.params;
+      if (!user) return res.status(401).json({ error: "Unauthorized" });
+
+      const { title, description, fields } = req.body;
+      if (!title) return res.status(400).json({ error: "Título é obrigatório" });
+
+      const { data, error } = await supabase
+        .from('white_label_forms')
+        .update({
+          title,
+          description,
+          fields: fields || []
+        })
+        .eq('id', id)
+        .eq('aluno_id', user.id) // Apenas o dono pode atualizar
+        .select()
+        .single();
+
+      if (error) throw error;
+      return res.json(data);
+    } catch (error: any) {
+      console.error("[WhiteLabelFormsController] Erro ao atualizar form:", error);
+      return res.status(500).json({ error: error.message || "Erro ao atualizar form" });
+    }
+  }
 }

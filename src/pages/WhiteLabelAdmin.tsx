@@ -24,7 +24,11 @@ import {
   Settings,
   Search,
   CheckCircle2,
-  CheckCircle
+  CheckCircle,
+  Download,
+  ExternalLink,
+  FileText,
+  Image as ImageIcon
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -53,6 +57,7 @@ import {
   SelectTrigger,
   SelectValue
 } from "@/components/ui/select";
+import { WhiteLabelTaskDetailsDialog } from "@/components/WhiteLabelTaskDetailsDialog";
 import { useWhiteLabelTasks } from "@/hooks/useWhiteLabelTasks";
 import { ChevronRight, Clock, Info } from "lucide-react";
 import { WhiteLabelFormBuilder } from "@/components/WhiteLabelFormBuilder";
@@ -99,6 +104,8 @@ export default function WhiteLabelAdmin() {
     const matchesClient = filterClient === "todos" || task.client_id === filterClient;
     return matchesStatus && matchesPriority && matchesClient;
   });
+
+  const [selectedTask, setSelectedTask] = useState<any>(null);
 
   useEffect(() => {
     loadLicenses();
@@ -540,12 +547,16 @@ export default function WhiteLabelAdmin() {
                   {filteredWlTasks.map((task) => {
                     const client = myClients.find(c => c.id === task.client_id);
                     return (
-                      <Card key={task.id} className="overflow-hidden hover:shadow-md transition-shadow">
+                      <Card
+                        key={task.id}
+                        className="overflow-hidden hover:shadow-md transition-shadow cursor-pointer group"
+                        onClick={() => setSelectedTask(task)}
+                      >
                         <div className="flex">
                           <div className={cn(
                             "w-1.5",
-                            task.priority === 'alta' ? 'bg-destructive' : 
-                            task.priority === 'media' ? 'bg-orange-500' : 'bg-slate-300'
+                            task.priority === 'alta' ? 'bg-destructive' :
+                              task.priority === 'media' ? 'bg-orange-500' : 'bg-slate-300'
                           )} />
                           <div className="flex-1 p-5">
                             <div className="flex items-start justify-between mb-4">
@@ -567,15 +578,15 @@ export default function WhiteLabelAdmin() {
                                 </div>
                               </div>
                               <div className="flex items-center gap-2">
-                                <Select 
-                                  defaultValue={task.status} 
+                                <Select
+                                  defaultValue={task.status}
                                   onValueChange={(val) => updateStatus({ id: task.id, status: val as any })}
                                 >
                                   <SelectTrigger className={cn(
                                     "h-8 text-[11px] font-bold uppercase min-w-[130px]",
                                     task.status === 'concluida' ? 'bg-emerald-50 text-emerald-600 border-emerald-200' :
-                                    task.status === 'pendente' ? 'bg-orange-50 text-orange-600 border-orange-200' :
-                                    'bg-blue-50 text-blue-600 border-blue-200'
+                                      task.status === 'pendente' ? 'bg-orange-50 text-orange-600 border-orange-200' :
+                                        'bg-blue-50 text-blue-600 border-blue-200'
                                   )}>
                                     <SelectValue />
                                   </SelectTrigger>
@@ -588,7 +599,7 @@ export default function WhiteLabelAdmin() {
                                 </Select>
                               </div>
                             </div>
-                            
+
                             <div className="bg-slate-50 rounded-lg p-3 text-sm text-slate-600 mb-3">
                               <div className="flex items-start gap-2">
                                 <Info className="h-4 w-4 text-slate-400 shrink-0 mt-0.5" />
@@ -596,14 +607,37 @@ export default function WhiteLabelAdmin() {
                               </div>
                             </div>
 
-                            {task.custom_fields && Object.keys(task.custom_fields).length > 0 && (
-                              <div className="grid grid-cols-2 md:grid-cols-3 gap-4 mt-4 pt-4 border-t border-slate-100">
-                                {Object.entries(task.custom_fields).map(([key, value]: [string, any]) => (
-                                  <div key={key}>
-                                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">{key}</p>
-                                    <p className="text-xs font-semibold text-slate-700">{String(value)}</p>
-                                  </div>
-                                ))}
+                            {task.custom_fields && Object.keys(task.custom_fields).length > 2 && (
+                              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mt-4 pt-4 border-t border-slate-100">
+                                {Object.entries(task.custom_fields).map(([key, value]: [string, any]) => {
+                                  if (key === 'form_id' || key === 'form_title') return null;
+                                  
+                                  const renderValue = () => {
+                                    const valueArray = Array.isArray(value) ? value : (value ? String(value).split(',') : []);
+                                    const hasUrls = valueArray.some(v => typeof v === 'string' && (v.startsWith('http') || v.includes('supabase.co/storage')));
+                                    
+                                    if (hasUrls) {
+                                      return (
+                                        <div className="flex items-center gap-1.5 text-primary">
+                                          <div className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />
+                                          <span className="font-black underline underline-offset-2">{valueArray.length} {valueArray.length === 1 ? 'Arquivo' : 'Arquivos'}</span>
+                                        </div>
+                                      );
+                                    }
+                                    
+                                    const valStr = String(value);
+                                    return valStr.length > 30 ? valStr.substring(0, 27) + "..." : valStr;
+                                  };
+
+                                  return (
+                                    <div key={key} className="space-y-0.5">
+                                      <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest truncate">{key}</p>
+                                      <div className="text-[11px] font-bold text-slate-700 leading-tight">
+                                        {renderValue()}
+                                      </div>
+                                    </div>
+                                  );
+                                })}
                               </div>
                             )}
                           </div>
@@ -614,19 +648,30 @@ export default function WhiteLabelAdmin() {
                 </div>
               ) : (
                 <div className="max-w-md mx-auto mt-20">
-                  <PlaceholderSection 
-                    title="Nenhuma tarefa encontrada" 
-                    icon={ClipboardList} 
-                    className="opacity-60"
+                  <PlaceholderSection
+                    title="Nenhuma tarefa encontrada"
+                    icon={ClipboardList}
                   />
                   <p className="text-center text-slate-400 text-sm mt-4">
-                    {filterStatus !== "todos" || filterPriority !== "todos" || filterClient !== "todos" 
+                    {filterStatus !== "todos" || filterPriority !== "todos" || filterClient !== "todos"
                       ? "Experimente ajustar os filtros para encontrar o que procura."
                       : "As solicitações criadas pelos seus clientes White Label aparecerão aqui."}
                   </p>
                 </div>
               )}
             </div>
+
+            <WhiteLabelTaskDetailsDialog 
+              open={!!selectedTask}
+              onOpenChange={(open) => !open && setSelectedTask(null)}
+              task={selectedTask}
+              clientName={myClients.find(c => c.id === selectedTask?.client_id)?.name}
+              isAdmin={true}
+              onStatusChange={(val) => {
+                updateStatus({ id: selectedTask.id, status: val as any });
+                setSelectedTask(null);
+              }}
+            />
           </div>
         );
 
@@ -747,7 +792,6 @@ function PlaceholderSection({ title, icon: Icon }: { title: string, icon: any })
     <Card className="col-span-full border-none shadow-sm bg-white p-20 text-center">
       <Icon className="h-16 w-16 text-slate-200 mx-auto mb-6" />
       <h3 className="text-2xl font-black text-slate-800 mb-2">{title}</h3>
-      <p className="text-slate-500 max-w-md mx-auto mb-8 font-medium">Esta funcionalidade está sendo preparada para o ambiente White Label.</p>
     </Card>
   );
 }
