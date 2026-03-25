@@ -88,10 +88,17 @@ export default function PlanosAcao() {
     };
 
     useEffect(() => {
-        fetchPlans();
-        fetchClients();
-        fetchTemplates();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
+        if (role && !['admin', 'funcionario', 'cliente', 'cliente_saas'].includes(role)) {
+            navigate("/overview");
+        }
+    }, [role, navigate]);
+
+    useEffect(() => {
+        if (role) {
+            fetchPlans();
+            fetchClients();
+            fetchTemplates();
+        }
     }, [role]);
 
     const handleCreatePlan = async () => {

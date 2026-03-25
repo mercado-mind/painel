@@ -134,9 +134,19 @@ export default function WhiteLabelAdmin() {
 
   const loadLicenses = async () => {
     try {
-      const response = await apiGet('/api/auth/my-clients');
-      setMyClients(response);
-      setLicenses({ total: 10, used: response.length });
+      setLoading(true);
+      
+      // Busca lista de clientes
+      const clientsResponse = await apiGet('/api/auth/my-clients');
+      setMyClients(clientsResponse);
+      
+      // Busca saldo real de licenças
+      const statusResponse = await apiGet('/api/licenses/status');
+      setLicenses({ 
+        total: statusResponse.total_slots || 0, 
+        used: statusResponse.used_slots || clientsResponse.length 
+      });
+      
       setLoading(false);
     } catch (e: any) {
       console.error("Erro ao carregar licenças:", e);
@@ -703,7 +713,10 @@ export default function WhiteLabelAdmin() {
                 <Card className="border-none shadow-sm bg-white border border-slate-100 min-h-[140px]">
                   <CardContent className="p-6 flex flex-col items-center justify-center text-center h-full">
                     <p className="text-slate-400 text-[10px] font-bold uppercase tracking-widest mb-4">Novo fôlego para sua agência?</p>
-                    <Button className="bg-[#124675] text-white hover:bg-[#124675]/90 font-black h-10 px-8 rounded-2xl w-full flex items-center gap-2 shadow-sm">
+                    <Button 
+                      className="bg-[#124675] text-white hover:bg-[#124675]/90 font-black h-10 px-8 rounded-2xl w-full flex items-center gap-2 shadow-sm"
+                      onClick={() => navigate("/checkout-licenca")}
+                    >
                       <Zap className="h-4 w-4 fill-amber-400 text-amber-400 border-none" /> COMPRAR MAIS
                     </Button>
                   </CardContent>

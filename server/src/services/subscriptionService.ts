@@ -1,6 +1,7 @@
 import { supabase } from "../config/supabase";
 import { AsaasService } from "./asaasService";
 import { EmailService } from "./emailService";
+import { LicenseService } from "./licenseService";
 import { logSystemEvent } from "../utils/logger";
 
 export class SubscriptionService {
@@ -147,6 +148,14 @@ export class SubscriptionService {
         }
 
         if (!asaasSubId) {
+            // Se não for assinatura, pode ser uma cobrança avulsa (Licenças)
+            if (payment && (event === 'PAYMENT_CONFIRMED' || event === 'PAYMENT_RECEIVED')) {
+                const paymentId = typeof payment === 'string' ? payment : payment.id;
+                console.log(`[SubscriptionService] Detectada cobrança avulsa confirmada: ${paymentId}. Encaminhando para LicenseService.`);
+                await LicenseService.handlePaymentConfirmed(paymentId);
+                return;
+            }
+
             console.warn("[SubscriptionService] Webhook ignorado: ID de assinatura não identificado no payload", JSON.stringify(payload));
             return;
         }

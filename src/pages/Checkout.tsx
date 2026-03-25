@@ -102,8 +102,8 @@ export default function Checkout() {
                     name: formData.name,
                     email: formData.email,
                     cpfCnpj: formData.cpfCnpj.replace(/\D/g, ''),
-                    postalCode: "00000000",
-                    addressNumber: "1",
+                    postalCode: "01311000",
+                    addressNumber: "1000",
                     phone: formData.phone.replace(/\D/g, '')
                 };
             }

@@ -437,9 +437,9 @@ export default function Dashboard() {
             <h1 className="text-2xl font-bold text-slate-900">Tarefas</h1>
           </div>
 
-          <div className="flex items-center gap-2">
-            {(selectedClientId && selectedClientId !== "todos" && (isCliente(role) || demandaAnuncioListId || role === 'cliente_white_label')) && (
-              <>
+            <div className="flex items-center gap-2">
+              {(selectedClientId && selectedClientId !== "todos" && (isCliente(role) || demandaAnuncioListId || role === 'cliente_white_label')) && (
+                <>
                 <Button 
                   variant="default" 
                   size="sm" 

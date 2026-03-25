@@ -20,6 +20,7 @@ import announcementRoutes from "./routes/announcementRoutes";
 import supportRoutes from "./routes/supportRoutes";
 import whiteLabelTasksRoutes from "./routes/whiteLabelTasksRoutes";
 import whiteLabelFormsRoutes from "./routes/whiteLabelFormsRoutes";
+import licenseRoutes from "./routes/licenseRoutes";
 import { globalLimiter } from "./middlewares/rateLimiter";
 
 const mainRouter = express.Router();
@@ -74,6 +75,7 @@ mainRouter.use("/announcements", announcementRoutes);
 mainRouter.use("/support", supportRoutes);
 mainRouter.use("/white-label-tasks", whiteLabelTasksRoutes);
 mainRouter.use("/white-label-forms", whiteLabelFormsRoutes);
+mainRouter.use("/licenses", licenseRoutes);
 
 mainRouter.get("/", (req, res) => {
     res.json({ message: "🚀 Painel API rodando!", note: "Se você vê isso, a rota raiz do roteador está funcionando." });

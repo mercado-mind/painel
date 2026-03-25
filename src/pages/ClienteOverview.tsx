@@ -15,7 +15,7 @@ import { useToast } from "@/hooks/use-toast";
 import {
     Loader2, LogOut, Package, AlertTriangle, CheckCircle2, BarChart3,
     ClipboardList, ShoppingBag, RefreshCw, DollarSign, TrendingUp, FileWarning,
-    ExternalLink, Activity
+    ExternalLink, Activity, Bell
 } from "lucide-react";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { UpgradeOverlay, UpgradeModal } from "@/components/UpgradePrompt";
@@ -546,7 +546,7 @@ export default function ClienteOverview() {
                                         <span className="text-xs font-bold">Métricas</span>
                                     </Button>
 
-                                    {tier === 'full' && (
+                                    {(tier === 'full' || role === 'cliente_white_label') && (
                                         <>
                                             <Button
                                                 variant="outline"
@@ -556,14 +556,27 @@ export default function ClienteOverview() {
                                                 <ClipboardList className="h-5 w-5" />
                                                 <span className="text-xs font-bold">Tarefas</span>
                                             </Button>
-                                            <Button
-                                                variant="outline"
-                                                className="h-auto py-4 flex flex-col items-center gap-2 bg-white border-slate-200 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-700 transition-all shadow-sm"
-                                                onClick={() => navigate('/planos')}
-                                            >
-                                                <Activity className="h-5 w-5" />
-                                                <span className="text-xs font-bold">Plano de Ação</span>
-                                            </Button>
+                                            {role === 'cliente_white_label' ? (
+                                                <Button
+                                                    variant="outline"
+                                                    className="h-auto py-4 flex flex-col items-center gap-2 bg-white border-slate-200 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-700 transition-all shadow-sm"
+                                                    onClick={() => navigate('/alertas')}
+                                                >
+                                                    <Bell className="h-5 w-5" />
+                                                    <span className="text-xs font-bold">Alertas</span>
+                                                </Button>
+                                            ) : (
+                                                tier === 'full' && (
+                                                    <Button
+                                                        variant="outline"
+                                                        className="h-auto py-4 flex flex-col items-center gap-2 bg-white border-slate-200 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-700 transition-all shadow-sm"
+                                                        onClick={() => navigate('/planos')}
+                                                    >
+                                                        <Activity className="h-5 w-5" />
+                                                        <span className="text-xs font-bold">Plano de Ação</span>
+                                                    </Button>
+                                                )
+                                            )}
                                         </>
                                     )}
                                 </div>

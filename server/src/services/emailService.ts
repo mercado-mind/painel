@@ -175,4 +175,20 @@ export class EmailService {
     `;
     return this.sendEmail({ to: email, subject: 'CONECTADO: Mercado Livre + Mercado Mind 🧠', html: this.getBaseTemplate(content, title) });
   }
+  // 7. Acesso de Aluno White Label (Curso)
+  static async sendCourseStudentWelcomeEmail(email: string, name: string, password: string) {
+    const title = `Vip liberado! Bem-vindo(a) 🎓`;
+    const content = `
+      <p>Olá, ${name}!</p>
+      <p>Seu pagamento foi confirmado e seu acesso exclusivo ao painel <span class="highlight">Mercado Mind</span> como Aluno acaba de ser liberado.</p>
+      <p>Aqui estão as suas credenciais de acesso seguro:</p>
+      <div style="background: #f8fafc; padding: 20px; border-radius: 12px; margin: 20px 0; border-left: 4px solid #0f172a;">
+        <p style="margin: 0; font-family: monospace; font-size: 16px;"><strong>E-mail:</strong> ${email}</p>
+        <p style="margin: 10px 0 0 0; font-family: monospace; font-size: 16px;"><strong>Senha:</strong> ${password}</p>
+      </div>
+      <p>⚠️ Recomendamos fortemente que você altere essa senha temporária no seu primeiro acesso através das Configurações.</p>
+      <a href="${process.env.FRONTEND_URL}/login" class="button">Acessar Meu Painel</a>
+    `;
+    return this.sendEmail({ to: email, subject: 'Seu acesso VIP ao Mercado Mind chegou! 🚀', html: this.getBaseTemplate(content, title) });
+  }
 }

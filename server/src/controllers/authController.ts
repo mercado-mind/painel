@@ -607,6 +607,21 @@ export class AuthController {
                 return res.status(403).json({ error: 'Forbidden: Admin, Funcionário or Aluno White Label role required' });
             }
 
+            // Se for aluno white label, verificar se tem licenças disponíveis
+            let licenseData = null;
+            if (userRoleData.role === 'aluno_white_label') {
+                const { data } = await supabase
+                    .from('white_label_licenses')
+                    .select('total_slots, used_slots')
+                    .eq('owner_id', user.id)
+                    .single();
+                licenseData = data;
+
+                if (!licenseData || licenseData.used_slots >= licenseData.total_slots) {
+                    return res.status(400).json({ error: 'Você excedeu o limite de licenças disponíveis. Adquira mais licenças para adicionar novos clientes.' });
+                }
+            }
+
             console.log("=== CREATE EMPLOYEE REQUEST ===");
             const requestBody = req.body;
             console.log("Full request body:", JSON.stringify(requestBody));
@@ -719,6 +734,14 @@ export class AuthController {
                 if (insertTokenError) {
                     console.error("Error creating initial ml_tokens:", insertTokenError);
                 }
+            }
+
+            // Atualizar contagem de licenças se for aluno white label
+            if (userRoleData.role === 'aluno_white_label' && licenseData) {
+                await supabase
+                    .from('white_label_licenses')
+                    .update({ used_slots: licenseData.used_slots + 1 })
+                    .eq('owner_id', user.id);
             }
 
             return res.json({

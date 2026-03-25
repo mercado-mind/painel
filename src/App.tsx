@@ -28,6 +28,7 @@ import Templates from "./pages/Templates";
 import TemplateEditor from "./pages/TemplateEditor";
 import Settings from "./pages/Settings";
 import Checkout from "./pages/Checkout";
+import LicenseCheckout from "./pages/LicenseCheckout";
 import Support from "./pages/Support";
 import WhiteLabelAdmin from "./pages/WhiteLabelAdmin";
 import NotFound from "./pages/NotFound";
@@ -75,6 +76,7 @@ const App = () => (
               <Route path="/settings" element={<Settings />} />
               <Route path="/support" element={<Support />} />
               <Route path="/checkout" element={<Checkout />} />
+              <Route path="/checkout-licenca" element={<LicenseCheckout />} />
               {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
               <Route path="*" element={<NotFound />} />
             </Routes>
