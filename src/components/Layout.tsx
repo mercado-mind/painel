@@ -15,7 +15,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
     const navigate = useNavigate();
 
     // Pages that don't should show the sidebar
-    const noSidebarPaths = ["/login", "/forgot-password", "/reset-password", "/obrigado"];
+    const noSidebarPaths = ["/", "/login", "/forgot-password", "/reset-password", "/obrigado", "/checkout", "/checkout-licenca"];
     const isNoSidebarPath = noSidebarPaths.includes(location.pathname);
 
     // Protection and Redirect logic

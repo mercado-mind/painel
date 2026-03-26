@@ -3,7 +3,8 @@ import { Toaster as Sonner } from "@/components/ui/sonner";
 import { AuthProvider } from "./hooks/useAuth";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import ProtectedRoute from "./components/ProtectedRoute";
 import Index from "./pages/Index";
 import Login from "./pages/Login";
 import Admin from "./pages/Admin";
@@ -33,8 +34,8 @@ import Support from "./pages/Support";
 import WhiteLabelAdmin from "./pages/WhiteLabelAdmin";
 import NotFound from "./pages/NotFound";
 import { MarketResearchDetails } from "./components/MarketResearchDetails";
-
 import { Layout } from "./components/Layout";
+import LandingPage from "./pages/LandingPage";
 
 const queryClient = new QueryClient();
 
@@ -47,37 +48,43 @@ const App = () => (
         <AuthProvider>
           <Layout>
             <Routes>
-              <Route path="/" element={<Index />} />
+              {/* Rotas Públicas */}
+              <Route path="/" element={<LandingPage />} />
               <Route path="/login" element={<Login />} />
-              <Route path="/admin" element={<Admin />} />
-              <Route path="/admin-dashboard" element={<AdminDashboard />} />
-              <Route path="/admin-announcements" element={<AdminAnnouncements />} />
-              <Route path="/admin-logs" element={<AdminLogs />} />
-              <Route path="/dashboard" element={<Dashboard />} />
-              <Route path="/metrics" element={<Metrics />} />
-              <Route path="/alertas" element={<Alertas />} />
-              <Route path="/pricing" element={<ClientePricing />} />
-              <Route path="/overview" element={<ClienteOverview />} />
-              <Route path="/log" element={<Log />} />
-              <Route path="/autorizar-ml" element={<AutorizarML />} />
-              <Route path="/white-label" element={<WhiteLabelAdmin />} /> 
-              <Route path="/white-label/:tab" element={<WhiteLabelAdmin />} />
               <Route path="/forgot-password" element={<ForgotPassword />} />
               <Route path="/reset-password" element={<ResetPassword />} />
               <Route path="/obrigado" element={<Obrigado />} />
               <Route path="/mlb/callback" element={<MlbCallback />} />
-              <Route path="/planos" element={<PlanosAcao />} />
-              <Route path="/planos/config" element={<PlanStructure />} />
-              <Route path="/planos/templates" element={<Templates />} />
-              <Route path="/planos/templates/novo" element={<TemplateEditor />} />
-              <Route path="/planos/templates/:id" element={<TemplateEditor />} />
-              <Route path="/planos/:id" element={<PlanEditor />} />
-              <Route path="/pesquisa-mercado/:id" element={<MarketResearchDetails />} />
-              <Route path="/settings" element={<Settings />} />
-              <Route path="/support" element={<Support />} />
-              <Route path="/checkout" element={<Checkout />} />
-              <Route path="/checkout-licenca" element={<LicenseCheckout />} />
-              {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
+              
+              {/* Rotas de Admin - Protegidas */}
+              <Route path="/admin" element={<ProtectedRoute allowedRoles={["admin"]}><Admin /></ProtectedRoute>} />
+              <Route path="/admin-dashboard" element={<ProtectedRoute allowedRoles={["admin"]}><AdminDashboard /></ProtectedRoute>} />
+              <Route path="/admin-announcements" element={<ProtectedRoute allowedRoles={["admin"]}><AdminAnnouncements /></ProtectedRoute>} />
+              <Route path="/admin-logs" element={<ProtectedRoute allowedRoles={["admin"]}><AdminLogs /></ProtectedRoute>} />
+              <Route path="/white-label" element={<ProtectedRoute allowedRoles={["admin", "aluno_white_label"]}><WhiteLabelAdmin /></ProtectedRoute>} />
+              <Route path="/white-label/:tab" element={<ProtectedRoute allowedRoles={["admin", "aluno_white_label"]}><WhiteLabelAdmin /></ProtectedRoute>} />
+
+              {/* Rotas de Cliente - Protegidas */}
+              <Route path="/anuncios" element={<ProtectedRoute><Index /></ProtectedRoute>} />
+              <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+              <Route path="/metrics" element={<ProtectedRoute><Metrics /></ProtectedRoute>} />
+              <Route path="/alertas" element={<ProtectedRoute><Alertas /></ProtectedRoute>} />
+              <Route path="/pricing" element={<ProtectedRoute><ClientePricing /></ProtectedRoute>} />
+              <Route path="/overview" element={<ProtectedRoute><ClienteOverview /></ProtectedRoute>} />
+              <Route path="/log" element={<ProtectedRoute><Log /></ProtectedRoute>} />
+              <Route path="/autorizar-ml" element={<ProtectedRoute><AutorizarML /></ProtectedRoute>} />
+              <Route path="/planos" element={<ProtectedRoute><PlanosAcao /></ProtectedRoute>} />
+              <Route path="/planos/config" element={<ProtectedRoute><PlanStructure /></ProtectedRoute>} />
+              <Route path="/planos/templates" element={<ProtectedRoute><Templates /></ProtectedRoute>} />
+              <Route path="/planos/templates/novo" element={<ProtectedRoute><TemplateEditor /></ProtectedRoute>} />
+              <Route path="/planos/templates/:id" element={<ProtectedRoute><TemplateEditor /></ProtectedRoute>} />
+              <Route path="/planos/:id" element={<ProtectedRoute><PlanEditor /></ProtectedRoute>} />
+              <Route path="/pesquisa-mercado/:id" element={<ProtectedRoute><MarketResearchDetails /></ProtectedRoute>} />
+              <Route path="/settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
+              <Route path="/support" element={<ProtectedRoute><Support /></ProtectedRoute>} />
+              <Route path="/checkout" element={<ProtectedRoute><Checkout /></ProtectedRoute>} />
+              <Route path="/checkout-licenca" element={<ProtectedRoute><LicenseCheckout /></ProtectedRoute>} />
+
               <Route path="*" element={<NotFound />} />
             </Routes>
           </Layout>

@@ -38,7 +38,7 @@ export default function Login() {
           const roleData = data.roleData;
 
           if (roleData?.role === "admin" || roleData?.role === "funcionario") {
-            navigate("/");
+            navigate("/anuncios");
           } else if (roleData?.role === "cliente" || roleData?.role === "cliente_saas") {
             navigate("/pricing");
           }
@@ -121,7 +121,7 @@ export default function Login() {
       if (role === "admin") {
         navigate("/admin-dashboard", { replace: true });
       } else if (role === "funcionario") {
-        navigate("/", { replace: true });
+        navigate("/anuncios", { replace: true });
       } else if (role === "cliente" || role === "cliente_saas") {
         const ownerId = roleData?.linked_owner_id || data.user.id;
         if (!localStorage.getItem('selected_owner_id')) {
@@ -129,7 +129,7 @@ export default function Login() {
         }
         navigate("/pricing", { replace: true });
       } else {
-        navigate("/", { replace: true });
+        navigate("/anuncios", { replace: true });
       }
 
     } catch (error: any) {

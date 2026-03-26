@@ -56,8 +56,8 @@ const allItems = [
   { title: "Configurações", url: "/white-label/settings", icon: Settings, value: "wl_settings", roles: ["aluno_white_label"] },
 
   // Employee Exclusive Items
-  { title: "Anúncios", url: "/?tab=operador", icon: Package, value: "operador", roles: ["funcionario"] },
-  { title: "Clientes", url: "/?tab=clientes", icon: Users, value: "clientes", roles: ["funcionario"] },
+  { title: "Anúncios", url: "/anuncios?tab=operador", icon: Package, value: "operador", roles: ["funcionario"] },
+  { title: "Clientes", url: "/anuncios?tab=clientes", icon: Users, value: "clientes", roles: ["funcionario"] },
 
   // Cliente / Cliente_SaaS items
   { title: "Visão Geral", url: "/overview", icon: Home, value: "overview", roles: ["cliente", "cliente_saas", "cliente_white_label"] },

@@ -210,7 +210,7 @@ export default function ClientePricing() {
   // Only clientes, admins and employees can access pricing
   useEffect(() => {
     if (!authLoading && !isCliente(role) && role !== "admin" && role !== "funcionario") {
-      navigate("/");
+      navigate("/anuncios");
     }
   }, [authLoading, role, navigate]);
 

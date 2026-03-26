@@ -74,7 +74,7 @@ export default function Admin() {
 
   useEffect(() => {
     if (!authLoading && role !== "admin") {
-      navigate("/");
+      navigate("/anuncios");
     } else if (role === "admin") {
       loadData();
     }

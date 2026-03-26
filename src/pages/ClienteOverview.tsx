@@ -111,7 +111,7 @@ export default function ClienteOverview() {
     // Only clientes
     useEffect(() => {
         if (!authLoading && !isCliente(role) && role !== "admin" && role !== "funcionario") {
-            navigate("/");
+            navigate("/anuncios");
         }
     }, [authLoading, role, navigate]);
 

@@ -45,7 +45,9 @@ export default function Alertas() {
 
   useEffect(() => {
     if (!authLoading && !user) navigate("/login");
-    if (!authLoading && user && role && !isCliente(role)) navigate("/");
+    if (!authLoading && !isCliente(role) && user) {
+      navigate("/anuncios");
+    }
   }, [user, role, authLoading, navigate]);
 
   const [searchMLB, setSearchMLB] = useState("");
