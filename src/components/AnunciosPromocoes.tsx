@@ -74,6 +74,10 @@ interface PricingInfo {
   cost_price: number;
   profit: number;
   profit_margin: number;
+  ml_fee?: number;
+  tax_amount?: number;
+  shipping_cost?: number;
+  extra_cost?: number;
 }
 
 interface AnunciosPromocoesProps {
@@ -997,10 +1001,51 @@ export function AnunciosPromocoes({
                         </div>
                         <div className="flex items-center gap-2">
                           <span className="text-xs text-muted-foreground">Margem %:</span>
-                          <span className={`text-sm font-semibold ${Number(pricingData[item.id].profit_margin || 0) > 10 ? 'text-green-600' : 'text-orange-600'
-                            }`}>
-                            {Number(pricingData[item.id].profit_margin || 0).toFixed(1)}%
-                          </span>
+                          <TooltipProvider>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <span className={`text-sm font-semibold cursor-help ${Number(pricingData[item.id].profit_margin || 0) > 10 ? 'text-green-600' : 'text-orange-600'
+                                  }`}>
+                                  {Number(pricingData[item.id].profit_margin || 0).toFixed(1)}%
+                                </span>
+                              </TooltipTrigger>
+                              <TooltipContent side="top" className="bg-slate-900 border-slate-800 text-white p-3 shadow-2xl w-56">
+                                <div className="space-y-1.5">
+                                  <p className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-2 border-b border-white/10 pb-1">Composição de Custos</p>
+                                  <div className="flex justify-between gap-4 text-[11px]">
+                                    <span className="text-slate-400">Custo Produto:</span>
+                                    <span className="font-bold">R$ {Number(pricingData[item.id].cost_price || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+                                  </div>
+                                  {(pricingData[item.id].extra_cost && pricingData[item.id].extra_cost > 0) ? (
+                                    <div className="flex justify-between gap-4 text-[11px]">
+                                      <span className="text-slate-400">Custo Extra:</span>
+                                      <span className="font-bold text-orange-400">R$ {Number(pricingData[item.id].extra_cost).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+                                    </div>
+                                  ) : null}
+                                  <div className="flex justify-between gap-4 text-[11px]">
+                                    <span className="text-slate-400">Taxa ML:</span>
+                                    <span className="font-bold">R$ {Number(pricingData[item.id].ml_fee || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+                                  </div>
+                                  <div className="flex justify-between gap-4 text-[11px]">
+                                    <span className="text-slate-400">Imposto:</span>
+                                    <span className="font-bold">R$ {Number(pricingData[item.id].tax_amount || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+                                  </div>
+                                  <div className="flex justify-between gap-4 text-[11px]">
+                                    <span className="text-slate-400">Frete:</span>
+                                    <span className="font-bold">R$ {Number(pricingData[item.id].shipping_cost || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+                                  </div>
+                                  <div className="border-t border-white/10 mt-2 pt-2 flex justify-between gap-4 text-[11px]">
+                                    <span className="font-black text-red-400 uppercase text-[9px]">Total Custos:</span>
+                                    <span className="font-black text-red-400">R$ {((Number(pricingData[item.id].cost_price || 0)) + (Number(pricingData[item.id].extra_cost || 0)) + (Number(pricingData[item.id].ml_fee || 0)) + (Number(pricingData[item.id].tax_amount || 0)) + (Number(pricingData[item.id].shipping_cost || 0))).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+                                  </div>
+                                  <div className="flex justify-between gap-4 text-[11px]">
+                                    <span className="font-black text-emerald-400 uppercase text-[9px]">Lucro Líquido:</span>
+                                    <span className="font-black text-emerald-400">R$ {Number(pricingData[item.id].profit || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+                                  </div>
+                                </div>
+                              </TooltipContent>
+                            </Tooltip>
+                          </TooltipProvider>
                         </div>
                       </div>
                     )}
