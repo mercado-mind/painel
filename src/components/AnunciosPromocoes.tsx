@@ -1479,7 +1479,7 @@ export function AnunciosPromocoes({
       </Dialog>
 
       <Dialog open={duplicateDialogOpen} onOpenChange={setDuplicateDialogOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Duplicar Anúncio</DialogTitle>
             <DialogDescription>
@@ -1527,7 +1527,7 @@ export function AnunciosPromocoes({
             {hasVariations && (
               <div className="space-y-3 p-3 bg-muted/50 rounded-lg border border-border">
                 <Label className="text-sm font-semibold">Variações ({skuInputs.length})</Label>
-                <div className="space-y-3 mt-2">
+                <div className="space-y-3 mt-2 max-h-[300px] overflow-y-auto pr-2">
                   {skuInputs.map(v => (
                     <div key={v.id} className="grid gap-1.5 p-2 bg-background rounded border">
                       <Label className="text-[11px] font-medium leading-tight">{v.name}</Label>
