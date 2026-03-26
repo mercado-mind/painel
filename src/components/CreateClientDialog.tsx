@@ -273,7 +273,7 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="reunioes">Quantidade de Reuniões</Label>
+              <Label htmlFor="reunioes">Gestão (Reuniões)</Label>
               <Input
                 id="reunioes"
                 type="number"
@@ -286,7 +286,7 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="anuncios">Quantidade de Anúncios</Label>
+              <Label htmlFor="anuncios">Publicidade (Anúncios)</Label>
               <Input
                 id="anuncios"
                 type="number"
@@ -300,7 +300,7 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
 
             {formData.plano !== "Publicidade" && (
               <div className="space-y-2">
-                <Label htmlFor="pesquisaMercado">Quantidade de Pesquisa de Mercado</Label>
+                <Label htmlFor="pesquisaMercado">Pesquisa de Mercado</Label>
                 <Input
                   id="pesquisaMercado"
                   type="number"

@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 
 import { useAccountSelection } from "@/hooks/useAccountSelection";
 import { useMLAccounts } from "@/hooks/useMLAccounts";
+import { useAuth } from "@/hooks/useAuth";
 
 interface MLAccount {
   owner_id: string;
@@ -23,6 +24,7 @@ interface MLAccount {
   ml_user_data: any;
   client_name?: string | null;
   tax_rate?: number | null;
+  role?: string;
 }
 
 interface AccountSwitcherProps {
@@ -36,9 +38,13 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId: propOwnerId, 
   const currentOwnerId = propOwnerId || selectedOwnerId;
   const handleChange = onAccountChange || setSelectedAccount;
 
+  const { role: userRole } = useAuth();
   const { data: accountsData, isLoading: loading } = useMLAccounts();
   // Filtrar somente contas com ml_user_id válido (excluir clientes sem conexão ML)
-  const accounts = (accountsData?.accounts || []).filter(acc => acc.ml_user_id && acc.ml_user_id !== 'null');
+  // E filtrar somente role 'cliente' se for funcionário
+  const accounts = (accountsData?.accounts || [])
+    .filter(acc => acc.ml_user_id && acc.ml_user_id !== 'null')
+    .filter(acc => userRole !== 'funcionario' || acc.role === 'cliente');
 
   useEffect(() => {
     // Se houver contas e nenhuma selecionada, seleciona a primeira

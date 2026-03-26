@@ -47,6 +47,7 @@ interface Client {
   list_id: string | null;
   is_active?: boolean;
   market_research_extra_access?: boolean;
+  role?: string;
 }
 
 export function Clientes() {
@@ -89,7 +90,11 @@ export function Clientes() {
       const data = await apiRequest("/api/ml/accounts");
 
       if (data?.accounts) {
-        setClients(data.accounts);
+        // Filtrar somente role 'cliente' se for funcionário
+        const filtered = role === 'funcionario'
+          ? data.accounts.filter((acc: any) => acc.role === 'cliente')
+          : data.accounts;
+        setClients(filtered);
       } else {
         setClients([]);
       }
@@ -396,14 +401,14 @@ export function Clientes() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Nome</TableHead>
-                  <TableHead>ML User ID</TableHead>
-                  <TableHead>Email</TableHead>
-                  <TableHead>Alíquota (%)</TableHead>
-                  <TableHead>Data Início</TableHead>
-                  <TableHead>Data Fim</TableHead>
+                  <TableHead>Cliente</TableHead>
+                  <TableHead>Plano</TableHead>
+                  <TableHead>Gestão</TableHead>
                   <TableHead>Anúncios</TableHead>
                   <TableHead>Pesquisa</TableHead>
+                  <TableHead>Contrato</TableHead>
+                  <TableHead>Vigência</TableHead>
+                  <TableHead>Alíquota</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead className="text-right">Ações</TableHead>
                 </TableRow>
@@ -418,29 +423,57 @@ export function Clientes() {
                       setSelectedClientName(getDisplayName(client));
                     }}
                   >
-                    <TableCell className="font-medium">
-                      {getDisplayName(client)}
-                      {selectedClientOwnerId === client.owner_id && (
-                        <span className="ml-2 text-xs text-primary">(Selecionado)</span>
-                      )}
-                    </TableCell>
-                    <TableCell>{client.ml_user_id}</TableCell>
-                    <TableCell>{client.auth_email || client.ml_user_data?.email || "N/A"}</TableCell>
-                    <TableCell>{client.tax_rate?.toFixed(2) || "0.00"}%</TableCell>
                     <TableCell>
-                      {client.data_inicio
-                        ? new Date(client.data_inicio).toLocaleDateString('pt-BR')
-                        : "N/A"}
+                      <div className="flex flex-col">
+                        <span className="font-medium">
+                          {getDisplayName(client)}
+                          {selectedClientOwnerId === client.owner_id && (
+                            <span className="ml-2 text-xs text-primary font-normal">(Selecionado)</span>
+                          )}
+                        </span>
+                        <span className="text-xs text-muted-foreground">
+                          {client.auth_email || client.ml_user_data?.email || "N/A"}
+                        </span>
+                      </div>
                     </TableCell>
                     <TableCell>
-                      {client.data_conclusao
-                        ? new Date(client.data_conclusao).toLocaleDateString('pt-BR')
-                        : "N/A"}
+                      <Badge variant="outline" className="font-normal">
+                        {client.plano || "N/A"}
+                      </Badge>
                     </TableCell>
-                    <TableCell>{client.anuncios || 0}</TableCell>
-                    <TableCell>{client.pesquisa_mercado || 0}</TableCell>
                     <TableCell>
-                      <Badge className={client.is_active !== false ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-700"}>
+                      <div className="text-sm">
+                        {client.reunioes || 0} reuniões
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <div className="text-sm">
+                        {client.anuncios || 0} An
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <div className="text-sm">
+                        {client.pesquisa_mercado || 0} un.
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <span className="capitalize text-sm">{client.format_contrat || "N/A"}</span>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex flex-col text-xs">
+                        <span>{client.data_inicio ? new Date(client.data_inicio).toLocaleDateString('pt-BR') : "N/A"}</span>
+                        {client.format_contrat === 'contrato' && client.data_conclusao && (
+                          <span className="text-muted-foreground italic">
+                            até {new Date(client.data_conclusao).toLocaleDateString('pt-BR')}
+                          </span>
+                        )}
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <span className="text-sm font-mono">{client.tax_rate?.toFixed(2) || "0.00"}%</span>
+                    </TableCell>
+                    <TableCell>
+                      <Badge className={client.is_active !== false ? "bg-emerald-100 text-emerald-700 hover:bg-emerald-100" : "bg-red-100 text-red-700 hover:bg-red-100"}>
                         {client.is_active !== false ? "Ativo" : "Inativo"}
                       </Badge>
                     </TableCell>
@@ -548,7 +581,7 @@ export function Clientes() {
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="reunioes">Quantidade de Reuniões</Label>
+              <Label htmlFor="reunioes">Gestão (Reuniões)</Label>
               <Input
                 id="reunioes"
                 type="number"
@@ -561,7 +594,7 @@ export function Clientes() {
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="anuncios">Quantidade de Anúncios</Label>
+              <Label htmlFor="anuncios">Anúncios</Label>
               <Input
                 id="anuncios"
                 type="number"
@@ -575,7 +608,7 @@ export function Clientes() {
 
             {editPlano !== "Publicidade" && (
               <div className="space-y-2">
-                <Label htmlFor="pesquisaMercado">Quantidade de Pesquisa de Mercado</Label>
+                <Label htmlFor="pesquisaMercado">Pesquisa de Mercado</Label>
                 <Input
                   id="pesquisaMercado"
                   type="number"
