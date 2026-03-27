@@ -165,15 +165,12 @@ const LandingPage = () => {
             </div>
 
             <div className="flex-1 w-full max-w-full lg:max-w-none relative animate-in fade-in zoom-in duration-1000 flex items-center justify-center">
-              {/* Subtle Blue Detail Background Glow */}
-              <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[120%] h-[120%] bg-[radial-gradient(circle,rgba(59,130,246,0.1)_0%,transparent_70%)] -z-10" />
-
               {/* Desktop Image */}
               <div className="hidden lg:block relative group w-full">
                 <img
                   src="/tela-visao-geral.png"
                   alt="Dashboard Mercado Mind Desktop"
-                  className="w-full h-auto object-contain group-hover:scale-[1.01] transition-transform duration-700 pointer-events-none"
+                  className="w-full h-auto object-contain group-hover:scale-[1.01] transition-transform duration-700 pointer-events-none drop-shadow-[0_32px_64px_rgba(37,99,235,0.25)]"
                 />
               </div>
 
@@ -182,7 +179,7 @@ const LandingPage = () => {
                 <img
                   src="/tela-visao-geral-mobile.png"
                   alt="Dashboard Mercado Mind Mobile"
-                  className="w-full h-auto object-contain pointer-events-none drop-shadow-[0_20px_40px_rgba(37,99,235,0.2)]"
+                  className="w-full h-auto object-contain pointer-events-none drop-shadow-[0_24px_48px_rgba(37,99,235,0.25)]"
                 />
               </div>
             </div>
@@ -211,6 +208,38 @@ const LandingPage = () => {
                 <p className="text-slate-500 font-medium leading-relaxed text-sm">{f.description}</p>
               </div>
             ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Product Demo Video Section */}
+      <section className="py-16 md:py-24 bg-slate-50 relative overflow-hidden">
+        <div className="container mx-auto px-6">
+          <div className="max-w-4xl mx-auto text-center space-y-4 mb-12">
+            <h2 className="text-blue-600 text-xs font-black uppercase tracking-[0.3em] mb-2">Demonstração ao Vivo</h2>
+            <h3 className="text-3xl md:text-5xl font-black tracking-tighter text-slate-900 leading-none">
+              Veja como o Mercado Mind <br />
+              <span className="text-blue-600 italic font-medium">calcula sua lucratividade.</span>
+            </h3>
+            <p className="text-slate-500 font-medium text-sm md:text-lg max-w-2xl mx-auto">
+              Nossa ferramenta cruza dados oficiais do Mercado Livre com seus custos reais para entregar a margem líquida de cada anúncio em tempo real.
+            </p>
+          </div>
+
+          <div className="max-w-5xl mx-auto relative group">
+            <div className="absolute -inset-4 bg-blue-600/5 rounded-[2.5rem] blur-2xl -z-10 group-hover:bg-blue-600/10 transition-all duration-700" />
+            <div className="relative aspect-video rounded-2xl md:rounded-[2rem] overflow-hidden bg-slate-900 shadow-2xl shadow-blue-500/10 border-[6px] md:border-[12px] border-white ring-1 ring-slate-200 pointer-events-none">
+              <video
+                className="w-full h-full object-cover"
+                autoPlay
+                muted
+                loop
+                playsInline
+              >
+                <source src="https://mercadomind.com.br/anuncio-lp/anuncio-video.mp4" type="video/mp4" />
+                Seu navegador não suporta vídeos em HTML5.
+              </video>
+            </div>
           </div>
         </div>
       </section>
