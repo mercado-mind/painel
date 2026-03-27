@@ -72,6 +72,9 @@ export default function Settings() {
     const [savingConfig, setSavingConfig] = useState<string | null>(null);
     const [accountConfigs, setAccountConfigs] = useState<Record<string, any>>({});
     const [activeTab, setActiveTab] = useState("geral");
+    const [isDisconnectModalOpen, setIsDisconnectModalOpen] = useState(false);
+    const [accountToDisconnect, setAccountToDisconnect] = useState<MLAccount | null>(null);
+    const [isDisconnecting, setIsDisconnecting] = useState(false);
     const [cardFormData, setCardFormData] = useState({
         name: "",
         cpfCnpj: "",
@@ -205,6 +208,22 @@ export default function Settings() {
             });
         } finally {
             setSavingConfig(null);
+        }
+    };
+
+    const handleDisconnect = async () => {
+        if (!accountToDisconnect) return;
+        setIsDisconnecting(true);
+        try {
+            await apiPost('/api/ml/disconnect', { owner_id: accountToDisconnect.owner_id });
+            toast({ title: "Sucesso", description: "Conta desconectada e dados limpos" });
+            fetchAccounts();
+            setIsDisconnectModalOpen(false);
+            setAccountToDisconnect(null);
+        } catch (error: any) {
+            toast({ title: "Erro ao desconectar", description: error.message, variant: "destructive" });
+        } finally {
+            setIsDisconnecting(false);
         }
     };
 
@@ -437,7 +456,16 @@ export default function Settings() {
                                                             </div>
                                                         </div>
                                                     </div>
-                                                    <Button variant="ghost" size="sm" className="text-slate-400 hover:text-red-600" title="Remover conta">
+                                                    <Button
+                                                        variant="ghost"
+                                                        size="sm"
+                                                        className="text-slate-400 hover:text-red-600"
+                                                        title="Remover conta"
+                                                        onClick={() => {
+                                                            setAccountToDisconnect(account);
+                                                            setIsDisconnectModalOpen(true);
+                                                        }}
+                                                    >
                                                         Desconectar
                                                     </Button>
                                                 </div>
@@ -910,13 +938,74 @@ export default function Settings() {
                                                 )}
                                             </TableBody>
                                         </Table>
-                                    </CardContent>
-                                </Card>
-                            </>
-                        )}
+                    </CardContent>
+                </Card>
+            </>
+        )}
                     </TabsContent>
                 </Tabs>
             </div>
+
+            {/* Modal de Confirmação de Desconexão */}
+            <AlertDialog open={isDisconnectModalOpen} onOpenChange={setIsDisconnectModalOpen}>
+                <AlertDialogContent className="max-w-md p-0 overflow-hidden border-none shadow-2xl rounded-2xl">
+                    <div className="bg-gradient-to-br from-red-950 via-red-900 to-slate-900 p-6 text-white">
+                        <AlertDialogHeader className="space-y-3">
+                            <div className="h-10 w-10 bg-red-500/20 rounded-xl flex items-center justify-center border border-red-500/30">
+                                <AlertCircle className="h-5 w-5 text-red-400" />
+                            </div>
+                            <div>
+                                <AlertDialogTitle className="text-xl font-black text-white leading-tight">
+                                    Desconectar conta?
+                                </AlertDialogTitle>
+                                <AlertDialogDescription className="text-red-200 mt-1 text-sm font-medium">
+                                    Esta ação <strong>não pode ser desfeita</strong>. Os seguintes dados serão removidos permanentemente:
+                                </AlertDialogDescription>
+                            </div>
+                        </AlertDialogHeader>
+
+                        <ul className="mt-4 space-y-2 text-sm text-red-100/80">
+                            {[
+                                "Tokens de acesso ao Mercado Livre",
+                                "Todos os anúncios sincronizados",
+                                "Cache de saúde dos anúncios",
+                                "Histórico de precificação",
+                                "Alertas do robô de auditoria",
+                            ].map((item, i) => (
+                                <li key={i} className="flex items-center gap-2">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-red-400 shrink-0" />
+                                    {item}
+                                </li>
+                            ))}
+                        </ul>
+
+                        {accountToDisconnect && (
+                            <div className="mt-5 p-3 rounded-xl bg-white/5 border border-white/10 text-sm">
+                                <span className="text-slate-400 font-medium">Conta: </span>
+                                <span className="font-bold text-white">{getAccountName(accountToDisconnect)}</span>
+                            </div>
+                        )}
+                    </div>
+
+                    <AlertDialogFooter className="p-4 bg-white flex gap-2">
+                        <AlertDialogCancel
+                            onClick={() => { setIsDisconnectModalOpen(false); setAccountToDisconnect(null); }}
+                            disabled={isDisconnecting}
+                            className="flex-1"
+                        >
+                            Cancelar
+                        </AlertDialogCancel>
+                        <AlertDialogAction
+                            onClick={handleDisconnect}
+                            disabled={isDisconnecting}
+                            className="flex-1 bg-red-600 hover:bg-red-700 text-white font-bold"
+                        >
+                            {isDisconnecting ? <RefreshCw className="h-4 w-4 animate-spin mr-2" /> : null}
+                            {isDisconnecting ? "Removendo..." : "Sim, desconectar"}
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
         </div>
     );
 }

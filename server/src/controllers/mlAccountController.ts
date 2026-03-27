@@ -127,4 +127,62 @@ export class MLAccountController {
             return res.status(500).json({ error: "Erro ao buscar contas vinculadas" });
         }
     }
+
+    /**
+     * POST /api/ml/disconnect
+     * Remove todos os dados vinculados a uma conta ML (tokens, listings, health, pricing, alerts).
+     * Apenas admin/funcionario podem desconectar qualquer conta; cliente só pode desconectar a própria.
+     */
+    async disconnectAccount(req: AuthenticatedRequest, res: Response) {
+        try {
+            const userId = req.user!.id;
+            const { owner_id } = req.body;
+
+            if (!owner_id) {
+                return res.status(400).json({ error: "owner_id é obrigatório" });
+            }
+
+            // Verificar role do usuário
+            const { data: roleData } = await supabase
+                .from('user_roles')
+                .select('role')
+                .eq('user_id', userId)
+                .single();
+
+            const isAdminOrFuncionario = roleData && ['admin', 'funcionario'].includes(roleData.role);
+
+            // Clientes só podem desconectar a própria conta
+            if (!isAdminOrFuncionario && owner_id !== userId) {
+                return res.status(403).json({ error: "Sem permissão para desconectar esta conta" });
+            }
+
+            console.log(`[Disconnect] Removendo dados da conta ${owner_id} (solicitado por ${userId})`);
+
+            // Excluir em paralelo todas as tabelas vinculadas
+            const [listingsRes, healthRes, pricingRes, alertsRes, tokenRes] = await Promise.all([
+                supabase.from('ml_listings').delete().eq('owner_id', owner_id),
+                supabase.from('ml_item_health_cache').delete().eq('owner_id', owner_id),
+                supabase.from('item_pricing').delete().eq('owner_id', owner_id),
+                supabase.from('ml_robot_alerts').delete().eq('owner_id', owner_id),
+                supabase.from('ml_tokens').delete().eq('owner_id', owner_id),
+            ]);
+
+            // Log de erros individuais (não fatais, mas queremos saber)
+            if (listingsRes.error) console.error("[Disconnect] Erro ao limpar ml_listings:", listingsRes.error);
+            if (healthRes.error) console.error("[Disconnect] Erro ao limpar ml_item_health_cache:", healthRes.error);
+            if (pricingRes.error) console.error("[Disconnect] Erro ao limpar item_pricing:", pricingRes.error);
+            if (alertsRes.error) console.error("[Disconnect] Erro ao limpar ml_robot_alerts:", alertsRes.error);
+            if (tokenRes.error) {
+                console.error("[Disconnect] Erro ao remover ml_tokens:", tokenRes.error);
+                return res.status(500).json({ error: "Erro ao desconectar conta. Tente novamente." });
+            }
+
+            console.log(`[Disconnect] Conta ${owner_id} desconectada com sucesso.`);
+            return res.json({ success: true, message: "Conta desconectada e dados removidos com sucesso" });
+
+        } catch (error: unknown) {
+            console.error("Erro ao desconectar conta ML:", error);
+            return res.status(500).json({ error: "Erro interno ao desconectar conta" });
+        }
+    }
 }

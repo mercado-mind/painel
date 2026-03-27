@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { invokeFunction } from "@/lib/supabaseClient";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -102,8 +102,9 @@ export const useListingsCache = (ownerId: string | null, enabled: boolean = true
       };
     },
     enabled: enabled && !!ownerId,
-    staleTime: 5 * 60 * 1000,
+    staleTime: 10 * 60 * 1000,    // 10 minutos — não revalida a cada troca de aba
     gcTime: 30 * 60 * 1000,
+    placeholderData: keepPreviousData, // Mantém dados antigos visíveis enquanto revalida
     retry: 1,
   });
 

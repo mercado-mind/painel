@@ -5,13 +5,15 @@ import { CheckCircle, XCircle, Loader2 } from "lucide-react";
 
 export default function Obrigado() {
   const [searchParams] = useSearchParams();
-  const [authStatus, setAuthStatus] = useState<"success" | "failed" | "processing">("processing");
+  const [authStatus, setAuthStatus] = useState<"success" | "failed" | "processing" | "duplicate">("processing");
 
   useEffect(() => {
     const status = searchParams.get("auth");
     if (status === "success") {
       setAuthStatus("success");
-    } else if (status === "failed") {
+    } else if (status === "duplicate") {
+      setAuthStatus("duplicate");
+    } else if (status === "failed" || status?.includes('failed')) {
       setAuthStatus("failed");
     } else {
       // If no status after 5 seconds, assume processing
@@ -48,6 +50,16 @@ export default function Obrigado() {
                 Não foi possível conectar sua conta do Mercado Livre. Por favor, tente novamente.
               </CardDescription>
             </>
+          ) : authStatus === "duplicate" ? (
+            <>
+              <div className="flex justify-center mb-4">
+                <XCircle className="w-16 h-16 text-amber-500" />
+              </div>
+              <CardTitle className="text-2xl">Conta já vinculada</CardTitle>
+              <CardDescription>
+                Esta conta do Mercado Livre já está associada a outro cadastro em nosso sistema.
+              </CardDescription>
+            </>
           ) : (
             <>
               <div className="flex justify-center mb-4">
@@ -63,10 +75,12 @@ export default function Obrigado() {
         <CardContent className="text-center text-sm text-muted-foreground">
           <p>
             {authStatus === "success"
-              ? "Você pode fechar esta página agora. Em breve entraremos em contato."
-              : authStatus === "failed"
-              ? "Entre em contato com nosso suporte se o problema persistir."
-              : "Aguarde um momento..."}
+              ? "Você pode fechar esta página agora."
+              : authStatus === "duplicate"
+                ? "Você pode fechar esta página agora. Se houver algum erro, entre em contato com nosso suporte."
+                : authStatus === "failed"
+                  ? "Entre em contato com nosso suporte se o problema persistir."
+                  : "Aguarde um momento..."}
           </p>
         </CardContent>
       </Card>

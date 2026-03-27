@@ -99,6 +99,27 @@ export class AuthController {
             const userData = await userResponse.json();
             const mlUserId = userData.id.toString();
 
+            // VERIFICAÇÃO: Checar se o ml_user_id já está vinculado a OUTRO owner_id
+            console.log(`[ML OAuth] Verificando duplicidade: mlUserId=${mlUserId}, ownerId=${ownerId}`);
+            const { data: duplicateRows, error: dupError } = await supabase
+                .from("ml_tokens")
+                .select("id, owner_id")
+                .eq("ml_user_id", mlUserId)
+                .neq("owner_id", ownerId)
+                .limit(1);
+
+            if (dupError) {
+                console.error("[ML OAuth] Erro ao verificar duplicidade:", dupError);
+            }
+
+            const duplicateToken = duplicateRows && duplicateRows.length > 0 ? duplicateRows[0] : null;
+            console.log(`[ML OAuth] Resultado duplicidade: ${duplicateToken ? `BLOQUEADO (vinculado a ${duplicateToken.owner_id})` : "LIVRE"}`);
+
+            if (duplicateToken) {
+                console.warn(`[ML OAuth] BLOQUEADO: conta ML ${mlUserId} já vinculada a ${duplicateToken.owner_id}, tentativa de vincular a ${ownerId}`);
+                return res.redirect(`${frontendUrl}/obrigado?auth=duplicate`);
+            }
+
             // 3. Preparar e Salvar Tokens
             const encryptedAccess = encrypt(tokenData.access_token);
             const encryptedRefresh = encrypt(tokenData.refresh_token);
@@ -115,6 +136,7 @@ export class AuthController {
             if (existingToken) {
                 await supabase.from("ml_tokens").update({
                     owner_id: ownerId,
+                    ml_user_id: mlUserId,
                     access_token: encryptedAccess,
                     refresh_token: encryptedRefresh,
                     expires_at: expiresAt.toISOString(),

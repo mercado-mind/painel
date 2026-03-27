@@ -62,7 +62,8 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
       const { apiRequest } = await import("@/lib/api");
       const data = await apiRequest("/api/ml/accounts");
 
-      setAccounts(data?.accounts || []);
+      const filteredAccounts = (data?.accounts || []).filter((acc: any) => acc.role === 'cliente');
+      setAccounts(filteredAccounts);
     } catch (error) {
       console.error("Error loading accounts:", error);
     }

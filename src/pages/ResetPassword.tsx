@@ -4,7 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
-import { Eye, EyeOff, Lock, Loader2, ShieldCheck } from "lucide-react";
+import { Eye, EyeOff, Lock, Loader2, CheckCircle2 } from "lucide-react";
 
 export default function ResetPassword() {
     const [password, setPassword] = useState("");
@@ -12,13 +12,13 @@ export default function ResetPassword() {
     const [loading, setLoading] = useState(false);
     const [showPassword, setShowPassword] = useState(false);
     const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-    const navigate = useNavigate();
     const [sessionReady, setSessionReady] = useState(false);
+    const [done, setDone] = useState(false);
+    const navigate = useNavigate();
     const hasProcessed = useRef(false);
 
     useEffect(() => {
         if (hasProcessed.current) return;
-
         const processRecoveryToken = async () => {
             hasProcessed.current = true;
             try {
@@ -32,7 +32,6 @@ export default function ResetPassword() {
                         access_token: accessToken,
                         refresh_token: refreshToken
                     });
-
                     if (error) {
                         toast.error("Link de recuperação inválido ou expirado");
                         setTimeout(() => navigate("/login"), 2000);
@@ -55,29 +54,23 @@ export default function ResetPassword() {
                 setTimeout(() => navigate("/login"), 2000);
             }
         };
-
         processRecoveryToken();
     }, [navigate]);
 
     const handleResetPassword = async (e: React.FormEvent) => {
         e.preventDefault();
-
         if (password !== confirmPassword) {
             toast.error("As senhas não coincidem");
             return;
         }
-
         if (password.length < 6) {
             toast.error("A senha deve ter no mínimo 6 caracteres");
             return;
         }
-
         setLoading(true);
-
         try {
             const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
             const { data } = await supabase.auth.getSession();
-
             const response = await fetch(`${apiUrl}/api/auth/reset-password`, {
                 method: 'POST',
                 headers: {
@@ -86,18 +79,13 @@ export default function ResetPassword() {
                 },
                 body: JSON.stringify({ password })
             });
-
             const result = await response.json();
-
             if (!response.ok) {
                 throw new Error(result.error || "Erro ao redefinir senha");
             }
-
             toast.success("Senha redefinida com sucesso!");
-
-            setTimeout(() => {
-                navigate("/login");
-            }, 1500);
+            setDone(true);
+            setTimeout(() => navigate("/login"), 2000);
         } catch (error: any) {
             toast.error(error.message || "Erro ao redefinir senha");
         } finally {
@@ -106,83 +94,86 @@ export default function ResetPassword() {
     };
 
     return (
-        <div className="min-h-screen w-full flex items-center justify-center bg-[#F8FAFC] relative overflow-hidden font-sans">
-            {/* Background decoration */}
-            <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] bg-blue-500/5 rounded-full blur-[120px] pointer-events-none" />
-            <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] bg-indigo-500/5 rounded-full blur-[120px] pointer-events-none" />
+        <div className="auth-root">
+            <div className="auth-orb auth-orb-1" />
+            <div className="auth-orb auth-orb-2" />
 
-            <div className="w-full max-w-[400px] px-6 relative z-10 animate-in fade-in zoom-in duration-500 py-8">
-                <div className="flex flex-col items-center mb-6">
-                    <div className="h-14 w-14 p-3 bg-white rounded-2xl shadow-xl shadow-blue-500/10 mb-4 flex items-center justify-center border border-white/50">
-                        <img src="/favicon.png" alt="Mercado Mind Logo" className="w-full h-full object-contain" />
+            <div className="auth-card-wrapper">
+                {/* Logo */}
+                <div className="auth-logo-area">
+                    <div className="auth-logo-circle">
+                        <img src="/favicon.png" alt="Mercado Mind" className="auth-logo-img" />
                     </div>
-                    <h1 className="text-2xl font-black tracking-tight text-[#124675]">
-                        Mercado <span className="text-blue-500">Mind</span>
-                    </h1>
+                    <span className="auth-brand">
+                        Mercado<span className="auth-brand-accent">Mind</span>
+                    </span>
                 </div>
 
-                <div className="bg-white/80 backdrop-blur-xl border border-white p-6 rounded-[1.5rem] shadow-2xl shadow-blue-900/5">
+                {/* Card */}
+                <div className="auth-card">
                     {!sessionReady ? (
-                        <div className="flex flex-col items-center py-10 gap-4">
-                            <Loader2 className="h-12 w-12 animate-spin text-blue-500" />
-                            <p className="text-sm font-medium text-slate-500">Validando sua sessão segura...</p>
+                        <div className="auth-loading-state">
+                            <Loader2 className="h-10 w-10 animate-spin" style={{ color: '#60a5fa' }} />
+                            <p className="auth-subtitle">Validando sua sessão segura...</p>
+                        </div>
+                    ) : done ? (
+                        <div className="auth-success">
+                            <div className="auth-success-icon">
+                                <CheckCircle2 className="h-10 w-10" style={{ color: '#4ade80' }} />
+                            </div>
+                            <h2 className="auth-title" style={{ textAlign: 'center' }}>Senha Redefinida!</h2>
+                            <p className="auth-subtitle" style={{ textAlign: 'center', marginTop: 8 }}>
+                                Redirecionando para o login...
+                            </p>
                         </div>
                     ) : (
                         <>
-                            <div className="mb-8">
-                                <div className="flex items-center gap-2 mb-1">
-                                    <ShieldCheck className="h-5 w-5 text-blue-600" />
-                                    <h2 className="text-xl font-bold text-slate-900">Nova Senha</h2>
-                                </div>
-                                <p className="text-sm text-slate-500">Defina uma senha forte para sua segurança</p>
+                            <div className="auth-card-header">
+                                <h1 className="auth-title">Nova Senha</h1>
+                                <p className="auth-subtitle">Defina uma senha forte para sua segurança.</p>
                             </div>
 
-                            <form onSubmit={handleResetPassword} className="space-y-5">
-                                <div className="space-y-2">
-                                    <label htmlFor="password" className="text-xs font-bold uppercase tracking-wider text-slate-400 ml-1">
-                                        Senha
-                                    </label>
-                                    <div className="relative group">
-                                        <div className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-blue-500 transition-colors">
-                                            <Lock className="h-5 w-5" />
-                                        </div>
+                            <form onSubmit={handleResetPassword} className="auth-form">
+                                {/* Nova Senha */}
+                                <div className="auth-field">
+                                    <label htmlFor="rp-password" className="auth-label">Nova Senha</label>
+                                    <div className="auth-input-wrap">
+                                        <Lock className="auth-icon" />
                                         <Input
-                                            id="password"
+                                            id="rp-password"
                                             type={showPassword ? "text" : "password"}
                                             value={password}
                                             onChange={(e) => setPassword(e.target.value)}
                                             placeholder="Mínimo 6 caracteres"
-                                            className="pl-12 pr-12 h-11 bg-slate-50/50 border-slate-200 rounded-xl focus:ring-blue-500 focus:border-blue-500 transition-all text-slate-900 placeholder:text-slate-400"
+                                            className="auth-input auth-input-icon-both"
                                             required
                                             disabled={loading}
                                             minLength={6}
+                                            autoFocus
                                         />
                                         <button
                                             type="button"
                                             onClick={() => setShowPassword(!showPassword)}
-                                            className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors focus:outline-none"
+                                            className="auth-eye"
                                             disabled={loading}
                                         >
-                                            {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+                                            {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                                         </button>
                                     </div>
                                 </div>
 
-                                <div className="space-y-2">
-                                    <label htmlFor="confirmPassword" className="text-xs font-bold uppercase tracking-wider text-slate-400 ml-1">
-                                        Confirme a Senha
-                                    </label>
-                                    <div className="relative group">
-                                        <div className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-blue-500 transition-colors">
-                                            <Lock className="h-5 w-5" />
-                                        </div>
+                                {/* Confirmar Senha */}
+                                <div className="auth-field">
+                                    <label htmlFor="rp-confirm" className="auth-label">Confirme a Nova Senha</label>
+                                    <div className="auth-input-wrap">
+                                        <Lock className="auth-icon" />
                                         <Input
-                                            id="confirmPassword"
+                                            id="rp-confirm"
                                             type={showConfirmPassword ? "text" : "password"}
                                             value={confirmPassword}
                                             onChange={(e) => setConfirmPassword(e.target.value)}
                                             placeholder="Repita a nova senha"
-                                            className="pl-12 pr-12 h-11 bg-slate-50/50 border-slate-200 rounded-xl focus:ring-blue-500 focus:border-blue-500 transition-all text-slate-900 placeholder:text-slate-400"
+                                            className="auth-input auth-input-icon-both"
                                             required
                                             disabled={loading}
                                             minLength={6}
@@ -190,49 +181,290 @@ export default function ResetPassword() {
                                         <button
                                             type="button"
                                             onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                                            className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors focus:outline-none"
+                                            className="auth-eye"
                                             disabled={loading}
                                         >
-                                            {showConfirmPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+                                            {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                                         </button>
                                     </div>
                                 </div>
 
-                                <div className="pt-2">
-                                    <Button
-                                        type="submit"
-                                        disabled={loading}
-                                        className="w-full h-11 bg-[#124675] hover:bg-[#0d3458] text-white rounded-xl font-bold text-sm shadow-lg shadow-blue-900/20 transition-all active:scale-[0.98]"
-                                    >
-                                        {loading ? (
-                                            <div className="flex items-center gap-2">
-                                                <Loader2 className="h-5 w-5 animate-spin" />
-                                                <span>Redefinindo...</span>
-                                            </div>
-                                        ) : (
-                                            "Confirmar Nova Senha"
-                                        )}
-                                    </Button>
+                                <Button type="submit" disabled={loading} className="auth-btn-primary">
+                                    {loading ? (
+                                        <span className="auth-btn-loading">
+                                            <Loader2 className="h-4 w-4 animate-spin" />
+                                            Redefinindo...
+                                        </span>
+                                    ) : "Confirmar Nova Senha"}
+                                </Button>
 
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        className="w-full h-12 mt-2 text-slate-500 hover:text-[#124675] hover:bg-transparent font-bold text-sm"
-                                        onClick={() => navigate("/login")}
-                                        disabled={loading}
-                                    >
-                                        Cancelar
-                                    </Button>
-                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => navigate("/login")}
+                                    className="auth-cancel-btn"
+                                    disabled={loading}
+                                >
+                                    Cancelar
+                                </button>
                             </form>
                         </>
                     )}
                 </div>
 
-                <div className="mt-8 text-center text-slate-400 text-[10px] font-medium">
-                    &copy; {new Date().getFullYear()} Mercado Mind. Todos os direitos reservados.
-                </div>
+                <p className="auth-footer">© {new Date().getFullYear()} Mercado Mind. Todos os direitos reservados.</p>
             </div>
+
+            <style>{`
+                .auth-root {
+                    min-height: 100vh;
+                    width: 100%;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    background-color: #0F182C;
+                    position: relative;
+                    overflow: hidden;
+                    font-family: 'Inter', system-ui, sans-serif;
+                    padding: 24px 16px;
+                    box-sizing: border-box;
+                }
+                .auth-orb {
+                    position: absolute;
+                    border-radius: 50%;
+                    filter: blur(100px);
+                    pointer-events: none;
+                    animation: orb-pulse 12s ease-in-out infinite;
+                }
+                .auth-orb-1 {
+                    width: 500px; height: 500px;
+                    background: radial-gradient(circle, rgba(59,130,246,0.18) 0%, transparent 70%);
+                    top: -15%; left: -10%;
+                }
+                .auth-orb-2 {
+                    width: 400px; height: 400px;
+                    background: radial-gradient(circle, rgba(99,102,241,0.12) 0%, transparent 70%);
+                    bottom: -10%; right: -10%;
+                    animation-delay: -6s;
+                }
+                @keyframes orb-pulse {
+                    0%, 100% { opacity: 0.8; transform: scale(1); }
+                    50% { opacity: 1; transform: scale(1.08); }
+                }
+                .auth-card-wrapper {
+                    position: relative;
+                    z-index: 10;
+                    width: 100%;
+                    max-width: 440px;
+                    display: flex;
+                    flex-direction: column;
+                    align-items: center;
+                    gap: 20px;
+                    animation: card-in 0.5s cubic-bezier(0.22,1,0.36,1) both;
+                }
+                @keyframes card-in {
+                    from { opacity: 0; transform: translateY(20px) scale(0.97); }
+                    to { opacity: 1; transform: translateY(0) scale(1); }
+                }
+                .auth-logo-area {
+                    display: flex;
+                    flex-direction: column;
+                    align-items: center;
+                    gap: 10px;
+                }
+                .auth-logo-circle {
+                    width: 56px; height: 56px;
+                    background: rgba(255,255,255,0.08);
+                    backdrop-filter: blur(10px);
+                    border: 1px solid rgba(255,255,255,0.12);
+                    border-radius: 16px;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    box-shadow: 0 8px 32px rgba(0,0,0,0.4);
+                    overflow: hidden;
+                    padding: 4px;
+                }
+                .auth-logo-img {
+                    width: 100%; height: 100%;
+                    object-fit: contain;
+                    border-radius: 10px;
+                }
+                .auth-brand {
+                    font-size: 1.25rem;
+                    font-weight: 800;
+                    color: #ffffff;
+                    letter-spacing: -0.02em;
+                }
+                .auth-brand-accent { color: #60a5fa; }
+                .auth-card {
+                    width: 100%;
+                    background: rgba(255,255,255,0.04);
+                    backdrop-filter: blur(20px);
+                    border: 1px solid rgba(255,255,255,0.08);
+                    border-radius: 24px;
+                    padding: 32px 28px;
+                    box-shadow: 0 24px 64px rgba(0,0,0,0.5);
+                }
+                @media (max-width: 400px) {
+                    .auth-card { padding: 24px 20px; border-radius: 20px; }
+                }
+                .auth-card-header { margin-bottom: 24px; }
+                .auth-title {
+                    font-size: 1.6rem;
+                    font-weight: 800;
+                    color: #f8fafc;
+                    letter-spacing: -0.03em;
+                    line-height: 1.2;
+                    margin: 0 0 6px;
+                }
+                .auth-subtitle {
+                    font-size: 0.875rem;
+                    color: rgba(255,255,255,0.45);
+                    font-weight: 500;
+                    margin: 0;
+                }
+                .auth-form {
+                    display: flex;
+                    flex-direction: column;
+                    gap: 16px;
+                }
+                .auth-field {
+                    display: flex;
+                    flex-direction: column;
+                    gap: 6px;
+                }
+                .auth-label {
+                    font-size: 0.65rem;
+                    font-weight: 700;
+                    color: rgba(255,255,255,0.35);
+                    text-transform: uppercase;
+                    letter-spacing: 0.1em;
+                }
+                .auth-input-wrap {
+                    position: relative;
+                    display: flex;
+                    align-items: center;
+                }
+                .auth-icon {
+                    position: absolute;
+                    left: 14px;
+                    width: 16px; height: 16px;
+                    color: rgba(255,255,255,0.25);
+                    pointer-events: none;
+                    z-index: 1;
+                }
+                .auth-eye {
+                    position: absolute;
+                    right: 14px;
+                    background: none;
+                    border: none;
+                    cursor: pointer;
+                    color: rgba(255,255,255,0.3);
+                    padding: 0;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    transition: color 0.2s;
+                }
+                .auth-eye:hover { color: rgba(255,255,255,0.65); }
+                .auth-input {
+                    width: 100%;
+                    height: 48px !important;
+                    background: rgba(255,255,255,0.05) !important;
+                    border: 1px solid rgba(255,255,255,0.08) !important;
+                    border-radius: 12px !important;
+                    color: #f8fafc !important;
+                    font-size: 0.875rem !important;
+                    font-weight: 500 !important;
+                    transition: border-color 0.2s, background 0.2s, box-shadow 0.2s !important;
+                    box-shadow: none !important;
+                }
+                .auth-input::placeholder { color: rgba(255,255,255,0.2) !important; }
+                .auth-input:focus {
+                    background: rgba(255,255,255,0.08) !important;
+                    border-color: rgba(96,165,250,0.5) !important;
+                    box-shadow: 0 0 0 3px rgba(59,130,246,0.12) !important;
+                    outline: none !important;
+                }
+                .auth-input-icon-left { padding-left: 40px !important; }
+                .auth-input-icon-both { padding-left: 40px !important; padding-right: 40px !important; }
+                .auth-btn-primary {
+                    width: 100%;
+                    height: 50px !important;
+                    border-radius: 12px !important;
+                    font-size: 0.8rem !important;
+                    font-weight: 700 !important;
+                    letter-spacing: 0.08em !important;
+                    text-transform: uppercase !important;
+                    background: linear-gradient(135deg, #1e3a5f 0%, #1e40af 50%, #2563eb 100%) !important;
+                    border: 1px solid rgba(96,165,250,0.2) !important;
+                    color: #fff !important;
+                    box-shadow: 0 4px 20px rgba(37,99,235,0.35) !important;
+                    transition: all 0.2s !important;
+                    cursor: pointer;
+                    margin-top: 4px;
+                }
+                .auth-btn-primary:hover:not(:disabled) {
+                    background: linear-gradient(135deg, #1e40af 0%, #2563eb 50%, #3b82f6 100%) !important;
+                    box-shadow: 0 6px 28px rgba(37,99,235,0.5) !important;
+                    transform: translateY(-1px);
+                }
+                .auth-btn-primary:active:not(:disabled) { transform: scale(0.98) !important; }
+                .auth-btn-primary:disabled { opacity: 0.6 !important; cursor: not-allowed !important; }
+                .auth-btn-loading {
+                    display: flex; align-items: center; gap: 8px; justify-content: center;
+                }
+                .auth-cancel-btn {
+                    width: 100%;
+                    padding: 12px;
+                    background: none;
+                    border: none;
+                    color: rgba(255,255,255,0.3);
+                    font-size: 0.8rem;
+                    font-weight: 600;
+                    cursor: pointer;
+                    transition: color 0.2s;
+                    text-align: center;
+                }
+                .auth-cancel-btn:hover { color: rgba(255,255,255,0.6); }
+                .auth-cancel-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+                .auth-loading-state {
+                    display: flex;
+                    flex-direction: column;
+                    align-items: center;
+                    justify-content: center;
+                    gap: 16px;
+                    padding: 32px 0;
+                }
+                .auth-success {
+                    display: flex;
+                    flex-direction: column;
+                    align-items: center;
+                    text-align: center;
+                    gap: 4px;
+                }
+                .auth-success-icon {
+                    width: 72px; height: 72px;
+                    background: rgba(74,222,128,0.08);
+                    border: 1px solid rgba(74,222,128,0.15);
+                    border-radius: 20px;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    margin-bottom: 8px;
+                    animation: success-pop 0.4s cubic-bezier(0.22,1,0.36,1);
+                }
+                @keyframes success-pop {
+                    from { transform: scale(0.5); opacity: 0; }
+                    to { transform: scale(1); opacity: 1; }
+                }
+                .auth-footer {
+                    font-size: 0.65rem;
+                    color: rgba(255,255,255,0.2);
+                    text-align: center;
+                    margin: 0;
+                }
+            `}</style>
         </div>
     );
 }

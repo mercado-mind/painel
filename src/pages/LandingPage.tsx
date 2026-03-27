@@ -129,7 +129,7 @@ const LandingPage = () => {
     {
       icon: <Zap className="h-6 w-6" />,
       title: "Robô de Auditoria 24h",
-      description: "Nosso assistente monitora sua conta sem parar, alertando sobre moderacoes, itens pausados ou queda de qualidade."
+      description: "Nosso assistente monitora sua conta sem parar, alertando sobre Moderações, itens pausados ou queda de qualidade."
     },
     {
       icon: <Eye className="h-6 w-6" />,
@@ -196,7 +196,7 @@ const LandingPage = () => {
                 <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#124675] to-blue-400">Mercado Livre.</span>
               </h1>
 
-              <p className="text-sm md:text-lg text-slate-500 font-medium max-w-xl mx-auto lg:mx-0 leading-relaxed animate-in fade-in slide-in-from-bottom-10 duration-1000">
+              <p className="text-lg md:text-sm text-slate-500 font-medium max-w-xl mx-auto lg:mx-0 leading-relaxed animate-in fade-in slide-in-from-bottom-10 duration-1000">
                 Acompanhe suas métricas, precifique com lucro real e deixe nosso robô monitorar a saúde da sua conta 24 horas por dia.
               </p>
 
@@ -275,7 +275,7 @@ const LandingPage = () => {
                 <span className="text-[#124675] italic font-medium">Tenha certeza no centavo.</span>
               </h3>
               <p className="text-slate-500 font-medium text-base md:text-lg leading-relaxed">
-                Nossa calculadora oficializa os dados reais logados do ML: taxa da categoria, fixo por unidade e frete tabelado de acordo com peso. Altere os valores abaixo e veja como a margem reage.
+                Nossa calculadora oficializa os dados reais logados do ML: taxa da categoria, fixo por unidade e frete. Altere os valores abaixo e veja como a margem reage.
               </p>
             </div>
 

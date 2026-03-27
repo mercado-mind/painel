@@ -142,7 +142,7 @@ const Announcements = () => {
     isError,
     refetchListings,
     invalidateListings
-  } = useListingsCache(selectedOwnerId, !!user && !!selectedOwnerId && currentTab === "operador" && isMLConnected);
+  } = useListingsCache(selectedOwnerId, !!user && !!selectedOwnerId && isMLConnected);
 
   const listings = (data?.items as any) || [];
   const pricingData = data?.pricing || {};
@@ -447,12 +447,59 @@ const Announcements = () => {
                   </Card>
                 ) : (
                   isLoadingListings ? (
-                    <div className="flex flex-col items-center justify-center h-[500px] space-y-4">
-                      <Loader2 className="h-12 w-12 animate-spin text-primary" />
-                      <div className="text-center space-y-2">
-                        <p className="text-lg font-medium">Carregando anúncios...</p>
-                        <p className="text-sm text-muted-foreground">Por favor, aguarde enquanto buscamos seus produtos</p>
+                    <div className="space-y-4 animate-in fade-in duration-300">
+                      {/* Stats bar skeleton */}
+                      <div className="flex gap-3 mb-6 items-center flex-wrap bg-white p-4 rounded-2xl shadow-sm border border-slate-100">
+                        <div className="px-5 py-2 flex flex-col justify-center min-w-[130px] border-r border-slate-100 gap-2">
+                          <div className="h-2.5 w-16 bg-slate-100 rounded-full animate-pulse" />
+                          <div className="h-6 w-8 bg-slate-200 rounded-lg animate-pulse" />
+                        </div>
+                        <div className="h-11 w-28 bg-slate-100 rounded-xl animate-pulse" />
+                        <div className="flex-1 h-11 bg-slate-100 rounded-xl animate-pulse" />
+                        <div className="h-11 w-36 bg-slate-100 rounded-xl animate-pulse" />
+                        <div className="h-11 w-28 bg-slate-100 rounded-xl animate-pulse" />
                       </div>
+
+                      {/* Table header skeleton */}
+                      <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
+                        <div className="grid grid-cols-[2fr_1fr_1fr_1fr_1fr_1fr] gap-4 px-6 py-3 border-b border-slate-100 bg-slate-50/80">
+                          {["Anúncio", "Status", "Qualidade", "Preço ML", "Qtd Disp.", "Margem %"].map((h) => (
+                            <div key={h} className="h-2.5 w-20 bg-slate-200 rounded-full animate-pulse" />
+                          ))}
+                        </div>
+
+                        {/* Item skeletons */}
+                        {Array.from({ length: 8 }).map((_, i) => (
+                          <div
+                            key={i}
+                            className="grid grid-cols-[2fr_1fr_1fr_1fr_1fr_1fr] gap-4 items-center px-6 py-4 border-b border-slate-50 last:border-0"
+                            style={{ opacity: 1 - i * 0.08 }}
+                          >
+                            {/* Thumbnail + title */}
+                            <div className="flex items-center gap-3">
+                              <div className="h-12 w-12 rounded-xl bg-slate-100 animate-pulse shrink-0" />
+                              <div className="space-y-2 flex-1">
+                                <div className="h-3 bg-slate-200 rounded-full animate-pulse w-3/4" />
+                                <div className="h-2.5 bg-slate-100 rounded-full animate-pulse w-1/2" />
+                              </div>
+                            </div>
+                            {/* Status */}
+                            <div className="h-6 w-16 bg-emerald-50 rounded-full animate-pulse" />
+                            {/* Qualidade */}
+                            <div className="h-3 w-12 bg-slate-100 rounded-full animate-pulse" />
+                            {/* Preço */}
+                            <div className="h-4 w-16 bg-slate-200 rounded-full animate-pulse" />
+                            {/* Qtd */}
+                            <div className="h-4 w-8 bg-slate-100 rounded-full animate-pulse mx-auto" />
+                            {/* Margem */}
+                            <div className="h-6 w-14 bg-slate-100 rounded-full animate-pulse" />
+                          </div>
+                        ))}
+                      </div>
+
+                      <p className="text-center text-xs text-slate-400 font-medium animate-pulse pt-2">
+                        Carregando seus anúncios...
+                      </p>
                     </div>
                   ) : isError ? (
                     <Card className="p-8 text-center">

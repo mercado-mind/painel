@@ -82,5 +82,6 @@ router.post("/prices/calculate", (req, res) => priceController.calculatePricing(
 
 // Rotas de Contas
 router.get("/accounts", refreshLimiter, (req, res) => accountController.getAllAccounts(req as AuthenticatedRequest, res));
+router.post("/disconnect", (req, res) => accountController.disconnectAccount(req as AuthenticatedRequest, res));
 
 export default router;

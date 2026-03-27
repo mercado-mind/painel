@@ -4,7 +4,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
-import { Eye, EyeOff, Lock, Mail, Loader2, User, Phone, ArrowLeft, TrendingUp, Calculator, ShieldCheck, Sparkles, Globe } from "lucide-react";
+import { Eye, EyeOff, Lock, Mail, Loader2, User, Phone, ArrowLeft } from "lucide-react";
 
 type AuthView = "login" | "register";
 
@@ -16,6 +16,7 @@ export default function Login() {
   const [phone, setPhone] = useState("");
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [statusText, setStatusText] = useState("Autenticando...");
   const { login } = useAuth();
   const navigate = useNavigate();
 
@@ -23,20 +24,15 @@ export default function Login() {
     const checkAuth = async () => {
       const sessionStr = localStorage.getItem('mm_session');
       if (!sessionStr) return;
-
       try {
         const session = JSON.parse(sessionStr);
         const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
         const response = await fetch(`${apiUrl}/api/auth/me`, {
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`
-          }
+          headers: { 'Authorization': `Bearer ${session.access_token}` }
         });
-
         if (response.ok) {
           const data = await response.json();
           const roleData = data.roleData;
-
           if (roleData?.role === "admin" || roleData?.role === "funcionario") {
             navigate("/anuncios");
           } else if (roleData?.role === "cliente" || roleData?.role === "cliente_saas") {
@@ -50,18 +46,13 @@ export default function Login() {
     checkAuth();
   }, [navigate]);
 
-  const [statusText, setStatusText] = useState("Autenticando...");
-
   const formatPhone = (value: string) => {
-    // Mantém apenas números
     const numbers = value.replace(/\D/g, "");
-    
-    // Aplica a máscara (11) 99999-9999
     if (numbers.length <= 11) {
       return numbers
         .replace(/^(\d{2})(\d)/, "($1) $2")
         .replace(/(\d{5})(\d)/, "$1-$2")
-        .replace(/(\d{4})-(\d)(\d{4})/, "$1$2-$3"); // Ajuste para 9 dígitos
+        .replace(/(\d{4})-(\d)(\d{4})/, "$1$2-$3");
     }
     return numbers.slice(0, 11)
       .replace(/^(\d{2})(\d)/, "($1) $2")
@@ -69,55 +60,39 @@ export default function Login() {
   };
 
   const handlePhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const formatted = formatPhone(e.target.value);
-    setPhone(formatted);
+    setPhone(formatPhone(e.target.value));
   };
 
   const handleNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    // Permite apenas letras e espaços
-    const value = e.target.value.replace(/[0-9]/g, "");
-    setName(value);
+    setName(e.target.value.replace(/[0-9]/g, ""));
   };
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     setStatusText("Autenticando...");
-
     try {
       const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
       const response = await fetch(`${apiUrl}/api/auth/login`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password }),
       });
-
       if (!response.ok) {
         const errorData = await response.json();
         const error: any = new Error(errorData.error || "Erro ao fazer login");
         error.status = response.status;
         throw error;
       }
-
       const data = await response.json();
-
       if (data.session) {
         setStatusText("Carregando perfil...");
-        login({
-          session: data.session,
-          user: data.user,
-          roleData: data.roleData
-        });
+        login({ session: data.session, user: data.user, roleData: data.roleData });
       }
-
       const roleData = data.roleData;
       setStatusText("Iniciando painel...");
       await new Promise(resolve => setTimeout(resolve, 800));
-
       const role = roleData?.role;
-
       if (role === "admin") {
         navigate("/admin-dashboard", { replace: true });
       } else if (role === "funcionario") {
@@ -131,7 +106,6 @@ export default function Login() {
       } else {
         navigate("/anuncios", { replace: true });
       }
-
     } catch (error: any) {
       if (error.status === 429) {
         toast.info("Aguarde um momento. Muitas tentativas de login. Por favor, tente novamente em 1 minuto.");
@@ -144,36 +118,26 @@ export default function Login() {
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
-
-    // Validação extra de e-mail (além do browser type="email")
     if (!email.includes("@") || !email.includes(".")) {
       toast.error("Por favor, insira um e-mail válido.");
       return;
     }
-
     setLoading(true);
-
     try {
       const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
       const response = await fetch(`${apiUrl}/api/auth/register`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password, name, phone })
       });
-
       const data = await response.json();
-
       if (!response.ok) {
         const error: any = new Error(data.error || "Erro ao realizar cadastro");
         error.status = response.status;
         throw error;
       }
-
       toast.success(data.message || "Cadastro realizado com sucesso!");
       setView("login");
-
     } catch (error: any) {
       if (error.status === 429) {
         toast.info("Aguarde um momento. Muitas tentativas de cadastro. Por favor, tente novamente em 1 minuto.");
@@ -186,243 +150,518 @@ export default function Login() {
   };
 
   return (
-    <div className="h-screen w-full flex bg-[#F8FAFC] selection:bg-indigo-100 selection:text-indigo-900 font-sans overflow-hidden">
+    <div className="auth-root">
+      {/* Orbs decorativos */}
+      <div className="auth-orb auth-orb-1" />
+      <div className="auth-orb auth-orb-2" />
 
-      {/* Container Principal */}
-      <div className="flex w-full h-full overflow-hidden">
+      <div className="auth-card-wrapper">
+        {/* Logo */}
 
-        {/* Lado Esquerdo: Marketing Visual */}
-        <div className="hidden lg:flex lg:w-[40%] relative bg-[#0F172A] p-8 xl:p-10 flex-col justify-between overflow-hidden">
-          <div className="absolute top-[-10%] left-[-10%] w-[80%] h-[80%] bg-blue-600/15 rounded-full blur-[100px] animate-subtle-pulse" />
 
-          {/* Logo & Nome Circular */}
-          <div className="relative z-10 flex items-center gap-3 animate-in fade-in slide-in-from-top-4 duration-700">
-            <div className="w-10 h-10 bg-white shadow-xl rounded-full flex items-center justify-center border border-white/20 overflow-hidden group">
-              <img src="/favicon.png" alt="Logo" className="w-full h-full object-cover rounded-full transform group-hover:scale-110 transition-transform duration-500" />
-            </div>
-            <span className="text-lg font-bold text-white tracking-tight">Mercado<span className="text-blue-400">Mind</span></span>
-          </div>
-
-          <div className="relative z-10 space-y-4 xl:space-y-6 animate-in fade-in slide-in-from-left-8 duration-700">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-blue-300 text-[9px] font-black uppercase tracking-widest">
-              <Sparkles className="h-2.5 w-2.5" /> Inteligência de Dados
-            </div>
-
-            <h1 className="text-3xl xl:text-5xl font-black text-white leading-[1.1] tracking-tight">
-              Domine seu <br />
-              <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-400 to-indigo-300">Marketplace</span>.
-            </h1>
-
-            <p className="text-sm xl:text-base text-slate-400 max-w-xs leading-relaxed font-medium">
-              Transforme dados em decisões lucrativas com a ferramenta definitiva para vendedores.
-            </p>
-
-            <div className="space-y-3 pt-2">
-              <div className="bg-white/5 backdrop-blur-sm border border-white/5 p-4 rounded-2xl flex items-center gap-4 shadow-xl">
-                <div className="h-9 w-9 rounded-xl bg-emerald-500/20 flex items-center justify-center text-emerald-400">
-                  <TrendingUp className="h-4.5 w-4.5" />
-                </div>
-                <div>
-                  <h4 className="text-sm font-bold text-white">Lucratividade Real</h4>
-                  <p className="text-[10px] text-slate-500">Acompanhe margens precisas.</p>
-                </div>
+        {/* Card */}
+        <div className="auth-card">
+          {view === "login" ? (
+            <>
+              <div className="auth-card-header">
+                <h1 className="auth-title">Bem-vindo de volta</h1>
+                <p className="auth-subtitle">Acesse seu painel agora.</p>
               </div>
 
-              <div className="bg-white/5 backdrop-blur-sm border border-white/5 p-4 rounded-2xl flex items-center gap-4 shadow-xl">
-                <div className="h-9 w-9 rounded-xl bg-blue-500/20 flex items-center justify-center text-blue-400">
-                  <Calculator className="h-4.5 w-4.5" />
-                </div>
-                <div>
-                  <h4 className="text-sm font-bold text-white">Precificação Ágil</h4>
-                  <p className="text-[10px] text-slate-500">Custo e frete em um clique.</p>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="relative z-10 flex items-center justify-between text-slate-500 text-[9px] font-black uppercase tracking-tight">
-            <p>© 2026 Mercado Mind S.A.</p>
-            <div className="flex gap-3">
-              <span className="flex items-center gap-1"><ShieldCheck className="h-3 w-3" /> Seguro</span>
-              <span className="flex items-center gap-1"><Globe className="h-3 w-3" /> 24/7 Ativo</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Lado Direito: Formulário */}
-        <div className="flex-1 flex flex-col justify-center items-center p-6 md:p-10 xl:p-8 bg-white lg:bg-[#F8FAFC] overflow-y-auto">
-
-          <div className="w-full max-w-[480px] bg-white p-8 md:p-10 xl:p-12 lg:rounded-[3rem] lg:shadow-[0_20px_50px_-10px_rgba(0,0,0,0.06)] border border-slate-100 animate-in zoom-in-95 duration-700 my-auto">
-
-            <div className="mb-6 xl:mb-10 text-center lg:text-left">
-              <div className="lg:hidden flex justify-center mb-6 mt-4">
-                 <div className="w-14 h-14 bg-white shadow-lg rounded-full flex items-center justify-center border border-slate-100 overflow-hidden p-0.5">
-                    <img src="/favicon.png" alt="Logo" className="w-full h-full object-cover rounded-full" />
-                 </div>
-              </div>
-              <h2 className="text-2xl min-[400px]:text-3xl xl:text-4xl font-black text-slate-900 tracking-tight leading-tight whitespace-nowrap overflow-hidden text-ellipsis">
-                {view === "login" ? "Bem-vindo de volta" : "Crie sua conta"}
-              </h2>
-              <p className="text-slate-500 font-semibold mt-2 text-base xl:text-lg">
-                {view === "login" ? "Acesse seu painel agora." : "Comece a escalar hoje."}
-              </p>
-            </div>
-
-            {view === "login" ? (
-              <form onSubmit={handleLogin} className="space-y-4 xl:space-y-6">
-                <div className="space-y-2">
-                  <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest ml-1">E-mail</label>
-                  <div className="relative group">
-                    <Mail className="absolute left-5 top-1/2 -translate-y-1/2 h-5 w-5 text-slate-400 group-focus-within:text-blue-600 transition-colors" />
+              <form onSubmit={handleLogin} className="auth-form">
+                {/* Email */}
+                <div className="auth-field">
+                  <label className="auth-label">E-mail</label>
+                  <div className="auth-input-wrap">
+                    <Mail className="auth-icon" />
                     <Input
                       type="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="seu@email.com"
-                      className="pl-13 h-14 bg-slate-50/50 border-slate-200 focus:bg-white focus:ring-8 focus:ring-blue-500/5 focus:border-blue-500 rounded-2xl transition-all font-semibold text-slate-900 text-sm"
+                      className="auth-input auth-input-icon-left"
                       required
                     />
                   </div>
                 </div>
 
-                <div className="space-y-2">
-                  <div className="flex justify-between items-center px-1">
-                    <label className="text-[11px] font-black text-slate-400 uppercase tracking-widest">Senha</label>
-                    <button type="button" onClick={() => navigate('/forgot-password')} className="text-xs font-bold text-blue-600 hover:text-blue-700 transition-colors">Esqueci a senha</button>
+                {/* Senha */}
+                <div className="auth-field">
+                  <div className="auth-label-row">
+                    <label className="auth-label">Senha</label>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/forgot-password')}
+                      className="auth-link"
+                    >
+                      Esqueci a senha
+                    </button>
                   </div>
-                  <div className="relative group">
-                    <Lock className="absolute left-5 top-1/2 -translate-y-1/2 h-5 w-5 text-slate-400 group-focus-within:text-blue-600 transition-colors" />
+                  <div className="auth-input-wrap">
+                    <Lock className="auth-icon" />
                     <Input
                       type={showPassword ? "text" : "password"}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="••••••••"
-                      className="pl-13 pr-13 h-14 bg-slate-50/50 border-slate-200 focus:bg-white focus:ring-8 focus:ring-blue-500/5 focus:border-blue-500 rounded-2xl transition-all font-semibold text-slate-900 text-sm"
+                      className="auth-input auth-input-icon-both"
                       required
                     />
                     <button
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                      className="auth-eye"
                     >
-                      {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                     </button>
                   </div>
                 </div>
 
-                <Button
-                  type="submit"
-                  disabled={loading}
-                  className="w-full h-14 bg-slate-900 hover:bg-slate-800 text-white rounded-2xl font-black text-xs uppercase tracking-widest shadow-2xl shadow-slate-900/10 transition-all active:scale-[0.98] mt-2"
-                >
+                <Button type="submit" disabled={loading} className="auth-btn-primary">
                   {loading ? (
-                    <div className="flex items-center gap-2">
+                    <span className="auth-btn-loading">
                       <Loader2 className="h-4 w-4 animate-spin" />
-                      <span>{statusText}</span>
-                    </div>
+                      {statusText}
+                    </span>
                   ) : "Entrar na Plataforma"}
                 </Button>
 
-                <p className="mt-8 text-center text-sm text-slate-500 font-semibold">
+                <p className="auth-switch-text">
                   Ainda não possui acesso?{" "}
-                  <button type="button" onClick={() => { setView("register"); setPassword(""); }} className="text-blue-600 font-black hover:text-blue-700 transition-colors">Criar conta gratuita</button>
+                  <button
+                    type="button"
+                    onClick={() => { setView("register"); setPassword(""); }}
+                    className="auth-link auth-link-bold"
+                  >
+                    Criar conta gratuita
+                  </button>
                 </p>
               </form>
-            ) : (
-              <form onSubmit={handleRegister} className="animate-in fade-in slide-in-from-bottom-4 duration-500 space-y-3 xl:space-y-4">
-                <Button variant="ghost" className="h-10 text-[11px] text-slate-400 font-bold gap-2 px-3 mb-2" onClick={() => setView("login")}>
+            </>
+          ) : (
+            <>
+              <div className="auth-card-header">
+                <button
+                  type="button"
+                  onClick={() => setView("login")}
+                  className="auth-back-btn"
+                >
                   <ArrowLeft className="h-4 w-4" /> Voltar
-                </Button>
+                </button>
+                <h1 className="auth-title">Crie sua conta</h1>
+                <p className="auth-subtitle">Comece a escalar hoje.</p>
+              </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Nome Completo</label>
-                    <Input
-                      type="text"
-                      value={name}
-                      onChange={handleNameChange}
-                      placeholder="Ex: Pedro Henrique"
-                      className="h-13 bg-slate-50 border-slate-200 rounded-xl px-4 font-semibold text-sm focus:ring-4 focus:ring-blue-500/5 focus:border-blue-500 transition-all"
-                      required
-                    />
+              <form onSubmit={handleRegister} className="auth-form">
+                {/* Nome + Telefone */}
+                <div className="auth-grid-2">
+                  <div className="auth-field">
+                    <label className="auth-label">Nome Completo</label>
+                    <div className="auth-input-wrap">
+                      <User className="auth-icon" />
+                      <Input
+                        type="text"
+                        value={name}
+                        onChange={handleNameChange}
+                        placeholder="Pedro Henrique"
+                        className="auth-input auth-input-icon-left"
+                        required
+                      />
+                    </div>
                   </div>
-                  <div className="space-y-1">
-                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Telefone</label>
+                  <div className="auth-field">
+                    <label className="auth-label">Telefone</label>
+                    <div className="auth-input-wrap">
+                      <Phone className="auth-icon" />
+                      <Input
+                        type="tel"
+                        value={phone}
+                        onChange={handlePhoneChange}
+                        placeholder="(00) 00000-0000"
+                        className="auth-input auth-input-icon-left"
+                        required
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Email */}
+                <div className="auth-field">
+                  <label className="auth-label">E-mail</label>
+                  <div className="auth-input-wrap">
+                    <Mail className="auth-icon" />
                     <Input
-                      type="tel"
-                      value={phone}
-                      onChange={handlePhoneChange}
-                      placeholder="(00) 00000-0000"
-                      className="h-13 bg-slate-50 border-slate-200 rounded-xl px-4 font-semibold text-sm"
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="exemplo@mercado.com"
+                      className="auth-input auth-input-icon-left"
                       required
                     />
                   </div>
                 </div>
 
-                <div className="space-y-1">
-                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">E-mail</label>
-                  <Input
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="exemplo@mercado.com"
-                    className="h-13 bg-slate-50 border-slate-200 rounded-xl px-4 font-semibold text-sm"
-                    required
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Senha de Acesso</label>
-                  <div className="relative group">
+                {/* Senha */}
+                <div className="auth-field">
+                  <label className="auth-label">Senha de Acesso</label>
+                  <div className="auth-input-wrap">
+                    <Lock className="auth-icon" />
                     <Input
                       type={showPassword ? "text" : "password"}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder="••••••••"
-                      className="pr-12 h-13 bg-slate-50 border-slate-200 rounded-xl px-4 font-semibold text-sm"
+                      placeholder="Mínimo 6 caracteres"
+                      className="auth-input auth-input-icon-both"
                       required
                       minLength={6}
                     />
                     <button
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors"
+                      className="auth-eye"
                     >
-                      {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                     </button>
                   </div>
                 </div>
 
-                <Button type="submit" disabled={loading} className="w-full h-14 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl font-black text-sm uppercase tracking-widest mt-4 shadow-xl shadow-blue-500/10">
-                  {loading ? <Loader2 className="h-5 w-5 animate-spin mx-auto" /> : "Finalizar Cadastro"}
+                <Button type="submit" disabled={loading} className="auth-btn-primary auth-btn-blue">
+                  {loading ? (
+                    <span className="auth-btn-loading">
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Criando conta...
+                    </span>
+                  ) : "Finalizar Cadastro"}
                 </Button>
               </form>
-            )}
-
-            {/* Social Proof - Escondido no mobile para ganhar espaço conforme solicitado */}
-            <div className="hidden lg:flex mt-10 pt-8 border-t border-slate-100 items-center justify-between">
-               <span className="text-[10px] font-black text-slate-400 uppercase tracking-[0.15em]">Validado por +2k vendedores</span>
-               <div className="flex -space-x-2">
-                  {[1,2,3,4,5].map(i => (
-                    <img key={i} className="h-8 w-8 rounded-full border-2 border-white object-cover shadow-sm" src={`https://i.pravatar.cc/100?u=user${i}`} alt="Avatar" />
-                  ))}
-               </div>
-            </div>
-
-          </div>
+            </>
+          )}
         </div>
 
+        {/* Social proof */}
+        <div className="auth-social-proof">
+
+          <span className="auth-social-text">+2 mil anúncios ja cadastrados</span>
+        </div>
+
+        <p className="auth-footer">© {new Date().getFullYear()} Mercado Mind. Todos os direitos reservados.</p>
       </div>
 
       <style>{`
-        .h-13 { height: 3.25rem; }
-        .pl-13 { padding-left: 3.25rem; }
-        .pr-13 { padding-right: 3.25rem; }
-        @keyframes subtle-pulse {
-          0%, 100% { opacity: 0.15; transform: scale(1); }
-          50% { opacity: 0.25; transform: scale(1.05); }
+        /* ── ROOT ── */
+        .auth-root {
+          min-height: 100vh;
+          width: 100%;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          background-color: #0F182C;
+          position: relative;
+          overflow: hidden;
+          font-family: 'Inter', system-ui, sans-serif;
+          padding: 24px 16px;
+          box-sizing: border-box;
         }
-        .animate-subtle-pulse { animation: subtle-pulse 10s ease-in-out infinite; }
+
+        /* ── ORBS ── */
+        .auth-orb {
+          position: absolute;
+          border-radius: 50%;
+          filter: blur(100px);
+          pointer-events: none;
+          animation: orb-pulse 12s ease-in-out infinite;
+        }
+        .auth-orb-1 {
+          width: 500px; height: 500px;
+          background: radial-gradient(circle, rgba(59,130,246,0.18) 0%, transparent 70%);
+          top: -15%; left: -10%;
+        }
+        .auth-orb-2 {
+          width: 400px; height: 400px;
+          background: radial-gradient(circle, rgba(99,102,241,0.12) 0%, transparent 70%);
+          bottom: -10%; right: -10%;
+          animation-delay: -6s;
+        }
+        @keyframes orb-pulse {
+          0%, 100% { opacity: 0.8; transform: scale(1); }
+          50% { opacity: 1; transform: scale(1.08); }
+        }
+
+        /* ── WRAPPER ── */
+        .auth-card-wrapper {
+          position: relative;
+          z-index: 10;
+          width: 100%;
+          max-width: 440px;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          gap: 20px;
+          animation: card-in 0.5s cubic-bezier(0.22,1,0.36,1) both;
+        }
+        @keyframes card-in {
+          from { opacity: 0; transform: translateY(20px) scale(0.97); }
+          to { opacity: 1; transform: translateY(0) scale(1); }
+        }
+
+        /* ── LOGO ── */
+        .auth-logo-area {
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          gap: 10px;
+        }
+        .auth-logo-circle {
+          width: 56px; height: 56px;
+          background: rgba(255,255,255,0.08);
+          backdrop-filter: blur(10px);
+          border: 1px solid rgba(255,255,255,0.12);
+          border-radius: 16px;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          box-shadow: 0 8px 32px rgba(0,0,0,0.4);
+          overflow: hidden;
+          padding: 4px;
+        }
+        .auth-logo-img {
+          width: 100%; height: 100%;
+          object-fit: contain;
+          border-radius: 10px;
+        }
+        .auth-brand {
+          font-size: 1.25rem;
+          font-weight: 800;
+          color: #ffffff;
+          letter-spacing: -0.02em;
+        }
+        .auth-brand-accent {
+          color: #60a5fa;
+        }
+
+        /* ── CARD ── */
+        .auth-card {
+          width: 100%;
+          background: rgba(255,255,255,0.04);
+          backdrop-filter: blur(20px);
+          border: 1px solid rgba(255,255,255,0.08);
+          border-radius: 24px;
+          padding: 32px 28px;
+          box-shadow: 0 24px 64px rgba(0,0,0,0.5);
+        }
+        @media (max-width: 400px) {
+          .auth-card { padding: 24px 20px; border-radius: 20px; }
+        }
+
+        /* ── HEADER ── */
+        .auth-card-header {
+          margin-bottom: 24px;
+        }
+        .auth-title {
+          font-size: 1.6rem;
+          font-weight: 800;
+          color: #f8fafc;
+          letter-spacing: -0.03em;
+          line-height: 1.2;
+          margin: 0 0 6px;
+        }
+        @media (max-width: 360px) {
+          .auth-title { font-size: 1.35rem; }
+        }
+        .auth-subtitle {
+          font-size: 0.875rem;
+          color: rgba(255,255,255,0.45);
+          font-weight: 500;
+          margin: 0;
+        }
+        .auth-back-btn {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          font-size: 0.75rem;
+          color: rgba(255,255,255,0.4);
+          font-weight: 600;
+          background: none;
+          border: none;
+          cursor: pointer;
+          padding: 0;
+          margin-bottom: 14px;
+          transition: color 0.2s;
+        }
+        .auth-back-btn:hover { color: rgba(255,255,255,0.75); }
+
+        /* ── FORM ── */
+        .auth-form {
+          display: flex;
+          flex-direction: column;
+          gap: 16px;
+        }
+        .auth-grid-2 {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 12px;
+        }
+        @media (max-width: 380px) {
+          .auth-grid-2 { grid-template-columns: 1fr; }
+        }
+
+        /* ── FIELD ── */
+        .auth-field {
+          display: flex;
+          flex-direction: column;
+          gap: 6px;
+        }
+        .auth-label {
+          font-size: 0.65rem;
+          font-weight: 700;
+          color: rgba(255,255,255,0.35);
+          text-transform: uppercase;
+          letter-spacing: 0.1em;
+        }
+        .auth-label-row {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+        }
+
+        /* ── INPUT WRAP ── */
+        .auth-input-wrap {
+          position: relative;
+          display: flex;
+          align-items: center;
+        }
+        .auth-icon {
+          position: absolute;
+          left: 14px;
+          width: 16px; height: 16px;
+          color: rgba(255,255,255,0.25);
+          pointer-events: none;
+          z-index: 1;
+          flex-shrink: 0;
+        }
+        .auth-eye {
+          position: absolute;
+          right: 14px;
+          background: none;
+          border: none;
+          cursor: pointer;
+          color: rgba(255,255,255,0.3);
+          padding: 0;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          transition: color 0.2s;
+        }
+        .auth-eye:hover { color: rgba(255,255,255,0.65); }
+
+        /* ── INPUT ── */
+        .auth-input {
+          width: 100%;
+          height: 48px !important;
+          background: rgba(255,255,255,0.05) !important;
+          border: 1px solid rgba(255,255,255,0.08) !important;
+          border-radius: 12px !important;
+          color: #f8fafc !important;
+          font-size: 0.875rem !important;
+          font-weight: 500 !important;
+          transition: border-color 0.2s, background 0.2s, box-shadow 0.2s !important;
+          box-shadow: none !important;
+        }
+        .auth-input::placeholder {
+          color: rgba(255,255,255,0.2) !important;
+        }
+        .auth-input:focus {
+          background: rgba(255,255,255,0.08) !important;
+          border-color: rgba(96,165,250,0.5) !important;
+          box-shadow: 0 0 0 3px rgba(59,130,246,0.12) !important;
+          outline: none !important;
+        }
+        .auth-input-icon-left { padding-left: 40px !important; }
+        .auth-input-icon-both { padding-left: 40px !important; padding-right: 40px !important; }
+
+        /* ── BUTTONS ── */
+        .auth-btn-primary {
+          width: 100%;
+          height: 50px !important;
+          border-radius: 12px !important;
+          font-size: 0.8rem !important;
+          font-weight: 700 !important;
+          letter-spacing: 0.08em !important;
+          text-transform: uppercase !important;
+          background: linear-gradient(135deg, #1e3a5f 0%, #1e40af 50%, #2563eb 100%) !important;
+          border: 1px solid rgba(96,165,250,0.2) !important;
+          color: #fff !important;
+          box-shadow: 0 4px 20px rgba(37,99,235,0.35) !important;
+          transition: all 0.2s !important;
+          cursor: pointer;
+          margin-top: 4px;
+        }
+        .auth-btn-primary:hover:not(:disabled) {
+          background: linear-gradient(135deg, #1e40af 0%, #2563eb 50%, #3b82f6 100%) !important;
+          box-shadow: 0 6px 28px rgba(37,99,235,0.5) !important;
+          transform: translateY(-1px);
+        }
+        .auth-btn-primary:active:not(:disabled) { transform: scale(0.98) !important; }
+        .auth-btn-primary:disabled { opacity: 0.6 !important; cursor: not-allowed !important; }
+        .auth-btn-loading {
+          display: flex; align-items: center; gap: 8px; justify-content: center;
+        }
+
+        /* ── LINKS ── */
+        .auth-link {
+          font-size: 0.75rem;
+          color: #60a5fa;
+          font-weight: 600;
+          background: none;
+          border: none;
+          cursor: pointer;
+          padding: 0;
+          transition: color 0.2s;
+          text-decoration: none;
+        }
+        .auth-link:hover { color: #93c5fd; }
+        .auth-link-bold { font-weight: 700; }
+
+        .auth-switch-text {
+          font-size: 0.8rem;
+          color: rgba(255,255,255,0.4);
+          text-align: center;
+          margin: 0;
+          font-weight: 500;
+        }
+
+        /* ── SOCIAL PROOF ── */
+        .auth-social-proof {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+        }
+        .auth-avatars {
+          display: flex;
+        }
+        .auth-avatar {
+          width: 28px; height: 28px;
+          border-radius: 50%;
+          border: 2px solid #0F182C;
+          object-fit: cover;
+          margin-left: -8px;
+        }
+        .auth-avatar:first-child { margin-left: 0; }
+        .auth-social-text {
+          font-size: 0.7rem;
+          color: rgba(255,255,255,0.3);
+          font-weight: 600;
+          text-transform: uppercase;
+          letter-spacing: 0.08em;
+        }
+
+        /* ── FOOTER ── */
+        .auth-footer {
+          font-size: 0.65rem;
+          color: rgba(255,255,255,0.2);
+          text-align: center;
+          margin: 0;
+        }
       `}</style>
     </div>
   );
