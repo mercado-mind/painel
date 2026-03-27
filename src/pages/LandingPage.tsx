@@ -205,30 +205,34 @@ const LandingPage = () => {
                   Teste agora gratuitamente
                   <ArrowRight className="ml-2 h-4 w-4 md:h-5 md:w-5" />
                 </Button>
-                <div className="flex items-center gap-2 px-3 py-1 rounded-lg border border-slate-200 bg-white shadow-sm shrink-0">
-                  <Lock className="h-3 w-3 text-slate-400" />
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest italic">Conta única por cadastro</span>
-                </div>
+
               </div>
             </div>
 
             <div className="flex-1 w-full max-w-full lg:max-w-none relative animate-in fade-in zoom-in duration-1000 flex items-center justify-center">
-              {/* Desktop Image */}
-              <div className="hidden lg:block relative group w-full">
-                <img
-                  src="/tela-visao-geral.png"
-                  alt="Dashboard Mercado Mind Desktop"
-                  className="w-full h-auto object-contain group-hover:scale-[1.01] transition-transform duration-700 pointer-events-none drop-shadow-[0_32px_64px_rgba(37,99,235,0.25)]"
-                />
+              <div className="hidden lg:block relative group w-full scale-110 lg:scale-[1.10] xl:scale-[1.23] lg:origin-right xl:translate-x-6">
+                <video
+                  className="w-full h-auto object-contain transition-transform duration-700 pointer-events-none mix-blend-multiply"
+                  autoPlay
+                  muted
+                  loop
+                  playsInline
+                >
+                  <source src="https://mercadomind.com.br/anuncio-lp/video-geral-desk%20(1).mp4" type="video/mp4" />
+                </video>
               </div>
 
-              {/* Mobile Image - Normalized and Increased Size */}
-              <div className="lg:hidden relative group w-full max-w-[460px]">
-                <img
-                  src="/tela-visao-geral-mobile.png"
-                  alt="Dashboard Mercado Mind Mobile"
-                  className="w-full h-auto object-contain pointer-events-none drop-shadow-[0_24px_48px_rgba(37,99,235,0.25)]"
-                />
+              {/* Mobile Video - Normalized and Increased Size */}
+              <div className="lg:hidden relative group w-full max-w-[540px] scale-110 mt-6 mx-auto">
+                <video
+                  className="w-full h-auto object-contain pointer-events-none mix-blend-multiply"
+                  autoPlay
+                  muted
+                  loop
+                  playsInline
+                >
+                  <source src="https://mercadomind.com.br/anuncio-lp/video-geral-mob.mp4" type="video/mp4" />
+                </video>
               </div>
             </div>
           </div>
@@ -415,7 +419,7 @@ const LandingPage = () => {
 
           <div className="max-w-5xl mx-auto relative group">
             <div className="absolute -inset-4 bg-[#124675]/5 rounded-[2.5rem] blur-2xl -z-10 group-hover:bg-[#124675]/10 transition-all duration-700" />
-            
+
             {/* Desktop Video */}
             <div className="hidden md:block relative aspect-video rounded-[2rem] overflow-hidden bg-slate-900 shadow-2xl shadow-[#1a5c99]/10 border-[12px] border-white ring-1 ring-slate-200 pointer-events-none">
               <video
