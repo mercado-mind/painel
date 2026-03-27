@@ -415,7 +415,9 @@ const LandingPage = () => {
 
           <div className="max-w-5xl mx-auto relative group">
             <div className="absolute -inset-4 bg-[#124675]/5 rounded-[2.5rem] blur-2xl -z-10 group-hover:bg-[#124675]/10 transition-all duration-700" />
-            <div className="relative aspect-video rounded-2xl md:rounded-[2rem] overflow-hidden bg-slate-900 shadow-2xl shadow-[#1a5c99]/10 border-[6px] md:border-[12px] border-white ring-1 ring-slate-200 pointer-events-none">
+            
+            {/* Desktop Video */}
+            <div className="hidden md:block relative aspect-video rounded-[2rem] overflow-hidden bg-slate-900 shadow-2xl shadow-[#1a5c99]/10 border-[12px] border-white ring-1 ring-slate-200 pointer-events-none">
               <video
                 className="w-full h-full object-cover"
                 autoPlay
@@ -424,6 +426,20 @@ const LandingPage = () => {
                 playsInline
               >
                 <source src="https://mercadomind.com.br/anuncio-lp/anuncio-video.mp4" type="video/mp4" />
+                Seu navegador não suporta vídeos em HTML5.
+              </video>
+            </div>
+
+            {/* Mobile Video */}
+            <div className="md:hidden relative max-w-sm mx-auto mix-blend-multiply pointer-events-none">
+              <video
+                className="w-full h-auto object-cover"
+                autoPlay
+                muted
+                loop
+                playsInline
+              >
+                <source src="https://mercadomind.com.br/anuncio-lp/video-anuncio-mob.mp4" type="video/mp4" />
                 Seu navegador não suporta vídeos em HTML5.
               </video>
             </div>
