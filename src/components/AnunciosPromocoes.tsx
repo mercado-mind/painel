@@ -41,6 +41,16 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { toast } from "@/components/ui/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 import { invokeFunction } from "@/lib/supabaseClient";
@@ -161,6 +171,10 @@ export function AnunciosPromocoes({
     details: any[];
     canRetry: boolean;
   } | null>(null);
+
+  // Dialogs de confirmação para ações destrutivas
+  const [deleteDialogItem, setDeleteDialogItem] = useState<{id: string, title: string} | null>(null);
+  const [pauseDialogItem, setPauseDialogItem] = useState<{id: string, title: string, currentStatus: string} | null>(null);
 
   // Pricing dialog states
   const [pricingDialogOpen, setPricingDialogOpen] = useState(false);
@@ -305,17 +319,25 @@ export function AnunciosPromocoes({
 
   const handleDelete = async (itemId: string) => {
     setLoading(true);
+    setDeleteDialogItem(null);
     try {
-      const { error } = await invokeFunction("ml-delete-item", {
-        body: { item_id: itemId, owner_id: selectedOwnerId },
+      // É necessário pausar/fechar antes de excluir (deletar) no Mercado Livre
+      await apiPut(`/api/ml/listings/${itemId}`, {
+        owner_id: selectedOwnerId,
+        updates: { status: "closed" }
       });
-      if (error) throw error;
+      
+      await apiPut(`/api/ml/listings/${itemId}`, {
+        owner_id: selectedOwnerId,
+        updates: { deleted: "true" }
+      });
+      
       toast({ title: "Anúncio excluído com sucesso" });
       onRefresh();
     } catch (error: any) {
       toast({
         title: "Erro ao excluir anúncio",
-        description: error.message,
+        description: error.message || "Falha ao excluir o anúncio no Mercado Livre",
         variant: "destructive",
       });
     } finally {
@@ -325,17 +347,18 @@ export function AnunciosPromocoes({
 
   const handlePause = async (itemId: string) => {
     setLoading(true);
+    setPauseDialogItem(null);
     try {
-      const { error } = await invokeFunction("ml-pause-item", {
-        body: { item_id: itemId, owner_id: selectedOwnerId },
+      await apiPut(`/api/ml/listings/${itemId}`, {
+        owner_id: selectedOwnerId,
+        updates: { status: "paused" }
       });
-      if (error) throw error;
       toast({ title: "Anúncio pausado com sucesso" });
       onRefresh();
     } catch (error: any) {
       toast({
         title: "Erro ao pausar anúncio",
-        description: error.message,
+        description: error.message || "Falha ao pausar o anúncio",
         variant: "destructive",
       });
     } finally {
@@ -345,17 +368,18 @@ export function AnunciosPromocoes({
 
   const handleActivate = async (itemId: string) => {
     setLoading(true);
+    setPauseDialogItem(null);
     try {
-      const { error } = await invokeFunction("ml-activate-item", {
-        body: { item_id: itemId, owner_id: selectedOwnerId },
+      await apiPut(`/api/ml/listings/${itemId}`, {
+        owner_id: selectedOwnerId,
+        updates: { status: "active" }
       });
-      if (error) throw error;
       toast({ title: "Anúncio ativado com sucesso" });
       onRefresh();
     } catch (error: any) {
       toast({
         title: "Erro ao ativar anúncio",
-        description: error.message,
+        description: error.message || "Falha ao ativar o anúncio",
         variant: "destructive",
       });
     } finally {
@@ -1060,14 +1084,14 @@ export function AnunciosPromocoes({
                     <DropdownMenuItem onClick={() => openDuplicateDialog(item)}>
                       <Copy className="mr-2 h-4 w-4" /> Duplicar
                     </DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => item.status === "paused" ? handleActivate(item.id) : handlePause(item.id)}>
+                    <DropdownMenuItem onClick={() => setPauseDialogItem({ id: item.id, title: item.title, currentStatus: item.status })}>
                       {item.status === "paused" ? <Play className="mr-2 h-4 w-4" /> : <Pause className="mr-2 h-4 w-4" />}
                       {item.status === "paused" ? "Ativar" : "Pausar"}
                     </DropdownMenuItem>
                     <DropdownMenuItem onClick={() => openPricingDialog(item)}>
                       <DollarSign className="mr-2 h-4 w-4" /> Precificação
                     </DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => handleDelete(item.id)} className="text-destructive">
+                    <DropdownMenuItem onClick={() => setDeleteDialogItem({ id: item.id, title: item.title })} className="text-destructive">
                       <Trash2 className="mr-2 h-4 w-4" /> Excluir
                     </DropdownMenuItem>
                   </DropdownMenuContent>
@@ -1079,6 +1103,43 @@ export function AnunciosPromocoes({
       )}
 
       {/* Dialogs */}
+      <AlertDialog open={!!deleteDialogItem} onOpenChange={() => setDeleteDialogItem(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Você tem certeza que deseja excluir?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Esta ação removerá permanentemente o anúncio <strong>{deleteDialogItem?.title}</strong> da sua conta do Mercado Livre. O status será alterado para finalizado e em seguida o anúncio será deletado. Essa ação não poderá ser desfeita.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction onClick={() => deleteDialogItem && handleDelete(deleteDialogItem.id)} className="bg-destructive hover:bg-destructive/90 text-white">
+              {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Trash2 className="mr-2 h-4 w-4" />}
+              Excluir Anúncio
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={!!pauseDialogItem} onOpenChange={() => setPauseDialogItem(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Confirmar alteração de status?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Você está prestes a <strong>{pauseDialogItem?.currentStatus === 'paused' ? 'ativar' : 'pausar'}</strong> o anúncio "{pauseDialogItem?.title}". 
+              Deseja continuar?
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction onClick={() => pauseDialogItem && (pauseDialogItem.currentStatus === 'paused' ? handleActivate(pauseDialogItem.id) : handlePause(pauseDialogItem.id))}>
+              {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : (pauseDialogItem?.currentStatus === 'paused' ? <Play className="mr-2 h-4 w-4" /> : <Pause className="mr-2 h-4 w-4" />)}
+              Confirmar
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       <Dialog open={successDialogOpen} onOpenChange={setSuccessDialogOpen}>
         <DialogContent>
           <DialogHeader>

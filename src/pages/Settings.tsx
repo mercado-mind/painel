@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { useAuth } from "@/hooks/useAuth";
+import { useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { apiGet, apiPut, apiPost } from "@/lib/api";
 import { SidebarTrigger } from "@/components/ui/sidebar";
+import { useAccountSelection } from "@/hooks/useAccountSelection";
 import { formatCPFCNPJ, formatPhone, formatCardNumber, formatExpiry, formatName } from "@/lib/utils";
 import {
     User,
@@ -60,6 +62,8 @@ interface MLAccount {
 
 export default function Settings() {
     const { user, tier, loading: authLoading } = useAuth();
+    const { selectedOwnerId, setSelectedAccount } = useAccountSelection();
+    const queryClient = useQueryClient();
     const { toast } = useToast();
     const [accounts, setAccounts] = useState<MLAccount[]>([]);
     const [taxRates, setTaxRates] = useState<Record<string, string>>({});
@@ -216,6 +220,24 @@ export default function Settings() {
         setIsDisconnecting(true);
         try {
             await apiPost('/api/ml/disconnect', { owner_id: accountToDisconnect.owner_id });
+            
+            // Limpa o cache local
+            if (user) {
+                localStorage.removeItem(`pricing_cache_${user.id}_${accountToDisconnect.owner_id}`);
+                localStorage.removeItem(`dashboard_cache_${user.id}`);
+            }
+
+            // Remove os itens do React Query cache
+            queryClient.removeQueries({ queryKey: ["listings", accountToDisconnect.owner_id] });
+            queryClient.removeQueries({ queryKey: ["pricing"] });
+            queryClient.removeQueries({ queryKey: ["dashboard"] });
+            queryClient.removeQueries({ queryKey: ["ml-accounts"] });
+            queryClient.invalidateQueries({ queryKey: ["ml-accounts"] });
+
+            if (selectedOwnerId === accountToDisconnect.owner_id) {
+                setSelectedAccount(null);
+            }
+
             toast({ title: "Sucesso", description: "Conta desconectada e dados limpos" });
             fetchAccounts();
             setIsDisconnectModalOpen(false);
