@@ -48,12 +48,14 @@ const Faq = () => {
         <div className="container mx-auto px-4 lg:px-6 flex items-center justify-between gap-4 lg:gap-8">
           
           {/* Logo e Breadcrumb */}
-          <div className="flex items-center gap-3 shrink-0 cursor-pointer" onClick={() => { setActiveCategory(null); setSearchQuery(""); navigate("/faq"); }}>
-            <img src="/favicon.png" alt="M" className="h-8 w-8 object-contain" />
-            <span className="text-xl font-black tracking-tighter text-slate-800 hidden md:block leading-none">
-              MERCADO<span className="text-[#124675]"> MIND</span>
-            </span>
-            <div className="hidden lg:flex items-center gap-2 ml-4 px-3 border-l border-slate-200">
+          <div className="flex items-center shrink-0">
+            <div className="flex items-center gap-3 cursor-pointer" onClick={() => navigate("/")}>
+              <img src="/favicon.png" alt="M" className="h-8 w-8 object-contain" />
+              <span className="text-xl font-black tracking-tighter text-slate-800 hidden md:block leading-none">
+                MERCADO<span className="text-[#124675]"> MIND</span>
+              </span>
+            </div>
+            <div className="hidden lg:flex items-center gap-2 ml-4 px-3 border-l border-slate-200 cursor-pointer" onClick={() => { setActiveCategory(null); setSearchQuery(""); navigate("/faq"); }}>
               <span className="text-sm font-bold text-slate-600 hover:text-[#124675] transition-colors">Central de Ajuda</span>
             </div>
           </div>

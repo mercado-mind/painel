@@ -155,13 +155,24 @@ const LandingPage = () => {
       <nav className={`fixed top-0 w-full z-50 transition-all duration-300 ${scrolled ? "bg-white/80 backdrop-blur-xl shadow-sm border-b py-2" : "bg-transparent py-4"
         }`}>
         <div className="container mx-auto px-4 md:px-6 flex items-center justify-between">
-          <div className="flex items-center gap-1.5 md:gap-2.5 cursor-pointer shrink-0" onClick={() => navigate("/")}>
-            <div className="h-8 w-8 md:h-10 md:w-10 flex items-center justify-center transition-transform hover:scale-105 bg-transparent">
-              <img src="/favicon.png" alt="M" className="h-6 w-6 md:h-8 rounded-full md:w-8 object-contain" />
+          <div className="flex items-center shrink-0">
+            <div className="flex items-center gap-1.5 md:gap-2.5 cursor-pointer" onClick={() => navigate("/")}>
+              <div className="h-8 w-8 md:h-10 md:w-10 flex items-center justify-center transition-transform hover:scale-105 bg-transparent">
+                <img src="/favicon.png" alt="M" className="h-6 w-6 md:h-8 rounded-full md:w-8 object-contain" />
+              </div>
+
+              <span className="text-base md:text-xl font-black tracking-tighter text-slate-900 leading-none">
+                MERCADO<span className="text-[#124675]"> MIND</span>
+
+              </span>
+
             </div>
-            <span className="text-base md:text-xl font-black tracking-tighter text-slate-900 leading-none">
-              MERCADO<span className="text-[#124675]"> MIND</span>
-            </span>
+
+            <div className="hidden lg:flex items-center gap-2 ml-4 px-4 border-l border-slate-300/50">
+              <Link to="/faq" className="text-sm font-bold text-slate-600 hover:text-[#124675] transition-colors">
+                Central de Ajuda
+              </Link>
+            </div>
           </div>
 
           <div className="flex items-center gap-2 md:gap-4 ml-auto">
