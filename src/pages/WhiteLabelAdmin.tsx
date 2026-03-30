@@ -135,18 +135,18 @@ export default function WhiteLabelAdmin() {
   const loadLicenses = async () => {
     try {
       setLoading(true);
-      
+
       // Busca lista de clientes
       const clientsResponse = await apiGet('/api/auth/my-clients');
       setMyClients(clientsResponse);
-      
+
       // Busca saldo real de licenças
       const statusResponse = await apiGet('/api/licenses/status');
-      setLicenses({ 
-        total: statusResponse.total_slots || 0, 
-        used: statusResponse.used_slots || clientsResponse.length 
+      setLicenses({
+        total: statusResponse.total_slots || 0,
+        used: statusResponse.used_slots || clientsResponse.length
       });
-      
+
       setLoading(false);
     } catch (e: any) {
       console.error("Erro ao carregar licenças:", e);
@@ -321,7 +321,7 @@ export default function WhiteLabelAdmin() {
         // Computed stats
         const mlTokensConnected = myClients.filter(c => c.has_ml_connected).length;
         const mlTokensPending = myClients.length - mlTokensConnected;
-        
+
         const totalMensal = myClients.filter(c => c.format_contrat !== 'contrato').length;
         const totalContrato = myClients.filter(c => c.format_contrat === 'contrato').length;
 
@@ -339,7 +339,7 @@ export default function WhiteLabelAdmin() {
             return dueDate >= thirtyDaysAgo && dueDate <= sixtyDaysFromNow;
           }
           return false;
-        }).sort((a,b) => new Date(a.data_conclusao).getTime() - new Date(b.data_conclusao).getTime());
+        }).sort((a, b) => new Date(a.data_conclusao).getTime() - new Date(b.data_conclusao).getTime());
 
         const pendingTasks = wlTasks?.filter(t => t.status !== 'concluida')
           .sort((a, b) => new Date(a.due_date || a.created_at).getTime() - new Date(b.due_date || b.created_at).getTime())
@@ -413,19 +413,19 @@ export default function WhiteLabelAdmin() {
               </div>
 
               <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-7 h-full items-start">
-                
+
                 {/* Lado Esquerdo - Tarefas (col-span-4) */}
                 <Card className="col-span-4 border-none shadow-sm bg-white min-h-[400px]">
                   <CardHeader className="border-b border-slate-50 flex flex-row items-center justify-between">
                     <div>
                       <CardTitle className="text-xl font-bold flex items-center gap-2">
-                        <ClipboardList className="h-5 w-5 text-blue-600" /> 
+                        <ClipboardList className="h-5 w-5 text-blue-600" />
                         Tarefas Recentes
                       </CardTitle>
                       <CardDescription className="font-medium text-slate-500">Próximos passos operacionais pendentes</CardDescription>
                     </div>
-                    <Button 
-                      variant="ghost" 
+                    <Button
+                      variant="ghost"
                       onClick={() => navigate(`/white-label/tasks`)}
                       className="text-blue-600 font-bold hover:bg-blue-50"
                     >
@@ -442,16 +442,16 @@ export default function WhiteLabelAdmin() {
                     ) : (
                       <div className="space-y-3">
                         {pendingTasks.map((task: any) => {
-                          const priorityConfig: Record<string, {color: string; label: string}> = {
-                            alta:  { color: 'bg-red-500',   label: 'Alta' },
+                          const priorityConfig: Record<string, { color: string; label: string }> = {
+                            alta: { color: 'bg-red-500', label: 'Alta' },
                             media: { color: 'bg-amber-500', label: 'Média' },
-                            baixa: { color: 'bg-blue-400',  label: 'Baixa' },
+                            baixa: { color: 'bg-blue-400', label: 'Baixa' },
                           };
-                          const statusConfig: Record<string, {bg: string; text: string; label: string}> = {
-                            pendente:     { bg: 'bg-slate-100', text: 'text-slate-600', label: 'Pendente' },
-                            em_progresso: { bg: 'bg-blue-100',  text: 'text-blue-700',  label: 'Em Progresso' },
-                            concluida:    { bg: 'bg-emerald-100',text:'text-emerald-700',label: 'Concluída' },
-                            cancelada:    { bg: 'bg-red-100',   text: 'text-red-700',   label: 'Cancelada' },
+                          const statusConfig: Record<string, { bg: string; text: string; label: string }> = {
+                            pendente: { bg: 'bg-slate-100', text: 'text-slate-600', label: 'Pendente' },
+                            em_progresso: { bg: 'bg-blue-100', text: 'text-blue-700', label: 'Em Progresso' },
+                            concluida: { bg: 'bg-emerald-100', text: 'text-emerald-700', label: 'Concluída' },
+                            cancelada: { bg: 'bg-red-100', text: 'text-red-700', label: 'Cancelada' },
                           };
                           const prio = priorityConfig[task.priority] || priorityConfig.baixa;
                           const stat = statusConfig[task.status] || statusConfig.pendente;
@@ -713,11 +713,11 @@ export default function WhiteLabelAdmin() {
                 <Card className="border-none shadow-sm bg-white border border-slate-100 min-h-[140px]">
                   <CardContent className="p-6 flex flex-col items-center justify-center text-center h-full">
                     <p className="text-slate-400 text-[10px] font-bold uppercase tracking-widest mb-4">Novo fôlego para sua agência?</p>
-                    <Button 
+                    <Button
                       className="bg-[#124675] text-white hover:bg-[#124675]/90 font-black h-10 px-8 rounded-2xl w-full flex items-center gap-2 shadow-sm"
                       onClick={() => navigate("/checkout-licenca")}
                     >
-                      <Zap className="h-4 w-4 fill-amber-400 text-amber-400 border-none" /> COMPRAR MAIS
+                      COMPRAR MAIS
                     </Button>
                   </CardContent>
                 </Card>

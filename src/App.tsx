@@ -36,6 +36,7 @@ import NotFound from "./pages/NotFound";
 import { MarketResearchDetails } from "./components/MarketResearchDetails";
 import { Layout } from "./components/Layout";
 import LandingPage from "./pages/LandingPage";
+import Faq from "./pages/Faq";
 
 const queryClient = new QueryClient();
 
@@ -50,6 +51,7 @@ const App = () => (
             <Routes>
               {/* Rotas Públicas */}
               <Route path="/" element={<LandingPage />} />
+              <Route path="/faq" element={<Faq />} />
               <Route path="/login" element={<Login />} />
               <Route path="/forgot-password" element={<ForgotPassword />} />
               <Route path="/reset-password" element={<ResetPassword />} />

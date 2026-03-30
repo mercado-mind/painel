@@ -46,7 +46,7 @@ const allItems = [
   { title: "Gestão de Usuários", url: "/admin", icon: Users, value: "admin_users", roles: ["admin"] },
   { title: "Monitor de Backend", url: "/admin-logs", icon: Activity, value: "admin_logs", roles: ["admin"] },
   { title: "Comunicados", url: "/admin-announcements", icon: Megaphone, value: "admin_announcements", roles: ["admin"] },
-  
+
   // White Label Aluno (O Gestor)
   { title: "Dashboard", url: "/white-label/dashboard", icon: LayoutDashboard, value: "wl_dashboard", roles: ["aluno_white_label"] },
   { title: "Anúncios", url: "/white-label/ads", icon: Package, value: "wl_ads", roles: ["aluno_white_label"] },
@@ -160,7 +160,7 @@ export function AppSidebar() {
             isCollapsed && "hidden"
           )}>
             <div className="h-8 w-8 flex-shrink-0">
-              <img src="/favicon.png" alt="Mercado Mind" className="h-full w-full object-contain" />
+              <img src="/logo.menu.png" alt="Mercado Mind" className="h-full w-full object-contain" />
             </div>
             <span className={cn(
               "font-black text-lg tracking-tighter whitespace-nowrap text-white"
