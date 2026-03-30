@@ -417,6 +417,52 @@ export class MLListingService {
                 }).catch(() => null);
             }
 
+            // 6. Inserir imediatamente no banco local (ml_listings)
+            try {
+                let resolvedSku = '';
+                if (newItem.variations && newItem.variations.length > 0) {
+                    for (const variation of newItem.variations) {
+                        if (variation.attributes && Array.isArray(variation.attributes)) {
+                            const skuAttr = variation.attributes.find((a: any) => a.id === 'SELLER_SKU');
+                            if (skuAttr?.value_name) {
+                                resolvedSku = skuAttr.value_name;
+                                break;
+                            }
+                        }
+                    }
+                } else {
+                    const attrs: any[] = Array.isArray(newItem.attributes) ? newItem.attributes : [];
+                    const skuAttr = attrs.find(
+                        (a) => a?.id?.toUpperCase?.() === 'SELLER_SKU' || a?.name?.toUpperCase?.() === 'SKU'
+                    );
+                    resolvedSku = skuAttr?.value_name || (Array.isArray(skuAttr?.values) ? skuAttr.values[0]?.name : undefined) || newItem.seller_custom_field || '';
+                }
+
+                const fallbackThumbnail = newItem.pictures?.[0]?.secure_url || newItem.pictures?.[0]?.url || '';
+
+                const dbItem = {
+                    owner_id: owner_id,
+                    item_id: newItem.id,
+                    title: newItem.title,
+                    price: newItem.price,
+                    available_quantity: newItem.available_quantity || 0,
+                    status: newItem.status,
+                    permalink: newItem.permalink,
+                    thumbnail: newItem.thumbnail || fallbackThumbnail,
+                    catalog_listing: newItem.catalog_listing || false,
+                    logistic_type: newItem.shipping?.logistic_type || null,
+                    sku: resolvedSku || null,
+                    date_created: newItem.date_created || new Date().toISOString(),
+                    last_synced_at: new Date().toISOString()
+                };
+
+                await supabase.from('ml_listings').upsert([dbItem], { onConflict: 'item_id,owner_id' });
+                console.log(`[MLListingService] Novo anúncio duplicado ${newItem.id} inserido no banco com sucesso.`);
+            } catch (dbErr: any) {
+                console.error(`[MLListingService] Erro ao inserir anúncio duplicado no banco:`, dbErr.message);
+                // Não quebramos o fluxo em caso de falha local, dependeremos do sync em background
+            }
+
             return { success: true, new_item_id: newItem.id, permalink: newItem.permalink };
         } catch (error: any) {
             const errMsg = JSON.stringify(error.response?.data || {}).toLowerCase();
