@@ -87,12 +87,17 @@ export default function Settings() {
         cardExpiry: "",
         cardCvv: ""
     });
+    const [canvaStatus, setCanvaStatus] = useState<{ connected: boolean, updatedAt: string | null } | null>(null);
+    const [loadingCanva, setLoadingCanva] = useState(false);
+
 
     useEffect(() => {
         if (!authLoading) {
             fetchAccounts();
+            fetchCanvaStatus();
         }
     }, [authLoading, tier]);
+
 
     useEffect(() => {
         if (!authLoading && activeTab === 'faturamento') {
@@ -150,9 +155,36 @@ export default function Settings() {
                 title: "Erro",
                 description: "Não foi possível carregar suas configurações",
                 variant: "destructive",
-            });
+             });
         } finally {
             setLoading(false);
+        }
+    };
+
+    const fetchCanvaStatus = async () => {
+        try {
+            const data = await apiGet("/api/canva/status");
+            setCanvaStatus(data);
+        } catch (error) {
+            console.error("Error fetching canva status:", error);
+        }
+    };
+
+    const handleConnectCanva = async () => {
+        try {
+            setLoadingCanva(true);
+            const { url } = await apiGet("/api/canva/auth/init");
+            if (url) {
+                window.location.href = url;
+            }
+        } catch (error: any) {
+            toast({
+                title: "Erro ao conectar Canva",
+                description: error.message,
+                variant: "destructive",
+            });
+        } finally {
+            setLoadingCanva(false);
         }
     };
 
@@ -395,6 +427,57 @@ export default function Settings() {
                                 </div>
                             </CardContent>
                         </Card>
+
+                        {/* Integração Canva */}
+                        <Card className="border-none shadow-sm overflow-hidden">
+                            <CardHeader className="bg-white border-b pb-4">
+                                <div className="flex items-center gap-2">
+                                    <div className="p-2 bg-blue-50 rounded-lg">
+                                        <Rocket className="h-5 w-5 text-blue-600" />
+                                    </div>
+                                    <div>
+                                        <CardTitle className="text-lg">Integração Canva</CardTitle>
+                                        <CardDescription>Conecte sua conta para usar templates personalizados</CardDescription>
+                                    </div>
+                                </div>
+                            </CardHeader>
+                            <CardContent className="p-6">
+                                <div className="flex items-center justify-between p-5 rounded-2xl border border-slate-100 bg-white hover:shadow-md transition-all">
+                                    <div className="flex items-center gap-3">
+                                        <div className="h-12 w-12 rounded-full bg-blue-50 flex items-center justify-center border border-blue-200">
+                                            <img src="https://upload.wikimedia.org/wikipedia/commons/0/08/Canva_icon_2021.svg" className="w-6 h-6" alt="Canva" />
+                                        </div>
+                                        <div>
+                                            <p className="font-bold text-slate-900">Canva Connect API</p>
+                                            <div className="flex items-center gap-2">
+                                                {canvaStatus?.connected ? (
+                                                    <>
+                                                        <CheckCircle2 className="h-3 w-3 text-emerald-500" />
+                                                        <span className="text-[10px] font-bold text-emerald-600 uppercase tracking-widest">Conectado</span>
+                                                        <span className="text-[10px] text-slate-400 font-medium ml-2">Sincronizado em: {new Date(canvaStatus.updatedAt!).toLocaleDateString()}</span>
+                                                    </>
+                                                ) : (
+                                                    <>
+                                                        <AlertCircle className="h-3 w-3 text-slate-400" />
+                                                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Não Conectado</span>
+                                                    </>
+                                                )}
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <Button 
+                                        variant={canvaStatus?.connected ? "outline" : "default"} 
+                                        onClick={handleConnectCanva}
+                                        disabled={loadingCanva}
+                                        className={canvaStatus?.connected ? "" : "bg-blue-600 hover:bg-blue-700"}
+                                    >
+                                        {loadingCanva ? <RefreshCw className="h-4 w-4 animate-spin mr-2" /> : null}
+                                        {canvaStatus?.connected ? "Reconectar" : "Conectar Canva"}
+                                    </Button>
+                                </div>
+                            </CardContent>
+                        </Card>
+
 
                         {/* Resumo do Plano */}
                         <Card className="border-none shadow-sm overflow-hidden">

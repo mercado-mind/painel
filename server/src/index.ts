@@ -23,7 +23,10 @@ import whiteLabelFormsRoutes from "./routes/whiteLabelFormsRoutes";
 import licenseRoutes from "./routes/licenseRoutes";
 import extensionRoutes from "./routes/extensionRoutes";
 import mindxExtensionRoutes from "./routes/mindxExtensionRoutes";
+import iaRoutes from "./routes/iaRoutes";
+import canvaRoutes from "./routes/canvaRoutes";
 import { globalLimiter } from "./middlewares/rateLimiter";
+
 
 const mainRouter = express.Router();
 
@@ -80,6 +83,9 @@ mainRouter.use("/white-label-forms", whiteLabelFormsRoutes);
 mainRouter.use("/licenses", licenseRoutes);
 mainRouter.use("/extension", extensionRoutes);
 mainRouter.use("/mindx-extension", mindxExtensionRoutes);
+mainRouter.use("/ia", iaRoutes);
+mainRouter.use("/canva", canvaRoutes);
+
 
 mainRouter.get("/", (req, res) => {
     res.json({ message: "🚀 Painel API rodando!", note: "Se você vê isso, a rota raiz do roteador está funcionando." });
