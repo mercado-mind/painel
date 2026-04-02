@@ -16,7 +16,8 @@ import {
   Megaphone,
   LifeBuoy,
   Bell,
-  AlertTriangle
+  AlertTriangle,
+  Sparkles
 } from "lucide-react";
 import { NavLink, useLocation } from "react-router-dom";
 import {
@@ -69,6 +70,7 @@ const allItems = [
   { title: "Configurações", url: "/settings", icon: Settings, value: "settings", roles: ["cliente", "cliente_saas", "cliente_white_label"] },
   { title: "Suporte", url: "/support", icon: LifeBuoy, value: "support", roles: ["cliente_saas", "cliente_white_label"] },
 
+  { title: "Estúdio Pro", url: "/estudio-pro", icon: Sparkles, value: "estudio_pro", roles: ["admin", "funcionario", "cliente", "cliente_saas", "aluno_white_label", "cliente_white_label"] },
   // Other items
   { title: "Logs de Uso", url: "/log", icon: ScrollText, value: "log", roles: ["funcionario"] },
 ];
@@ -130,6 +132,7 @@ export function AppSidebar() {
     if (value === "pricing") return location.pathname === "/pricing";
     if (value === "settings") return location.pathname === "/settings";
     if (value === "support") return location.pathname === "/support";
+    if (value === "estudio_pro") return location.pathname === "/estudio-pro";
     if (value === "planos") return location.pathname === "/planos" || location.pathname.startsWith("/planos/");
     if (value === "wl_dashboard") return location.pathname === "/white-label" || location.pathname === "/white-label/dashboard";
     if (value === "wl_ads") return location.pathname === "/white-label/ads";

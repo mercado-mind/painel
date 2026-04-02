@@ -2,12 +2,59 @@ import express from "express";
 import OpenAI from "openai";
 import fs from "fs";
 import path from "path";
+import axios from "axios";
+import FormData from "form-data";
 
 const router = express.Router();
 
-// The keys are loaded in index.ts via env
+// As chaves são carregadas no index.ts via env
 const openaiText = new OpenAI({ apiKey: process.env.OPENAI_KEY_TEXT });
 const openaiImage = new OpenAI({ apiKey: process.env.OPENAI_KEY_IMAGE });
+const PHOTOROOM_KEY = process.env.PHOTOROOM_API_KEY || "sandbox_sk_pr_default_6f96dced58f3e76ea257d13f3033c4ced5337939";
+
+/**
+ * Engine do Estúdio Pro (Proxy Discreto)
+ */
+router.post("/studio-processor", async (req, res) => {
+    try {
+        const { imageBase64, options = {} } = req.body;
+
+        if (!imageBase64) {
+            return res.status(400).json({ error: "Imagem ausente" });
+        }
+
+        // Converte base64 para buffer para enviar no FormData
+        const base64Data = imageBase64.replace(/^data:image\/\w+;base64,/, "");
+        const buffer = Buffer.from(base64Data, 'base64');
+
+        const fd = new FormData();
+        fd.append('imageFile', buffer, { filename: 'product.jpg' });
+        
+        // Aplica as opções que vierem do frontend
+        Object.entries(options).forEach(([key, value]) => {
+            if (value !== undefined && value !== null) {
+                fd.append(key, String(value));
+            }
+        });
+
+        const response = await axios.post("https://image-api.photoroom.com/v2/edit", fd, {
+            headers: {
+                ...fd.getHeaders(),
+                'x-api-key': PHOTOROOM_KEY,
+                'pr-ai-background-model-version': 'background-studio-beta-2025-03-17'
+            },
+            responseType: 'arraybuffer'
+        });
+
+        const resultB64 = Buffer.from(response.data, 'binary').toString('base64');
+        return res.json({ imageBase64: `data:image/png;base64,${resultB64}` });
+
+    } catch (error: any) {
+        console.error("Erro no Proxy Photoroom:", error?.response?.data || error.message);
+        const errorMsg = error?.response?.data ? String(Buffer.from(error.response.data)) : error.message;
+        return res.status(error?.response?.status || 500).json({ error: "Erro no Photoroom", details: errorMsg });
+    }
+});
 
 router.post("/generate-prompts", async (req, res) => {
     try {
@@ -17,9 +64,8 @@ router.post("/generate-prompts", async (req, res) => {
             return res.status(400).json({ error: "Missing imageBase64" });
         }
 
-        // Read the system prompt document
         const systemPromptPath = path.resolve(__dirname, "../../../docs/agente.estrutura.foto.md");
-        const systemPrompt = fs.readFileSync(systemPromptPath, "utf-8");
+        const systemPrompt = fs.existsSync(systemPromptPath) ? fs.readFileSync(systemPromptPath, "utf-8") : "You are a product photography assistant.";
 
         const promptTemplate = `
 You are the Prompt Generator Agent. Read the following rules and instructions:
@@ -86,9 +132,6 @@ router.post("/generate-images", async (req, res) => {
             return res.status(400).json({ error: "Missing or invalid prompts array" });
         }
 
-        console.log(`Generating ${prompts.length} images...`);
-
-        // Run DALL-E 3 for all prompts concurrently
         const imagePromises = prompts.map(async (promptText, index) => {
             try {
                 const response = await openaiImage.images.generate({
@@ -106,10 +149,7 @@ router.post("/generate-images", async (req, res) => {
         });
 
         const results = await Promise.all(imagePromises);
-
-        // Sort just to keep order
         results.sort((a, b) => a.index - b.index);
-
         return res.json({ images: results });
     } catch (error: any) {
         console.error("Error generating images:", error?.response?.data || error.message);

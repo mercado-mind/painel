@@ -1013,7 +1013,7 @@
         <script>
             async function exportarParaCanva() {
                 const img = document.querySelector('.res-img img');
-                if (!img || !img.src || img.src.startsWith('http')) {
+                if (!img || !img.src) {
                     alert('Por favor, gere ou processe uma imagem primeiro.');
                     return;
                 }
@@ -1021,9 +1021,21 @@
                 const btn = document.getElementById('btnExportCanva');
                 const originalText = btn.innerHTML;
                 btn.disabled = true;
-                btn.innerHTML = 'Enviando...';
+                btn.innerHTML = 'Convertendo...';
 
                 try {
+                    // Converte a URL (mesmo que seja blob:) em Base64 real
+                    const responseImg = await fetch(img.src);
+                    const blob = await responseImg.blob();
+                    
+                    const base64Data = await new Promise((resolve) => {
+                        const reader = new FileReader();
+                        reader.onloadend = () => resolve(reader.result);
+                        reader.readAsDataURL(blob);
+                    });
+
+                    btn.innerHTML = 'Enviando...';
+
                     const API_URL = 'https://ungnawn-georgette-nondeprecating.ngrok-free.dev';
                     const response = await fetch(`${API_URL}/api/canva/export`, {
                         method: 'POST',
@@ -1032,20 +1044,20 @@
                             'ngrok-skip-browser-warning': 'true'
                         },
                         body: JSON.stringify({
-                            imageBase64: img.src,
+                            imageBase64: base64Data,
                             filename: `MM_Test_${Date.now()}.png`
                         })
                     });
 
                     const data = await response.json();
                     if (data.success) {
-                        alert('Sucesso! A imagem está na sua pasta de Uploads do Canva.');
+                        alert('Sucesso! A imagem está sendo processada no Canva (Pasta de Uploads).');
                         window.open('https://www.canva.com/folder/all', '_blank');
                     } else {
-                        alert('Erro: ' + (data.error?.message || data.error || 'Falha ao exportar.'));
+                        alert('Erro: ' + (data.error?.message || JSON.stringify(data.error) || 'Falha ao exportar.'));
                     }
                 } catch (err) {
-                    alert('Erro na conexão: ' + err.message);
+                    alert('Erro na conversão/envio: ' + err.message);
                 } finally {
                     btn.disabled = false;
                     btn.innerHTML = originalText;

@@ -26,32 +26,71 @@ export class CanvaController {
                 return res.status(401).json({ error: "Canva não conectado. Por favor, conecte a conta global." });
             }
 
-            // 1. Upload do Asset (Imagem do Produto)
-            console.log("[Canva Export] Iniciando upload de asset...");
+            // 1. Upload do Asset (Novo padrão Canva Connect API)
+            console.log("[Canva Export] Iniciando upload via asset-uploads...");
             
-            // Remove o prefixo base64 se existir
             const base64Data = imageBase64.includes('base64,') 
                 ? imageBase64.split('base64,')[1] 
                 : imageBase64;
             
             const imageBuffer = Buffer.from(base64Data, 'base64');
+            const fileName = filename || `MM_Prod_${Date.now()}.png`;
 
-            const assetResponse = await axios.post('https://api.canva.com/rest/v1/assets', imageBuffer, {
+            // O Canva exige o nome do arquivo em Base64 dentro do metadata
+            const metadata = JSON.stringify({
+                name_base64: Buffer.from(fileName).toString('base64')
+            });
+
+            const assetResponse = await axios.post('https://api.canva.com/rest/v1/asset-uploads', imageBuffer, {
                 headers: {
                     'Authorization': `Bearer ${token}`,
-                    'Content-Type': 'application/octet-stream', // Canva aceita streams
-                    'Canva-Asset-Name': filename || `MM_Prod_${Date.now()}.png`
+                    'Content-Type': 'application/octet-stream',
+                    'Asset-Upload-Metadata': metadata
                 }
             });
 
-            const asset = assetResponse.data.asset;
-            console.log(`[Canva Export] Imagem enviada com sucesso! ID: ${asset.id}`);
+            // A resposta agora contém um job (trabalho de upload)
+            const jobId = assetResponse.data.job.id;
+            console.log(`[Canva Export] Upload enviado! Job ID: ${jobId}. Verificando processamento...`);
+
+            // Polling: Vamos verificar o status do job por até 10 segundos
+            let assetId = null;
+            for (let i = 0; i < 5; i++) {
+                await new Promise(r => setTimeout(r, 2000)); // Aguarda 2 segundos
+                
+                try {
+                    const statusRes = await axios.get(`https://api.canva.com/rest/v1/asset-uploads/${jobId}`, {
+                        headers: { 'Authorization': `Bearer ${token}` }
+                    });
+
+                    const jobStatus = statusRes.data.job.status;
+                    console.log(`[Canva Export] Status do Job (${jobId}): ${jobStatus}`);
+
+                    if (jobStatus === 'success') {
+                        assetId = statusRes.data.job.asset.id;
+                        break;
+                    } else if (jobStatus === 'failed') {
+                        const jobError = statusRes.data.job.error;
+                        throw new Error(`Canva recusou o arquivo: ${jobError.message} (Código: ${jobError.code})`);
+                    }
+                } catch (pollError: any) {
+                    console.error("[Canva Export] Erro ao verificar status:", pollError.message);
+                    // Continua tentando se for apenas erro de rede
+                }
+            }
+
+            if (!assetId) {
+                return res.json({ 
+                    success: true, 
+                    jobId,
+                    message: "A imagem foi enviada, mas o Canva ainda está processando. Ela deve aparecer nos seus arquivos em breve."
+                });
+            }
 
             return res.json({ 
                 success: true, 
-                assetId: asset.id,
-                name: asset.name,
-                message: "Imagem enviada para o Canva! Agora ela aparecerá na sua pasta de Uploads."
+                assetId: assetId,
+                message: "Imagem enviada e PROCESSADA com sucesso no Canva!"
             });
 
         } catch (error: any) {

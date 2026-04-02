@@ -25,7 +25,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
             // 1. Admin redirection logic
             if (role === 'admin') {
-                const adminAllowedPaths = ["/admin", "/admin-dashboard", "/admin-logs", "/admin-announcements", "/log", "/settings"];
+                const adminAllowedPaths = ["/admin", "/admin-dashboard", "/admin-logs", "/admin-announcements", "/log", "/settings", "/estudio-pro"];
                 const isAdminAllowed = adminAllowedPaths.includes(currentPath);
 
                 if (!isAdminAllowed && !isNoSidebarPath) {
@@ -37,7 +37,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
             // 2. White Label Aluno (Gestor) redirection logic
             if (role === 'aluno_white_label') {
-                const wlAllowedPaths = ["/white-label", "/white-label/dashboard", "/white-label/ads", "/white-label/metrics", "/white-label/licenses", "/white-label/clients", "/white-label/tasks", "/white-label/settings", "/settings", "/log", "/checkout-licenca"];
+                const wlAllowedPaths = ["/white-label", "/white-label/dashboard", "/white-label/ads", "/white-label/metrics", "/white-label/licenses", "/white-label/clients", "/white-label/tasks", "/white-label/settings", "/settings", "/log", "/checkout-licenca", "/estudio-pro"];
                 const isWlAllowed = wlAllowedPaths.includes(currentPath);
 
                 if (!isWlAllowed && !isNoSidebarPath) {
@@ -72,7 +72,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
                     "/checkout-licenca",
                     "/autorizar-ml",
                     "/mlb/callback",
-                    "/log"
+                    "/log",
+                    "/estudio-pro"
                 ];
                 const isAllowed = allowedPaths.includes(currentPath) ||
                     currentPath.startsWith("/planos/") ||
