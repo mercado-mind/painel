@@ -41,6 +41,7 @@ router.post("/studio-processor", async (req, res) => {
             headers: {
                 ...fd.getHeaders(),
                 'x-api-key': PHOTOROOM_KEY,
+                'pr-hd-background-removal': 'auto',
                 'pr-ai-background-model-version': 'background-studio-beta-2025-03-17'
             },
             responseType: 'arraybuffer'
