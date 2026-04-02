@@ -9,7 +9,7 @@ import { Dialog, DialogContent } from "@/components/ui/dialog";
 
 const ENGINE_URL = 'http://localhost:3000/api/ia/studio-processor';
 
-type Mode = "edit" | "remove_bg" | "ghost" | "virtual" | "flat";
+type Mode = "edit" | "ghost" | "virtual" | "flat" | "remove_bg" | "ai_background";
 
 export default function GenerateImagePro() {
   const { toast } = useToast();
@@ -91,6 +91,16 @@ export default function GenerateImagePro() {
         { before: "/antesxdepois/antesxdepois-remover-fundo-antes.jpg", after: "/antesxdepois/antesxdepois-remover-fundo-depois.jpg" },
         { before: "/antesxdepois/antesxdepois-remover-fundo-tenis-antes.jpg", after: "/antesxdepois/antesxdepois-remover-fundo-tenis-depois.jpg" },
         { before: "/antesxdepois/antesxdepois-remover-fundo-tenis-nike-antes.jpg", after: "/antesxdepois/antesxdepois-remover-fundo-tenis-nike-depois.jpg" }
+      ]
+    },
+    {
+      id: "ai_background",
+      label: "Cenário com IA",
+      icon: Camera,
+      desc: "Gere cenários únicos",
+      bg: "/antesxdepois/antesxdepois-editar-com-ia-cafeteria-antes.jpg",
+      examples: [
+        { before: "/antesxdepois/antesxdepois-editar-com-ia-cafeteria-antes.jpg", after: "/antesxdepois/antesxdepois-editar-com-ia-cafeteria-depois.jpg" }
       ]
     },
   ] as const;
@@ -182,7 +192,7 @@ export default function GenerateImagePro() {
       setLoading(true);
 
       const options: any = {
-        removeBackground: mode === "remove_bg",
+        removeBackground: mode === "remove_bg" || mode === "ai_background",
         padding: "0",
         scaling: "fit",
         horizontalAlignment: "center",
@@ -223,6 +233,11 @@ export default function GenerateImagePro() {
       } else if (mode === "flat") {
         options['flatLay.mode'] = 'ai.auto';
         options['removeBackground'] = false;
+      } else if (mode === "ai_background") {
+        options['background.prompt'] = prompt || 'professional product photography';
+        options['background.expandPrompt.mode'] = 'ai.auto';
+        options['background.seed'] = 117879368;
+        options['removeBackground'] = true;
       }
 
       const res = await fetch(ENGINE_URL, {
@@ -366,6 +381,43 @@ export default function GenerateImagePro() {
               ← Voltar para Opções
             </Button>
 
+            {/* UPLOAD & PREVIEW NO TOPO */}
+            <div className="flex flex-col items-center gap-6 pt-2">
+              {!originalImage ? (
+                <div
+                  onClick={() => fileInputRef.current?.click()}
+                  className="w-full max-w-lg h-[180px] border-4 border-dashed border-slate-200 bg-white rounded-[3rem] flex flex-col items-center justify-center cursor-pointer hover:bg-white hover:border-blue-500 hover:shadow-2xl transition-all group overflow-hidden relative"
+                >
+                  <div className="p-4 bg-slate-50 rounded-full group-hover:bg-[#0F182C] group-hover:scale-110 transition-all duration-500">
+                    <Upload className="w-8 h-8 text-slate-300 group-hover:text-white" />
+                  </div>
+                  <h3 className="text-xl font-black text-[#0F182C] mt-4 tracking-tighter">SOLTE SUA FOTO AQUI</h3>
+                  <input type="file" ref={fileInputRef} onChange={handleFileChange} className="hidden" accept="image/*" />
+                </div>
+              ) : (
+                <div className="w-full max-w-lg flex flex-col items-center gap-6">
+                  <div className="relative aspect-square w-full max-w-[400px] bg-white rounded-[3rem] shadow-xl p-4 border border-slate-100 overflow-hidden text-center">
+                    <img src={originalImage} className="w-full h-full object-contain rounded-[2rem]" />
+                    <button onClick={() => setOriginalImage(null)} className="absolute top-6 right-6 w-10 h-10 bg-white text-red-500 rounded-full shadow-lg flex items-center justify-center hover:scale-110 active:scale-90 transition-all">
+                      <X className="w-6 h-6" />
+                    </button>
+                  </div>
+                  <Button
+                    onClick={handleGenerate}
+                    disabled={loading}
+                    className="h-16 w-64 rounded-full bg-[#0F182C] text-white text-lg font-black uppercase tracking-[4px] shadow-2xl shadow-blue-900/30 active:scale-95 transition-all group relative overflow-hidden"
+                  >
+                    {loading ? (
+                      <Loader2 className="w-6 h-6 animate-spin" />
+                    ) : (
+                      "INICIAR PRODUÇÃO"
+                    )}
+                  </Button>
+                </div>
+              )}
+            </div>
+
+            {/* CONFIGURAÇÕES E PROMPT EMBAIXO */}
             {mode === "virtual" && (
               <div className="space-y-12">
                 <section className="space-y-4">
@@ -440,53 +492,17 @@ export default function GenerateImagePro() {
               </div>
             )}
 
-            {(mode === "edit" || mode === "ghost") && (
+            {(mode === "edit" || mode === "ghost" || mode === "ai_background") && (
               <div className="max-w-2xl mx-auto space-y-6">
                 <h4 className="text-xs font-black uppercase tracking-[4px] text-slate-400 text-center">Refinamento Customizado</h4>
                 <Textarea
-                  value={mode === "edit" ? prompt : ghostPrompt}
-                  onChange={(e) => mode === "edit" ? setPrompt(e.target.value) : setGhostPrompt(e.target.value)}
-                  placeholder="Dê detalhes especiais..."
+                  value={mode === "edit" || mode === "ai_background" ? prompt : ghostPrompt}
+                  onChange={(e) => mode === "edit" || mode === "ai_background" ? setPrompt(e.target.value) : setGhostPrompt(e.target.value)}
+                  placeholder={mode === "ai_background" ? "Descreva o cenário perfeito (ex: Cozinha moderna branca)" : "Dê detalhes especiais..."}
                   className="bg-white border-2 border-slate-100 h-40 rounded-[3rem] text-center p-8 text-xl focus-within:border-blue-500 shadow-lg shadow-slate-100 font-bold"
                 />
               </div>
             )}
-
-            {/* UPLOAD & START */}
-            <div className="flex flex-col items-center gap-6 pt-6">
-              {!originalImage ? (
-                <div
-                  onClick={() => fileInputRef.current?.click()}
-                  className="w-full max-w-lg h-[180px] border-4 border-dashed border-slate-200 bg-white rounded-[3rem] flex flex-col items-center justify-center cursor-pointer hover:bg-white hover:border-blue-500 hover:shadow-2xl transition-all group overflow-hidden relative"
-                >
-                  <div className="p-4 bg-slate-50 rounded-full group-hover:bg-[#0F182C] group-hover:scale-110 transition-all duration-500">
-                    <Upload className="w-8 h-8 text-slate-300 group-hover:text-white" />
-                  </div>
-                  <h3 className="text-xl font-black text-[#0F182C] mt-4 tracking-tighter">SOLTE SUA FOTO AQUI</h3>
-                  <input type="file" ref={fileInputRef} onChange={handleFileChange} className="hidden" accept="image/*" />
-                </div>
-              ) : (
-                <div className="w-full max-w-lg flex flex-col items-center gap-6">
-                  <div className="relative aspect-square w-full max-w-[400px] bg-white rounded-[3rem] shadow-xl p-4 border border-slate-100 overflow-hidden text-center">
-                    <img src={originalImage} className="w-full h-full object-contain rounded-[2rem]" />
-                    <button onClick={() => setOriginalImage(null)} className="absolute top-6 right-6 w-10 h-10 bg-white text-red-500 rounded-full shadow-lg flex items-center justify-center hover:scale-110 active:scale-90 transition-all">
-                      <X className="w-6 h-6" />
-                    </button>
-                  </div>
-                  <Button
-                    onClick={handleGenerate}
-                    disabled={loading}
-                    className="h-16 w-64 rounded-full bg-[#0F182C] text-white text-lg font-black uppercase tracking-[4px] shadow-2xl shadow-blue-900/30 active:scale-95 transition-all group relative overflow-hidden"
-                  >
-                    {loading ? (
-                      <Loader2 className="w-6 h-6 animate-spin" />
-                    ) : (
-                      "INICIAR PRODUÇÃO"
-                    )}
-                  </Button>
-                </div>
-              )}
-            </div>
           </div>
         )}
 

@@ -117,3 +117,14 @@ Para vendedores que desejam gerar imagens de produto a partir de fotos iniciais,
 Seguindo estes passos, o vendedor pode transformar fotos simples de produtos em imagens profissionais, consistentes com os requisitos de marketplaces, usando os recursos do Photoroom【1†L141-L145】【17†L129-L132】. Cada recurso é documentado nas URLs oficiais (ver links abaixo) e nos exemplos aqui mencionados.
 
 **Fontes:** documentação oficial do Photoroom, incluindo seções específicas para cada recurso【4†L119-L123】【11†L209-L218】【15†L151-L159】【17†L129-L132】【21†L157-L163】【23†L119-L122】. Cada recurso descrito acima pode ser encontrado nos guias da API Plus do Photoroom.
+
+
+## Fundos de IA
+
+Visão geral
+A API de edição de imagens permite que você crie facilmente novos planos de fundo para suas imagens.
+
+Essa funcionalidade utiliza Inteligência Artificial Generativa para criar dinamicamente novos planos de fundo que combinam perfeitamente com o assunto da imagem original.
+
+
+https://docs.photoroom.com/image-editing-api-plus-plan/ai-backgrounds
