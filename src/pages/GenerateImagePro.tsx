@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/components/ui/use-toast";
 import { Textarea } from "@/components/ui/textarea";
-import { Loader2, Sparkles, Wand2, Upload, Eraser, Send, ChevronRight, Check, Image as ImageIcon, Camera, Ghost, UserPlus, X, RefreshCw } from "lucide-react";
+import { Loader2, Sparkles, Wand2, Upload, RemoveFormatting, Send, ChevronRight, Check, Image as ImageIcon, Camera, Ghost, UserPlus, X, RefreshCw, Copy, ChevronDown, EyeOff, Eye, LayoutTemplate, Shirt } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 
@@ -34,6 +34,7 @@ export default function GenerateImagePro() {
   const [bgType, setBgType] = useState<"color" | "image" | null>(null);
   const [shadowMode, setShadowMode] = useState<"none" | "ai.soft" | "ai.hard" | "ai.floating">("ai.soft");
   const [textRemovalMode, setTextRemovalMode] = useState<"ai.artificial" | "ai.natural" | "ai.all">("ai.artificial");
+  const [openExampleIndex, setOpenExampleIndex] = useState<number | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -54,7 +55,7 @@ export default function GenerateImagePro() {
     {
       id: "ghost",
       label: "Manequim Fantasma",
-      icon: Ghost,
+      icon: Shirt,
       desc: "Efeito 3D para roupas",
       bg: "/antesxdepois/antesxdepois-manequin-fantasm-blusa-antes.jpg",
       examples: [
@@ -78,7 +79,7 @@ export default function GenerateImagePro() {
     {
       id: "flat",
       label: "Vista de Cima",
-      icon: Camera,
+      icon: Eye,
       desc: "Estilo Flat Lay estúdio",
       bg: "/antesxdepois/antesxdepois-vista-de-cima-antes.jpg",
       examples: [
@@ -90,7 +91,7 @@ export default function GenerateImagePro() {
     {
       id: "remove_bg",
       label: "Remover Fundo",
-      icon: Eraser,
+      icon: EyeOff,
       desc: "Remoção instantânea",
       bg: "/antesxdepois/antesxdepois-remover-fundo-antes.jpg",
       examples: [
@@ -102,7 +103,7 @@ export default function GenerateImagePro() {
     {
       id: "ai_background",
       label: "Cenário com IA",
-      icon: Camera,
+      icon: LayoutTemplate,
       desc: "Gere cenários únicos",
       bg: "/antesxdepois/antesxdepois-editar-com-ia-cafeteria-antes.jpg",
       examples: [
@@ -134,7 +135,7 @@ export default function GenerateImagePro() {
     {
       id: "text_removal",
       label: "Remover Texto",
-      icon: Eraser,
+      icon: RemoveFormatting,
       desc: "Limpeza de Marcas d'água",
       bg: "/antesxdepois/antesxdepois-remover-fundo-tenis-antes.jpg",
       examples: [
@@ -204,6 +205,11 @@ export default function GenerateImagePro() {
     { id: "adjustingclothing", label: "Ajustando", img: "/poses/pose-adjustingclothing.jpg" },
   ];
 
+  const editPromptExamples = [
+    { title: "Outro ângulo", prompt: "Create a new photograph of this exact same scene or setting with creative variations. Change the camera angle and viewpoint (e.g., frontal to 3/4 view or side view, high to low angle, wide to tight), adjust composition and framing, and optionally vary the lighting or time of day (morning, golden hour, blue hour, overcast, or dramatic shadows). Try creative approaches such as closer details, wider establishing shots, or alternative focal points. Keep the exact same physical location and environment so it remains clearly recognizable, with the same main subjects, key elements, style, and overall mood. If there's a person, change their pose, position, or activity. If there's a product, show it from a different angle or in different use. The result should feel like a fresh, creative variation taken in the same location during the same shoot, offering a distinctly different perspective while maintaining scene continuity." },
+    { title: "Apresentação do Produto", prompt: "Make it a professional lifestyle photoshoot with the provided object or subject as the focus of the scene. Ensure the image highlights what is unique about the object, with the goal of advertising it and showing how it impacts everyday life. The lighting should be perfectly set to create a natural and elegant atmosphere. The image should feature excellent composition and a refined mood, achieving the look of high-end lifestyle photography. Integrate a human presence or a subtle interaction with the object to enhance authenticity and visual appeal." }
+  ];
+
   const processImage = (file: File): Promise<string> => {
     return new Promise((resolve) => {
       const reader = new FileReader();
@@ -212,7 +218,7 @@ export default function GenerateImagePro() {
         img.onload = () => {
           const canvas = document.createElement('canvas');
           let { width, height } = img;
-          
+
           // Max size safety (4K) but maintaining aspect ratio
           const MAX_SIZE = 4096;
           if (width > MAX_SIZE || height > MAX_SIZE) {
@@ -249,7 +255,7 @@ export default function GenerateImagePro() {
       try {
         const optimized = await processImage(file);
         setOriginalImage(optimized);
-        
+
         const img = new Image();
         img.onload = () => {
           setDimensions({ w: img.width, h: img.height });
@@ -297,11 +303,13 @@ export default function GenerateImagePro() {
       } else if (mode === "ghost") {
         options['ghostMannequin.mode'] = 'ai.auto';
         if (ghostPrompt) options['ghostMannequin.prompt'] = ghostPrompt;
+        options['ghostMannequin.size'] = 'SQUARE_HD';
         options['removeBackground'] = false;
         options['shadow.mode'] = "ai.soft";
       } else if (mode === "edit") {
         options['editWithAI.mode'] = 'ai.auto';
         options['editWithAI.prompt'] = prompt || 'refine';
+        options['editWithAI.seed'] = 117879368;
         options['removeBackground'] = false;
       } else if (mode === "flat") {
         options['flatLay.mode'] = 'ai.auto';
@@ -465,7 +473,8 @@ export default function GenerateImagePro() {
         </Dialog>
 
         {activeStep === 2 && (
-          <div className="space-y-8 animate-in fade-in slide-in-from-top-4 duration-700">
+          <div className="max-w-6xl mx-auto space-y-8 animate-in fade-in slide-in-from-top-4 duration-700">
+            {/* Botão de Voltar */}
             <Button
               variant="ghost"
               onClick={() => { setActiveStep(1); setOriginalImage(null); setBgType(null); }}
@@ -475,247 +484,219 @@ export default function GenerateImagePro() {
               Voltar para Opções
             </Button>
 
-            {/* AREA SUPERIOR: PREVIEW DA FOTO ORIGINAL */}
-            <div className="flex flex-col items-center gap-6 pt-2">
-              {!originalImage ? (
-                <div
-                  onClick={() => fileInputRef.current?.click()}
-                  className="w-full max-w-lg h-[240px] border-4 border-dashed border-slate-100 bg-white rounded-[3.5rem] flex flex-col items-center justify-center cursor-pointer hover:bg-white hover:border-blue-600 hover:shadow-2xl transition-all group overflow-hidden relative"
-                >
-                  <div className="p-6 bg-slate-50 rounded-full group-hover:bg-[#0F182C] group-hover:scale-110 transition-all duration-500 shadow-sm">
-                    <Upload className="w-10 h-10 text-slate-300 group-hover:text-white" />
-                  </div>
-                  <h3 className="text-xl font-black text-[#0F182C] mt-6 tracking-tight uppercase">Upload da sua Foto</h3>
-                  <p className="text-[10px] font-bold text-slate-400 uppercase tracking-tighter">Arraste ou clique para selecionar</p>
-                  <input type="file" ref={fileInputRef} onChange={handleFileChange} className="hidden" accept="image/*" />
-                </div>
-              ) : (
-                <div className="w-full max-w-lg flex flex-col items-center gap-8 group/preview">
-                  <div className="relative aspect-square w-full max-w-[420px] bg-white rounded-[4rem] shadow-[0_50px_100px_-20px_rgba(15,24,44,0.1)] p-5 border border-slate-50/50 overflow-hidden text-center group-hover/preview:shadow-2xl transition-all duration-500">
-                    <img src={originalImage} className="w-full h-full object-contain rounded-[3rem]" />
-                    <button 
-                      onClick={() => { setOriginalImage(null); setBgType(null); }} 
-                      className="absolute top-8 right-8 w-12 h-12 bg-white/90 backdrop-blur-md text-red-500 rounded-2xl shadow-xl flex items-center justify-center hover:bg-red-500 hover:text-white hover:scale-110 active:scale-95 transition-all outline-none"
-                    >
-                      <X className="w-6 h-6" />
-                    </button>
-                    <div className="absolute inset-x-0 bottom-8">
-                       <span className="bg-black/40 backdrop-blur-md text-[8px] font-black text-white px-4 py-1.5 rounded-full uppercase tracking-[3px] border border-white/20">Foto Original Carregada</span>
-                    </div>
-                  </div>
-                  
-                  <Button
-                    onClick={handleGenerate}
-                    disabled={loading}
-                    className={cn(
-                      "h-20 w-80 rounded-full text-white text-lg font-black uppercase tracking-[5px] shadow-[0_20px_40px_-10px_rgba(37,99,235,0.4)] active:scale-95 transition-all group relative overflow-hidden",
-                      loading ? "bg-slate-800" : "bg-[#0F182C] hover:bg-blue-700 hover:shadow-blue-200"
-                    )}
-                  >
-                    {loading ? (
-                      <div className="flex items-center gap-3">
-                        <Loader2 className="w-6 h-6 animate-spin" />
-                        <span>PROCESSANDO...</span>
+            <div className="grid grid-cols-1 lg:grid-cols-[1fr_450px] gap-8 items-start">
+              {/* LADO ESQUERDO: PREVIEW DA FOTO */}
+              <div className="space-y-6 sticky top-24">
+                <div className="bg-white p-6 rounded-[3rem] shadow-[0_40px_80px_-15px_rgba(15,24,44,0.1)] border border-slate-50 relative overflow-hidden group">
+                  <div className="relative aspect-square w-full bg-slate-50 rounded-[2.5rem] overflow-hidden border border-slate-100/50">
+                    {!originalImage ? (
+                      <div
+                        onClick={() => fileInputRef.current?.click()}
+                        className="w-full h-full flex flex-col items-center justify-center cursor-pointer hover:bg-white transition-colors group"
+                      >
+                        <div className="p-6 bg-slate-100 rounded-full group-hover:bg-[#0F182C] group-hover:scale-110 transition-all duration-500 shadow-sm">
+                          <Upload className="w-10 h-10 text-slate-400 group-hover:text-white" />
+                        </div>
+                        <h3 className="text-sm font-black text-[#0F182C] mt-6 tracking-tight uppercase">Upload da Foto</h3>
+                        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-tighter">Arraste ou clique para selecionar</p>
+                        <input type="file" ref={fileInputRef} onChange={handleFileChange} className="hidden" accept="image/*" />
                       </div>
                     ) : (
-                      "INICIAR PRODUÇÃO"
+                      <>
+                        <img src={originalImage} className="w-full h-full object-contain" alt="Preview Original" />
+                        <button
+                          onClick={() => { setOriginalImage(null); setBgType(null); }}
+                          className="absolute top-6 right-6 w-10 h-10 bg-white/90 backdrop-blur-md text-red-500 rounded-2xl shadow-xl flex items-center justify-center hover:bg-red-500 hover:text-white transition-all active:scale-90 outline-none"
+                        >
+                          <X className="w-5 h-5" />
+                        </button>
+                        <div className="absolute inset-x-0 bottom-6 text-center">
+                          <span className="bg-black/40 backdrop-blur-md text-[8px] font-black text-white px-4 py-1.5 rounded-full uppercase tracking-[3px] border border-white/20">Foto Atual</span>
+                        </div>
+                      </>
                     )}
-                    <Sparkles className="absolute right-8 w-5 h-5 opacity-0 group-hover:opacity-100 group-hover:translate-x-2 transition-all" />
-                  </Button>
-                </div>
-              )}
-            </div>
+                  </div>
 
-            {/* CONFIGURAÇÕES ESPECÍFICAS DE CADA MODO */}
-            <div className="mt-12">
-              {mode === "virtual" && (
-                <div className="space-y-16 max-w-5xl mx-auto">
-                  <section className="space-y-6">
-                    <header className="flex justify-between items-end border-b-2 border-slate-100 pb-3">
-                      <h4 className="text-xs font-black uppercase tracking-[4px] text-[#0F182C]">1. Escolha o Modelo Principal</h4>
-                      <span className="text-[10px] font-bold text-slate-400">SELECIONADO: {virtualModel.model.toUpperCase()}</span>
-                    </header>
-                    <div className="flex gap-6 overflow-x-auto pb-6 snap-x scrollbar-hide px-2">
-                      {allModels.map(m => (
-                        <div
-                          key={m.id}
-                          onClick={() => setVirtualModel({ ...virtualModel, model: m.id })}
-                          className={cn(
-                            "flex-shrink-0 w-40 h-56 rounded-[3rem] overflow-hidden cursor-pointer snap-start border-4 transition-all relative block group/card",
-                            virtualModel.model === m.id ? "border-blue-600 shadow-2xl scale-105" : "border-white opacity-50 hover:opacity-100 shadow-md grayscale hover:grayscale-0"
-                          )}
-                        >
-                          <img src={m.img} className="w-full h-full object-cover transition-transform duration-700 group-hover/card:scale-110" />
-                          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 p-4">
-                            <span className="text-white text-[10px] font-black block text-center uppercase tracking-[2px]">{m.label}</span>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-
-                  <section className="space-y-6">
-                    <header className="flex justify-between items-end border-b-2 border-slate-100 pb-3">
-                      <h4 className="text-xs font-black uppercase tracking-[4px] text-[#0F182C]">2. Estilo de Pose</h4>
-                    </header>
-                    <div className="flex gap-6 overflow-x-auto pb-6 snap-x scrollbar-hide px-2">
-                      {allPoses.map(p => (
-                        <div
-                          key={p.id}
-                          onClick={() => setVirtualModel({ ...virtualModel, pose: p.id })}
-                          className={cn(
-                            "flex-shrink-0 w-36 h-36 rounded-[2.5rem] overflow-hidden cursor-pointer snap-start border-4 transition-all relative group",
-                            virtualModel.pose === p.id ? "border-blue-600 shadow-2xl scale-105" : "border-white opacity-50 hover:opacity-100 shadow-md"
-                          )}
-                        >
-                          <img src={p.img} className="w-full h-full object-cover" />
-                          <div className="absolute inset-0 bg-black/30 group-hover:bg-transparent transition-colors" />
-                          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 p-3">
-                            <span className="text-white text-[9px] font-black block text-center uppercase tracking-tighter">{p.label}</span>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-
-                  <section className="space-y-6">
-                    <header className="flex justify-between items-end border-b-2 border-slate-100 pb-3">
-                      <h4 className="text-xs font-black uppercase tracking-[4px] text-[#0F182C]">3. Ambiente & Cenário</h4>
-                    </header>
-                    <div className="flex gap-6 overflow-x-auto pb-6 snap-x scrollbar-hide px-2">
-                      {allScenes.map(c => (
-                        <div
-                          key={c.id}
-                          onClick={() => setVirtualModel({ ...virtualModel, scene: c.id })}
-                          className={cn(
-                            "flex-shrink-0 w-72 h-44 rounded-[3rem] overflow-hidden cursor-pointer snap-start border-4 transition-all relative group",
-                            virtualModel.scene === c.id ? "border-blue-600 shadow-2xl scale-105" : "border-white opacity-50 hover:opacity-100 shadow-md"
-                          )}
-                        >
-                          <img src={c.img} className="w-full h-full object-cover grayscale-[0.5] group-hover:grayscale-0 transition-all duration-700 hover:scale-110" />
-                          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 p-5">
-                            <span className="text-white text-[11px] font-black block text-center uppercase tracking-[5px]">{c.label}</span>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-                </div>
-              )}
-
-              {mode === "beautify" && (
-                <div className="space-y-12 max-w-2xl mx-auto">
-                  <section className="space-y-6">
-                    <header className="flex justify-between items-end border-b-2 border-slate-100 pb-3">
-                      <h4 className="text-xs font-black uppercase tracking-[4px] text-[#0F182C]">Tipo de Objeto</h4>
-                    </header>
-                    <div className="grid grid-cols-3 gap-6">
-                      {[
-                        { id: "ai.auto", label: "Automático" },
-                        { id: "ai.food", label: "Alimentos" },
-                        { id: "ai.car", label: "Veículos" }
-                      ].map(opt => (
-                        <div
-                          key={opt.id}
-                          onClick={() => setBeautifyMode(opt.id as any)}
-                          className={cn(
-                            "p-6 rounded-[2rem] border-4 text-center cursor-pointer transition-all uppercase font-black text-[11px] tracking-widest",
-                            beautifyMode === opt.id ? "border-blue-600 bg-blue-50 text-blue-600 shadow-xl" : "border-slate-50 bg-white text-slate-400 hover:border-slate-100 hover:text-slate-500"
-                          )}
-                        >
-                          {opt.label}
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-                </div>
-              )}
-
-              {mode === "static_background" && (
-                <div className="space-y-12 max-w-4xl mx-auto">
-                  <section className="space-y-12">
-                    <header className="flex flex-col items-center gap-6 border-b-2 border-slate-50 pb-10 text-center">
-                      <h4 className="text-sm font-black uppercase tracking-[6px] text-[#0F182C]">Ambiente do Produto</h4>
-                      
-                      {bgType === null ? (
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-8 w-full max-w-3xl mt-10 animate-in fade-in zoom-in duration-500">
-                          <div 
-                            onClick={() => setBgType("color")}
-                            className="group cursor-pointer bg-white border-4 border-slate-50 rounded-[4rem] p-12 hover:border-blue-600 hover:shadow-[0_40px_80px_-15px_rgba(37,99,235,0.15)] transition-all flex flex-col items-center gap-8 relative overflow-hidden"
-                          >
-                            <div className="w-24 h-24 bg-slate-50 rounded-[3rem] flex items-center justify-center group-hover:bg-blue-600 group-hover:scale-110 transition-all duration-500 shadow-sm">
-                              <div className="w-12 h-12 rounded-full bg-gradient-to-br from-red-400 via-emerald-400 to-amber-400 shadow-inner group-hover:shadow-white/20" />
-                            </div>
-                            <div className="text-center">
-                              <span className="text-xl font-black uppercase tracking-[4px] text-[#0F182C] block">Cor Sólida</span>
-                              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-2 block opacity-60">Visual Clean & Minimalista</span>
-                            </div>
-                            <div className="absolute top-0 right-0 p-8 opacity-5">
-                               <Sparkles className="w-20 h-20" />
-                            </div>
-                          </div>
-
-                          <div 
-                            onClick={() => setBgType("image")}
-                            className="group cursor-pointer bg-white border-4 border-slate-50 rounded-[4rem] p-12 hover:border-blue-600 hover:shadow-[0_40px_80px_-15px_rgba(15,24,44,0.15)] transition-all flex flex-col items-center gap-8 relative overflow-hidden"
-                          >
-                            <div className="w-24 h-24 bg-slate-50 rounded-[3rem] flex items-center justify-center group-hover:bg-[#0F182C] group-hover:scale-110 transition-all duration-500 shadow-sm">
-                              <ImageIcon className="w-12 h-12 text-slate-300 group-hover:text-white" />
-                            </div>
-                            <div className="text-center">
-                              <span className="text-xl font-black uppercase tracking-[4px] text-[#0F182C] block">Personalizar</span>
-                              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-2 block opacity-60">Escolher Foto de Fundo</span>
-                            </div>
-                            <div className="absolute top-0 right-0 p-8 opacity-5">
-                               <ImageIcon className="w-20 h-20" />
-                            </div>
-                          </div>
+                  {originalImage && (
+                    <Button
+                      onClick={handleGenerate}
+                      disabled={loading}
+                      className={cn(
+                        "w-full h-16 mt-8 rounded-2xl text-white font-black uppercase tracking-[3px] shadow-xl active:scale-95 transition-all group relative overflow-hidden",
+                        loading ? "bg-slate-800" : "bg-[#0F182C] hover:bg-blue-600 hover:shadow-blue-200"
+                      )}
+                    >
+                      {loading ? (
+                        <div className="flex items-center gap-3">
+                          <Loader2 className="w-5 h-5 animate-spin" />
+                          <span>PROCESSANDO...</span>
                         </div>
                       ) : (
-                        <div className="flex flex-col items-center gap-6 w-full animate-in slide-in-from-top-2 duration-500">
-                          <div className="flex bg-slate-100/80 backdrop-blur-md p-2 rounded-[2rem] gap-3 shadow-inner">
-                            <button
+                        <>
+                          <Sparkles className="w-5 h-5 mr-3" />
+                          <span>INICIAR PRODUÇÃO</span>
+                        </>
+                      )}
+                    </Button>
+                  )}
+                </div>
+
+                <div className="px-8 text-center lg:text-left">
+                  <p className="text-[9px] font-bold text-slate-400 uppercase tracking-[2px] leading-relaxed">
+                    Sua foto será enviada para o nosso núcleo de IA para processamento profissional.
+                    Mantenha as configurações originais para melhores resultados.
+                  </p>
+                </div>
+              </div>
+
+              {/* LADO DIREITO: CONFIGURADOR */}
+              <div className="space-y-6">
+                <div className="bg-white rounded-[3rem] p-8 lg:p-10 shadow-[0_40px_80px_-15px_rgba(15,24,44,0.1)] border border-slate-50 space-y-10 min-h-[500px]">
+                  <header>
+                    <h2 className="text-[10px] font-black uppercase tracking-[6px] text-blue-600 mb-2">Setup Profissional</h2>
+                    <h3 className="text-xl font-bold text-[#0F182C] flex items-center gap-3">
+                      Estúdio de Estilo
+                      <div className="px-2 py-1 bg-[#0F182C] rounded-md text-[8px] font-black text-white uppercase tracking-widest leading-none">{mode}</div>
+                    </h3>
+                  </header>
+
+                  <div className="space-y-10">
+                    {mode === "virtual" && (
+                      <div className="space-y-8 animate-in fade-in duration-500">
+                        <section className="space-y-4">
+                          <label className="text-[10px] font-black uppercase tracking-[3px] text-slate-400">1. Escolha o Modelo</label>
+                          <div className="flex gap-4 overflow-x-auto pb-4 scrollbar-hide -mx-2 px-2 snap-x">
+                            {allModels.map(m => (
+                              <div
+                                key={m.id}
+                                onClick={() => setVirtualModel({ ...virtualModel, model: m.id })}
+                                className={cn(
+                                  "flex-shrink-0 w-24 h-36 rounded-2xl overflow-hidden cursor-pointer snap-start border-2 transition-all relative block group/card shadow-sm",
+                                  virtualModel.model === m.id ? "border-blue-600 ring-4 ring-blue-50" : "border-white opacity-40 hover:opacity-100 grayscale hover:grayscale-0"
+                                )}
+                              >
+                                <img src={m.img} className="w-full h-full object-cover" />
+                                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 p-2 text-center">
+                                  <span className="text-white text-[8px] font-black uppercase">{m.label}</span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </section>
+
+                        <section className="space-y-4">
+                          <label className="text-[10px] font-black uppercase tracking-[3px] text-slate-400">2. Poses & Estilo</label>
+                          <div className="flex gap-4 overflow-x-auto pb-4 scrollbar-hide -mx-2 px-2 snap-x">
+                            {allPoses.map(p => (
+                              <div
+                                key={p.id}
+                                onClick={() => setVirtualModel({ ...virtualModel, pose: p.id })}
+                                className={cn(
+                                  "flex-shrink-0 w-20 h-20 rounded-2xl overflow-hidden cursor-pointer snap-start border-2 transition-all relative group shadow-sm",
+                                  virtualModel.pose === p.id ? "border-blue-600 ring-4 ring-blue-50" : "border-white opacity-40 hover:opacity-100"
+                                )}
+                              >
+                                <img src={p.img} className="w-full h-full object-cover" />
+                                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 p-2 text-center">
+                                  <span className="text-white text-[8px] font-black uppercase tracking-tighter">{p.label}</span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </section>
+
+                        <section className="space-y-4">
+                          <label className="text-[10px] font-black uppercase tracking-[3px] text-slate-400">3. Ambiente & Cenário</label>
+                          <div className="flex gap-4 overflow-x-auto pb-4 scrollbar-hide -mx-2 px-2 snap-x">
+                            {allScenes.map(c => (
+                              <div
+                                key={c.id}
+                                onClick={() => setVirtualModel({ ...virtualModel, scene: c.id })}
+                                className={cn(
+                                  "flex-shrink-0 w-40 h-24 rounded-2xl overflow-hidden cursor-pointer snap-start border-2 transition-all relative group shadow-sm",
+                                  virtualModel.scene === c.id ? "border-blue-600 ring-4 ring-blue-50" : "border-white opacity-40 hover:opacity-100"
+                                )}
+                              >
+                                <img src={c.img} className="w-full h-full object-cover" />
+                                <div className="absolute inset-0 bg-black/20 group-hover:bg-transparent" />
+                                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 p-2 text-center">
+                                  <span className="text-white text-[9px] font-black uppercase tracking-widest">{c.label}</span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </section>
+                      </div>
+                    )}
+
+                    {mode === "beautify" && (
+                      <div className="space-y-6 animate-in fade-in duration-500">
+                        <label className="text-[10px] font-black uppercase tracking-[3px] text-slate-400">Inteligência de Cor</label>
+                        <div className="grid grid-cols-1 gap-4">
+                          {[
+                            { id: "ai.auto", label: "RECURSO AUTOMÁTICO", desc: "A IA identifica seu produto" },
+                            { id: "ai.food", label: "PRODUÇÃO GASTRONÔMICA", desc: "Foco em alimentos e texturas" },
+                            { id: "ai.car", label: "AUTOMOTIVO PREMIUM", desc: "Foco em carrocerias e brilho" }
+                          ].map(opt => (
+                            <div
+                              key={opt.id}
+                              onClick={() => setBeautifyMode(opt.id as any)}
+                              className={cn(
+                                "p-6 rounded-2xl border-2 cursor-pointer transition-all flex flex-col gap-1 relative overflow-hidden group/opt",
+                                beautifyMode === opt.id ? "border-blue-600 bg-blue-50 shadow-sm" : "border-slate-50 bg-white hover:border-slate-200"
+                              )}
+                            >
+                              <span className={cn("font-black text-[11px] tracking-widest", beautifyMode === opt.id ? "text-blue-600" : "text-slate-500 group-hover/opt:text-[#0F182C]")}>{opt.label}</span>
+                              <span className="text-[9px] font-bold text-slate-400 uppercase tracking-tighter opacity-70">{opt.desc}</span>
+                              {beautifyMode === opt.id && <div className="absolute top-4 right-4 w-2 h-2 bg-blue-600 rounded-full animate-pulse" />}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {mode === "static_background" && (
+                      <div className="space-y-10 animate-in fade-in duration-500">
+                        <section className="space-y-6">
+                          <label className="text-[10px] font-black uppercase tracking-[3px] text-slate-400">Tipo do Fundo</label>
+                          <div className="grid grid-cols-2 gap-4">
+                            <div
                               onClick={() => setBgType("color")}
                               className={cn(
-                                "px-10 py-3.5 rounded-[1.5rem] text-[11px] font-black uppercase tracking-[2px] transition-all",
-                                bgType === "color" ? "bg-white text-[#0F182C] shadow-lg scale-[1.02]" : "text-slate-400 hover:text-slate-600"
+                                "group cursor-pointer p-6 rounded-[2rem] border-2 transition-all flex flex-col items-center gap-4 text-center",
+                                bgType === "color" ? "border-blue-600 bg-blue-50 shadow-md" : "border-slate-50 hover:border-slate-200 bg-white"
                               )}
                             >
-                              Cor Sólida
-                            </button>
-                            <button
+                              <div className="w-10 h-10 rounded-full bg-gradient-to-br from-red-400 via-emerald-400 to-amber-400 shadow-inner group-hover:scale-110 transition-transform" />
+                              <span className={cn("text-[9px] font-black uppercase tracking-[2px]", bgType === "color" ? "text-blue-600" : "text-slate-600")}>Cor Sólida</span>
+                            </div>
+
+                            <div
                               onClick={() => setBgType("image")}
                               className={cn(
-                                "px-10 py-3.5 rounded-[1.5rem] text-[11px] font-black uppercase tracking-[2px] transition-all",
-                                bgType === "image" ? "bg-white text-[#0F182C] shadow-lg scale-[1.02]" : "text-slate-400 hover:text-slate-600"
+                                "group cursor-pointer p-6 rounded-[2rem] border-2 transition-all flex flex-col items-center gap-4 text-center",
+                                bgType === "image" ? "border-blue-600 bg-blue-50 shadow-md" : "border-slate-50 hover:border-slate-200 bg-white"
                               )}
                             >
-                              Fundo Custom
-                            </button>
+                              <div className={cn("w-10 h-10 rounded-2xl flex items-center justify-center group-hover:scale-110 transition-transform", bgType === "image" ? "bg-blue-600" : "bg-slate-100")}>
+                                <ImageIcon className={cn("w-5 h-5", bgType === "image" ? "text-white" : "text-slate-300")} />
+                              </div>
+                              <span className={cn("text-[9px] font-black uppercase tracking-[2px]", bgType === "image" ? "text-blue-600" : "text-slate-600")}>Customizada</span>
+                            </div>
                           </div>
-                          <button 
-                            onClick={() => { setBgType(null); setBackgroundImage(null); }}
-                            className="text-[10px] font-black uppercase text-slate-300 hover:text-blue-600 tracking-[5px] transition-all flex items-center gap-2 group"
-                          >
-                            <ChevronRight className="w-4 h-4 rotate-180 group-hover:-translate-x-1 transition-transform" /> Voltar para o Início
-                          </button>
-                        </div>
-                      )}
-                    </header>
-                    
-                    {bgType !== null && (
-                      <div className="flex justify-center max-w-4xl mx-auto">
-                        {bgType === "color" ? (
-                          <div className="space-y-10 w-full animate-in fade-in slide-in-from-bottom-8 duration-700">
-                            <h5 className="text-[10px] font-black uppercase tracking-[5px] text-slate-300 text-center">Selecione uma Paleta Especial</h5>
-                            <div className="flex flex-wrap gap-5 justify-center">
+                        </section>
+
+                        {bgType === "color" && (
+                          <section className="space-y-6 animate-in fade-in slide-in-from-bottom-2 duration-500">
+                            <label className="text-[10px] font-black uppercase tracking-[3px] text-slate-400">Selecione a Paleta</label>
+                            <div className="flex flex-wrap gap-2.5">
                               {["#FFFFFF", "#F8F9FA", "#F0F0F0", "#E0E0E0", "#999999", "#333333", "#0F182C", "#FF4F58", "#00C389", "#1E90FF", "#FFB100", "#FF00FF"].map(color => (
                                 <button
                                   key={color}
                                   onClick={() => setBackgroundColor(color)}
                                   className={cn(
-                                    "w-16 h-16 rounded-[2rem] border-4 transition-all hover:scale-110 active:scale-95 shadow-md hover:shadow-xl",
-                                    backgroundColor === color ? "border-blue-600 scale-110 shadow-blue-100" : "border-white shadow-slate-100"
+                                    "w-9 h-9 rounded-xl border-2 transition-all hover:scale-110",
+                                    backgroundColor === color ? "border-blue-600 scale-110 shadow-lg ring-2 ring-blue-50" : "border-white shadow-sm"
                                   )}
                                   style={{ backgroundColor: color }}
                                 />
@@ -725,19 +706,19 @@ export default function GenerateImagePro() {
                                   type="color"
                                   value={backgroundColor}
                                   onChange={(e) => setBackgroundColor(e.target.value)}
-                                  className="w-16 h-16 rounded-[2rem] border-4 border-white shadow-md cursor-pointer hover:scale-110 transition-all opacity-0 absolute inset-0 z-10"
+                                  className="w-9 h-9 rounded-xl opacity-0 absolute inset-0 cursor-pointer z-10"
                                 />
-                                <div 
-                                  className="w-16 h-16 rounded-[2rem] border-4 border-white shadow-md flex items-center justify-center bg-gradient-to-br from-red-400 via-green-400 to-blue-400"
-                                >
-                                  <Sparkles className="w-8 h-8 text-white mix-blend-overlay" />
+                                <div className="w-9 h-9 rounded-xl border-2 border-slate-100 flex items-center justify-center bg-gradient-to-br from-red-400 via-green-400 to-blue-400">
+                                  <Sparkles className="w-4 h-4 text-white mix-blend-overlay" />
                                 </div>
                               </div>
                             </div>
-                          </div>
-                        ) : (
-                          <div className="space-y-10 w-full animate-in fade-in slide-in-from-bottom-8 duration-700">
-                            <h5 className="text-[10px] font-black uppercase tracking-[5px] text-slate-300 text-center">Arraste ou Selecione o Fundo</h5>
+                          </section>
+                        )}
+
+                        {bgType === "image" && (
+                          <section className="space-y-6 animate-in fade-in slide-in-from-bottom-2 duration-500">
+                            <label className="text-[10px] font-black uppercase tracking-[3px] text-slate-400">Upload do Cenário</label>
                             <div
                               onClick={() => {
                                 const input = document.createElement('input');
@@ -760,99 +741,117 @@ export default function GenerateImagePro() {
                                 input.click();
                               }}
                               className={cn(
-                                "w-full max-w-2xl mx-auto h-72 border-4 border-dashed rounded-[4rem] flex flex-col items-center justify-center cursor-pointer transition-all overflow-hidden relative group shadow-inner bg-slate-50/50",
-                                backgroundImage ? "border-blue-600 bg-blue-50/50" : "border-slate-100 hover:border-blue-300 hover:bg-white"
+                                "w-full h-32 border-4 border-dashed rounded-[2rem] flex flex-col items-center justify-center cursor-pointer transition-all overflow-hidden relative group/bg",
+                                backgroundImage ? "border-blue-600 bg-blue-50/20" : "border-slate-50 bg-slate-50/30"
                               )}
                             >
                               {backgroundImage ? (
                                 <>
-                                  <img src={backgroundImage} className="h-full w-full object-cover rounded-[3.5rem]" />
-                                  <div className="absolute inset-0 bg-[#0F182C]/60 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center backdrop-blur-sm">
-                                    <RefreshCw className="w-12 h-12 text-white animate-spin-slow mb-4" />
-                                    <span className="text-white text-[10px] font-extrabold uppercase tracking-widest">Trocar Fundo</span>
+                                  <img src={backgroundImage} className="w-full h-full object-cover" />
+                                  <div className="absolute inset-0 bg-black/50 opacity-0 group-hover/bg:opacity-100 transition-opacity flex items-center justify-center">
+                                    <span className="text-white text-[8px] font-black uppercase tracking-widest">Alterar Cenário</span>
                                   </div>
                                 </>
                               ) : (
                                 <>
-                                  <div className="w-20 h-20 bg-white rounded-[2.5rem] shadow-xl flex items-center justify-center mb-6 group-hover:bg-blue-600 group-hover:scale-110 transition-all duration-500">
-                                    <Upload className="w-10 h-10 text-slate-100 group-hover:text-white" />
-                                  </div>
-                                  <span className="text-[11px] font-black uppercase text-slate-300 tracking-[4px]">Vincular Foto de Fundo</span>
+                                  <Upload className="w-5 h-5 text-slate-300 mb-2" />
+                                  <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Selecionar Foto</span>
                                 </>
                               )}
                             </div>
-                            {backgroundImage && (
-                              <div className="flex justify-center">
-                                <button onClick={() => setBackgroundImage(null)} className="text-[10px] font-black uppercase text-red-400 hover:text-red-600 tracking-widest flex items-center gap-2 px-6 py-2 rounded-full hover:bg-red-50 transition-colors">
-                                  <X className="w-4 h-4" /> Remover Imagem
+                          </section>
+                        )}
+
+                        <section className="bg-blue-50/50 p-6 rounded-[2rem] border border-blue-100/50 flex items-start gap-4 shadow-sm">
+                          <Check className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />
+                          <div className="space-y-1 text-left">
+                            <p className="text-[10px] font-black uppercase tracking-[2px] text-blue-600">Sombra Realista Integrada</p>
+                            <p className="text-[9px] font-bold text-slate-400 uppercase tracking-tighter leading-snug">
+                              Motor <span className="text-blue-600 font-black">ai.soft</span> ativado para profundidade.
+                            </p>
+                          </div>
+                        </section>
+                      </div>
+                    )}
+
+                    {mode === "text_removal" && (
+                      <div className="space-y-6 animate-in fade-in duration-500">
+                        <label className="text-[10px] font-black uppercase tracking-[3px] text-slate-400">Tipo de Texto para Remover</label>
+                        <div className="grid grid-cols-1 gap-4">
+                          {[
+                            { id: "ai.artificial", label: "CONTEÚDO DIGITAL", desc: "Marcas d'água e logotipos" },
+                            { id: "ai.natural", label: "ELEMENTOS REAIS", desc: "Placas e letreiros físicos" },
+                            { id: "ai.all", label: "LIMPEZA COMPLETA", desc: "Remove todos os textos" }
+                          ].map(opt => (
+                            <div
+                              key={opt.id}
+                              onClick={() => setTextRemovalMode(opt.id as any)}
+                              className={cn(
+                                "p-6 rounded-2xl border-2 cursor-pointer transition-all flex flex-col gap-1 relative overflow-hidden group/opt",
+                                textRemovalMode === opt.id ? "border-blue-600 bg-blue-50 shadow-sm" : "border-slate-50 bg-white hover:border-slate-200"
+                              )}
+                            >
+                              <span className={cn("font-black text-[11px] tracking-widest", textRemovalMode === opt.id ? "text-blue-600" : "text-slate-500 group-hover/opt:text-[#0F182C]")}>{opt.label}</span>
+                              <span className="text-[9px] font-bold text-slate-400 uppercase tracking-tighter opacity-70">{opt.desc}</span>
+                              {textRemovalMode === opt.id && <div className="absolute top-4 right-4 w-2 h-2 bg-blue-600 rounded-full animate-pulse" />}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {(mode === "edit" || mode === "ghost" || mode === "ai_background") && (
+                      <div className="space-y-6 animate-in fade-in duration-500">
+                        <div className="flex flex-col items-center text-center gap-2">
+                          <label className="text-[10px] font-black uppercase tracking-[4px] text-slate-400">Instruções para o Estúdio IA</label>
+                          <p className="text-[9px] font-bold text-slate-300 uppercase tracking-tighter">Descreva detalhes do cenário ou iluminação</p>
+                        </div>
+                        <Textarea
+                          value={mode === "ghost" ? ghostPrompt : prompt}
+                          onChange={(e) => mode === "ghost" ? setGhostPrompt(e.target.value) : setPrompt(e.target.value)}
+                          placeholder={mode === "ai_background" ? "Ex: em uma mesa de café com luz matinal..." : "Instruções específicas para a IA..."}
+                          className="min-h-32 rounded-[2rem] border-slate-100 bg-slate-50/50 p-6 text-center text-sm font-bold placeholder:text-slate-200 focus-visible:ring-blue-600/20 transition-all resize-none"
+                        />
+
+                        {mode === "edit" && (
+                          <div className="space-y-3 pt-4">
+                            <label className="text-[10px] font-black uppercase tracking-[3px] text-slate-400 block text-center mb-2">Exemplos de Referência</label>
+                            {editPromptExamples.map((ex, i) => (
+                              <div key={i} className="bg-slate-50 border border-slate-100/50 rounded-2xl overflow-hidden transition-all">
+                                <button
+                                  onClick={() => setOpenExampleIndex(openExampleIndex === i ? null : i)}
+                                  className="w-full px-5 py-4 flex items-center justify-between hover:bg-slate-100/50 transition-colors"
+                                >
+                                  <span className="text-[11px] font-black text-slate-700 uppercase tracking-tight">{ex.title}</span>
+                                  <ChevronDown className={cn("w-4 h-4 text-slate-400 transition-transform", openExampleIndex === i && "rotate-180")} />
                                 </button>
+                                {openExampleIndex === i && (
+                                  <div className="px-5 pb-5 animate-in fade-in slide-in-from-top-2 duration-300">
+                                    <div className="bg-white p-4 rounded-xl border border-slate-100 relative group/prompt">
+                                      <p className="text-[10px] font-medium text-slate-500 leading-relaxed text-left pr-8">
+                                        {ex.prompt}
+                                      </p>
+                                      <button
+                                        onClick={() => {
+                                          navigator.clipboard.writeText(ex.prompt);
+                                          toast({ title: "Copiado!", description: "Prompt pronto para colar." });
+                                        }}
+                                        className="absolute top-3 right-3 p-1.5 bg-slate-50 text-blue-600 rounded-lg opacity-0 group-hover/prompt:opacity-100 transition-opacity hover:bg-[#0F182C] hover:text-white"
+                                      >
+                                        <Copy className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
                               </div>
-                            )}
+                            ))}
                           </div>
                         )}
                       </div>
                     )}
-                  </section>
-
-                  <section className="space-y-8 flex flex-col items-center bg-blue-50/30 p-12 rounded-[4rem] border border-blue-50 mx-auto max-w-4xl">
-                    <header className="flex flex-col items-center gap-2">
-                       <div className="w-14 h-14 bg-blue-600 rounded-2xl flex items-center justify-center shadow-lg shadow-blue-200 mb-4">
-                         <Check className="w-8 h-8 text-white" />
-                       </div>
-                       <h4 className="text-sm font-black uppercase tracking-[3px] text-blue-600">Sombra Realista Estúdio ATIVA</h4>
-                    </header>
-                    <div className="text-center max-w-md">
-                        <p className="text-xs text-slate-400 font-bold leading-relaxed">
-                          Utilizando o motor <span className="text-blue-600">ai.soft</span>. A sombra se adaptará automaticamente ao fundo escolhido para garantir profundidade comercial.
-                        </p>
-                    </div>
-                  </section>
-                </div>
-              )}
-
-              {mode === "text_removal" && (
-                <div className="space-y-12 max-w-2xl mx-auto">
-                  <section className="space-y-6">
-                    <header className="flex justify-between items-end border-b-2 border-slate-100 pb-3">
-                      <h4 className="text-xs font-black uppercase tracking-[4px] text-[#0F182C]">Tipo de Texto para Remover</h4>
-                    </header>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                      {[
-                        { id: "ai.artificial", label: "Artificial", desc: "Marcas, logos" },
-                        { id: "ai.natural", label: "Natural", desc: "Placas, murais" },
-                        { id: "ai.all", label: "Tudo", desc: "Ambos os tipos" }
-                      ].map(opt => (
-                        <div
-                          key={opt.id}
-                          onClick={() => setTextRemovalMode(opt.id as any)}
-                          className={cn(
-                            "p-6 rounded-[2rem] border-4 cursor-pointer transition-all flex flex-col items-center gap-2",
-                            textRemovalMode === opt.id ? "border-blue-600 bg-blue-50 text-blue-600 shadow-xl" : "border-slate-50 bg-white text-slate-400 hover:border-slate-100"
-                          )}
-                        >
-                          <span className="font-black text-[11px] uppercase tracking-widest">{opt.label}</span>
-                          <span className="text-[9px] font-bold opacity-60 uppercase">{opt.desc}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-                </div>
-              )}
-
-              {(mode === "edit" || mode === "ghost" || mode === "ai_background") && (
-                <div className="max-w-2xl mx-auto space-y-8 py-10 animate-in fade-in slide-in-from-bottom-5 duration-700">
-                  <div className="text-center space-y-2">
-                    <h4 className="text-xs font-black uppercase tracking-[8px] text-slate-300">Inteligencia Artificial</h4>
-                    <p className="text-sm font-bold text-slate-400">Refine o cenário com instruções detalhadas</p>
                   </div>
-                  <Textarea
-                    value={mode === "ghost" ? ghostPrompt : prompt}
-                    onChange={(e) => mode === "ghost" ? setGhostPrompt(e.target.value) : setPrompt(e.target.value)}
-                    placeholder={mode === "ai_background" ? "Ex: Em uma mesa de carvalho com luz suave de janela..." : "Descreva ajustes especiais para a IA..."}
-                    className="bg-white border-4 border-slate-100/50 h-52 rounded-[3.5rem] text-center p-12 text-xl focus-within:border-blue-400 shadow-2xl shadow-slate-100 font-bold placeholder:text-slate-200 transition-all outline-none"
-                  />
                 </div>
-              )}
+              </div>
             </div>
           </div>
         )}
