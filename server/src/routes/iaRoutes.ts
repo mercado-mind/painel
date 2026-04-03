@@ -33,7 +33,14 @@ router.post("/studio-processor", async (req, res) => {
         // Aplica as opções que vierem do frontend
         Object.entries(options).forEach(([key, value]) => {
             if (value !== undefined && value !== null) {
-                fd.append(key, String(value));
+                // Se for background.imageBase64, converte para buffer e anexa como background.imageFile
+                if (key === 'background.imageBase64') {
+                    const bgBase64Data = String(value).replace(/^data:image\/\w+;base64,/, "");
+                    const bgBuffer = Buffer.from(bgBase64Data, 'base64');
+                    fd.append('background.imageFile', bgBuffer, { filename: 'background.jpg' });
+                } else {
+                    fd.append(key, String(value));
+                }
             }
         });
 
@@ -51,9 +58,12 @@ router.post("/studio-processor", async (req, res) => {
         return res.json({ imageBase64: `data:image/png;base64,${resultB64}` });
 
     } catch (error: any) {
-        console.error("Erro no Proxy Photoroom:", error?.response?.data || error.message);
         const errorMsg = error?.response?.data ? String(Buffer.from(error.response.data)) : error.message;
-        return res.status(error?.response?.status || 500).json({ error: "Erro no Photoroom", details: errorMsg });
+        console.error("Erro no Proxy Photoroom (Interno):", errorMsg);
+        return res.status(error?.response?.status || 500).json({ 
+            error: "Erro na Imagem", 
+            details: "Não foi possível processar esta foto. Verifique o formato ou tente outra imagem." 
+        });
     }
 });
 
