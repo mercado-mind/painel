@@ -3,11 +3,12 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/components/ui/use-toast";
 import { Textarea } from "@/components/ui/textarea";
-import { Loader2, Sparkles, Wand2, Upload, RemoveFormatting, Send, ChevronRight, Check, Image as ImageIcon, Camera, Ghost, UserPlus, X, RefreshCw, Copy, ChevronDown, EyeOff, Eye, LayoutTemplate, Shirt, HelpCircle } from "lucide-react";
+import { Loader2, Sparkles, Wand2, Upload, RemoveFormatting, Send, ChevronRight, Check, Image as ImageIcon, Camera, Ghost, UserPlus, X, RefreshCw, Copy, ChevronDown, EyeOff, Eye, LayoutTemplate, Shirt, HelpCircle, FolderClosed } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { apiPost, apiGet } from "@/lib/api";
 
-const ENGINE_URL = 'http://localhost:3000/api/ia/studio-processor';
+const API_URL = import.meta.env.VITE_API_URL || "http://localhost:3000";
 
 type Mode = "edit" | "ghost" | "virtual" | "flat" | "remove_bg" | "ai_background" | "beautify" | "static_background" | "text_removal";
 
@@ -22,6 +23,8 @@ export default function GenerateImagePro() {
   const [dimensions, setDimensions] = useState<{ w: number, h: number } | null>(null);
   const [showPreviewModal, setShowPreviewModal] = useState(false);
   const [showHelpDialog, setShowHelpDialog] = useState(false);
+  const [showHistoryModal, setShowHistoryModal] = useState(false);
+  const [history, setHistory] = useState<any[]>([]);
   const [toolToPreview, setToolToPreview] = useState<any>(null);
   const [exampleIndex, setExampleIndex] = useState(0);
 
@@ -247,6 +250,19 @@ export default function GenerateImagePro() {
     }
   };
 
+  const fetchHistory = async () => {
+    try {
+      setLoading(true);
+      const data = await apiGet("/api/ia/history");
+      setHistory(data);
+      setShowHistoryModal(true);
+    } catch (err: any) {
+      toast({ title: "ERRO", description: "Falha ao carregar histórico", variant: "destructive" });
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleGenerate = async () => {
     if (!originalImage) return toast({ title: "Ops!", description: "Imagem ausente." });
     try {
@@ -283,13 +299,9 @@ export default function GenerateImagePro() {
         options['textRemoval.mode'] = textRemovalMode; options['removeBackground'] = false;
       }
 
-      const res = await fetch(ENGINE_URL, {
-        method: "POST", headers: { "Content-Type": "application/json", 'ngrok-skip-browser-warning': 'true' },
-        body: JSON.stringify({ imageBase64: originalImage, options })
-      });
-      if (!res.ok) { const errData = await res.json(); throw new Error(errData.details || "Erro no processamento"); }
-      const data = await res.json(); setProcessedImage(data.imageBase64); setActiveStep(3);
-    } catch (err: any) { toast({ title: "ERRO", variant: "destructive" }); } finally { setLoading(false); }
+      const data = await apiPost("/api/ia/studio-processor", { imageBase64: originalImage, options, mode });
+      setProcessedImage(data.imageBase64); setActiveStep(3);
+    } catch (err: any) { toast({ title: "ERRO", description: err.message, variant: "destructive" }); } finally { setLoading(false); }
   };
 
   const helpContent: Record<Mode, { title: string, explanation: string }> = {
@@ -308,7 +320,13 @@ export default function GenerateImagePro() {
     <div className="flex-1 flex flex-col animate-in fade-in duration-500">
       <div className="border-b bg-white sticky top-0 z-50 shadow-sm">
         <div className="px-4 py-3 md:px-6 md:py-4 flex items-center justify-between">
-          <h1 className="text-xl md:text-2xl font-bold text-slate-900">Estúdio Pro</h1>
+          <div className="flex items-center gap-4">
+            <h1 className="text-xl md:text-2xl font-bold text-slate-900">Estúdio Pro</h1>
+            <button onClick={fetchHistory} className="flex items-center gap-2 px-4 py-2 bg-slate-50 hover:bg-slate-100 rounded-2xl transition-all border border-slate-100 text-slate-500 hover:text-blue-600 group">
+              <FolderClosed className="w-5 h-5 group-hover:scale-110 transition-transform" />
+              <span className="text-[10px] font-black uppercase tracking-widest hidden md:block">Galeria</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -365,6 +383,38 @@ export default function GenerateImagePro() {
           </DialogContent>
         </Dialog>
 
+        <Dialog open={showHistoryModal} onOpenChange={setShowHistoryModal}>
+          <DialogContent className="max-w-5xl rounded-3xl p-0 bg-white border-none shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
+            <header className="p-8 border-b bg-slate-50/50 flex items-center justify-between">
+              <div>
+                <h2 className="text-xl font-black uppercase tracking-tight text-[#0F182C]">Galeria Estúdio Pro</h2>
+                <div className="h-1 w-12 bg-blue-600 rounded-full mt-2" />
+              </div>
+            </header>
+            <div className="flex-1 overflow-y-auto p-8 bg-white grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
+              {history.length > 0 ? history.map((item) => (
+                <div key={item.id} className="group relative aspect-square rounded-[2rem] overflow-hidden bg-slate-50 border border-slate-100 hover:border-blue-600 transition-all shadow-sm">
+                  <img src={`${API_URL}/api/ia/asset/${item.id}`} className="w-full h-full object-contain" />
+                  <div className="absolute inset-0 bg-[#0F182C]/80 opacity-0 group-hover:opacity-100 transition-all duration-300 flex flex-col items-center justify-center p-6 text-center backdrop-blur-sm">
+                    <div className="bg-blue-600 px-3 py-1 rounded-full text-[8px] font-black text-white uppercase tracking-widest mb-2">{item.mode}</div>
+                    <p className="text-[10px] font-medium text-white/90 line-clamp-3 mb-6 italic leading-relaxed">"{item.prompt || 'Sem instruções'}"</p>
+                    <div className="flex gap-3">
+                      <Button onClick={() => window.open(`${API_URL}/api/ia/asset/${item.id}`, '_blank')} size="icon" className="w-10 h-10 rounded-2xl bg-white text-[#0F182C] hover:bg-white/90 active:scale-95 transition-all"><ImageIcon className="w-5 h-5" /></Button>
+                      <Button onClick={() => { const a = document.createElement('a'); a.href = `${API_URL}/api/ia/asset/${item.id}`; a.download = `StudioPro_${item.id}.png`; a.click(); }} size="icon" className="w-10 h-10 rounded-2xl bg-blue-600 text-white hover:bg-blue-500 shadow-xl active:scale-95 transition-all"><Upload className="w-5 h-5" /></Button>
+                    </div>
+                  </div>
+                </div>
+              )) : (
+                <div className="col-span-full py-32 flex flex-col items-center text-slate-300">
+                  <div className="w-20 h-20 bg-slate-50 rounded-3xl flex items-center justify-center mb-6"><FolderClosed className="w-10 h-10 opacity-20" /></div>
+                  <p className="font-black uppercase tracking-[4px] text-xs">Vazio por enquanto</p>
+                  <p className="text-[10px] font-bold uppercase tracking-tight text-slate-400 mt-2">Suas criações aparecerão aqui</p>
+                </div>
+              )}
+            </div>
+          </DialogContent>
+        </Dialog>
+
         {activeStep === 2 && (
           <div className="max-w-6xl mx-auto space-y-8 animate-in fade-in slide-in-from-top-4 duration-700">
             <Button variant="ghost" onClick={() => { setActiveStep(1); setOriginalImage(null); setBgType(null); }} className="flex items-center gap-2 text-slate-400 font-black uppercase text-[10px] tracking-widest hover:text-[#0F182C] group"><div className="w-6 h-6 rounded-full bg-slate-100 flex items-center justify-center group-hover:bg-blue-600 group-hover:text-white transition-all">←</div>Voltar para Opções</Button>
@@ -376,7 +426,7 @@ export default function GenerateImagePro() {
                   <div className="flex flex-col h-full space-y-6">
                     <div className="bg-white p-6 rounded-[3rem] shadow-[0_40px_80px_-15px_rgba(15,24,44,0.1)] border border-slate-50 relative overflow-hidden group flex-1 flex flex-col">
                       {!hasConfig && (
-                        <button 
+                        <button
                           onClick={() => setShowHelpDialog(true)}
                           className="absolute top-8 left-8 z-10 w-10 h-10 bg-white/90 backdrop-blur-md rounded-2xl shadow-xl flex items-center justify-center text-blue-600 hover:bg-blue-600 hover:text-white transition-all active:scale-90"
                         >
@@ -402,7 +452,7 @@ export default function GenerateImagePro() {
                           <h2 className="text-[10px] font-black uppercase tracking-[6px] text-blue-600 mb-2">Setup Profissional</h2>
                           <h3 className="text-xl font-bold text-[#0F182C] flex items-center gap-3">Estúdio de Estilo<div className="px-2 py-1 bg-[#0F182C] rounded-md text-[8px] font-black text-white uppercase tracking-widest leading-none">{aiTools.find(t => t.id === mode)?.label || mode}</div></h3>
                         </div>
-                        <button 
+                        <button
                           onClick={() => setShowHelpDialog(true)}
                           className="w-10 h-10 bg-slate-50 rounded-2xl flex items-center justify-center text-slate-400 hover:bg-blue-600 hover:text-white transition-all active:scale-90"
                         >

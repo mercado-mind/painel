@@ -5,6 +5,8 @@ import path from "path";
 import axios from "axios";
 import FormData from "form-data";
 import Bottleneck from "bottleneck";
+import { supabase } from "../config/supabase";
+import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 
 const router = express.Router();
 
@@ -32,11 +34,12 @@ photoroomLimiter.on("queued", () => {
 });
 
 /**
- * Engine do Estúdio Pro (Proxy Discreto com Fila)
+ * Engine do Estúdio Pro (Proxy Discreto com Fila e Histórico)
  */
-router.post("/studio-processor", async (req, res) => {
+router.post("/studio-processor", authenticateUser as any, async (req: AuthenticatedRequest, res) => {
     try {
-        const { imageBase64, options = {} } = req.body;
+        const { imageBase64, options = {}, mode = "unknown" } = req.body;
+        const userId = req.user?.id;
 
         if (!imageBase64) {
             return res.status(400).json({ error: "Imagem ausente" });
@@ -79,6 +82,37 @@ router.post("/studio-processor", async (req, res) => {
             return Buffer.from(response.data, 'binary').toString('base64');
         });
 
+        // ☁️ SALVAR NO HISTÓRICO (Async para não travar o response)
+        if (userId && resultB64) {
+            (async () => {
+                try {
+                    const timestamp = Date.now();
+                    const filePath = `${userId}/${timestamp}.png`;
+                    const buffer = Buffer.from(resultB64, 'base64');
+
+                    const { error: uploadError } = await supabase.storage
+                        .from('studio-pro')
+                        .upload(filePath, buffer, { contentType: 'image/png', upsert: true });
+
+                    if (!uploadError) {
+                        const { data: { publicUrl } } = supabase.storage.from('studio-pro').getPublicUrl(filePath);
+                        
+                        await supabase.from('studio_pro_history').insert({
+                            user_id: userId,
+                            image_url: publicUrl,
+                            mode: mode,
+                            prompt: (options['editWithAI.prompt'] || options['background.prompt'] || options['ghostMannequin.prompt'] || '').slice(0, 500),
+                            metadata: options
+                        });
+                    } else {
+                        console.error("[History] Erro no upload:", uploadError.message);
+                    }
+                } catch (err) {
+                    console.error("[History] Erro ao salvar geração:", err);
+                }
+            })();
+        }
+
         return res.json({ imageBase64: `data:image/png;base64,${resultB64}` });
 
     } catch (error: any) {
@@ -97,6 +131,24 @@ router.post("/studio-processor", async (req, res) => {
             error: "Erro na Imagem", 
             details: "Não foi possível processar esta foto. Verifique o formato ou tente outra imagem." 
         });
+    }
+});
+
+router.get("/history", authenticateUser as any, async (req: AuthenticatedRequest, res) => {
+    try {
+        const userId = req.user?.id;
+        const { data, error } = await supabase
+            .from('studio_pro_history')
+            .select('*')
+            .eq('user_id', userId)
+            .order('created_at', { ascending: false })
+            .limit(50);
+
+        if (error) throw error;
+        return res.json(data);
+    } catch (error: any) {
+        console.error("Erro ao buscar histórico:", error.message);
+        return res.status(500).json({ error: "Erro ao buscar histórico." });
     }
 });
 
@@ -198,6 +250,32 @@ router.post("/generate-images", async (req, res) => {
     } catch (error: any) {
         console.error("Error generating images:", error?.response?.data || error.message);
         return res.status(500).json({ error: "Error generating images." });
+    }
+});
+
+router.get("/asset/:id", async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { data: record, error } = await supabase
+            .from('studio_pro_history')
+            .select('image_url')
+            .eq('id', id)
+            .single();
+
+        if (error || !record) return res.status(404).send("Imagem não encontrada");
+
+        const response = await axios({
+            url: record.image_url,
+            method: 'GET',
+            responseType: 'stream'
+        });
+
+        res.setHeader('Content-Type', response.headers['content-type'] || 'image/png');
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        response.data.pipe(res);
+    } catch (err: any) {
+        console.error("[AssetProxy] Erro:", err.message);
+        res.status(500).send("Erro ao processar imagem");
     }
 });
 
