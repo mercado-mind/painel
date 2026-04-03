@@ -4,6 +4,7 @@ import fs from "fs";
 import path from "path";
 import axios from "axios";
 import FormData from "form-data";
+import Bottleneck from "bottleneck";
 
 const router = express.Router();
 
@@ -13,7 +14,25 @@ const openaiImage = new OpenAI({ apiKey: process.env.OPENAI_KEY_IMAGE });
 const PHOTOROOM_KEY = process.env.PHOTOROOM_API_KEY || "sandbox_sk_pr_default_6f96dced58f3e76ea257d13f3033c4ced5337939";
 
 /**
- * Engine do Estúdio Pro (Proxy Discreto)
+ * 🔒 FILA DE PRODUÇÃO GLOBAL (Photoroom)
+ * Limite: 60 req/min (1 a cada 1s). 
+ * Usamos 1100ms por segurança.
+ */
+const photoroomLimiter = new Bottleneck({
+    minTime: 1100,
+    maxConcurrent: 1 // Processamento sequencial para garantir ordem e evitar 429
+});
+
+// Log de status da fila
+photoroomLimiter.on("queued", () => {
+    const stats = photoroomLimiter.counts();
+    if (stats.QUEUED > 0) {
+        console.log(`[QUEUE] Nova tarefa agendada. Aguardando processamento... (Fila: ${stats.QUEUED})`);
+    }
+});
+
+/**
+ * Engine do Estúdio Pro (Proxy Discreto com Fila)
  */
 router.post("/studio-processor", async (req, res) => {
     try {
@@ -23,43 +42,57 @@ router.post("/studio-processor", async (req, res) => {
             return res.status(400).json({ error: "Imagem ausente" });
         }
 
-        // Converte base64 para buffer para enviar no FormData
-        const base64Data = imageBase64.replace(/^data:image\/\w+;base64,/, "");
-        const buffer = Buffer.from(base64Data, 'base64');
+        // Enfileira a tarefa globalmente
+        const resultB64 = await photoroomLimiter.schedule(async () => {
+            console.log("[Photoroom] Iniciando processamento de imagem enfileirada...");
+            
+            // Converte base64 para buffer para enviar no FormData
+            const base64Data = imageBase64.replace(/^data:image\/\w+;base64,/, "");
+            const buffer = Buffer.from(base64Data, 'base64');
 
-        const fd = new FormData();
-        fd.append('imageFile', buffer, { filename: 'product.jpg' });
-        
-        // Aplica as opções que vierem do frontend
-        Object.entries(options).forEach(([key, value]) => {
-            if (value !== undefined && value !== null) {
-                // Se for background.imageBase64, converte para buffer e anexa como background.imageFile
-                if (key === 'background.imageBase64') {
-                    const bgBase64Data = String(value).replace(/^data:image\/\w+;base64,/, "");
-                    const bgBuffer = Buffer.from(bgBase64Data, 'base64');
-                    fd.append('background.imageFile', bgBuffer, { filename: 'background.jpg' });
-                } else {
-                    fd.append(key, String(value));
+            const fd = new FormData();
+            fd.append('imageFile', buffer, { filename: 'product.jpg' });
+            
+            // Aplica as opções que vierem do frontend
+            Object.entries(options).forEach(([key, value]) => {
+                if (value !== undefined && value !== null) {
+                    if (key === 'background.imageBase64') {
+                        const bgBase64Data = String(value).replace(/^data:image\/\w+;base64,/, "");
+                        const bgBuffer = Buffer.from(bgBase64Data, 'base64');
+                        fd.append('background.imageFile', bgBuffer, { filename: 'background.jpg' });
+                    } else {
+                        fd.append(key, String(value));
+                    }
                 }
-            }
+            });
+
+            const response = await axios.post("https://image-api.photoroom.com/v2/edit", fd, {
+                headers: {
+                    ...fd.getHeaders(),
+                    'x-api-key': PHOTOROOM_KEY,
+                    'pr-hd-background-removal': 'auto',
+                    'pr-ai-background-model-version': 'background-studio-beta-2025-03-17'
+                },
+                responseType: 'arraybuffer'
+            });
+
+            return Buffer.from(response.data, 'binary').toString('base64');
         });
 
-        const response = await axios.post("https://image-api.photoroom.com/v2/edit", fd, {
-            headers: {
-                ...fd.getHeaders(),
-                'x-api-key': PHOTOROOM_KEY,
-                'pr-hd-background-removal': 'auto',
-                'pr-ai-background-model-version': 'background-studio-beta-2025-03-17'
-            },
-            responseType: 'arraybuffer'
-        });
-
-        const resultB64 = Buffer.from(response.data, 'binary').toString('base64');
         return res.json({ imageBase64: `data:image/png;base64,${resultB64}` });
 
     } catch (error: any) {
         const errorMsg = error?.response?.data ? String(Buffer.from(error.response.data)) : error.message;
         console.error("Erro no Proxy Photoroom (Interno):", errorMsg);
+        
+        // Se for 429 mesmo com a fila, avisamos o usuário que o sistema está em alta demanda
+        if (error?.response?.status === 429) {
+            return res.status(429).json({
+                error: "Muitos pedidos",
+                details: "Nosso estúdio está em alta demanda. Sua imagem será processada em instantes, por favor tente novamente em 30 segundos."
+            });
+        }
+
         return res.status(error?.response?.status || 500).json({ 
             error: "Erro na Imagem", 
             details: "Não foi possível processar esta foto. Verifique o formato ou tente outra imagem." 
