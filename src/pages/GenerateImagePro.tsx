@@ -3,13 +3,13 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/components/ui/use-toast";
 import { Textarea } from "@/components/ui/textarea";
-import { Loader2, Sparkles, Upload, Eraser, Send, ChevronRight, Check, Image as ImageIcon, Camera, Ghost, UserPlus, X, RefreshCw } from "lucide-react";
+import { Loader2, Sparkles, Wand2, Upload, Eraser, Send, ChevronRight, Check, Image as ImageIcon, Camera, Ghost, UserPlus, X, RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 
 const ENGINE_URL = 'http://localhost:3000/api/ia/studio-processor';
 
-type Mode = "edit" | "ghost" | "virtual" | "flat" | "remove_bg" | "ai_background";
+type Mode = "edit" | "ghost" | "virtual" | "flat" | "remove_bg" | "ai_background" | "beautify";
 
 export default function GenerateImagePro() {
   const { toast } = useToast();
@@ -25,8 +25,9 @@ export default function GenerateImagePro() {
   const [exampleIndex, setExampleIndex] = useState(0);
 
   const [prompt, setPrompt] = useState("");
-  const [virtualModel, setVirtualModel] = useState({ pose: "random", scene: "random", model: "avery" });
   const [ghostPrompt, setGhostPrompt] = useState("");
+  const [beautifyMode, setBeautifyMode] = useState<"ai.auto" | "ai.food" | "ai.car">("ai.auto");
+  const [virtualModel, setVirtualModel] = useState({ pose: "random", scene: "random", model: "avery" });
   const [removeBg, setRemoveBg] = useState(true);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -101,6 +102,20 @@ export default function GenerateImagePro() {
       bg: "/antesxdepois/antesxdepois-editar-com-ia-cafeteria-antes.jpg",
       examples: [
         { before: "/antesxdepois/antesxdepois-editar-com-ia-cafeteria-antes.jpg", after: "/antesxdepois/antesxdepois-editar-com-ia-cafeteria-depois.jpg" }
+      ]
+    },
+    {
+      id: "beautify",
+      label: "Embelezador IA",
+      icon: Wand2,
+      desc: "Toque Final Estético",
+      bg: "/antesxdepois/antesxdepois-embelezar-esmalte-antes.jpg",
+      examples: [
+        { before: "/antesxdepois/antesxdepois-embelezar-esmalte-antes.jpg", after: "/antesxdepois/antesxdepois-embelezar-esmalte-depois.jpg" },
+        { before: "/antesxdepois/antesxdepois-embelezar-blusa-antes.jpg", after: "/antesxdepois/antesxdepois-embelezar-blusa-depois.jpg" },
+        { before: "/antesxdepois/antesxdepois-embelezar-comida-antes.jpg", after: "/antesxdepois/antesxdepois-embelezar-comida-depois.jpg" },
+
+
       ]
     },
   ] as const;
@@ -238,6 +253,10 @@ export default function GenerateImagePro() {
         options['background.expandPrompt.mode'] = 'ai.auto';
         options['background.seed'] = 117879368;
         options['removeBackground'] = true;
+      } else if (mode === "beautify") {
+        options['beautify.mode'] = beautifyMode;
+        options['beautify.seed'] = 117879368;
+        options['removeBackground'] = false;
       }
 
       const res = await fetch(ENGINE_URL, {
@@ -492,6 +511,34 @@ export default function GenerateImagePro() {
               </div>
             )}
 
+            {mode === "beautify" && (
+              <div className="space-y-8 max-w-2xl mx-auto">
+                <section className="space-y-4">
+                  <header className="flex justify-between items-end border-b-2 border-slate-50 pb-2">
+                    <h4 className="text-xs font-black uppercase tracking-[3px] text-[#0F182C]">Objetivo do Embelezamento</h4>
+                  </header>
+                  <div className="grid grid-cols-3 gap-4">
+                    {[
+                      { id: "ai.auto", label: "Automático" },
+                      { id: "ai.food", label: "Alimentos" },
+                      { id: "ai.car", label: "Veículos" }
+                    ].map(opt => (
+                      <div
+                        key={opt.id}
+                        onClick={() => setBeautifyMode(opt.id as any)}
+                        className={cn(
+                          "p-4 rounded-3xl border-4 text-center cursor-pointer transition-all uppercase font-black text-[10px] tracking-widest",
+                          beautifyMode === opt.id ? "border-blue-600 bg-blue-50 text-blue-600" : "border-slate-100 bg-white text-slate-400 hover:border-slate-200"
+                        )}
+                      >
+                        {opt.label}
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              </div>
+            )}
+
             {(mode === "edit" || mode === "ghost" || mode === "ai_background") && (
               <div className="max-w-2xl mx-auto space-y-6">
                 <h4 className="text-xs font-black uppercase tracking-[4px] text-slate-400 text-center">Refinamento Customizado</h4>
@@ -510,13 +557,21 @@ export default function GenerateImagePro() {
         {activeStep === 3 && (
           <div className="max-w-xl mx-auto space-y-8 animate-in zoom-in-95 duration-700">
             <div className="bg-white p-6 rounded-[3rem] shadow-[0_40px_80px_-15px_rgba(15,24,44,0.15)] border-b-[12px] border-slate-100 relative group">
-              <div className="aspect-square relative overflow-hidden rounded-[2.5rem] bg-white border border-slate-50">
-                {loading && (
-                  <div className="absolute inset-0 bg-white/70 backdrop-blur-md z-20 flex flex-col items-center justify-center">
-                    <Loader2 className="w-12 h-12 animate-spin text-blue-600 mb-4" />
-                  </div>
-                )}
-                <img src={processedImage || ''} className="w-full h-full object-contain" alt="Resultado Final" />
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
+                <div className="relative aspect-square overflow-hidden rounded-[2.5rem] bg-slate-50 border border-slate-100/50">
+                  <img src={originalImage || ''} className="w-full h-full object-contain" alt="Original" />
+                  <div className="absolute top-4 left-4 bg-black/40 backdrop-blur-md px-4 py-1.5 rounded-full text-[10px] font-black text-white uppercase tracking-widest border border-white/20">ANTES</div>
+                </div>
+
+                <div className="relative aspect-square overflow-hidden rounded-[2.5rem] bg-white border border-slate-50 ring-8 ring-blue-50/50">
+                  {loading && (
+                    <div className="absolute inset-0 bg-white/70 backdrop-blur-md z-20 flex flex-col items-center justify-center">
+                      <Loader2 className="w-12 h-12 animate-spin text-blue-600 mb-4" />
+                    </div>
+                  )}
+                  <img src={processedImage || ''} className="w-full h-full object-contain" alt="Resultado Final" />
+                  <div className="absolute top-4 left-4 bg-blue-600/60 backdrop-blur-md px-4 py-1.5 rounded-full text-[10px] font-black text-white uppercase tracking-widest border border-white/20">DEPOIS</div>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-8 px-2">
