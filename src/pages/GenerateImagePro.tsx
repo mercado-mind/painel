@@ -9,7 +9,7 @@ import { Dialog, DialogContent } from "@/components/ui/dialog";
 
 const ENGINE_URL = 'http://localhost:3000/api/ia/studio-processor';
 
-type Mode = "edit" | "ghost" | "virtual" | "flat" | "remove_bg" | "ai_background" | "beautify" | "static_background";
+type Mode = "edit" | "ghost" | "virtual" | "flat" | "remove_bg" | "ai_background" | "beautify" | "static_background" | "text_removal";
 
 export default function GenerateImagePro() {
   const { toast } = useToast();
@@ -33,6 +33,7 @@ export default function GenerateImagePro() {
   const [backgroundImage, setBackgroundImage] = useState<string | null>(null);
   const [bgType, setBgType] = useState<"color" | "image" | null>(null);
   const [shadowMode, setShadowMode] = useState<"none" | "ai.soft" | "ai.hard" | "ai.floating">("ai.soft");
+  const [textRemovalMode, setTextRemovalMode] = useState<"ai.artificial" | "ai.natural" | "ai.all">("ai.artificial");
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -126,6 +127,16 @@ export default function GenerateImagePro() {
       icon: ImageIcon,
       desc: "Cor sólida ou Imagem",
       bg: "/antesxdepois/antesxdepois-remover-fundo-tenis-depois.jpg",
+      examples: [
+        { before: "/antesxdepois/antesxdepois-remover-fundo-tenis-antes.jpg", after: "/antesxdepois/antesxdepois-remover-fundo-tenis-depois.jpg" }
+      ]
+    },
+    {
+      id: "text_removal",
+      label: "Remover Texto",
+      icon: Eraser,
+      desc: "Limpeza de Marcas d'água",
+      bg: "/antesxdepois/antesxdepois-remover-fundo-tenis-antes.jpg",
       examples: [
         { before: "/antesxdepois/antesxdepois-remover-fundo-tenis-antes.jpg", after: "/antesxdepois/antesxdepois-remover-fundo-tenis-depois.jpg" }
       ]
@@ -260,13 +271,12 @@ export default function GenerateImagePro() {
       setLoading(true);
 
       const options: any = {
-        removeBackground: mode === "remove_bg" || mode === "ai_background",
+        removeBackground: mode === "remove_bg" || mode === "ai_background" || mode === "static_background",
         padding: "0",
         scaling: "fit",
         horizontalAlignment: "center",
         verticalAlignment: "center",
         referenceBox: "originalImage",
-        "shadow.mode": "ai.soft"
       };
 
       const getRandom = (arr: any[]) => {
@@ -281,20 +291,14 @@ export default function GenerateImagePro() {
         options['virtualModel.pose'] = virtualModel.pose === 'random' ? getRandom(allPoses) : virtualModel.pose;
 
         // DETERMINAR O FORMATO BASEADO NA FOTO ORIGINAL
-        if (dimensions) {
-          const ratio = dimensions.h / dimensions.w;
-          if (ratio > 1.5) options['virtualModel.size'] = 'PORTRAIT_HD_16_9';
-          else if (ratio > 1.1) options['virtualModel.size'] = 'PORTRAIT_HD_4_3';
-          else options['virtualModel.size'] = 'SQUARE_HD';
-        } else {
-          options['virtualModel.size'] = 'SQUARE_HD';
-        }
-
+        options['virtualModel.size'] = dimensions && (dimensions.h / dimensions.w > 1.1) ? 'PORTRAIT_HD_4_3' : 'SQUARE_HD';
         options['removeBackground'] = false;
+        options['shadow.mode'] = "ai.soft";
       } else if (mode === "ghost") {
         options['ghostMannequin.mode'] = 'ai.auto';
         if (ghostPrompt) options['ghostMannequin.prompt'] = ghostPrompt;
         options['removeBackground'] = false;
+        options['shadow.mode'] = "ai.soft";
       } else if (mode === "edit") {
         options['editWithAI.mode'] = 'ai.auto';
         options['editWithAI.prompt'] = prompt || 'refine';
@@ -307,6 +311,7 @@ export default function GenerateImagePro() {
         options['background.expandPrompt.mode'] = 'ai.auto';
         options['background.seed'] = 117879368;
         options['removeBackground'] = true;
+        options['shadow.mode'] = "ai.soft";
       } else if (mode === "beautify") {
         options['beautify.mode'] = beautifyMode;
         options['beautify.seed'] = 117879368;
@@ -323,6 +328,10 @@ export default function GenerateImagePro() {
           delete options['background.imageBase64'];
         }
         options['shadow.mode'] = "ai.soft";
+      } else if (mode === "text_removal") {
+        options['textRemoval.mode'] = textRemovalMode;
+        options['removeBackground'] = false;
+        delete options['shadow.mode'];
       }
 
       const res = await fetch(ENGINE_URL, {
@@ -796,6 +805,35 @@ export default function GenerateImagePro() {
                         <p className="text-xs text-slate-400 font-bold leading-relaxed">
                           Utilizando o motor <span className="text-blue-600">ai.soft</span>. A sombra se adaptará automaticamente ao fundo escolhido para garantir profundidade comercial.
                         </p>
+                    </div>
+                  </section>
+                </div>
+              )}
+
+              {mode === "text_removal" && (
+                <div className="space-y-12 max-w-2xl mx-auto">
+                  <section className="space-y-6">
+                    <header className="flex justify-between items-end border-b-2 border-slate-100 pb-3">
+                      <h4 className="text-xs font-black uppercase tracking-[4px] text-[#0F182C]">Tipo de Texto para Remover</h4>
+                    </header>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                      {[
+                        { id: "ai.artificial", label: "Artificial", desc: "Marcas, logos" },
+                        { id: "ai.natural", label: "Natural", desc: "Placas, murais" },
+                        { id: "ai.all", label: "Tudo", desc: "Ambos os tipos" }
+                      ].map(opt => (
+                        <div
+                          key={opt.id}
+                          onClick={() => setTextRemovalMode(opt.id as any)}
+                          className={cn(
+                            "p-6 rounded-[2rem] border-4 cursor-pointer transition-all flex flex-col items-center gap-2",
+                            textRemovalMode === opt.id ? "border-blue-600 bg-blue-50 text-blue-600 shadow-xl" : "border-slate-50 bg-white text-slate-400 hover:border-slate-100"
+                          )}
+                        >
+                          <span className="font-black text-[11px] uppercase tracking-widest">{opt.label}</span>
+                          <span className="text-[9px] font-bold opacity-60 uppercase">{opt.desc}</span>
+                        </div>
+                      ))}
                     </div>
                   </section>
                 </div>
