@@ -77,6 +77,16 @@ import { WhiteLabelTaskDetailsDialog } from "@/components/WhiteLabelTaskDetailsD
 import { useWhiteLabelTasks } from "@/hooks/useWhiteLabelTasks";
 import { ChevronRight, Info } from "lucide-react";
 import { WhiteLabelFormBuilder } from "@/components/WhiteLabelFormBuilder";
+import { 
+    AlertDialog, 
+    AlertDialogAction, 
+    AlertDialogCancel, 
+    AlertDialogContent, 
+    AlertDialogDescription, 
+    AlertDialogFooter, 
+    AlertDialogHeader, 
+    AlertDialogTitle 
+} from "@/components/ui/alert-dialog";
 
 export default function WhiteLabelAdmin() {
   const { tab: urlTab } = useParams();
@@ -92,7 +102,7 @@ export default function WhiteLabelAdmin() {
   const { tasks: wlTasks, isLoading: wlLoading, updateStatus } = useWhiteLabelTasks();
 
   // Data for Ads and Metrics
-  const { selectedOwnerId } = useAccountSelection();
+  const { selectedOwnerId, setSelectedAccount } = useAccountSelection();
   const { data: accountsData, isLoading: accountsLoading } = useMLAccounts();
   const [listings, setListings] = useState<any[]>([]);
   const [pricingData, setPricingData] = useState<Record<string, any>>({});
@@ -127,6 +137,7 @@ export default function WhiteLabelAdmin() {
   });
 
   const [selectedTask, setSelectedTask] = useState<any>(null);
+  const [confirmAction, setConfirmAction] = useState<{ type: 'block' | 'delete', clientId: string, clientName?: string } | null>(null);
 
   useEffect(() => {
     loadLicenses();
@@ -220,26 +231,34 @@ export default function WhiteLabelAdmin() {
     setShowCreateDialog(true);
   };
 
-  const handleDeleteClient = async (clientId: string) => {
-    if (!window.confirm("Atenção! Esta ação é irreversível. Deseja realmente excluir este cliente e todos os seus dados vinculados?")) return;
-    try {
-      await apiDelete('/api/auth/delete-client', { owner_id: clientId });
-      toast({ title: "Excluído", description: "Cliente removido com sucesso." });
-      loadLicenses();
-    } catch (error: any) {
-      toast({ title: "Erro ao excluir", description: error.message || "Tente novamente mais tarde.", variant: "destructive" });
-    }
+  const handleDeleteClient = async (clientId: string, clientName: string) => {
+    setConfirmAction({ type: 'delete', clientId, clientName });
   };
 
-  const handleBlockClient = async (clientId: string) => {
-    if (!window.confirm("Deseja bloquear o acesso deste cliente temporariamente?")) return;
+  const handleBlockClient = async (clientId: string, clientName: string) => {
+    setConfirmAction({ type: 'block', clientId, clientName });
+  };
+
+  const handleConfirmAction = async () => {
+    if (!confirmAction) return;
+    const { type, clientId } = confirmAction;
+
     try {
-      await apiPut('/api/auth/update-client', { owner_id: clientId, is_active: false });
-      toast({ title: "Bloqueado", description: "Acesso bloqueado com sucesso." });
-      // Lógica local para atualizar listagem se is_active vier, senão só recarrega:
+      if (type === 'delete') {
+        await apiDelete('/api/auth/delete-client', { owner_id: clientId });
+        toast({ title: "Excluído", description: "Cliente removido com sucesso." });
+      } else {
+        await apiPut('/api/auth/update-client', { owner_id: clientId, is_active: false });
+        toast({ title: "Bloqueado", description: "Acesso bloqueado com sucesso." });
+      }
+      setConfirmAction(null);
       loadLicenses();
     } catch (error: any) {
-      toast({ title: "Erro", description: error.message || "Falha ao bloquear o cliente.", variant: "destructive" });
+      toast({
+        title: "Erro na operação",
+        description: error.message || "Tente novamente mais tarde.",
+        variant: "destructive"
+      });
     }
   };
 
@@ -305,12 +324,39 @@ export default function WhiteLabelAdmin() {
 
   const renderContent = () => {
     // Standard internal header for WL Admin sections
-    const SectionHeader = ({ title, actions }: { title: string; actions?: React.ReactNode }) => (
+    const SectionHeader = ({ title, actions, showAccountSelector }: { title: string; actions?: React.ReactNode; showAccountSelector?: boolean }) => (
       <div className="border-b bg-white sticky top-0 z-50 shadow-sm px-6 py-4 flex items-center justify-between">
         <div className="flex items-center gap-3">
           <h1 className="text-lg font-semibold text-slate-900">{title}</h1>
         </div>
         <div className="flex items-center gap-2">
+          {/* Seletor de Conta Mobile - Aparece apenas no mobile à direita e APENAS se showAccountSelector for true */}
+          {showAccountSelector && (
+            <div className="md:hidden min-w-[120px]">
+              <Select 
+                value={selectedOwnerId || "todos"} 
+                onValueChange={(val) => {
+                  if (val === "todos") setSelectedAccount(null);
+                  else {
+                    const acc = accountsData?.accounts.find(a => a.owner_id === val);
+                    setSelectedAccount(val, acc?.ml_user_id);
+                  }
+                }}
+              >
+                <SelectTrigger className="h-8 text-[11px] font-bold bg-slate-50 border-slate-200 rounded-lg">
+                  <SelectValue placeholder="Conta" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="todos">Todas</SelectItem>
+                  {accountsData?.accounts.map((acc: any) => (
+                    <SelectItem key={acc.owner_id} value={acc.owner_id} className="text-xs">
+                      {acc.client_name || acc.ml_user_data?.nickname || "Conta"}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
           {actions}
         </div>
       </div>
@@ -347,7 +393,7 @@ export default function WhiteLabelAdmin() {
 
         return (
           <div className="flex-1 flex flex-col bg-slate-50 min-h-screen">
-            <SectionHeader title="Visão Geral" />
+            <SectionHeader title="Visão Geral" showAccountSelector={true} />
             <div className="p-4 md:p-8 space-y-6">
               <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
                 <Card className="border-none shadow-sm bg-white hover:shadow-md transition-shadow">
@@ -800,14 +846,14 @@ export default function WhiteLabelAdmin() {
                                   </DropdownMenuItem>
                                   <DropdownMenuItem
                                     className="cursor-pointer gap-2 focus:bg-amber-50 focus:text-amber-700 p-2 rounded-xl text-amber-600 font-bold transition-colors"
-                                    onClick={() => handleBlockClient(client.id)}
+                                    onClick={() => handleBlockClient(client.id, client.name)}
                                   >
                                     <Ban className="h-4 w-4" /> Bloquear Acesso
                                   </DropdownMenuItem>
                                   <DropdownMenuSeparator className="bg-slate-100 my-1" />
                                   <DropdownMenuItem
                                     className="cursor-pointer gap-2 focus:bg-red-50 focus:text-red-700 p-2 rounded-xl text-red-600 font-bold transition-colors"
-                                    onClick={() => handleDeleteClient(client.id)}
+                                    onClick={() => handleDeleteClient(client.id, client.name)}
                                   >
                                     <Trash2 className="h-4 w-4" /> Excluir Cliente
                                   </DropdownMenuItem>
@@ -1092,10 +1138,70 @@ export default function WhiteLabelAdmin() {
     <div className="flex-1 flex flex-col min-h-screen bg-slate-50 overflow-hidden">
       {renderContent()}
 
+      {/* ALERT DIALOG DE CONFIRMAÇÃO (BLOQUEIO/EXCLUSÃO) */}
+      <AlertDialog open={!!confirmAction} onOpenChange={() => !creating && setConfirmAction(null)}>
+        <AlertDialogContent className="w-[92%] max-w-[400px] border-none rounded-3xl p-0 overflow-hidden shadow-2xl">
+          <div className={cn(
+            "p-6 text-white bg-gradient-to-br",
+            confirmAction?.type === 'delete' ? "from-red-600 to-red-700" : "from-amber-500 to-amber-600"
+          )}>
+            <div className="flex flex-col items-center text-center gap-4">
+              <div className="p-4 bg-white/20 rounded-2xl backdrop-blur-md">
+                {confirmAction?.type === 'delete' ? (
+                  <Trash2 className="h-8 w-8 text-white" />
+                ) : (
+                  <Ban className="h-8 w-8 text-white" />
+                )}
+              </div>
+              <div className="space-y-1">
+                <AlertDialogTitle className="text-xl font-black">
+                  {confirmAction?.type === 'delete' ? "Confirmar Exclusão?" : "Bloquear Acesso?"}
+                </AlertDialogTitle>
+                <AlertDialogDescription className="text-white/80 font-medium text-xs">
+                  Atenção ao realizar esta ação crítica no sistema.
+                </AlertDialogDescription>
+              </div>
+            </div>
+          </div>
+
+          <div className="p-6 bg-white space-y-4">
+            <p className="text-sm text-slate-600 text-center font-medium leading-relaxed">
+              Você está prestes a {confirmAction?.type === 'delete' ? 'excluir permanentemente' : 'bloquear o acesso de'} 
+              <br />
+              <strong className="text-slate-900">"{confirmAction?.clientName}"</strong>.
+              {confirmAction?.type === 'delete' && (
+                <span className="block mt-2 text-red-600 font-bold text-xs uppercase tracking-widest">Ação Irreversível</span>
+              )}
+            </p>
+
+            <div className="flex flex-col gap-2 pt-2">
+              <Button 
+                variant="destructive"
+                className={cn(
+                  "h-12 rounded-xl font-black text-sm shadow-lg transition-all",
+                  confirmAction?.type === 'delete' 
+                    ? "bg-red-600 hover:bg-red-700 shadow-red-200" 
+                    : "bg-amber-600 hover:bg-amber-700 shadow-amber-200"
+                )}
+                onClick={handleConfirmAction}
+                disabled={creating}
+              >
+                {confirmAction?.type === 'delete' ? "SIM, EXCLUIR CLIENTE" : "SIM, BLOQUEAR ACESSO"}
+              </Button>
+              <AlertDialogCancel asChild>
+                <Button variant="ghost" className="h-12 font-bold text-slate-400 hover:text-slate-600 hover:bg-slate-50 rounded-xl">
+                  CANCELAR AÇÃO
+                </Button>
+              </AlertDialogCancel>
+            </div>
+          </div>
+        </AlertDialogContent>
+      </AlertDialog>
+
       {/* NOVO CLIENTE DIALOG */}
       <Dialog open={showCreateDialog} onOpenChange={setShowCreateDialog}>
-        <DialogContent className="sm:max-w-[700px] p-0 border-none rounded-3xl shadow-2xl">
-          <div className="bg-[#124675] p-6 text-white shrink-0">
+        <DialogContent className="w-[94%] sm:max-w-[640px] p-0 border-none rounded-3xl shadow-2xl overflow-hidden">
+          <div className="bg-[#124675] p-5 md:p-6 text-white shrink-0">
             <div className="flex items-center gap-4">
               <div className="p-3 bg-white/10 rounded-2xl backdrop-blur-md">
                 <UserPlus className="h-7 w-7 text-white" />
@@ -1110,8 +1216,8 @@ export default function WhiteLabelAdmin() {
           </div>
 
           <form onSubmit={handleCreateClient}>
-            <div className="p-6 bg-white">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-start">
+            <div className="p-5 md:p-6 bg-white overflow-y-auto max-h-[70vh]">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5 md:gap-8 items-start">
 
                 {/* Lado Esquerdo - Dados do Usuário */}
                 <div className="space-y-5">
@@ -1121,7 +1227,7 @@ export default function WhiteLabelAdmin() {
                       <User className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                       <Input
                         id="create-name"
-                        className="pl-9 h-11 bg-slate-50 border-none rounded-xl font-medium text-sm"
+                        className="pl-9 h-10 bg-slate-50 border-none rounded-xl font-medium text-sm"
                         placeholder="Ex: João Silva"
                         value={formData.name}
                         onChange={(e) => setFormData({ ...formData, name: e.target.value })}
@@ -1136,7 +1242,7 @@ export default function WhiteLabelAdmin() {
                       <Input
                         id="create-email"
                         type="email"
-                        className="pl-9 h-11 bg-slate-50 border-none rounded-xl font-medium text-sm"
+                        className="pl-9 h-10 bg-slate-50 border-none rounded-xl font-medium text-sm"
                         placeholder="email@cliente.com"
                         value={formData.email}
                         onChange={(e) => setFormData({ ...formData, email: e.target.value })}
@@ -1152,7 +1258,7 @@ export default function WhiteLabelAdmin() {
                         <Input
                           id="create-password"
                           type="password"
-                          className="pl-9 h-11 bg-slate-50 border-none rounded-xl font-medium text-sm"
+                          className="pl-9 h-10 bg-slate-50 border-none rounded-xl font-medium text-sm"
                           placeholder="Senha"
                           value={formData.password}
                           onChange={(e) => setFormData({ ...formData, password: e.target.value })}
@@ -1246,10 +1352,10 @@ export default function WhiteLabelAdmin() {
               </div>
             </div>
 
-            <div className="p-6 pt-0 bg-white rounded-b-3xl shrink-0">
+            <div className="p-5 md:p-6 pt-0 bg-white rounded-b-3xl shrink-0">
               <Button
                 type="submit"
-                className="w-full h-12 bg-[#124675] hover:bg-[#124675]/90 text-white font-black text-sm rounded-xl shadow-lg shadow-[#124675]/20 group transition-all"
+                className="w-full h-11 bg-[#124675] hover:bg-[#124675]/90 text-white font-black text-sm rounded-xl shadow-lg shadow-[#124675]/20 group transition-all"
                 disabled={creating}
               >
                 {creating ? (

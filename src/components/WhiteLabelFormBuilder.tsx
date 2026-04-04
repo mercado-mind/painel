@@ -5,13 +5,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { 
-  Plus, 
-  Trash2, 
-  Settings2, 
-  FormInput, 
-  Type, 
-  ListChecks, 
+import {
+  Plus,
+  Trash2,
+  Settings2,
+  FormInput,
+  Type,
+  ListChecks,
   Paperclip,
   CheckCircle2,
   AlertCircle,
@@ -21,15 +21,15 @@ import {
 import { useWhiteLabelForms, WhiteLabelFormField, WhiteLabelForm } from "@/hooks/useWhiteLabelForms";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import { 
-  AlertDialog, 
-  AlertDialogAction, 
-  AlertDialogCancel, 
-  AlertDialogContent, 
-  AlertDialogDescription, 
-  AlertDialogFooter, 
-  AlertDialogHeader, 
-  AlertDialogTitle 
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle
 } from "@/components/ui/alert-dialog";
 
 export function WhiteLabelFormBuilder() {
@@ -37,7 +37,7 @@ export function WhiteLabelFormBuilder() {
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   const [editingFormId, setEditingFormId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  
+
   const [newForm, setNewForm] = useState({
     title: "",
     description: "",
@@ -84,7 +84,7 @@ export function WhiteLabelFormBuilder() {
 
   const handleSave = () => {
     if (!newForm.title) return;
-    
+
     // Limpeza de campos enum/checkbox (trim e remover vazios)
     const cleanedFields = newForm.fields.map(field => {
       if ((field.type === 'enum' || field.type === 'checkbox') && field.options) {
@@ -97,7 +97,7 @@ export function WhiteLabelFormBuilder() {
     });
 
     const payload = { ...newForm, fields: cleanedFields };
-    
+
     if (editingFormId) {
       updateForm({ id: editingFormId, ...payload }, {
         onSuccess: resetForm
@@ -113,12 +113,8 @@ export function WhiteLabelFormBuilder() {
 
   return (
     <div className="space-y-8">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-xl font-black text-slate-900">Formulários de Solicitação</h2>
-          <p className="text-sm text-slate-500 font-medium">Crie formulários específicos para seus clientes solicitarem demandas.</p>
-        </div>
-        <Button 
+      <div className="flex items-center justify-end">
+        <Button
           onClick={() => setShowCreateDialog(true)}
           className="bg-[#124675] hover:bg-[#124675]/90 text-white font-bold rounded-xl"
         >
@@ -131,17 +127,17 @@ export function WhiteLabelFormBuilder() {
           forms.map(form => (
             <Card key={form.id} className="border-none shadow-md bg-white hover:shadow-lg transition-all group relative">
               <div className="absolute top-4 right-4 opacity-0 group-hover:opacity-100 transition-opacity flex gap-2">
-                <Button 
-                  variant="ghost" 
-                  size="icon" 
+                <Button
+                  variant="ghost"
+                  size="icon"
                   className="text-slate-400 hover:text-blue-600 hover:bg-blue-50"
                   onClick={() => openEdit(form)}
                 >
                   <Pencil className="h-4 w-4" />
                 </Button>
-                <Button 
-                  variant="ghost" 
-                  size="icon" 
+                <Button
+                  variant="ghost"
+                  size="icon"
                   className="text-red-400 hover:text-red-600 hover:bg-red-50"
                   onClick={() => setDeletingId(form.id)}
                 >
@@ -187,13 +183,13 @@ export function WhiteLabelFormBuilder() {
             </DialogTitle>
             <DialogDescription className="text-blue-100/70 text-[10px] font-medium">Os campos abaixo serão solicitados ao seu cliente.</DialogDescription>
           </div>
-          
+
           <div className="p-4 space-y-4 max-h-[70vh] overflow-y-auto">
             <div className="space-y-3">
               <div className="space-y-1">
                 <Label className="text-[10px] font-black uppercase text-slate-400">Título da Demanda (Ex: Anúncio de Produto)</Label>
-                <Input 
-                  placeholder="Ex: Demanda Anúncio" 
+                <Input
+                  placeholder="Ex: Demanda Anúncio"
                   value={newForm.title}
                   onChange={e => setNewForm(p => ({ ...p, title: e.target.value }))}
                   className="bg-slate-50 border-none rounded-xl h-9"
@@ -201,8 +197,8 @@ export function WhiteLabelFormBuilder() {
               </div>
               <div className="space-y-1">
                 <Label className="text-[10px] font-black uppercase text-slate-400">Descrição/Instruções</Label>
-                <Textarea 
-                  placeholder="Explique ao cliente o que ele deve informar..." 
+                <Textarea
+                  placeholder="Explique ao cliente o que ele deve informar..."
                   value={newForm.description}
                   onChange={e => setNewForm(p => ({ ...p, description: e.target.value }))}
                   className="bg-slate-50 border-none rounded-xl resize-none h-20 text-xs"
@@ -213,10 +209,10 @@ export function WhiteLabelFormBuilder() {
             <div className="space-y-3 pt-3 border-t">
               <div className="flex items-center justify-between">
                 <h3 className="text-[10px] font-black text-slate-900 uppercase tracking-wider">Campos do Formulário</h3>
-                <Button 
-                  onClick={addField} 
-                  variant="outline" 
-                  size="sm" 
+                <Button
+                  onClick={addField}
+                  variant="outline"
+                  size="sm"
                   className="h-7 text-[10px] border-dashed border-slate-300 text-slate-500 hover:text-blue-600 hover:border-blue-400"
                 >
                   <Plus className="mr-1 h-3 w-3" /> ADICIONAR CAMPO
@@ -233,15 +229,15 @@ export function WhiteLabelFormBuilder() {
                   {newForm.fields.map((field, idx) => (
                     <div key={idx} className="flex flex-col gap-2 p-3 bg-slate-50 rounded-2xl group border border-transparent hover:border-slate-200 transition-all">
                       <div className="flex items-center gap-2">
-                        <Input 
-                          placeholder="Nome do Campo" 
+                        <Input
+                          placeholder="Nome do Campo"
                           value={field.name}
                           onChange={e => updateField(idx, { name: e.target.value })}
                           className="h-8 bg-white border-slate-200 flex-1 text-xs"
                         />
-                        <Button 
-                          variant="ghost" 
-                          size="icon" 
+                        <Button
+                          variant="ghost"
+                          size="icon"
                           className="text-slate-300 hover:text-red-500 h-8 w-8 shrink-0"
                           onClick={() => removeField(idx)}
                         >
@@ -249,8 +245,8 @@ export function WhiteLabelFormBuilder() {
                         </Button>
                       </div>
                       <div className="flex gap-2">
-                        <Select 
-                          value={field.type} 
+                        <Select
+                          value={field.type}
                           onValueChange={val => updateField(idx, { type: val as any, options: (val === 'enum' || val === 'checkbox') ? [] : undefined })}
                         >
                           <SelectTrigger className="h-7 text-[10px] bg-white w-[120px]">
@@ -264,9 +260,9 @@ export function WhiteLabelFormBuilder() {
                           </SelectContent>
                         </Select>
 
-                        <Button 
-                          variant="ghost" 
-                          size="sm" 
+                        <Button
+                          variant="ghost"
+                          size="sm"
                           onClick={() => updateField(idx, { required: !field.required })}
                           className={field.required ? "text-blue-600 bg-blue-50 h-7 text-[9px] font-bold" : "text-slate-400 h-7 text-[9px] font-bold"}
                         >
@@ -277,12 +273,12 @@ export function WhiteLabelFormBuilder() {
                       {(field.type === 'enum' || field.type === 'checkbox') && (
                         <div className="space-y-1 pt-1">
                           <Label className="text-[9px] font-bold text-slate-400 uppercase">Opções (Separadas por vírgula)</Label>
-                            <Input 
-                              placeholder="Opção 1,Opção 2"
-                              value={field.options?.join(",") || ""}
-                              onChange={e => updateField(idx, { options: e.target.value.split(",") })}
-                              className="h-7 text-[10px] bg-white border-slate-200"
-                            />
+                          <Input
+                            placeholder="Opção 1,Opção 2"
+                            value={field.options?.join(",") || ""}
+                            onChange={e => updateField(idx, { options: e.target.value.split(",") })}
+                            className="h-7 text-[10px] bg-white border-slate-200"
+                          />
                         </div>
                       )}
                     </div>
@@ -293,14 +289,14 @@ export function WhiteLabelFormBuilder() {
           </div>
 
           <div className="p-4 bg-slate-50 flex gap-2">
-            <Button 
-              variant="outline" 
+            <Button
+              variant="outline"
               className="flex-1 h-10 rounded-xl font-bold text-slate-500 text-xs"
               onClick={resetForm}
             >
               CANCELAR
             </Button>
-            <Button 
+            <Button
               className="flex-1 h-10 rounded-xl font-bold bg-[#124675] hover:bg-[#124675]/90 text-white text-xs"
               onClick={handleSave}
               disabled={isCreating || !newForm.title}
@@ -322,7 +318,7 @@ export function WhiteLabelFormBuilder() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel className="rounded-xl font-bold">CANCELAR</AlertDialogCancel>
-            <AlertDialogAction 
+            <AlertDialogAction
               onClick={() => {
                 if (deletingId) deleteForm(deletingId);
                 setDeletingId(null);

@@ -151,200 +151,203 @@ export default function Login() {
 
   return (
     <div className="auth-root">
-      {/* Orbs decorativos */}
-      <div className="auth-orb auth-orb-1" />
-      <div className="auth-orb auth-orb-2" />
+      {/* Lado Esquerdo / Topo (Mobile): GIF com fundo azul */}
+      <div className="auth-video-container">
+        <picture className="auth-picture">
+          <source
+            media="(max-width: 1024px)"
+            srcSet="https://mercadomind.com.br/tela-de-login/VENDA-mob.gif"
+          />
+          <img
+            src="https://mercadomind.com.br/tela-de-login/VENDA.gif"
+            alt="Mercado Mind Venda"
+            className="auth-gif"
+          />
+        </picture>
+      </div>
 
-      <div className="auth-card-wrapper">
-        {/* Logo */}
+      {/* Lado Direito: Formulário */}
+      <div className="auth-form-side">
+        {/* Lado Direito: Limpo e Branco conforme solicitado */}
+        <div className="auth-card-wrapper">
 
-
-        {/* Card */}
-        <div className="auth-card">
-          {view === "login" ? (
-            <>
-              <div className="auth-card-header">
-                <h1 className="auth-title">Bem-vindo de volta</h1>
-                <p className="auth-subtitle">Acesse seu painel agora.</p>
-              </div>
-
-              <form onSubmit={handleLogin} className="auth-form">
-                {/* Email */}
-                <div className="auth-field">
-                  <label className="auth-label">E-mail</label>
-                  <div className="auth-input-wrap">
-                    <Mail className="auth-icon" />
-                    <Input
-                      type="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="seu@email.com"
-                      className="auth-input auth-input-icon-left"
-                      required
-                    />
-                  </div>
+          <div className="auth-card">
+            {view === "login" ? (
+              <>
+                <div className="auth-card-header">
+                  <h1 className="auth-title">Bem-vindo de volta</h1>
+                  <p className="auth-subtitle">Acesse seu painel agora.</p>
                 </div>
 
-                {/* Senha */}
-                <div className="auth-field">
-                  <div className="auth-label-row">
-                    <label className="auth-label">Senha</label>
+                <form onSubmit={handleLogin} className="auth-form">
+                  <div className="auth-field">
+                    <label className="auth-label">E-mail</label>
+                    <div className="auth-input-wrap">
+                      <Mail className="auth-icon" />
+                      <Input
+                        type="email"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="seu@email.com"
+                        className="auth-input"
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  <div className="auth-field">
+                    <div className="auth-label-row">
+                      <label className="auth-label">Senha</label>
+                      <button
+                        type="button"
+                        onClick={() => navigate('/forgot-password')}
+                        className="auth-link"
+                      >
+                        Esqueci a senha
+                      </button>
+                    </div>
+                    <div className="auth-input-wrap">
+                      <Lock className="auth-icon" />
+                      <Input
+                        type={showPassword ? "text" : "password"}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="••••••••"
+                        className="auth-input"
+                        required
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="auth-eye"
+                      >
+                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <Button type="submit" disabled={loading} className="auth-btn-primary">
+                    {loading ? (
+                      <span className="auth-btn-loading">
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        {statusText}
+                      </span>
+                    ) : "Entrar na Plataforma"}
+                  </Button>
+
+                  <p className="auth-switch-text">
+                    Ainda não possui acesso?{" "}
                     <button
                       type="button"
-                      onClick={() => navigate('/forgot-password')}
-                      className="auth-link"
+                      onClick={() => { setView("register"); setPassword(""); }}
+                      className="auth-link auth-link-bold"
                     >
-                      Esqueci a senha
+                      Criar conta gratuita
                     </button>
-                  </div>
-                  <div className="auth-input-wrap">
-                    <Lock className="auth-icon" />
-                    <Input
-                      type={showPassword ? "text" : "password"}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="••••••••"
-                      className="auth-input auth-input-icon-both"
-                      required
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword(!showPassword)}
-                      className="auth-eye"
-                    >
-                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  </div>
-                </div>
-
-                <Button type="submit" disabled={loading} className="auth-btn-primary">
-                  {loading ? (
-                    <span className="auth-btn-loading">
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      {statusText}
-                    </span>
-                  ) : "Entrar na Plataforma"}
-                </Button>
-
-                <p className="auth-switch-text">
-                  Ainda não possui acesso?{" "}
+                  </p>
+                </form>
+              </>
+            ) : (
+              <>
+                <div className="auth-card-header">
                   <button
                     type="button"
-                    onClick={() => { setView("register"); setPassword(""); }}
-                    className="auth-link auth-link-bold"
+                    onClick={() => setView("login")}
+                    className="auth-back-btn"
                   >
-                    Criar conta gratuita
+                    <ArrowLeft className="h-4 w-4" /> Voltar
                   </button>
-                </p>
-              </form>
-            </>
-          ) : (
-            <>
-              <div className="auth-card-header">
-                <button
-                  type="button"
-                  onClick={() => setView("login")}
-                  className="auth-back-btn"
-                >
-                  <ArrowLeft className="h-4 w-4" /> Voltar
-                </button>
-                <h1 className="auth-title">Crie sua conta</h1>
-                <p className="auth-subtitle">Comece a escalar hoje.</p>
-              </div>
+                  <h1 className="auth-title">Crie sua conta</h1>
+                  <p className="auth-subtitle">Comece a escalar hoje.</p>
+                </div>
 
-              <form onSubmit={handleRegister} className="auth-form">
-                {/* Nome + Telefone */}
-                <div className="auth-grid-2">
+                <form onSubmit={handleRegister} className="auth-form">
+                  <div className="auth-grid-2">
+                    <div className="auth-field">
+                      <label className="auth-label">Nome Completo</label>
+                      <div className="auth-input-wrap">
+                        <User className="auth-icon" />
+                        <Input
+                          type="text"
+                          value={name}
+                          onChange={handleNameChange}
+                          placeholder="Pedro Henrique"
+                          className="auth-input"
+                          required
+                        />
+                      </div>
+                    </div>
+                    <div className="auth-field">
+                      <label className="auth-label">Telefone</label>
+                      <div className="auth-input-wrap">
+                        <Phone className="auth-icon" />
+                        <Input
+                          type="tel"
+                          value={phone}
+                          onChange={handlePhoneChange}
+                          placeholder="(00) 00000-0000"
+                          className="auth-input"
+                          required
+                        />
+                      </div>
+                    </div>
+                  </div>
+
                   <div className="auth-field">
-                    <label className="auth-label">Nome Completo</label>
+                    <label className="auth-label">E-mail</label>
                     <div className="auth-input-wrap">
-                      <User className="auth-icon" />
+                      <Mail className="auth-icon" />
                       <Input
-                        type="text"
-                        value={name}
-                        onChange={handleNameChange}
-                        placeholder="Pedro Henrique"
-                        className="auth-input auth-input-icon-left"
+                        type="email"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="exemplo@mercado.com"
+                        className="auth-input"
                         required
                       />
                     </div>
                   </div>
+
                   <div className="auth-field">
-                    <label className="auth-label">Telefone</label>
+                    <label className="auth-label">Senha de Acesso</label>
                     <div className="auth-input-wrap">
-                      <Phone className="auth-icon" />
+                      <Lock className="auth-icon" />
                       <Input
-                        type="tel"
-                        value={phone}
-                        onChange={handlePhoneChange}
-                        placeholder="(00) 00000-0000"
-                        className="auth-input auth-input-icon-left"
+                        type={showPassword ? "text" : "password"}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Mínimo 6 caracteres"
+                        className="auth-input"
                         required
+                        minLength={6}
                       />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="auth-eye"
+                      >
+                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
                     </div>
                   </div>
-                </div>
 
-                {/* Email */}
-                <div className="auth-field">
-                  <label className="auth-label">E-mail</label>
-                  <div className="auth-input-wrap">
-                    <Mail className="auth-icon" />
-                    <Input
-                      type="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="exemplo@mercado.com"
-                      className="auth-input auth-input-icon-left"
-                      required
-                    />
-                  </div>
-                </div>
+                  <Button type="submit" disabled={loading} className="auth-btn-primary auth-btn-blue">
+                    {loading ? (
+                      <span className="auth-btn-loading">
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        Criando conta...
+                      </span>
+                    ) : "Finalizar Cadastro"}
+                  </Button>
+                </form>
+              </>
+            )}
+          </div>
 
-                {/* Senha */}
-                <div className="auth-field">
-                  <label className="auth-label">Senha de Acesso</label>
-                  <div className="auth-input-wrap">
-                    <Lock className="auth-icon" />
-                    <Input
-                      type={showPassword ? "text" : "password"}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Mínimo 6 caracteres"
-                      className="auth-input auth-input-icon-both"
-                      required
-                      minLength={6}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword(!showPassword)}
-                      className="auth-eye"
-                    >
-                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  </div>
-                </div>
-
-                <Button type="submit" disabled={loading} className="auth-btn-primary auth-btn-blue">
-                  {loading ? (
-                    <span className="auth-btn-loading">
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      Criando conta...
-                    </span>
-                  ) : "Finalizar Cadastro"}
-                </Button>
-              </form>
-            </>
-          )}
+          <div className="auth-social-proof">
+            <span className="auth-social-text">+2 mil anúncios já cadastrados</span>
+          </div>
         </div>
-
-        {/* Social proof */}
-        <div className="auth-social-proof">
-
-          <span className="auth-social-text">+2 mil anúncios ja cadastrados</span>
-        </div>
-
-        <p className="auth-footer">© {new Date().getFullYear()} Mercado Mind. Todos os direitos reservados.</p>
       </div>
 
       <style>{`
@@ -352,316 +355,202 @@ export default function Login() {
         .auth-root {
           min-height: 100vh;
           width: 100%;
+          height: 100vh;
           display: flex;
-          align-items: center;
-          justify-content: center;
-          background-color: #0F182C;
+          background-color: #FFFFFF;
           position: relative;
           overflow: hidden;
-          font-family: 'Inter', system-ui, sans-serif;
-          padding: 24px 16px;
+          font-family: 'Manrope', system-ui, sans-serif;
           box-sizing: border-box;
         }
 
-        /* ── ORBS ── */
-        .auth-orb {
-          position: absolute;
-          border-radius: 50%;
-          filter: blur(100px);
-          pointer-events: none;
-          animation: orb-pulse 12s ease-in-out infinite;
+        /* ── LEFT/TOP SIDE (GIF + BLUE BG) ── */
+        .auth-video-container {
+          flex: 1.2;
+          position: relative;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          overflow: hidden;
+          background-color: #0c3154;
+          border-top-right-radius: 60px;
+          border-bottom-right-radius: 60px;
+          z-index: 11;
+          box-shadow: 15px 0 40px rgba(0,0,0,0.1);
         }
-        .auth-orb-1 {
-          width: 500px; height: 500px;
-          background: radial-gradient(circle, rgba(59,130,246,0.18) 0%, transparent 70%);
-          top: -15%; left: -10%;
+
+        .auth-picture, .auth-gif {
+          width: 100%;
+          height: 100%;
+          display: block;
         }
-        .auth-orb-2 {
-          width: 400px; height: 400px;
-          background: radial-gradient(circle, rgba(99,102,241,0.12) 0%, transparent 70%);
-          bottom: -10%; right: -10%;
-          animation-delay: -6s;
+        
+        .auth-gif {
+          object-fit: cover;
+          z-index: 1;
         }
-        @keyframes orb-pulse {
-          0%, 100% { opacity: 0.8; transform: scale(1); }
-          50% { opacity: 1; transform: scale(1.08); }
+
+
+        /* ── RIGHT/BOTTOM SIDE (FORM + WHITE BG) ── */
+        .auth-form-side {
+          flex: 1;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          position: relative;
+          padding: 40px;
+          z-index: 10;
+          background: #FFFFFF;
+        }
+
+        /* ── MOBILE ADAPTATION ── */
+        @media (max-width: 1024px) {
+          .auth-root {
+            flex-direction: column;
+            overflow-y: auto;
+            height: auto;
+            min-height: 100vh;
+            background-color: #0c3154;
+          }
+
+          .auth-video-container {
+            flex: none;
+            width: 100%;
+            height: 95vw; /* Escala proporcionalmente com a largura da tela */
+            background: transparent;
+            border-radius: 0;
+            box-shadow: none;
+            z-index: 1;
+            overflow: hidden;
+          }
+
+          .auth-picture {
+            display: block;
+            width: 100%;
+            height: 100%;
+            line-height: 0;
+          }
+
+          .auth-gif {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+            object-position: bottom; /* Personagens sempre grudados na base */
+            display: block;
+            vertical-align: bottom;
+          }
+
+          .auth-form-side {
+            flex: 1;
+            width: 100%;
+            padding: 40px 24px 60px;
+            border-top-left-radius: 40px;
+            border-top-right-radius: 40px;
+            background: #FFFFFF;
+            margin-top: -35vw; /* Proporcional: escala junto com o container do GIF */
+            position: relative;
+            z-index: 2;
+            min-height: 70vh;
+            box-sizing: border-box;
+          }
         }
 
         /* ── WRAPPER ── */
         .auth-card-wrapper {
           position: relative;
-          z-index: 10;
           width: 100%;
           max-width: 440px;
           display: flex;
           flex-direction: column;
           align-items: center;
-          gap: 20px;
-          animation: card-in 0.5s cubic-bezier(0.22,1,0.36,1) both;
+          gap: 32px;
+          animation: card-in 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
         }
         @keyframes card-in {
-          from { opacity: 0; transform: translateY(20px) scale(0.97); }
-          to { opacity: 1; transform: translateY(0) scale(1); }
-        }
-
-        /* ── LOGO ── */
-        .auth-logo-area {
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          gap: 10px;
-        }
-        .auth-logo-circle {
-          width: 56px; height: 56px;
-          background: rgba(255,255,255,0.08);
-          backdrop-filter: blur(10px);
-          border: 1px solid rgba(255,255,255,0.12);
-          border-radius: 16px;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          box-shadow: 0 8px 32px rgba(0,0,0,0.4);
-          overflow: hidden;
-          padding: 4px;
-        }
-        .auth-logo-img {
-          width: 100%; height: 100%;
-          object-fit: contain;
-          border-radius: 10px;
-        }
-        .auth-brand {
-          font-size: 1.25rem;
-          font-weight: 800;
-          color: #ffffff;
-          letter-spacing: -0.02em;
-        }
-        .auth-brand-accent {
-          color: #60a5fa;
+          from { opacity: 0; transform: translateX(20px); }
+          to { opacity: 1; transform: translateX(0); }
         }
 
         /* ── CARD ── */
         .auth-card {
           width: 100%;
-          background: rgba(255,255,255,0.04);
-          backdrop-filter: blur(20px);
-          border: 1px solid rgba(255,255,255,0.08);
-          border-radius: 24px;
-          padding: 32px 28px;
-          box-shadow: 0 24px 64px rgba(0,0,0,0.5);
-        }
-        @media (max-width: 400px) {
-          .auth-card { padding: 24px 20px; border-radius: 20px; }
+          background: transparent;
         }
 
-        /* ── HEADER ── */
-        .auth-card-header {
-          margin-bottom: 24px;
-        }
-        .auth-title {
-          font-size: 1.6rem;
-          font-weight: 800;
-          color: #f8fafc;
-          letter-spacing: -0.03em;
-          line-height: 1.2;
-          margin: 0 0 6px;
-        }
-        @media (max-width: 360px) {
-          .auth-title { font-size: 1.35rem; }
-        }
-        .auth-subtitle {
-          font-size: 0.875rem;
-          color: rgba(255,255,255,0.45);
-          font-weight: 500;
-          margin: 0;
-        }
-        .auth-back-btn {
-          display: inline-flex;
-          align-items: center;
-          gap: 6px;
-          font-size: 0.75rem;
-          color: rgba(255,255,255,0.4);
-          font-weight: 600;
-          background: none;
-          border: none;
-          cursor: pointer;
-          padding: 0;
-          margin-bottom: 14px;
-          transition: color 0.2s;
-        }
-        .auth-back-btn:hover { color: rgba(255,255,255,0.75); }
-
-        /* ── FORM ── */
-        .auth-form {
-          display: flex;
-          flex-direction: column;
-          gap: 16px;
-        }
-        .auth-grid-2 {
-          display: grid;
-          grid-template-columns: 1fr 1fr;
-          gap: 12px;
-        }
-        @media (max-width: 380px) {
-          .auth-grid-2 { grid-template-columns: 1fr; }
-        }
-
-        /* ── FIELD ── */
-        .auth-field {
-          display: flex;
-          flex-direction: column;
-          gap: 6px;
-        }
-        .auth-label {
-          font-size: 0.65rem;
-          font-weight: 700;
-          color: rgba(255,255,255,0.35);
-          text-transform: uppercase;
-          letter-spacing: 0.1em;
-        }
-        .auth-label-row {
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-        }
-
-        /* ── INPUT WRAP ── */
-        .auth-input-wrap {
-          position: relative;
-          display: flex;
-          align-items: center;
-        }
-        .auth-icon {
-          position: absolute;
-          left: 14px;
-          width: 16px; height: 16px;
-          color: rgba(255,255,255,0.25);
-          pointer-events: none;
-          z-index: 1;
-          flex-shrink: 0;
-        }
-        .auth-eye {
-          position: absolute;
-          right: 14px;
-          background: none;
-          border: none;
-          cursor: pointer;
-          color: rgba(255,255,255,0.3);
-          padding: 0;
+        .auth-logo-circle {
+          width: 64px; height: 64px;
+          background: #f3f4f6;
+          border: 1px solid #e5e7eb;
+          border-radius: 18px;
           display: flex;
           align-items: center;
           justify-content: center;
-          transition: color 0.2s;
+          overflow: hidden;
+          padding: 10px;
         }
-        .auth-eye:hover { color: rgba(255,255,255,0.65); }
+        .auth-logo-img { width: 100%; height: 100%; object-fit: contain; }
 
-        /* ── INPUT ── */
+        .auth-card-header { margin-bottom: 36px; }
+        .auth-title { font-size: 2rem; font-weight: 800; color: #111827; letter-spacing: -0.04em; margin: 0 0 10px; }
+        .auth-subtitle { font-size: 1rem; color: #6B7280; font-weight: 500; }
+
+        .auth-form { display: flex; flex-direction: column; gap: 24px; }
+        .auth-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+        .auth-field { display: flex; flex-direction: column; gap: 8px; }
+        .auth-label { font-size: 0.75rem; font-weight: 700; color: #374151; text-transform: uppercase; letter-spacing: 0.05em; }
+        .auth-label-row { display: flex; justify-content: space-between; align-items: center; }
+
+        .auth-input-wrap { position: relative; display: flex; align-items: center; }
+        .auth-icon { position: absolute; left: 16px; width: 18px; height: 18px; color: #9CA3AF; pointer-events: none; }
+        .auth-eye { position: absolute; right: 16px; background: none; border: none; cursor: pointer; color: #9CA3AF; padding: 0; }
+        
         .auth-input {
-          width: 100%;
-          height: 48px !important;
-          background: rgba(255,255,255,0.05) !important;
-          border: 1px solid rgba(255,255,255,0.08) !important;
-          border-radius: 12px !important;
-          color: #f8fafc !important;
-          font-size: 0.875rem !important;
-          font-weight: 500 !important;
-          transition: border-color 0.2s, background 0.2s, box-shadow 0.2s !important;
-          box-shadow: none !important;
-        }
-        .auth-input::placeholder {
-          color: rgba(255,255,255,0.2) !important;
+          width: 100%; height: 56px !important;
+          background: #F9FAFB !important;
+          border: 1px solid #E5E7EB !important;
+          border-radius: 14px !important;
+          color: #111827 !important; font-size: 1rem !important;
+          padding-left: 48px !important; transition: all 0.3s !important;
         }
         .auth-input:focus {
-          background: rgba(255,255,255,0.08) !important;
-          border-color: rgba(96,165,250,0.5) !important;
-          box-shadow: 0 0 0 3px rgba(59,130,246,0.12) !important;
-          outline: none !important;
+          background: #FFFFFF !important;
+          border-color: #0c3154 !important;
+          box-shadow: 0 0 0 4px rgba(12, 49, 84, 0.1) !important;
         }
-        .auth-input-icon-left { padding-left: 40px !important; }
-        .auth-input-icon-both { padding-left: 40px !important; padding-right: 40px !important; }
+        .auth-input::placeholder { color: #9CA3AF !important; }
 
-        /* ── BUTTONS ── */
         .auth-btn-primary {
-          width: 100%;
-          height: 50px !important;
-          border-radius: 12px !important;
-          font-size: 0.8rem !important;
-          font-weight: 700 !important;
-          letter-spacing: 0.08em !important;
-          text-transform: uppercase !important;
-          background: linear-gradient(135deg, #1e3a5f 0%, #1e40af 50%, #2563eb 100%) !important;
-          border: 1px solid rgba(96,165,250,0.2) !important;
-          color: #fff !important;
-          box-shadow: 0 4px 20px rgba(37,99,235,0.35) !important;
-          transition: all 0.2s !important;
-          cursor: pointer;
-          margin-top: 4px;
+          width: 100%; height: 56px !important;
+          border-radius: 14px !important;
+          font-size: 0.9rem !important; font-weight: 700 !important;
+          letter-spacing: 0.02em !important;
+          background: #0c3154 !important;
+          border: none !important; color: #fff !important;
+          box-shadow: 0 10px 20px rgba(12, 49, 84, 0.2) !important;
+          transition: all 0.3s !important; cursor: pointer; margin-top: 12px;
         }
         .auth-btn-primary:hover:not(:disabled) {
-          background: linear-gradient(135deg, #1e40af 0%, #2563eb 50%, #3b82f6 100%) !important;
-          box-shadow: 0 6px 28px rgba(37,99,235,0.5) !important;
-          transform: translateY(-1px);
-        }
-        .auth-btn-primary:active:not(:disabled) { transform: scale(0.98) !important; }
-        .auth-btn-primary:disabled { opacity: 0.6 !important; cursor: not-allowed !important; }
-        .auth-btn-loading {
-          display: flex; align-items: center; gap: 8px; justify-content: center;
+          transform: translateY(-2px);
+          box-shadow: 0 15px 30px rgba(12, 49, 84, 0.3) !important;
+          filter: brightness(1.1);
         }
 
-        /* ── LINKS ── */
-        .auth-link {
-          font-size: 0.75rem;
-          color: #60a5fa;
-          font-weight: 600;
-          background: none;
-          border: none;
-          cursor: pointer;
-          padding: 0;
-          transition: color 0.2s;
-          text-decoration: none;
+        .auth-btn-blue {
+          background: #0c3154 !important;
+          box-shadow: 0 10px 20px rgba(12, 49, 84, 0.2) !important;
         }
-        .auth-link:hover { color: #93c5fd; }
+        .auth-btn-blue:hover:not(:disabled) {
+           background: #111827 !important;
+           filter: brightness(1.2);
+        }
+
+        .auth-link { font-size: 0.85rem; color: #0c3154; font-weight: 600; background: none; border: none; cursor: pointer; }
+        .auth-switch-text { font-size: 0.95rem; color: #4B5563; text-align: center; }
         .auth-link-bold { font-weight: 700; }
 
-        .auth-switch-text {
-          font-size: 0.8rem;
-          color: rgba(255,255,255,0.4);
-          text-align: center;
-          margin: 0;
-          font-weight: 500;
-        }
-
-        /* ── SOCIAL PROOF ── */
-        .auth-social-proof {
-          display: flex;
-          align-items: center;
-          gap: 10px;
-        }
-        .auth-avatars {
-          display: flex;
-        }
-        .auth-avatar {
-          width: 28px; height: 28px;
-          border-radius: 50%;
-          border: 2px solid #0F182C;
-          object-fit: cover;
-          margin-left: -8px;
-        }
-        .auth-avatar:first-child { margin-left: 0; }
-        .auth-social-text {
-          font-size: 0.7rem;
-          color: rgba(255,255,255,0.3);
-          font-weight: 600;
-          text-transform: uppercase;
-          letter-spacing: 0.08em;
-        }
-
-        /* ── FOOTER ── */
-        .auth-footer {
-          font-size: 0.65rem;
-          color: rgba(255,255,255,0.2);
-          text-align: center;
-          margin: 0;
-        }
+        .auth-social-proof { color: #9CA3AF; font-weight: 600; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.1em; }
+        .auth-back-btn { display: flex; align-items: center; gap: 8px; font-size: 0.85rem; color: #6B7280; border: none; background: none; cursor: pointer; margin-bottom: 24px; transition: color 0.2s; }
+        .auth-back-btn:hover { color: #0c3154; }
       `}</style>
     </div>
   );

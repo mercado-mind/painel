@@ -94,10 +94,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <SidebarProvider>
             <div className={cn(
                 "flex min-h-screen w-full bg-slate-50",
-                isCliente(role) && "pb-24' md:pb-0" // Space for mobile nav
+                (isCliente(role) || role === 'aluno_white_label') && "pb-24 md:pb-0" // Space for mobile nav
             )}>
-                {/* Hide sidebar on mobile for clients */}
-                <div className={cn(isCliente(role) && "hidden md:block")}>
+                {/* Hide sidebar on mobile for clients and white label alunos */}
+                <div className={cn((isCliente(role) || role === 'aluno_white_label') && "hidden md:block")}>
                     <AppSidebar />
                 </div>
                 
@@ -106,17 +106,17 @@ export function Layout({ children }: { children: React.ReactNode }) {
                         <div className="px-6 pt-6">
                             <GlobalAnnouncements />
                         </div>
-                        <div className={cn(isCliente(role) && "pb-24 md:pb-0")}>
+                        <div className={cn((isCliente(role) || role === 'aluno_white_label') && "pb-24 md:pb-0")}>
                             {children}
                         </div>
                     </main>
                 </div>
 
-                {isCliente(role) && <MobileNav />}
+                {(isCliente(role) || role === 'aluno_white_label') && <MobileNav />}
             </div>
 
             {/* Global style to hide SidebarTrigger on mobile for clients */}
-            {isCliente(role) && (
+            {(isCliente(role) || role === 'aluno_white_label') && (
                 <style dangerouslySetInnerHTML={{ __html: `
                     @media (max-width: 768px) {
                         [data-sidebar="trigger"] { display: none !important; }
