@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { CheckCircle, XCircle, Loader2 } from "lucide-react";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from "@/components/ui/card";
+import { CheckCircle, XCircle, Loader2, ArrowLeft } from "lucide-react";
+import { Button } from "@/components/ui/button";
 
 export default function Obrigado() {
   const [searchParams] = useSearchParams();
@@ -83,7 +84,19 @@ export default function Obrigado() {
                   : "Aguarde um momento..."}
           </p>
         </CardContent>
+        {authStatus !== "processing" && (
+          <CardFooter className="flex justify-center pb-8 pt-2">
+            <Button 
+                onClick={() => window.location.href = '/'}
+                className="font-bold bg-slate-900 text-white hover:bg-slate-800 rounded-xl"
+            >
+              <ArrowLeft className="w-4 h-4 mr-2" />
+              Voltar ao Painel
+            </Button>
+          </CardFooter>
+        )}
       </Card>
+
     </div>
   );
 }

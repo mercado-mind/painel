@@ -10,6 +10,7 @@ interface MLTokenAccount {
     access_token: string;
     refresh_token: string;
     expires_at: string;
+    refresh_fail_count?: number;
 }
 
 export class MLTokenService {
@@ -175,21 +176,17 @@ export class MLTokenService {
                 const encryptedAccess = encrypt(newAccessToken);
                 const encryptedRefresh = encrypt(newRefreshToken);
 
-                // 4. Atualizar no banco
-                const { error } = await supabase
+                // 4. SUCESSO: Atualizamos o banco com o novo token e RESETAMOS o contador de falhas
+                await supabase
                     .from('ml_tokens')
-                    .update({
+                    .update({ 
                         access_token: encryptedAccess,
                         refresh_token: encryptedRefresh,
                         expires_at: newExpiresAt.toISOString(),
-                        updated_at: new Date().toISOString()
+                        updated_at: new Date().toISOString(),
+                        refresh_fail_count: 0 // Resetamos em caso de sucesso
                     })
                     .eq('id', account.id);
-
-                if (error) {
-                    console.error("Erro ao salvar novos tokens:", error);
-                    throw error;
-                }
 
                 return newAccessToken;
             } catch (error: unknown) {
@@ -197,13 +194,37 @@ export class MLTokenService {
                 const errorDetail = axiosError.response?.data || axiosError.message;
                 console.error("Erro ao renovar token ML:", errorDetail);
                 
-                // LOG CRÍTICO
-                logSystemEvent('error', `Falha na renovação automática de token ML para conta ${account.ml_user_id}`, {
-                    owner_id: account.owner_id,
-                    error: errorDetail
-                });
+                // 5. TRATAMENTO DE FALHA E RETENTATIVAS
+                const { data: currentAccount } = await supabase
+                    .from('ml_tokens')
+                    .select('refresh_fail_count')
+                    .eq('id', account.id)
+                    .single();
 
-                throw new Error("Falha ao renovar token do Mercado Livre. Conecte sua conta novamente.");
+                const currentCount = currentAccount?.refresh_fail_count || 0;
+                const nextCount = Math.min(3, currentCount + 1);
+
+                // Se já bateu 3, não faz nada (o alerta já deve estar na tela)
+                if (currentCount >= 3) {
+                     throw new Error("Integração Mercado Livre desconectada. Por favor, reconecte sua conta.");
+                }
+
+                await supabase
+                    .from('ml_tokens')
+                    .update({ 
+                        refresh_fail_count: nextCount 
+                    })
+                    .eq('id', account.id);
+
+                if (nextCount >= 3) {
+                    logSystemEvent('error', `Integração ML (${account.ml_user_id}) atingiu o limite de 3 falhas de refresh. Requer reconexão manual.`, {
+                        owner_id: account.owner_id,
+                        reason: errorDetail
+                    });
+                    throw new Error("Sua conexão com o Mercado Livre expirou. Por favor, reconecte sua conta.");
+                }
+
+                throw error;
             } finally {
                 // Remove o lock e a promessa local após concluir
                 await redis.del(lockKey).catch(() => {});

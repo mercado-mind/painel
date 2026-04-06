@@ -47,7 +47,8 @@ import {
     MoreVertical,
     AlertTriangle,
     CheckCircle2,
-    FileText
+    FileText,
+    AlertCircle
 } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -76,11 +77,13 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
     });
 
     const [selectedCampaign, setSelectedCampaign] = useState<string | null>(null);
-    
+
     // Check if account is actually connected
     const { data: accountsData } = useMLAccounts();
     const currentAccount = accountsData?.accounts?.find(a => a.owner_id === ownerId);
-    const isConnected = !!currentAccount;
+    const isConnected = !!(currentAccount?.ml_user_id) && (currentAccount?.refresh_fail_count || 0) < 3;
+    const needsReconnect = !!(currentAccount?.ml_user_id) && (currentAccount?.refresh_fail_count || 0) >= 3;
+    const neverConnected = !currentAccount?.ml_user_id;
     const isSaasClient = currentAccount?.role === 'cliente_saas';
 
     // Using new Cache Hooks
@@ -298,6 +301,42 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
 
     return (
         <div className="space-y-8 animate-in fade-in duration-500">
+            {needsReconnect && (
+                <div className="bg-orange-50 border-orange-200 text-orange-800 p-4 rounded-2xl border mb-6 flex flex-col md:flex-row items-center justify-between gap-4">
+                    <div className="flex items-center gap-3">
+                        <AlertCircle className="h-6 w-6 text-orange-600" />
+                        <div>
+                            <h3 className="font-black text-xs uppercase tracking-widest">Atenção: Integração Expirada</h3>
+                            <p className="text-sm font-medium mt-1">Perdemos o acesso à sua conta do Mercado Livre. As métricas não poderão ser carregadas até que você reconecte sua conta.</p>
+                        </div>
+                    </div>
+                    <Button
+                        onClick={() => window.location.href = '/autorizar-ml'}
+                        className="bg-orange-600 hover:bg-orange-700 text-white font-bold whitespace-nowrap"
+                    >
+                        Reconectar Conta
+                    </Button>
+                </div>
+            )}
+
+            {neverConnected && (
+                <div className="bg-blue-50 border-blue-200 text-blue-800 p-4 rounded-2xl border mb-6 flex flex-col md:flex-row items-center justify-between gap-4">
+                    <div className="flex items-center gap-3">
+                        <AlertCircle className="h-6 w-6 text-blue-600" />
+                        <div>
+                            <h3 className="font-black text-xs uppercase tracking-widest">Conecte sua Conta</h3>
+                            <p className="text-sm font-medium mt-1">Parece que você ainda não vinculou seu Mercado Livre. Conecte agora para visualizar suas métricas!</p>
+                        </div>
+                    </div>
+                    <Button
+                        onClick={() => window.location.href = '/autorizar-ml'}
+                        className="bg-blue-600 hover:bg-blue-700 text-white font-bold whitespace-nowrap"
+                    >
+                        Vincular Mercado Livre
+                    </Button>
+                </div>
+            )}
+
             {/* Header / Date Filter */}
             <div className="rounded-xl border bg-card text-card-foreground shadow-sm p-4">
                 <div className="flex flex-col md:flex-row items-center justify-between gap-4">

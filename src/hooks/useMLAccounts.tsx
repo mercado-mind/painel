@@ -9,6 +9,11 @@ interface MLAccount {
   client_name?: string | null;
   tax_rate?: number | null;
   role?: string;
+  refresh_fail_count?: number;
+  contract_value?: number;
+  format_contrat?: string;
+  data_inicio?: string;
+  data_conclusao?: string;
 }
 
 interface AccountsResponse {

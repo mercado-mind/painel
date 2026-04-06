@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import {
@@ -58,6 +58,7 @@ import {
   DropdownMenuSeparator
 } from "@/components/ui/dropdown-menu";
 import { SidebarTrigger } from "@/components/ui/sidebar";
+import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 import { AnunciosPromocoes } from "@/components/AnunciosPromocoes";
@@ -153,6 +154,10 @@ export default function WhiteLabelAdmin() {
     limitDate.setDate(now.getDate() - days);
     return date >= limitDate && date <= now;
   };
+
+  const filteredClients = useMemo(() => 
+    myClients.filter(c => isWithinRange(c.data_inicio || c.created_at)),
+  [myClients, dateFilter, customRange]);
 
   const filteredWlTasks = wlTasks?.filter(task => {
     const matchesStatus = filterStatus === "todos" || task.status === filterStatus;
@@ -435,8 +440,7 @@ export default function WhiteLabelAdmin() {
         const totalMensal = myClients.filter(c => c.format_contrat !== 'contrato').length;
         const totalContrato = myClients.filter(c => c.format_contrat === 'contrato').length;
 
-        // PERIOD PERFORMANCE (For revenue and tasks)
-        const filteredClients = myClients.filter(c => isWithinRange(c.data_inicio || c.created_at));
+        // PERIOD PERFORMANCE (Calculated via outer filteredClients)
 
         const sixtyDaysFromNow = new Date();
         sixtyDaysFromNow.setDate(sixtyDaysFromNow.getDate() + 60);
@@ -462,6 +466,24 @@ export default function WhiteLabelAdmin() {
           <div className="flex-1 flex flex-col bg-slate-50 min-h-screen">
             <SectionHeader title="Visão Geral" showAccountSelector={true} showDateFilter={true} />
             <div className="p-4 md:p-8 space-y-6">
+              
+              {/* Alerta de Contas Desconectadas */}
+              {myClients.some(c => !c.has_ml_connected) && (
+                <Alert className="bg-orange-50 border-orange-200 text-orange-800 rounded-2xl animate-in fade-in slide-in-from-top-2">
+                  <AlertCircle className="h-5 w-5 text-orange-600" />
+                  <AlertTitle className="font-black text-xs uppercase tracking-widest">Atenção na Integração</AlertTitle>
+                  <AlertDescription className="text-sm font-medium">
+                    Existem {myClients.filter(c => !c.has_ml_connected).length} clientes com a integração do Mercado Livre pendente ou expirada. 
+                    <button 
+                      onClick={() => navigate("/admin/white-label/licenses")}
+                      className="ml-2 underline font-bold hover:text-orange-700"
+                    >
+                      Ver detalhes
+                    </button>
+                  </AlertDescription>
+                </Alert>
+              )}
+
               <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
                 <Card className="border-none shadow-sm bg-white hover:shadow-md transition-shadow">
                   <CardContent className="p-6">

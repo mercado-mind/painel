@@ -141,6 +141,7 @@ export class AuthController {
                     refresh_token: encryptedRefresh,
                     expires_at: expiresAt.toISOString(),
                     ml_user_data: userData,
+                    refresh_fail_count: 0, // Reset manual
                     updated_at: new Date().toISOString()
                 }).eq("id", existingToken.id);
             } else {
@@ -151,6 +152,7 @@ export class AuthController {
                     refresh_token: encryptedRefresh,
                     expires_at: expiresAt.toISOString(),
                     ml_user_data: userData,
+                    refresh_fail_count: 0, // Novo registro começa em 0
                     updated_at: new Date().toISOString()
                 });
             }
@@ -869,7 +871,7 @@ export class AuthController {
             const clientIds = clients.map(c => c.user_id);
             const { data: mlTokens } = await supabase
                 .from('ml_tokens')
-                .select('owner_id, ml_user_id, contract_value, format_contrat, data_inicio, data_conclusao')
+                .select('owner_id, ml_user_id, contract_value, format_contrat, data_inicio, data_conclusao, refresh_fail_count')
                 .in('owner_id', clientIds);
 
             const results = (clients || []).map(c => {
@@ -877,12 +879,15 @@ export class AuthController {
                  const currentTokens = (mlTokens || []) as any[];
                  const authUser = currentUsers.find(u => u.id === c.user_id);
                  const clientToken = currentTokens.find(t => t.owner_id === c.user_id);
+                 const failCount = clientToken?.refresh_fail_count || 0;
+
                  return {
                      id: c.user_id,
                      name: c.user_name || 'Sem nome',
                      email: authUser?.email || '',
                      created_at: c.created_at,
-                     has_ml_connected: !!(clientToken?.ml_user_id), // if they connected ML, this is set
+                     has_ml_connected: !!(clientToken?.ml_user_id) && failCount < 3,
+                     refresh_fail_count: failCount,
                      ml_user_id: clientToken?.ml_user_id,
                      contract_value: clientToken?.contract_value || 0,
                      format_contrat: clientToken?.format_contrat || 'N/A',
