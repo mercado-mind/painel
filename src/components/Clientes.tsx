@@ -327,7 +327,8 @@ export function Clientes() {
     );
   }
 
-  if (loading) {
+  // We only show the full-page loader if it's the very first time loading (empty clients)
+  if (loading && clients.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center h-[500px] space-y-4">
         <Loader2 className="h-12 w-12 animate-spin text-primary" />

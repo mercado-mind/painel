@@ -20,7 +20,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Loader2, Eye, EyeOff } from "lucide-react";
+import { Loader2, Eye, EyeOff, Copy, UserCheck, Check } from "lucide-react";
 
 interface CreateClientDialogProps {
   open: boolean;
@@ -34,12 +34,17 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
   const [showPassword, setShowPassword] = useState(false);
   const [accounts, setAccounts] = useState<any[]>([]);
   const [folders, setFolders] = useState<Array<{ id: string; name: string }>>([]);
+  const [createdCredentials, setCreatedCredentials] = useState<{email:string, password:string}|null>(null);
+
+  const copyToClipboard = (text: string) => {
+    navigator.clipboard.writeText(text);
+    toast({ title: "Copiado!", description: "Dado copiado para a área de transferência." });
+  };
 
   const [formData, setFormData] = useState({
     name: "",
     email: "",
     password: "",
-    linkedAccount: "",
     listId: "",
     reunioes: "0",
     anuncios: "0",
@@ -100,15 +105,6 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
       return;
     }
 
-    if (!formData.linkedAccount) {
-      toast({
-        title: "Erro",
-        description: "Selecione uma conta para vincular ao cliente",
-        variant: "destructive",
-      });
-      return;
-    }
-
     setLoading(true);
 
     try {
@@ -117,7 +113,7 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
         password: formData.password,
         role: "cliente",
         user_name: formData.name,
-        linked_owner_id: formData.linkedAccount,
+        // linked_owner_id is omitted so the client handles ML connection themselves
         list_id: formData.listId || null,
         reunioes: parseInt(formData.reunioes),
         anuncios: parseInt(formData.anuncios),
@@ -137,12 +133,14 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
         description: "Cliente cadastrado com sucesso",
       });
 
+      // Do not close immediately. Show the success screen with the keys.
+      setCreatedCredentials({ email: formData.email, password: formData.password });
+
       // Reset form
       setFormData({
         name: "",
         email: "",
         password: "",
-        linkedAccount: "",
         listId: "",
         reunioes: "0",
         anuncios: "0",
@@ -153,7 +151,6 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
         dataConclusao: "",
       });
 
-      onOpenChange(false);
       onSuccess();
     } catch (error: any) {
       console.error("Error creating client:", error);
@@ -168,14 +165,56 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(val) => {
+      if (!val && createdCredentials) setCreatedCredentials(null);
+      onOpenChange(val);
+    }}>
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>Cadastrar Novo Cliente</DialogTitle>
-          <DialogDescription>
-            Preencha os dados do cliente e configure os limites de uso
-          </DialogDescription>
-        </DialogHeader>
+        {createdCredentials ? (
+          <div className="flex flex-col items-center justify-center p-6 space-y-6">
+            <div className="h-16 w-16 bg-emerald-100 rounded-full flex items-center justify-center text-emerald-600 mb-2">
+              <UserCheck className="h-8 w-8" />
+            </div>
+            <div className="text-center">
+              <h2 className="text-xl font-bold text-slate-900">Cliente Cadastrado com Sucesso!</h2>
+              <p className="text-sm text-slate-500 mt-2">Envie os dados de acesso abaixo para o seu cliente antes de fechar esta tela.</p>
+            </div>
+            <div className="w-full bg-slate-50 p-4 rounded-xl border border-slate-100 space-y-4">
+              <div>
+                <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">E-mail de acesso</p>
+                <div className="flex items-center gap-2">
+                  <Input readOnly value={createdCredentials.email} className="bg-white font-medium" />
+                  <Button type="button" variant="outline" size="icon" onClick={() => copyToClipboard(createdCredentials.email)}>
+                    <Copy className="h-4 w-4 text-slate-500" />
+                  </Button>
+                </div>
+              </div>
+              <div>
+                <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">Senha de acesso</p>
+                <div className="flex items-center gap-2">
+                  <Input readOnly value={createdCredentials.password} className="bg-white font-medium" />
+                  <Button type="button" variant="outline" size="icon" onClick={() => copyToClipboard(createdCredentials.password)}>
+                    <Copy className="h-4 w-4 text-slate-500" />
+                  </Button>
+                </div>
+              </div>
+            </div>
+            <Button className="w-full h-12 text-md font-bold mt-4" onClick={() => {
+              setCreatedCredentials(null);
+              onOpenChange(false);
+            }}>
+              <Check className="h-5 w-5 mr-2" />
+              Concluí, pode fechar
+            </Button>
+          </div>
+        ) : (
+          <>
+            <DialogHeader>
+              <DialogTitle>Cadastrar Novo Cliente</DialogTitle>
+              <DialogDescription>
+                Preencha os dados do cliente e configure os limites de uso
+              </DialogDescription>
+            </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-6">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -229,29 +268,7 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
               </div>
             </div>
 
-            <div className="space-y-2">
-              <Label htmlFor="linkedAccount">Vincular Conta *</Label>
-              <Select
-                value={formData.linkedAccount}
-                onValueChange={(value) => setFormData({ ...formData, linkedAccount: value })}
-                disabled={loading}
-                required
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Selecione uma conta" />
-                </SelectTrigger>
-                <SelectContent>
-                  {accounts.map((acc) => (
-                    <SelectItem key={acc.owner_id} value={acc.owner_id}>
-                      {acc.client_name || acc.ml_user_data?.nickname || acc.owner_id}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <p className="text-xs text-muted-foreground">
-                Cliente terá acesso apenas à conta selecionada
-              </p>
-            </div>
+            {/* O campo de Vincular Conta foi removido para delegar essa etapa ao próprio cliente via Painel */}
 
             <div className="space-y-2">
               <Label htmlFor="listId">Lista do ClickUp</Label>
@@ -389,6 +406,8 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
             </Button>
           </DialogFooter>
         </form>
+          </>
+        )}
       </DialogContent>
     </Dialog>
   );
