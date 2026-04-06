@@ -20,7 +20,7 @@ export interface WhiteLabelForm {
 }
 
 export function useWhiteLabelForms() {
-  const { user } = useAuth();
+  const { user, role } = useAuth();
   const queryClient = useQueryClient();
 
   const { data: forms, isLoading } = useQuery({
@@ -29,7 +29,7 @@ export function useWhiteLabelForms() {
       const response = await apiGet('/api/white-label-forms');
       return response as WhiteLabelForm[];
     },
-    enabled: !!user
+    enabled: !!user && role !== 'funcionario'
   });
 
   const createFormMutation = useMutation({

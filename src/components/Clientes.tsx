@@ -78,6 +78,8 @@ export function Clientes() {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [clientToDelete, setClientToDelete] = useState<Client | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
+  const itemsPerPage = 20;
 
   useEffect(() => {
     loadClients();
@@ -108,6 +110,7 @@ export function Clientes() {
       setClients([]);
     } finally {
       setLoading(false);
+      setCurrentPage(1);
     }
   };
 
@@ -131,6 +134,18 @@ export function Clientes() {
   const handleSave = async () => {
     if (!selectedClient) return;
 
+    const trimmedName = editName?.trim() || "";
+    const trimmedEmail = editEmail?.trim() || "";
+
+    if (!trimmedName || !trimmedEmail) {
+      toast({
+        title: "Erro",
+        description: "Preencha o nome e e-mail com informações válidas.",
+        variant: "destructive",
+      });
+      return;
+    }
+
     const taxRate = parseFloat(editTaxRate);
     if (isNaN(taxRate) || taxRate < 0 || taxRate > 100) {
       toast({
@@ -145,8 +160,8 @@ export function Clientes() {
     try {
       const data = await apiPut('/api/auth/update-client', {
         owner_id: selectedClient.owner_id,
-        client_name: editName,
-        email: editEmail,
+        client_name: trimmedName,
+        email: trimmedEmail,
         tax_rate: taxRate,
         reunioes: parseInt(editReuniones) || 0,
         anuncios: parseInt(editAnuncios) || 0,
@@ -399,6 +414,7 @@ export function Clientes() {
               </div>
             </div>
           ) : (
+            <div className="space-y-4">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -415,7 +431,7 @@ export function Clientes() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {clients.map((client) => (
+                {clients.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage).map((client) => (
                   <TableRow
                     key={client.owner_id}
                     className="cursor-pointer hover:bg-muted/50"
@@ -526,6 +542,30 @@ export function Clientes() {
                 ))}
               </TableBody>
             </Table>
+            {Math.ceil(clients.length / itemsPerPage) > 1 && (
+              <div className="flex items-center justify-center gap-2 mt-4 pt-4 border-t border-muted/50">
+                <Button 
+                  variant="outline" 
+                  size="sm" 
+                  onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
+                  disabled={currentPage === 1}
+                >
+                  Anterior
+                </Button>
+                <span className="text-sm font-medium text-muted-foreground flex items-center justify-center px-4">
+                  Página {currentPage} de {Math.ceil(clients.length / itemsPerPage)}
+                </span>
+                <Button 
+                  variant="outline" 
+                  size="sm" 
+                  onClick={() => setCurrentPage(prev => Math.min(prev + 1, Math.ceil(clients.length / itemsPerPage)))}
+                  disabled={currentPage === Math.ceil(clients.length / itemsPerPage)}
+                >
+                  Próxima
+                </Button>
+              </div>
+            )}
+            </div>
           )}
         </CardContent>
       </Card>

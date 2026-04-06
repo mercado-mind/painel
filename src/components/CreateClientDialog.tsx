@@ -87,16 +87,20 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!formData.email || !formData.password || !formData.name) {
+    const emailStr = formData.email?.trim() || "";
+    const passwordStr = formData.password?.trim() || "";
+    const nameStr = formData.name?.trim() || "";
+
+    if (!emailStr || !passwordStr || !nameStr) {
       toast({
         title: "Erro",
-        description: "Preencha todos os campos obrigatórios",
+        description: "Preencha todos os campos obrigatórios com informações válidas",
         variant: "destructive",
       });
       return;
     }
 
-    if (formData.password.length < 6) {
+    if (passwordStr.length < 6) {
       toast({
         title: "Erro",
         description: "A senha deve ter pelo menos 6 caracteres",
@@ -109,10 +113,10 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
 
     try {
       const requestBody = {
-        email: formData.email,
-        password: formData.password,
+        email: emailStr,
+        password: passwordStr,
         role: "cliente",
-        user_name: formData.name,
+        user_name: nameStr,
         // linked_owner_id is omitted so the client handles ML connection themselves
         list_id: formData.listId || null,
         reunioes: parseInt(formData.reunioes),
@@ -134,7 +138,7 @@ export function CreateClientDialog({ open, onOpenChange, onSuccess }: CreateClie
       });
 
       // Do not close immediately. Show the success screen with the keys.
-      setCreatedCredentials({ email: formData.email, password: formData.password });
+      setCreatedCredentials({ email: emailStr, password: passwordStr });
 
       // Reset form
       setFormData({

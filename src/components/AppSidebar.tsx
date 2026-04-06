@@ -67,10 +67,10 @@ const allItems = [
   { title: "Alertas", url: "/alertas", icon: Bell, value: "alertas", roles: ["cliente", "cliente_saas", "cliente_white_label"] },
   { title: "Tarefas", url: "/dashboard", icon: ClipboardList, value: "dashboard", roles: ["funcionario", "cliente", "cliente_saas", "cliente_white_label"], requiredTier: "full" },
   { title: "Plano de Ação", url: "/planos", icon: Activity, value: "planos", roles: ["funcionario", "cliente", "cliente_saas"], requiredTier: "full" },
-  { title: "Configurações", url: "/settings", icon: Settings, value: "settings", roles: ["cliente", "cliente_saas", "cliente_white_label"] },
-  { title: "Suporte", url: "/support", icon: LifeBuoy, value: "support", roles: ["cliente_saas", "cliente_white_label"] },
-
   { title: "Estúdio Pro", url: "/estudio-pro", icon: Sparkles, value: "estudio_pro", roles: ["admin", "funcionario", "cliente", "cliente_saas", "aluno_white_label", "cliente_white_label"] },
+  { title: "Suporte", url: "/support", icon: LifeBuoy, value: "support", roles: ["cliente_saas", "cliente_white_label"] },
+  { title: "Configurações", url: "/settings", icon: Settings, value: "settings", roles: ["cliente", "cliente_saas", "cliente_white_label"] },
+  
   // Other items
   { title: "Logs de Uso", url: "/log", icon: ScrollText, value: "log", roles: ["funcionario"] },
 ];
