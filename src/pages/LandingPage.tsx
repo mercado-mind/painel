@@ -158,7 +158,7 @@ const LandingPage = () => {
           <div className="flex items-center shrink-0">
             <div className="flex items-center gap-1.5 md:gap-2.5 cursor-pointer" onClick={() => navigate("/")}>
               <div className="h-8 w-8 md:h-10 md:w-10 flex items-center justify-center transition-transform hover:scale-105 bg-transparent">
-                <img src="/favicon.png" alt="M" className="h-6 w-6 md:h-8 rounded-full md:w-8 object-contain" />
+                <img src="/favicon.png" alt="M" className="h-6 w-6 md:h-8 rounded-full md:w-8 object-contain" loading="lazy" />
               </div>
 
               <span className="text-base md:text-xl font-black tracking-tighter text-slate-900 leading-none">
@@ -228,6 +228,7 @@ const LandingPage = () => {
                   muted
                   loop
                   playsInline
+                  preload="none"
                 >
                   <source src="https://mercadomind.com.br/anuncio-lp/video-geral-desk%20(1).mp4" type="video/mp4" />
                 </video>
@@ -241,6 +242,7 @@ const LandingPage = () => {
                   muted
                   loop
                   playsInline
+                  preload="none"
                 >
                   <source src="https://mercadomind.com.br/anuncio-lp/video-geral-mob.mp4" type="video/mp4" />
                 </video>
@@ -439,6 +441,7 @@ const LandingPage = () => {
                 muted
                 loop
                 playsInline
+                preload="none"
               >
                 <source src="https://mercadomind.com.br/anuncio-lp/anuncio-video.mp4" type="video/mp4" />
                 Seu navegador não suporta vídeos em HTML5.
@@ -453,6 +456,7 @@ const LandingPage = () => {
                 muted
                 loop
                 playsInline
+                preload="none"
               >
                 <source src="https://mercadomind.com.br/anuncio-lp/video-anuncio-mob.mp4" type="video/mp4" />
                 Seu navegador não suporta vídeos em HTML5.

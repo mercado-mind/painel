@@ -41,19 +41,29 @@ export default function ForgotPassword() {
 
     return (
         <div className="auth-root">
-            <div className="auth-video-container">
-                <picture className="auth-picture">
-                    <source
-                        media="(max-width: 1024px)"
-                        srcSet="https://mercadomind.com.br/tela-de-login/VENDA-mob.gif"
-                    />
-                    <img
-                        src="https://mercadomind.com.br/tela-de-login/VENDA.gif"
-                        alt="Mercado Mind Venda"
-                        className="auth-gif"
-                    />
-                </picture>
-            </div>
+                <div className="auth-video-container">
+                    {/* Desktop Video */}
+                    <div className="hidden lg:block w-full h-full">
+                        <video
+                            autoPlay
+                            muted
+                            loop
+                            playsInline
+                            className="auth-gif w-full h-full object-cover"
+                        >
+                            <source src="https://mercadomind.com.br/tela-de-login/VENDA.mp4" type="video/mp4" />
+                        </video>
+                    </div>
+
+                    {/* Mobile GIF */}
+                    <div className="block lg:hidden w-full h-full">
+                        <img 
+                            src="https://mercadomind.com.br/tela-de-login/VENDA-mob.gif" 
+                            alt="Mercado Mind Venda" 
+                            className="auth-gif w-full h-full object-contain object-bottom"
+                        />
+                    </div>
+                </div>
 
             <div className="auth-form-side">
                 <div className="auth-card-wrapper">

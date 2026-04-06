@@ -16,6 +16,7 @@ export default function Login() {
   const [phone, setPhone] = useState("");
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [gifLoaded, setGifLoaded] = useState(false);
   const [statusText, setStatusText] = useState("Autenticando...");
   const { login } = useAuth();
   const navigate = useNavigate();
@@ -151,204 +152,233 @@ export default function Login() {
 
   return (
     <div className="auth-root">
-      {/* Lado Esquerdo / Topo (Mobile): GIF com fundo azul */}
-      <div className="auth-video-container">
-        <picture className="auth-picture">
-          <source
-            media="(max-width: 1024px)"
-            srcSet="https://mercadomind.com.br/tela-de-login/VENDA-mob.gif"
-          />
-          <img
-            src="https://mercadomind.com.br/tela-de-login/VENDA.gif"
-            alt="Mercado Mind Venda"
-            className="auth-gif"
-          />
-        </picture>
-      </div>
+      {/* Full Page Loader Section */}
+      {!gifLoaded && (
+        <div className="fixed inset-0 z-[100] bg-[#0c3154] flex flex-col items-center justify-center space-y-6 animate-pulse">
+          <img src="/favicon.png" alt="Mercado Mind" className="w-16 h-16 rounded-3xl glow-effect" />
+          <div className="flex flex-col items-center gap-2">
+            <Loader2 className="w-8 h-8 text-white animate-spin" />
+            <span className="text-white/40 text-[10px] font-black uppercase tracking-[4px]">Carregando...</span>
+          </div>
+          <style>{`
+             .glow-effect { filter: drop-shadow(0 0 20px rgba(255,255,255,0.2)); }
+           `}</style>
+        </div>
+      )}
 
-      {/* Lado Direito: Formulário */}
-      <div className="auth-form-side">
-        {/* Lado Direito: Limpo e Branco conforme solicitado */}
-        <div className="auth-card-wrapper">
-
-          <div className="auth-card">
-            {view === "login" ? (
-              <>
-                <div className="auth-card-header">
-                  <h1 className="auth-title">Bem-vindo de volta</h1>
-                  <p className="auth-subtitle">Acesse seu painel agora.</p>
-                </div>
-
-                <form onSubmit={handleLogin} className="auth-form">
-                  <div className="auth-field">
-                    <label className="auth-label">E-mail</label>
-                    <div className="auth-input-wrap">
-                      <Mail className="auth-icon" />
-                      <Input
-                        type="email"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        placeholder="seu@email.com"
-                        className="auth-input"
-                        required
-                      />
-                    </div>
-                  </div>
-
-                  <div className="auth-field">
-                    <div className="auth-label-row">
-                      <label className="auth-label">Senha</label>
-                      <button
-                        type="button"
-                        onClick={() => navigate('/forgot-password')}
-                        className="auth-link"
-                      >
-                        Esqueci a senha
-                      </button>
-                    </div>
-                    <div className="auth-input-wrap">
-                      <Lock className="auth-icon" />
-                      <Input
-                        type={showPassword ? "text" : "password"}
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder="••••••••"
-                        className="auth-input"
-                        required
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword(!showPassword)}
-                        className="auth-eye"
-                      >
-                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                      </button>
-                    </div>
-                  </div>
-
-                  <Button type="submit" disabled={loading} className="auth-btn-primary">
-                    {loading ? (
-                      <span className="auth-btn-loading">
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                        {statusText}
-                      </span>
-                    ) : "Entrar na Plataforma"}
-                  </Button>
-
-                  <p className="auth-switch-text">
-                    Ainda não possui acesso?{" "}
-                    <button
-                      type="button"
-                      onClick={() => { setView("register"); setPassword(""); }}
-                      className="auth-link auth-link-bold"
-                    >
-                      Criar conta gratuita
-                    </button>
-                  </p>
-                </form>
-              </>
-            ) : (
-              <>
-                <div className="auth-card-header">
-                  <button
-                    type="button"
-                    onClick={() => setView("login")}
-                    className="auth-back-btn"
-                  >
-                    <ArrowLeft className="h-4 w-4" /> Voltar
-                  </button>
-                  <h1 className="auth-title">Crie sua conta</h1>
-                  <p className="auth-subtitle">Comece a escalar hoje.</p>
-                </div>
-
-                <form onSubmit={handleRegister} className="auth-form">
-                  <div className="auth-grid-2">
-                    <div className="auth-field">
-                      <label className="auth-label">Nome Completo</label>
-                      <div className="auth-input-wrap">
-                        <User className="auth-icon" />
-                        <Input
-                          type="text"
-                          value={name}
-                          onChange={handleNameChange}
-                          placeholder="Pedro Henrique"
-                          className="auth-input"
-                          required
-                        />
-                      </div>
-                    </div>
-                    <div className="auth-field">
-                      <label className="auth-label">Telefone</label>
-                      <div className="auth-input-wrap">
-                        <Phone className="auth-icon" />
-                        <Input
-                          type="tel"
-                          value={phone}
-                          onChange={handlePhoneChange}
-                          placeholder="(00) 00000-0000"
-                          className="auth-input"
-                          required
-                        />
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="auth-field">
-                    <label className="auth-label">E-mail</label>
-                    <div className="auth-input-wrap">
-                      <Mail className="auth-icon" />
-                      <Input
-                        type="email"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        placeholder="exemplo@mercado.com"
-                        className="auth-input"
-                        required
-                      />
-                    </div>
-                  </div>
-
-                  <div className="auth-field">
-                    <label className="auth-label">Senha de Acesso</label>
-                    <div className="auth-input-wrap">
-                      <Lock className="auth-icon" />
-                      <Input
-                        type={showPassword ? "text" : "password"}
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder="Mínimo 6 caracteres"
-                        className="auth-input"
-                        required
-                        minLength={6}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword(!showPassword)}
-                        className="auth-eye"
-                      >
-                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                      </button>
-                    </div>
-                  </div>
-
-                  <Button type="submit" disabled={loading} className="auth-btn-primary auth-btn-blue">
-                    {loading ? (
-                      <span className="auth-btn-loading">
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                        Criando conta...
-                      </span>
-                    ) : "Finalizar Cadastro"}
-                  </Button>
-                </form>
-              </>
-            )}
+      {/* Main Content with Fade In */}
+      <div className={`flex flex-col lg:flex-row w-full h-full transition-all duration-1000 ${gifLoaded ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'}`}>
+        <div className="auth-video-container">
+          {/* Desktop Video */}
+          <div className="hidden lg:block w-full h-full">
+            <video
+              autoPlay
+              muted
+              loop
+              playsInline
+              onCanPlayThrough={() => setGifLoaded(true)}
+              className="auth-gif w-full h-full object-cover"
+            >
+              <source src="https://mercadomind.com.br/tela-de-login/VENDA.mp4" type="video/mp4" />
+            </video>
           </div>
 
-          <div className="auth-social-proof">
-            <span className="auth-social-text">+2 mil anúncios já cadastrados</span>
+          {/* Mobile GIF */}
+          <div className="block lg:hidden w-full h-full">
+            <img 
+              src="https://mercadomind.com.br/tela-de-login/VENDA-mob.gif" 
+              alt="Mercado Mind Venda" 
+              className="auth-gif w-full h-full object-contain object-bottom"
+              onLoad={() => setGifLoaded(true)}
+            />
+          </div>
+        </div>
+
+        {/* Lado Direito: Formulário */}
+        <div className="auth-form-side">
+          {/* Lado Direito: Limpo e Branco conforme solicitado */}
+          <div className="auth-card-wrapper">
+
+            <div className="auth-card">
+              {view === "login" ? (
+                <>
+                  <div className="auth-card-header">
+                    <h1 className="auth-title">Bem-vindo de volta</h1>
+                    <p className="auth-subtitle">Acesse seu painel agora.</p>
+                  </div>
+
+                  <form onSubmit={handleLogin} className="auth-form">
+                    <div className="auth-field">
+                      <label className="auth-label">E-mail</label>
+                      <div className="auth-input-wrap">
+                        <Mail className="auth-icon" />
+                        <Input
+                          type="email"
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          placeholder="seu@email.com"
+                          className="auth-input"
+                          required
+                        />
+                      </div>
+                    </div>
+
+                    <div className="auth-field">
+                      <div className="auth-label-row">
+                        <label className="auth-label">Senha</label>
+                        <button
+                          type="button"
+                          onClick={() => navigate('/forgot-password')}
+                          className="auth-link"
+                        >
+                          Esqueci a senha
+                        </button>
+                      </div>
+                      <div className="auth-input-wrap">
+                        <Lock className="auth-icon" />
+                        <Input
+                          type={showPassword ? "text" : "password"}
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="••••••••"
+                          className="auth-input"
+                          required
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword(!showPassword)}
+                          className="auth-eye"
+                        >
+                          {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                        </button>
+                      </div>
+                    </div>
+
+                    <Button type="submit" disabled={loading} className="auth-btn-primary">
+                      {loading ? (
+                        <span className="auth-btn-loading">
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                          {statusText}
+                        </span>
+                      ) : "Entrar na Plataforma"}
+                    </Button>
+
+                    <p className="auth-switch-text">
+                      Ainda não possui acesso?{" "}
+                      <button
+                        type="button"
+                        onClick={() => { setView("register"); setPassword(""); }}
+                        className="auth-link auth-link-bold"
+                      >
+                        Criar conta gratuita
+                      </button>
+                    </p>
+                  </form>
+                </>
+              ) : (
+                <>
+                  <div className="auth-card-header">
+                    <button
+                      type="button"
+                      onClick={() => setView("login")}
+                      className="auth-back-btn"
+                    >
+                      <ArrowLeft className="h-4 w-4" /> Voltar
+                    </button>
+                    <h1 className="auth-title">Crie sua conta</h1>
+                    <p className="auth-subtitle">Comece a escalar hoje.</p>
+                  </div>
+
+                  <form onSubmit={handleRegister} className="auth-form">
+                    <div className="auth-grid-2">
+                      <div className="auth-field">
+                        <label className="auth-label">Nome Completo</label>
+                        <div className="auth-input-wrap">
+                          <User className="auth-icon" />
+                          <Input
+                            type="text"
+                            value={name}
+                            onChange={handleNameChange}
+                            placeholder="Pedro Henrique"
+                            className="auth-input"
+                            required
+                          />
+                        </div>
+                      </div>
+                      <div className="auth-field">
+                        <label className="auth-label">Telefone</label>
+                        <div className="auth-input-wrap">
+                          <Phone className="auth-icon" />
+                          <Input
+                            type="tel"
+                            value={phone}
+                            onChange={handlePhoneChange}
+                            placeholder="(00) 00000-0000"
+                            className="auth-input"
+                            required
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="auth-field">
+                      <label className="auth-label">E-mail</label>
+                      <div className="auth-input-wrap">
+                        <Mail className="auth-icon" />
+                        <Input
+                          type="email"
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          placeholder="exemplo@mercado.com"
+                          className="auth-input"
+                          required
+                        />
+                      </div>
+                    </div>
+
+                    <div className="auth-field">
+                      <label className="auth-label">Senha de Acesso</label>
+                      <div className="auth-input-wrap">
+                        <Lock className="auth-icon" />
+                        <Input
+                          type={showPassword ? "text" : "password"}
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="Mínimo 6 caracteres"
+                          className="auth-input"
+                          required
+                          minLength={6}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword(!showPassword)}
+                          className="auth-eye"
+                        >
+                          {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                        </button>
+                      </div>
+                    </div>
+
+                    <Button type="submit" disabled={loading} className="auth-btn-primary auth-btn-blue">
+                      {loading ? (
+                        <span className="auth-btn-loading">
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                          Criando conta...
+                        </span>
+                      ) : "Finalizar Cadastro"}
+                    </Button>
+                  </form>
+                </>
+              )}
+            </div>
+
+            <div className="auth-social-proof">
+              <span className="auth-social-text">+2 mil anúncios já cadastrados</span>
+            </div>
           </div>
         </div>
       </div>
+
 
       <style>{`
         /* ── ROOT ── */

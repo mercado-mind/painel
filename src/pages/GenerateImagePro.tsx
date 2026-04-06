@@ -12,6 +12,30 @@ const API_URL = import.meta.env.VITE_API_URL || "http://localhost:3000";
 
 type Mode = "edit" | "ghost" | "virtual" | "flat" | "remove_bg" | "ai_background" | "beautify" | "static_background" | "text_removal";
 
+const SmartImage = ({ src, alt, className, objectFit = "cover" }: { src: string, alt: string, className?: string, objectFit?: "cover" | "contain" }) => {
+  const [loaded, setLoaded] = useState(false);
+  return (
+    <div className={cn("relative overflow-hidden bg-slate-100 w-full h-full", className)}>
+      {!loaded && (
+        <div className="absolute inset-0 flex items-center justify-center bg-slate-50">
+          <Loader2 className="w-5 h-5 text-slate-300 animate-spin" />
+        </div>
+      )}
+      <img
+        src={src}
+        alt={alt}
+        loading="lazy"
+        onLoad={() => setLoaded(true)}
+        className={cn(
+          "w-full h-full transition-opacity duration-500",
+          objectFit === "cover" ? "object-cover" : "object-contain",
+          loaded ? "opacity-100" : "opacity-0"
+        )}
+      />
+    </div>
+  );
+};
+
 export default function GenerateImagePro() {
   const { toast } = useToast();
   const [loading, setLoading] = useState(false);
@@ -49,11 +73,11 @@ export default function GenerateImagePro() {
       label: "Editar com IA",
       icon: Sparkles,
       desc: "Refine fotos reais",
-      bg: "/antesxdepois/antesxdepois-editar-com-ia-antes.jpg",
+      bg: "https://mercadomind.com.br/antesxdepois/antesxdepois-editar-com-ia-antes.jpg",
       examples: [
-        { before: "/antesxdepois/antesxdepois-editar-com-ia-antes.jpg", after: "/antesxdepois/antesxdepois-editar-com-ia-depois.jpg" },
-        { before: "/antesxdepois/antesxdepois-editar-com-ia-mesa-antes.jpg", after: "/antesxdepois/antesxdepois-editar-com-ia-mesa-depois.jpg" },
-        { before: "/antesxdepois/antesxdepois-editar-com-ia-cafeteria-antes.jpg", after: "/antesxdepois/antesxdepois-editar-com-ia-cafeteria-depois.jpg" }
+        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-editar-com-ia-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-editar-com-ia-depois.jpg" },
+        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-editar-com-ia-mesa-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-editar-com-ia-mesa-depois.jpg" },
+        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-editar-com-ia-cafeteria-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-editar-com-ia-cafeteria-depois.jpg" }
       ]
     },
     {
@@ -61,11 +85,11 @@ export default function GenerateImagePro() {
       label: "Manequim Fantasma",
       icon: Shirt,
       desc: "Efeito 3D para roupas",
-      bg: "/antesxdepois/antesxdepois-manequin-fantasm-blusa-antes.jpg",
+      bg: "https://mercadomind.com.br/antesxdepois/antesxdepois-manequin-fantasm-blusa-antes.jpg",
       examples: [
-        { before: "/antesxdepois/antesxdepois-manequin-fantasm-blusa-antes.jpg", after: "/antesxdepois/antesxdepois-manequin-fantasm-blusa-depois.jpg" },
-        { before: "/antesxdepois/antesxdepois-manequin-fantasm-calca-antes.jpg", after: "/antesxdepois/antesxdepois-manequin-fantasm-calca-depois.jpg" },
-        { before: "/antesxdepois/antesxdepois-manequin-fantasm-blusa-azul-vermelha-antes.jpg", after: "/antesxdepois/antesxdepois-manequin-fantasm-blusa-azul-vermelha-depois.jpg" }
+        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-manequin-fantasm-blusa-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-manequin-fantasm-blusa-depois.jpg" },
+        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-manequin-fantasm-calca-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-manequin-fantasm-calca-depois.jpg" },
+        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-manequin-fantasm-blusa-azul-vermelha-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-manequin-fantasm-blusa-azul-vermelha-depois.jpg" }
       ]
     },
     {
@@ -73,11 +97,11 @@ export default function GenerateImagePro() {
       label: "Modelo Virtual",
       icon: UserPlus,
       desc: "Vestir em modelos humanos",
-      bg: "/antesxdepois/antesxdepois-modelo-ia-antes.jpg",
+      bg: "https://mercadomind.com.br/antesxdepois/antesxdepois-modelo-ia-antes.jpg",
       examples: [
-        { before: "/antesxdepois/antesxdepois-modelo-ia-antes.jpg", after: "/antesxdepois/antesxdepois-modelo-ia-depois.jpg" },
-        { before: "/antesxdepois/antesxdepois-modelo-ia-jaqueta-antes.jpg", after: "/antesxdepois/antesxdepois-modelo-ia-jaqueta-depois.jpg" },
-        { before: "/antesxdepois/antesxdepois-modelo-ia-camisa-antes.jpg", after: "/antesxdepois/antesxdepois-modelo-ia-camisa-depois.jpg" }
+        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-modelo-ia-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-modelo-ia-depois.jpg" },
+        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-modelo-ia-jaqueta-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-modelo-ia-jaqueta-depois.jpg" },
+        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-modelo-ia-camisa-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-modelo-ia-camisa-depois.jpg" }
       ]
     },
     {
@@ -85,11 +109,11 @@ export default function GenerateImagePro() {
       label: "Vista de Cima",
       icon: Eye,
       desc: "Estilo Flat Lay estúdio",
-      bg: "/antesxdepois/antesxdepois-vista-de-cima-antes.jpg",
+      bg: "https://mercadomind.com.br/antesxdepois/antesxdepois-vista-de-cima-antes.jpg",
       examples: [
-        { before: "/antesxdepois/antesxdepois-vista-de-cima-antes.jpg", after: "/antesxdepois/antesxdepois-vista-de-cima-depois.jpg" },
-        { before: "/antesxdepois/antesxdepois-vista-de-cima-camiseta-antes.jpg", after: "/antesxdepois/antesxdepois-vista-de-cima-camiseta-depois.jpg" },
-        { before: "/antesxdepois/antesxdepois-vista-de-cima-calca-antes.jpg", after: "/antesxdepois/antesxdepois-vista-de-cima-calca-depois.jpg" }
+        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-vista-de-cima-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-vista-de-cima-depois.jpg" },
+        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-vista-de-cima-camiseta-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-vista-de-cima-camiseta-depois.jpg" },
+        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-vista-de-cima-calca-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-vista-de-cima-calca-depois.jpg" }
       ]
     },
     {
@@ -97,11 +121,11 @@ export default function GenerateImagePro() {
       label: "Remover Fundo",
       icon: EyeOff,
       desc: "Remoção instantânea",
-      bg: "/antesxdepois/antesxdepois-remover-fundo-antes.jpg",
+      bg: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-antes.jpg",
       examples: [
-        { before: "/antesxdepois/antesxdepois-remover-fundo-antes.jpg", after: "/antesxdepois/antesxdepois-remover-fundo-depois.jpg" },
-        { before: "/antesxdepois/antesxdepois-remover-fundo-tenis-antes.jpg", after: "/antesxdepois/antesxdepois-remover-fundo-tenis-depois.jpg" },
-        { before: "/antesxdepois/antesxdepois-remover-fundo-tenis-nike-antes.jpg", after: "/antesxdepois/antesxdepois-remover-fundo-tenis-nike-depois.jpg" }
+        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-depois.jpg" },
+        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-tenis-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-tenis-depois.jpg" },
+        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-tenis-nike-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-tenis-nike-depois.jpg" }
       ]
     },
     {
@@ -109,9 +133,9 @@ export default function GenerateImagePro() {
       label: "Cenário com IA",
       icon: LayoutTemplate,
       desc: "Gere cenários únicos",
-      bg: "/antesxdepois/antesxdepois-editar-com-ia-cafeteria-antes.jpg",
+      bg: "https://mercadomind.com.br/antesxdepois/antesxdepois-editar-com-ia-cafeteria-antes.jpg",
       examples: [
-        { before: "/antesxdepois/antesxdepois-editar-com-ia-cafeteria-antes.jpg", after: "/antesxdepois/antesxdepois-editar-com-ia-cafeteria-depois.jpg" }
+        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-editar-com-ia-cafeteria-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-editar-com-ia-cafeteria-depois.jpg" }
       ]
     },
     {
@@ -119,11 +143,11 @@ export default function GenerateImagePro() {
       label: "Embelezador IA",
       icon: Wand2,
       desc: "Toque Final Estético",
-      bg: "/antesxdepois/antesxdepois-embelezar-esmalte-antes.jpg",
+      bg: "https://mercadomind.com.br/antesxdepois/antesxdepois-embelezar-esmalte-antes.jpg",
       examples: [
-        { before: "/antesxdepois/antesxdepois-embelezar-esmalte-antes.jpg", after: "/antesxdepois/antesxdepois-embelezar-esmalte-depois.jpg" },
-        { before: "/antesxdepois/antesxdepois-embelezar-blusa-antes.jpg", after: "/antesxdepois/antesxdepois-embelezar-blusa-depois.jpg" },
-        { before: "/antesxdepois/antesxdepois-embelezar-comida-antes.jpg", after: "/antesxdepois/antesxdepois-embelezar-comida-depois.jpg" }
+        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-embelezar-esmalte-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-embelezar-esmalte-depois.jpg" },
+        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-embelezar-blusa-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-embelezar-blusa-depois.jpg" },
+        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-embelezar-comida-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-embelezar-comida-depois.jpg" }
       ]
     },
     {
@@ -131,9 +155,9 @@ export default function GenerateImagePro() {
       label: "Fundo Estático",
       icon: ImageIcon,
       desc: "Cor sólida ou Imagem",
-      bg: "/antesxdepois/antesxdepois-remover-fundo-tenis-depois.jpg",
+      bg: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-tenis-depois.jpg",
       examples: [
-        { before: "/antesxdepois/antesxdepois-remover-fundo-tenis-antes.jpg", after: "/antesxdepois/antesxdepois-remover-fundo-tenis-depois.jpg" }
+        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-tenis-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-tenis-depois.jpg" }
       ]
     },
     {
@@ -141,71 +165,71 @@ export default function GenerateImagePro() {
       label: "Remover Texto",
       icon: RemoveFormatting,
       desc: "Limpeza de Marcas d'água",
-      bg: "/antesxdepois/antesxdepois-remover-fundo-tenis-antes.jpg",
+      bg: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-tenis-antes.jpg",
       examples: [
-        { before: "/antesxdepois/antesxdepois-remover-fundo-tenis-antes.jpg", after: "/antesxdepois/antesxdepois-remover-fundo-tenis-depois.jpg" }
+        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-tenis-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-tenis-depois.jpg" }
       ]
     },
   ] as const;
 
   const allModels = [
-    { id: "avery", label: "Avery", img: "/modelo/model-avery.jpg" },
-    { id: "sam", label: "Sam", img: "/modelo/model-sam.jpg" },
-    { id: "taylor", label: "Taylor", img: "/modelo/model-taylor.jpg" },
-    { id: "kendall", label: "Kendall", img: "/modelo/model-kendall.jpg" },
-    { id: "jordan", label: "Jordan", img: "/modelo/model-jordan.jpg" },
-    { id: "casey", label: "Casey", img: "/modelo/model-casey.jpg" },
-    { id: "maya", label: "Maya", img: "/modelo/model-maya.jpg" },
-    { id: "reece", label: "Reece", img: "/modelo/model-reece.jpg" },
-    { id: "lena", label: "Lena", img: "/modelo/model-lena.jpg" },
-    { id: "julia", label: "Julia", img: "/modelo/model-julia.jpg" },
-    { id: "jackson", label: "Jackson", img: "/modelo/model-jackson.jpg" },
-    { id: "sophia", label: "Sophia", img: "/modelo/model-shopia.jpg" },
-    { id: "emma", label: "Emma", img: "/modelo/model-emma.jpg" },
-    { id: "ava", label: "Ava", img: "/modelo/model-ava.jpg" },
-    { id: "zoe", label: "Zoe", img: "/modelo/model-zoe.jpg" },
-    { id: "fiona", label: "Fiona", img: "/modelo/model-fiona.jpg" },
+    { id: "avery", label: "Avery", img: "https://mercadomind.com.br/modelos/model-avery.jpg" },
+    { id: "sam", label: "Sam", img: "https://mercadomind.com.br/modelos/model-sam.jpg" },
+    { id: "taylor", label: "Taylor", img: "https://mercadomind.com.br/modelos/model-taylor.jpg" },
+    { id: "kendall", label: "Kendall", img: "https://mercadomind.com.br/modelos/model-kendall.jpg" },
+    { id: "jordan", label: "Jordan", img: "https://mercadomind.com.br/modelos/model-jordan.jpg" },
+    { id: "casey", label: "Casey", img: "https://mercadomind.com.br/modelos/model-casey.jpg" },
+    { id: "maya", label: "Maya", img: "https://mercadomind.com.br/modelos/model-maya.jpg" },
+    { id: "reece", label: "Reece", img: "https://mercadomind.com.br/modelos/model-reece.jpg" },
+    { id: "lena", label: "Lena", img: "https://mercadomind.com.br/modelos/model-lena.jpg" },
+    { id: "julia", label: "Julia", img: "https://mercadomind.com.br/modelos/model-julia.jpg" },
+    { id: "jackson", label: "Jackson", img: "https://mercadomind.com.br/modelos/model-jackson.jpg" },
+    { id: "sophia", label: "Sophia", img: "https://mercadomind.com.br/modelos/model-shopia.jpg" },
+    { id: "emma", label: "Emma", img: "https://mercadomind.com.br/modelos/model-emma.jpg" },
+    { id: "ava", label: "Ava", img: "https://mercadomind.com.br/modelos/model-ava.jpg" },
+    { id: "zoe", label: "Zoe", img: "https://mercadomind.com.br/modelos/model-zoe.jpg" },
+    { id: "fiona", label: "Fiona", img: "https://mercadomind.com.br/modelos/model-fiona.jpg" },
   ];
 
   const allScenes = [
-    { id: "random", label: "Aleatória", img: "/cenas/cena-aleatoria.jpg" },
-    { id: "street", label: "Rua", img: "/cenas/cena-rua.jpg" },
-    { id: "bedroom", label: "Quarto", img: "/cenas/cena-quarto.jpg" },
-    { id: "sunset", label: "Pôr do Sol", img: "/cenas/cena-por-do-sol.jpg" },
-    { id: "factory", label: "Fábrica", img: "/cenas/cena-fabrica.jpg" },
-    { id: "studio", label: "Estúdio", img: "/cenas/cena-studio.jpg" },
-    { id: "coloredstudio", label: "Colorido", img: "/cenas/cena-studio-colorido.jpg" },
-    { id: "concretestudio", label: "Concreto", img: "/cenas/cena-studio-concreto.jpg" },
-    { id: "beach", label: "Praia", img: "/cenas/cena-praia.jpg" },
-    { id: "tropical", label: "Tropical", img: "/cenas/cena-tropical.jpg" },
-    { id: "library", label: "Biblioteca", img: "/cenas/cena-biblioteca.jpg" },
-    { id: "forest", label: "Floresta", img: "/cenas/cena-floresta.jpg" },
-    { id: "businessdistrict", label: "Comercial", img: "/cenas/cena-distrito-comercial.jpg" },
-    { id: "countryside", label: "Interior", img: "/cenas/cena-interior.jpg" },
-    { id: "flowers", label: "Flores", img: "/cenas/cena-flores.jpg" },
-    { id: "goldenlight", label: "Luz Dourada", img: "/cenas/cena-luz-dourada.jpg" },
-    { id: "mountain", label: "Montanha", img: "/cenas/cena-montanha.jpg" },
-    { id: "pool", label: "Piscina", img: "/cenas/cena-piscina.jpg" },
-    { id: "latincity", label: "Latina", img: "/cenas/cena-cidade-latina.jpg" },
-    { id: "cafe", label: "Café", img: "/cenas/cena-cafe.jpg" },
-    { id: "asiancity", label: "Asiática", img: "/cenas/cena-cidade-asiatica.jpg" },
-    { id: "nightlights", label: "Noite", img: "/cenas/cena-luzes-noturnas.jpg" },
-    { id: "desert", label: "Deserto", img: "/cenas/cena-deserto.jpg" },
+    { id: "random", label: "Aleatória", img: "https://mercadomind.com.br/cenas/cena-aleatoria.jpg" },
+    { id: "street", label: "Rua", img: "https://mercadomind.com.br/cenas/cena-rua.jpg" },
+    { id: "bedroom", label: "Quarto", img: "https://mercadomind.com.br/cenas/cena-quarto.jpg" },
+    { id: "sunset", label: "Pôr do Sol", img: "https://mercadomind.com.br/cenas/cena-por-do-sol.jpg" },
+    { id: "factory", label: "Fábrica", img: "https://mercadomind.com.br/cenas/cena-fabrica.jpg" },
+    { id: "studio", label: "Estúdio", img: "https://mercadomind.com.br/cenas/cena-studio.jpg" },
+    { id: "coloredstudio", label: "Colorido", img: "https://mercadomind.com.br/cenas/cena-studio-colorido.jpg" },
+    { id: "concretestudio", label: "Concreto", img: "https://mercadomind.com.br/cenas/cena-studio-concreto.jpg" },
+    { id: "beach", label: "Praia", img: "https://mercadomind.com.br/cenas/cena-praia.jpg" },
+    { id: "tropical", label: "Tropical", img: "https://mercadomind.com.br/cenas/cena-tropical.jpg" },
+    { id: "library", label: "Biblioteca", img: "https://mercadomind.com.br/cenas/cena-biblioteca.jpg" },
+    { id: "forest", label: "Floresta", img: "https://mercadomind.com.br/cenas/cena-floresta.jpg" },
+    { id: "businessdistrict", label: "Comercial", img: "https://mercadomind.com.br/cenas/cena-distrito-comercial.jpg" },
+    { id: "countryside", label: "Interior", img: "https://mercadomind.com.br/cenas/cena-interior.jpg" },
+    { id: "flowers", label: "Flores", img: "https://mercadomind.com.br/cenas/cena-flores.jpg" },
+    { id: "goldenlight", label: "Luz Dourada", img: "https://mercadomind.com.br/cenas/cena-luz-dourada.jpg" },
+    { id: "mountain", label: "Montanha", img: "https://mercadomind.com.br/cenas/cena-montanha.jpg" },
+    { id: "pool", label: "Piscina", img: "https://mercadomind.com.br/cenas/cena-piscina.jpg" },
+    { id: "latincity", label: "Latina", img: "https://mercadomind.com.br/cenas/cena-cidade-latina.jpg" },
+    { id: "cafe", label: "Café", img: "https://mercadomind.com.br/cenas/cena-cafe.jpg" },
+    { id: "asiancity", label: "Asiática", img: "https://mercadomind.com.br/cenas/cena-cidade-asiatica.jpg" },
+    { id: "nightlights", label: "Noite", img: "https://mercadomind.com.br/cenas/cena-luzes-noturnas.jpg" },
+    { id: "desert", label: "Deserto", img: "https://mercadomind.com.br/cenas/cena-deserto.jpg" },
   ];
 
   const allPoses = [
-    { id: "random", label: "Aleatória", img: "/poses/pose-aleatoria.jpg" },
-    { id: "standing", label: "Em Pé", img: "/poses/pose-standing.webp" },
-    { id: "34turn", label: "3/4 Turn", img: "/poses/pose-34-turn.webp" },
-    { id: "powerstance", label: "Power", img: "/poses/pose-power.webp" },
-    { id: "walkingforward", label: "Andando", img: "/poses/pose-walking.webp" },
-    { id: "handinpocket", label: "Mão Bolso", img: "/poses/pose-handingpocket.webp" },
-    { id: "crossedarms", label: "Cruzado", img: "/poses/pose-crossdar.webp" },
-    { id: "back", label: "Costas", img: "/poses/pose-back.jpg" },
-    { id: "overtheshoulder", label: "Sobre Ombro", img: "/poses/pose-overtheshoulde.jpg" },
-    { id: "seated", label: "Sentado", img: "/poses/pose-seated.jpg" },
-    { id: "playfulspin", label: "Giro", img: "/poses/pose-playfulspin.jpg" },
-    { id: "adjustingclothing", label: "Ajustando", img: "/poses/pose-adjustingclothing.jpg" },
+    { id: "random", label: "Aleatória", img: "https://mercadomind.com.br/poses/pose-aleatoria.jpg" },
+    { id: "standing", label: "Em Pé", img: "https://mercadomind.com.br/poses/pose-standing.webp" },
+    { id: "34turn", label: "3/4 Turn", img: "https://mercadomind.com.br/poses/pose-34-turn.webp" },
+    { id: "powerstance", label: "Power", img: "https://mercadomind.com.br/poses/pose-power.webp" },
+    { id: "walkingforward", label: "Andando", img: "https://mercadomind.com.br/poses/pose-walking.webp" },
+    { id: "handinpocket", label: "Mão Bolso", img: "https://mercadomind.com.br/poses/pose-handingpocket.webp" },
+    { id: "crossedarms", label: "Cruzado", img: "https://mercadomind.com.br/poses/pose-crossdar.webp" },
+    { id: "back", label: "Costas", img: "https://mercadomind.com.br/poses/pose-back.jpg" },
+    { id: "overtheshoulder", label: "Sobre Ombro", img: "https://mercadomind.com.br/poses/pose-overtheshoulde.jpg" },
+    { id: "seated", label: "Sentado", img: "https://mercadomind.com.br/poses/pose-seated.jpg" },
+    { id: "playfulspin", label: "Giro", img: "https://mercadomind.com.br/poses/pose-playfulspin.jpg" },
+    { id: "adjustingclothing", label: "Ajustando", img: "https://mercadomind.com.br/poses/pose-adjustingclothing.jpg" },
   ];
 
   const editPromptExamples = [
@@ -348,11 +372,17 @@ export default function GenerateImagePro() {
               <div className="relative aspect-video overflow-hidden bg-slate-50 group/carousel">
                 {toolToPreview?.examples ? (
                   <div className="h-full w-full flex">
-                    <div className="flex-1 relative border-r border-white/20"><img src={toolToPreview.examples[exampleIndex].before} className="w-full h-full object-cover" alt="Antes" /><div className="absolute top-4 left-4 bg-black/40 backdrop-blur-md px-4 py-1.5 rounded-full text-[10px] font-black text-white uppercase border border-white/20">ANTES</div></div>
-                    <div className="flex-1 relative"><img src={toolToPreview.examples[exampleIndex].after} className="w-full h-full object-cover" alt="Depois" /><div className="absolute top-4 right-4 bg-blue-600/60 backdrop-blur-md px-4 py-1.5 rounded-full text-[10px] font-black text-white uppercase border border-white/20">DEPOIS</div></div>
+                    <div className="flex-1 relative border-r border-white/20">
+                      <SmartImage src={toolToPreview.examples[exampleIndex].before} alt="Antes" />
+                      <div className="absolute top-4 left-4 bg-black/40 backdrop-blur-md px-4 py-1.5 rounded-full text-[10px] font-black text-white uppercase border border-white/20">ANTES</div>
+                    </div>
+                    <div className="flex-1 relative">
+                      <SmartImage src={toolToPreview.examples[exampleIndex].after} alt="Depois" />
+                      <div className="absolute top-4 right-4 bg-blue-600/60 backdrop-blur-md px-4 py-1.5 rounded-full text-[10px] font-black text-white uppercase border border-white/20">DEPOIS</div>
+                    </div>
                     {toolToPreview.examples.length > 1 && (<><button onClick={() => setExampleIndex((prev) => (prev > 0 ? prev - 1 : toolToPreview.examples.length - 1))} className="absolute left-4 top-1/2 -translate-y-1/2 w-10 h-10 bg-white/90 rounded-full flex items-center justify-center shadow-lg hover:bg-white transition-all z-10"><ChevronRight className="w-5 h-5 rotate-180" /></button><button onClick={() => setExampleIndex((prev) => (prev < toolToPreview.examples.length - 1 ? prev + 1 : 0))} className="absolute right-4 top-1/2 -translate-y-1/2 w-10 h-10 bg-white/90 rounded-full flex items-center justify-center shadow-lg hover:bg-white transition-all z-10"><ChevronRight className="w-5 h-5" /></button></>)}
                   </div>
-                ) : (<img src={toolToPreview?.bg} className="w-full h-full object-cover" alt="Preview" />)}
+                ) : (<SmartImage src={toolToPreview?.bg} alt="Preview" />)}
               </div>
               <div className="p-8 flex flex-col items-center gap-4">
                 <div className="text-center"><h2 className="text-2xl font-black text-slate-900 uppercase tracking-tighter">{toolToPreview?.label}</h2><p className="text-slate-400 text-[10px] font-black uppercase tracking-[3px] mt-1">{toolToPreview?.desc}</p></div>
@@ -462,9 +492,39 @@ export default function GenerateImagePro() {
                       <div className="space-y-10 flex-1">
                         {mode === "virtual" && (
                           <div className="space-y-8 animate-in fade-in duration-500">
-                            <section className="space-y-4"><label className="text-[10px] font-black uppercase tracking-[3px] text-slate-400">1. Escolha o Modelo</label><div className="flex gap-4 overflow-x-auto pb-4 scrollbar-hide -mx-2 px-2 snap-x">{allModels.map(m => (<div key={m.id} onClick={() => setVirtualModel({ ...virtualModel, model: m.id })} className={cn("flex-shrink-0 w-24 h-36 rounded-2xl overflow-hidden cursor-pointer snap-start border-2 transition-all relative block group/card shadow-sm", virtualModel.model === m.id ? "border-blue-600 ring-4 ring-blue-50" : "border-white opacity-40 hover:opacity-100 grayscale hover:grayscale-0")}><img src={m.img} className="w-full h-full object-cover" /><div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 p-2 text-center"><span className="text-white text-[8px] font-black uppercase">{m.label}</span></div></div>))}</div></section>
-                            <section className="space-y-4"><label className="text-[10px] font-black uppercase tracking-[3px] text-slate-400">2. Poses & Estilo</label><div className="flex gap-4 overflow-x-auto pb-4 scrollbar-hide -mx-2 px-2 snap-x">{allPoses.map(p => (<div key={p.id} onClick={() => setVirtualModel({ ...virtualModel, pose: p.id })} className={cn("flex-shrink-0 w-20 h-20 rounded-2xl overflow-hidden cursor-pointer snap-start border-2 transition-all relative group shadow-sm", virtualModel.pose === p.id ? "border-blue-600 ring-4 ring-blue-50" : "border-white opacity-40 hover:opacity-100")}><img src={p.img} className="w-full h-full object-cover" /><div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 p-2 text-center"><span className="text-white text-[8px] font-black uppercase tracking-tighter">{p.label}</span></div></div>))}</div></section>
-                            <section className="space-y-4"><label className="text-[10px] font-black uppercase tracking-[3px] text-slate-400">3. Ambiente & Cenário</label><div className="flex gap-4 overflow-x-auto pb-4 scrollbar-hide -mx-2 px-2 snap-x">{allScenes.map(c => (<div key={c.id} onClick={() => setVirtualModel({ ...virtualModel, scene: c.id })} className={cn("flex-shrink-0 w-40 h-24 rounded-2xl overflow-hidden cursor-pointer snap-start border-2 transition-all relative group shadow-sm", virtualModel.scene === c.id ? "border-blue-600 ring-4 ring-blue-50" : "border-white opacity-40 hover:opacity-100")}><img src={c.img} className="w-full h-full object-cover" /><div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 p-2 text-center"><span className="text-white text-[9px] font-black uppercase tracking-widest">{c.label}</span></div></div>))}</div></section>
+                            <section className="space-y-4">
+                              <label className="text-[10px] font-black uppercase tracking-[3px] text-slate-400">1. Escolha o Modelo</label>
+                              <div className="flex gap-4 overflow-x-auto pb-4 scrollbar-hide -mx-2 px-2 snap-x">
+                                {allModels.map(m => (
+                                  <div key={m.id} onClick={() => setVirtualModel({ ...virtualModel, model: m.id })} className={cn("flex-shrink-0 w-24 h-36 rounded-2xl overflow-hidden cursor-pointer snap-start border-2 transition-all relative block group/card shadow-sm", virtualModel.model === m.id ? "border-blue-600 ring-4 ring-blue-50" : "border-white opacity-40 hover:opacity-100 grayscale hover:grayscale-0")}>
+                                    <SmartImage src={m.img} alt={m.label} />
+                                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 p-2 text-center"><span className="text-white text-[8px] font-black uppercase">{m.label}</span></div>
+                                  </div>
+                                ))}
+                              </div>
+                            </section>
+                            <section className="space-y-4">
+                              <label className="text-[10px] font-black uppercase tracking-[3px] text-slate-400">2. Poses & Estilo</label>
+                              <div className="flex gap-4 overflow-x-auto pb-4 scrollbar-hide -mx-2 px-2 snap-x">
+                                {allPoses.map(p => (
+                                  <div key={p.id} onClick={() => setVirtualModel({ ...virtualModel, pose: p.id })} className={cn("flex-shrink-0 w-20 h-20 rounded-2xl overflow-hidden cursor-pointer snap-start border-2 transition-all relative group shadow-sm", virtualModel.pose === p.id ? "border-blue-600 ring-4 ring-blue-50" : "border-white opacity-40 hover:opacity-100")}>
+                                    <SmartImage src={p.img} alt={p.label} />
+                                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 p-2 text-center"><span className="text-white text-[8px] font-black uppercase tracking-tighter">{p.label}</span></div>
+                                  </div>
+                                ))}
+                              </div>
+                            </section>
+                            <section className="space-y-4">
+                              <label className="text-[10px] font-black uppercase tracking-[3px] text-slate-400">3. Ambiente & Cenário</label>
+                              <div className="flex gap-4 overflow-x-auto pb-4 scrollbar-hide -mx-2 px-2 snap-x">
+                                {allScenes.map(c => (
+                                  <div key={c.id} onClick={() => setVirtualModel({ ...virtualModel, scene: c.id })} className={cn("flex-shrink-0 w-40 h-24 rounded-2xl overflow-hidden cursor-pointer snap-start border-2 transition-all relative group shadow-sm", virtualModel.scene === c.id ? "border-blue-600 ring-4 ring-blue-50" : "border-white opacity-40 hover:opacity-100")}>
+                                    <SmartImage src={c.img} alt={c.label} />
+                                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 p-2 text-center"><span className="text-white text-[9px] font-black uppercase tracking-widest">{c.label}</span></div>
+                                  </div>
+                                ))}
+                              </div>
+                            </section>
                           </div>
                         )}
                         {mode === "beautify" && (

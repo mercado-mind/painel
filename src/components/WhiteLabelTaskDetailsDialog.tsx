@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -13,6 +14,16 @@ interface WhiteLabelTaskDetailsDialogProps {
   onStatusChange?: (status: string) => void;
   isAdmin?: boolean;
 }
+
+const getProxyUrl = (url: string) => {
+  if (typeof url === 'string' && url.includes('white-label-tasks')) {
+    const parts = url.split('white-label-tasks/');
+    if (parts.length > 1) {
+      return `/api/white-label-tasks/assets/${parts[1]}`;
+    }
+  }
+  return url;
+};
 
 export function WhiteLabelTaskDetailsDialog({ 
   task, 
@@ -92,13 +103,16 @@ export function WhiteLabelTaskDetailsDialog({
                         )}>
                           {valueArray.map((url, i) => (
                             <div key={i} className="flex flex-col gap-1">
-                              {url.match(/\.(jpg|jpeg|png|gif|webp)$/i) ? (
-                                <div className="relative group/img aspect-square rounded-lg overflow-hidden bg-slate-100 border border-slate-100">
-                                  <img src={url} alt={key} className="w-full h-full object-cover transition-transform duration-500 group-hover/img:scale-110" />
-                                  <div className="absolute inset-0 bg-primary/40 opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center justify-center gap-1.5">
-                                    <a href={url} target="_blank" rel="noreferrer" className="p-1 bg-white rounded-full text-primary hover:scale-110 transition-transform shadow-lg">
-                                      <ExternalLink className="h-3 w-3" />
-                                    </a>
+                              {url.match(/\.(jpg|jpeg|png|gif|webp|svg)$/i) ? (
+                                <div 
+                                  onClick={() => window.open(getProxyUrl(url), '_blank')}
+                                  className="relative group/img aspect-square rounded-lg overflow-hidden bg-slate-100 border border-slate-100 cursor-pointer shadow-sm hover:shadow-md transition-all active:scale-95"
+                                >
+                                  <img src={getProxyUrl(url)} alt={key} className="w-full h-full object-cover transition-transform duration-500 group-hover/img:scale-110" />
+                                  <div className="absolute inset-0 bg-slate-900/40 opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center justify-center gap-1.5 backdrop-blur-[2px]">
+                                    <div className="p-1.5 bg-white rounded-full text-slate-900 shadow-xl scale-90 group-hover/img:scale-100 transition-transform">
+                                      <ExternalLink className="h-3.5 w-3.5" />
+                                    </div>
                                   </div>
                                 </div>
                               ) : (

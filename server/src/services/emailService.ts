@@ -188,6 +188,25 @@ export class EmailService {
       </div>
       <p>⚠️ Recomendamos fortemente que você altere essa senha temporária no seu primeiro acesso através das Configurações.</p>
       <a href="${process.env.FRONTEND_URL}/login" class="button">Acessar Meu Painel</a>
+
+      <div style="margin-top: 30px; border-top: 1px solid #e2e8f0; padding-top: 20px;">
+        <p class="highlight">🚀 Ferramentas Incluídas:</p>
+        <p>Além do painel, você também tem acesso a estas ferramentas exclusivas:</p>
+        
+        <div style="margin: 20px 0; background: #f8fafc; padding: 15px; border-radius: 12px;">
+          <p style="margin: 0;"><strong>MM - Extrator de Leads</strong></p>
+          <a href="https://chromewebstore.google.com/detail/eniafaghakfclhoekcinkhckjkhddhja?utm_source=item-share-cb" class="button" style="margin-top: 10px;">Instalar Extrator de Leads</a>
+        </div>
+
+        <div style="margin: 20px 0; background: #f8fafc; padding: 15px; border-radius: 12px;">
+          <p style="margin: 0;"><strong>Mindx - Pesquisa de mercado</strong></p>
+          <a href="https://chromewebstore.google.com/detail/laoeagklelhmnpobpdlgnpffplcflilm?utm_source=item-share-cb" class="button" style="margin-top: 10px;">Instalar Mindx</a>
+        </div>
+      </div>
+      
+      <p style="background: #eff6ff; padding: 15px; border-radius: 8px; border: 1px solid #dbeafe; color: #1e40af; margin-top: 25px;">
+        <strong>📢 Importante:</strong> O e-mail que você cadastrou ao comprar (<strong>${email}</strong>) é o mesmo que você utilizará para acessar as 3 ferramentas (as 2 extensões e o painel).
+      </p>
     `;
     return this.sendEmail({ to: email, subject: 'Seu acesso VIP ao Mercado Mind chegou! 🚀', html: this.getBaseTemplate(content, title) });
   }
