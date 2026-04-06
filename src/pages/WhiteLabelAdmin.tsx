@@ -129,15 +129,39 @@ export default function WhiteLabelAdmin() {
   const [filterPriority, setFilterPriority] = useState<string>("todos");
   const [filterClient, setFilterClient] = useState<string>("todos");
 
+  const [selectedTask, setSelectedTask] = useState<any>(null);
+  const [confirmAction, setConfirmAction] = useState<{ type: 'block' | 'delete', clientId: string, clientName?: string } | null>(null);
+
+  // Date Filtering States
+  const [dateFilter, setDateFilter] = useState("30"); // 7, 15, 30, custom, tudo
+  const [customRange, setCustomRange] = useState({ start: "", end: "" });
+
+  // Helper to check if a date is within selected range
+  const isWithinRange = (dateStr: string | null | undefined) => {
+    if (dateFilter === "tudo") return true;
+    if (!dateStr) return false;
+    const date = new Date(dateStr);
+    const now = new Date();
+    
+    if (dateFilter === "custom") {
+      if (!customRange.start || !customRange.end) return true;
+      return date >= new Date(customRange.start) && date <= new Date(customRange.end);
+    }
+
+    const days = parseInt(dateFilter);
+    const limitDate = new Date();
+    limitDate.setDate(now.getDate() - days);
+    return date >= limitDate && date <= now;
+  };
+
   const filteredWlTasks = wlTasks?.filter(task => {
     const matchesStatus = filterStatus === "todos" || task.status === filterStatus;
     const matchesPriority = filterPriority === "todos" || task.priority === filterPriority;
     const matchesClient = filterClient === "todos" || task.client_id === filterClient;
-    return matchesStatus && matchesPriority && matchesClient;
+    const matchesDate = isWithinRange(task.created_at || task.due_date);
+    return matchesStatus && matchesPriority && matchesClient && matchesDate;
   });
 
-  const [selectedTask, setSelectedTask] = useState<any>(null);
-  const [confirmAction, setConfirmAction] = useState<{ type: 'block' | 'delete', clientId: string, clientName?: string } | null>(null);
 
   useEffect(() => {
     loadLicenses();
@@ -324,12 +348,11 @@ export default function WhiteLabelAdmin() {
 
   const renderContent = () => {
     // Standard internal header for WL Admin sections
-    const SectionHeader = ({ title, actions, showAccountSelector }: { title: string; actions?: React.ReactNode; showAccountSelector?: boolean }) => (
-      <div className="border-b bg-white sticky top-0 z-50 shadow-sm px-6 py-4 flex items-center justify-between">
-        <div className="flex items-center gap-3">
+    const SectionHeader = ({ title, actions, showAccountSelector, showDateFilter }: { title: string; actions?: React.ReactNode; showAccountSelector?: boolean; showDateFilter?: boolean }) => (
+      <div className="border-b bg-white sticky top-0 z-50 shadow-sm px-4 md:px-6 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="flex items-center justify-between w-full md:w-auto">
           <h1 className="text-lg font-semibold text-slate-900">{title}</h1>
-        </div>
-        <div className="flex items-center gap-2">
+          
           {/* Seletor de Conta Mobile - Aparece apenas no mobile à direita e APENAS se showAccountSelector for true */}
           {showAccountSelector && (
             <div className="md:hidden min-w-[120px]">
@@ -357,6 +380,47 @@ export default function WhiteLabelAdmin() {
               </Select>
             </div>
           )}
+        </div>
+
+        <div className="flex flex-col md:flex-row md:items-center gap-2 w-full md:w-auto">
+          {/* Date Filter - Responsive */}
+          {showDateFilter && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Select value={dateFilter} onValueChange={setDateFilter}>
+                <SelectTrigger className="h-8 md:h-9 w-full md:w-[160px] text-[10px] md:text-xs font-bold bg-slate-50 border-slate-200">
+                  <div className="flex items-center gap-2">
+                    <Calendar className="h-3 md:h-3.5 w-3 md:w-3.5 text-blue-600" />
+                    <SelectValue placeholder="Período" />
+                  </div>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="7">Últimos 7 dias</SelectItem>
+                  <SelectItem value="15">Últimos 15 dias</SelectItem>
+                  <SelectItem value="30">Últimos 30 dias</SelectItem>
+                  <SelectItem value="custom">Personalizado</SelectItem>
+                  <SelectItem value="tudo">Tudo</SelectItem>
+                </SelectContent>
+              </Select>
+
+              {dateFilter === "custom" && (
+                <div className="flex items-center gap-2 animate-in fade-in slide-in-from-top-2 md:slide-in-from-right-2 w-full md:w-auto">
+                  <Input 
+                    type="date" 
+                    className="h-8 md:h-9 text-[10px] flex-1 md:w-[130px]" 
+                    value={customRange.start}
+                    onChange={(e) => setCustomRange(prev => ({ ...prev, start: e.target.value }))}
+                  />
+                  <span className="text-[10px] text-slate-400 font-bold uppercase">até</span>
+                  <Input 
+                    type="date" 
+                    className="h-8 md:h-9 text-[10px] flex-1 md:w-[130px]" 
+                    value={customRange.end}
+                    onChange={(e) => setCustomRange(prev => ({ ...prev, end: e.target.value }))}
+                  />
+                </div>
+              )}
+            </div>
+          )}
           {actions}
         </div>
       </div>
@@ -366,10 +430,13 @@ export default function WhiteLabelAdmin() {
       case "dashboard": {
         // Computed stats
         const mlTokensConnected = myClients.filter(c => c.has_ml_connected).length;
-        const mlTokensPending = myClients.length - mlTokensConnected;
-
+        
+        // TOTAL BASE (For general portfolio view)
         const totalMensal = myClients.filter(c => c.format_contrat !== 'contrato').length;
         const totalContrato = myClients.filter(c => c.format_contrat === 'contrato').length;
+
+        // PERIOD PERFORMANCE (For revenue and tasks)
+        const filteredClients = myClients.filter(c => isWithinRange(c.data_inicio || c.created_at));
 
         const sixtyDaysFromNow = new Date();
         sixtyDaysFromNow.setDate(sixtyDaysFromNow.getDate() + 60);
@@ -387,13 +454,13 @@ export default function WhiteLabelAdmin() {
           return false;
         }).sort((a, b) => new Date(a.data_conclusao).getTime() - new Date(b.data_conclusao).getTime());
 
-        const pendingTasks = wlTasks?.filter(t => t.status !== 'concluida')
+        const pendingTasks = wlTasks?.filter(t => t.status !== 'concluida' && isWithinRange(t.created_at || t.due_date))
           .sort((a, b) => new Date(a.due_date || a.created_at).getTime() - new Date(b.due_date || b.created_at).getTime())
           .slice(0, 4) || [];
 
         return (
           <div className="flex-1 flex flex-col bg-slate-50 min-h-screen">
-            <SectionHeader title="Visão Geral" showAccountSelector={true} />
+            <SectionHeader title="Visão Geral" showAccountSelector={true} showDateFilter={true} />
             <div className="p-4 md:p-8 space-y-6">
               <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
                 <Card className="border-none shadow-sm bg-white hover:shadow-md transition-shadow">
@@ -403,8 +470,8 @@ export default function WhiteLabelAdmin() {
                         <Users className="h-6 w-6 text-blue-600" />
                       </div>
                       <div>
-                        <p className="text-sm font-bold text-slate-500 uppercase tracking-widest">Clientes</p>
-                        <p className="text-2xl font-black text-slate-900 leading-tight">{myClients.length}</p>
+                        <p className="text-sm font-bold text-slate-500 uppercase tracking-widest">Clientes (Período)</p>
+                        <p className="text-2xl font-black text-slate-900 leading-tight">{filteredClients.length}</p>
                       </div>
                     </div>
                   </CardContent>
@@ -431,9 +498,9 @@ export default function WhiteLabelAdmin() {
                         <DollarSign className="h-6 w-6 text-emerald-600" />
                       </div>
                       <div>
-                        <p className="text-sm font-bold text-slate-500 uppercase tracking-widest">Receita Total</p>
+                        <p className="text-sm font-bold text-slate-500 uppercase tracking-widest">Receita (Período)</p>
                         <p className="text-2xl font-black text-slate-900 leading-tight">
-                          {new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(myClients.reduce((sum, c) => sum + (Number(c.contract_value) || 0), 0))}
+                          {new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(filteredClients.reduce((sum, c) => sum + (Number(c.contract_value) || 0), 0))}
                         </p>
                       </div>
                     </div>
@@ -606,7 +673,7 @@ export default function WhiteLabelAdmin() {
                                   fill="none"
                                   stroke="#60a5fa"
                                   strokeWidth="18"
-                                  strokeDasharray={`${(totalMensal / myClients.length) * 251.2} 251.2`}
+                                  strokeDasharray={`${(totalMensal / Math.max(myClients.length, 1)) * 251.2} 251.2`}
                                   strokeDashoffset="62.8"
                                   strokeLinecap="round"
                                   transform="rotate(-90 55 55)"
@@ -618,8 +685,8 @@ export default function WhiteLabelAdmin() {
                                   fill="none"
                                   stroke="#124675"
                                   strokeWidth="18"
-                                  strokeDasharray={`${(totalContrato / myClients.length) * 251.2} 251.2`}
-                                  strokeDashoffset={`${62.8 - (totalMensal / myClients.length) * 251.2}`}
+                                  strokeDasharray={`${(totalContrato / Math.max(myClients.length, 1)) * 251.2} 251.2`}
+                                  strokeDashoffset={`${62.8 - (totalMensal / Math.max(myClients.length, 1)) * 251.2}`}
                                   strokeLinecap="round"
                                   transform="rotate(-90 55 55)"
                                 />
@@ -723,6 +790,7 @@ export default function WhiteLabelAdmin() {
           <div className="flex-1 flex flex-col bg-slate-50 min-h-screen">
             <SectionHeader
               title="Licenças & Clientes"
+              showDateFilter={true}
               actions={
                 <Button
                   onClick={() => setShowCreateDialog(true)}
@@ -772,8 +840,8 @@ export default function WhiteLabelAdmin() {
               <Card className="border-none shadow-sm bg-white overflow-hidden rounded-2xl">
                 <CardHeader className="border-b border-slate-50 flex flex-row items-center justify-between pb-4">
                   <div>
-                    <CardTitle className="text-xl font-bold text-slate-800">Seus Clientes</CardTitle>
-                    <CardDescription className="text-slate-400 font-medium">Lista de clientes gerenciados sob sua gerência.</CardDescription>
+                    <CardTitle className="text-xl font-bold text-slate-800">Seus Clientes ({filteredClients.length})</CardTitle>
+                    <CardDescription className="text-slate-400 font-medium">Lista de clientes gerenciados dentro do período selecionado.</CardDescription>
                   </div>
                 </CardHeader>
                 <CardContent className="p-0">
@@ -791,9 +859,9 @@ export default function WhiteLabelAdmin() {
                       <tbody className="divide-y divide-slate-50">
                         {loading ? (
                           <tr><td colSpan={5} className="p-20 text-center"><Loader2 className="h-8 w-8 animate-spin mx-auto text-blue-600/20" /></td></tr>
-                        ) : myClients.length === 0 ? (
-                          <tr><td colSpan={5} className="p-20 text-center text-slate-400 font-medium">Nenhum cliente cadastrado. Clique em NOVO CLIENTE para começar.</td></tr>
-                        ) : myClients.map((client: any) => (
+                        ) : filteredClients.length === 0 ? (
+                          <tr><td colSpan={5} className="p-20 text-center text-slate-400 font-medium">Nenhum cliente encontrado no período selecionado.</td></tr>
+                        ) : filteredClients.map((client: any) => (
                           <tr key={client.id} className="hover:bg-slate-50/50 transition-colors group">
                             <td className="px-6 py-4">
                               <div className="flex items-center gap-3">
@@ -874,7 +942,7 @@ export default function WhiteLabelAdmin() {
       case "tasks":
         return (
           <div className="flex-1 flex flex-col bg-slate-50 min-h-screen">
-            <SectionHeader title="Tarefas Internas Recebidas" />
+            <SectionHeader title="Tarefas Internas Recebidas" showDateFilter={true} />
             <div className="p-8 space-y-8">
               {/* Summary Cards */}
               <div className="grid grid-cols-1 md:grid-cols-4 gap-4 max-w-5xl mx-auto">
@@ -884,8 +952,8 @@ export default function WhiteLabelAdmin() {
                       <ClipboardList className="h-5 w-5 text-slate-500" />
                     </div>
                     <div>
-                      <p className="text-[10px] font-bold text-slate-400 uppercase">Total</p>
-                      <p className="text-xl font-black">{wlTasks?.length || 0}</p>
+                      <p className="text-[10px] font-bold text-slate-400 uppercase">Total (Período)</p>
+                      <p className="text-xl font-black">{filteredWlTasks?.length || 0}</p>
                     </div>
                   </CardContent>
                 </Card>
@@ -896,7 +964,7 @@ export default function WhiteLabelAdmin() {
                     </div>
                     <div>
                       <p className="text-[10px] font-bold text-slate-400 uppercase">Pendentes</p>
-                      <p className="text-xl font-black">{wlTasks?.filter(t => t.status === 'pendente').length || 0}</p>
+                      <p className="text-xl font-black">{filteredWlTasks?.filter(t => t.status === 'pendente').length || 0}</p>
                     </div>
                   </CardContent>
                 </Card>
@@ -907,7 +975,7 @@ export default function WhiteLabelAdmin() {
                     </div>
                     <div>
                       <p className="text-[10px] font-bold text-slate-400 uppercase">Em Progresso</p>
-                      <p className="text-xl font-black">{wlTasks?.filter(t => t.status === 'em_progresso').length || 0}</p>
+                      <p className="text-xl font-black">{filteredWlTasks?.filter(t => t.status === 'em_progresso').length || 0}</p>
                     </div>
                   </CardContent>
                 </Card>
@@ -918,7 +986,7 @@ export default function WhiteLabelAdmin() {
                     </div>
                     <div>
                       <p className="text-[10px] font-bold text-slate-400 uppercase">Concluídas</p>
-                      <p className="text-xl font-black">{wlTasks?.filter(t => t.status === 'concluida').length || 0}</p>
+                      <p className="text-xl font-black">{filteredWlTasks?.filter(t => t.status === 'concluida').length || 0}</p>
                     </div>
                   </CardContent>
                 </Card>
