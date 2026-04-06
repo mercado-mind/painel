@@ -76,7 +76,8 @@
     "axios-retry": "^4.5.0",
     "bottleneck": "^2.19.5",
     "multer": "^1.4.5-lts.1",
-    "form-data": "^4.0.0"
+    "form-data": "^4.0.0",
+    "openai": "^4.28.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.32.0",
