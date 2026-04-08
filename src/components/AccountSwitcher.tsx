@@ -79,8 +79,8 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId: propOwnerId, 
     return `Conta ${account.ml_user_id}` || 'Conta sem nome';
   };
 
-  const currentAccount = accounts.find(acc => acc.owner_id === currentOwnerId && acc.ml_user_id === selectedMLUserId) || 
-                       accounts.find(acc => acc.owner_id === currentOwnerId);
+  const currentAccount = accounts.find(acc => acc.owner_id === currentOwnerId && acc.ml_user_id === selectedMLUserId) ||
+    accounts.find(acc => acc.owner_id === currentOwnerId);
 
   if (loading) {
     return (
@@ -112,7 +112,7 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId: propOwnerId, 
           )}
         >
           <div className="flex items-center gap-2 truncate">
-            <User className={cn("h-4 w-4 flex-shrink-0", variant === 'sidebar' ? "text-blue-300" : "text-slate-400")} />
+            <User className={cn("h-4 w-4 flex-shrink-0", variant === 'sidebar' ? "text-blue-500" : "text-slate-400")} />
             <span className="truncate text-sm font-bold">
               {currentAccount ? getAccountName(currentAccount) : "Selecionar Conta"}
             </span>

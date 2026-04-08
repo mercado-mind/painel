@@ -149,7 +149,7 @@ const LandingPage = () => {
   ];
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] font-sans selection:bg-[#124675] selection:text-white overflow-x-hidden">
+    <div className="min-h-screen bg-[#F8FAFC] font-sans selection:bg-[#0E2C49] selection:text-white overflow-x-hidden">
 
       {/* Dynamic Header */}
       <nav className={`fixed top-0 w-full z-50 transition-all duration-300 ${scrolled ? "bg-white/80 backdrop-blur-xl shadow-sm border-b py-2" : "bg-transparent py-4"
@@ -162,14 +162,14 @@ const LandingPage = () => {
               </div>
 
               <span className="text-base md:text-xl font-black tracking-tighter text-slate-900 leading-none">
-                MERCADO<span className="text-[#124675]"> MIND</span>
+                MERCADO<span className="text-[#0E2C49]"> MIND</span>
 
               </span>
 
             </div>
 
             <div className="hidden lg:flex items-center gap-2 ml-4 px-4 border-l border-slate-300/50">
-              <Link to="/faq" className="text-sm font-bold text-slate-600 hover:text-[#124675] transition-colors">
+              <Link to="/faq" className="text-sm font-bold text-slate-600 hover:text-[#0E2C49] transition-colors">
                 Central de Ajuda
               </Link>
             </div>
@@ -182,8 +182,8 @@ const LandingPage = () => {
               </Button>
             ) : (
               <>
-                <Link to="/login" className="hidden sm:block text-xs md:text-sm font-bold text-slate-700 hover:text-[#124675] transition-colors">Entrar</Link>
-                <Button onClick={() => navigate("/login")} className="rounded-xl md:rounded-2xl bg-[#124675] hover:bg-[#0c3154] text-white font-bold px-4 md:px-7 text-xs md:text-sm h-9 md:h-11 shadow-lg shadow-[#1a5c99]/20 active:scale-95 transition-all">
+                <Link to="/login" className="hidden sm:block text-xs md:text-sm font-bold text-slate-700 hover:text-[#0E2C49] transition-colors">Entrar</Link>
+                <Button onClick={() => navigate("/login")} className="rounded-xl md:rounded-2xl bg-[#0E2C49] hover:bg-[#091E33] text-white font-bold px-4 md:px-7 text-xs md:text-sm h-9 md:h-11 shadow-lg shadow-[#12385C]/20 active:scale-95 transition-all">
                   Começar Agora
                 </Button>
               </>
@@ -204,7 +204,7 @@ const LandingPage = () => {
 
               <h1 className="text-4xl sm:text-5xl xl:text-7xl font-black tracking-tighter text-slate-900 leading-[0.95] animate-in fade-in slide-in-from-bottom-8 duration-700">
                 Domine sua conta <br />
-                <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#124675] to-blue-400">Mercado Livre.</span>
+                <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#0E2C49] to-blue-400">Mercado Livre.</span>
               </h1>
 
               <p className="text-lg md:text-sm text-slate-500 font-medium max-w-xl mx-auto lg:mx-0 leading-relaxed animate-in fade-in slide-in-from-bottom-10 duration-1000">
@@ -212,7 +212,7 @@ const LandingPage = () => {
               </p>
 
               <div className="flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-4 pt-2 animate-in fade-in slide-in-from-bottom-12 duration-1000">
-                <Button size="lg" className="rounded-xl md:rounded-2xl px-8 md:px-10 h-14 md:h-16 text-sm md:text-base font-black shadow-xl shadow-[#1a5c99]/25 transition-all hover:scale-105 active:scale-95 bg-[#124675] hover:bg-[#0c3154] text-white w-full sm:w-auto" onClick={() => navigate("/login")}>
+                <Button size="lg" className="rounded-xl md:rounded-2xl px-8 md:px-10 h-14 md:h-16 text-sm md:text-base font-black shadow-xl shadow-[#12385C]/25 transition-all hover:scale-105 active:scale-95 bg-[#0E2C49] hover:bg-[#091E33] text-white w-full sm:w-auto" onClick={() => navigate("/login")}>
                   Teste agora gratuitamente
                   <ArrowRight className="ml-2 h-4 w-4 md:h-5 md:w-5" />
                 </Button>
@@ -256,7 +256,7 @@ const LandingPage = () => {
       <section className="py-12 md:py-20 bg-white relative">
         <div className="container mx-auto px-6">
           <div className="max-w-3xl mx-auto text-center space-y-3 mb-12">
-            <h2 className="text-[#124675] text-xs font-black uppercase tracking-[0.3em] mb-2 text-center">Incluso no seu Painel</h2>
+            <h2 className="text-[#0E2C49] text-xs font-black uppercase tracking-[0.3em] mb-2 text-center">Incluso no seu Painel</h2>
             <h3 className="text-3xl md:text-5xl font-black tracking-tighter text-slate-900 leading-none">
               O controle total da sua conta <br />
               <span className="text-slate-400 italic font-medium">na palma da mão.</span>
@@ -265,8 +265,8 @@ const LandingPage = () => {
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 md:gap-6 text-left">
             {features.map((f, i) => (
-              <div key={i} className="group p-6 md:p-8 rounded-[1.5rem] md:rounded-[2rem] bg-[#F8FAFC] border border-transparent hover:border-blue-100 hover:bg-white hover:shadow-xl hover:shadow-[#1a5c99]/5 transition-all duration-300 overflow-hidden relative">
-                <div className="h-10 w-10 md:h-12 md:w-12 rounded-xl bg-white shadow-sm flex items-center justify-center mb-6 group-hover:scale-110 group-hover:bg-[#124675] transition-all duration-300 text-[#124675] group-hover:text-white">
+              <div key={i} className="group p-6 md:p-8 rounded-[1.5rem] md:rounded-[2rem] bg-[#F8FAFC] border border-transparent hover:border-blue-100 hover:bg-white hover:shadow-xl hover:shadow-[#12385C]/5 transition-all duration-300 overflow-hidden relative">
+                <div className="h-10 w-10 md:h-12 md:w-12 rounded-xl bg-white shadow-sm flex items-center justify-center mb-6 group-hover:scale-110 group-hover:bg-[#0E2C49] transition-all duration-300 text-[#0E2C49] group-hover:text-white">
                   {f.icon}
                 </div>
                 <h4 className="text-lg font-black text-slate-900 mb-2 tracking-tight">{f.title}</h4>
@@ -282,10 +282,10 @@ const LandingPage = () => {
         <div className="container mx-auto px-6">
           <div className="flex flex-col lg:flex-row gap-12 xl:gap-20 items-center">
             <div className="flex-1 space-y-6 max-w-2xl">
-              <h2 className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-50 border border-blue-100 text-[#124675] text-[10px] font-black uppercase tracking-widest mb-2">Simulador Interativo</h2>
+              <h2 className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-50 border border-blue-100 text-[#0E2C49] text-[10px] font-black uppercase tracking-widest mb-2">Simulador Interativo</h2>
               <h3 className="text-3xl md:text-5xl font-black tracking-tighter text-slate-900 leading-none">
                 Pare de "achar" que tem lucro. <br />
-                <span className="text-[#124675] italic font-medium">Tenha certeza no centavo.</span>
+                <span className="text-[#0E2C49] italic font-medium">Tenha certeza no centavo.</span>
               </h3>
               <p className="text-slate-500 font-medium text-base md:text-lg leading-relaxed">
                 Nossa calculadora oficializa os dados reais logados do ML: taxa da categoria, fixo por unidade e frete. Altere os valores abaixo e veja como a margem reage.
@@ -293,12 +293,12 @@ const LandingPage = () => {
             </div>
 
             <div className="flex-1 w-full max-w-xl relative">
-              <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[120%] h-[120%] bg-[#124675]/5 blur-3xl rounded-full -z-10" />
-              <Card className="shadow-2xl shadow-[#1a5c99]/10 border-slate-200 rounded-[2rem] overflow-hidden bg-white">
+              <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[120%] h-[120%] bg-[#0E2C49]/5 blur-3xl rounded-full -z-10" />
+              <Card className="shadow-2xl shadow-[#12385C]/10 border-slate-200 rounded-[2rem] overflow-hidden bg-white">
                 <div className="bg-slate-50 px-6 py-4 border-b border-slate-100 flex items-center justify-between">
                   <div className="flex items-center gap-3">
                     <div className="h-8 w-8 rounded-lg bg-blue-100 flex items-center justify-center">
-                      <Calculator className="h-4 w-4 text-[#124675]" />
+                      <Calculator className="h-4 w-4 text-[#0E2C49]" />
                     </div>
                     <span className="font-bold text-slate-900">Calculadora de Lucro</span>
                   </div>
@@ -339,7 +339,7 @@ const LandingPage = () => {
                         value={simPrice}
                         onChange={(e) => { setSimPrice(e.target.value); setSimCalculated(false); }}
                         placeholder="0.00"
-                        className="h-9 font-bold border-blue-100 bg-white focus:ring-[#1a5c99]"
+                        className="h-9 font-bold border-blue-100 bg-white focus:ring-[#12385C]"
                       />
                     </div>
                   </div>
@@ -420,10 +420,10 @@ const LandingPage = () => {
       <section className="py-16 md:py-24 bg-slate-50 relative overflow-hidden">
         <div className="container mx-auto px-6">
           <div className="max-w-4xl mx-auto text-center space-y-4 mb-12">
-            <h2 className="text-[#124675] text-xs font-black uppercase tracking-[0.3em] mb-2">Demonstração ao Vivo</h2>
+            <h2 className="text-[#0E2C49] text-xs font-black uppercase tracking-[0.3em] mb-2">Demonstração ao Vivo</h2>
             <h3 className="text-3xl md:text-5xl font-black tracking-tighter text-slate-900 leading-none">
               Veja como o Mercado Mind <br />
-              <span className="text-[#124675] italic font-medium">calcula sua lucratividade.</span>
+              <span className="text-[#0E2C49] italic font-medium">calcula sua lucratividade.</span>
             </h3>
             <p className="text-slate-500 font-medium text-sm md:text-lg max-w-2xl mx-auto">
               Nossa ferramenta cruza dados oficiais do Mercado Livre com seus custos reais para entregar a margem líquida de cada anúncio em tempo real.
@@ -431,10 +431,10 @@ const LandingPage = () => {
           </div>
 
           <div className="max-w-5xl mx-auto relative group">
-            <div className="absolute -inset-4 bg-[#124675]/5 rounded-[2.5rem] blur-2xl -z-10 group-hover:bg-[#124675]/10 transition-all duration-700" />
+            <div className="absolute -inset-4 bg-[#0E2C49]/5 rounded-[2.5rem] blur-2xl -z-10 group-hover:bg-[#0E2C49]/10 transition-all duration-700" />
 
             {/* Desktop Video */}
-            <div className="hidden md:block relative aspect-video rounded-[2rem] overflow-hidden bg-slate-900 shadow-2xl shadow-[#1a5c99]/10 border-[12px] border-white ring-1 ring-slate-200 pointer-events-none">
+            <div className="hidden md:block relative aspect-video rounded-[2rem] overflow-hidden bg-slate-900 shadow-2xl shadow-[#12385C]/10 border-[12px] border-white ring-1 ring-slate-200 pointer-events-none">
               <video
                 className="w-full h-full object-cover"
                 autoPlay
@@ -468,11 +468,11 @@ const LandingPage = () => {
 
       {/* Robot Auditor Section with Dynamic Loop Scan Simulation */}
       <section className="py-16 md:py-24 bg-[#0F172A] text-white relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-[500px] h-[500px] bg-[#124675]/10 rounded-full blur-[100px] -mr-200 -mt-200" />
+        <div className="absolute top-0 right-0 w-[500px] h-[500px] bg-[#0E2C49]/10 rounded-full blur-[100px] -mr-200 -mt-200" />
         <div className="container mx-auto px-6">
           <div className="flex flex-col lg:flex-row items-center gap-10 xl:gap-24">
             <div className="flex-1 space-y-8 order-2 lg:order-1">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#1a5c99]/10 border border-[#1a5c99]/20 text-blue-400 text-[9px] font-black uppercase tracking-widest">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#12385C]/10 border border-[#12385C]/20 text-blue-400 text-[9px] font-black uppercase tracking-widest">
                 Assistente de Auditoria
               </div>
               <h2 className="text-3xl md:text-5xl font-black tracking-tighter leading-none">
@@ -491,7 +491,7 @@ const LandingPage = () => {
                   { title: "Reputação", desc: "Avisa sobre problemas na experiência de compra." }
                 ].map((item, i) => (
                   <div key={i} className="flex gap-3">
-                    <div className="h-5 w-5 rounded-full bg-[#124675]/20 flex items-center justify-center shrink-0 mt-1">
+                    <div className="h-5 w-5 rounded-full bg-[#0E2C49]/20 flex items-center justify-center shrink-0 mt-1">
                       <CheckCircle2 className="h-3 w-3 text-blue-400" />
                     </div>
                     <div>
@@ -523,25 +523,25 @@ const LandingPage = () => {
                 <div className="space-y-8 relative z-40">
                   <div className="flex items-center justify-between border-b border-white/10 pb-6">
                     <div className="flex items-center gap-4">
-                      <div className="h-12 w-12 bg-[#124675] rounded-2xl flex items-center justify-center shadow-[0_0_30px_rgba(37,99,235,0.5)]">
+                      <div className="h-12 w-12 bg-[#0E2C49] rounded-2xl flex items-center justify-center shadow-[0_0_30px_rgba(37,99,235,0.5)]">
                         <Zap className="h-6 w-6 text-white animate-pulse" />
                       </div>
                       <div>
                         <p className="text-sm font-black text-white">Robô de Auditoria</p>
                         <p className="text-[10px] text-slate-500 font-bold uppercase tracking-widest mt-0.5 flex items-center gap-2">
-                          <span className="h-1.5 w-1.5 rounded-full bg-[#1a5c99] animate-ping" />
+                          <span className="h-1.5 w-1.5 rounded-full bg-[#12385C] animate-ping" />
                           Escaneando sua conta...
                         </p>
                       </div>
                     </div>
-                    <Badge className="bg-[#124675]/20 text-blue-400 border border-[#124675]/30 font-black px-3 py-1 text-[10px]">ATIVO</Badge>
+                    <Badge className="bg-[#0E2C49]/20 text-blue-400 border border-[#0E2C49]/30 font-black px-3 py-1 text-[10px]">ATIVO</Badge>
                   </div>
 
                   <div className="space-y-4">
                     <div className="p-5 rounded-2xl bg-white/5 border border-white/10 backdrop-blur-xl relative overflow-hidden group">
                       <div className="flex justify-between items-center mb-4">
                         <div className="flex items-center gap-3">
-                          <div className="p-2 rounded-lg bg-[#124675]/20 text-blue-400">
+                          <div className="p-2 rounded-lg bg-[#0E2C49]/20 text-blue-400">
                             {scanItems[scanStep].icon}
                           </div>
                           <p className="text-sm font-bold text-white tracking-tight">{scanItems[scanStep].title}</p>
@@ -551,7 +551,7 @@ const LandingPage = () => {
 
                       {/* Main Progress Bar */}
                       <div className="h-2 w-full bg-white/5 rounded-full overflow-hidden">
-                        <div className="h-full bg-[#124675] transition-all duration-75 ease-linear shadow-[0_0_10px_rgba(37,99,235,0.6)]" style={{ width: `${scanProgress}%` }} />
+                        <div className="h-full bg-[#0E2C49] transition-all duration-75 ease-linear shadow-[0_0_10px_rgba(37,99,235,0.6)]" style={{ width: `${scanProgress}%` }} />
                       </div>
 
                       <div className="mt-4 flex flex-col gap-2 opacity-50">
@@ -561,7 +561,7 @@ const LandingPage = () => {
                         </div>
                         <div className="flex gap-1">
                           {[...Array(20)].map((_, i) => (
-                            <div key={i} className={`h-1 flex-1 rounded-full ${i / 20 * 100 < scanProgress ? 'bg-[#124675]/50' : 'bg-white/5'}`} />
+                            <div key={i} className={`h-1 flex-1 rounded-full ${i / 20 * 100 < scanProgress ? 'bg-[#0E2C49]/50' : 'bg-white/5'}`} />
                           ))}
                         </div>
                       </div>
@@ -591,17 +591,17 @@ const LandingPage = () => {
       <section className="py-16 md:py-24 bg-slate-50 relative overflow-hidden">
         <div className="container mx-auto px-6 max-w-5xl">
           <div className="text-center space-y-4 mb-12">
-            <h2 className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-50 border border-blue-100 text-[#124675] text-[10px] font-black uppercase tracking-widest mb-2">Simulador de Diagnóstico</h2>
+            <h2 className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-50 border border-blue-100 text-[#0E2C49] text-[10px] font-black uppercase tracking-widest mb-2">Simulador de Diagnóstico</h2>
             <h3 className="text-3xl md:text-5xl font-black tracking-tighter text-slate-900 leading-none">
               Sua operação blindada <br />
-              <span className="text-[#124675] italic font-medium">contra erros silenciosos.</span>
+              <span className="text-[#0E2C49] italic font-medium">contra erros silenciosos.</span>
             </h3>
             <p className="text-slate-500 font-medium text-base md:text-lg max-w-2xl mx-auto">
               No Mercado Livre, muitos anúncios perdem exposição sem avisar o porquê. Teste clicando no botão abaixo e veja o nível de problemas que nosso sistema caça automaticamente.
             </p>
           </div>
 
-          <div className="bg-white rounded-[2rem] border border-slate-200 shadow-2xl shadow-[#1a5c99]/5 overflow-hidden group/alerts">
+          <div className="bg-white rounded-[2rem] border border-slate-200 shadow-2xl shadow-[#12385C]/5 overflow-hidden group/alerts">
             <div className="p-4 md:p-6 lg:px-8 border-b border-slate-100 flex flex-col md:flex-row justify-between items-center gap-4 bg-white relative z-10 shadow-sm">
               <div className="flex gap-4 items-center">
                 <div className="h-12 w-12 rounded-2xl bg-slate-50 border border-slate-100 flex items-center justify-center">
@@ -647,8 +647,8 @@ const LandingPage = () => {
                     <TableRow>
                       <TableCell colSpan={3} className="text-center py-20">
                         <div className="flex flex-col items-center justify-center gap-4">
-                          <Loader2 className="h-10 w-10 animate-spin text-[#124675] drop-shadow-md" />
-                          <span className="text-[#124675] font-bold text-sm animate-pulse">Cruzando dados de vendas, custos e métricas da API...</span>
+                          <Loader2 className="h-10 w-10 animate-spin text-[#0E2C49] drop-shadow-md" />
+                          <span className="text-[#0E2C49] font-bold text-sm animate-pulse">Cruzando dados de vendas, custos e métricas da API...</span>
                         </div>
                       </TableCell>
                     </TableRow>
@@ -656,7 +656,7 @@ const LandingPage = () => {
                     fakeAlerts.map((alert, i) => (
                       <TableRow key={i} className="hover:bg-white bg-slate-50/50 transition-colors border-slate-100">
                         <TableCell className="px-6 md:px-8 py-5">
-                          <Badge className="bg-[#124675] text-white font-black border-none pointer-events-none tracking-widest text-[9px] px-2 py-0.5 rounded-md shadow-sm">{alert.mlb}</Badge>
+                          <Badge className="bg-[#0E2C49] text-white font-black border-none pointer-events-none tracking-widest text-[9px] px-2 py-0.5 rounded-md shadow-sm">{alert.mlb}</Badge>
                         </TableCell>
                         <TableCell className="py-5">
                           <div className="flex items-center gap-2">
@@ -692,11 +692,11 @@ const LandingPage = () => {
         <div className="container mx-auto px-6">
           <div className="relative rounded-[2rem] md:rounded-[2.5rem] bg-[#0F172A] p-10 md:p-20 overflow-hidden text-center flex flex-col items-center">
             <div className="absolute top-0 left-0 w-full h-full -z-1 bg-[radial-gradient(circle_at_50%_50%,rgba(59,130,246,0.15)_0%,transparent_70%)]" />
-            <div className="absolute -top-20 -right-20 w-80 h-80 bg-[#124675]/20 rounded-full blur-[100px]" />
+            <div className="absolute -top-20 -right-20 w-80 h-80 bg-[#0E2C49]/20 rounded-full blur-[100px]" />
             <div className="absolute -bottom-20 -left-20 w-80 h-80 bg-indigo-600/10 rounded-full blur-[100px]" />
 
             <div className="max-w-4xl space-y-6 md:space-y-8 relative z-10">
-              <Badge className="bg-[#124675] text-white border-none px-4 py-1.5 rounded-full font-black uppercase text-[8px] md:text-[9px] tracking-widest shadow-xl shadow-[#1a5c99]/20">Acesso Gratuito</Badge>
+              <Badge className="bg-[#0E2C49] text-white border-none px-4 py-1.5 rounded-full font-black uppercase text-[8px] md:text-[9px] tracking-widest shadow-xl shadow-[#12385C]/20">Acesso Gratuito</Badge>
               <h2 className="text-4xl md:text-6xl xl:text-7xl font-black text-white tracking-tighter leading-[0.9]">
                 Domine sua operação <br />
                 <span className="text-blue-400 italic font-medium">com inteligência.</span>
@@ -706,7 +706,7 @@ const LandingPage = () => {
               </p>
 
               <div className="flex flex-col sm:flex-row items-center justify-center gap-5 pt-4">
-                <Button size="lg" className="h-14 md:h-16 px-10 rounded-2xl bg-[#124675] hover:bg-[#0c3154] text-white font-black text-base md:text-xl shadow-2xl shadow-[#1a5c99]/40 hover:scale-105 active:scale-95 transition-all w-full sm:w-auto" onClick={() => navigate("/login")}>
+                <Button size="lg" className="h-14 md:h-16 px-10 rounded-2xl bg-[#0E2C49] hover:bg-[#091E33] text-white font-black text-base md:text-xl shadow-2xl shadow-[#12385C]/40 hover:scale-105 active:scale-95 transition-all w-full sm:w-auto" onClick={() => navigate("/login")}>
                   Quero testar de graça
                 </Button>
                 <div className="text-slate-500 font-bold text-[10px] md:text-xs uppercase tracking-widest">

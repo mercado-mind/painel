@@ -133,17 +133,11 @@ export default function Alertas() {
       <div className="border-b bg-white sticky top-0 z-50 shadow-sm">
         <div className="px-4 py-3 md:px-6 md:py-4 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <SidebarTrigger className="md:hidden" />
-            <div className="h-10 w-10 rounded-xl bg-blue-50 flex items-center justify-center">
-              <Bell className="h-5 w-5 text-blue-600" />
-            </div>
+
             <div>
               <h1 className="text-xl md:text-2xl font-bold text-slate-900 tracking-tight">
                 Central de Alertas
               </h1>
-              <p className="text-[10px] md:text-xs text-slate-500 font-medium uppercase tracking-widest mt-0.5">
-                Diagnósticos do Robô
-              </p>
             </div>
           </div>
           <Button
@@ -249,8 +243,8 @@ export default function Alertas() {
           <div
             className="absolute inset-0 z-10 flex flex-col items-center justify-center cursor-pointer rounded-2xl m-4 md:m-6"
             onClick={() => setShowUpgradeModal(true)}
-            style={{ 
-              backdropFilter: "blur(8px)", 
+            style={{
+              backdropFilter: "blur(8px)",
               WebkitBackdropFilter: "blur(8px)",
               backgroundColor: "rgba(255, 255, 255, 0.3)"
             }}
@@ -449,8 +443,8 @@ export default function Alertas() {
                               isFirst
                                 ? "font-bold text-slate-800 border-b border-slate-200 pb-2 mb-1"
                                 : isAction
-                                ? "text-amber-800 font-semibold bg-amber-50 -mx-1.5 px-2 py-1.5 rounded-lg border border-amber-200/50"
-                                : "text-slate-600"
+                                  ? "text-amber-800 font-semibold bg-amber-50 -mx-1.5 px-2 py-1.5 rounded-lg border border-amber-200/50"
+                                  : "text-slate-600"
                             )}
                           >
                             {line}

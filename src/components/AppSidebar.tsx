@@ -70,7 +70,7 @@ const allItems = [
   { title: "Estúdio Pro", url: "/estudio-pro", icon: Sparkles, value: "estudio_pro", roles: ["admin", "funcionario", "cliente", "cliente_saas", "aluno_white_label", "cliente_white_label"] },
   { title: "Suporte", url: "/support", icon: LifeBuoy, value: "support", roles: ["cliente_saas", "cliente_white_label"] },
   { title: "Configurações", url: "/settings", icon: Settings, value: "settings", roles: ["cliente", "cliente_saas", "cliente_white_label"] },
-  
+
   // Other items
   { title: "Logs de Uso", url: "/log", icon: ScrollText, value: "log", roles: ["funcionario"] },
 ];
@@ -168,7 +168,7 @@ export function AppSidebar() {
             <span className={cn(
               "font-black text-lg tracking-tighter whitespace-nowrap text-white"
             )}>
-              Mercado <span className="text-blue-300">Mind</span>
+              Mercado <span className="text-blue-500">Mind</span>
             </span>
           </div>
 
@@ -187,7 +187,7 @@ export function AppSidebar() {
         {/* Account Switcher - Only for non-admins when not collapsed */}
         {!isCollapsed && activeRole && activeRole !== "admin" && (
           <div className="mt-6">
-            <p className="text-[10px] font-bold text-blue-300 uppercase tracking-widest px-1 mb-2">Conta Ativa</p>
+            <p className="text-[10px] font-bold text-blue-500 uppercase tracking-widest px-1 mb-2">Conta Ativa</p>
             <div className="bg-white/5 rounded-xl p-1 border border-white/10">
               <AccountSwitcher
                 onAccountChange={setSelectedAccount}
@@ -215,12 +215,12 @@ export function AppSidebar() {
                       className={cn(
                         "flex items-center gap-3 px-3 py-5 rounded-xl transition-all duration-200",
                         active
-                          ? "bg-white text-[#124675] shadow-lg hover:bg-white hover:text-[#124675]"
+                          ? "bg-white text-[#0E2C49] shadow-lg hover:bg-white hover:text-[#0E2C49]"
                           : "text-slate-300 hover:bg-white/5 hover:text-white"
                       )}
                     >
                       <NavLink to={item.url} className="w-full">
-                        <item.icon className={cn("h-5 w-5", active ? "text-[#124675]" : "text-slate-300")} />
+                        <item.icon className={cn("h-5 w-5", active ? "text-[#0E2C49]" : "text-slate-300")} />
                         {!isCollapsed && (
                           <span className="font-bold text-[13px] tracking-tight">
                             {item.title}

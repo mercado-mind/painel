@@ -676,7 +676,7 @@ export default function WhiteLabelAdmin() {
                   <Card className="border-none shadow-sm bg-white">
                     <CardHeader className="border-b border-slate-50 pb-4">
                       <CardTitle className="text-lg font-bold flex items-center gap-2">
-                        <PieChart className="h-5 w-5 text-[#124675]" />
+                        <PieChart className="h-5 w-5 text-[#0E2C49]" />
                         Perfil da Carteira
                       </CardTitle>
                     </CardHeader>
@@ -705,7 +705,7 @@ export default function WhiteLabelAdmin() {
                                 <circle
                                   cx="55" cy="55" r="40"
                                   fill="none"
-                                  stroke="#124675"
+                                  stroke="#0E2C49"
                                   strokeWidth="18"
                                   strokeDasharray={`${(totalContrato / Math.max(myClients.length, 1)) * 251.2} 251.2`}
                                   strokeDashoffset={`${62.8 - (totalMensal / Math.max(myClients.length, 1)) * 251.2}`}
@@ -728,7 +728,7 @@ export default function WhiteLabelAdmin() {
                             </div>
                             <div className="flex items-center justify-between">
                               <div className="flex items-center gap-2">
-                                <div className="w-3 h-3 rounded-full bg-[#124675]" />
+                                <div className="w-3 h-3 rounded-full bg-[#0E2C49]" />
                                 <span className="text-sm font-bold text-slate-600">Contrato</span>
                               </div>
                               <span className="font-black text-slate-900">{totalContrato}</span>
