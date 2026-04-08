@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from "react";
+﻿import { useEffect, useState, useCallback } from "react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -330,7 +330,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                     </div>
                     <Button
                         onClick={() => window.location.href = '/autorizar-ml'}
-                        className="bg-blue-600 hover:bg-blue-700 text-white font-bold whitespace-nowrap"
+                        className="bg-primary hover:bg-primary-dark text-white font-bold whitespace-nowrap"
                     >
                         Vincular Mercado Livre
                     </Button>

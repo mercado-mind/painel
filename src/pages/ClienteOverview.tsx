@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+﻿import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth, isCliente } from "@/hooks/useAuth";
 import { usePricingCache } from "@/hooks/usePricingCache";
@@ -736,7 +736,7 @@ export default function ClienteOverview() {
                                     <div className="flex flex-col gap-2 pt-1">
                                         <div className="flex gap-3">
                                             <Button
-                                                className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold h-10 text-xs"
+                                                className="flex-1 bg-primary hover:bg-primary-dark text-white font-bold h-10 text-xs"
                                                 onClick={() => {
                                                     navigate(`/pricing?itemId=${selectedRobotAlert.mlb_id}`);
                                                     setSelectedRobotAlert(null);

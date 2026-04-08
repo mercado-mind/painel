@@ -1,4 +1,4 @@
-import React, { Component, ReactNode } from "react";
+﻿import React, { Component, ReactNode } from "react";
 import { AlertCircle, RefreshCw } from "lucide-react";
 import { Button } from "./ui/button";
 
@@ -64,7 +64,7 @@ export class ErrorBoundary extends Component<Props, State> {
 
             <Button
               onClick={this.handleReset}
-              className="w-full h-12 text-[15px] font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-xl shadow-blue-600/20"
+              className="w-full h-12 text-[15px] font-bold bg-primary hover:bg-primary-dark text-white shadow-xl shadow-primary/20"
             >
               <RefreshCw className="mr-2 h-5 w-5" />
               Recarregar Painel

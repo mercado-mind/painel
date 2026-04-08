@@ -1,4 +1,4 @@
-import { useState } from "react";
+﻿import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -137,7 +137,7 @@ export default function LicenseCheckout() {
                             <h2 className="text-2xl font-black text-slate-900">Compra Confirmada!</h2>
                             <p className="text-slate-500">Você adquiriu {quantity} {quantity === 1 ? 'nova licença' : 'novas licenças'}. Elas já estão disponíveis no seu painel.</p>
                         </div>
-                        <Button className="w-full h-12 font-bold bg-blue-600 hover:bg-blue-700 rounded-xl" onClick={() => navigate("/dashboard")}>
+                        <Button className="w-full h-12 font-bold bg-primary hover:bg-primary-dark rounded-xl" onClick={() => navigate("/dashboard")}>
                             Voltar ao Painel
                         </Button>
                     </CardContent>
@@ -380,7 +380,7 @@ export default function LicenseCheckout() {
                                 
                                 <CardFooter className="pt-4 px-2">
                                     <Button
-                                        className="w-full h-16 text-lg font-black bg-blue-600 text-white hover:bg-blue-700 transition-all rounded-[1.5rem] shadow-[0_20px_40px_-15px_rgba(37,99,235,0.4)] group"
+                                        className="w-full h-16 text-lg font-black bg-primary text-white hover:bg-primary-dark transition-all rounded-[1.5rem] shadow-[0_20px_40px_-15px_rgba(37,99,235,0.4)] group"
                                         disabled={loading}
                                         onClick={handleCheckout}
                                     >

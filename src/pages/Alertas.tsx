@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from "react";
+﻿import { useState, useMemo, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth, isCliente } from "@/hooks/useAuth";
 import { useRobotAlertsCache } from "@/hooks/useRobotAlertsCache";
@@ -214,7 +214,7 @@ export default function Alertas() {
                     <div className="flex items-center gap-2 shrink-0 ml-2">
                       <span className="text-[10px] font-black text-slate-400">{option.count}</span>
                       {activeFilters.includes(option.id) && (
-                        <div className="h-1.5 w-1.5 rounded-full bg-blue-600" />
+                        <div className="h-1.5 w-1.5 rounded-full bg-primary" />
                       )}
                     </div>
                   </DropdownMenuItem>
@@ -322,7 +322,7 @@ export default function Alertas() {
                       onClick={() => setSelectedAlert(alert)}
                     >
                       <TableCell className="py-4">
-                        <Badge className="bg-blue-600 text-white border-none text-[10px] font-black px-2 py-0.5 rounded-md">
+                        <Badge className="bg-primary text-white border-none text-[10px] font-black px-2 py-0.5 rounded-md">
                           {alert.mlb_id || "—"}
                         </Badge>
                       </TableCell>
@@ -457,7 +457,7 @@ export default function Alertas() {
                   <div className="flex gap-3 pt-2">
                     <Button
                       variant="outline"
-                      className="flex-1 font-bold h-10 border-blue-200 text-blue-600 hover:bg-blue-600 hover:text-white hover:border-blue-600 transition-all gap-2 rounded-xl"
+                      className="flex-1 font-bold h-10 border-blue-200 text-blue-600 hover:bg-primary hover:text-white hover:border-blue-600 transition-all gap-2 rounded-xl"
                       onClick={() => { setSelectedAlert(null); navigate(`/pricing?itemId=${selectedAlert.mlb_id}`); }}
                     >
                       <ExternalLink className="h-4 w-4" />

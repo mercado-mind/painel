@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+﻿import { useState, useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth, isCliente } from "@/hooks/useAuth";
 import { usePricingCache } from "@/hooks/usePricingCache";
@@ -684,7 +684,7 @@ export default function ClientePricing() {
           </div>
           <div className="h-4 w-full bg-blue-100/50 rounded-full border border-blue-100 overflow-hidden p-1">
             <div
-              className="h-full bg-blue-600 rounded-full transition-all duration-1000 ease-out shadow-[0_0_15px_rgba(37,99,235,0.4)]"
+              className="h-full bg-primary rounded-full transition-all duration-1000 ease-out shadow-[0_0_15px_rgba(37,99,235,0.4)]"
               style={{ width: `${Math.max(syncStatus?.progress || 0, 5)}%` }}
             />
           </div>
@@ -709,7 +709,7 @@ export default function ClientePricing() {
                 {(!currentAccount || !currentAccount.ml_user_id || currentAccount.ml_user_id === 'null') && isCliente(role) ? (
                   <Button
                     onClick={() => window.location.href = '/autorizar-ml'}
-                    className="font-bold h-9 bg-blue-600 hover:bg-blue-700 text-white px-4 gap-2"
+                    className="font-bold h-9 bg-primary hover:bg-primary-dark text-white px-4 gap-2"
                   >
                     <Link className="h-4 w-4" />
                     CONECTAR CONTA
@@ -881,7 +881,7 @@ export default function ClientePricing() {
                           <span className="text-xs font-bold">{option.label}</span>
                         </div>
                         {activeFilters.includes(option.id) && (
-                          <div className="h-1.5 w-1.5 rounded-full bg-blue-600" />
+                          <div className="h-1.5 w-1.5 rounded-full bg-primary" />
                         )}
                       </DropdownMenuItem>
                     ))}
@@ -922,7 +922,7 @@ export default function ClientePricing() {
                 </div>
                 <div className="h-1 w-full bg-slate-100 rounded-full overflow-hidden">
                   <div
-                    className="h-full bg-blue-600 transition-all duration-500 ease-out"
+                    className="h-full bg-primary transition-all duration-500 ease-out"
                     style={{ width: `${Math.max(syncStatus?.progress || 0, 2)}%` }}
                   />
                 </div>
@@ -956,7 +956,7 @@ export default function ClientePricing() {
                 {(!currentAccount || !currentAccount.ml_user_id || currentAccount.ml_user_id === 'null') && isCliente(role) ? (
                   <Button
                     onClick={() => window.location.href = '/autorizar-ml'}
-                    className="bg-blue-600 hover:bg-blue-700 text-white font-black px-10 py-6 rounded-xl shadow-lg shadow-blue-200 transition-all hover:scale-105 active:scale-95 text-base"
+                    className="bg-primary hover:bg-primary-dark text-white font-black px-10 py-6 rounded-xl shadow-lg shadow-primary/20 transition-all hover:scale-105 active:scale-95 text-base"
                   >
                     <Link className="mr-2 h-5 w-5" />
                     CONECTAR MINHA CONTA
@@ -965,7 +965,7 @@ export default function ClientePricing() {
                   <Button
                     onClick={handleManualSync}
                     disabled={isCurrentlySyncing}
-                    className="bg-blue-600 hover:bg-blue-700 text-white font-black px-10 py-6 rounded-xl shadow-lg shadow-blue-200 transition-all hover:scale-105 active:scale-95 text-base"
+                    className="bg-primary hover:bg-primary-dark text-white font-black px-10 py-6 rounded-xl shadow-lg shadow-primary/20 transition-all hover:scale-105 active:scale-95 text-base"
                   >
                     {isCurrentlySyncing ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : <RefreshCw className="mr-2 h-5 w-5" />}
                     {isCurrentlySyncing ? "SINCRONIZANDO..." : "SINCRONIZAR ANÚNCIOS AGORA"}
@@ -1124,7 +1124,7 @@ export default function ClientePricing() {
                               </Button>
                               <Button
                                 size="sm"
-                                className="h-9 rounded-xl text-xs font-bold bg-blue-600"
+                                className="h-9 rounded-xl text-xs font-bold bg-primary"
                                 onClick={() => openPricingDialog(item)}
                               >
                                 Precificar
@@ -1502,7 +1502,7 @@ export default function ClientePricing() {
                                   </div>
                                   <Button
                                     size="sm"
-                                    className="h-9 px-4 rounded-xl bg-white text-blue-600 border border-blue-100 hover:bg-blue-600 hover:text-white hover:border-blue-600 transition-all font-bold text-xs shadow-sm"
+                                    className="h-9 px-4 rounded-xl bg-white text-blue-600 border border-blue-100 hover:bg-primary hover:text-white hover:border-blue-600 transition-all font-bold text-xs shadow-sm"
                                     onClick={() => window.open(rule.wordings?.link, '_blank')}
                                   >
                                     <ExternalLink className="h-3 w-3 mr-2" />

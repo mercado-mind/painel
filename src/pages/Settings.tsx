@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+﻿import React, { useState, useEffect } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -625,7 +625,7 @@ export default function Settings() {
                                             Assine o Plano Pro para gerenciar seu faturamento e ver suas notas fiscais aqui.
                                         </p>
                                     </div>
-                                    <Button className="bg-blue-600 font-bold" onClick={() => window.location.href = '/checkout'}>
+                                    <Button className="bg-primary font-bold" onClick={() => window.location.href = '/checkout'}>
                                         Assinar Agora
                                     </Button>
                                 </CardContent>
@@ -731,7 +731,7 @@ export default function Settings() {
 
                                                     <Button
                                                         type="submit"
-                                                        className="w-full bg-blue-600 hover:bg-blue-700 font-bold py-6 shadow-lg shadow-blue-200"
+                                                        className="w-full bg-primary hover:bg-primary-dark font-bold py-6 shadow-lg shadow-primary/20"
                                                         disabled={loadingBilling}
                                                     >
                                                         {loadingBilling ? <RefreshCw className="h-4 w-4 animate-spin" /> : "Confirmar Alteração"}

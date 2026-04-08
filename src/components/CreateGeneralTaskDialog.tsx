@@ -1,4 +1,4 @@
-import { useState } from "react";
+﻿import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -176,7 +176,7 @@ export default function CreateGeneralTaskDialog({ listId, owner_id, onTaskCreate
                         <Button
                             type="submit"
                             disabled={loading}
-                            className="bg-blue-600 hover:bg-blue-700 text-white px-8"
+                            className="bg-primary hover:bg-primary-dark text-white px-8"
                         >
                             {loading ? (
                                 <>

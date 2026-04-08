@@ -676,7 +676,7 @@ export default function WhiteLabelAdmin() {
                   <Card className="border-none shadow-sm bg-white">
                     <CardHeader className="border-b border-slate-50 pb-4">
                       <CardTitle className="text-lg font-bold flex items-center gap-2">
-                        <PieChart className="h-5 w-5 text-[#0E2C49]" />
+                        <PieChart className="h-5 w-5 text-primary" />
                         Perfil da Carteira
                       </CardTitle>
                     </CardHeader>
@@ -705,7 +705,7 @@ export default function WhiteLabelAdmin() {
                                 <circle
                                   cx="55" cy="55" r="40"
                                   fill="none"
-                                  stroke="#0E2C49"
+                                  stroke="hsl(var(--primary))"
                                   strokeWidth="18"
                                   strokeDasharray={`${(totalContrato / Math.max(myClients.length, 1)) * 251.2} 251.2`}
                                   strokeDashoffset={`${62.8 - (totalMensal / Math.max(myClients.length, 1)) * 251.2}`}
@@ -728,7 +728,7 @@ export default function WhiteLabelAdmin() {
                             </div>
                             <div className="flex items-center justify-between">
                               <div className="flex items-center gap-2">
-                                <div className="w-3 h-3 rounded-full bg-[#0E2C49]" />
+                                <div className="w-3 h-3 rounded-full bg-primary" />
                                 <span className="text-sm font-bold text-slate-600">Contrato</span>
                               </div>
                               <span className="font-black text-slate-900">{totalContrato}</span>
@@ -816,7 +816,7 @@ export default function WhiteLabelAdmin() {
               actions={
                 <Button
                   onClick={() => setShowCreateDialog(true)}
-                  className="bg-[#124675] hover:bg-[#124675]/90 text-white shadow-md h-9 px-4 rounded-xl font-bold"
+                  className="bg-primary hover:bg-primary-dark text-primary-foreground shadow-md h-9 px-4 rounded-xl font-bold"
                 >
                   <Plus className="mr-2 h-4 w-4" /> NOVO CLIENTE
                 </Button>
@@ -825,7 +825,7 @@ export default function WhiteLabelAdmin() {
 
             <div className="p-4 md:p-8 space-y-6">
               <div className="grid gap-6 md:grid-cols-3">
-                <Card className="border-none shadow-sm bg-[#124675] text-white overflow-hidden relative min-h-[140px]">
+                <Card className="border-none shadow-sm bg-primary text-primary-foreground overflow-hidden relative min-h-[140px]">
                   <div className="absolute top-0 right-0 p-4 opacity-10">
                     <DollarSign className="h-24 w-24" />
                   </div>
@@ -840,7 +840,7 @@ export default function WhiteLabelAdmin() {
                     <p className="text-slate-400 text-[10px] font-bold uppercase tracking-widest mb-2">Licenças Utilizadas</p>
                     <div className="text-4xl font-black text-slate-900 mb-4">{licenses.used}</div>
                     <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden mb-2">
-                      <div className="bg-blue-600 h-full rounded-full" style={{ width: `${(licenses.used / licenses.total) * 100}%` }} />
+                      <div className="bg-primary h-full rounded-full" style={{ width: `${(licenses.used / licenses.total) * 100}%` }} />
                     </div>
                     <p className="text-[10px] text-slate-400 font-bold uppercase tracking-tighter">{(licenses.used / licenses.total * 100).toFixed(0)}% ocupado</p>
                   </CardContent>
@@ -850,7 +850,7 @@ export default function WhiteLabelAdmin() {
                   <CardContent className="p-6 flex flex-col items-center justify-center text-center h-full">
                     <p className="text-slate-400 text-[10px] font-bold uppercase tracking-widest mb-4">Novo fôlego para sua agência?</p>
                     <Button
-                      className="bg-[#124675] text-white hover:bg-[#124675]/90 font-black h-10 px-8 rounded-2xl w-full flex items-center gap-2 shadow-sm"
+                      className="bg-primary text-primary-foreground hover:bg-primary-dark font-black h-10 px-8 rounded-2xl w-full flex items-center gap-2 shadow-sm"
                       onClick={() => navigate("/checkout-licenca")}
                     >
                       COMPRAR MAIS
@@ -880,18 +880,18 @@ export default function WhiteLabelAdmin() {
                       </thead>
                       <tbody className="divide-y divide-slate-50">
                         {loading ? (
-                          <tr><td colSpan={5} className="p-20 text-center"><Loader2 className="h-8 w-8 animate-spin mx-auto text-blue-600/20" /></td></tr>
+                          <tr><td colSpan={5} className="p-20 text-center"><Loader2 className="h-8 w-8 animate-spin mx-auto text-primary/20" /></td></tr>
                         ) : filteredClients.length === 0 ? (
                           <tr><td colSpan={5} className="p-20 text-center text-slate-400 font-medium">Nenhum cliente encontrado no período selecionado.</td></tr>
                         ) : filteredClients.map((client: any) => (
                           <tr key={client.id} className="hover:bg-slate-50/50 transition-colors group">
                             <td className="px-6 py-4">
                               <div className="flex items-center gap-3">
-                                <div className="h-10 w-10 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center font-bold text-xs">
+                                <div className="h-10 w-10 rounded-full bg-primary/10 text-primary flex items-center justify-center font-bold text-xs">
                                   {client.name?.charAt(0) || <User className="h-4 w-4" />}
                                 </div>
                                 <div>
-                                  <div className="font-bold text-slate-800 group-hover:text-blue-600 transition-colors">{client.name || "Cliente"}</div>
+                                  <div className="font-bold text-slate-800 group-hover:text-primary transition-colors">{client.name || "Cliente"}</div>
                                   <div className="text-xs text-slate-400 font-medium">{client.email}</div>
                                 </div>
                               </div>
@@ -900,7 +900,7 @@ export default function WhiteLabelAdmin() {
                               <div className="font-black text-slate-800 text-sm">
                                 {client.contract_value ? new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(client.contract_value) : 'R$ 0,00'}
                               </div>
-                              <div className="text-[10px] uppercase tracking-widest font-bold text-blue-600">
+                              <div className="text-[10px] uppercase tracking-widest font-bold text-primary">
                                 {client.format_contrat === 'contrato' ? 'Contrato' : 'Mensal'}
                               </div>
                             </td>
@@ -932,7 +932,7 @@ export default function WhiteLabelAdmin() {
                                     className="cursor-pointer gap-2 focus:bg-slate-50 p-2 rounded-xl transition-colors font-bold text-slate-700"
                                     onClick={() => openEditClient(client)}
                                   >
-                                    <Edit className="h-4 w-4 text-blue-600" /> Editar Tudo
+                                    <Edit className="h-4 w-4 text-primary" /> Editar Tudo
                                   </DropdownMenuItem>
                                   <DropdownMenuItem
                                     className="cursor-pointer gap-2 focus:bg-amber-50 focus:text-amber-700 p-2 rounded-xl text-amber-600 font-bold transition-colors"
@@ -1088,7 +1088,7 @@ export default function WhiteLabelAdmin() {
                               <div>
                                 <div className="flex items-center gap-2 mb-1">
                                   <h3 className="text-base font-semibold text-slate-900">{task.title}</h3>
-                                  <Badge variant="outline" className="text-[9px] font-black uppercase text-blue-600 border-blue-100 bg-blue-50/30">
+                                  <Badge variant="outline" className="text-[9px] font-black uppercase text-primary border-primary/20 bg-primary/5">
                                     {client?.name || 'Cliente'}
                                   </Badge>
                                 </div>

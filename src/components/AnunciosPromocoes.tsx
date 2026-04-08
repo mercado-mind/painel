@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+﻿import React, { useState, useEffect } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -754,7 +754,7 @@ export function AnunciosPromocoes({
           </div>
           <div className="h-3 w-full bg-blue-50 rounded-full border border-blue-100 overflow-hidden p-0.5">
             <div
-              className="h-full bg-blue-600 rounded-full transition-all duration-1000 ease-out shadow-[0_0_10px_rgba(37,99,235,0.3)]"
+              className="h-full bg-primary rounded-full transition-all duration-1000 ease-out shadow-[0_0_10px_rgba(37,99,235,0.3)]"
               style={{ width: `${Math.max(syncStatus?.progress || 0, 5)}%` }}
             />
           </div>
@@ -788,7 +788,7 @@ export function AnunciosPromocoes({
               <Filter className="h-4 w-4" />
               Filtros
               {(showCatalog || showActive || showRecent || showPriceMismatch || showUnpriced || showPriced) && (
-                <Badge className="ml-1 h-5 w-5 p-0 flex items-center justify-center bg-blue-600 text-white rounded-full text-[10px] border-none">
+                <Badge className="ml-1 h-5 w-5 p-0 flex items-center justify-center bg-primary text-white rounded-full text-[10px] border-none">
                   {[showCatalog, showActive, showRecent, showPriceMismatch, showUnpriced, showPriced].filter(Boolean).length}
                 </Badge>
               )}
@@ -822,7 +822,7 @@ export function AnunciosPromocoes({
 
         <Button
           onClick={openSkuPricingDialog}
-          className="h-11 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold px-6 shadow-lg shadow-blue-200 border-none transition-all active:scale-95"
+          className="h-11 bg-primary hover:bg-primary-dark text-white rounded-xl font-bold px-6 shadow-lg shadow-primary/20 border-none transition-all active:scale-95"
         >
           <DollarSign className="mr-2 h-4 w-4" />
           Precificar por SKU
@@ -832,7 +832,7 @@ export function AnunciosPromocoes({
           <Button
             variant="default"
             onClick={() => window.location.href = '/autorizar-ml'}
-            className="font-black bg-blue-600 hover:bg-blue-700 text-white h-10 px-4"
+            className="font-black bg-primary hover:bg-primary-dark text-white h-10 px-4"
           >
             <Link className="mr-2 h-4 w-4" />
             CONECTAR CONTA
@@ -852,7 +852,7 @@ export function AnunciosPromocoes({
           </div>
           <div className="h-1 w-full bg-slate-100 rounded-full overflow-hidden">
             <div
-              className="h-full bg-blue-600 transition-all duration-500 ease-out"
+              className="h-full bg-primary transition-all duration-500 ease-out"
               style={{ width: `${Math.max(syncStatus?.progress || 0, 2)}%` }}
             />
           </div>
@@ -872,7 +872,7 @@ export function AnunciosPromocoes({
               </p>
               <Button
                 onClick={() => window.location.href = '/autorizar-ml'}
-                className="bg-blue-600 hover:bg-blue-700 text-white font-black px-10 py-6 rounded-xl shadow-lg shadow-blue-200 transition-all hover:scale-105 active:scale-95 text-base"
+                className="bg-primary hover:bg-primary-dark text-white font-black px-10 py-6 rounded-xl shadow-lg shadow-primary/20 transition-all hover:scale-105 active:scale-95 text-base"
               >
                 <Link className="mr-2 h-5 w-5" />
                 CONECTAR CONTA DO ML
@@ -887,7 +887,7 @@ export function AnunciosPromocoes({
               <Button
                 onClick={handleManualSync}
                 disabled={isCurrentlySyncing}
-                className="bg-blue-600 hover:bg-blue-700 text-white font-black px-10 py-6 rounded-xl shadow-lg shadow-blue-200 transition-all hover:scale-105 active:scale-95 text-base"
+                className="bg-primary hover:bg-primary-dark text-white font-black px-10 py-6 rounded-xl shadow-lg shadow-primary/20 transition-all hover:scale-105 active:scale-95 text-base"
               >
                 {isCurrentlySyncing ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
                 {isCurrentlySyncing ? "Sincronizando..." : "Sincronizar Anúncios"}
@@ -1288,7 +1288,7 @@ export function AnunciosPromocoes({
             <Button
               onClick={handleSavePricing}
               disabled={savingPricing || pricingMargin === null}
-              className="bg-blue-600 hover:bg-blue-700"
+              className="bg-primary hover:bg-primary-dark"
             >
               {savingPricing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Salvar Precificação
@@ -1324,7 +1324,7 @@ export function AnunciosPromocoes({
                 </div>
                 <Button
                   onClick={handleSearchSkuForPricing}
-                  className="w-full h-12 text-base bg-blue-600 hover:bg-blue-700"
+                  className="w-full h-12 text-base bg-primary hover:bg-primary-dark"
                   disabled={skuPricingLoading || !skuPricingInput}
                 >
                   {skuPricingLoading ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : <Search className="mr-2 h-5 w-5" />}
@@ -1375,7 +1375,7 @@ export function AnunciosPromocoes({
                       <Button
                         size="sm"
                         variant={skuPricingMainItem === item.id ? "default" : "outline"}
-                        className={`w-full sm:w-auto h-9 text-xs sm:text-sm ${skuPricingMainItem === item.id ? 'bg-blue-600' : ''
+                        className={`w-full sm:w-auto h-9 text-xs sm:text-sm ${skuPricingMainItem === item.id ? 'bg-primary' : ''
                           }`}
                         onClick={() => setSkuPricingMainItem(item.id)}
                       >
@@ -1395,7 +1395,7 @@ export function AnunciosPromocoes({
                   </Button>
                   <Button
                     onClick={handleContinueToSkuPricing}
-                    className="w-full sm:flex-[2] h-12 bg-blue-600 hover:bg-blue-700"
+                    className="w-full sm:flex-[2] h-12 bg-primary hover:bg-primary-dark"
                     disabled={skuPricingSelectedItems.size === 0 || !skuPricingMainItem}
                   >
                     Continuar
@@ -1458,7 +1458,7 @@ export function AnunciosPromocoes({
 
                 <Button
                   onClick={handleCalculateSkuPricing}
-                  className="w-full h-11 bg-blue-600 hover:bg-blue-700 text-white"
+                  className="w-full h-11 bg-primary hover:bg-primary-dark text-white"
                   disabled={skuPricingCalculating || !skuPricingCost || !skuPricingFinalPrice}
                 >
                   {skuPricingCalculating && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
@@ -1526,7 +1526,7 @@ export function AnunciosPromocoes({
                   </Button>
                   <Button
                     onClick={handleApplySkuPricing}
-                    className="w-full sm:flex-[2] h-12 bg-blue-600 hover:bg-blue-700"
+                    className="w-full sm:flex-[2] h-12 bg-primary hover:bg-primary-dark"
                     disabled={skuPricingLoading || !skuPricingResult}
                   >
                     {skuPricingLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
@@ -1608,7 +1608,7 @@ export function AnunciosPromocoes({
             <Button
               onClick={() => handleDuplicate()}
               disabled={loading || duplicateNewTitle.length === 0}
-              className="w-full bg-blue-600 hover:bg-blue-700"
+              className="w-full bg-primary hover:bg-primary-dark"
             >
               {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Duplicar

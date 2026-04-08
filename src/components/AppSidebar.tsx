@@ -215,12 +215,12 @@ export function AppSidebar() {
                       className={cn(
                         "flex items-center gap-3 px-3 py-5 rounded-xl transition-all duration-200",
                         active
-                          ? "bg-white text-[#0E2C49] shadow-lg hover:bg-white hover:text-[#0E2C49]"
+                          ? "bg-white text-primary shadow-lg hover:bg-white hover:text-primary"
                           : "text-slate-300 hover:bg-white/5 hover:text-white"
                       )}
                     >
                       <NavLink to={item.url} className="w-full">
-                        <item.icon className={cn("h-5 w-5", active ? "text-[#0E2C49]" : "text-slate-300")} />
+                        <item.icon className={cn("h-5 w-5", active ? "text-primary" : "text-slate-300")} />
                         {!isCollapsed && (
                           <span className="font-bold text-[13px] tracking-tight">
                             {item.title}

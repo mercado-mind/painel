@@ -34,7 +34,7 @@ export function MobileNav() {
 
   return (
     <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 w-[90%] md:hidden">
-      <div className="bg-[#0E2C49]/80 backdrop-blur-xl border border-white/10 rounded-full px-4 py-3 shadow-2xl flex items-center justify-between gap-1">
+      <div className="bg-primary/80 backdrop-blur-xl border border-white/10 rounded-full px-4 py-3 shadow-2xl flex items-center justify-between gap-1">
         {navItems.map((item) => {
           const isActive = location.pathname === item.url;
 

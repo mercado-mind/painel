@@ -1,4 +1,4 @@
-import { useState } from "react";
+﻿import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -143,7 +143,7 @@ export default function Checkout() {
                             <h2 className="text-2xl font-black text-slate-900">Tudo pronto!</h2>
                             <p className="text-slate-500">Sua assinatura Pro foi ativada com sucesso. Aproveite todas as ferramentas!</p>
                         </div>
-                        <Button className="w-full h-12 font-bold bg-blue-600 hover:bg-blue-700" onClick={() => navigate("/overview")}>
+                        <Button className="w-full h-12 font-bold bg-primary hover:bg-primary-dark" onClick={() => navigate("/overview")}>
                             Acessar Painel Agora
                         </Button>
                     </CardContent>

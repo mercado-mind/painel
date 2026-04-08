@@ -1,4 +1,4 @@
-import React, { useState, useRef } from "react";
+﻿import React, { useState, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/components/ui/use-toast";
@@ -378,7 +378,7 @@ export default function GenerateImagePro() {
                     </div>
                     <div className="flex-1 relative">
                       <SmartImage src={toolToPreview.examples[exampleIndex].after} alt="Depois" />
-                      <div className="absolute top-4 right-4 bg-blue-600/60 backdrop-blur-md px-4 py-1.5 rounded-full text-[10px] font-black text-white uppercase border border-white/20">DEPOIS</div>
+                      <div className="absolute top-4 right-4 bg-primary/60 backdrop-blur-md px-4 py-1.5 rounded-full text-[10px] font-black text-white uppercase border border-white/20">DEPOIS</div>
                     </div>
                     {toolToPreview.examples.length > 1 && (<><button onClick={() => setExampleIndex((prev) => (prev > 0 ? prev - 1 : toolToPreview.examples.length - 1))} className="absolute left-4 top-1/2 -translate-y-1/2 w-10 h-10 bg-white/90 rounded-full flex items-center justify-center shadow-lg hover:bg-white transition-all z-10"><ChevronRight className="w-5 h-5 rotate-180" /></button><button onClick={() => setExampleIndex((prev) => (prev < toolToPreview.examples.length - 1 ? prev + 1 : 0))} className="absolute right-4 top-1/2 -translate-y-1/2 w-10 h-10 bg-white/90 rounded-full flex items-center justify-center shadow-lg hover:bg-white transition-all z-10"><ChevronRight className="w-5 h-5" /></button></>)}
                   </div>
@@ -387,7 +387,7 @@ export default function GenerateImagePro() {
               <div className="p-8 flex flex-col items-center gap-4">
                 <div className="text-center"><h2 className="text-2xl font-black text-slate-900 uppercase tracking-tighter">{toolToPreview?.label}</h2><p className="text-slate-400 text-[10px] font-black uppercase tracking-[3px] mt-1">{toolToPreview?.desc}</p></div>
                 <Button onClick={() => { setMode(toolToPreview.id); setShowPreviewModal(false); setActiveStep(2); }} className="w-full h-14 rounded-2xl bg-[#0F182C] text-white font-black uppercase tracking-[3px] text-xs hover:scale-[1.02] transition-transform active:scale-95 shadow-xl">Prosseguir para o Estúdio</Button>
-                {toolToPreview?.examples?.length > 1 && (<div className="flex gap-1.5">{toolToPreview.examples.map((_: any, i: number) => (<div key={i} className={cn("w-1.5 h-1.5 rounded-full transition-all", i === exampleIndex ? "bg-blue-600 w-4" : "bg-slate-200")} />))}</div>)}
+                {toolToPreview?.examples?.length > 1 && (<div className="flex gap-1.5">{toolToPreview.examples.map((_: any, i: number) => (<div key={i} className={cn("w-1.5 h-1.5 rounded-full transition-all", i === exampleIndex ? "bg-primary w-4" : "bg-slate-200")} />))}</div>)}
               </div>
             </div>
           </DialogContent>
@@ -401,7 +401,7 @@ export default function GenerateImagePro() {
               </div>
               <div className="space-y-2">
                 <h2 className="text-xl font-black uppercase tracking-tight text-[#0F182C]">{helpContent[mode]?.title}</h2>
-                <div className="h-1 w-12 bg-blue-600 rounded-full" />
+                <div className="h-1 w-12 bg-primary rounded-full" />
               </div>
               <p className="text-sm font-medium text-slate-500 leading-relaxed">
                 {helpContent[mode]?.explanation}
@@ -418,7 +418,7 @@ export default function GenerateImagePro() {
             <header className="p-8 border-b bg-slate-50/50 flex items-center justify-between">
               <div>
                 <h2 className="text-xl font-black uppercase tracking-tight text-[#0F182C]">Galeria Estúdio Pro</h2>
-                <div className="h-1 w-12 bg-blue-600 rounded-full mt-2" />
+                <div className="h-1 w-12 bg-primary rounded-full mt-2" />
               </div>
             </header>
             <div className="flex-1 overflow-y-auto p-8 bg-white grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
@@ -426,11 +426,11 @@ export default function GenerateImagePro() {
                 <div key={item.id} className="group relative aspect-square rounded-[2rem] overflow-hidden bg-slate-50 border border-slate-100 hover:border-blue-600 transition-all shadow-sm">
                   <img src={`${API_URL}/api/ia/asset/${item.id}`} className="w-full h-full object-contain" />
                   <div className="absolute inset-0 bg-[#0F182C]/80 opacity-0 group-hover:opacity-100 transition-all duration-300 flex flex-col items-center justify-center p-6 text-center backdrop-blur-sm">
-                    <div className="bg-blue-600 px-3 py-1 rounded-full text-[8px] font-black text-white uppercase tracking-widest mb-2">{item.mode}</div>
+                    <div className="bg-primary px-3 py-1 rounded-full text-[8px] font-black text-white uppercase tracking-widest mb-2">{item.mode}</div>
                     <p className="text-[10px] font-medium text-white/90 line-clamp-3 mb-6 italic leading-relaxed">"{item.prompt || 'Sem instruções'}"</p>
                     <div className="flex gap-3">
                       <Button onClick={() => window.open(`${API_URL}/api/ia/asset/${item.id}`, '_blank')} size="icon" className="w-10 h-10 rounded-2xl bg-white text-[#0F182C] hover:bg-white/90 active:scale-95 transition-all"><ImageIcon className="w-5 h-5" /></Button>
-                      <Button onClick={() => { const a = document.createElement('a'); a.href = `${API_URL}/api/ia/asset/${item.id}`; a.download = `StudioPro_${item.id}.png`; a.click(); }} size="icon" className="w-10 h-10 rounded-2xl bg-blue-600 text-white hover:bg-blue-500 shadow-xl active:scale-95 transition-all"><Upload className="w-5 h-5" /></Button>
+                      <Button onClick={() => { const a = document.createElement('a'); a.href = `${API_URL}/api/ia/asset/${item.id}`; a.download = `StudioPro_${item.id}.png`; a.click(); }} size="icon" className="w-10 h-10 rounded-2xl bg-primary text-white hover:bg-blue-500 shadow-xl active:scale-95 transition-all"><Upload className="w-5 h-5" /></Button>
                     </div>
                   </div>
                 </div>
@@ -447,7 +447,7 @@ export default function GenerateImagePro() {
 
         {activeStep === 2 && (
           <div className="max-w-6xl mx-auto space-y-8 animate-in fade-in slide-in-from-top-4 duration-700">
-            <Button variant="ghost" onClick={() => { setActiveStep(1); setOriginalImage(null); setBgType(null); }} className="flex items-center gap-2 text-slate-400 font-black uppercase text-[10px] tracking-widest hover:text-[#0F182C] group"><div className="w-6 h-6 rounded-full bg-slate-100 flex items-center justify-center group-hover:bg-blue-600 group-hover:text-white transition-all">←</div>Voltar para Opções</Button>
+            <Button variant="ghost" onClick={() => { setActiveStep(1); setOriginalImage(null); setBgType(null); }} className="flex items-center gap-2 text-slate-400 font-black uppercase text-[10px] tracking-widest hover:text-[#0F182C] group"><div className="w-6 h-6 rounded-full bg-slate-100 flex items-center justify-center group-hover:bg-primary group-hover:text-white transition-all">←</div>Voltar para Opções</Button>
 
             {(() => {
               const hasConfig = ["virtual", "beautify", "static_background", "text_removal", "edit", "ghost", "ai_background"].includes(mode);
@@ -458,7 +458,7 @@ export default function GenerateImagePro() {
                       {!hasConfig && (
                         <button
                           onClick={() => setShowHelpDialog(true)}
-                          className="absolute top-8 left-8 z-10 w-10 h-10 bg-white/90 backdrop-blur-md rounded-2xl shadow-xl flex items-center justify-center text-blue-600 hover:bg-blue-600 hover:text-white transition-all active:scale-90"
+                          className="absolute top-8 left-8 z-10 w-10 h-10 bg-white/90 backdrop-blur-md rounded-2xl shadow-xl flex items-center justify-center text-blue-600 hover:bg-primary hover:text-white transition-all active:scale-90"
                         >
                           <HelpCircle className="w-5 h-5" />
                         </button>
@@ -470,7 +470,7 @@ export default function GenerateImagePro() {
                           <><img src={originalImage} className="w-full h-full object-contain" alt="Preview Original" /><button onClick={() => { setOriginalImage(null); setBgType(null); }} className="absolute top-6 right-6 w-10 h-10 bg-white/90 backdrop-blur-md text-red-500 rounded-2xl shadow-xl flex items-center justify-center hover:bg-red-500 hover:text-white transition-all active:scale-90 outline-none"><X className="w-5 h-5" /></button><div className="absolute inset-x-0 bottom-6 text-center"><span className="bg-black/40 backdrop-blur-md text-[8px] font-black text-white px-4 py-1.5 rounded-full uppercase tracking-[3px] border border-white/20">Foto Atual</span></div></>
                         )}
                       </div>
-                      {originalImage && (<Button onClick={handleGenerate} disabled={loading} className={cn("w-full h-16 mt-8 rounded-2xl text-white font-black uppercase tracking-[3px] shadow-xl active:scale-95 transition-all group relative overflow-hidden", loading ? "bg-slate-800" : "bg-[#0F182C] hover:bg-blue-600")}>{loading ? (<div className="flex items-center gap-3"><Loader2 className="w-5 h-5 animate-spin" /><span>PROCESSANDO...</span></div>) : (<><Sparkles className="w-5 h-5 mr-3" /><span>INICIAR PRODUÇÃO</span></>)}</Button>)}
+                      {originalImage && (<Button onClick={handleGenerate} disabled={loading} className={cn("w-full h-16 mt-8 rounded-2xl text-white font-black uppercase tracking-[3px] shadow-xl active:scale-95 transition-all group relative overflow-hidden", loading ? "bg-slate-800" : "bg-[#0F182C] hover:bg-primary")}>{loading ? (<div className="flex items-center gap-3"><Loader2 className="w-5 h-5 animate-spin" /><span>PROCESSANDO...</span></div>) : (<><Sparkles className="w-5 h-5 mr-3" /><span>INICIAR PRODUÇÃO</span></>)}</Button>)}
                     </div>
                     <div className="px-8 text-center text-[9px] font-bold text-slate-400 uppercase tracking-[2px]">Sua foto será enviada para o nosso núcleo de IA para processamento profissional.</div>
                   </div>
@@ -484,7 +484,7 @@ export default function GenerateImagePro() {
                         </div>
                         <button
                           onClick={() => setShowHelpDialog(true)}
-                          className="w-10 h-10 bg-slate-50 rounded-2xl flex items-center justify-center text-slate-400 hover:bg-blue-600 hover:text-white transition-all active:scale-90"
+                          className="w-10 h-10 bg-slate-50 rounded-2xl flex items-center justify-center text-slate-400 hover:bg-primary hover:text-white transition-all active:scale-90"
                         >
                           <HelpCircle className="w-5 h-5" />
                         </button>
@@ -530,12 +530,12 @@ export default function GenerateImagePro() {
                         {mode === "beautify" && (
                           <div className="space-y-6 animate-in fade-in duration-500">
                             <label className="text-[10px] font-black uppercase tracking-[3px] text-slate-400">Inteligência de Cor</label>
-                            <div className="grid grid-cols-1 gap-4">{[{ id: "ai.auto", l: "RECURSO AUTOMÁTICO", d: "A IA identifica seu produto" }, { id: "ai.food", l: "PRODUÇÃO GASTRONÔMICA", d: "Foco em alimentos e texturas" }, { id: "ai.car", l: "AUTOMOTIVO PREMIUM", d: "Foco em carrocerias e brilho" }].map(opt => (<div key={opt.id} onClick={() => setBeautifyMode(opt.id as any)} className={cn("p-6 rounded-2xl border-2 cursor-pointer transition-all flex flex-col gap-1 relative overflow-hidden group/opt", beautifyMode === opt.id ? "border-blue-600 bg-blue-50 shadow-sm" : "border-slate-50 bg-white hover:border-slate-200")}><span className={cn("font-black text-[11px] tracking-widest", beautifyMode === opt.id ? "text-blue-600" : "text-slate-500")}>{opt.l}</span><span className="text-[9px] font-bold text-slate-400 uppercase tracking-tighter opacity-70">{opt.d}</span>{beautifyMode === opt.id && <div className="absolute top-4 right-4 w-2 h-2 bg-blue-600 rounded-full animate-pulse" />}</div>))}</div>
+                            <div className="grid grid-cols-1 gap-4">{[{ id: "ai.auto", l: "RECURSO AUTOMÁTICO", d: "A IA identifica seu produto" }, { id: "ai.food", l: "PRODUÇÃO GASTRONÔMICA", d: "Foco em alimentos e texturas" }, { id: "ai.car", l: "AUTOMOTIVO PREMIUM", d: "Foco em carrocerias e brilho" }].map(opt => (<div key={opt.id} onClick={() => setBeautifyMode(opt.id as any)} className={cn("p-6 rounded-2xl border-2 cursor-pointer transition-all flex flex-col gap-1 relative overflow-hidden group/opt", beautifyMode === opt.id ? "border-blue-600 bg-blue-50 shadow-sm" : "border-slate-50 bg-white hover:border-slate-200")}><span className={cn("font-black text-[11px] tracking-widest", beautifyMode === opt.id ? "text-blue-600" : "text-slate-500")}>{opt.l}</span><span className="text-[9px] font-bold text-slate-400 uppercase tracking-tighter opacity-70">{opt.d}</span>{beautifyMode === opt.id && <div className="absolute top-4 right-4 w-2 h-2 bg-primary rounded-full animate-pulse" />}</div>))}</div>
                           </div>
                         )}
                         {mode === "static_background" && (
                           <div className="space-y-10 animate-in fade-in duration-500">
-                            <section className="space-y-6"><label className="text-[10px] font-black uppercase tracking-[3px] text-slate-400">Tipo do Fundo</label><div className="grid grid-cols-2 gap-4"><div onClick={() => setBgType("color")} className={cn("group cursor-pointer p-6 rounded-[2rem] border-2 transition-all flex flex-col items-center gap-4 text-center", bgType === "color" ? "border-blue-600 bg-blue-50" : "border-slate-50 bg-white")}><div className="w-10 h-10 rounded-full bg-gradient-to-br from-red-400 via-emerald-400 to-amber-400" /><span className="text-[9px] font-black uppercase tracking-[2px]">Cor Sólida</span></div><div onClick={() => setBgType("image")} className={cn("group cursor-pointer p-6 rounded-[2rem] border-2 transition-all flex flex-col items-center gap-4 text-center", bgType === "image" ? "border-blue-600 bg-blue-50" : "border-slate-50 bg-white")}><div className={cn("w-10 h-10 rounded-2xl flex items-center justify-center", bgType === "image" ? "bg-blue-600" : "bg-slate-100")}><ImageIcon className={cn("w-5 h-5", bgType === "image" ? "text-white" : "text-slate-300")} /></div><span className="text-[9px] font-black uppercase tracking-[2px]">Customizada</span></div></div></section>
+                            <section className="space-y-6"><label className="text-[10px] font-black uppercase tracking-[3px] text-slate-400">Tipo do Fundo</label><div className="grid grid-cols-2 gap-4"><div onClick={() => setBgType("color")} className={cn("group cursor-pointer p-6 rounded-[2rem] border-2 transition-all flex flex-col items-center gap-4 text-center", bgType === "color" ? "border-blue-600 bg-blue-50" : "border-slate-50 bg-white")}><div className="w-10 h-10 rounded-full bg-gradient-to-br from-red-400 via-emerald-400 to-amber-400" /><span className="text-[9px] font-black uppercase tracking-[2px]">Cor Sólida</span></div><div onClick={() => setBgType("image")} className={cn("group cursor-pointer p-6 rounded-[2rem] border-2 transition-all flex flex-col items-center gap-4 text-center", bgType === "image" ? "border-blue-600 bg-blue-50" : "border-slate-50 bg-white")}><div className={cn("w-10 h-10 rounded-2xl flex items-center justify-center", bgType === "image" ? "bg-primary" : "bg-slate-100")}><ImageIcon className={cn("w-5 h-5", bgType === "image" ? "text-white" : "text-slate-300")} /></div><span className="text-[9px] font-black uppercase tracking-[2px]">Customizada</span></div></div></section>
                             {bgType === "color" && (<section className="space-y-6 animate-in fade-in slide-in-from-bottom-2 duration-500"><label className="text-[10px] font-black uppercase tracking-[3px] text-slate-400">Selecione a Paleta</label><div className="flex flex-wrap gap-2.5">{["#FFFFFF", "#F8F9FA", "#F0F0F0", "#E0E0E0", "#999999", "#333333", "#0F182C", "#FF4F58", "#00C389", "#1E90FF", "#FFB100", "#FF00FF"].map(c => (<button key={c} onClick={() => setBackgroundColor(c)} className={cn("w-9 h-9 rounded-xl border-2 transition-all hover:scale-110", backgroundColor === c ? "border-blue-600 scale-110 shadow-lg" : "border-white shadow-sm")} style={{ backgroundColor: c }} />))}<div className="relative"><input type="color" value={backgroundColor} onChange={(e) => setBackgroundColor(e.target.value)} className="w-9 h-9 rounded-xl opacity-0 absolute inset-0 cursor-pointer z-10" /><div className="w-9 h-9 rounded-xl border-2 border-slate-100 flex items-center justify-center bg-gradient-to-br from-red-400 via-green-400 to-blue-400"><Sparkles className="w-4 h-4 text-white mix-blend-overlay" /></div></div></div></section>)}
                             {bgType === "image" && (<section className="space-y-6 animate-in fade-in slide-in-from-bottom-2 duration-500"><label className="text-[10px] font-black uppercase tracking-[3px] text-slate-400">Upload do Cenário</label><div onClick={() => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.onchange = async (e: any) => { const f = e.target.files?.[0]; if (f) { setLoading(true); try { const o = await processImage(f); setBackgroundImage(o); } catch (err) { toast({ title: "ERRO", variant: "destructive" }); } finally { setLoading(false); } } }; i.click(); }} className={cn("w-full h-32 border-4 border-dashed rounded-[2rem] flex flex-col items-center justify-center cursor-pointer transition-all overflow-hidden relative group/bg", backgroundImage ? "border-blue-600 bg-blue-50/20" : "border-slate-50 bg-slate-50/30")}>{backgroundImage ? (<><img src={backgroundImage} className="w-full h-full object-cover" /><div className="absolute inset-0 bg-black/50 opacity-0 group-hover/bg:opacity-100 transition-opacity flex items-center justify-center"><span className="text-white text-[8px] font-black uppercase tracking-widest">Alterar Cenário</span></div></>) : (<><Upload className="w-5 h-5 text-slate-300 mb-2" /><span className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Selecionar Foto</span></>)}</div></section>)}
                             <section className="bg-blue-50/50 p-6 rounded-[2rem] border border-blue-100/50 flex items-start gap-4 shadow-sm"><Check className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" /><div className="space-y-1 text-left"><p className="text-[10px] font-black uppercase tracking-[2px] text-blue-600">Sombra Realista Integrada</p><p className="text-[9px] font-bold text-slate-400 uppercase tracking-tighter leading-snug">Motor <span className="text-blue-600 font-black">ai.soft</span> ativado para profundidade.</p></div></section>
@@ -544,7 +544,7 @@ export default function GenerateImagePro() {
                         {mode === "text_removal" && (
                           <div className="space-y-6 animate-in fade-in duration-500">
                             <label className="text-[10px] font-black uppercase tracking-[3px] text-slate-400">Tipo de Texto para Remover</label>
-                            <div className="grid grid-cols-1 gap-4">{[{ id: "ai.artificial", l: "CONTEÚDO DIGITAL", d: "Marcas d'água e logotipos" }, { id: "ai.natural", l: "ELEMENTOS REAIS", d: "Placas e letreiros físicos" }, { id: "ai.all", l: "LIMPEZA COMPLETA", d: "Remove todos os textos" }].map(opt => (<div key={opt.id} onClick={() => setTextRemovalMode(opt.id as any)} className={cn("p-6 rounded-2xl border-2 cursor-pointer transition-all flex flex-col gap-1 relative overflow-hidden group/opt", textRemovalMode === opt.id ? "border-blue-600 bg-blue-50 shadow-sm" : "border-slate-50 bg-white hover:border-slate-200")}><span className={cn("font-black text-[11px] tracking-widest", textRemovalMode === opt.id ? "text-blue-600" : "text-slate-500")}>{opt.l}</span><span className="text-[9px] font-bold text-slate-400 uppercase tracking-tighter opacity-70">{opt.d}</span>{textRemovalMode === opt.id && <div className="absolute top-4 right-4 w-2 h-2 bg-blue-600 rounded-full animate-pulse" />}</div>))}</div>
+                            <div className="grid grid-cols-1 gap-4">{[{ id: "ai.artificial", l: "CONTEÚDO DIGITAL", d: "Marcas d'água e logotipos" }, { id: "ai.natural", l: "ELEMENTOS REAIS", d: "Placas e letreiros físicos" }, { id: "ai.all", l: "LIMPEZA COMPLETA", d: "Remove todos os textos" }].map(opt => (<div key={opt.id} onClick={() => setTextRemovalMode(opt.id as any)} className={cn("p-6 rounded-2xl border-2 cursor-pointer transition-all flex flex-col gap-1 relative overflow-hidden group/opt", textRemovalMode === opt.id ? "border-blue-600 bg-blue-50 shadow-sm" : "border-slate-50 bg-white hover:border-slate-200")}><span className={cn("font-black text-[11px] tracking-widest", textRemovalMode === opt.id ? "text-blue-600" : "text-slate-500")}>{opt.l}</span><span className="text-[9px] font-bold text-slate-400 uppercase tracking-tighter opacity-70">{opt.d}</span>{textRemovalMode === opt.id && <div className="absolute top-4 right-4 w-2 h-2 bg-primary rounded-full animate-pulse" />}</div>))}</div>
                           </div>
                         )}
                         {(mode === "edit" || mode === "ghost" || mode === "ai_background") && (
@@ -575,12 +575,12 @@ export default function GenerateImagePro() {
 
         {activeStep === 3 && (
           <div className="max-w-5xl mx-auto space-y-8 animate-in zoom-in-95 duration-700">
-            <Button variant="ghost" onClick={() => { setProcessedImage(null); setOriginalImage(null); setActiveStep(1); }} className="flex items-center gap-2 text-slate-400 font-black uppercase text-[10px] tracking-widest hover:text-[#0F182C] group"><div className="w-6 h-6 rounded-full bg-slate-100 flex items-center justify-center group-hover:bg-blue-600 group-hover:text-white transition-all">←</div>Voltar para Opções</Button>
+            <Button variant="ghost" onClick={() => { setProcessedImage(null); setOriginalImage(null); setActiveStep(1); }} className="flex items-center gap-2 text-slate-400 font-black uppercase text-[10px] tracking-widest hover:text-[#0F182C] group"><div className="w-6 h-6 rounded-full bg-slate-100 flex items-center justify-center group-hover:bg-primary group-hover:text-white transition-all">←</div>Voltar para Opções</Button>
 
             <div className="bg-white p-8 rounded-[3rem] shadow-[0_40px_80px_-15px_rgba(15,24,44,0.15)] border-b-[12px] border-slate-100 relative group">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-center">
                 <div className="relative aspect-square overflow-hidden rounded-[2.5rem] bg-slate-50 border border-slate-100/50"><img src={originalImage || ''} className="w-full h-full object-contain" alt="Original" /><div className="absolute top-4 left-4 bg-black/40 backdrop-blur-md px-4 py-1.5 rounded-full text-[10px] font-black text-white uppercase border border-white/20">ANTES</div></div>
-                <div className="relative aspect-square overflow-hidden rounded-[2.5rem] bg-white border border-slate-50 ring-8 ring-blue-50/50">{loading && (<div className="absolute inset-0 bg-white/70 backdrop-blur-md z-20 flex flex-col items-center justify-center"><Loader2 className="w-12 h-12 animate-spin text-blue-600 mb-4" /></div>)}<img src={processedImage || ''} className="w-full h-full object-contain" alt="Resultado Final" /><div className="absolute top-4 left-4 bg-blue-600/60 backdrop-blur-md px-4 py-1.5 rounded-full text-[10px] font-black text-white uppercase border border-white/20">DEPOIS</div></div>
+                <div className="relative aspect-square overflow-hidden rounded-[2.5rem] bg-white border border-slate-50 ring-8 ring-blue-50/50">{loading && (<div className="absolute inset-0 bg-white/70 backdrop-blur-md z-20 flex flex-col items-center justify-center"><Loader2 className="w-12 h-12 animate-spin text-blue-600 mb-4" /></div>)}<img src={processedImage || ''} className="w-full h-full object-contain" alt="Resultado Final" /><div className="absolute top-4 left-4 bg-primary/60 backdrop-blur-md px-4 py-1.5 rounded-full text-[10px] font-black text-white uppercase border border-white/20">DEPOIS</div></div>
               </div>
               <div className="flex justify-center mt-10"><Button variant="outline" className="h-16 px-12 rounded-2xl border-2 border-slate-100 font-black uppercase text-[12px] tracking-[4px] hover:bg-slate-50 hover:border-blue-600 transition-all shadow-lg" onClick={() => { const l = document.createElement('a'); l.href = processedImage!; l.download = 'MM_Estudio_Pro_Ready.png'; l.click(); }}>Download da Imagem</Button></div>
             </div>
