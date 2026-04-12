@@ -9,6 +9,29 @@ import { logSystemEvent } from "../utils/logger";
 
 export class AuthController {
 
+    // POST /api/auth/refresh
+    async refreshSession(req: Request, res: Response) {
+        try {
+            const { refresh_token } = req.body;
+            if (!refresh_token) {
+                return res.status(400).json({ error: "Refresh token é obrigatório" });
+            }
+
+            console.log("[Auth] Tentando renovar sessão via backend...");
+            const { data, error } = await supabaseAnon.auth.refreshSession({ refresh_token });
+
+            if (error) {
+                console.error("[Auth] Erro ao renovar sessão:", error.message);
+                return res.status(error.status || 401).json({ error: error.message });
+            }
+
+            return res.json(data);
+        } catch (error: any) {
+            console.error("[Auth] Erro interno no refreshSession:", error);
+            res.status(500).json({ error: "Erro interno ao renovar sessão" });
+        }
+    }
+
     // GET /api/auth/ml/init
     async initMLAuth(req: Request, res: Response) {
         try {

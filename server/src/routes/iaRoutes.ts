@@ -38,8 +38,27 @@ photoroomLimiter.on("queued", () => {
  */
 router.post("/studio-processor", authenticateUser as any, async (req: AuthenticatedRequest, res) => {
     try {
-        const { imageBase64, options = {}, mode = "unknown" } = req.body;
+        const { imageBase64, options = {}, mode = "unknown", skipHistory } = req.body;
         const userId = req.user?.id;
+
+        if (!userId) return res.status(401).json({ error: "Não autorizado" });
+
+        // VERIFICAÇÃO DE CRÉDITOS
+        const { data: credits, error: creditError } = await supabase
+            .from('user_credits')
+            .select('free_balance, paid_balance')
+            .eq('user_id', userId)
+            .eq('credit_type', 'estudio_pro')
+            .single();
+
+        if (creditError || !credits) {
+            return res.status(403).json({ error: "Saldo insuficiente", details: "Você não possui créditos para gerar imagens." });
+        }
+
+        const totalBalance = Number(credits.free_balance) + Number(credits.paid_balance);
+        if (totalBalance < 200) {
+            return res.status(403).json({ error: "Saldo insuficiente", details: "Você precisa de 200 créditos para gerar uma imagem." });
+        }
 
         if (!imageBase64) {
             return res.status(400).json({ error: "Imagem ausente" });
@@ -48,14 +67,55 @@ router.post("/studio-processor", authenticateUser as any, async (req: Authentica
         // Enfileira a tarefa globalmente
         const resultB64 = await photoroomLimiter.schedule(async () => {
             console.log("[Photoroom] Iniciando processamento de imagem enfileirada...");
-            
+
             // Converte base64 para buffer para enviar no FormData
             const base64Data = imageBase64.replace(/^data:image\/\w+;base64,/, "");
             const buffer = Buffer.from(base64Data, 'base64');
 
             const fd = new FormData();
             fd.append('imageFile', buffer, { filename: 'product.jpg' });
-            
+
+            // Lógica específica para o modo "Imagens que Convertem" (Kit de 6 imagens)
+            if (mode === "converting") {
+                const title = options.productTitle || "Produto";
+                const version = Number(options.version) || 1;
+                const seed = Math.floor(Math.random() * 1000000000);
+                
+                // Agora todas as versões utilizam editWithAI para respeitar a composição pedida nos prompts
+                options['editWithAI.mode'] = 'ai.auto';
+                options['editWithAI.seed'] = seed;
+                options['removeBackground'] = false;
+
+                switch(version) {
+                    case 1: // Foto de Capa
+                        options['editWithAI.prompt'] = `Create a clean and professional e-commerce product image. Product title: ${title}. Present the product alone, without any environment or context. Place the product centered on a pure white background (#FFFFFF). Ensure the product is fully visible, large, and occupies most of the frame. Use studio lighting with soft shadows for grounding. Keep the image extremely sharp, minimal, and distraction-free. Do not include any props, environment, or human presence. Do not include any text, labels, logos, captions, or graphic elements.`;
+                        break;
+                        
+                    case 2: // Benefício (Com Espaço para Texto)
+                        options['editWithAI.prompt'] = `Create a clean and professional product image designed for e-commerce layout. Product title: ${title}. Place the product on the LEFT side of the image, occupying around 40–60% of the frame. Design the composition so that the RIGHT side of the image is intentionally clean and empty for text placement. This empty area should be part of the scene (not artificial blank space), such as a clean wall, soft gradient, or minimal background. Ensure the empty space looks natural and visually integrated. Focus on product details, texture, and clarity. Use neutral background and soft studio lighting. No human presence. No text or logos.`;
+                        break;
+                        
+                    case 3: // Quebra de Objeção (Com Espaço para Texto)
+                        options['editWithAI.prompt'] = `Create a realistic product image that demonstrates practical real-life usage. Product title: ${title}. Analyze the product title to understand its function. Place the product on the LEFT side of the image in a functional environment. Design the composition so that the RIGHT side is intentionally clean and empty for future text placement. The empty space must be part of the natural environment (such as a wall, surface, or softly blurred background), not artificial blank space. Position the product on the left, occupying around 40–60% of the image. Apply shallow depth of field with a soft blurred background. Keep the product sharp and well-lit. Human presence is optional. No text or logos.`;
+                        break;
+                        
+                    case 4: // Banner Coringa (Com Espaço para Texto)
+                        options['editWithAI.prompt'] = `Create a premium product marketing image. Product title: ${title}. Place the product on the LEFT side of the image. Design a realistic and visually appealing environment. Ensure the RIGHT side of the image is intentionally clean and empty for text placement. The empty space must be part of the natural environment (e.g., wall, background blur), not artificial blank space. Avoid overly complex or busy compositions. Keep the scene realistic and commercially viable. Human presence optional. No text or logos.`;
+                        break;
+                        
+                    case 5: // Foto Ambientada (Natural Lifestyle)
+                        options['editWithAI.prompt'] = `Create a natural lifestyle product image. Product title: ${title}. Place the product in a realistic everyday environment where it would naturally exist. The scene should feel casual, authentic, and not staged. Use natural lighting and a relaxed composition. The product should be integrated into the environment. Keep the image believable and relatable. No text or logos.`;
+                        break;
+                        
+                    case 6: // Conexão (Com Espaço para Texto)
+                        options['editWithAI.prompt'] = `Create a lifestyle product image focused on human interaction. Product title: ${title}. Include a person interacting naturally with the product on the LEFT side of the image. Design the composition so that the subject is positioned on the left, leaving clean, empty space on the RIGHT side. The empty space must feel natural and integrated into the environment. Use soft natural lighting. No text or logos.`;
+                        break;
+                }
+                
+                delete options['background.prompt'];
+                delete options['background.expandPrompt.mode'];
+            }
+
             // Aplica as opções que vierem do frontend
             Object.entries(options).forEach(([key, value]) => {
                 if (value !== undefined && value !== null) {
@@ -63,7 +123,9 @@ router.post("/studio-processor", authenticateUser as any, async (req: Authentica
                         const bgBase64Data = String(value).replace(/^data:image\/\w+;base64,/, "");
                         const bgBuffer = Buffer.from(bgBase64Data, 'base64');
                         fd.append('background.imageFile', bgBuffer, { filename: 'background.jpg' });
-                    } else {
+                    } 
+                    // Remove chaves internas que não devem ir para o Photoroom
+                    else if (!['productTitle', 'version', 'skipHistory'].includes(key)) { 
                         fd.append(key, String(value));
                     }
                 }
@@ -72,9 +134,7 @@ router.post("/studio-processor", authenticateUser as any, async (req: Authentica
             const response = await axios.post("https://image-api.photoroom.com/v2/edit", fd, {
                 headers: {
                     ...fd.getHeaders(),
-                    'x-api-key': PHOTOROOM_KEY,
-                    'pr-hd-background-removal': 'auto',
-                    'pr-ai-background-model-version': 'background-studio-beta-2025-03-17'
+                    'x-api-key': PHOTOROOM_KEY
                 },
                 responseType: 'arraybuffer'
             });
@@ -83,7 +143,7 @@ router.post("/studio-processor", authenticateUser as any, async (req: Authentica
         });
 
         // ☁️ SALVAR NO HISTÓRICO (Async para não travar o response)
-        if (userId && resultB64) {
+        if (userId && resultB64 && !skipHistory) {
             (async () => {
                 try {
                     const timestamp = Date.now();
@@ -96,7 +156,7 @@ router.post("/studio-processor", authenticateUser as any, async (req: Authentica
 
                     if (!uploadError) {
                         const { data: { publicUrl } } = supabase.storage.from('studio-pro').getPublicUrl(filePath);
-                        
+
                         await supabase.from('studio_pro_history').insert({
                             user_id: userId,
                             image_url: publicUrl,
@@ -113,13 +173,56 @@ router.post("/studio-processor", authenticateUser as any, async (req: Authentica
             })();
         }
 
-        return res.json({ imageBase64: `data:image/png;base64,${resultB64}` });
+        // 💰 DEDUZIR CRÉDITOS (Sincronamente para retornar saldo atualizado)
+        let finalCredits = { free: credits.free_balance, paid: credits.paid_balance };
+        if (userId && resultB64) {
+            try {
+                let toDeduct = 200;
+                let newFree = Number(credits.free_balance);
+                let newPaid = Number(credits.paid_balance);
+
+                if (newFree >= toDeduct) {
+                    newFree -= toDeduct;
+                } else {
+                    const remaining = toDeduct - newFree;
+                    newFree = 0;
+                    newPaid -= remaining;
+                }
+
+                const { error: updateError } = await supabase
+                    .from('user_credits')
+                    .update({ free_balance: newFree, paid_balance: newPaid, updated_at: new Date().toISOString() })
+                    .eq('user_id', userId)
+                    .eq('credit_type', 'estudio_pro');
+                
+                if (!updateError) {
+                    finalCredits = { free: newFree, paid: newPaid };
+                }
+            } catch (err) {
+                console.error("[Credits] Erro ao descontar créditos:", err);
+            }
+        }
+
+        return res.json({ imageBase64: `data:image/png;base64,${resultB64}`, credits: finalCredits });
 
     } catch (error: any) {
-        const errorMsg = error?.response?.data ? String(Buffer.from(error.response.data)) : error.message;
-        console.error("Erro no Proxy Photoroom (Interno):", errorMsg);
+        let errorMsg = "Ocorreu um erro inesperado.";
         
-        // Se for 429 mesmo com a fila, avisamos o usuário que o sistema está em alta demanda
+        if (error?.response?.data) {
+            try {
+              // Photoroom V2 costuma retornar erros em JSON ou binário dependendo da falha
+              const decoded = Buffer.from(error.response.data).toString();
+              const json = JSON.parse(decoded);
+              errorMsg = json.message || json.error || decoded;
+            } catch {
+              errorMsg = String(Buffer.from(error.response.data));
+            }
+        } else {
+            errorMsg = error.message;
+        }
+
+        console.error("Erro no Proxy Photoroom (Interno):", errorMsg);
+
         if (error?.response?.status === 429) {
             return res.status(429).json({
                 error: "Muitos pedidos",
@@ -127,9 +230,9 @@ router.post("/studio-processor", authenticateUser as any, async (req: Authentica
             });
         }
 
-        return res.status(error?.response?.status || 500).json({ 
-            error: "Erro na Imagem", 
-            details: "Não foi possível processar esta foto. Verifique o formato ou tente outra imagem." 
+        return res.status(error?.response?.status || 500).json({
+            error: "Erro na IA de Imagem",
+            details: errorMsg
         });
     }
 });
@@ -149,6 +252,37 @@ router.get("/history", authenticateUser as any, async (req: AuthenticatedRequest
     } catch (error: any) {
         console.error("Erro ao buscar histórico:", error.message);
         return res.status(500).json({ error: "Erro ao buscar histórico." });
+    }
+});
+
+router.get("/credits", authenticateUser as any, async (req: AuthenticatedRequest, res) => {
+    try {
+        const userId = req.user?.id;
+        const { data, error } = await supabase
+            .from('user_credits')
+            .select('free_balance, paid_balance')
+            .eq('user_id', userId)
+            .eq('credit_type', 'estudio_pro')
+            .single();
+
+        if (error) {
+            // Se não existir, tentamos criar (caso a trigger tenha falhado ou usuário antigo)
+            if (error.code === 'PGRST116') {
+                const { data: newData, error: insertError } = await supabase
+                    .from('user_credits')
+                    .insert({ user_id: userId, credit_type: 'estudio_pro', free_balance: 1000 })
+                    .select()
+                    .single();
+
+                if (insertError) throw insertError;
+                return res.json(newData);
+            }
+            throw error;
+        }
+        return res.json(data);
+    } catch (error: any) {
+        console.error("Erro ao buscar créditos:", error.message);
+        return res.status(500).json({ error: "Erro ao buscar créditos." });
     }
 });
 
@@ -276,6 +410,42 @@ router.get("/asset/:id", async (req, res) => {
     } catch (err: any) {
         console.error("[AssetProxy] Erro:", err.message);
         res.status(500).send("Erro ao processar imagem");
+    }
+});
+
+router.post("/save-history", authenticateUser as any, async (req: AuthenticatedRequest, res: any) => {
+    try {
+        const { imageBase64, mode, prompt, options } = req.body;
+        const userId = req.user?.id;
+
+        if (!userId || !imageBase64) {
+            return res.status(400).json({ error: "Missing data" });
+        }
+
+        const timestamp = Date.now();
+        const filePath = `${userId}/${timestamp+Math.random()}.png`;
+        const buffer = Buffer.from(imageBase64.replace(/^data:image\/\w+;base64,/, ""), 'base64');
+
+        const { error: uploadError } = await supabase.storage
+            .from('studio-pro')
+            .upload(filePath, buffer, { contentType: 'image/png', upsert: true });
+
+        if (uploadError) throw uploadError;
+
+        const { data: { publicUrl } } = supabase.storage.from('studio-pro').getPublicUrl(filePath);
+
+        await supabase.from('studio_pro_history').insert({
+            user_id: userId,
+            image_url: publicUrl,
+            mode: mode || 'manual',
+            prompt: (prompt || '').slice(0, 500),
+            metadata: options || {}
+        });
+
+        res.json({ success: true, url: publicUrl });
+    } catch (err: any) {
+        console.error("Error saving manual history:", err);
+        res.status(500).json({ error: err.message });
     }
 });
 

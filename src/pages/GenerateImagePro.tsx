@@ -1,16 +1,16 @@
-﻿import React, { useState, useRef } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/components/ui/use-toast";
 import { Textarea } from "@/components/ui/textarea";
-import { Loader2, Sparkles, Wand2, Upload, RemoveFormatting, Send, ChevronRight, Check, Image as ImageIcon, Camera, Ghost, UserPlus, X, RefreshCw, Copy, ChevronDown, EyeOff, Eye, LayoutTemplate, Shirt, HelpCircle, FolderClosed } from "lucide-react";
+import { Loader2, Sparkles, Wand2, Upload, RemoveFormatting, Send, ChevronRight, Check, Image as ImageIcon, Camera, Ghost, UserPlus, X, RefreshCw, Copy, ChevronDown, EyeOff, Eye, LayoutTemplate, Shirt, HelpCircle, FolderClosed, TriangleAlert } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { apiPost, apiGet } from "@/lib/api";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:3000";
 
-type Mode = "edit" | "ghost" | "virtual" | "flat" | "remove_bg" | "ai_background" | "beautify" | "static_background" | "text_removal";
+type Mode = "edit" | "ghost" | "virtual" | "flat" | "remove_bg" | "ai_background" | "beautify" | "static_background" | "text_removal" | "converting";
 
 const SmartImage = ({ src, alt, className, objectFit = "cover" }: { src: string, alt: string, className?: string, objectFit?: "cover" | "contain" }) => {
   const [loaded, setLoaded] = useState(false);
@@ -53,6 +53,7 @@ export default function GenerateImagePro() {
   const [exampleIndex, setExampleIndex] = useState(0);
 
   const [prompt, setPrompt] = useState("");
+  const [productTitle, setProductTitle] = useState("");
   const [ghostPrompt, setGhostPrompt] = useState("");
   const [beautifyMode, setBeautifyMode] = useState<"ai.auto" | "ai.food" | "ai.car">("ai.auto");
   const [virtualModel, setVirtualModel] = useState({ pose: "random", scene: "random", model: "avery" });
@@ -63,6 +64,11 @@ export default function GenerateImagePro() {
   const [shadowMode, setShadowMode] = useState<"none" | "ai.soft" | "ai.hard" | "ai.floating">("ai.soft");
   const [textRemovalMode, setTextRemovalMode] = useState<"ai.artificial" | "ai.natural" | "ai.all">("ai.artificial");
   const [openExampleIndex, setOpenExampleIndex] = useState<number | null>(null);
+  const [credits, setCredits] = useState<{ free_balance: number, paid_balance: number } | null>(null);
+  const [showNoCreditsDialog, setShowNoCreditsDialog] = useState(false);
+  const [batchProgress, setBatchProgress] = useState<{ current: number, total: number } | null>(null);
+  const [generatedImages, setGeneratedImages] = useState<string[]>([]);
+  const [currentResultIndex, setCurrentResultIndex] = useState(0);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -126,6 +132,18 @@ export default function GenerateImagePro() {
         { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-depois.jpg" },
         { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-tenis-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-tenis-depois.jpg" },
         { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-tenis-nike-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-tenis-nike-depois.jpg" }
+      ]
+    },
+    {
+      id: "converting",
+      label: "Imagens que Convertem",
+      icon: LayoutTemplate,
+      desc: "Gere fotos de alta conversão",
+      bg: "https://mercadomind.com.br/antesxdepois/antesxdepois-ia-background-perfume-antes.jpg",
+      examples: [
+        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-ia-background-perfume-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-ia-background-perfume-depois.jpg" },
+        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-ia-background-relogio-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-ia-background-relogio-depois.jpg" },
+        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-ia-background-sapato-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-ia-background-sapato-depois.jpg" }
       ]
     },
     {
@@ -274,6 +292,144 @@ export default function GenerateImagePro() {
     }
   };
 
+  const fetchCredits = async () => {
+    try {
+      const data = await apiGet("/api/ia/credits");
+      setCredits(data);
+    } catch (err) {
+      console.error("Erro ao buscar créditos:", err);
+    }
+  };
+
+  useEffect(() => {
+    fetchCredits();
+  }, []);
+
+  const marketingCopies: Record<number, { q: string, a: string }[]> = {
+    2: [
+      { q: "Marca o corpo?", a: "Não, modelagem soltinha" },
+      { q: "Encolhe ao lavar?", a: "Tecido pré-encolhido" },
+      { q: "Esquenta?", a: "Leve e respirável" },
+      { q: "Perde a forma?", a: "Alta durabilidade" }
+    ],
+    3: [
+      { q: "Prático no dia a dia?", a: "Design focado em utilidade" },
+      { q: "Fácil de guardar?", a: "Formato compacto e ergonômico" }
+    ],
+    4: [
+      { q: "Qualidade Premium", a: "Acabamento de alto nível" },
+      { q: "Design Exclusivo", a: "Destaque-se no mercado" }
+    ],
+    6: [
+      { q: "Conforto Real", a: "Sinta a leveza em cada uso" },
+      { q: "Feito para você", a: "Atenção em cada detalhe" }
+    ]
+  };
+
+  const loadingSteps = [
+    "Analisando proporções do produto...",
+    "Removendo elementos indesejados...",
+    "Injetando iluminação de estúdio...",
+    "Refinando texturas e detalhes...",
+    "Gerando cenário contextualizado...",
+    "Finalizando pós-produção profissional..."
+  ];
+
+  const applyMarketingOverlaysToImage = async (base64: string, version: number, position: "left" | "right"): Promise<string> => {
+    return new Promise((resolve) => {
+      const copies = marketingCopies[version];
+      if (!copies) return resolve(base64);
+
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = img.width;
+        canvas.height = img.height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return resolve(base64);
+
+        ctx.drawImage(img, 0, 0);
+
+        const cardWidth = canvas.width * 0.45;
+        const cardHeight = canvas.height * 0.15;
+        const spacing = canvas.height * 0.03;
+        const startY = (canvas.height - (copies.length * (cardHeight + spacing))) / 2;
+        const marginX = canvas.width * 0.05;
+
+        copies.forEach((copy, idx) => {
+          const x = position === "left" ? marginX : canvas.width - cardWidth - marginX;
+          const y = startY + idx * (cardHeight + spacing);
+
+          // Draw Card Background (Rounded)
+          ctx.save();
+          ctx.shadowColor = "rgba(0,0,0,0.15)";
+          ctx.shadowBlur = 40;
+          ctx.shadowOffsetY = 20;
+          
+          ctx.fillStyle = "rgba(255, 255, 255, 0.95)";
+          const r = 40; // Corner radius
+          ctx.beginPath();
+          ctx.moveTo(x + r, y);
+          ctx.lineTo(x + cardWidth - r, y);
+          ctx.quadraticCurveTo(x + cardWidth, y, x + cardWidth, y + r);
+          ctx.lineTo(x + cardWidth, y + cardHeight - r);
+          ctx.quadraticCurveTo(x + cardWidth, y + cardHeight, x + cardWidth - r, y + cardHeight);
+          ctx.lineTo(x + r, y + cardHeight);
+          ctx.quadraticCurveTo(x, y + cardHeight, x, y + cardHeight - r);
+          ctx.lineTo(x, y + r);
+          ctx.quadraticCurveTo(x, y, x + r, y);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+
+          // Draw Text
+          ctx.fillStyle = "#1e293b"; // slate-800
+          ctx.font = `black ${Math.floor(canvas.height * 0.025)}px Inter, sans-serif`;
+          ctx.fillText(copy.q.toUpperCase(), x + 40, y + cardHeight * 0.4);
+
+          // Draw Check Icon
+          const checkSize = canvas.height * 0.04;
+          const checkX = x + 40;
+          const checkY = y + cardHeight * 0.55;
+          ctx.fillStyle = "#22c55e"; // green-500
+          ctx.beginPath();
+          ctx.arc(checkX + checkSize/2, checkY + checkSize/2, checkSize/2, 0, Math.PI * 2);
+          ctx.fill();
+          
+          ctx.strokeStyle = "white";
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.moveTo(checkX + checkSize * 0.3, checkY + checkSize * 0.5);
+          ctx.lineTo(checkX + checkSize * 0.45, checkY + checkSize * 0.65);
+          ctx.lineTo(checkX + checkSize * 0.7, checkY + checkSize * 0.35);
+          ctx.stroke();
+
+          // Draw Answer
+          ctx.fillStyle = "#64748b"; // slate-500
+          ctx.font = `bold ${Math.floor(canvas.height * 0.022)}px Inter, sans-serif`;
+          ctx.fillText(copy.a, checkX + checkSize + 15, checkY + checkSize * 0.7);
+        });
+
+        resolve(canvas.toDataURL("image/png", 1.0));
+      };
+      img.src = base64;
+    });
+  };
+
+  const [currentLoadingStep, setCurrentLoadingStep] = useState(0);
+
+  useEffect(() => {
+    if (loading) {
+      const interval = setInterval(() => {
+        setCurrentLoadingStep(prev => (prev + 1) % loadingSteps.length);
+      }, 2500);
+      return () => clearInterval(interval);
+    } else {
+      setCurrentLoadingStep(0);
+    }
+  }, [loading]);
+
   const fetchHistory = async () => {
     try {
       setLoading(true);
@@ -289,6 +445,9 @@ export default function GenerateImagePro() {
 
   const handleGenerate = async () => {
     if (!originalImage) return toast({ title: "Ops!", description: "Imagem ausente." });
+
+    const totalCredits = (credits?.free_balance || 0) + (credits?.paid_balance || 0);
+    
     try {
       setLoading(true);
       const options: any = { padding: "0", scaling: "fit", horizontalAlignment: "center", verticalAlignment: "center", referenceBox: "originalImage" };
@@ -322,10 +481,83 @@ export default function GenerateImagePro() {
       } else if (mode === "text_removal") {
         options['textRemoval.mode'] = textRemovalMode; options['removeBackground'] = false;
       }
+      else if (mode === "converting") {
+        options['productTitle'] = productTitle;
+      }
+      
+      if (mode === "converting") {
+        const totalCost = 200 * 6;
+        if (totalCredits < totalCost) {
+          setLoading(false);
+          return setShowNoCreditsDialog(true);
+        }
 
-      const data = await apiPost("/api/ia/studio-processor", { imageBase64: originalImage, options, mode });
-      setProcessedImage(data.imageBase64); setActiveStep(3);
-    } catch (err: any) { toast({ title: "ERRO", description: err.message, variant: "destructive" }); } finally { setLoading(false); }
+        setBatchProgress({ current: 0, total: 6 });
+        const results: string[] = [];
+        
+        for (let i = 1; i <= 6; i++) {
+          setBatchProgress({ current: i, total: 6 });
+          const versionOptions = { ...options, productTitle, version: i };
+          
+          // 1. Gera a imagem base (sem salvar no histórico ainda)
+          const data = await apiPost("/api/ia/studio-processor", { 
+            imageBase64: originalImage, 
+            options: versionOptions, 
+            mode,
+            skipHistory: true 
+          });
+          
+          let finalImage = data.imageBase64;
+          
+          // 2. Aplica as Copys (Baking)
+          if (marketingCopies[i]) {
+            finalImage = await applyMarketingOverlaysToImage(data.imageBase64, i, copyPosition);
+          }
+          
+          // 3. Salva no histórico a imagem final (com copys)
+          await apiPost("/api/ia/save-history", {
+            imageBase64: finalImage,
+            mode: "converting",
+            prompt: `Kit Conversão - Foto ${i}: ${productTitle}`,
+            options: versionOptions
+          });
+          
+          results.push(finalImage);
+          if (data.credits) {
+            setCredits({ free_balance: data.credits.free, paid_balance: data.credits.paid });
+          }
+        }
+        
+        setGeneratedImages(results);
+        setProcessedImage(results[0]);
+        setCurrentResultIndex(0);
+        setBatchProgress(null);
+        setActiveStep(3);
+      } else {
+        if (totalCredits < 200) {
+          setLoading(false);
+          return setShowNoCreditsDialog(true);
+        }
+        const data = await apiPost("/api/ia/studio-processor", { imageBase64: originalImage, options, mode });
+        setProcessedImage(data.imageBase64);
+        setGeneratedImages([data.imageBase64]);
+        setCurrentResultIndex(0);
+        if (data.credits) {
+          setCredits({ free_balance: data.credits.free, paid_balance: data.credits.paid });
+        } else {
+          fetchCredits(); // Fallback
+        }
+        setActiveStep(3);
+      }
+    } catch (err: any) {
+      if (err.status === 403 || err.message?.includes("Saldo insuficiente")) {
+        setShowNoCreditsDialog(true);
+      } else {
+        toast({ title: "ERRO", description: err.message, variant: "destructive" });
+      }
+    } finally {
+      setLoading(false);
+    }
   };
 
   const helpContent: Record<Mode, { title: string, explanation: string }> = {
@@ -340,16 +572,65 @@ export default function GenerateImagePro() {
     text_removal: { title: "Remover Texto", explanation: "Limpe suas imagens removendo marcas d'água, logotipos ou qualquer texto indesejado. A IA preenche o espaço de forma inteligente, mantendo a textura original da superfície." }
   };
 
+  const [copyPosition, setCopyPosition] = useState<"left" | "right">("right");
+
   return (
     <div className="flex-1 flex flex-col animate-in fade-in duration-500">
+      {/* OVERLAY DE CARREGAMENTO PREMIUM */}
+      {loading && (
+        <div className="fixed inset-0 z-[100] bg-white/90 backdrop-blur-xl flex flex-col items-center justify-center animate-in fade-in duration-500">
+          <div className="relative w-64 h-64 flex items-center justify-center">
+            <div className="absolute inset-0 border-[12px] border-slate-50 rounded-[3rem]" />
+            <div className="absolute inset-0 border-[12px] border-primary rounded-[3rem] animate-spin-slow border-t-transparent" />
+            <div className="relative flex flex-col items-center">
+              <Loader2 className="w-12 h-12 animate-spin text-primary mb-4" />
+              <div className="bg-primary/10 px-4 py-1.5 rounded-full">
+                <span className="text-[10px] font-black text-primary uppercase tracking-widest leading-none">
+                  {batchProgress ? `Gerando ${batchProgress.current}/${batchProgress.total}` : "Processando"}
+                </span>
+              </div>
+            </div>
+          </div>
+          
+          <div className="mt-12 text-center space-y-4 max-w-sm px-8">
+            <h2 className="text-xl font-black text-[#0F182C] uppercase tracking-tight">Estúdio IA está trabalhando</h2>
+            <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden relative">
+               <div 
+                  className="absolute inset-y-0 left-0 bg-primary transition-all duration-1000 ease-out"
+                  style={{ width: `${((currentLoadingStep + 1) / loadingSteps.length) * 100}%` }}
+               />
+            </div>
+            <p className="text-sm font-bold text-slate-400 animate-pulse min-h-[1.25rem]">
+              {loadingSteps[currentLoadingStep]}
+            </p>
+          </div>
+        </div>
+      )}
+
       <div className="border-b bg-white sticky top-0 z-50 shadow-sm">
         <div className="px-4 py-3 md:px-6 md:py-4 flex items-center justify-between">
           <div className="flex items-center gap-4">
             <h1 className="text-xl md:text-2xl font-bold text-slate-900">Estúdio Pro</h1>
+
+
             <button onClick={fetchHistory} className="flex items-center gap-2 px-4 py-2 bg-slate-50 hover:bg-slate-100 rounded-2xl transition-all border border-slate-100 text-slate-500 hover:text-blue-600 group">
               <FolderClosed className="w-5 h-5 group-hover:scale-110 transition-transform" />
               <span className="text-[10px] font-black uppercase tracking-widest hidden md:block">Galeria</span>
             </button>
+
+            {credits && (
+              <div className="bg-blue-50 border border-blue-100 px-4 py-1.5 rounded-2xl flex items-center gap-2">
+
+                <div className="flex flex-col">
+                  <span className="text-[10px] font-black text-blue-600 uppercase leading-none">
+                    {Math.floor(((credits.free_balance || 0) + (credits.paid_balance || 0)) / 200)} Fotos
+                  </span>
+                  <span className="text-[8px] font-bold text-blue-400 uppercase tracking-tighter leading-none">
+                    Restantes
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -421,26 +702,100 @@ export default function GenerateImagePro() {
                 <div className="h-1 w-12 bg-primary rounded-full mt-2" />
               </div>
             </header>
-            <div className="flex-1 overflow-y-auto p-8 bg-white grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
-              {history.length > 0 ? history.map((item) => (
-                <div key={item.id} className="group relative aspect-square rounded-[2rem] overflow-hidden bg-slate-50 border border-slate-100 hover:border-blue-600 transition-all shadow-sm">
-                  <img src={`${API_URL}/api/ia/asset/${item.id}`} className="w-full h-full object-contain" />
-                  <div className="absolute inset-0 bg-[#0F182C]/80 opacity-0 group-hover:opacity-100 transition-all duration-300 flex flex-col items-center justify-center p-6 text-center backdrop-blur-sm">
-                    <div className="bg-primary px-3 py-1 rounded-full text-[8px] font-black text-white uppercase tracking-widest mb-2">{item.mode}</div>
-                    <p className="text-[10px] font-medium text-white/90 line-clamp-3 mb-6 italic leading-relaxed">"{item.prompt || 'Sem instruções'}"</p>
-                    <div className="flex gap-3">
-                      <Button onClick={() => window.open(`${API_URL}/api/ia/asset/${item.id}`, '_blank')} size="icon" className="w-10 h-10 rounded-2xl bg-white text-[#0F182C] hover:bg-white/90 active:scale-95 transition-all"><ImageIcon className="w-5 h-5" /></Button>
-                      <Button onClick={() => { const a = document.createElement('a'); a.href = `${API_URL}/api/ia/asset/${item.id}`; a.download = `StudioPro_${item.id}.png`; a.click(); }} size="icon" className="w-10 h-10 rounded-2xl bg-primary text-white hover:bg-blue-500 shadow-xl active:scale-95 transition-all"><Upload className="w-5 h-5" /></Button>
+            <div className="flex-1 overflow-y-auto p-6 md:p-10 bg-white">
+              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 md:gap-8">
+                {history.length > 0 ? history.map((item, idx) => (
+                  <div 
+                    key={`${item.id}-${idx}`} 
+                    className="group relative w-full aspect-square rounded-[2rem] overflow-hidden bg-slate-50 border border-slate-100 hover:border-blue-600 transition-all shadow-sm hover:shadow-xl hover:-translate-y-1 duration-300"
+                  >
+                    <img 
+                      src={`${API_URL}/api/ia/asset/${item.id}`} 
+                      className="w-full h-full object-cover" 
+                      alt={item.mode}
+                    />
+                    <div className="absolute inset-0 bg-[#0F182C]/90 opacity-0 group-hover:opacity-100 transition-all duration-300 flex flex-col items-center justify-center p-4 text-center backdrop-blur-md">
+                      <div className="bg-primary px-2 py-0.5 rounded-full text-[7px] font-black text-white uppercase tracking-widest mb-2">{item.mode}</div>
+                      <p className="text-[9px] font-bold text-white/80 line-clamp-2 mb-4 leading-tight">
+                        {item.prompt ? `"${item.prompt}"` : 'Sem instruções'}
+                      </p>
+                      <div className="flex gap-2">
+                        <Button 
+                          onClick={() => window.open(`${API_URL}/api/ia/asset/${item.id}`, '_blank')} 
+                          size="icon" 
+                          className="w-8 h-8 rounded-xl bg-white text-[#0F182C] hover:bg-white/90 shadow-lg active:scale-95 transition-all"
+                        >
+                          <ImageIcon className="w-4 h-4" />
+                        </Button>
+                        <Button 
+                          onClick={() => { const a = document.createElement('a'); a.href = `${API_URL}/api/ia/asset/${item.id}`; a.download = `StudioPro_${item.id}.png`; a.click(); }} 
+                          size="icon" 
+                          className="w-8 h-8 rounded-xl bg-primary text-white hover:bg-blue-500 shadow-lg active:scale-95 transition-all"
+                        >
+                          <Upload className="w-4 h-4" />
+                        </Button>
+                      </div>
                     </div>
                   </div>
+                )) : (
+                  <div className="col-span-full py-32 flex flex-col items-center text-slate-300">
+                    <div className="w-20 h-20 bg-slate-50 rounded-3xl flex items-center justify-center mb-6">
+                      <FolderClosed className="w-10 h-10 opacity-20" />
+                    </div>
+                    <p className="font-black uppercase tracking-[4px] text-xs text-slate-400">Galeria Vazia</p>
+                    <p className="text-[9px] font-bold uppercase tracking-tight text-slate-300 mt-2">Suas criações aparecerão aqui</p>
+                  </div>
+                )}
+              </div>
+            </div>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={showNoCreditsDialog} onOpenChange={setShowNoCreditsDialog}>
+          <DialogContent className="max-w-md rounded-[2.5rem] p-0 bg-white border-none shadow-2xl overflow-hidden">
+            <div className="relative h-32 bg-gradient-to-br from-[#0E2C49] to-[#1E4D7B] overflow-hidden">
+              <div className="absolute inset-0 opacity-20">
+                <div className="absolute top-0 left-0 w-24 h-24 bg-white rounded-full -translate-x-12 -translate-y-12 blur-2xl" />
+                <div className="absolute bottom-0 right-0 w-32 h-32 bg-white rounded-full translate-x-12 translate-y-12 blur-3xl" />
+              </div>
+              <div className="absolute inset-0 flex items-center justify-center">
+                <div className="w-16 h-16 bg-white/20 backdrop-blur-md rounded-2xl flex items-center justify-center border border-white/30 shadow-xl">
+                  <TriangleAlert className="w-8 h-8 text-white animate-pulse" />
                 </div>
-              )) : (
-                <div className="col-span-full py-32 flex flex-col items-center text-slate-300">
-                  <div className="w-20 h-20 bg-slate-50 rounded-3xl flex items-center justify-center mb-6"><FolderClosed className="w-10 h-10 opacity-20" /></div>
-                  <p className="font-black uppercase tracking-[4px] text-xs">Vazio por enquanto</p>
-                  <p className="text-[10px] font-bold uppercase tracking-tight text-slate-400 mt-2">Suas criações aparecerão aqui</p>
+              </div>
+            </div>
+
+            <div className="p-8 flex flex-col items-center text-center space-y-6">
+              <div className="space-y-2">
+                <h2 className="text-2xl font-black uppercase tracking-tight text-[#0F182C]">Seus Créditos Acabaram</h2>
+                <div className="flex items-center justify-center gap-2">
+                  <div className="h-1 w-12 bg-primary rounded-full" />
+                  <p className="text-sm font-bold text-slate-400 uppercase tracking-widest leading-none">Aviso</p>
+                  <div className="h-1 w-12 bg-primary rounded-full" />
                 </div>
-              )}
+              </div>
+
+              <p className="text-sm font-medium text-slate-500 leading-relaxed px-4">
+                Cada geração profissional no Estúdio consome <span className="text-[#0F182C] font-black">200 créditos</span>.
+                Recarregue agora para continuar criando fotos incríveis para seus produtos.
+              </p>
+
+              <div className="w-full p-6 bg-slate-50 rounded-3xl border border-slate-100 flex items-center justify-between">
+                <div className="flex flex-col items-start gap-1">
+                  <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">Saldo Atual</span>
+                  <span className="text-lg font-black text-[#0F182C]">{(credits?.free_balance || 0) + (credits?.paid_balance || 0)} <span className="text-xs font-bold text-slate-400">CRÉDITOS</span></span>
+                </div>
+
+              </div>
+
+              <div className="w-full flex flex-col gap-3">
+                <Button className="w-full h-15 rounded-2xl bg-[#0F182C] text-white font-black uppercase tracking-[3px] text-xs hover:bg-primary transition-all shadow-xl hover:shadow-primary/20 active:scale-95">
+                  Recarregar Agora
+                </Button>
+                <Button variant="ghost" onClick={() => setShowNoCreditsDialog(false)} className="w-full h-12 rounded-xl text-slate-400 font-bold uppercase text-[10px] tracking-widest hover:bg-slate-50">
+                  Voltar para o Painel
+                </Button>
+              </div>
             </div>
           </DialogContent>
         </Dialog>
@@ -450,11 +805,12 @@ export default function GenerateImagePro() {
             <Button variant="ghost" onClick={() => { setActiveStep(1); setOriginalImage(null); setBgType(null); }} className="flex items-center gap-2 text-slate-400 font-black uppercase text-[10px] tracking-widest hover:text-[#0F182C] group"><div className="w-6 h-6 rounded-full bg-slate-100 flex items-center justify-center group-hover:bg-primary group-hover:text-white transition-all">←</div>Voltar para Opções</Button>
 
             {(() => {
-              const hasConfig = ["virtual", "beautify", "static_background", "text_removal", "edit", "ghost", "ai_background"].includes(mode);
+              const hasConfig = ["virtual", "beautify", "static_background", "text_removal", "edit", "ghost", "ai_background", "converting"].includes(mode);
               return (
                 <div className={cn("grid gap-8 items-stretch", hasConfig ? "grid-cols-1 lg:grid-cols-[1fr_450px]" : "max-w-md mx-auto grid-cols-1")}>
                   <div className="flex flex-col h-full space-y-6">
                     <div className="bg-white p-6 rounded-[3rem] shadow-[0_40px_80px_-15px_rgba(15,24,44,0.1)] border border-slate-50 relative overflow-hidden group flex-1 flex flex-col">
+                      {/* Título Removido do Float */}
                       {!hasConfig && (
                         <button
                           onClick={() => setShowHelpDialog(true)}
@@ -547,6 +903,23 @@ export default function GenerateImagePro() {
                             <div className="grid grid-cols-1 gap-4">{[{ id: "ai.artificial", l: "CONTEÚDO DIGITAL", d: "Marcas d'água e logotipos" }, { id: "ai.natural", l: "ELEMENTOS REAIS", d: "Placas e letreiros físicos" }, { id: "ai.all", l: "LIMPEZA COMPLETA", d: "Remove todos os textos" }].map(opt => (<div key={opt.id} onClick={() => setTextRemovalMode(opt.id as any)} className={cn("p-6 rounded-2xl border-2 cursor-pointer transition-all flex flex-col gap-1 relative overflow-hidden group/opt", textRemovalMode === opt.id ? "border-blue-600 bg-blue-50 shadow-sm" : "border-slate-50 bg-white hover:border-slate-200")}><span className={cn("font-black text-[11px] tracking-widest", textRemovalMode === opt.id ? "text-blue-600" : "text-slate-500")}>{opt.l}</span><span className="text-[9px] font-bold text-slate-400 uppercase tracking-tighter opacity-70">{opt.d}</span>{textRemovalMode === opt.id && <div className="absolute top-4 right-4 w-2 h-2 bg-primary rounded-full animate-pulse" />}</div>))}</div>
                           </div>
                         )}
+                        {mode === "converting" && (
+                          <div className="space-y-6 animate-in fade-in duration-500">
+                            <div className="flex flex-col items-center text-center gap-2"><label className="text-[10px] font-black uppercase tracking-[4px] text-slate-400">Dados da Conversão</label></div>
+                            <div className="p-6 bg-slate-50 border border-slate-100 rounded-[2rem] space-y-4">
+                              <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block">Título do Produto (Opcional)</label>
+                              <Textarea 
+                                placeholder="Ex: Tênis Esportivo (Pode deixar em branco)..." 
+                                value={productTitle}
+                                onChange={(e) => setProductTitle(e.target.value)}
+                                className="min-h-32 text-center text-sm font-bold bg-white border-none rounded-2xl shadow-sm focus-visible:ring-1 focus-visible:ring-primary"
+                              />
+                              <p className="text-[10px] text-slate-400 font-medium leading-relaxed italic text-center">
+                                * Serão geradas 6 fotos estratégicas baseadas neste título. Custo: 1.200 créditos.
+                              </p>
+                            </div>
+                          </div>
+                        )}
                         {(mode === "edit" || mode === "ghost" || mode === "ai_background") && (
                           <div className="space-y-6 animate-in fade-in duration-500">
                             <div className="flex flex-col items-center text-center gap-2"><label className="text-[10px] font-black uppercase tracking-[4px] text-slate-400">Instruções para o Estúdio IA</label></div>
@@ -575,14 +948,66 @@ export default function GenerateImagePro() {
 
         {activeStep === 3 && (
           <div className="max-w-5xl mx-auto space-y-8 animate-in zoom-in-95 duration-700">
-            <Button variant="ghost" onClick={() => { setProcessedImage(null); setOriginalImage(null); setActiveStep(1); }} className="flex items-center gap-2 text-slate-400 font-black uppercase text-[10px] tracking-widest hover:text-[#0F182C] group"><div className="w-6 h-6 rounded-full bg-slate-100 flex items-center justify-center group-hover:bg-primary group-hover:text-white transition-all">←</div>Voltar para Opções</Button>
+            <div className="flex items-center justify-between">
+              <Button variant="ghost" onClick={() => { setProcessedImage(null); setOriginalImage(null); setActiveStep(1); }} className="flex items-center gap-2 text-slate-400 font-black uppercase text-[10px] tracking-widest hover:text-[#0F182C] group"><div className="w-6 h-6 rounded-full bg-slate-100 flex items-center justify-center group-hover:bg-primary group-hover:text-white transition-all">←</div>Voltar</Button>
+              
+              {mode === "converting" && marketingCopies[currentResultIndex + 1] && (
+                <div className="bg-white p-1.5 rounded-2xl border border-slate-100 shadow-sm flex items-center gap-1">
+                  <button onClick={() => setCopyPosition("left")} className={cn("px-4 py-2 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all", copyPosition === "left" ? "bg-primary text-white shadow-lg shadow-primary/20" : "text-slate-400 hover:bg-slate-50")}>Copys Esq.</button>
+                  <button onClick={() => setCopyPosition("right")} className={cn("px-4 py-2 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all", copyPosition === "right" ? "bg-primary text-white shadow-lg shadow-primary/20" : "text-slate-400 hover:bg-slate-50")}>Copys Dir.</button>
+                </div>
+              )}
+            </div>
 
             <div className="bg-white p-8 rounded-[3rem] shadow-[0_40px_80px_-15px_rgba(15,24,44,0.15)] border-b-[12px] border-slate-100 relative group">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-center">
-                <div className="relative aspect-square overflow-hidden rounded-[2.5rem] bg-slate-50 border border-slate-100/50"><img src={originalImage || ''} className="w-full h-full object-contain" alt="Original" /><div className="absolute top-4 left-4 bg-black/40 backdrop-blur-md px-4 py-1.5 rounded-full text-[10px] font-black text-white uppercase border border-white/20">ANTES</div></div>
-                <div className="relative aspect-square overflow-hidden rounded-[2.5rem] bg-white border border-slate-50 ring-8 ring-blue-50/50">{loading && (<div className="absolute inset-0 bg-white/70 backdrop-blur-md z-20 flex flex-col items-center justify-center"><Loader2 className="w-12 h-12 animate-spin text-blue-600 mb-4" /></div>)}<img src={processedImage || ''} className="w-full h-full object-contain" alt="Resultado Final" /><div className="absolute top-4 left-4 bg-primary/60 backdrop-blur-md px-4 py-1.5 rounded-full text-[10px] font-black text-white uppercase border border-white/20">DEPOIS</div></div>
+              <div className="grid grid-cols-2 gap-4 md:gap-8 items-center">
+                <div className="relative aspect-square overflow-hidden rounded-[2.5rem] bg-slate-50 border border-slate-100/50">
+                  <img src={originalImage || ''} className="w-full h-full object-contain" alt="Original" />
+                  <div className="absolute top-4 left-4 bg-black/40 backdrop-blur-md px-4 py-1.5 rounded-full text-[10px] font-black text-white uppercase border border-white/20">ANTES</div>
+                </div>
+                
+                <div className="relative aspect-square overflow-hidden rounded-[2.5rem] bg-white border border-slate-50 ring-8 ring-blue-50/50">
+                   <img src={generatedImages[currentResultIndex] || processedImage || ''} className="w-full h-full object-contain" alt="Resultado Final" />
+                   <div className="absolute top-4 left-4 bg-primary/60 backdrop-blur-md px-4 py-1.5 rounded-full text-[10px] font-black text-white uppercase border border-white/20 z-10">DEPOIS</div>
+                </div>
               </div>
-              <div className="flex justify-center mt-10"><Button variant="outline" className="h-16 px-12 rounded-2xl border-2 border-slate-100 font-black uppercase text-[12px] tracking-[4px] hover:bg-slate-50 hover:border-blue-600 transition-all shadow-lg" onClick={() => { const l = document.createElement('a'); l.href = processedImage!; l.download = 'MM_Estudio_Pro_Ready.png'; l.click(); }}>Download da Imagem</Button></div>
+              
+              {generatedImages.length > 1 && (
+                <div className="mt-12 border-t border-slate-100/50 pt-10">
+                  <div className="flex flex-col items-center mb-8">
+                     <h4 className="text-[10px] font-black uppercase tracking-[6px] text-slate-400 mb-2">Kit de Alta Conversão</h4>
+                     <p className="text-[9px] font-bold text-blue-600 uppercase tracking-widest">{generatedImages.length} Fotos Estratégicas</p>
+                  </div>
+                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-4">
+                    {generatedImages.map((img, i) => (
+                      <div 
+                        key={i} 
+                        onClick={() => setCurrentResultIndex(i)} 
+                        className={cn(
+                          "aspect-square rounded-[1.5rem] overflow-hidden cursor-pointer border-2 transition-all relative group shadow-sm hover:scale-105", 
+                          currentResultIndex === i ? "border-blue-600 ring-8 ring-blue-50/50" : "border-white opacity-50 hover:opacity-100 grayscale hover:grayscale-0"
+                        )}
+                      >
+                        <SmartImage src={img} alt={`Resultado ${i + 1}`} />
+                        <div className="absolute top-2 right-2 bg-white rounded-full w-5 h-5 flex items-center justify-center shadow-lg transform scale-0 group-hover:scale-100 transition-transform">
+                          <span className="text-[8px] font-black text-blue-600">{i + 1}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex justify-center mt-12">
+                <Button 
+                  variant="outline" 
+                  className="h-20 px-16 rounded-[2rem] border-2 border-slate-100 font-black uppercase text-[14px] tracking-[6px] hover:bg-slate-50 hover:border-blue-600 transition-all shadow-2xl active:scale-95 flex items-center gap-4 group"
+                  onClick={() => { const l = document.createElement('a'); l.href = generatedImages[currentResultIndex] || processedImage!; l.download = `MM_Estudio_Pro_Kit_${currentResultIndex + 1}.png`; l.click(); }}
+                >
+                  <Upload className="w-6 h-6 rotate-180 group-hover:-translate-y-1 transition-transform" />
+                  Download da Imagem
+                </Button>
+              </div>
             </div>
           </div>
         )}

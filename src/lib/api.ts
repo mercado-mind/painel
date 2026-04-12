@@ -15,7 +15,7 @@ function getLocalSession() {
     }
 }
 
-// Retorna uma sessão garantidamente válida (no pior caso, tenta revalidar com o refresh_token)
+// Retorna uma sessão garantidamente válida (no pior caso, tenta revalidar com o refresh_token via nosso backend)
 async function getValidSession() {
     let session = getLocalSession();
     
@@ -25,15 +25,32 @@ async function getValidSession() {
         const isExpired = Date.now() >= (expiresAtMs - 5 * 60 * 1000); // 5 min margin
         
         if (isExpired) {
-            // Auto-renovação: Checa se o token está a 5 minutos de expirar (ou já expirou) e tem refresh_token
-            // SDK com o refresh_token do mm_session
-            const { data, error } = await supabase.auth.refreshSession({ refresh_token: session.refresh_token });
-            
-            if (data?.session && !error) {
-                session = data.session;
-                localStorage.setItem('mm_session', JSON.stringify(session));
-            } else {
-                console.error("❌ Falha ao renovar sessão. Usuário precisa logar novamente.", error);
+            try {
+                // Chamamos nosso backend em vez do Supabase diretamente
+                const url = `${API_BASE_URL}/api/auth/refresh`;
+                const response = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ refresh_token: session.refresh_token })
+                });
+
+                if (response.ok) {
+                    const data = await response.json();
+                    if (data?.session) {
+                        session = data.session;
+                        localStorage.setItem('mm_session', JSON.stringify(session));
+                    }
+                } else {
+                    const errorBody = await response.json().catch(() => ({}));
+                    console.error("❌ Falha ao renovar sessão via backend. Usuário precisa logar novamente.", errorBody);
+                    
+                    // Se a renovação falhou, limpamos a sessão para forçar logout
+                    localStorage.removeItem('mm_session');
+                    localStorage.removeItem('mm_profile');
+                    session = null;
+                }
+            } catch (e) {
+                console.error("❌ Erro de conexão ao tentar renovar sessão:", e);
             }
         }
     }
