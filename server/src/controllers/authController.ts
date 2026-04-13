@@ -697,10 +697,10 @@ export class AuthController {
                 console.log("Linking cliente to owner:", linkedOwnerId);
             }
 
-            // Insert role in user_roles table
+            // Insert role in user_roles table (using upsert to prevent unique constraint errors)
             const { data: roleData, error: roleError } = await supabase
                 .from("user_roles")
-                .insert(roleInsertData)
+                .upsert(roleInsertData)
                 .select();
 
             if (roleError) {
