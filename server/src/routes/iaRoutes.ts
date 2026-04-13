@@ -92,7 +92,7 @@ router.post("/studio-processor", authenticateUser as any, async (req: Authentica
                         break;
                         
                     case 2: // Benefício (Espaçamento Global para Setas)
-                        options['editWithAI.prompt'] = `Create a clean and professional product image designed for e-commerce callouts. Product title: ${title}. Place the product centered in the image, but slightly smaller than usual to leave significant clean space all around it (top, bottom, and sides). Use a soft neutral background. Ensure the lighting highlights the details. No human presence. No text or logos.`;
+                        options['editWithAI.prompt'] = `Create a clean and professional product image designed for e-commerce callouts. Product title: ${title}. High-quality COMPLETE WIDE SHOT. Scale down the product so it is smaller and placed perfectly in the center. There must be massive clean space on all four sides (top, bottom, left, right). Do not crop, cut, or zoom in on the product. The product must be 100% visible and grounded on a surface. Use a soft, natural, and continuous background environment. The transitions between the surface and the background must be seamless. No human presence. No text or logos.`;
                         break;
                         
                     case 3: // Quebra de Objeção (Mantido)
@@ -100,18 +100,18 @@ router.post("/studio-processor", authenticateUser as any, async (req: Authentica
                         break;
                         
                     case 4: // Banner Coringa (Top Copy - Product at Bottom)
-                        options['editWithAI.prompt'] = `Create a premium product marketing image. Product title: ${title}. Place the product at the BOTTOM of the frame, naturally resting on a surface or in a realistic position. If the product is clothing, it should be artistically folded or laid out flat. Ensure the TOP 50% of the image is intentionally clean, minimal, and empty for a large title placement. The empty space must look natural (e.g. clean wall, soft bokeh). Commercially viable and elegant. No text or logos.`;
+                        options['editWithAI.prompt'] = `Create a premium product marketing image. Product title: ${title}. High-quality wide shot. Place the product at the BOTTOM of the frame, fully visible and naturally resting on a surface. Ensure the TOP 50% of the image is intentionally clean, minimal, and empty for a large title placement. Avoid zooming in; show the complete product and its connection to the surface. Elegant and commercially viable. No text or logos.`;
                         break;
                         
                     case 5: // Foto Ambientada (Natural Lifestyle)
-                        options['editWithAI.prompt'] = `Create a natural lifestyle product image. Product title: ${title}. Place the product in a realistic everyday environment where it would naturally exist. The scene should feel casual, authentic, and not staged. Use natural lighting and a relaxed composition. The product should be integrated into the environment. Keep the image believable and relatable. No text or logos.`;
+                        options['editWithAI.prompt'] = `Create a natural lifestyle product image. Product title: ${title}. Wide shot environment. Place the product in a realistic everyday environment where it would naturally exist. The scene should feel casual, authentic, and not staged. Ensure the entire product and its surroundings are visible. No text or logos.`;
                         break;
                         
                     case 6: // Conexão (Right Copy - Subject on Left)
-                        options['editWithAI.prompt'] = `Create a lifestyle product image focused on human interaction. Product title: ${title}. Include a person interacting naturally with the product on the LEFT side of the image. Design the composition so that the subject is positioned on the left, leaving significant clean, empty space on the RIGHT side for a large text block. The empty space must feel natural and integrated into the environment. Use soft natural lighting. No text or logos.`;
+                        options['editWithAI.prompt'] = `Create a lifestyle product image focused on human interaction. Product title: ${title}. Complete wide shot. Include a person interacting naturally with the product on the LEFT side of the image. The entire subject (person and product) must be fully visible and centered in their quadrant. Leave significant clean, empty space on the RIGHT side for a large text block. Avoid cropping or zooming into the subject; show the full context of the room or environment. No text or logos.`;
                         break;
                 }
-                
+
                 delete options['background.prompt'];
                 delete options['background.expandPrompt.mode'];
             }

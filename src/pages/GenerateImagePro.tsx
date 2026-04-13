@@ -448,34 +448,37 @@ export default function GenerateImagePro() {
           ctx.save();
           ctx.textAlign = "center";
           
-          // Title (MEGA)
+          // Title (MEGA -> Ajustado)
           ctx.fillStyle = "#1e293b";
-          ctx.font = "900 96px Inter, sans-serif";
+          ctx.font = "900 82px Inter, sans-serif";
           const lines = config.title?.split("\n") || [];
-          lines.forEach((line, i) => ctx.fillText(line, canvas.width/2, 220 + (i * 105)));
+          lines.forEach((line, i) => ctx.fillText(line, canvas.width/2, 220 + (i * 90)));
           
-          // Subtitle (BOLD)
+          // Subtitle (BOLD -> Ajustado)
           ctx.fillStyle = "#334155";
-          ctx.font = "600 38px Inter, sans-serif";
-          const subLines = config.subtitle?.match(/.{1,50}(\s|$)/g) || [];
-          subLines.forEach((line, i) => ctx.fillText(line.trim(), canvas.width/2, 450 + (i * 55)));
+          ctx.font = "600 32px Inter, sans-serif";
+          const subLines = config.subtitle?.match(/.{1,60}(\s|$)/g) || [];
+          subLines.forEach((line, i) => ctx.fillText(line.trim(), canvas.width/2, 420 + (i * 45)));
           ctx.restore();
         }
         else if (config.type === "title_side") {
           ctx.save();
-          const p = position === "left" ? 100 : 580;
+          const isLeftText = position === "right"; // Se a imagem está na esq, texto na dir
+          const p = isLeftText ? 560 : 60;
           ctx.textAlign = "left";
           
-          // Title (MEGA)
+          // Title (MEGA -> Ajustado)
           ctx.fillStyle = "#1e293b";
-          ctx.font = "900 86px Inter, sans-serif";
-          ctx.fillText(config.title || "", p, 320);
+          ctx.font = "900 64px Inter, sans-serif";
+          // Wrap title manually if too long
+          const titleLines = config.title?.match(/.{1,15}(\s|$)/g) || [];
+          titleLines.forEach((line, i) => ctx.fillText(line.trim(), p, 320 + (i * 75)));
           
-          // Subtitle (BOLD)
+          // Subtitle (BOLD -> Ajustado)
           ctx.fillStyle = "#334155";
-          ctx.font = "600 36px Inter, sans-serif";
-          const subLines = config.subtitle?.match(/.{1,35}(\s|$)/g) || [];
-          subLines.forEach((line, i) => ctx.fillText(line.trim(), p, 420 + (i * 50)));
+          ctx.font = "600 30px Inter, sans-serif";
+          const subLines = config.subtitle?.match(/.{1,30}(\s|$)/g) || [];
+          subLines.forEach((line, i) => ctx.fillText(line.trim(), p, 460 + (i * 40)));
           ctx.restore();
         }
         // ... cards logic kept but font adjusted internally ...
@@ -558,6 +561,41 @@ export default function GenerateImagePro() {
     }
   };
 
+  const makeSquareImage = async (base64: string, targetSize = 1080): Promise<string> => {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => {
+        // Se já for quadrado perfeito no tamanho exato, pula processamento
+        if (img.width === targetSize && img.height === targetSize) {
+          return resolve(base64);
+        }
+
+        const canvas = document.createElement("canvas");
+        canvas.width = targetSize;
+        canvas.height = targetSize;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return resolve(base64);
+
+        // Limpa com transparência para não confundir o recorte da IA
+        ctx.clearRect(0, 0, targetSize, targetSize);
+
+        // Calcula a nova proporção sem esticar (Object Fit: Contain)
+        const scale = Math.min(targetSize / img.width, targetSize / img.height);
+        const w = img.width * scale;
+        const h = img.height * scale;
+        const dx = (targetSize - w) / 2;
+        const dy = (targetSize - h) / 2;
+
+        ctx.drawImage(img, dx, dy, w, h);
+        
+        // Exporta como PNG para manter a transparência nativa, caso exista
+        resolve(canvas.toDataURL("image/png", 1.0));
+      };
+      img.src = base64;
+    });
+  };
+
   const handleGenerate = async () => {
     if (!originalImage) return toast({ title: "Ops!", description: "Imagem ausente." });
 
@@ -607,6 +645,9 @@ export default function GenerateImagePro() {
           return setShowNoCreditsDialog(true);
         }
 
+        // Antes de enviar para API, ajeita as proporções da imagem p/ quadrado (E-Commerce Standard)
+        const squareBase64 = await makeSquareImage(originalImage, 1080);
+
         setBatchProgress({ current: 0, total: 6 });
         const results: string[] = [];
         
@@ -614,9 +655,9 @@ export default function GenerateImagePro() {
           setBatchProgress({ current: i, total: 6 });
           const versionOptions = { ...options, productTitle, version: i };
           
-          // 1. Gera a imagem base (sem salvar no histórico ainda)
+          // 1. Gera a imagem base a partir do png quadrado, prevenindo achatamento
           const data = await apiPost("/api/ia/studio-processor", { 
-            imageBase64: originalImage, 
+            imageBase64: squareBase64, 
             options: versionOptions, 
             mode,
             skipHistory: true 
