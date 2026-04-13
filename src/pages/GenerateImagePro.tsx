@@ -66,9 +66,16 @@ export default function GenerateImagePro() {
   const [openExampleIndex, setOpenExampleIndex] = useState<number | null>(null);
   const [credits, setCredits] = useState<{ free_balance: number, paid_balance: number } | null>(null);
   const [showNoCreditsDialog, setShowNoCreditsDialog] = useState(false);
+  const [rechargeParams, setRechargeParams] = useState({ quantity: 10, method: 'PIX' as 'PIX' | 'CREDIT_CARD' });
+  const [pixQrCode, setPixQrCode] = useState<{ encodedImage: string, payload: string, expirationDate: string } | null>(null);
+  const [isProcessingPayment, setIsProcessingPayment] = useState(false);
   const [batchProgress, setBatchProgress] = useState<{ current: number, total: number } | null>(null);
   const [generatedImages, setGeneratedImages] = useState<string[]>([]);
   const [currentResultIndex, setCurrentResultIndex] = useState(0);
+
+  const [showCpfDialog, setShowCpfDialog] = useState(false);
+  const [userCpf, setUserCpf] = useState("");
+  const [currentPaymentId, setCurrentPaymentId] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -305,11 +312,38 @@ export default function GenerateImagePro() {
     fetchCredits();
   }, []);
 
-  const marketingCopies: Record<number, { 
+  const handleRecharge = async () => {
+    setIsProcessingPayment(true);
+    try {
+      const payload = userCpf ? { ...rechargeParams, cpfCnpj: userCpf } : rechargeParams;
+      const data = await apiPost('/api/asaas/checkout-recharge', payload);
+      
+      if (data.paymentId) setCurrentPaymentId(data.paymentId);
+
+      if (rechargeParams.method === 'PIX' && data.pix) {
+        setPixQrCode(data.pix);
+      } else if (data.invoiceUrl) {
+        window.location.href = data.invoiceUrl;
+      } else {
+        toast({ title: "Aviso", description: "Não foi possível gerar a fatura. Tente novamente.", variant: "destructive" });
+      }
+    } catch (err: any) {
+      const msg = String(err.message || "");
+      if (msg.includes('CPF_REQUIRED') || msg.toLowerCase().includes('cpf')) {
+        setShowCpfDialog(true);
+        return;
+      }
+      toast({ title: "ERRO", description: err.message || "Erro ao processar pagamento", variant: "destructive" });
+    } finally {
+      setIsProcessingPayment(false);
+    }
+  };
+
+  const marketingCopies: Record<number, {
     type: "cards" | "callout" | "title_top" | "title_side";
     title?: string;
     subtitle?: string;
-    items?: { q: string, a: string, pos?: { x: number, y: number }, arrow?: "top-left" | "top-right" | "bottom-left" | "bottom-right" }[] 
+    items?: { q: string, a: string, pos?: { x: number, y: number }, arrow?: "top-left" | "top-right" | "bottom-left" | "bottom-right" }[]
   }> = {
     2: {
       type: "callout",
@@ -365,58 +399,62 @@ export default function GenerateImagePro() {
         ctx.drawImage(img, 0, 0, 1080, 1080);
 
         if (config.type === "callout" && config.items) {
-          const scale = 1080 / 700; // Scaling from the provided SVG viewbox
-          
           config.items.forEach((item, idx) => {
             ctx.save();
             ctx.fillStyle = "#111";
-            
-            // Definição de posições baseadas no SVG do usuário
+
             let tx, ty, subY1, subY2, pStart, pC1, pC2, pEnd;
 
+            // Coordenadas absolutas baseadas em canvas 1080x1080 (produto centro = 540x540)
             if (idx === 0) { // Top-left
-              tx = 48 * scale; ty = 72 * scale;
-              subY1 = 95 * scale; subY2 = 115 * scale;
-              pStart = { x: 160 * scale, y: 112 * scale };
-              pC1 = { x: 180 * scale, y: 150 * scale };
-              pC2 = { x: 220 * scale, y: 200 * scale };
-              pEnd = { x: 255 * scale, y: 250 * scale };
+              tx = 80; ty = 130;
+              subY1 = 175; subY2 = 210;
+              pStart = { x: 260, y: 235 }; // Abaixo do texto
+              pC1 = { x: 290, y: 280 };
+              pC2 = { x: 340, y: 340 };
+              pEnd = { x: 400, y: 400 }; // Aponta pro centro
             } else if (idx === 1) { // Bottom-left
-              tx = 30 * scale; ty = 550 * scale;
-              subY1 = 575 * scale; subY2 = 595 * scale;
-              pStart = { x: 165 * scale, y: 543 * scale };
-              pC1 = { x: 185 * scale, y: 510 * scale };
-              pC2 = { x: 220 * scale, y: 460 * scale };
-              pEnd = { x: 255 * scale, y: 420 * scale };
+              tx = 70; ty = 840;
+              subY1 = 885; subY2 = 920;
+              pStart = { x: 260, y: 780 }; // Acima do texto
+              pC1 = { x: 290, y: 740 };
+              pC2 = { x: 340, y: 700 };
+              pEnd = { x: 400, y: 660 };
             } else if (idx === 2) { // Top-right
-              tx = 430 * scale; ty = 72 * scale;
-              subY1 = 95 * scale; subY2 = 115 * scale;
-              pStart = { x: 470 * scale, y: 112 * scale };
-              pC1 = { x: 460 * scale, y: 155 * scale };
-              pC2 = { x: 450 * scale, y: 200 * scale };
-              pEnd = { x: 430 * scale, y: 255 * scale };
+              tx = 660; ty = 130;
+              subY1 = 175; subY2 = 210;
+              pStart = { x: 740, y: 235 }; // Abaixo do texto
+              pC1 = { x: 710, y: 280 };
+              pC2 = { x: 670, y: 340 };
+              pEnd = { x: 630, y: 400 };
             } else { // Bottom-right
-              tx = 390 * scale; ty = 550 * scale;
-              subY1 = 575 * scale; subY2 = 595 * scale;
-              pStart = { x: 430 * scale, y: 543 * scale };
-              pC1 = { x: 435 * scale, y: 510 * scale };
-              pC2 = { x: 440 * scale, y: 460 * scale };
-              pEnd = { x: 440 * scale, y: 415 * scale };
+              tx = 610; ty = 840;
+              subY1 = 885; subY2 = 920;
+              pStart = { x: 700, y: 780 }; // Acima do texto
+              pC1 = { x: 680, y: 740 };
+              pC2 = { x: 650, y: 700 };
+              pEnd = { x: 630, y: 660 };
             }
 
-            // Draw Title (Larger)
-            ctx.font = "900 40px Inter, sans-serif";
+            // Draw Title
+            ctx.font = "900 42px Inter, sans-serif";
             ctx.textAlign = "left";
             ctx.fillText(item.q, tx, ty);
-            
-            // Draw Subtitle (Larger)
+
+            // Draw Subtitle 
             ctx.fillStyle = "#333";
             ctx.font = "600 28px Inter, sans-serif";
-            // Split subtitle if needed (using user text parts)
+
+            // Quebra manual de linha no espaço - simula quebra de texto
             const parts = item.a.split(" ");
             const mid = Math.ceil(parts.length / 2);
-            ctx.fillText(parts.slice(0, mid).join(" "), tx, subY1);
-            ctx.fillText(parts.slice(mid).join(" "), tx, subY2);
+            // Corrige se texto for curto não precisa de Y2
+            if (parts.length <= 4) {
+              ctx.fillText(item.a, tx, subY1);
+            } else {
+              ctx.fillText(parts.slice(0, mid).join(" "), tx, subY1);
+              ctx.fillText(parts.slice(mid).join(" "), tx, subY2);
+            }
 
             // Draw Curved Arrow
             ctx.strokeStyle = "#222";
@@ -428,37 +466,37 @@ export default function GenerateImagePro() {
 
             // Arrow Head (Polygon)
             const angle = Math.atan2(pEnd.y - pC2.y, pEnd.x - pC2.x);
-            const headLen = 25;
+            const headLen = 22;
             ctx.save();
             ctx.translate(pEnd.x, pEnd.y);
             ctx.rotate(angle);
             ctx.beginPath();
-            ctx.moveTo(0, 0);
-            ctx.lineTo(-headLen, -headLen/2);
-            ctx.lineTo(-headLen, headLen/2);
+            ctx.moveTo(3, 0); // slight offset to connect perfectly
+            ctx.lineTo(-headLen, -headLen / 2);
+            ctx.lineTo(-headLen, headLen / 2);
             ctx.closePath();
             ctx.fillStyle = "#222";
             ctx.fill();
             ctx.restore();
-            
+
             ctx.restore();
           });
-        } 
+        }
         else if (config.type === "title_top") {
           ctx.save();
           ctx.textAlign = "center";
-          
+
           // Title (MEGA -> Ajustado)
           ctx.fillStyle = "#1e293b";
           ctx.font = "900 82px Inter, sans-serif";
           const lines = config.title?.split("\n") || [];
-          lines.forEach((line, i) => ctx.fillText(line, canvas.width/2, 220 + (i * 90)));
-          
+          lines.forEach((line, i) => ctx.fillText(line, canvas.width / 2, 220 + (i * 90)));
+
           // Subtitle (BOLD -> Ajustado)
           ctx.fillStyle = "#334155";
           ctx.font = "600 32px Inter, sans-serif";
           const subLines = config.subtitle?.match(/.{1,60}(\s|$)/g) || [];
-          subLines.forEach((line, i) => ctx.fillText(line.trim(), canvas.width/2, 420 + (i * 45)));
+          subLines.forEach((line, i) => ctx.fillText(line.trim(), canvas.width / 2, 420 + (i * 45)));
           ctx.restore();
         }
         else if (config.type === "title_side") {
@@ -466,14 +504,14 @@ export default function GenerateImagePro() {
           const isLeftText = position === "right"; // Se a imagem está na esq, texto na dir
           const p = isLeftText ? 560 : 60;
           ctx.textAlign = "left";
-          
+
           // Title (MEGA -> Ajustado)
           ctx.fillStyle = "#1e293b";
           ctx.font = "900 64px Inter, sans-serif";
           // Wrap title manually if too long
           const titleLines = config.title?.match(/.{1,15}(\s|$)/g) || [];
           titleLines.forEach((line, i) => ctx.fillText(line.trim(), p, 320 + (i * 75)));
-          
+
           // Subtitle (BOLD -> Ajustado)
           ctx.fillStyle = "#334155";
           ctx.font = "600 30px Inter, sans-serif";
@@ -516,13 +554,13 @@ export default function GenerateImagePro() {
             ctx.fillStyle = "#1e293b";
             ctx.font = `900 36px Inter, sans-serif`;
             ctx.fillText(copy.q.toUpperCase(), x + 40, y + cardHeight * 0.42);
-            
+
             ctx.fillStyle = "#64748b";
             ctx.font = `600 30px Inter, sans-serif`;
             ctx.fillText(copy.a, x + 110, y + cardHeight * 0.72);
-            
+
             // Icon green
-            ctx.fillStyle = "#22c55e"; 
+            ctx.fillStyle = "#22c55e";
             ctx.beginPath(); ctx.arc(x + 65, y + cardHeight * 0.65, 20, 0, Math.PI * 2); ctx.fill();
             ctx.strokeStyle = "white"; ctx.lineWidth = 4;
             ctx.beginPath(); ctx.moveTo(x + 57, y + cardHeight * 0.65); ctx.lineTo(x + 63, y + cardHeight * 0.71); ctx.lineTo(x + 73, y + cardHeight * 0.59); ctx.stroke();
@@ -588,7 +626,7 @@ export default function GenerateImagePro() {
         const dy = (targetSize - h) / 2;
 
         ctx.drawImage(img, dx, dy, w, h);
-        
+
         // Exporta como PNG para manter a transparência nativa, caso exista
         resolve(canvas.toDataURL("image/png", 1.0));
       };
@@ -600,7 +638,7 @@ export default function GenerateImagePro() {
     if (!originalImage) return toast({ title: "Ops!", description: "Imagem ausente." });
 
     const totalCredits = (credits?.free_balance || 0) + (credits?.paid_balance || 0);
-    
+
     try {
       setLoading(true);
       const options: any = { padding: "0", scaling: "fit", horizontalAlignment: "center", verticalAlignment: "center", referenceBox: "originalImage" };
@@ -637,7 +675,7 @@ export default function GenerateImagePro() {
       else if (mode === "converting") {
         options['productTitle'] = productTitle;
       }
-      
+
       if (mode === "converting") {
         const totalCost = 200 * 6;
         if (totalCredits < totalCost) {
@@ -650,26 +688,26 @@ export default function GenerateImagePro() {
 
         setBatchProgress({ current: 0, total: 6 });
         const results: string[] = [];
-        
+
         for (let i = 1; i <= 6; i++) {
           setBatchProgress({ current: i, total: 6 });
           const versionOptions = { ...options, productTitle, version: i };
-          
+
           // 1. Gera a imagem base a partir do png quadrado, prevenindo achatamento
-          const data = await apiPost("/api/ia/studio-processor", { 
-            imageBase64: squareBase64, 
-            options: versionOptions, 
+          const data = await apiPost("/api/ia/studio-processor", {
+            imageBase64: squareBase64,
+            options: versionOptions,
             mode,
-            skipHistory: true 
+            skipHistory: true
           });
-          
+
           let finalImage = data.imageBase64;
-          
+
           // 2. Aplica as Copys (Baking)
           if (marketingCopies[i]) {
             finalImage = await applyMarketingOverlaysToImage(data.imageBase64, i, copyPosition);
           }
-          
+
           // 3. Salva no histórico a imagem final (com copys)
           await apiPost("/api/ia/save-history", {
             imageBase64: finalImage,
@@ -677,13 +715,13 @@ export default function GenerateImagePro() {
             prompt: `Kit Conversão - Foto ${i}: ${productTitle}`,
             options: versionOptions
           });
-          
+
           results.push(finalImage);
           if (data.credits) {
             setCredits({ free_balance: data.credits.free, paid_balance: data.credits.paid });
           }
         }
-        
+
         setGeneratedImages(results);
         setProcessedImage(results[0]);
         setCurrentResultIndex(0);
@@ -734,30 +772,30 @@ export default function GenerateImagePro() {
     <div className="flex-1 flex flex-col animate-in fade-in duration-500">
       {/* OVERLAY DE CARREGAMENTO PREMIUM */}
       {loading && (
-        <div className="fixed inset-0 z-[100] bg-white/90 backdrop-blur-xl flex flex-col items-center justify-center animate-in fade-in duration-500">
-          <div className="relative w-64 h-64 flex items-center justify-center">
-            <div className="absolute inset-0 border-[12px] border-slate-50 rounded-[3rem]" />
-            <div className="absolute inset-0 border-[12px] border-primary rounded-[3rem] animate-spin-slow border-t-transparent" />
-            <div className="relative flex flex-col items-center">
-              <Loader2 className="w-12 h-12 animate-spin text-primary mb-4" />
-              <div className="bg-primary/10 px-4 py-1.5 rounded-full">
-                <span className="text-[10px] font-black text-primary uppercase tracking-widest leading-none">
-                  {batchProgress ? `Gerando ${batchProgress.current}/${batchProgress.total}` : "Processando"}
-                </span>
-              </div>
+        <div className="fixed inset-0 z-[100] bg-white/95 backdrop-blur-xl flex flex-col items-center justify-center animate-in fade-in duration-500">
+          {/* Caixa Central Estilo App Icon */}
+          <div className="relative w-40 h-40 bg-slate-50 flex flex-col items-center justify-center gap-4 rounded-[2.5rem] border-[4px] border-[#0F182C] shadow-sm">
+            <Loader2 className="w-8 h-8 animate-spin text-[#0F182C]" />
+            <div className="bg-slate-200/50 px-4 py-1.5 rounded-full border border-slate-300/20">
+              <span className="text-[9px] font-black text-[#0F182C] uppercase tracking-widest leading-none">
+                {batchProgress ? `Gerando ${batchProgress.current}/${batchProgress.total}` : "Processando"}
+              </span>
             </div>
           </div>
-          
-          <div className="mt-12 text-center space-y-4 max-w-sm px-8">
-            <h2 className="text-xl font-black text-[#0F182C] uppercase tracking-tight">Estúdio IA está trabalhando</h2>
-            <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden relative">
-               <div 
-                  className="absolute inset-y-0 left-0 bg-primary transition-all duration-1000 ease-out"
-                  style={{ width: `${((currentLoadingStep + 1) / loadingSteps.length) * 100}%` }}
-               />
+
+          <div className="mt-10 text-center flex flex-col items-center">
+            <h3 className="text-lg font-black text-[#0F182C] tracking-tight uppercase">Estúdio IA está trabalhando</h3>
+
+            {/* Progress Bar (Linha Fina) */}
+            <div className="w-64 h-1 bg-slate-100 mt-4 rounded-full overflow-hidden relative">
+              <div
+                className="absolute inset-y-0 left-0 bg-[#0F182C] transition-all duration-1000 ease-out"
+                style={{ width: `${((currentLoadingStep + 1) / loadingSteps.length) * 100}%` }}
+              />
             </div>
-            <p className="text-sm font-bold text-slate-400 animate-pulse min-h-[1.25rem]">
-              {loadingSteps[currentLoadingStep]}
+
+            <p className="text-[11px] font-bold text-slate-400 mt-4 tracking-wide relative">
+              <span className="animate-pulse">{loadingSteps[currentLoadingStep]}...</span>
             </p>
           </div>
         </div>
@@ -788,6 +826,15 @@ export default function GenerateImagePro() {
               </div>
             )}
           </div>
+          
+          <Button 
+            onClick={() => setShowNoCreditsDialog(true)} 
+            variant="outline" 
+            className="flex items-center gap-2 rounded-2xl border-2 border-blue-600 text-blue-600 hover:bg-blue-600 hover:text-white bg-white shadow-sm transition-all shadow-blue-600/20 hover:shadow-blue-600/40"
+          >
+            <Sparkles className="w-4 h-4 fill-current" />
+            <span className="hidden sm:inline font-black uppercase tracking-widest text-[10px]">Recarregar</span>
+          </Button>
         </div>
       </div>
 
@@ -861,13 +908,13 @@ export default function GenerateImagePro() {
             <div className="flex-1 overflow-y-auto p-6 md:p-10 bg-white">
               <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 md:gap-8">
                 {history.length > 0 ? history.map((item, idx) => (
-                  <div 
-                    key={`${item.id}-${idx}`} 
+                  <div
+                    key={`${item.id}-${idx}`}
                     className="group relative w-full aspect-square rounded-[2rem] overflow-hidden bg-slate-50 border border-slate-100 hover:border-blue-600 transition-all shadow-sm hover:shadow-xl hover:-translate-y-1 duration-300"
                   >
-                    <img 
-                      src={`${API_URL}/api/ia/asset/${item.id}`} 
-                      className="w-full h-full object-cover" 
+                    <img
+                      src={`${API_URL}/api/ia/asset/${item.id}`}
+                      className="w-full h-full object-cover"
                       alt={item.mode}
                     />
                     <div className="absolute inset-0 bg-[#0F182C]/90 opacity-0 group-hover:opacity-100 transition-all duration-300 flex flex-col items-center justify-center p-4 text-center backdrop-blur-md">
@@ -876,16 +923,16 @@ export default function GenerateImagePro() {
                         {item.prompt ? `"${item.prompt}"` : 'Sem instruções'}
                       </p>
                       <div className="flex gap-2">
-                        <Button 
-                          onClick={() => window.open(`${API_URL}/api/ia/asset/${item.id}`, '_blank')} 
-                          size="icon" 
+                        <Button
+                          onClick={() => window.open(`${API_URL}/api/ia/asset/${item.id}`, '_blank')}
+                          size="icon"
                           className="w-8 h-8 rounded-xl bg-white text-[#0F182C] hover:bg-white/90 shadow-lg active:scale-95 transition-all"
                         >
                           <ImageIcon className="w-4 h-4" />
                         </Button>
-                        <Button 
-                          onClick={() => { const a = document.createElement('a'); a.href = `${API_URL}/api/ia/asset/${item.id}`; a.download = `StudioPro_${item.id}.png`; a.click(); }} 
-                          size="icon" 
+                        <Button
+                          onClick={() => { const a = document.createElement('a'); a.href = `${API_URL}/api/ia/asset/${item.id}`; a.download = `StudioPro_${item.id}.png`; a.click(); }}
+                          size="icon"
                           className="w-8 h-8 rounded-xl bg-primary text-white hover:bg-blue-500 shadow-lg active:scale-95 transition-all"
                         >
                           <Upload className="w-4 h-4" />
@@ -908,49 +955,157 @@ export default function GenerateImagePro() {
         </Dialog>
 
         <Dialog open={showNoCreditsDialog} onOpenChange={setShowNoCreditsDialog}>
-          <DialogContent className="max-w-md rounded-[2.5rem] p-0 bg-white border-none shadow-2xl overflow-hidden">
-            <div className="relative h-32 bg-gradient-to-br from-[#0E2C49] to-[#1E4D7B] overflow-hidden">
-              <div className="absolute inset-0 opacity-20">
-                <div className="absolute top-0 left-0 w-24 h-24 bg-white rounded-full -translate-x-12 -translate-y-12 blur-2xl" />
-                <div className="absolute bottom-0 right-0 w-32 h-32 bg-white rounded-full translate-x-12 translate-y-12 blur-3xl" />
-              </div>
-              <div className="absolute inset-0 flex items-center justify-center">
-                <div className="w-16 h-16 bg-white/20 backdrop-blur-md rounded-2xl flex items-center justify-center border border-white/30 shadow-xl">
-                  <TriangleAlert className="w-8 h-8 text-white animate-pulse" />
+          <DialogContent className="max-w-md rounded-3xl p-6 bg-white border-none shadow-2xl">
+            <div className="space-y-4">
+              <div className="flex flex-col items-center text-center space-y-2">
+                <div className="w-12 h-12 bg-blue-50 rounded-2xl flex items-center justify-center text-blue-600 mb-1 border border-blue-100">
+                  <Camera className="w-6 h-6" />
                 </div>
+                <h2 className="text-xl font-black uppercase tracking-tight text-[#0F182C]">Recarregar Estúdio</h2>
+                <p className="text-[11px] font-medium text-slate-400 leading-relaxed px-4">
+                  Trabalhe com autonomia. Cada foto custa apenas <strong className="text-[#0F182C]">R$ 6,00</strong>.
+                </p>
               </div>
+
+              {!pixQrCode ? (
+                <>
+                  <div className="bg-slate-50 border border-slate-100 rounded-2xl p-5 space-y-4">
+                    <label className="text-[9px] font-black uppercase tracking-widest text-[#0F182C] block">
+                      Quantas fotos deseja gerar?
+                    </label>
+                    <div className="flex items-center gap-4">
+                      <Button 
+                        variant="outline"
+                        onClick={() => setRechargeParams(p => ({ ...p, quantity: Math.max(1, p.quantity - 1) }))}
+                        className="w-10 h-10 rounded-xl bg-white border border-slate-200 text-slate-600 flex items-center justify-center font-black text-xl hover:border-[#0F182C] active:scale-95 transition-all p-0"
+                      >
+                        -
+                      </Button>
+                      <div className="flex-1 text-center font-black text-3xl text-[#0F182C]">
+                        {rechargeParams.quantity}
+                      </div>
+                      <Button 
+                        variant="outline"
+                        onClick={() => setRechargeParams(p => ({ ...p, quantity: p.quantity + 1 }))}
+                        className="w-10 h-10 rounded-xl bg-white border border-slate-200 text-slate-600 flex items-center justify-center font-black text-xl hover:border-[#0F182C] active:scale-95 transition-all p-0"
+                      >
+                        +
+                      </Button>
+                    </div>
+                    <div className="flex justify-between items-center text-xs font-bold pt-2 border-t border-slate-200/50">
+                      <span className="text-slate-400 uppercase tracking-widest">Total:</span>
+                      <span className="text-blue-600 text-base">R$ {(rechargeParams.quantity * 6).toFixed(2).replace('.', ',')}</span>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-2 gap-3">
+                      <button 
+                         onClick={() => setRechargeParams({ ...rechargeParams, method: 'PIX' })}
+                         className={cn("py-3 rounded-xl border-2 font-black uppercase tracking-widest text-[9px] transition-all flex flex-col items-center gap-1", rechargeParams.method === 'PIX' ? "border-[#0F182C] bg-[#0F182C] text-white shadow-lg" : "border-slate-100 bg-white text-slate-500 hover:border-slate-200")}
+                      >
+                         PIX
+                      </button>
+                      <button 
+                         onClick={() => setRechargeParams({ ...rechargeParams, method: 'CREDIT_CARD' })}
+                         className={cn("py-3 rounded-xl border-2 font-black uppercase tracking-widest text-[9px] transition-all flex flex-col items-center gap-1", rechargeParams.method === 'CREDIT_CARD' ? "border-[#0F182C] bg-[#0F182C] text-white shadow-lg" : "border-slate-100 bg-white text-slate-500 hover:border-slate-200")}
+                      >
+                         Cartão
+                      </button>
+                    </div>
+                  </div>
+
+                  <Button 
+                    onClick={handleRecharge} 
+                    disabled={isProcessingPayment}
+                    className="w-full h-12 rounded-xl bg-[#0F182C] text-white font-black uppercase tracking-widest text-[10px] shadow-lg hover:shadow-xl hover:scale-[1.01] active:scale-95 transition-all"
+                  >
+                    {isProcessingPayment ? <Loader2 className="w-5 h-5 animate-spin" /> : "Gerar Pagamento"}
+                  </Button>
+                </>
+              ) : (
+                <div className="space-y-4 animate-in fade-in zoom-in duration-300">
+                  <div className="bg-slate-50 rounded-2xl p-4 border-2 border-[#0F182C] space-y-3 text-center relative overflow-hidden">
+                     <h3 className="font-black text-[#0F182C] uppercase tracking-tighter text-base">Pague via PIX</h3>
+                     
+                     <div className="w-40 h-40 mx-auto bg-white p-2 rounded-xl shadow-lg border border-slate-100">
+                        <img src={`data:image/png;base64,${pixQrCode.encodedImage}`} alt="QR Code PIX" className="w-full h-full object-contain" />
+                     </div>
+
+                     <div className="pt-1">
+                        <Button 
+                           onClick={() => { navigator.clipboard.writeText(pixQrCode.payload); toast({ title: "Copiado!", description: "Código PIX copiado." }) }} 
+                           variant="outline"
+                           className="w-full rounded-xl bg-white border border-slate-200 font-bold uppercase tracking-widest text-[9px] h-10 hover:border-[#0F182C]"
+                        >
+                           <Copy className="w-4 h-4 mr-2" /> Copiar Código
+                        </Button>
+                     </div>
+                  </div>
+                  <Button 
+                     disabled={isProcessingPayment}
+                     onClick={async () => {
+                         if (!currentPaymentId) return;
+                         setIsProcessingPayment(true);
+                         try {
+                           const res = await apiGet(`/api/asaas/check-payment/${currentPaymentId}`);
+                           await fetchCredits();
+                           if (res.added || res.processed) {
+                             setPixQrCode(null); 
+                             setShowNoCreditsDialog(false); 
+                             toast({ title: "Sucesso!", description: "Créditos adicionados com sucesso." });
+                           } else {
+                             toast({ title: "Aguardando...", description: `Status: ${res.status === 'PENDING' ? 'Pendente' : res.status}. Se já pagou, aguarde 30s.` });
+                           }
+                         } catch (err) {
+                           toast({ title: "Erro", description: "Falha ao verificar pagamento." });
+                         } finally {
+                           setIsProcessingPayment(false);
+                         }
+                     }} 
+                    className="w-full h-11 rounded-xl bg-[#0F182C] text-white hover:bg-black font-black uppercase tracking-widest text-[9px]"
+                  >
+                    {isProcessingPayment ? <Loader2 className="w-4 h-4 animate-spin" /> : "Já realizei o pagamento"}
+                  </Button>
+                  <Button variant="ghost" onClick={() => setPixQrCode(null)} className="w-full h-8 text-[9px] font-bold uppercase text-slate-400">Voltar</Button>
+                </div>
+              )}
             </div>
+          </DialogContent>
+        </Dialog>
 
-            <div className="p-8 flex flex-col items-center text-center space-y-6">
-              <div className="space-y-2">
-                <h2 className="text-2xl font-black uppercase tracking-tight text-[#0F182C]">Seus Créditos Acabaram</h2>
-                <div className="flex items-center justify-center gap-2">
-                  <div className="h-1 w-12 bg-primary rounded-full" />
-                  <p className="text-sm font-bold text-slate-400 uppercase tracking-widest leading-none">Aviso</p>
-                  <div className="h-1 w-12 bg-primary rounded-full" />
-                </div>
+        <Dialog open={showCpfDialog} onOpenChange={setShowCpfDialog}>
+          <DialogContent className="max-w-xs rounded-3xl p-8 bg-white border-none shadow-2xl">
+            <div className="space-y-4 text-center">
+              <div className="w-16 h-16 bg-blue-50 rounded-[2rem] flex items-center justify-center text-blue-600 mb-2 border border-blue-100 mx-auto">
+                 <UserPlus className="w-8 h-8" />
               </div>
-
-              <p className="text-sm font-medium text-slate-500 leading-relaxed px-4">
-                Cada geração profissional no Estúdio consome <span className="text-[#0F182C] font-black">200 créditos</span>.
-                Recarregue agora para continuar criando fotos incríveis para seus produtos.
+              <h3 className="font-black text-[#0F182C] uppercase tracking-tighter text-xl">Falta Pouco</h3>
+              <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest leading-loose">
+                 Precisamos do seu CPF apenas para emitir a cobrança segura na instituição financeira.
               </p>
-
-              <div className="w-full p-6 bg-slate-50 rounded-3xl border border-slate-100 flex items-center justify-between">
-                <div className="flex flex-col items-start gap-1">
-                  <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">Saldo Atual</span>
-                  <span className="text-lg font-black text-[#0F182C]">{(credits?.free_balance || 0) + (credits?.paid_balance || 0)} <span className="text-xs font-bold text-slate-400">CRÉDITOS</span></span>
-                </div>
-
+              
+              <div className="pt-2">
+                 <input 
+                    type="text" 
+                    placeholder="000.000.000-00" 
+                    className="w-full text-center p-4 rounded-xl border-2 border-slate-100 bg-slate-50 font-black text-lg focus:outline-none focus:border-[#0F182C] transition-all" 
+                    value={userCpf.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.$2.$3-$4")} 
+                    onChange={(e) => {
+                      const val = e.target.value.replace(/\D/g, '').slice(0, 11);
+                      setUserCpf(val);
+                    }} 
+                 />
               </div>
 
-              <div className="w-full flex flex-col gap-3">
-                <Button className="w-full h-15 rounded-2xl bg-[#0F182C] text-white font-black uppercase tracking-[3px] text-xs hover:bg-primary transition-all shadow-xl hover:shadow-primary/20 active:scale-95">
-                  Recarregar Agora
-                </Button>
-                <Button variant="ghost" onClick={() => setShowNoCreditsDialog(false)} className="w-full h-12 rounded-xl text-slate-400 font-bold uppercase text-[10px] tracking-widest hover:bg-slate-50">
-                  Voltar para o Painel
-                </Button>
+              <div className="pt-2">
+                 <Button 
+                    onClick={() => { setShowCpfDialog(false); handleRecharge(); }} 
+                    disabled={userCpf.length < 11 || isProcessingPayment} 
+                    className="w-full h-14 rounded-xl bg-[#0F182C] text-white font-black uppercase tracking-widest text-[11px] shadow-lg hover:shadow-xl hover:scale-[1.02] active:scale-95 transition-all"
+                 >
+                    {isProcessingPayment ? <Loader2 className="w-5 h-5 animate-spin" /> : "Prosseguir Pagamento"}
+                 </Button>
               </div>
             </div>
           </DialogContent>
@@ -1064,8 +1219,8 @@ export default function GenerateImagePro() {
                             <div className="flex flex-col items-center text-center gap-2"><label className="text-[10px] font-black uppercase tracking-[4px] text-slate-400">Dados da Conversão</label></div>
                             <div className="p-6 bg-slate-50 border border-slate-100 rounded-[2rem] space-y-4">
                               <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block">Título do Produto (Opcional)</label>
-                              <Textarea 
-                                placeholder="Ex: Tênis Esportivo (Pode deixar em branco)..." 
+                              <Textarea
+                                placeholder="Ex: Tênis Esportivo (Pode deixar em branco)..."
                                 value={productTitle}
                                 onChange={(e) => setProductTitle(e.target.value)}
                                 className="min-h-32 text-center text-sm font-bold bg-white border-none rounded-2xl shadow-sm focus-visible:ring-1 focus-visible:ring-primary"
@@ -1106,13 +1261,6 @@ export default function GenerateImagePro() {
           <div className="max-w-5xl mx-auto space-y-8 animate-in zoom-in-95 duration-700">
             <div className="flex items-center justify-between">
               <Button variant="ghost" onClick={() => { setProcessedImage(null); setOriginalImage(null); setActiveStep(1); }} className="flex items-center gap-2 text-slate-400 font-black uppercase text-[10px] tracking-widest hover:text-[#0F182C] group"><div className="w-6 h-6 rounded-full bg-slate-100 flex items-center justify-center group-hover:bg-primary group-hover:text-white transition-all">←</div>Voltar</Button>
-              
-              {mode === "converting" && marketingCopies[currentResultIndex + 1] && (
-                <div className="bg-white p-1.5 rounded-2xl border border-slate-100 shadow-sm flex items-center gap-1">
-                  <button onClick={() => setCopyPosition("left")} className={cn("px-4 py-2 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all", copyPosition === "left" ? "bg-primary text-white shadow-lg shadow-primary/20" : "text-slate-400 hover:bg-slate-50")}>Copys Esq.</button>
-                  <button onClick={() => setCopyPosition("right")} className={cn("px-4 py-2 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all", copyPosition === "right" ? "bg-primary text-white shadow-lg shadow-primary/20" : "text-slate-400 hover:bg-slate-50")}>Copys Dir.</button>
-                </div>
-              )}
             </div>
 
             <div className="bg-white p-8 rounded-[3rem] shadow-[0_40px_80px_-15px_rgba(15,24,44,0.15)] border-b-[12px] border-slate-100 relative group">
@@ -1121,26 +1269,26 @@ export default function GenerateImagePro() {
                   <img src={originalImage || ''} className="w-full h-full object-contain" alt="Original" />
                   <div className="absolute top-4 left-4 bg-black/40 backdrop-blur-md px-4 py-1.5 rounded-full text-[10px] font-black text-white uppercase border border-white/20">ANTES</div>
                 </div>
-                
+
                 <div className="relative aspect-square overflow-hidden rounded-[2.5rem] bg-white border border-slate-50 ring-8 ring-blue-50/50">
-                   <img src={generatedImages[currentResultIndex] || processedImage || ''} className="w-full h-full object-contain" alt="Resultado Final" />
-                   <div className="absolute top-4 left-4 bg-primary/60 backdrop-blur-md px-4 py-1.5 rounded-full text-[10px] font-black text-white uppercase border border-white/20 z-10">DEPOIS</div>
+                  <img src={generatedImages[currentResultIndex] || processedImage || ''} className="w-full h-full object-contain" alt="Resultado Final" />
+                  <div className="absolute top-4 left-4 bg-primary/60 backdrop-blur-md px-4 py-1.5 rounded-full text-[10px] font-black text-white uppercase border border-white/20 z-10">DEPOIS</div>
                 </div>
               </div>
-              
+
               {generatedImages.length > 1 && (
                 <div className="mt-12 border-t border-slate-100/50 pt-10">
                   <div className="flex flex-col items-center mb-8">
-                     <h4 className="text-[10px] font-black uppercase tracking-[6px] text-slate-400 mb-2">Kit de Alta Conversão</h4>
-                     <p className="text-[9px] font-bold text-blue-600 uppercase tracking-widest">{generatedImages.length} Fotos Estratégicas</p>
+                    <h4 className="text-[10px] font-black uppercase tracking-[6px] text-slate-400 mb-2">Kit de Alta Conversão</h4>
+                    <p className="text-[9px] font-bold text-blue-600 uppercase tracking-widest">{generatedImages.length} Fotos Estratégicas</p>
                   </div>
                   <div className="grid grid-cols-3 sm:grid-cols-6 gap-4">
                     {generatedImages.map((img, i) => (
-                      <div 
-                        key={i} 
-                        onClick={() => setCurrentResultIndex(i)} 
+                      <div
+                        key={i}
+                        onClick={() => setCurrentResultIndex(i)}
                         className={cn(
-                          "aspect-square rounded-[1.5rem] overflow-hidden cursor-pointer border-2 transition-all relative group shadow-sm hover:scale-105", 
+                          "aspect-square rounded-[1.5rem] overflow-hidden cursor-pointer border-2 transition-all relative group shadow-sm hover:scale-105",
                           currentResultIndex === i ? "border-blue-600 ring-8 ring-blue-50/50" : "border-white opacity-50 hover:opacity-100 grayscale hover:grayscale-0"
                         )}
                       >
@@ -1155,8 +1303,8 @@ export default function GenerateImagePro() {
               )}
 
               <div className="flex justify-center mt-12">
-                <Button 
-                  variant="outline" 
+                <Button
+                  variant="outline"
                   className="h-20 px-16 rounded-[2rem] border-2 border-slate-100 font-black uppercase text-[14px] tracking-[6px] hover:bg-slate-50 hover:border-blue-600 transition-all shadow-2xl active:scale-95 flex items-center gap-4 group"
                   onClick={() => { const l = document.createElement('a'); l.href = generatedImages[currentResultIndex] || processedImage!; l.download = `MM_Estudio_Pro_Kit_${currentResultIndex + 1}.png`; l.click(); }}
                 >

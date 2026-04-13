@@ -148,10 +148,18 @@ export class SubscriptionService {
         }
 
         if (!asaasSubId) {
-            // Se não for assinatura, pode ser uma cobrança avulsa (Licenças)
+            // Se não for assinatura, pode ser uma cobrança avulsa (Licenças ou Recarga de IA)
             if (payment && (event === 'PAYMENT_CONFIRMED' || event === 'PAYMENT_RECEIVED')) {
                 const paymentId = typeof payment === 'string' ? payment : payment.id;
-                console.log(`[SubscriptionService] Detectada cobrança avulsa confirmada: ${paymentId}. Encaminhando para LicenseService.`);
+                const extRef = typeof payment === 'string' ? '' : (payment.externalReference || '');
+                
+                if (extRef.startsWith('RECHARGE_')) {
+                     console.log(`[SubscriptionService] Detectada Recarga de IA confirmada: ${paymentId}`);
+                     await this.processRechargePayment(paymentId);
+                     return;
+                }
+
+                console.log(`[SubscriptionService] Detectada cobrança avulsa (Licenças) confirmada: ${paymentId}. Encaminhando para LicenseService.`);
                 await LicenseService.handlePaymentConfirmed(paymentId);
                 return;
             }
@@ -351,6 +359,170 @@ export class SubscriptionService {
             subscriptionId: subResponse.id,
             status: subResponse.status
         };
+    }
+
+    /**
+     * Cria um checkout de recarga avulsa de fotos
+     */
+    static async createRecharge(userId: string, data: {
+        method: 'PIX' | 'CREDIT_CARD',
+        quantity: number,
+        remoteIp?: string,
+        cpfCnpj?: string
+    }) {
+        let asaasCustomerId: string | null = null;
+
+        // Tentar encontrar o customer pelo nosso banco
+        const sub = await this.getUserSubscription(userId);
+        
+        if (sub?.asaas_customer_id) {
+            asaasCustomerId = sub.asaas_customer_id;
+        } else {
+            // Se não tem, precisamos pegar os dados de Auth
+            const { data: authUser } = await supabase.auth.admin.getUserById(userId);
+            if (!authUser?.user?.email) throw new Error("Usuário não encontrado.");
+            const email = authUser.user.email;
+            let asaasCustomer = await AsaasService.findCustomer(email);
+
+            if (!asaasCustomer) {
+                if (!data.cpfCnpj) {
+                    throw new Error("CPF_REQUIRED");
+                }
+                // Tentativa de criar cliente com os dados fornecidos.
+                asaasCustomer = await AsaasService.createCustomer({
+                    name: authUser.user.user_metadata?.name || email.split('@')[0],
+                    email: email,
+                    cpfCnpj: data.cpfCnpj,
+                });
+            }
+            asaasCustomerId = asaasCustomer.id;
+            // Salvar
+            await supabase.from("subscriptions").update({ asaas_customer_id: asaasCustomerId }).eq("user_id", userId);
+        }
+
+        const UNIT_PRICE = 6.00;
+        const totalValue = Number((data.quantity * UNIT_PRICE).toFixed(2));
+
+        const paymentResponse = await AsaasService.createPayment({
+            customer: asaasCustomerId,
+            billingType: data.method === 'PIX' ? 'PIX' : 'CREDIT_CARD',
+            dueDate: new Date().toISOString().split('T')[0],
+            value: totalValue,
+            description: `Recarga de Créditos - ${data.quantity} Fotos (Estúdio Pro)`,
+            externalReference: `RECHARGE_${userId}_${data.quantity}`, // Marca especial
+            remoteIp: data.remoteIp
+        });
+        
+        // Se já processou (sandbox de cartão, mas neste caso cartão a gente vai pra URl)
+        if (paymentResponse.status === 'CONFIRMED' || paymentResponse.status === 'RECEIVED') {
+            setTimeout(() => {
+                this.processRechargePayment(paymentResponse.id).catch(err => console.error(err));
+            }, 100);
+        }
+
+        return {
+            paymentId: paymentResponse.id,
+            status: paymentResponse.status,
+            invoiceUrl: paymentResponse.invoiceUrl,
+            pix: data.method === 'PIX' ? await AsaasService.getPaymentPixQrCode(paymentResponse.id) : null
+        };
+    }
+
+    /**
+     * Processa a confirmação de um pagamento de recarga
+     */
+    static async processRechargePayment(paymentId: string) {
+        console.log(`[SubscriptionService] Processando recarga confirmada: ${paymentId}`);
+        
+        const payment = await AsaasService.getPayment(paymentId);
+        if (!payment) {
+            console.error(`[SubscriptionService] Pagamento ${paymentId} não encontrado no Asaas.`);
+            throw new Error("Pagamento não encontrado no Asaas.");
+        }
+
+        console.log(`[SubscriptionService] Status do pagamento: ${payment.status}, Ref: ${payment.externalReference}`);
+
+        // 1. Evitar transação duplicada
+        const { data: existingTx } = await supabase
+            .from("license_transactions")
+            .select("id")
+            .eq("transaction_id", paymentId)
+            .maybeSingle();
+
+        if (existingTx) {
+            console.log(`[SubscriptionService] Transação ${paymentId} já foi processada anteriormente.`);
+            return { processed: true, status: payment.status, added: false };
+        }
+
+        if (!payment.externalReference?.startsWith("RECHARGE_")) {
+            console.log(`[SubscriptionService] Pagamento ${paymentId} não é uma recarga (Reference: ${payment.externalReference})`);
+            return { processed: false, status: payment.status, added: false };
+        }
+
+        // Só processa se estiver pago ou confirmado
+        if (!['RECEIVED', 'CONFIRMED'].includes(payment.status)) {
+            console.log(`[SubscriptionService] Pagamento ${paymentId} ainda pendente: ${payment.status}`);
+            return { processed: false, status: payment.status, added: false };
+        }
+
+        const parts = payment.externalReference.split("_");
+        const userId = parts[1];
+        const quantity = parseInt(parts[2], 10);
+        const creditsToAdd = quantity * 200;
+
+        console.log(`[SubscriptionService] Creditando ${creditsToAdd} para usuário ${userId}`);
+
+        // 2. Adicionar créditos ao usuário (Usar paid_balance na tabela correta)
+        let { data: currentCredits, error: fetchError } = await supabase
+             .from("user_credits")
+             .select("*")
+             .eq("user_id", userId)
+             .eq("credit_type", "estudio_pro")
+             .maybeSingle();
+             
+        if (fetchError) {
+            console.error(`[SubscriptionService] Erro ao buscar créditos:`, fetchError);
+        }
+
+        if (!currentCredits) {
+             console.log(`[SubscriptionService] Usuário ${userId} não tem registro de créditos. Criando novo...`);
+             const { error: insError } = await supabase
+                 .from("user_credits")
+                 .insert({
+                      user_id: userId,
+                      credit_type: 'estudio_pro',
+                      paid_balance: creditsToAdd,
+                      free_balance: 0,
+                      updated_at: new Date().toISOString()
+                 });
+             if (insError) console.error(`[SubscriptionService] Erro no insert:`, insError);
+        } else {
+             console.log(`[SubscriptionService] Atualizando saldo de ${userId}. Saldo atual pago: ${currentCredits.paid_balance}`);
+             const { error: updError } = await supabase
+                 .from("user_credits")
+                 .update({
+                      paid_balance: (Number(currentCredits.paid_balance) || 0) + creditsToAdd,
+                      updated_at: new Date().toISOString()
+                 })
+                 .eq("user_id", userId)
+                 .eq("credit_type", "estudio_pro");
+             if (updError) console.error(`[SubscriptionService] Erro no update:`, updError);
+        }
+
+        // 3. Registrar a transação para não duplicar
+        const { error: txError } = await supabase
+             .from("license_transactions")
+             .insert({
+                  owner_id: userId,
+                  amount: quantity,
+                  transaction_id: paymentId
+             });
+        
+        if (txError) console.error(`[SubscriptionService] Erro ao registrar transação:`, txError);
+             
+        logSystemEvent('info', `Recarga de créditos concluída para usuário ${userId}: +${creditsToAdd}`, { paymentId });
+        console.log(`[SubscriptionService] Finalizado com sucesso para ${userId}`);
+        return { processed: true, status: payment.status, added: true, creditsAdded: creditsToAdd };
     }
 
     /**

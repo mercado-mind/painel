@@ -116,6 +116,6 @@ export default app;
 // O listen só roda se não estiver no ambiente da Vercel
 if (process.env.NODE_ENV !== 'production') {
     app.listen(port, () => {
-        console.log(`🔥 Servidor rodando na porta ${port}`);
+        console.log(`🔥 Servidor rodando na porta ${port} `);
     });
 }
