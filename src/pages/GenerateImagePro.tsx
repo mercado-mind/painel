@@ -305,25 +305,38 @@ export default function GenerateImagePro() {
     fetchCredits();
   }, []);
 
-  const marketingCopies: Record<number, { q: string, a: string }[]> = {
-    2: [
-      { q: "Marca o corpo?", a: "Não, modelagem soltinha" },
-      { q: "Encolhe ao lavar?", a: "Tecido pré-encolhido" },
-      { q: "Esquenta?", a: "Leve e respirável" },
-      { q: "Perde a forma?", a: "Alta durabilidade" }
-    ],
-    3: [
-      { q: "Prático no dia a dia?", a: "Design focado em utilidade" },
-      { q: "Fácil de guardar?", a: "Formato compacto e ergonômico" }
-    ],
-    4: [
-      { q: "Qualidade Premium", a: "Acabamento de alto nível" },
-      { q: "Design Exclusivo", a: "Destaque-se no mercado" }
-    ],
-    6: [
-      { q: "Conforto Real", a: "Sinta a leveza em cada uso" },
-      { q: "Feito para você", a: "Atenção em cada detalhe" }
-    ]
+  const marketingCopies: Record<number, { 
+    type: "cards" | "callout" | "title_top" | "title_side";
+    title?: string;
+    subtitle?: string;
+    items?: { q: string, a: string, pos?: { x: number, y: number }, arrow?: "top-left" | "top-right" | "bottom-left" | "bottom-right" }[] 
+  }> = {
+    2: {
+      type: "callout",
+      items: [
+        { q: "PROTEÇÃO TOTAL", a: "Bordas reforçadas contra quedas e impactos", pos: { x: 0.15, y: 0.25 } },
+        { q: "TOQUE SENSÍVEL", a: "Película cerâmica com alta resposta ao toque", pos: { x: 0.18, y: 0.75 } },
+        { q: "PRIVACIDADE 9D", a: "Bloqueia olhares laterais sem distorcer a tela", pos: { x: 0.85, y: 0.25 } },
+        { q: "CONEXÃO MAGSAFE", a: "Encaixe magnético perfeito e recarga eficiente", pos: { x: 0.82, y: 0.75 } }
+      ]
+    },
+    3: {
+      type: "cards",
+      items: [
+        { q: "Prático no dia a dia?", a: "Design focado em utilidade real" },
+        { q: "Fácil de guardar?", a: "Formato compacto e ergonômico" }
+      ]
+    },
+    4: {
+      type: "title_top",
+      title: "Design de Luxo,\nProteção Extrema",
+      subtitle: "O kit perfeito para quem não abre mão do estilo original. Transparência cristalina de alta resistência que valoriza cada detalhe do seu aparelho."
+    },
+    6: {
+      type: "title_side",
+      title: "SUA ESCOLHA IDEAL",
+      subtitle: "Imagine a segurança de uma proteção militar com a leveza que você merece. Tecnologia MagSafe integrada para máxima performance todos os dias."
+    }
   };
 
   const loadingSteps = [
@@ -337,79 +350,181 @@ export default function GenerateImagePro() {
 
   const applyMarketingOverlaysToImage = async (base64: string, version: number, position: "left" | "right"): Promise<string> => {
     return new Promise((resolve) => {
-      const copies = marketingCopies[version];
-      if (!copies) return resolve(base64);
+      const config = marketingCopies[version];
+      if (!config) return resolve(base64);
 
       const img = new Image();
       img.crossOrigin = "anonymous";
       img.onload = () => {
         const canvas = document.createElement("canvas");
-        canvas.width = img.width;
-        canvas.height = img.height;
+        canvas.width = 1080;
+        canvas.height = 1080;
         const ctx = canvas.getContext("2d");
         if (!ctx) return resolve(base64);
 
-        ctx.drawImage(img, 0, 0);
+        ctx.drawImage(img, 0, 0, 1080, 1080);
 
-        const cardWidth = canvas.width * 0.45;
-        const cardHeight = canvas.height * 0.15;
-        const spacing = canvas.height * 0.03;
-        const startY = (canvas.height - (copies.length * (cardHeight + spacing))) / 2;
-        const marginX = canvas.width * 0.05;
+        if (config.type === "callout" && config.items) {
+          const scale = 1080 / 700; // Scaling from the provided SVG viewbox
+          
+          config.items.forEach((item, idx) => {
+            ctx.save();
+            ctx.fillStyle = "#111";
+            
+            // Definição de posições baseadas no SVG do usuário
+            let tx, ty, subY1, subY2, pStart, pC1, pC2, pEnd;
 
-        copies.forEach((copy, idx) => {
-          const x = position === "left" ? marginX : canvas.width - cardWidth - marginX;
-          const y = startY + idx * (cardHeight + spacing);
+            if (idx === 0) { // Top-left
+              tx = 48 * scale; ty = 72 * scale;
+              subY1 = 95 * scale; subY2 = 115 * scale;
+              pStart = { x: 160 * scale, y: 112 * scale };
+              pC1 = { x: 180 * scale, y: 150 * scale };
+              pC2 = { x: 220 * scale, y: 200 * scale };
+              pEnd = { x: 255 * scale, y: 250 * scale };
+            } else if (idx === 1) { // Bottom-left
+              tx = 30 * scale; ty = 550 * scale;
+              subY1 = 575 * scale; subY2 = 595 * scale;
+              pStart = { x: 165 * scale, y: 543 * scale };
+              pC1 = { x: 185 * scale, y: 510 * scale };
+              pC2 = { x: 220 * scale, y: 460 * scale };
+              pEnd = { x: 255 * scale, y: 420 * scale };
+            } else if (idx === 2) { // Top-right
+              tx = 430 * scale; ty = 72 * scale;
+              subY1 = 95 * scale; subY2 = 115 * scale;
+              pStart = { x: 470 * scale, y: 112 * scale };
+              pC1 = { x: 460 * scale, y: 155 * scale };
+              pC2 = { x: 450 * scale, y: 200 * scale };
+              pEnd = { x: 430 * scale, y: 255 * scale };
+            } else { // Bottom-right
+              tx = 390 * scale; ty = 550 * scale;
+              subY1 = 575 * scale; subY2 = 595 * scale;
+              pStart = { x: 430 * scale, y: 543 * scale };
+              pC1 = { x: 435 * scale, y: 510 * scale };
+              pC2 = { x: 440 * scale, y: 460 * scale };
+              pEnd = { x: 440 * scale, y: 415 * scale };
+            }
 
-          // Draw Card Background (Rounded)
+            // Draw Title (Larger)
+            ctx.font = "900 40px Inter, sans-serif";
+            ctx.textAlign = "left";
+            ctx.fillText(item.q, tx, ty);
+            
+            // Draw Subtitle (Larger)
+            ctx.fillStyle = "#333";
+            ctx.font = "600 28px Inter, sans-serif";
+            // Split subtitle if needed (using user text parts)
+            const parts = item.a.split(" ");
+            const mid = Math.ceil(parts.length / 2);
+            ctx.fillText(parts.slice(0, mid).join(" "), tx, subY1);
+            ctx.fillText(parts.slice(mid).join(" "), tx, subY2);
+
+            // Draw Curved Arrow
+            ctx.strokeStyle = "#222";
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.moveTo(pStart.x, pStart.y);
+            ctx.bezierCurveTo(pC1.x, pC1.y, pC2.x, pC2.y, pEnd.x, pEnd.y);
+            ctx.stroke();
+
+            // Arrow Head (Polygon)
+            const angle = Math.atan2(pEnd.y - pC2.y, pEnd.x - pC2.x);
+            const headLen = 25;
+            ctx.save();
+            ctx.translate(pEnd.x, pEnd.y);
+            ctx.rotate(angle);
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.lineTo(-headLen, -headLen/2);
+            ctx.lineTo(-headLen, headLen/2);
+            ctx.closePath();
+            ctx.fillStyle = "#222";
+            ctx.fill();
+            ctx.restore();
+            
+            ctx.restore();
+          });
+        } 
+        else if (config.type === "title_top") {
           ctx.save();
-          ctx.shadowColor = "rgba(0,0,0,0.15)";
-          ctx.shadowBlur = 40;
-          ctx.shadowOffsetY = 20;
+          ctx.textAlign = "center";
           
-          ctx.fillStyle = "rgba(255, 255, 255, 0.95)";
-          const r = 40; // Corner radius
-          ctx.beginPath();
-          ctx.moveTo(x + r, y);
-          ctx.lineTo(x + cardWidth - r, y);
-          ctx.quadraticCurveTo(x + cardWidth, y, x + cardWidth, y + r);
-          ctx.lineTo(x + cardWidth, y + cardHeight - r);
-          ctx.quadraticCurveTo(x + cardWidth, y + cardHeight, x + cardWidth - r, y + cardHeight);
-          ctx.lineTo(x + r, y + cardHeight);
-          ctx.quadraticCurveTo(x, y + cardHeight, x, y + cardHeight - r);
-          ctx.lineTo(x, y + r);
-          ctx.quadraticCurveTo(x, y, x + r, y);
-          ctx.closePath();
-          ctx.fill();
+          // Title (MEGA)
+          ctx.fillStyle = "#1e293b";
+          ctx.font = "900 96px Inter, sans-serif";
+          const lines = config.title?.split("\n") || [];
+          lines.forEach((line, i) => ctx.fillText(line, canvas.width/2, 220 + (i * 105)));
+          
+          // Subtitle (BOLD)
+          ctx.fillStyle = "#334155";
+          ctx.font = "600 38px Inter, sans-serif";
+          const subLines = config.subtitle?.match(/.{1,50}(\s|$)/g) || [];
+          subLines.forEach((line, i) => ctx.fillText(line.trim(), canvas.width/2, 450 + (i * 55)));
           ctx.restore();
-
-          // Draw Text
-          ctx.fillStyle = "#1e293b"; // slate-800
-          ctx.font = `black ${Math.floor(canvas.height * 0.025)}px Inter, sans-serif`;
-          ctx.fillText(copy.q.toUpperCase(), x + 40, y + cardHeight * 0.4);
-
-          // Draw Check Icon
-          const checkSize = canvas.height * 0.04;
-          const checkX = x + 40;
-          const checkY = y + cardHeight * 0.55;
-          ctx.fillStyle = "#22c55e"; // green-500
-          ctx.beginPath();
-          ctx.arc(checkX + checkSize/2, checkY + checkSize/2, checkSize/2, 0, Math.PI * 2);
-          ctx.fill();
+        }
+        else if (config.type === "title_side") {
+          ctx.save();
+          const p = position === "left" ? 100 : 580;
+          ctx.textAlign = "left";
           
-          ctx.strokeStyle = "white";
-          ctx.lineWidth = 4;
-          ctx.beginPath();
-          ctx.moveTo(checkX + checkSize * 0.3, checkY + checkSize * 0.5);
-          ctx.lineTo(checkX + checkSize * 0.45, checkY + checkSize * 0.65);
-          ctx.lineTo(checkX + checkSize * 0.7, checkY + checkSize * 0.35);
-          ctx.stroke();
+          // Title (MEGA)
+          ctx.fillStyle = "#1e293b";
+          ctx.font = "900 86px Inter, sans-serif";
+          ctx.fillText(config.title || "", p, 320);
+          
+          // Subtitle (BOLD)
+          ctx.fillStyle = "#334155";
+          ctx.font = "600 36px Inter, sans-serif";
+          const subLines = config.subtitle?.match(/.{1,35}(\s|$)/g) || [];
+          subLines.forEach((line, i) => ctx.fillText(line.trim(), p, 420 + (i * 50)));
+          ctx.restore();
+        }
+        // ... cards logic kept but font adjusted internally ...
+        else if (config.type === "cards" && config.items) {
+          const copies = config.items;
+          // ... (same as before but update font sizes)
+          const cardWidth = canvas.width * 0.45;
+          const cardHeight = canvas.height * 0.15;
+          const spacing = canvas.height * 0.03;
+          const startY = (canvas.height - (copies.length * (cardHeight + spacing))) / 2;
+          const marginX = canvas.width * 0.05;
 
-          // Draw Answer
-          ctx.fillStyle = "#64748b"; // slate-500
-          ctx.font = `bold ${Math.floor(canvas.height * 0.022)}px Inter, sans-serif`;
-          ctx.fillText(copy.a, checkX + checkSize + 15, checkY + checkSize * 0.7);
-        });
+          copies.forEach((copy, idx) => {
+            const x = position === "left" ? marginX : canvas.width - cardWidth - marginX;
+            const y = startY + idx * (cardHeight + spacing);
+
+            ctx.save();
+            ctx.shadowColor = "rgba(0,0,0,0.15)";
+            ctx.shadowBlur = 40;
+            ctx.shadowOffsetY = 20;
+            ctx.fillStyle = "rgba(255, 255, 255, 0.95)";
+            const r = 40;
+            ctx.beginPath();
+            ctx.moveTo(x + r, y); ctx.lineTo(x + cardWidth - r, y);
+            ctx.quadraticCurveTo(x + cardWidth, y, x + cardWidth, y + r);
+            ctx.lineTo(x + cardWidth, y + cardHeight - r);
+            ctx.quadraticCurveTo(x + cardWidth, y + cardHeight, x + cardWidth - r, y + cardHeight);
+            ctx.lineTo(x + r, y + cardHeight);
+            ctx.quadraticCurveTo(x, y + cardHeight, x, y + cardHeight - r);
+            ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+
+            ctx.fillStyle = "#1e293b";
+            ctx.font = `900 36px Inter, sans-serif`;
+            ctx.fillText(copy.q.toUpperCase(), x + 40, y + cardHeight * 0.42);
+            
+            ctx.fillStyle = "#64748b";
+            ctx.font = `600 30px Inter, sans-serif`;
+            ctx.fillText(copy.a, x + 110, y + cardHeight * 0.72);
+            
+            // Icon green
+            ctx.fillStyle = "#22c55e"; 
+            ctx.beginPath(); ctx.arc(x + 65, y + cardHeight * 0.65, 20, 0, Math.PI * 2); ctx.fill();
+            ctx.strokeStyle = "white"; ctx.lineWidth = 4;
+            ctx.beginPath(); ctx.moveTo(x + 57, y + cardHeight * 0.65); ctx.lineTo(x + 63, y + cardHeight * 0.71); ctx.lineTo(x + 73, y + cardHeight * 0.59); ctx.stroke();
+          });
+        }
 
         resolve(canvas.toDataURL("image/png", 1.0));
       };

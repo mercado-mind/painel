@@ -91,24 +91,24 @@ router.post("/studio-processor", authenticateUser as any, async (req: Authentica
                         options['editWithAI.prompt'] = `Create a clean and professional e-commerce product image. Product title: ${title}. Present the product alone, without any environment or context. Place the product centered on a pure white background (#FFFFFF). Ensure the product is fully visible, large, and occupies most of the frame. Use studio lighting with soft shadows for grounding. Keep the image extremely sharp, minimal, and distraction-free. Do not include any props, environment, or human presence. Do not include any text, labels, logos, captions, or graphic elements.`;
                         break;
                         
-                    case 2: // Benefício (Com Espaço para Texto)
-                        options['editWithAI.prompt'] = `Create a clean and professional product image designed for e-commerce layout. Product title: ${title}. Place the product on the LEFT side of the image, occupying around 40–60% of the frame. Design the composition so that the RIGHT side of the image is intentionally clean and empty for text placement. This empty area should be part of the scene (not artificial blank space), such as a clean wall, soft gradient, or minimal background. Ensure the empty space looks natural and visually integrated. Focus on product details, texture, and clarity. Use neutral background and soft studio lighting. No human presence. No text or logos.`;
+                    case 2: // Benefício (Espaçamento Global para Setas)
+                        options['editWithAI.prompt'] = `Create a clean and professional product image designed for e-commerce callouts. Product title: ${title}. Place the product centered in the image, but slightly smaller than usual to leave significant clean space all around it (top, bottom, and sides). Use a soft neutral background. Ensure the lighting highlights the details. No human presence. No text or logos.`;
                         break;
                         
-                    case 3: // Quebra de Objeção (Com Espaço para Texto)
+                    case 3: // Quebra de Objeção (Mantido)
                         options['editWithAI.prompt'] = `Create a realistic product image that demonstrates practical real-life usage. Product title: ${title}. Analyze the product title to understand its function. Place the product on the LEFT side of the image in a functional environment. Design the composition so that the RIGHT side is intentionally clean and empty for future text placement. The empty space must be part of the natural environment (such as a wall, surface, or softly blurred background), not artificial blank space. Position the product on the left, occupying around 40–60% of the image. Apply shallow depth of field with a soft blurred background. Keep the product sharp and well-lit. Human presence is optional. No text or logos.`;
                         break;
                         
-                    case 4: // Banner Coringa (Com Espaço para Texto)
-                        options['editWithAI.prompt'] = `Create a premium product marketing image. Product title: ${title}. Place the product on the LEFT side of the image. Design a realistic and visually appealing environment. Ensure the RIGHT side of the image is intentionally clean and empty for text placement. The empty space must be part of the natural environment (e.g., wall, background blur), not artificial blank space. Avoid overly complex or busy compositions. Keep the scene realistic and commercially viable. Human presence optional. No text or logos.`;
+                    case 4: // Banner Coringa (Top Copy - Product at Bottom)
+                        options['editWithAI.prompt'] = `Create a premium product marketing image. Product title: ${title}. Place the product at the BOTTOM of the frame, naturally resting on a surface or in a realistic position. If the product is clothing, it should be artistically folded or laid out flat. Ensure the TOP 50% of the image is intentionally clean, minimal, and empty for a large title placement. The empty space must look natural (e.g. clean wall, soft bokeh). Commercially viable and elegant. No text or logos.`;
                         break;
                         
                     case 5: // Foto Ambientada (Natural Lifestyle)
                         options['editWithAI.prompt'] = `Create a natural lifestyle product image. Product title: ${title}. Place the product in a realistic everyday environment where it would naturally exist. The scene should feel casual, authentic, and not staged. Use natural lighting and a relaxed composition. The product should be integrated into the environment. Keep the image believable and relatable. No text or logos.`;
                         break;
                         
-                    case 6: // Conexão (Com Espaço para Texto)
-                        options['editWithAI.prompt'] = `Create a lifestyle product image focused on human interaction. Product title: ${title}. Include a person interacting naturally with the product on the LEFT side of the image. Design the composition so that the subject is positioned on the left, leaving clean, empty space on the RIGHT side. The empty space must feel natural and integrated into the environment. Use soft natural lighting. No text or logos.`;
+                    case 6: // Conexão (Right Copy - Subject on Left)
+                        options['editWithAI.prompt'] = `Create a lifestyle product image focused on human interaction. Product title: ${title}. Include a person interacting naturally with the product on the LEFT side of the image. Design the composition so that the subject is positioned on the left, leaving significant clean, empty space on the RIGHT side for a large text block. The empty space must feel natural and integrated into the environment. Use soft natural lighting. No text or logos.`;
                         break;
                 }
                 
