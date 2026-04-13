@@ -1,4 +1,4 @@
-# Welcome to your Lovable project
+# Mercado Mind - Painel de Controle
 
 ## Project info
 
