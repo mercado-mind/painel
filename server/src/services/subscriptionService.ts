@@ -368,20 +368,22 @@ export class SubscriptionService {
         method: 'PIX' | 'CREDIT_CARD',
         quantity: number,
         remoteIp?: string,
-        cpfCnpj?: string
+        cpfCnpj?: string,
+        creditCard?: any,
+        creditCardHolderInfo?: any
     }) {
         let asaasCustomerId: string | null = null;
 
         // Tentar encontrar o customer pelo nosso banco
         const sub = await this.getUserSubscription(userId);
         
+        const { data: authUser } = await supabase.auth.admin.getUserById(userId);
+        const email = authUser?.user?.email || "";
+
         if (sub?.asaas_customer_id) {
             asaasCustomerId = sub.asaas_customer_id;
         } else {
-            // Se não tem, precisamos pegar os dados de Auth
-            const { data: authUser } = await supabase.auth.admin.getUserById(userId);
-            if (!authUser?.user?.email) throw new Error("Usuário não encontrado.");
-            const email = authUser.user.email;
+            if (!email) throw new Error("Usuário não encontrado.");
             let asaasCustomer = await AsaasService.findCustomer(email);
 
             if (!asaasCustomer) {
@@ -390,7 +392,7 @@ export class SubscriptionService {
                 }
                 // Tentativa de criar cliente com os dados fornecidos.
                 asaasCustomer = await AsaasService.createCustomer({
-                    name: authUser.user.user_metadata?.name || email.split('@')[0],
+                    name: authUser?.user?.user_metadata?.name || email.split('@')[0],
                     email: email,
                     cpfCnpj: data.cpfCnpj,
                 });
@@ -403,6 +405,11 @@ export class SubscriptionService {
         const UNIT_PRICE = 6.00;
         const totalValue = Number((data.quantity * UNIT_PRICE).toFixed(2));
 
+        // Injetar e-mail se estiver vindo cartão para garantir processamento
+        if (data.creditCardHolderInfo && !data.creditCardHolderInfo.email) {
+            data.creditCardHolderInfo.email = email;
+        }
+
         const paymentResponse = await AsaasService.createPayment({
             customer: asaasCustomerId,
             billingType: data.method === 'PIX' ? 'PIX' : 'CREDIT_CARD',
@@ -410,7 +417,9 @@ export class SubscriptionService {
             value: totalValue,
             description: `Recarga de Créditos - ${data.quantity} Fotos (Estúdio Pro)`,
             externalReference: `RECHARGE_${userId}_${data.quantity}`, // Marca especial
-            remoteIp: data.remoteIp
+            remoteIp: data.remoteIp,
+            creditCard: data.creditCard,
+            creditCardHolderInfo: data.creditCardHolderInfo
         });
         
         // Se já processou (sandbox de cartão, mas neste caso cartão a gente vai pra URl)

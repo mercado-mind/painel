@@ -1,10 +1,11 @@
 import React, { useState, useRef, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/components/ui/use-toast";
 import { Textarea } from "@/components/ui/textarea";
 import { Loader2, Sparkles, Wand2, Upload, RemoveFormatting, Send, ChevronRight, Check, Image as ImageIcon, Camera, Ghost, UserPlus, X, RefreshCw, Copy, ChevronDown, EyeOff, Eye, LayoutTemplate, Shirt, HelpCircle, FolderClosed, TriangleAlert } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn, formatCardNumber, formatExpiry, formatName, formatPhone, formatCPFCNPJ } from "@/lib/utils";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { apiPost, apiGet } from "@/lib/api";
 
@@ -38,6 +39,7 @@ const SmartImage = ({ src, alt, className, objectFit = "cover" }: { src: string,
 
 export default function GenerateImagePro() {
   const { toast } = useToast();
+  const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
   const [activeStep, setActiveStep] = useState<1 | 2 | 3>(1);
 
@@ -75,7 +77,18 @@ export default function GenerateImagePro() {
 
   const [showCpfDialog, setShowCpfDialog] = useState(false);
   const [userCpf, setUserCpf] = useState("");
+  const [phoneNumber, setPhoneNumber] = useState("");
+  const [cardData, setCardData] = useState({
+    name: "",
+    number: "",
+    expiry: "",
+    cvv: ""
+  });
   const [currentPaymentId, setCurrentPaymentId] = useState<string | null>(null);
+  const [pixCountdown, setPixCountdown] = useState<number | null>(null);
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [hasMoreHistory, setHasMoreHistory] = useState(true);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -299,12 +312,54 @@ export default function GenerateImagePro() {
     }
   };
 
+  useEffect(() => {
+    let timer: any;
+    if (pixCountdown !== null && pixCountdown > 0) {
+      timer = setInterval(() => {
+        setPixCountdown(prev => (prev !== null && prev > 0) ? prev - 1 : 0);
+      }, 1000);
+    } else if (pixCountdown === 0) {
+      setPixQrCode(null);
+      setPixCountdown(null);
+      setShowNoCreditsDialog(false);
+      toast({
+        title: "PIX Expirado",
+        description: "O tempo para pagamento expirou. Gere um novo código se desejar.",
+        variant: "warning"
+      });
+    }
+    return () => clearInterval(timer);
+  }, [pixCountdown]);
+
   const fetchCredits = async () => {
     try {
       const data = await apiGet("/api/ia/credits");
       setCredits(data);
     } catch (err) {
       console.error("Erro ao buscar créditos:", err);
+    }
+  };
+
+  const fetchHistory = async (reset = false) => {
+    if (historyLoading) return;
+    setHistoryLoading(true);
+    const pageToFetch = reset ? 1 : historyPage;
+    try {
+      const data = await apiGet(`/api/ia/studio-history?page=${pageToFetch}&limit=12`);
+      if (reset) {
+        setHistory(data.history);
+        setHistoryPage(2);
+      } else {
+        setHistory(prev => [...prev, ...data.history]);
+        setHistoryPage(prev => prev + 1);
+      }
+      setHasMoreHistory(data.page < data.totalPages);
+      setShowHistoryModal(true);
+    } catch (err) {
+      console.error("Erro ao buscar histórico:", err);
+      toast({ title: "Erro na Galeria", description: "Não foi possível carregar o histórico.", variant: "destructive" });
+    } finally {
+      setHistoryLoading(false);
     }
   };
 
@@ -315,27 +370,87 @@ export default function GenerateImagePro() {
   const handleRecharge = async () => {
     setIsProcessingPayment(true);
     try {
-      const payload = userCpf ? { ...rechargeParams, cpfCnpj: userCpf } : rechargeParams;
+      const payload: any = userCpf ? { ...rechargeParams, cpfCnpj: userCpf.replace(/\D/g, '') } : { ...rechargeParams };
+
+      if (rechargeParams.method === 'CREDIT_CARD') {
+        const [month, year] = cardData.expiry.split('/');
+        payload.creditCard = {
+          holderName: cardData.name,
+          number: cardData.number.replace(/\D/g, ''),
+          expiryMonth: month,
+          expiryYear: '20' + year,
+          ccv: cardData.cvv
+        };
+        payload.creditCardHolderInfo = {
+          name: cardData.name,
+          email: '', // Backend vai pegar do Auth
+          cpfCnpj: (userCpf || '').replace(/\D/g, ''),
+          postalCode: "01311000",
+          addressNumber: "1000",
+          phone: phoneNumber.replace(/\D/g, '')
+        };
+      }
+
       const data = await apiPost('/api/asaas/checkout-recharge', payload);
-      
+
       if (data.paymentId) setCurrentPaymentId(data.paymentId);
 
       if (rechargeParams.method === 'PIX' && data.pix) {
         setPixQrCode(data.pix);
+        setPixCountdown(90); // 1min e 30s exatamente
+        setIsProcessingPayment(false);
+      } else if (rechargeParams.method === 'CREDIT_CARD') {
+        // Iniciar Polling de verificação automática para Cartão
+        toast({ title: "Processando...", description: "Validando cartão. Não feche esta tela." });
+
+        let attempts = 0;
+        const maxAttempts = 10;
+
+        const checkInterval = setInterval(async () => {
+          attempts++;
+          try {
+            const res = await apiGet(`/api/asaas/check-payment/${data.paymentId}`);
+
+            if (res.added || res.processed) {
+              clearInterval(checkInterval);
+              await fetchCredits();
+              setPixQrCode(null);
+              setShowNoCreditsDialog(false);
+              toast({ title: "Sucesso!", description: "Recarga concluída!" });
+              setCardData({ name: "", number: "", expiry: "", cvv: "" });
+              setIsProcessingPayment(false); // Só libera no final
+            } else if (attempts >= maxAttempts) {
+              clearInterval(checkInterval);
+              setIsProcessingPayment(false);
+              toast({
+                title: "Processamento longo",
+                description: "Seu pagamento ainda está sendo processado. Os créditos entrarão em instantes.",
+                variant: "warning"
+              });
+            }
+          } catch (err) {
+            console.error("Erro no polling:", err);
+            if (attempts >= maxAttempts) {
+              clearInterval(checkInterval);
+              setIsProcessingPayment(false);
+            }
+          }
+        }, 3000);
       } else if (data.invoiceUrl) {
         window.location.href = data.invoiceUrl;
+        setIsProcessingPayment(false);
       } else {
-        toast({ title: "Aviso", description: "Não foi possível gerar a fatura. Tente novamente.", variant: "destructive" });
+        setIsProcessingPayment(false);
+        toast({ title: "Aviso", description: "Não foi possível gerar a fatura.", variant: "destructive" });
       }
     } catch (err: any) {
+      setIsProcessingPayment(false);
       const msg = String(err.message || "");
       if (msg.includes('CPF_REQUIRED') || msg.toLowerCase().includes('cpf')) {
         setShowCpfDialog(true);
         return;
       }
-      toast({ title: "ERRO", description: err.message || "Erro ao processar pagamento", variant: "destructive" });
-    } finally {
-      setIsProcessingPayment(false);
+      toast({ title: "ERRO", description: err.message || "Erro ao processar", variant: "destructive" });
     }
   };
 
@@ -586,18 +701,7 @@ export default function GenerateImagePro() {
     }
   }, [loading]);
 
-  const fetchHistory = async () => {
-    try {
-      setLoading(true);
-      const data = await apiGet("/api/ia/history");
-      setHistory(data);
-      setShowHistoryModal(true);
-    } catch (err: any) {
-      toast({ title: "ERRO", description: "Falha ao carregar histórico", variant: "destructive" });
-    } finally {
-      setLoading(false);
-    }
-  };
+
 
   const makeSquareImage = async (base64: string, targetSize = 1080): Promise<string> => {
     return new Promise((resolve) => {
@@ -807,7 +911,7 @@ export default function GenerateImagePro() {
             <h1 className="text-xl md:text-2xl font-bold text-slate-900">Estúdio Pro</h1>
 
 
-            <button onClick={fetchHistory} className="flex items-center gap-2 px-4 py-2 bg-slate-50 hover:bg-slate-100 rounded-2xl transition-all border border-slate-100 text-slate-500 hover:text-blue-600 group">
+            <button onClick={() => fetchHistory(true)} className="flex items-center gap-2 px-4 py-2 bg-slate-50 hover:bg-slate-100 rounded-2xl transition-all border border-slate-100 text-slate-500 hover:text-blue-600 group">
               <FolderClosed className="w-5 h-5 group-hover:scale-110 transition-transform" />
               <span className="text-[10px] font-black uppercase tracking-widest hidden md:block">Galeria</span>
             </button>
@@ -826,10 +930,10 @@ export default function GenerateImagePro() {
               </div>
             )}
           </div>
-          
-          <Button 
-            onClick={() => setShowNoCreditsDialog(true)} 
-            variant="outline" 
+
+          <Button
+            onClick={() => setShowNoCreditsDialog(true)}
+            variant="outline"
             className="flex items-center gap-2 rounded-2xl border-2 border-blue-600 text-blue-600 hover:bg-blue-600 hover:text-white bg-white shadow-sm transition-all shadow-blue-600/20 hover:shadow-blue-600/40"
           >
             <Sparkles className="w-4 h-4 fill-current" />
@@ -897,69 +1001,13 @@ export default function GenerateImagePro() {
           </DialogContent>
         </Dialog>
 
-        <Dialog open={showHistoryModal} onOpenChange={setShowHistoryModal}>
-          <DialogContent className="max-w-5xl rounded-3xl p-0 bg-white border-none shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
-            <header className="p-8 border-b bg-slate-50/50 flex items-center justify-between">
-              <div>
-                <h2 className="text-xl font-black uppercase tracking-tight text-[#0F182C]">Galeria Estúdio Pro</h2>
-                <div className="h-1 w-12 bg-primary rounded-full mt-2" />
-              </div>
-            </header>
-            <div className="flex-1 overflow-y-auto p-6 md:p-10 bg-white">
-              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 md:gap-8">
-                {history.length > 0 ? history.map((item, idx) => (
-                  <div
-                    key={`${item.id}-${idx}`}
-                    className="group relative w-full aspect-square rounded-[2rem] overflow-hidden bg-slate-50 border border-slate-100 hover:border-blue-600 transition-all shadow-sm hover:shadow-xl hover:-translate-y-1 duration-300"
-                  >
-                    <img
-                      src={`${API_URL}/api/ia/asset/${item.id}`}
-                      className="w-full h-full object-cover"
-                      alt={item.mode}
-                    />
-                    <div className="absolute inset-0 bg-[#0F182C]/90 opacity-0 group-hover:opacity-100 transition-all duration-300 flex flex-col items-center justify-center p-4 text-center backdrop-blur-md">
-                      <div className="bg-primary px-2 py-0.5 rounded-full text-[7px] font-black text-white uppercase tracking-widest mb-2">{item.mode}</div>
-                      <p className="text-[9px] font-bold text-white/80 line-clamp-2 mb-4 leading-tight">
-                        {item.prompt ? `"${item.prompt}"` : 'Sem instruções'}
-                      </p>
-                      <div className="flex gap-2">
-                        <Button
-                          onClick={() => window.open(`${API_URL}/api/ia/asset/${item.id}`, '_blank')}
-                          size="icon"
-                          className="w-8 h-8 rounded-xl bg-white text-[#0F182C] hover:bg-white/90 shadow-lg active:scale-95 transition-all"
-                        >
-                          <ImageIcon className="w-4 h-4" />
-                        </Button>
-                        <Button
-                          onClick={() => { const a = document.createElement('a'); a.href = `${API_URL}/api/ia/asset/${item.id}`; a.download = `StudioPro_${item.id}.png`; a.click(); }}
-                          size="icon"
-                          className="w-8 h-8 rounded-xl bg-primary text-white hover:bg-blue-500 shadow-lg active:scale-95 transition-all"
-                        >
-                          <Upload className="w-4 h-4" />
-                        </Button>
-                      </div>
-                    </div>
-                  </div>
-                )) : (
-                  <div className="col-span-full py-32 flex flex-col items-center text-slate-300">
-                    <div className="w-20 h-20 bg-slate-50 rounded-3xl flex items-center justify-center mb-6">
-                      <FolderClosed className="w-10 h-10 opacity-20" />
-                    </div>
-                    <p className="font-black uppercase tracking-[4px] text-xs text-slate-400">Galeria Vazia</p>
-                    <p className="text-[9px] font-bold uppercase tracking-tight text-slate-300 mt-2">Suas criações aparecerão aqui</p>
-                  </div>
-                )}
-              </div>
-            </div>
-          </DialogContent>
-        </Dialog>
+
 
         <Dialog open={showNoCreditsDialog} onOpenChange={setShowNoCreditsDialog}>
-          <DialogContent className="max-w-md rounded-3xl p-6 bg-white border-none shadow-2xl">
+          <DialogContent className="max-w-md rounded-3xl p-6 bg-white border-none shadow-2xl overflow-y-auto max-h-[90vh]">
             <div className="space-y-4">
               <div className="flex flex-col items-center text-center space-y-2">
-                <div className="w-12 h-12 bg-blue-50 rounded-2xl flex items-center justify-center text-blue-600 mb-1 border border-blue-100">
-                  <Camera className="w-6 h-6" />
+                <div className="w-12 h-4 rounded-2xl flex items-center justify-center">
                 </div>
                 <h2 className="text-xl font-black uppercase tracking-tight text-[#0F182C]">Recarregar Estúdio</h2>
                 <p className="text-[11px] font-medium text-slate-400 leading-relaxed px-4">
@@ -974,7 +1022,7 @@ export default function GenerateImagePro() {
                       Quantas fotos deseja gerar?
                     </label>
                     <div className="flex items-center gap-4">
-                      <Button 
+                      <Button
                         variant="outline"
                         onClick={() => setRechargeParams(p => ({ ...p, quantity: Math.max(1, p.quantity - 1) }))}
                         className="w-10 h-10 rounded-xl bg-white border border-slate-200 text-slate-600 flex items-center justify-center font-black text-xl hover:border-[#0F182C] active:scale-95 transition-all p-0"
@@ -984,7 +1032,7 @@ export default function GenerateImagePro() {
                       <div className="flex-1 text-center font-black text-3xl text-[#0F182C]">
                         {rechargeParams.quantity}
                       </div>
-                      <Button 
+                      <Button
                         variant="outline"
                         onClick={() => setRechargeParams(p => ({ ...p, quantity: p.quantity + 1 }))}
                         className="w-10 h-10 rounded-xl bg-white border border-slate-200 text-slate-600 flex items-center justify-center font-black text-xl hover:border-[#0F182C] active:scale-95 transition-all p-0"
@@ -1000,69 +1048,153 @@ export default function GenerateImagePro() {
 
                   <div className="space-y-3">
                     <div className="grid grid-cols-2 gap-3">
-                      <button 
-                         onClick={() => setRechargeParams({ ...rechargeParams, method: 'PIX' })}
-                         className={cn("py-3 rounded-xl border-2 font-black uppercase tracking-widest text-[9px] transition-all flex flex-col items-center gap-1", rechargeParams.method === 'PIX' ? "border-[#0F182C] bg-[#0F182C] text-white shadow-lg" : "border-slate-100 bg-white text-slate-500 hover:border-slate-200")}
+                      <button
+                        onClick={() => setRechargeParams({ ...rechargeParams, method: 'PIX' })}
+                        className={cn("py-3 rounded-xl border-2 font-black uppercase tracking-widest text-[9px] transition-all flex flex-col items-center gap-1", rechargeParams.method === 'PIX' ? "border-[#0F182C] bg-[#0F182C] text-white shadow-lg" : "border-slate-100 bg-white text-slate-500 hover:border-slate-200")}
                       >
-                         PIX
+                        PIX
                       </button>
-                      <button 
-                         onClick={() => setRechargeParams({ ...rechargeParams, method: 'CREDIT_CARD' })}
-                         className={cn("py-3 rounded-xl border-2 font-black uppercase tracking-widest text-[9px] transition-all flex flex-col items-center gap-1", rechargeParams.method === 'CREDIT_CARD' ? "border-[#0F182C] bg-[#0F182C] text-white shadow-lg" : "border-slate-100 bg-white text-slate-500 hover:border-slate-200")}
+                      <button
+                        onClick={() => setRechargeParams({ ...rechargeParams, method: 'CREDIT_CARD' })}
+                        className={cn("py-3 rounded-xl border-2 font-black uppercase tracking-widest text-[9px] transition-all flex flex-col items-center gap-1", rechargeParams.method === 'CREDIT_CARD' ? "border-[#0F182C] bg-[#0F182C] text-white shadow-lg" : "border-slate-100 bg-white text-slate-500 hover:border-slate-200")}
                       >
-                         Cartão
+                        Cartão
                       </button>
                     </div>
+
+                    {rechargeParams.method === 'CREDIT_CARD' && (
+                      <div className="grid grid-cols-2 gap-3 animate-in fade-in slide-in-from-top-2 duration-300">
+                        <div className="col-span-2 space-y-1">
+                          <label className="text-[8px] font-black uppercase text-slate-400 px-1">Número do Cartão</label>
+                          <input
+                            type="text"
+                            placeholder="0000 0000 0000 0000"
+                            className="w-full p-3 rounded-xl border border-slate-200 text-[10px] font-black uppercase tracking-widest focus:border-[#0F182C] outline-none transition-all bg-slate-50/50"
+                            value={cardData.number}
+                            onChange={(e) => setCardData({ ...cardData, number: formatCardNumber(e.target.value) })}
+                          />
+                        </div>
+                        <div className="col-span-2 space-y-1">
+                          <label className="text-[8px] font-black uppercase text-slate-400 px-1">Nome no Cartão</label>
+                          <input
+                            type="text"
+                            placeholder="JOAO A SILVA"
+                            className="w-full p-3 rounded-xl border border-slate-200 text-[10px] font-black uppercase tracking-widest focus:border-[#0F182C] outline-none transition-all bg-slate-50/50"
+                            value={cardData.name}
+                            onChange={(e) => setCardData({ ...cardData, name: formatName(e.target.value) })}
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[8px] font-black uppercase text-slate-400 px-1">Expiração</label>
+                          <input
+                            type="text"
+                            placeholder="MM/AA"
+                            className="w-full p-3 rounded-xl border border-slate-200 text-[10px] font-black uppercase tracking-widest focus:border-[#0F182C] outline-none transition-all bg-slate-50/50"
+                            value={cardData.expiry}
+                            onChange={(e) => setCardData({ ...cardData, expiry: formatExpiry(e.target.value) })}
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[8px] font-black uppercase text-slate-400 px-1">CVV</label>
+                          <input
+                            type="text"
+                            placeholder="000"
+                            className="w-full p-3 rounded-xl border border-slate-200 text-[10px] font-black uppercase tracking-widest focus:border-[#0F182C] outline-none transition-all bg-slate-50/50"
+                            maxLength={4}
+                            value={cardData.cvv}
+                            onChange={(e) => setCardData({ ...cardData, cvv: e.target.value.replace(/\D/g, '') })}
+                          />
+                        </div>
+                        <div className="col-span-2 space-y-1">
+                          <label className="text-[8px] font-black uppercase text-slate-400 px-1">CPF / CNPJ</label>
+                          <input
+                            type="text"
+                            placeholder="000.000.000-00"
+                            className="w-full p-3 rounded-xl border border-slate-200 text-[10px] font-black uppercase tracking-widest focus:border-[#0F182C] outline-none transition-all bg-slate-50/50"
+                            value={userCpf}
+                            onChange={(e) => setUserCpf(formatCPFCNPJ(e.target.value))}
+                          />
+                        </div>
+                        <div className="col-span-2 space-y-1">
+                          <label className="text-[8px] font-black uppercase text-slate-400 px-1">WhatsApp</label>
+                          <input
+                            type="text"
+                            placeholder="(11) 99999-9999"
+                            className="w-full p-3 rounded-xl border border-slate-200 text-[10px] font-black uppercase tracking-widest focus:border-[#0F182C] outline-none transition-all bg-slate-50/50"
+                            value={phoneNumber}
+                            onChange={(e) => setPhoneNumber(formatPhone(e.target.value))}
+                          />
+                        </div>
+                      </div>
+                    )}
                   </div>
 
-                  <Button 
-                    onClick={handleRecharge} 
-                    disabled={isProcessingPayment}
-                    className="w-full h-12 rounded-xl bg-[#0F182C] text-white font-black uppercase tracking-widest text-[10px] shadow-lg hover:shadow-xl hover:scale-[1.01] active:scale-95 transition-all"
-                  >
-                    {isProcessingPayment ? <Loader2 className="w-5 h-5 animate-spin" /> : "Gerar Pagamento"}
-                  </Button>
+                  {!isProcessingPayment ? (
+                    <Button
+                      onClick={handleRecharge}
+                      disabled={rechargeParams.method === 'CREDIT_CARD' && (!cardData.number || !cardData.name || !cardData.expiry || !cardData.cvv || !userCpf || !phoneNumber)}
+                      className="w-full h-12 rounded-xl bg-[#0F182C] text-white font-black uppercase tracking-widest text-[10px] shadow-lg hover:shadow-xl hover:scale-[1.01] active:scale-95 transition-all"
+                    >
+                      Gerar Pagamento
+                    </Button>
+                  ) : (
+                    <div className="w-full h-12 rounded-xl bg-slate-100 flex items-center justify-center gap-3 animate-pulse">
+                      <Loader2 className="w-5 h-5 animate-spin text-blue-600" />
+                      <span className="text-[10px] font-black uppercase tracking-widest text-slate-500">Processando...</span>
+                    </div>
+                  )}
                 </>
               ) : (
                 <div className="space-y-4 animate-in fade-in zoom-in duration-300">
                   <div className="bg-slate-50 rounded-2xl p-4 border-2 border-[#0F182C] space-y-3 text-center relative overflow-hidden">
-                     <h3 className="font-black text-[#0F182C] uppercase tracking-tighter text-base">Pague via PIX</h3>
-                     
-                     <div className="w-40 h-40 mx-auto bg-white p-2 rounded-xl shadow-lg border border-slate-100">
-                        <img src={`data:image/png;base64,${pixQrCode.encodedImage}`} alt="QR Code PIX" className="w-full h-full object-contain" />
-                     </div>
+                    <h3 className="font-black text-[#0F182C] uppercase tracking-tighter text-base">Pague via PIX</h3>
 
-                     <div className="pt-1">
-                        <Button 
-                           onClick={() => { navigator.clipboard.writeText(pixQrCode.payload); toast({ title: "Copiado!", description: "Código PIX copiado." }) }} 
-                           variant="outline"
-                           className="w-full rounded-xl bg-white border border-slate-200 font-bold uppercase tracking-widest text-[9px] h-10 hover:border-[#0F182C]"
-                        >
-                           <Copy className="w-4 h-4 mr-2" /> Copiar Código
-                        </Button>
-                     </div>
+                    <div className="w-40 h-40 mx-auto bg-white p-2 rounded-xl shadow-lg border border-slate-100">
+                      <img src={`data:image/png;base64,${pixQrCode.encodedImage}`} alt="QR Code PIX" className="w-full h-full object-contain" />
+                    </div>
+
+                    {pixCountdown !== null && (
+                      <div className="space-y-1">
+                        <p className={`text-xs font-black uppercase tracking-widest ${pixCountdown < 15 ? 'text-red-500 animate-pulse' : 'text-[#0F182C]'}`}>
+                          Expira em: {Math.floor(pixCountdown / 60).toString().padStart(2, '0')}:{(pixCountdown % 60).toString().padStart(2, '0')}
+                        </p>
+                        <p className="text-[8px] text-slate-400 font-bold uppercase tracking-tight">
+                          Pague rápido para garantir sua recarga imediata
+                        </p>
+                      </div>
+                    )}
+
+                    <div className="pt-1">
+                      <Button
+                        onClick={() => { navigator.clipboard.writeText(pixQrCode.payload); toast({ title: "Copiado!", description: "Código PIX copiado." }) }}
+                        variant="outline"
+                        className="w-full rounded-xl bg-white border border-slate-200 font-bold uppercase tracking-widest text-[9px] h-10 hover:border-[#0F182C]"
+                      >
+                        <Copy className="w-4 h-4 mr-2" /> Copiar Código
+                      </Button>
+                    </div>
                   </div>
-                  <Button 
-                     disabled={isProcessingPayment}
-                     onClick={async () => {
-                         if (!currentPaymentId) return;
-                         setIsProcessingPayment(true);
-                         try {
-                           const res = await apiGet(`/api/asaas/check-payment/${currentPaymentId}`);
-                           await fetchCredits();
-                           if (res.added || res.processed) {
-                             setPixQrCode(null); 
-                             setShowNoCreditsDialog(false); 
-                             toast({ title: "Sucesso!", description: "Créditos adicionados com sucesso." });
-                           } else {
-                             toast({ title: "Aguardando...", description: `Status: ${res.status === 'PENDING' ? 'Pendente' : res.status}. Se já pagou, aguarde 30s.` });
-                           }
-                         } catch (err) {
-                           toast({ title: "Erro", description: "Falha ao verificar pagamento." });
-                         } finally {
-                           setIsProcessingPayment(false);
-                         }
-                     }} 
+                  <Button
+                    disabled={isProcessingPayment}
+                    onClick={async () => {
+                      if (!currentPaymentId) return;
+                      setIsProcessingPayment(true);
+                      try {
+                        const res = await apiGet(`/api/asaas/check-payment/${currentPaymentId}`);
+                        await fetchCredits();
+                        if (res.added || res.processed) {
+                          setPixQrCode(null);
+                          setShowNoCreditsDialog(false);
+                          toast({ title: "Sucesso!", description: "Créditos adicionados com sucesso." });
+                        } else {
+                          toast({ title: "Aguardando...", description: `Status: ${res.status === 'PENDING' ? 'Pendente' : res.status}. Se já pagou, aguarde 30s.` });
+                        }
+                      } catch (err) {
+                        toast({ title: "Erro", description: "Falha ao verificar pagamento." });
+                      } finally {
+                        setIsProcessingPayment(false);
+                      }
+                    }}
                     className="w-full h-11 rounded-xl bg-[#0F182C] text-white hover:bg-black font-black uppercase tracking-widest text-[9px]"
                   >
                     {isProcessingPayment ? <Loader2 className="w-4 h-4 animate-spin" /> : "Já realizei o pagamento"}
@@ -1078,34 +1210,34 @@ export default function GenerateImagePro() {
           <DialogContent className="max-w-xs rounded-3xl p-8 bg-white border-none shadow-2xl">
             <div className="space-y-4 text-center">
               <div className="w-16 h-16 bg-blue-50 rounded-[2rem] flex items-center justify-center text-blue-600 mb-2 border border-blue-100 mx-auto">
-                 <UserPlus className="w-8 h-8" />
+                <UserPlus className="w-8 h-8" />
               </div>
               <h3 className="font-black text-[#0F182C] uppercase tracking-tighter text-xl">Falta Pouco</h3>
               <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest leading-loose">
-                 Precisamos do seu CPF apenas para emitir a cobrança segura na instituição financeira.
+                Precisamos do seu CPF apenas para emitir a cobrança segura na instituição financeira.
               </p>
-              
+
               <div className="pt-2">
-                 <input 
-                    type="text" 
-                    placeholder="000.000.000-00" 
-                    className="w-full text-center p-4 rounded-xl border-2 border-slate-100 bg-slate-50 font-black text-lg focus:outline-none focus:border-[#0F182C] transition-all" 
-                    value={userCpf.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.$2.$3-$4")} 
-                    onChange={(e) => {
-                      const val = e.target.value.replace(/\D/g, '').slice(0, 11);
-                      setUserCpf(val);
-                    }} 
-                 />
+                <input
+                  type="text"
+                  placeholder="000.000.000-00"
+                  className="w-full text-center p-4 rounded-xl border-2 border-slate-100 bg-slate-50 font-black text-lg focus:outline-none focus:border-[#0F182C] transition-all"
+                  value={userCpf.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.$2.$3-$4")}
+                  onChange={(e) => {
+                    const val = e.target.value.replace(/\D/g, '').slice(0, 11);
+                    setUserCpf(val);
+                  }}
+                />
               </div>
 
               <div className="pt-2">
-                 <Button 
-                    onClick={() => { setShowCpfDialog(false); handleRecharge(); }} 
-                    disabled={userCpf.length < 11 || isProcessingPayment} 
-                    className="w-full h-14 rounded-xl bg-[#0F182C] text-white font-black uppercase tracking-widest text-[11px] shadow-lg hover:shadow-xl hover:scale-[1.02] active:scale-95 transition-all"
-                 >
-                    {isProcessingPayment ? <Loader2 className="w-5 h-5 animate-spin" /> : "Prosseguir Pagamento"}
-                 </Button>
+                <Button
+                  onClick={() => { setShowCpfDialog(false); handleRecharge(); }}
+                  disabled={userCpf.length < 11 || isProcessingPayment}
+                  className="w-full h-14 rounded-xl bg-[#0F182C] text-white font-black uppercase tracking-widest text-[11px] shadow-lg hover:shadow-xl hover:scale-[1.02] active:scale-95 transition-all"
+                >
+                  {isProcessingPayment ? <Loader2 className="w-5 h-5 animate-spin" /> : "Prosseguir Pagamento"}
+                </Button>
               </div>
             </div>
           </DialogContent>
@@ -1316,6 +1448,75 @@ export default function GenerateImagePro() {
           </div>
         )}
       </div>
+
+      <Dialog open={showHistoryModal} onOpenChange={setShowHistoryModal}>
+        <DialogContent className="max-w-4xl max-h-[90vh] overflow-hidden flex flex-col p-0 rounded-[2.5rem] bg-white border-none shadow-2xl">
+          <div className="p-8 border-b border-slate-50 flex items-center justify-between bg-slate-50/50">
+            <div>
+              <h2 className="text-xl font-black uppercase tracking-tight text-[#0F182C] flex items-center gap-3">
+                <FolderClosed className="w-6 h-6 text-blue-600" />
+                Minha Galeria
+              </h2>
+              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-1">Histórico de gerações profissionais</p>
+            </div>
+            <Button variant="ghost" onClick={() => setShowHistoryModal(false)} className="rounded-xl hover:bg-white"></Button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-8 scrollbar-hide">
+            {history.length === 0 && !historyLoading ? (
+              <div className="h-64 flex flex-col items-center justify-center text-center space-y-4">
+                <div className="w-20 h-20 bg-slate-50 rounded-full flex items-center justify-center">
+                  <Camera className="w-8 h-8 text-slate-200" />
+                </div>
+                <p className="text-xs font-black uppercase tracking-widest text-slate-300">Nenhuma imagem gerada ainda</p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
+                {history.map((item, i) => (
+                  <div key={item.id} className="group relative aspect-square rounded-3xl overflow-hidden bg-slate-50 border border-slate-100 hover:shadow-xl hover:shadow-blue-600/10 transition-all hover:-translate-y-1">
+                    <img src={item.image_url} className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110" alt="Geração" />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex flex-col justify-end p-4">
+                      <p className="text-[8px] font-black text-white uppercase tracking-widest mb-1 truncate">{item.mode}</p>
+                      <div className="flex gap-2">
+                        <Button 
+                          onClick={() => window.location.href = `/api/ia/download/${item.id}`} 
+                          className="h-8 flex-1 bg-white text-[#0F182C] hover:bg-blue-600 hover:text-white font-black text-[8px] uppercase tracking-tighter rounded-lg"
+                        >
+                          Baixar
+                        </Button>
+                        <Button
+                          onClick={() => window.open(`/assets/${item.id}`, '_blank')}
+                          className="h-8 w-8 bg-white/20 backdrop-blur-md text-white hover:bg-white hover:text-[#0F182C] rounded-lg p-0"
+                        >
+                          <Eye className="w-4 h-4" />
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+
+                {historyLoading && Array.from({ length: 4 }).map((_, i) => (
+                  <div key={`sk-${i}`} className="aspect-square rounded-3xl bg-slate-100 animate-pulse border border-slate-50 flex flex-col items-center justify-center gap-2">
+                    <Loader2 className="w-5 h-5 text-slate-200 animate-spin" />
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {hasMoreHistory && !historyLoading && (
+              <div className="mt-12 flex justify-center">
+                <Button
+                  onClick={() => fetchHistory()}
+                  variant="outline"
+                  className="px-10 h-12 rounded-2xl border-2 border-slate-100 font-black uppercase text-[10px] tracking-widest hover:border-blue-600 hover:text-blue-600 transition-all"
+                >
+                  Carregar mais imagens
+                </Button>
+              </div>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

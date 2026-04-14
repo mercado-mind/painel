@@ -39,6 +39,7 @@ import LandingPage from "./pages/LandingPage";
 import Faq from "./pages/Faq";
 import GenerateIA from "./pages/GenerateIA";
 import GenerateImagePro from "./pages/GenerateImagePro";
+import AssetView from "./pages/AssetView";
 
 const queryClient = new QueryClient();
 
@@ -56,6 +57,7 @@ const App = () => (
               <Route path="/faq" element={<Faq />} />
               <Route path="/gerate-ia" element={<GenerateIA />} />
               <Route path="/estudio-pro" element={<ProtectedRoute><GenerateImagePro /></ProtectedRoute>} />
+              <Route path="/assets/:id" element={<AssetView />} />
               <Route path="/login" element={<Login />} />
               <Route path="/forgot-password" element={<ForgotPassword />} />
               <Route path="/reset-password" element={<ResetPassword />} />

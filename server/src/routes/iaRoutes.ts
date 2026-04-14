@@ -12,6 +12,27 @@ const router = express.Router();
 
 // As chaves são carregadas no index.ts via env
 const openaiText = new OpenAI({ apiKey: process.env.OPENAI_KEY_TEXT });
+console.log("[IA Router] Carregando rotas de estúdio e galeria...");
+
+/**
+ * Endpoint para obter informações básicas de uma imagem do histórico
+ */
+router.get("/asset-info/:id", async (req, res) => {
+    try {
+        const { id } = req.params;
+        console.log(`[IA Router] Buscando info do asset: ${id}`);
+        const { data, error } = await supabase
+            .from('studio_pro_history')
+            .select('image_url')
+            .eq('id', id)
+            .single();
+
+        if (error || !data) return res.status(404).json({ error: "Imagem não encontrada" });
+        res.json(data);
+    } catch (error: any) {
+        res.status(500).json({ error: error.message });
+    }
+});
 const openaiImage = new OpenAI({ apiKey: process.env.OPENAI_KEY_IMAGE });
 const PHOTOROOM_KEY = process.env.PHOTOROOM_API_KEY || "sandbox_sk_pr_default_6f96dced58f3e76ea257d13f3033c4ced5337939";
 
@@ -387,31 +408,7 @@ router.post("/generate-images", async (req, res) => {
     }
 });
 
-router.get("/asset/:id", async (req, res) => {
-    try {
-        const { id } = req.params;
-        const { data: record, error } = await supabase
-            .from('studio_pro_history')
-            .select('image_url')
-            .eq('id', id)
-            .single();
 
-        if (error || !record) return res.status(404).send("Imagem não encontrada");
-
-        const response = await axios({
-            url: record.image_url,
-            method: 'GET',
-            responseType: 'stream'
-        });
-
-        res.setHeader('Content-Type', response.headers['content-type'] || 'image/png');
-        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-        response.data.pipe(res);
-    } catch (err: any) {
-        console.error("[AssetProxy] Erro:", err.message);
-        res.status(500).send("Erro ao processar imagem");
-    }
-});
 
 router.post("/save-history", authenticateUser as any, async (req: AuthenticatedRequest, res: any) => {
     try {
@@ -446,6 +443,69 @@ router.post("/save-history", authenticateUser as any, async (req: AuthenticatedR
     } catch (err: any) {
         console.error("Error saving manual history:", err);
         res.status(500).json({ error: err.message });
+    }
+});
+
+/**
+ * Busca o histórico de gerações paginado
+ */
+router.get("/studio-history", authenticateUser as any, async (req: AuthenticatedRequest, res) => {
+    try {
+        const userId = req.user?.id;
+        const page = parseInt(req.query.page as string) || 1;
+        const limit = parseInt(req.query.limit as string) || 12; // 12 por kit é um bom número visual
+        const offset = (page - 1) * limit;
+
+        if (!userId) return res.status(401).json({ error: "Não autorizado" });
+
+        const { data, error, count } = await supabase
+            .from('studio_pro_history')
+            .select('*', { count: 'exact' })
+            .eq('user_id', userId)
+            .order('created_at', { ascending: false })
+            .range(offset, offset + limit - 1);
+
+        if (error) throw error;
+
+        res.json({
+            history: data,
+            total: count,
+            page,
+            totalPages: Math.ceil((count || 0) / limit)
+        });
+    } catch (error: any) {
+        console.error("[History] Erro ao buscar histórico:", error.message);
+        res.status(500).json({ error: error.message });
+    }
+});
+
+
+/**
+ * Endpoint para download direto da imagem (Força o navegador a baixar em vez de abrir)
+ */
+router.get("/download/:id", async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { data: record, error } = await supabase
+            .from('studio_pro_history')
+            .select('image_url')
+            .eq('id', id)
+            .single();
+
+        if (error || !record) return res.status(404).send("Imagem não encontrada");
+
+        const response = await axios({
+            url: record.image_url,
+            method: 'GET',
+            responseType: 'stream'
+        });
+
+        res.setHeader('Content-Type', response.headers['content-type'] || 'image/png');
+        res.setHeader('Content-Disposition', `attachment; filename="EstudioPro_${id}.png"`);
+        response.data.pipe(res);
+    } catch (err: any) {
+        console.error("[Download] Erro:", err.message);
+        res.status(500).send("Erro ao processar download");
     }
 });
 
