@@ -40,7 +40,7 @@ export class MLAccountController {
 
                 query = supabase
                     .from('ml_tokens')
-                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao, refresh_fail_count')
+                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao, refresh_fail_count, extra_cost')
                     .in('owner_id', clientIds);
             } else if (roleData && (roleData.role === 'cliente' || roleData.role === 'cliente_saas' || roleData.role === 'cliente_white_label')) {
                 // Ao ser cliente, vê sua própria conta
@@ -50,13 +50,13 @@ export class MLAccountController {
                 
                 query = supabase
                     .from('ml_tokens')
-                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao, refresh_fail_count')
+                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao, refresh_fail_count, extra_cost')
                     .eq('owner_id', ownerId);
             } else {
                 // Fallback: carregar pela própria ID
                 query = supabase
                     .from('ml_tokens')
-                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao, refresh_fail_count')
+                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao, refresh_fail_count, extra_cost')
                     .eq('owner_id', userId);
             }
 
@@ -126,9 +126,15 @@ export class MLAccountController {
                 accounts: finalAccounts
             });
 
-        } catch (error: unknown) {
-            console.error("Erro ao buscar contas ML:", error);
-            return res.status(500).json({ error: "Erro ao buscar contas vinculadas" });
+        } catch (error: any) {
+            console.error("[MLAccounts] Erro ao buscar contas ML:", {
+                message: error?.message,
+                code: error?.code,
+                details: error?.details,
+                hint: error?.hint,
+                stack: error?.stack
+            });
+            return res.status(500).json({ error: "Erro ao buscar contas vinculadas", details: error?.message });
         }
     }
 
