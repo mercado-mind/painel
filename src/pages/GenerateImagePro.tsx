@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/components/ui/use-toast";
 import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
 import { Loader2, Sparkles, Wand2, Upload, RemoveFormatting, Send, ChevronRight, Check, Image as ImageIcon, Camera, Ghost, UserPlus, X, RefreshCw, Copy, ChevronDown, EyeOff, Eye, LayoutTemplate, Shirt, HelpCircle, FolderClosed, TriangleAlert } from "lucide-react";
 import { cn, formatCardNumber, formatExpiry, formatName, formatPhone, formatCPFCNPJ } from "@/lib/utils";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
@@ -56,6 +57,9 @@ export default function GenerateImagePro() {
 
   const [prompt, setPrompt] = useState("");
   const [productTitle, setProductTitle] = useState("");
+  const [productDescription, setProductDescription] = useState("");
+  const [copyPosition, setCopyPosition] = useState<"left" | "right">("right");
+  const [customCopies, setCustomCopies] = useState<any>(null);
   const [ghostPrompt, setGhostPrompt] = useState("");
   const [beautifyMode, setBeautifyMode] = useState<"ai.auto" | "ai.food" | "ai.car">("ai.auto");
   const [virtualModel, setVirtualModel] = useState({ pose: "random", scene: "random", model: "avery" });
@@ -72,7 +76,7 @@ export default function GenerateImagePro() {
   const [pixQrCode, setPixQrCode] = useState<{ encodedImage: string, payload: string, expirationDate: string } | null>(null);
   const [isProcessingPayment, setIsProcessingPayment] = useState(false);
   const [batchProgress, setBatchProgress] = useState<{ current: number, total: number } | null>(null);
-  const [generatedImages, setGeneratedImages] = useState<string[]>([]);
+  const [generatedImages, setGeneratedImages] = useState<(string | null)[]>([]);
   const [currentResultIndex, setCurrentResultIndex] = useState(0);
 
   const [showCpfDialog, setShowCpfDialog] = useState(false);
@@ -89,6 +93,9 @@ export default function GenerateImagePro() {
   const [historyPage, setHistoryPage] = useState(1);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [hasMoreHistory, setHasMoreHistory] = useState(true);
+
+  const [showRetryConfirm, setShowRetryConfirm] = useState(false);
+  const [retryIndex, setRetryIndex] = useState<number | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -430,7 +437,7 @@ export default function GenerateImagePro() {
             }
           } catch (err: any) {
             console.warn(`[Polling] Tentativa ${attempts}/${maxAttempts} falhou. Continuando...`, err.message);
-            
+
             // Se chegarmos no limite mesmo com erros, encerramos o giro do botão
             if (attempts >= maxAttempts) {
               clearInterval(checkInterval);
@@ -461,41 +468,16 @@ export default function GenerateImagePro() {
     }
   };
 
-  const marketingCopies: Record<number, {
-    type: "cards" | "callout" | "title_top" | "title_side";
-    title?: string;
-    subtitle?: string;
-    items?: { q: string, a: string, pos?: { x: number, y: number }, arrow?: "top-left" | "top-right" | "bottom-left" | "bottom-right" }[]
-  }> = {
-    2: {
-      type: "callout",
-      items: [
-        { q: "PROTEÇÃO TOTAL", a: "Bordas reforçadas contra quedas e impactos", pos: { x: 0.15, y: 0.25 } },
-        { q: "TOQUE SENSÍVEL", a: "Película cerâmica com alta resposta ao toque", pos: { x: 0.18, y: 0.75 } },
-        { q: "PRIVACIDADE 9D", a: "Bloqueia olhares laterais sem distorcer a tela", pos: { x: 0.85, y: 0.25 } },
-        { q: "CONEXÃO MAGSAFE", a: "Encaixe magnético perfeito e recarga eficiente", pos: { x: 0.82, y: 0.75 } }
-      ]
-    },
-    3: {
-      type: "cards",
-      items: [
-        { q: "Prático no dia a dia?", a: "Design focado em utilidade real" },
-        { q: "Fácil de guardar?", a: "Formato compacto e ergonômico" }
-      ]
-    },
-    4: {
-      type: "title_top",
-      title: "Design de Luxo,\nProteção Extrema",
-      subtitle: "O kit perfeito para quem não abre mão do estilo original. Transparência cristalina de alta resistência que valoriza cada detalhe do seu aparelho."
-    },
-    6: {
-      type: "title_side",
-      title: "SUA ESCOLHA IDEAL",
-      subtitle: "Imagine a segurança de uma proteção militar com a leveza que você merece. Tecnologia MagSafe integrada para máxima performance todos os dias."
-    }
+  const getOverlayConfig = (version: number) => {
+    if (version === 2) return { type: "callout" };
+    if (version === 3) return { type: "cards" };
+    if (version === 4) return { type: "title_top" };
+    if (version === 6) return { type: "title_side" };
+    return null;
   };
 
   const loadingSteps = [
+    "Gerando cópias estratégicas com IA...",
     "Analisando proporções do produto...",
     "Removendo elementos indesejados...",
     "Injetando iluminação de estúdio...",
@@ -504,10 +486,12 @@ export default function GenerateImagePro() {
     "Finalizando pós-produção profissional..."
   ];
 
-  const applyMarketingOverlaysToImage = async (base64: string, version: number, position: "left" | "right"): Promise<string> => {
+  const applyMarketingOverlaysToImage = async (base64: string, version: number, position: "left" | "right", copies?: any): Promise<string> => {
+    const copiesToUse = copies || customCopies;
+
     return new Promise((resolve) => {
-      const config = marketingCopies[version];
-      if (!config) return resolve(base64);
+      const config = getOverlayConfig(version);
+      if (!config || !copiesToUse) return resolve(base64);
 
       const img = new Image();
       img.crossOrigin = "anonymous";
@@ -517,87 +501,71 @@ export default function GenerateImagePro() {
         canvas.height = 1080;
         const ctx = canvas.getContext("2d");
         if (!ctx) return resolve(base64);
-
         ctx.drawImage(img, 0, 0, 1080, 1080);
 
-        if (config.type === "callout" && config.items) {
-          config.items.forEach((item, idx) => {
+        if (config.type === "callout") {
+          const arrows = copiesToUse?.arrows;
+          if (!arrows || !Array.isArray(arrows)) return resolve(base64);
+
+          // 📝 Título Elegante no Topo (Versão 2)
+          if (version === 2) {
             ctx.save();
-            ctx.fillStyle = "#111";
-
-            let tx, ty, subY1, subY2, pStart, pC1, pC2, pEnd;
-
-            // Coordenadas absolutas baseadas em canvas 1080x1080 (produto centro = 540x540)
-            if (idx === 0) { // Top-left
-              tx = 80; ty = 130;
-              subY1 = 175; subY2 = 210;
-              pStart = { x: 260, y: 235 }; // Abaixo do texto
-              pC1 = { x: 290, y: 280 };
-              pC2 = { x: 340, y: 340 };
-              pEnd = { x: 400, y: 400 }; // Aponta pro centro
-            } else if (idx === 1) { // Bottom-left
-              tx = 70; ty = 840;
-              subY1 = 885; subY2 = 920;
-              pStart = { x: 260, y: 780 }; // Acima do texto
-              pC1 = { x: 290, y: 740 };
-              pC2 = { x: 340, y: 700 };
-              pEnd = { x: 400, y: 660 };
-            } else if (idx === 2) { // Top-right
-              tx = 660; ty = 130;
-              subY1 = 175; subY2 = 210;
-              pStart = { x: 740, y: 235 }; // Abaixo do texto
-              pC1 = { x: 710, y: 280 };
-              pC2 = { x: 670, y: 340 };
-              pEnd = { x: 630, y: 400 };
-            } else { // Bottom-right
-              tx = 610; ty = 840;
-              subY1 = 885; subY2 = 920;
-              pStart = { x: 700, y: 780 }; // Acima do texto
-              pC1 = { x: 680, y: 740 };
-              pC2 = { x: 650, y: 700 };
-              pEnd = { x: 630, y: 660 };
-            }
-
-            // Draw Title
-            ctx.font = "900 42px Inter, sans-serif";
             ctx.textAlign = "left";
-            ctx.fillText(item.q, tx, ty);
+            ctx.fillStyle = "#1e293b";
+            ctx.font = "900 48px Inter, sans-serif";
+            ctx.shadowColor = "rgba(255,255,255,0.8)";
+            ctx.shadowBlur = 10;
+            const titleLines = productTitle.match(/.{1,40}(\s|$)/g) || [productTitle];
+            titleLines.slice(0, 2).forEach((line: string, i: number) => ctx.fillText(line.trim(), 80, 100 + (i * 55)));
+            ctx.restore();
+          }
 
-            // Draw Subtitle 
-            ctx.fillStyle = "#333";
-            ctx.font = "600 28px Inter, sans-serif";
+          arrows.forEach((copy: any, idx: number) => {
+            ctx.save();
+            
+            // Novos pontos para o layout "Produtos na Esquerda, Texto na Direita"
+            const textX = 660; // Coluna da direita para o texto
+            const textY = 220 + (idx * 210); // Espaçamento vertical entre callouts
+            
+            // Título do Benefício
+            ctx.fillStyle = "#1e293b";
+            ctx.font = "900 32px Inter, sans-serif";
+            ctx.textAlign = "left";
+            ctx.fillText(copy.q.toUpperCase(), textX, textY);
 
-            // Quebra manual de linha no espaço - simula quebra de texto
-            const parts = item.a.split(" ");
-            const mid = Math.ceil(parts.length / 2);
-            // Corrige se texto for curto não precisa de Y2
-            if (parts.length <= 4) {
-              ctx.fillText(item.a, tx, subY1);
-            } else {
-              ctx.fillText(parts.slice(0, mid).join(" "), tx, subY1);
-              ctx.fillText(parts.slice(mid).join(" "), tx, subY2);
-            }
+            // Descrição do Benefício
+            ctx.fillStyle = "#64748b";
+            ctx.font = "600 22px Inter, sans-serif";
+            const descLines = copy.a.match(/.{1,30}(\s|$)/g) || [copy.a];
+            descLines.slice(0, 2).forEach((line: string, i: number) => {
+              ctx.fillText(line.trim(), textX, textY + 35 + (i * 26));
+            });
 
-            // Draw Curved Arrow
-            ctx.strokeStyle = "#222";
-            ctx.lineWidth = 4;
+            // Seta Amarela Curvada (Estilo Imagem 2)
+            const arrowStartY = textY + 40;
+            const arrowStartX = textX - 20;
+            const arrowEndX = 480; // Apontando para o produto na esquerda
+            const arrowEndY = textY + 60;
+
+            ctx.strokeStyle = "#facc15"; // Amarelo vibrante
+            ctx.lineWidth = 5;
+            ctx.lineCap = "round";
             ctx.beginPath();
-            ctx.moveTo(pStart.x, pStart.y);
-            ctx.bezierCurveTo(pC1.x, pC1.y, pC2.x, pC2.y, pEnd.x, pEnd.y);
+            ctx.moveTo(arrowStartX, arrowStartY);
+            ctx.quadraticCurveTo(arrowStartX - 80, arrowStartY + 10, arrowEndX, arrowEndY);
             ctx.stroke();
 
-            // Arrow Head (Polygon)
-            const angle = Math.atan2(pEnd.y - pC2.y, pEnd.x - pC2.x);
-            const headLen = 22;
+            // Ponta da Seta
+            const angle = Math.atan2(arrowEndY - (arrowStartY + 10), arrowEndX - (arrowStartX - 80));
             ctx.save();
-            ctx.translate(pEnd.x, pEnd.y);
+            ctx.translate(arrowEndX, arrowEndY);
             ctx.rotate(angle);
             ctx.beginPath();
-            ctx.moveTo(3, 0); // slight offset to connect perfectly
-            ctx.lineTo(-headLen, -headLen / 2);
-            ctx.lineTo(-headLen, headLen / 2);
+            ctx.moveTo(0, 0);
+            ctx.lineTo(-15, -10);
+            ctx.lineTo(-15, 10);
             ctx.closePath();
-            ctx.fillStyle = "#222";
+            ctx.fillStyle = "#facc15";
             ctx.fill();
             ctx.restore();
 
@@ -607,60 +575,63 @@ export default function GenerateImagePro() {
         else if (config.type === "title_top") {
           ctx.save();
           ctx.textAlign = "center";
+          const title = copiesToUse?.headline_card4?.title;
+          const subtitle = copiesToUse?.headline_card4?.subtitle;
+          if (!title) return resolve(base64);
 
-          // Title (MEGA -> Ajustado)
           ctx.fillStyle = "#1e293b";
-          ctx.font = "900 82px Inter, sans-serif";
-          const lines = config.title?.split("\n") || [];
-          lines.forEach((line, i) => ctx.fillText(line, canvas.width / 2, 220 + (i * 90)));
+          ctx.font = "900 64px Inter, sans-serif";
+          const lines = title?.split("\\n") || title?.split("\n") || title?.match(/.{1,20}(\s|$)/g) || [];
+          lines.forEach((line: string, i: number) => ctx.fillText(line.trim(), canvas.width / 2, 180 + (i * 75)));
 
-          // Subtitle (BOLD -> Ajustado)
-          ctx.fillStyle = "#334155";
-          ctx.font = "600 32px Inter, sans-serif";
-          const subLines = config.subtitle?.match(/.{1,60}(\s|$)/g) || [];
-          subLines.forEach((line, i) => ctx.fillText(line.trim(), canvas.width / 2, 420 + (i * 45)));
+          ctx.fillStyle = "#475569";
+          ctx.font = "600 28px Inter, sans-serif";
+          const subtitleToUse = subtitle || "";
+          const subLines = subtitleToUse.match(/.{1,65}(\s|$)/g) || [];
+          subLines.forEach((line: string, i: number) => ctx.fillText(line.trim(), canvas.width / 2, 180 + (lines.length * 75) + 30 + (i * 40)));
           ctx.restore();
         }
         else if (config.type === "title_side") {
           ctx.save();
-          const isLeftText = position === "right"; // Se a imagem está na esq, texto na dir
-          const p = isLeftText ? 560 : 60;
+          const isLeftText = position === "right";
+          const p = isLeftText ? 560 : 70;
           ctx.textAlign = "left";
 
-          // Title (MEGA -> Ajustado)
-          ctx.fillStyle = "#1e293b";
-          ctx.font = "900 64px Inter, sans-serif";
-          // Wrap title manually if too long
-          const titleLines = config.title?.match(/.{1,15}(\s|$)/g) || [];
-          titleLines.forEach((line, i) => ctx.fillText(line.trim(), p, 320 + (i * 75)));
+          const title = copiesToUse?.headline_card6?.title;
+          const subtitle = copiesToUse?.headline_card6?.subtitle;
+          if (!title) return resolve(base64);
 
-          // Subtitle (BOLD -> Ajustado)
-          ctx.fillStyle = "#334155";
-          ctx.font = "600 30px Inter, sans-serif";
-          const subLines = config.subtitle?.match(/.{1,30}(\s|$)/g) || [];
-          subLines.forEach((line, i) => ctx.fillText(line.trim(), p, 460 + (i * 40)));
+          ctx.fillStyle = "#1e293b";
+          ctx.font = "900 52px Inter, sans-serif";
+          const titleLines = title?.split("\\n") || title?.split("\n") || title?.match(/.{1,18}(\s|$)/g) || [];
+          titleLines.forEach((line: string, i: number) => ctx.fillText(line.trim(), p, 320 + (i * 65)));
+
+          ctx.fillStyle = "#64748b";
+          ctx.font = "600 22px Inter, sans-serif";
+          const subLines = subtitle?.match(/.{1,38}(\s|$)/g) || [];
+          subLines.forEach((line: string, i: number) => ctx.fillText(line.trim(), p, 320 + (titleLines.length * 65) + 20 + (i * 32)));
           ctx.restore();
         }
-        // ... cards logic kept but font adjusted internally ...
-        else if (config.type === "cards" && config.items) {
-          const copies = config.items;
-          // ... (same as before but update font sizes)
+        // ... cards logic with wrapping ...
+        else if (config.type === "cards") {
+          const cards = copiesToUse?.cards;
+          if (!cards || !Array.isArray(cards)) return resolve(base64);
           const cardWidth = canvas.width * 0.45;
-          const cardHeight = canvas.height * 0.15;
-          const spacing = canvas.height * 0.03;
-          const startY = (canvas.height - (copies.length * (cardHeight + spacing))) / 2;
+          const cardHeight = cards.length > 2 ? canvas.height * 0.12 : canvas.height * 0.15;
+          const spacing = canvas.height * 0.02;
+          const startY = (canvas.height - (cards.length * (cardHeight + spacing))) / 2;
           const marginX = canvas.width * 0.05;
 
-          copies.forEach((copy, idx) => {
+          cards.forEach((copy, idx) => {
             const x = position === "left" ? marginX : canvas.width - cardWidth - marginX;
             const y = startY + idx * (cardHeight + spacing);
 
             ctx.save();
-            ctx.shadowColor = "rgba(0,0,0,0.15)";
-            ctx.shadowBlur = 40;
-            ctx.shadowOffsetY = 20;
-            ctx.fillStyle = "rgba(255, 255, 255, 0.95)";
-            const r = 40;
+            ctx.shadowColor = "rgba(0,0,0,0.1)";
+            ctx.shadowBlur = 30;
+            ctx.shadowOffsetY = 15;
+            ctx.fillStyle = "rgba(255, 255, 255, 0.98)";
+            const r = 30;
             ctx.beginPath();
             ctx.moveTo(x + r, y); ctx.lineTo(x + cardWidth - r, y);
             ctx.quadraticCurveTo(x + cardWidth, y, x + cardWidth, y + r);
@@ -674,14 +645,30 @@ export default function GenerateImagePro() {
             ctx.restore();
 
             ctx.fillStyle = "#1e293b";
-            ctx.font = `900 36px Inter, sans-serif`;
-            ctx.fillText(copy.q.toUpperCase(), x + 40, y + cardHeight * 0.42);
+            ctx.font = `900 ${cards.length > 2 ? '24px' : '32px'} Inter, sans-serif`;
+            const qHeader = copy.q.toUpperCase();
+            ctx.fillText(qHeader, x + 40, y + cardHeight * 0.38);
 
             ctx.fillStyle = "#64748b";
-            ctx.font = `600 30px Inter, sans-serif`;
-            ctx.fillText(copy.a, x + 110, y + cardHeight * 0.72);
+            ctx.font = `600 ${cards.length > 2 ? '18px' : '24px'} Inter, sans-serif`;
+            const maxWidth = cardWidth - 150;
+            const words = copy.a.split(" ");
+            let line = "";
+            let lineY = y + cardHeight * 0.62;
 
-            // Icon green
+            for (let n = 0; n < words.length; n++) {
+              const testLine = line + words[n] + " ";
+              const metrics = ctx.measureText(testLine);
+              if (metrics.width > maxWidth && n > 0) {
+                ctx.fillText(line.trim(), x + 110, lineY);
+                line = words[n] + " ";
+                lineY += cards.length > 2 ? 22 : 28;
+              } else {
+                line = testLine;
+              }
+            }
+            ctx.fillText(line.trim(), x + 110, lineY);
+
             ctx.fillStyle = "#22c55e";
             ctx.beginPath(); ctx.arc(x + 65, y + cardHeight * 0.65, 20, 0, Math.PI * 2); ctx.fill();
             ctx.strokeStyle = "white"; ctx.lineWidth = 4;
@@ -726,8 +713,9 @@ export default function GenerateImagePro() {
         const ctx = canvas.getContext("2d");
         if (!ctx) return resolve(base64);
 
-        // Limpa com transparência para não confundir o recorte da IA
-        ctx.clearRect(0, 0, targetSize, targetSize);
+        // Preenche com BRANCO em vez de transparente para evitar bordas pretas na IA
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fillRect(0, 0, targetSize, targetSize);
 
         // Calcula a nova proporção sem esticar (Object Fit: Contain)
         const scale = Math.min(targetSize / img.width, targetSize / img.height);
@@ -738,7 +726,7 @@ export default function GenerateImagePro() {
 
         ctx.drawImage(img, dx, dy, w, h);
 
-        // Exporta como PNG para manter a transparência nativa, caso exista
+        // Exporta como PNG (Qualidade Max)
         resolve(canvas.toDataURL("image/png", 1.0));
       };
       img.src = base64;
@@ -794,50 +782,81 @@ export default function GenerateImagePro() {
           return setShowNoCreditsDialog(true);
         }
 
+        // Antes de tudo, gera as copys inteligentes se o título e descrição estiverem presentes
+        let currentCopies = customCopies;
+        try {
+          const copiesData = await apiPost("/api/ia/marketing-copies", {
+            title: productTitle,
+            description: productDescription
+          });
+          setCustomCopies(copiesData);
+          currentCopies = copiesData;
+        } catch (err) {
+          console.warn("Falah ao gerar copys inteligentes, usando padrão.", err);
+        }
+
         // Antes de enviar para API, ajeita as proporções da imagem p/ quadrado (E-Commerce Standard)
         const squareBase64 = await makeSquareImage(originalImage, 1080);
 
+        // 4. Inicia loop de geração com feedback em tempo real
         setBatchProgress({ current: 0, total: 6 });
-        const results: string[] = [];
+        const results: (string | null)[] = new Array(6).fill(null);
+        setGeneratedImages([...results]); // Reseta o grid visual
+        setLoading(false); // Remove overlay de carregamento global
+        setActiveStep(3); // Vai para a galeria de resultados IMEDIATAMENTE
 
         for (let i = 1; i <= 6; i++) {
-          setBatchProgress({ current: i, total: 6 });
-          const versionOptions = { ...options, productTitle, version: i };
+          try {
+            setBatchProgress({ current: i, total: 6 });
+            const vPadding = i === 1 ? "0" : "0.05";
+            const versionOptions = { ...options, productTitle, version: i, padding: vPadding };
 
-          // 1. Gera a imagem base a partir do png quadrado, prevenindo achatamento
-          const data = await apiPost("/api/ia/studio-processor", {
-            imageBase64: squareBase64,
-            options: versionOptions,
-            mode,
-            skipHistory: true
-          });
+            const data = await apiPost("/api/ia/studio-processor", {
+              imageBase64: squareBase64,
+              options: versionOptions,
+              mode,
+              skipHistory: true
+            });
 
-          let finalImage = data.imageBase64;
+            if (!data.imageBase64) throw new Error("Sem imagem");
 
-          // 2. Aplica as Copys (Baking)
-          if (marketingCopies[i]) {
-            finalImage = await applyMarketingOverlaysToImage(data.imageBase64, i, copyPosition);
-          }
+            let finalImage = data.imageBase64;
 
-          // 3. Salva no histórico a imagem final (com copys)
-          await apiPost("/api/ia/save-history", {
-            imageBase64: finalImage,
-            mode: "converting",
-            prompt: `Kit Conversão - Foto ${i}: ${productTitle}`,
-            options: versionOptions
-          });
+            if (getOverlayConfig(i)) {
+              try {
+                finalImage = await applyMarketingOverlaysToImage(data.imageBase64, i, copyPosition, currentCopies);
+              } catch {}
+            }
 
-          results.push(finalImage);
-          if (data.credits) {
-            setCredits({ free_balance: data.credits.free, paid_balance: data.credits.paid });
+            try {
+              await apiPost("/api/ia/save-history", {
+                imageBase64: finalImage,
+                mode: "converting",
+                prompt: `Kit Conversão - Foto ${i}: ${productTitle}`,
+                options: versionOptions
+              });
+            } catch {}
+
+            results[i-1] = finalImage;
+            setGeneratedImages([...results]); // Atualiza o grid em tempo real
+            
+            if (data.credits) {
+              setCredits({ free_balance: data.credits.free, paid_balance: data.credits.paid });
+            }
+            await new Promise(r => setTimeout(r, 400));
+          } catch (itemErr: any) {
+            console.error(`Falha imagem ${i}:`, itemErr.message);
+            results[i-1] = "FAILED"; // Marca como falho explicitamente
+            setGeneratedImages([...results]);
           }
         }
 
-        setGeneratedImages(results);
-        setProcessedImage(results[0]);
-        setCurrentResultIndex(0);
         setBatchProgress(null);
-        setActiveStep(3);
+        const firstValid = results.findIndex(r => r !== null && r !== "FAILED");
+        if (firstValid !== -1) {
+          setProcessedImage(results[firstValid]);
+          setCurrentResultIndex(firstValid);
+        }
       } else {
         if (totalCredits < 200) {
           setLoading(false);
@@ -865,6 +884,125 @@ export default function GenerateImagePro() {
     }
   };
 
+  const retrySingleImage = async (index: number) => {
+    if (!originalImage) return;
+    const version = index + 1;
+    setLoading(true);
+    setShowRetryConfirm(false);
+
+    try {
+      const squareBase64 = await makeSquareImage(originalImage, 1080);
+      const vPadding = version === 1 ? "0" : "0.05";
+      const optionsBase: any = { padding: vPadding, scaling: "fit", horizontalAlignment: "center", verticalAlignment: "center", referenceBox: "originalImage" };
+      const versionOptions = { ...optionsBase, productTitle, version };
+
+      const data = await apiPost("/api/ia/studio-processor", {
+        imageBase64: squareBase64,
+        options: versionOptions,
+        mode: "converting",
+        skipHistory: true
+      });
+
+      if (data.imageBase64) {
+        let finalImage = data.imageBase64;
+        if (getOverlayConfig(version)) {
+          try {
+            finalImage = await applyMarketingOverlaysToImage(data.imageBase64, version, copyPosition, customCopies);
+          } catch {}
+        }
+
+        try {
+          await apiPost("/api/ia/save-history", {
+            imageBase64: finalImage,
+            mode: "converting",
+            prompt: `Kit Conversão - Foto ${version} (Retry Prompt): ${productTitle}`,
+            options: versionOptions
+          });
+        } catch {}
+
+        const newResults = [...generatedImages];
+        newResults[index] = finalImage;
+        setGeneratedImages(newResults);
+        setProcessedImage(finalImage);
+        setCurrentResultIndex(index);
+
+        if (data.credits) {
+          setCredits({ free_balance: data.credits.free, paid_balance: data.credits.paid });
+        }
+        toast({ title: "Sucesso!", description: `Foto ${version} recuperada.` });
+      }
+    } catch (err: any) {
+      toast({ title: "Erro no Retry", description: err.message, variant: "destructive" });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRetryFailed = async () => {
+    if (mode !== "converting" || !originalImage) return;
+    
+    setLoading(true);
+    const results = [...generatedImages];
+    const totalToRetry = results.filter(r => r === null).length;
+    let currentRetry = 0;
+
+    try {
+      const squareBase64 = await makeSquareImage(originalImage, 1080);
+      const optionsBase: any = { padding: "0.15", scaling: "fit", horizontalAlignment: "center", verticalAlignment: "center", referenceBox: "originalImage" };
+
+      for (let i = 1; i <= 6; i++) {
+        if (results[i - 1] === null) {
+          currentRetry++;
+          setBatchProgress({ current: currentRetry, total: totalToRetry });
+          
+          try {
+            const versionOptions = { ...optionsBase, productTitle, version: i };
+            const data = await apiPost("/api/ia/studio-processor", {
+              imageBase64: squareBase64,
+              options: versionOptions,
+              mode: "converting",
+              skipHistory: true
+            });
+
+            if (data.imageBase64) {
+              let finalImage = data.imageBase64;
+              if (getOverlayConfig(i)) {
+                try {
+                  finalImage = await applyMarketingOverlaysToImage(data.imageBase64, i, copyPosition);
+                } catch {}
+              }
+
+              try {
+                await apiPost("/api/ia/save-history", {
+                  imageBase64: finalImage,
+                  mode: "converting",
+                  prompt: `Kit Conversão - Foto ${i} (Retry): ${productTitle}`,
+                  options: versionOptions
+                });
+              } catch {}
+
+              results[i - 1] = finalImage;
+              setGeneratedImages([...results]); // Update UI incrementally
+              setProcessedImage(finalImage);
+              setCurrentResultIndex(i-1);
+
+              if (data.credits) {
+                setCredits({ free_balance: data.credits.free, paid_balance: data.credits.paid });
+              }
+            }
+          } catch (err: any) {
+            console.error(`Retry failed for image ${i}:`, err.message);
+          }
+        }
+      }
+    } catch (err) {
+      toast({ title: "ERRO", description: "Falha ao processar tentativa de recuperação.", variant: "destructive" });
+    } finally {
+      setLoading(false);
+      setBatchProgress(null);
+    }
+  };
+
   const helpContent: Record<Mode, { title: string, explanation: string }> = {
     edit: { title: "Editar com IA", explanation: "Esta ferramenta permite que você refine fotos reais através de comandos de texto. Você pode pedir para mudar o ângulo da câmera, ajustar a iluminação para 'luz matinal' ou até mesmo trocar o cenário mantendo o produto intacto. É ideal para transformar fotos amadoras em produções profissionais de estúdio." },
     ghost: { title: "Manequim Fantasma", explanation: "O efeito de Manequim Fantasma ou 'Ghost Mannequin' remove o manequim físico da foto, deixando apenas o formato 3D da roupa. Isso dá profundidade e um aspecto profissional à sua peça, destacando o caimento sem distrações." },
@@ -877,7 +1015,6 @@ export default function GenerateImagePro() {
     text_removal: { title: "Remover Texto", explanation: "Limpe suas imagens removendo marcas d'água, logotipos ou qualquer texto indesejado. A IA preenche o espaço de forma inteligente, mantendo a textura original da superfície." }
   };
 
-  const [copyPosition, setCopyPosition] = useState<"left" | "right">("right");
 
   return (
     <div className="flex-1 flex flex-col animate-in fade-in duration-500">
@@ -1250,6 +1387,37 @@ export default function GenerateImagePro() {
           </DialogContent>
         </Dialog>
 
+        <Dialog open={showRetryConfirm} onOpenChange={setShowRetryConfirm}>
+          <DialogContent className="max-w-xs rounded-3xl p-8 bg-white border-none shadow-2xl">
+            <div className="space-y-4 text-center">
+              <div className="w-16 h-16 bg-blue-50 rounded-[2rem] flex items-center justify-center text-blue-600 mb-2 border border-blue-100 mx-auto">
+                <RefreshCw className="w-8 h-8" />
+              </div>
+              <h3 className="font-black text-[#0F182C] uppercase tracking-tighter text-xl">Gerar Novamente?</h3>
+              <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest leading-loose">
+                Esta foto não foi gerada anteriormente, por isso não houve cobrança. <br/>
+                <span className="text-blue-600">Custo: 200 Créditos</span> (Valor normal da foto).
+              </p>
+
+              <div className="pt-4 flex flex-col gap-2">
+                <Button
+                  onClick={() => retryIndex !== null && retrySingleImage(retryIndex)}
+                  className="w-full h-14 rounded-xl bg-[#0F182C] text-white font-black uppercase tracking-widest text-[11px] shadow-lg hover:shadow-xl transition-all"
+                >
+                  Confirmar e Gerar
+                </Button>
+                <Button
+                  variant="ghost"
+                  onClick={() => setShowRetryConfirm(false)}
+                  className="w-full h-10 text-[10px] font-bold uppercase text-slate-400"
+                >
+                  Agora não
+                </Button>
+              </div>
+            </div>
+          </DialogContent>
+        </Dialog>
+
         {activeStep === 2 && (
           <div className="max-w-6xl mx-auto space-y-8 animate-in fade-in slide-in-from-top-4 duration-700">
             <Button variant="ghost" onClick={() => { setActiveStep(1); setOriginalImage(null); setBgType(null); }} className="flex items-center gap-2 text-slate-400 font-black uppercase text-[10px] tracking-widest hover:text-[#0F182C] group"><div className="w-6 h-6 rounded-full bg-slate-100 flex items-center justify-center group-hover:bg-primary group-hover:text-white transition-all">←</div>Voltar para Opções</Button>
@@ -1354,20 +1522,35 @@ export default function GenerateImagePro() {
                           </div>
                         )}
                         {mode === "converting" && (
-                          <div className="space-y-6 animate-in fade-in duration-500">
-                            <div className="flex flex-col items-center text-center gap-2"><label className="text-[10px] font-black uppercase tracking-[4px] text-slate-400">Dados da Conversão</label></div>
-                            <div className="p-6 bg-slate-50 border border-slate-100 rounded-[2rem] space-y-4">
-                              <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block">Título do Produto (Opcional)</label>
-                              <Textarea
-                                placeholder="Ex: Tênis Esportivo (Pode deixar em branco)..."
+                          <div className="space-y-4 animate-in fade-in duration-500 max-w-sm mx-auto">
+                            <div className="space-y-2 text-center">
+                              <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest pl-1 mb-2 block">Título do Anúncio</label>
+                              <Input
                                 value={productTitle}
                                 onChange={(e) => setProductTitle(e.target.value)}
-                                className="min-h-32 text-center text-sm font-bold bg-white border-none rounded-2xl shadow-sm focus-visible:ring-1 focus-visible:ring-primary"
+                                placeholder="Ex: iPhone 15 Pro Max 256GB"
+                                className="h-12 rounded-2xl border-2 border-slate-100 focus:border-blue-600 transition-all font-bold px-5 text-center"
                               />
-                              <p className="text-[10px] text-slate-400 font-medium leading-relaxed italic text-center">
-                                * Serão geradas 6 fotos estratégicas baseadas neste título. Custo: 1.200 créditos.
-                              </p>
                             </div>
+                            <div className="space-y-2 text-center">
+                              <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest pl-1 mb-2 block">Descrição / Benefícios</label>
+                              <textarea
+                                value={productDescription}
+                                onChange={(e) => setProductDescription(e.target.value)}
+                                placeholder="Fale sobre diferenciais e vantagens..."
+                                className="w-full h-24 p-5 rounded-2xl border-2 border-slate-100 focus:border-blue-600 transition-all font-bold text-sm resize-none scrollbar-hide text-center"
+                              />
+                            </div>
+                            <div className="pt-2">
+                              <label className="text-[10px] font-black uppercase text-slate-400 tracking-widest pl-1 mb-3 block text-center">Posição das Copys</label>
+                              <div className="flex gap-2 p-1 bg-slate-50 rounded-2xl border border-slate-100/50 max-w-[200px] mx-auto">
+                                <button onClick={() => setCopyPosition("right")} className={cn("flex-1 h-9 rounded-xl text-[10px] font-black uppercase transition-all", copyPosition === "right" ? "bg-white shadow-sm text-blue-600 border border-slate-100" : "text-slate-400 hover:text-slate-600")}>Direita</button>
+                                <button onClick={() => setCopyPosition("left")} className={cn("flex-1 h-9 rounded-xl text-[10px] font-black uppercase transition-all", copyPosition === "left" ? "bg-white shadow-sm text-blue-600 border border-slate-100" : "text-slate-400 hover:text-slate-600")}>Esquerda</button>
+                              </div>
+                            </div>
+                            <p className="text-[9px] text-slate-400 font-medium leading-relaxed italic text-center pt-2">
+                              * Serão geradas 6 fotos estratégicas com copies inteligentes geradas por IA. Custo: 1.200 créditos.
+                            </p>
                           </div>
                         )}
                         {(mode === "edit" || mode === "ghost" || mode === "ai_background") && (
@@ -1419,19 +1602,37 @@ export default function GenerateImagePro() {
                 <div className="mt-12 border-t border-slate-100/50 pt-10">
                   <div className="flex flex-col items-center mb-8">
                     <h4 className="text-[10px] font-black uppercase tracking-[6px] text-slate-400 mb-2">Kit de Alta Conversão</h4>
-                    <p className="text-[9px] font-bold text-blue-600 uppercase tracking-widest">{generatedImages.length} Fotos Estratégicas</p>
+                    <p className="text-[9px] font-bold text-blue-600 uppercase tracking-widest">{generatedImages.filter(img => img !== null).length} de 6 Fotos Geradas</p>
                   </div>
                   <div className="grid grid-cols-3 sm:grid-cols-6 gap-4">
                     {generatedImages.map((img, i) => (
                       <div
                         key={i}
-                        onClick={() => setCurrentResultIndex(i)}
+                        onClick={() => {
+                          if (img) {
+                            setCurrentResultIndex(i);
+                          } else {
+                            setRetryIndex(i);
+                            setShowRetryConfirm(true);
+                          }
+                        }}
                         className={cn(
-                          "aspect-square rounded-[1.5rem] overflow-hidden cursor-pointer border-2 transition-all relative group shadow-sm hover:scale-105",
-                          currentResultIndex === i ? "border-blue-600 ring-8 ring-blue-50/50" : "border-white opacity-50 hover:opacity-100 grayscale hover:grayscale-0"
+                          "aspect-square rounded-[1.5rem] overflow-hidden cursor-pointer border-2 transition-all relative group shadow-sm hover:scale-105 flex flex-col items-center justify-center",
+                          currentResultIndex === i ? "border-blue-600 ring-8 ring-blue-50/50" : "border-white opacity-50 hover:opacity-100 grayscale hover:grayscale-0",
+                          !img && "bg-slate-100 border-dashed border-slate-300 opacity-100 grayscale-0"
                         )}
                       >
-                        <SmartImage src={img} alt={`Resultado ${i + 1}`} />
+                         {img && img !== "FAILED" ? (
+                          <SmartImage src={img} alt={`Resultado ${i + 1}`} />
+                        ) : (
+                          <div className="flex flex-col items-center gap-2 text-slate-400">
+                             {img === "FAILED" ? (
+                               <><TriangleAlert className="w-5 h-5 text-red-400" /><span className="text-[8px] font-black uppercase text-red-500">Falhou</span></>
+                             ) : (
+                               <><Loader2 className="w-6 h-6 animate-spin text-blue-600" /><span className="text-[8px] font-black uppercase text-blue-600">Gerando...</span></>
+                             )}
+                          </div>
+                        )}
                         <div className="absolute top-2 right-2 bg-white rounded-full w-5 h-5 flex items-center justify-center shadow-lg transform scale-0 group-hover:scale-100 transition-transform">
                           <span className="text-[8px] font-black text-blue-600">{i + 1}</span>
                         </div>
@@ -1466,7 +1667,7 @@ export default function GenerateImagePro() {
               </h2>
               <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-1">Histórico de gerações profissionais</p>
             </div>
-            <Button variant="ghost" onClick={() => setShowHistoryModal(false)} className="rounded-xl hover:bg-white"></Button>
+            <Button variant="ghost" onClick={() => setShowHistoryModal(false)}></Button>
           </div>
 
           <div className="flex-1 overflow-y-auto p-8 scrollbar-hide">
@@ -1485,8 +1686,8 @@ export default function GenerateImagePro() {
                     <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex flex-col justify-end p-4">
                       <p className="text-[8px] font-black text-white uppercase tracking-widest mb-1 truncate">{item.mode}</p>
                       <div className="flex gap-2">
-                        <Button 
-                          onClick={() => window.location.href = `/api/ia/download/${item.id}`} 
+                        <Button
+                          onClick={() => window.location.href = `/api/ia/download/${item.id}`}
                           className="h-8 flex-1 bg-white text-[#0F182C] hover:bg-blue-600 hover:text-white font-black text-[8px] uppercase tracking-tighter rounded-lg"
                         >
                           Baixar

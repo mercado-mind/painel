@@ -43,7 +43,7 @@ const PHOTOROOM_KEY = process.env.PHOTOROOM_API_KEY || "sandbox_sk_pr_default_6f
  */
 const photoroomLimiter = new Bottleneck({
     minTime: 1100,
-    maxConcurrent: 1 // Processamento sequencial para garantir ordem e evitar 429
+    maxConcurrent: 1 // Revertido para 1 para maior estabilidade conforme solicitado
 });
 
 // Log de status da fila
@@ -55,14 +55,93 @@ photoroomLimiter.on("queued", () => {
 });
 
 /**
+ * Gera copys estratégicas via OpenAI para o Kit de Conversão
+ */
+router.post("/marketing-copies", async (req, res) => {
+    try {
+        const { title, description } = req.body;
+        if (!title) return res.status(400).json({ error: "Título é obrigatório" });
+
+        const systemPrompt = `Você é um copywriter de alto nível especialista em E-commerceSua missão é gerar textos estratégicos para um kit de 6 fotos de alta conversão.
+Siga estas diretrizes do Guia de Design MM:
+- Use linguagem visual técnica, clara e precisa.
+- Foco em branding, copywriting e design de conversão.
+- Estética moderna e legibilidade são prioridade.
+- Ordem do Kit: 1.Capa, 2.Benefícios (Callouts), 3.Objeções, 4.Banner Coringa, 5.Lifestyle, 6.Conexão.
+
+IMPORTANTE: Responda APENAS com um objeto JSON puro, SEM markdown, em PORTUGUÊS (Brasil). Nunca use inglês.
+Siga exatamente esta estrutura:
+{
+  "arrows": [
+    {"q": "TITULO BENEFÍCIO 1", "a": "Descrição curta e persuasiva"},
+    {"q": "TITULO BENEFÍCIO 2", "a": "Descrição curta"},
+    {"q": "TITULO BENEFÍCIO 3", "a": "Descrição curta"},
+    {"q": "TITULO BENEFÍCIO 4", "a": "Descrição curta"}
+  ],
+  "cards": [
+    {"q": "Pergunta curta?", "a": "Resposta persuasiva"},
+    {"q": "Pergunta curta?", "a": "Resposta persuasiva"}
+  ],
+  "headline_card4": {
+    "title": "Headline Principal\\nCurta",
+    "subtitle": "Subtítulo engajador"
+  },
+  "headline_card6": {
+    "title": "Última Chamada",
+    "subtitle": "Argumento final"
+  }
+}
+
+Use o Título: ${title}
+Use a Descrição: ${description || "Produto premium de alta qualidade"}`;
+
+        const completion = await openaiText.chat.completions.create({
+            model: "gpt-4o-mini",
+            messages: [
+                { role: "system", content: systemPrompt }
+            ],
+            temperature: 0.7,
+            response_format: { type: "json_object" }
+        });
+
+        const content = completion.choices[0].message?.content || "{}";
+        // Limpeza de possíveis backticks do markdown que o GPT pode incluir
+        const cleanContent = content.replace(/```json\n?|```/g, "").trim();
+        const parsedContent = JSON.parse(cleanContent);
+
+        // 📝 LOG DE GERAÇÃO DE COPIES
+        await supabase.from('system_logs').insert({
+            level: 'info',
+            message: `Copies inteligentes geradas para: ${title.slice(0, 50)}`,
+            context: { title, action: 'marketing_copies_generation' }
+        });
+
+        res.json(parsedContent);
+    } catch (error: any) {
+        console.error("[OpenAI] Erro ao gerar copy:", error.message);
+        
+        await supabase.from('system_logs').insert({
+            level: 'error',
+            message: `Erro ao gerar copies inteligentes: ${error.message}`,
+            context: { title: req.body.title, error: error.message }
+        });
+
+        res.status(500).json({ error: "Erro ao gerar copies inteligentes" });
+    }
+});
+
+/**
  * Engine do Estúdio Pro (Proxy Discreto com Fila e Histórico)
  */
 router.post("/studio-processor", authenticateUser as any, async (req: AuthenticatedRequest, res) => {
+    const userId = req.user?.id;
+    if (!userId) return res.status(401).json({ error: "Não autorizado" });
+
+    let ownerId = userId;
+    let userName = 'Usuário';
+
     try {
         const { imageBase64, options = {}, mode = "unknown", skipHistory } = req.body;
-        const userId = req.user?.id;
-
-        if (!userId) return res.status(401).json({ error: "Não autorizado" });
 
         // VERIFICAÇÃO DE CRÉDITOS
         const { data: credits, error: creditError } = await supabase
@@ -85,6 +164,18 @@ router.post("/studio-processor", authenticateUser as any, async (req: Authentica
             return res.status(400).json({ error: "Imagem ausente" });
         }
 
+        // Buscar dados do usuário para logs
+        const { data: profileData } = await supabase
+            .from('user_roles')
+            .select('user_name, linked_owner_id')
+            .eq('user_id', userId)
+            .single();
+
+        if (profileData) {
+            userName = profileData.user_name || 'Usuário';
+            ownerId = profileData.linked_owner_id || userId;
+        }
+
         // Enfileira a tarefa globalmente
         const resultB64 = await photoroomLimiter.schedule(async () => {
             console.log("[Photoroom] Iniciando processamento de imagem enfileirada...");
@@ -101,33 +192,33 @@ router.post("/studio-processor", authenticateUser as any, async (req: Authentica
                 const title = options.productTitle || "Produto";
                 const version = Number(options.version) || 1;
                 const seed = Math.floor(Math.random() * 1000000000);
-                
+
                 // Agora todas as versões utilizam editWithAI para respeitar a composição pedida nos prompts
                 options['editWithAI.mode'] = 'ai.auto';
                 options['editWithAI.seed'] = seed;
                 options['removeBackground'] = false;
 
-                switch(version) {
+                switch (version) {
                     case 1: // Foto de Capa
                         options['editWithAI.prompt'] = `Create a clean and professional e-commerce product image. Product title: ${title}. Present the product alone, without any environment or context. Place the product centered on a pure white background (#FFFFFF). Ensure the product is fully visible, large, and occupies most of the frame. Use studio lighting with soft shadows for grounding. Keep the image extremely sharp, minimal, and distraction-free. Do not include any props, environment, or human presence. Do not include any text, labels, logos, captions, or graphic elements.`;
                         break;
-                        
-                    case 2: // Benefício (Espaçamento Global para Setas)
-                        options['editWithAI.prompt'] = `Create a clean and professional product image designed for e-commerce callouts. Product title: ${title}. High-quality COMPLETE WIDE SHOT. Scale down the product so it is smaller and placed perfectly in the center. There must be massive clean space on all four sides (top, bottom, left, right). Do not crop, cut, or zoom in on the product. The product must be 100% visible and grounded on a surface. Use a soft, natural, and continuous background environment. The transitions between the surface and the background must be seamless. No human presence. No text or logos.`;
+
+                    case 2: // Benefício (Product Left, Text Right)
+                        options['editWithAI.prompt'] = `Create a clean and professional product image for e-commerce. Product title: ${title}. Place the product on the LEFT side of the frame, fully visible. Ensure there is massive clean, empty space on the RIGHT side of the image for text callouts. High-quality WIDE SHOT. Solid neutral or soft gradient background. Studio lighting, sharp focus. No text or logos.`;
                         break;
-                        
+
                     case 3: // Quebra de Objeção (Mantido)
                         options['editWithAI.prompt'] = `Create a realistic product image that demonstrates practical real-life usage. Product title: ${title}. Analyze the product title to understand its function. Place the product on the LEFT side of the image in a functional environment. Design the composition so that the RIGHT side is intentionally clean and empty for future text placement. The empty space must be part of the natural environment (such as a wall, surface, or softly blurred background), not artificial blank space. Position the product on the left, occupying around 40–60% of the image. Apply shallow depth of field with a soft blurred background. Keep the product sharp and well-lit. Human presence is optional. No text or logos.`;
                         break;
-                        
+
                     case 4: // Banner Coringa (Top Copy - Product at Bottom)
                         options['editWithAI.prompt'] = `Create a premium product marketing image. Product title: ${title}. High-quality wide shot. Place the product at the BOTTOM of the frame, fully visible and naturally resting on a surface. Ensure the TOP 50% of the image is intentionally clean, minimal, and empty for a large title placement. Avoid zooming in; show the complete product and its connection to the surface. Elegant and commercially viable. No text or logos.`;
                         break;
-                        
+
                     case 5: // Foto Ambientada (Natural Lifestyle)
                         options['editWithAI.prompt'] = `Create a natural lifestyle product image. Product title: ${title}. Wide shot environment. Place the product in a realistic everyday environment where it would naturally exist. The scene should feel casual, authentic, and not staged. Ensure the entire product and its surroundings are visible. No text or logos.`;
                         break;
-                        
+
                     case 6: // Conexão (Right Copy - Subject on Left)
                         options['editWithAI.prompt'] = `Create a lifestyle product image focused on human interaction. Product title: ${title}. Complete wide shot. Include a person interacting naturally with the product on the LEFT side of the image. The entire subject (person and product) must be fully visible and centered in their quadrant. Leave significant clean, empty space on the RIGHT side for a large text block. Avoid cropping or zooming into the subject; show the full context of the room or environment. No text or logos.`;
                         break;
@@ -144,9 +235,9 @@ router.post("/studio-processor", authenticateUser as any, async (req: Authentica
                         const bgBase64Data = String(value).replace(/^data:image\/\w+;base64,/, "");
                         const bgBuffer = Buffer.from(bgBase64Data, 'base64');
                         fd.append('background.imageFile', bgBuffer, { filename: 'background.jpg' });
-                    } 
+                    }
                     // Remove chaves internas que não devem ir para o Photoroom
-                    else if (!['productTitle', 'version', 'skipHistory'].includes(key)) { 
+                    else if (!['productTitle', 'version', 'skipHistory'].includes(key)) {
                         fd.append(key, String(value));
                     }
                 }
@@ -157,7 +248,8 @@ router.post("/studio-processor", authenticateUser as any, async (req: Authentica
                     ...fd.getHeaders(),
                     'x-api-key': PHOTOROOM_KEY
                 },
-                responseType: 'arraybuffer'
+                responseType: 'arraybuffer',
+                timeout: 90000 // 90 segundos de timeout para IA complexa
             });
 
             return Buffer.from(response.data, 'binary').toString('base64');
@@ -215,9 +307,25 @@ router.post("/studio-processor", authenticateUser as any, async (req: Authentica
                     .update({ free_balance: newFree, paid_balance: newPaid, updated_at: new Date().toISOString() })
                     .eq('user_id', userId)
                     .eq('credit_type', 'estudio_pro');
-                
+
                 if (!updateError) {
                     finalCredits = { free: newFree, paid: newPaid };
+
+                    // 📝 LOG DE SUCESSO E CRÉDITOS NO SYSTEM_LOGS
+                    await supabase.from('system_logs').insert({
+                        level: 'info',
+                        message: `Créditos descontados: 200 (Estúdio Pro) - User: ${userName}`,
+                        context: {
+                            user_id: userId,
+                            owner_id: ownerId,
+                            action: 'credit_deduction',
+                            amount: 200,
+                            mode: mode,
+                            version: options.version,
+                            remaining_free: newFree,
+                            remaining_paid: newPaid
+                        }
+                    });
                 }
             } catch (err) {
                 console.error("[Credits] Erro ao descontar créditos:", err);
@@ -228,21 +336,51 @@ router.post("/studio-processor", authenticateUser as any, async (req: Authentica
 
     } catch (error: any) {
         let errorMsg = "Ocorreu um erro inesperado.";
-        
+
         if (error?.response?.data) {
             try {
-              // Photoroom V2 costuma retornar erros em JSON ou binário dependendo da falha
-              const decoded = Buffer.from(error.response.data).toString();
-              const json = JSON.parse(decoded);
-              errorMsg = json.message || json.error || decoded;
+                // Photoroom V2 costuma retornar erros em JSON ou binário dependendo da falha
+                const decoded = Buffer.from(error.response.data).toString();
+                const json = JSON.parse(decoded);
+                errorMsg = json.message || json.error || decoded;
             } catch {
-              errorMsg = String(Buffer.from(error.response.data));
+                errorMsg = String(Buffer.from(error.response.data));
             }
         } else {
-            errorMsg = error.message;
+            errorMsg = String(error.message);
         }
 
         console.error("Erro no Proxy Photoroom (Interno):", errorMsg);
+
+        // 📝 LOG DE ERRO NO SYSTEM_LOGS E MAPEAMENTO PARA RETRY
+        if (userId) {
+            try {
+                const stringMsg = String(errorMsg);
+                // Registrar no system_logs para auditoria
+                await supabase.from('system_logs').insert({
+                    level: 'error',
+                    message: `Erro na geração de IA: ${stringMsg.slice(0, 200)}`,
+                    context: {
+                        user_id: userId,
+                        owner_id: ownerId,
+                        mode: mode,
+                        version: options?.version,
+                        error: stringMsg
+                    }
+                });
+
+                // Mapear falha no histórico para permitir retry no front
+                await supabase.from('studio_pro_history').insert({
+                    user_id: userId,
+                    image_url: 'FAILED',
+                    mode: mode,
+                    prompt: (String(options['editWithAI.prompt'] || options['background.prompt'] || options['ghostMannequin.prompt'] || '')).slice(0, 500),
+                    metadata: { ...options, error: stringMsg, is_retryable: true }
+                });
+            } catch (logErr) {
+                console.error("[Log] Erro ao registrar falha:", logErr);
+            }
+        }
 
         if (error?.response?.status === 429) {
             return res.status(429).json({
@@ -420,7 +558,7 @@ router.post("/save-history", authenticateUser as any, async (req: AuthenticatedR
         }
 
         const timestamp = Date.now();
-        const filePath = `${userId}/${timestamp+Math.random()}.png`;
+        const filePath = `${userId}/${timestamp + Math.random()}.png`;
         const buffer = Buffer.from(imageBase64.replace(/^data:image\/\w+;base64,/, ""), 'base64');
 
         const { error: uploadError } = await supabase.storage
@@ -441,7 +579,13 @@ router.post("/save-history", authenticateUser as any, async (req: AuthenticatedR
 
         res.json({ success: true, url: publicUrl });
     } catch (err: any) {
-        console.error("Error saving manual history:", err);
+        console.error("❌ [History] Erro crítico ao salvar histórico manual:", {
+            error: err.message,
+            stack: err.stack,
+            userId,
+            mode,
+            imageSize: imageBase64 ? `${(imageBase64.length / 1024 / 1024).toFixed(2)} MB` : "N/A"
+        });
         res.status(500).json({ error: err.message });
     }
 });
