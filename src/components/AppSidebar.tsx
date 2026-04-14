@@ -16,7 +16,8 @@ import {
   Megaphone,
   LifeBuoy,
   Bell,
-  AlertTriangle
+  AlertTriangle,
+  Sparkles
 } from "lucide-react";
 import { NavLink, useLocation } from "react-router-dom";
 import {
@@ -38,7 +39,7 @@ import { AccountSwitcher } from "./AccountSwitcher";
 import { useAccountSelection } from "@/hooks/useAccountSelection";
 import { Button } from "./ui/button";
 
-type UserRole = "admin" | "funcionario" | "cliente" | "cliente_saas" | null;
+type UserRole = "admin" | "funcionario" | "cliente" | "cliente_saas" | "aluno_white_label" | "cliente_white_label" | null;
 
 const allItems = [
   // Admin Exclusive Items
@@ -46,20 +47,29 @@ const allItems = [
   { title: "Gestão de Usuários", url: "/admin", icon: Users, value: "admin_users", roles: ["admin"] },
   { title: "Monitor de Backend", url: "/admin-logs", icon: Activity, value: "admin_logs", roles: ["admin"] },
   { title: "Comunicados", url: "/admin-announcements", icon: Megaphone, value: "admin_announcements", roles: ["admin"] },
-  
+
+  // White Label Aluno (O Gestor)
+  { title: "Dashboard", url: "/white-label/dashboard", icon: LayoutDashboard, value: "wl_dashboard", roles: ["aluno_white_label"] },
+  { title: "Anúncios", url: "/white-label/ads", icon: Package, value: "wl_ads", roles: ["aluno_white_label"] },
+  { title: "Métricas", url: "/white-label/metrics", icon: BarChart3, value: "wl_metrics", roles: ["aluno_white_label"] },
+  { title: "Tarefas Internas", url: "/white-label/tasks", icon: ClipboardList, value: "wl_tasks", roles: ["aluno_white_label"] },
+  { title: "Licenças", url: "/white-label/licenses", icon: DollarSign, value: "wl_licenses", roles: ["aluno_white_label"] },
+  { title: "Configurações", url: "/white-label/settings", icon: Settings, value: "wl_settings", roles: ["aluno_white_label"] },
+
   // Employee Exclusive Items
-  { title: "Anúncios", url: "/?tab=operador", icon: Package, value: "operador", roles: ["funcionario"] },
-  { title: "Clientes", url: "/?tab=clientes", icon: Users, value: "clientes", roles: ["funcionario"] },
+  { title: "Anúncios", url: "/anuncios?tab=operador", icon: Package, value: "operador", roles: ["funcionario"] },
+  { title: "Clientes", url: "/anuncios?tab=clientes", icon: Users, value: "clientes", roles: ["funcionario"] },
 
   // Cliente / Cliente_SaaS items
-  { title: "Visão Geral", url: "/overview", icon: Home, value: "overview", roles: ["cliente", "cliente_saas"] },
-  { title: "Meus Anúncios", url: "/pricing", icon: Package, value: "pricing", roles: ["cliente", "cliente_saas"] },
-  { title: "Métricas", url: "/metrics", icon: BarChart3, value: "metrics", roles: ["funcionario", "cliente", "cliente_saas"] },
-  { title: "Alertas", url: "/alertas", icon: Bell, value: "alertas", roles: ["cliente", "cliente_saas"] },
-  { title: "Tarefas", url: "/dashboard", icon: ClipboardList, value: "dashboard", roles: ["funcionario", "cliente", "cliente_saas"], requiredTier: "full" },
+  { title: "Visão Geral", url: "/overview", icon: Home, value: "overview", roles: ["cliente", "cliente_saas", "cliente_white_label"] },
+  { title: "Meus Anúncios", url: "/pricing", icon: Package, value: "pricing", roles: ["cliente", "cliente_saas", "cliente_white_label"] },
+  { title: "Métricas", url: "/metrics", icon: BarChart3, value: "metrics", roles: ["funcionario", "cliente", "cliente_saas", "cliente_white_label"] },
+  { title: "Alertas", url: "/alertas", icon: Bell, value: "alertas", roles: ["cliente", "cliente_saas", "cliente_white_label"] },
+  { title: "Tarefas", url: "/dashboard", icon: ClipboardList, value: "dashboard", roles: ["funcionario", "cliente", "cliente_saas", "cliente_white_label"], requiredTier: "full" },
   { title: "Plano de Ação", url: "/planos", icon: Activity, value: "planos", roles: ["funcionario", "cliente", "cliente_saas"], requiredTier: "full" },
-  { title: "Suporte", url: "/support", icon: LifeBuoy, value: "support", roles: ["cliente_saas"] },
-  { title: "Configurações", url: "/settings", icon: Settings, value: "settings", roles: ["cliente", "cliente_saas"] },
+  { title: "Estúdio Pro", url: "/estudio-pro", icon: Sparkles, value: "estudio_pro", roles: ["funcionario"] },
+  { title: "Suporte", url: "/support", icon: LifeBuoy, value: "support", roles: ["cliente_saas", "cliente_white_label"] },
+  { title: "Configurações", url: "/settings", icon: Settings, value: "settings", roles: ["cliente", "cliente_saas", "cliente_white_label"] },
 
   // Other items
   { title: "Logs de Uso", url: "/log", icon: ScrollText, value: "log", roles: ["funcionario"] },
@@ -102,7 +112,7 @@ export function AppSidebar() {
     // Primeiro: verifica se o role tem acesso
     if (!activeRole || !item.roles.includes(activeRole)) return false;
     // Segundo: se o item exige um tier específico, verifica
-    // Admin e funcionário sempre passam (eles não têm tier)
+    // Admin, funcionário e White Label sempre passam (WL tem acesso controlado pelo seu próprio gestor)
     if (item.requiredTier && (activeRole === 'cliente' || activeRole === 'cliente_saas')) {
       return tier === item.requiredTier;
     }
@@ -122,7 +132,14 @@ export function AppSidebar() {
     if (value === "pricing") return location.pathname === "/pricing";
     if (value === "settings") return location.pathname === "/settings";
     if (value === "support") return location.pathname === "/support";
+    if (value === "estudio_pro") return location.pathname === "/estudio-pro";
     if (value === "planos") return location.pathname === "/planos" || location.pathname.startsWith("/planos/");
+    if (value === "wl_dashboard") return location.pathname === "/white-label" || location.pathname === "/white-label/dashboard";
+    if (value === "wl_ads") return location.pathname === "/white-label/ads";
+    if (value === "wl_metrics") return location.pathname === "/white-label/metrics";
+    if (value === "wl_tasks") return location.pathname === "/white-label/tasks";
+    if (value === "wl_licenses") return location.pathname === "/white-label/licenses";
+    if (value === "wl_settings") return location.pathname === "/white-label/settings";
     return currentTab === value;
   };
 
@@ -146,12 +163,12 @@ export function AppSidebar() {
             isCollapsed && "hidden"
           )}>
             <div className="h-8 w-8 flex-shrink-0">
-              <img src="/favicon.png" alt="Mercado Mind" className="h-full w-full object-contain" />
+              <img src="/logo.menu.png" alt="Mercado Mind" className="h-full w-full object-contain" />
             </div>
             <span className={cn(
               "font-black text-lg tracking-tighter whitespace-nowrap text-white"
             )}>
-              Mercado <span className="text-blue-300">Mind</span>
+              Mercado <span className="text-blue-500">Mind</span>
             </span>
           </div>
 
@@ -170,7 +187,7 @@ export function AppSidebar() {
         {/* Account Switcher - Only for non-admins when not collapsed */}
         {!isCollapsed && activeRole && activeRole !== "admin" && (
           <div className="mt-6">
-            <p className="text-[10px] font-bold text-blue-300 uppercase tracking-widest px-1 mb-2">Conta Ativa</p>
+            <p className="text-[10px] font-bold text-blue-500 uppercase tracking-widest px-1 mb-2">Conta Ativa</p>
             <div className="bg-white/5 rounded-xl p-1 border border-white/10">
               <AccountSwitcher
                 onAccountChange={setSelectedAccount}
@@ -198,12 +215,12 @@ export function AppSidebar() {
                       className={cn(
                         "flex items-center gap-3 px-3 py-5 rounded-xl transition-all duration-200",
                         active
-                          ? "bg-white text-[#124675] shadow-lg hover:bg-white hover:text-[#124675]"
+                          ? "bg-white text-primary shadow-lg hover:bg-white hover:text-primary"
                           : "text-slate-300 hover:bg-white/5 hover:text-white"
                       )}
                     >
                       <NavLink to={item.url} className="w-full">
-                        <item.icon className={cn("h-5 w-5", active ? "text-[#124675]" : "text-slate-300")} />
+                        <item.icon className={cn("h-5 w-5", active ? "text-primary" : "text-slate-300")} />
                         {!isCollapsed && (
                           <span className="font-bold text-[13px] tracking-tight">
                             {item.title}

@@ -9,6 +9,29 @@ import { logSystemEvent } from "../utils/logger";
 
 export class AuthController {
 
+    // POST /api/auth/refresh
+    async refreshSession(req: Request, res: Response) {
+        try {
+            const { refresh_token } = req.body;
+            if (!refresh_token) {
+                return res.status(400).json({ error: "Refresh token é obrigatório" });
+            }
+
+            console.log("[Auth] Tentando renovar sessão via backend...");
+            const { data, error } = await supabaseAnon.auth.refreshSession({ refresh_token });
+
+            if (error) {
+                console.error("[Auth] Erro ao renovar sessão:", error.message);
+                return res.status(error.status || 401).json({ error: error.message });
+            }
+
+            return res.json(data);
+        } catch (error: any) {
+            console.error("[Auth] Erro interno no refreshSession:", error);
+            res.status(500).json({ error: "Erro interno ao renovar sessão" });
+        }
+    }
+
     // GET /api/auth/ml/init
     async initMLAuth(req: Request, res: Response) {
         try {
@@ -99,24 +122,49 @@ export class AuthController {
             const userData = await userResponse.json();
             const mlUserId = userData.id.toString();
 
+            // VERIFICAÇÃO: Checar se o ml_user_id já está vinculado a OUTRO owner_id
+            console.log(`[ML OAuth] Verificando duplicidade: mlUserId=${mlUserId}, ownerId=${ownerId}`);
+            const { data: duplicateRows, error: dupError } = await supabase
+                .from("ml_tokens")
+                .select("id, owner_id")
+                .eq("ml_user_id", mlUserId)
+                .neq("owner_id", ownerId)
+                .limit(1);
+
+            if (dupError) {
+                console.error("[ML OAuth] Erro ao verificar duplicidade:", dupError);
+            }
+
+            const duplicateToken = duplicateRows && duplicateRows.length > 0 ? duplicateRows[0] : null;
+            console.log(`[ML OAuth] Resultado duplicidade: ${duplicateToken ? `BLOQUEADO (vinculado a ${duplicateToken.owner_id})` : "LIVRE"}`);
+
+            if (duplicateToken) {
+                console.warn(`[ML OAuth] BLOQUEADO: conta ML ${mlUserId} já vinculada a ${duplicateToken.owner_id}, tentativa de vincular a ${ownerId}`);
+                return res.redirect(`${frontendUrl}/obrigado?auth=duplicate`);
+            }
+
             // 3. Preparar e Salvar Tokens
             const encryptedAccess = encrypt(tokenData.access_token);
             const encryptedRefresh = encrypt(tokenData.refresh_token);
             const expiresAt = new Date(Date.now() + tokenData.expires_in * 1000);
 
+            // Tentar primeiro buscar por owner_id (ID do nosso sistema) 
+            // Isso permite que registros pré-criados no cadastro manual (com dados de contrato) sejam atualizados
             const { data: existingToken } = await supabase
                 .from("ml_tokens")
                 .select("id")
-                .eq("ml_user_id", mlUserId)
+                .eq("owner_id", ownerId)
                 .maybeSingle();
 
             if (existingToken) {
                 await supabase.from("ml_tokens").update({
                     owner_id: ownerId,
+                    ml_user_id: mlUserId,
                     access_token: encryptedAccess,
                     refresh_token: encryptedRefresh,
                     expires_at: expiresAt.toISOString(),
                     ml_user_data: userData,
+                    refresh_fail_count: 0, // Reset manual
                     updated_at: new Date().toISOString()
                 }).eq("id", existingToken.id);
             } else {
@@ -127,18 +175,19 @@ export class AuthController {
                     refresh_token: encryptedRefresh,
                     expires_at: expiresAt.toISOString(),
                     ml_user_data: userData,
+                    refresh_fail_count: 0, // Novo registro começa em 0
                     updated_at: new Date().toISOString()
                 });
             }
 
-            // 4. Vínculo Automático para Clientes (SaaS ou Manual)
+            // 4. Vínculo Automático para Clientes (SaaS ou Manual) apenas se não houver gestor vinculado
             const { data: roleData } = await supabase
                 .from('user_roles')
-                .select('role')
+                .select('role, linked_owner_id')
                 .eq('user_id', ownerId)
                 .maybeSingle();
 
-            if (roleData?.role === 'cliente' || roleData?.role === 'cliente_saas') {
+            if ((roleData?.role === 'cliente' || roleData?.role === 'cliente_saas' || roleData?.role === 'cliente_white_label') && !roleData.linked_owner_id) {
                 await supabase
                     .from('user_roles')
                     .update({ linked_owner_id: ownerId })
@@ -189,7 +238,11 @@ export class AuthController {
                 .maybeSingle();
 
             let currentTier = "free";
-            if (subData?.tier === 'pro' || subData?.tier === 'full') {
+
+            // White Label clients and Gestão Clients get 'full' tier automatically
+            if (roleData?.role === 'cliente_white_label' || roleData?.role === 'cliente') {
+                currentTier = 'full';
+            } else if (subData?.tier === 'pro' || subData?.tier === 'full') {
                 const now = new Date();
                 const periodEnd = subData.current_period_end ? new Date(subData.current_period_end) : null;
                 const failureDate = subData.billing_failure_date ? new Date(subData.billing_failure_date) : null;
@@ -615,16 +668,31 @@ export class AuthController {
                 return res.status(401).json({ error: 'Unauthorized' });
             }
 
-            // Validate user has admin or funcionario role
+            // Validate user has admin, funcionario, or aluno_white_label role
             const { data: userRoleData, error: userRoleError } = await supabase
                 .from('user_roles')
                 .select('role')
                 .eq('user_id', user.id)
                 .single();
 
-            if (userRoleError || !userRoleData || !['admin', 'funcionario'].includes(userRoleData.role)) {
+            if (userRoleError || !userRoleData || !['admin', 'funcionario', 'aluno_white_label'].includes(userRoleData.role)) {
                 console.error("User role validation failed", { userRoleError, userRoleData });
-                return res.status(403).json({ error: 'Forbidden: Admin or Funcionário role required' });
+                return res.status(403).json({ error: 'Forbidden: Admin, Funcionário or Aluno White Label role required' });
+            }
+
+            // Se for aluno white label, verificar se tem licenças disponíveis
+            let licenseData = null;
+            if (userRoleData.role === 'aluno_white_label') {
+                const { data } = await supabase
+                    .from('white_label_licenses')
+                    .select('total_slots, used_slots')
+                    .eq('owner_id', user.id)
+                    .single();
+                licenseData = data;
+
+                if (!licenseData || licenseData.used_slots >= licenseData.total_slots) {
+                    return res.status(400).json({ error: 'Você excedeu o limite de licenças disponíveis. Adquira mais licenças para adicionar novos clientes.' });
+                }
             }
 
             console.log("=== CREATE EMPLOYEE REQUEST ===");
@@ -638,8 +706,14 @@ export class AuthController {
                 .trim()
                 .toLowerCase();
 
-            const normalizedRole = rawRole === 'cliente' ? 'cliente' : rawRole === 'admin' ? 'admin' : 'funcionario';
-            const linkedOwnerId = (requestBody.linked_owner_id ?? requestBody.linkedOwnerId ?? requestBody.linkedOwner ?? requestBody.owner_id) || null;
+            let normalizedRole = rawRole === 'cliente' ? 'cliente' : rawRole === 'admin' ? 'admin' : 'funcionario';
+            let linkedOwnerId = (requestBody.linked_owner_id ?? requestBody.linkedOwnerId ?? requestBody.linkedOwner ?? requestBody.owner_id) || null;
+
+            // Aluno White Label restrictions
+            if (userRoleData.role === 'aluno_white_label') {
+                normalizedRole = 'cliente_white_label';
+                linkedOwnerId = user.id; // Force link to the Aluno creating the account
+            }
             const listId = requestBody.list_id || null;
             const reunioes = requestBody.reunioes ?? 0;
             const anuncios = requestBody.anuncios ?? 0;
@@ -716,9 +790,9 @@ export class AuthController {
                 user_name: userName || null,
             };
 
-            if (normalizedRole === 'cliente' && linkedOwnerId) {
+            if ((normalizedRole === 'cliente' || normalizedRole === 'cliente_white_label') && linkedOwnerId) {
                 roleInsertData.linked_owner_id = linkedOwnerId;
-                console.log("Linking cliente to owner:", linkedOwnerId);
+                console.log("Linking cliente/cliente_white_label to owner:", linkedOwnerId);
             }
 
             // Insert role in user_roles table (using upsert with onConflict to prevent unique constraint errors)
@@ -736,12 +810,13 @@ export class AuthController {
                 });
             }
 
-            // If cliente, update ml_tokens with additional information
-            if (normalizedRole === 'cliente' && linkedOwnerId) {
-                console.log("Updating ml_tokens with client limits...");
-                const { error: updateError } = await supabase
+            // If cliente, create a blank ml_tokens record with contract information
+            if ((normalizedRole === 'cliente' || normalizedRole === 'cliente_white_label')) {
+                console.log("Creating initial ml_tokens for new client with contract data...");
+                const { error: insertTokenError } = await supabase
                     .from('ml_tokens')
-                    .update({
+                    .insert({
+                        owner_id: authData.user.id, // ID do novo cliente
                         reunioes,
                         anuncios,
                         pesquisa_mercado: pesquisaMercado,
@@ -749,13 +824,21 @@ export class AuthController {
                         format_contrat: formatContrat,
                         list_id: listId,
                         data_inicio: dataInicio,
-                        data_conclusao: dataConclusao
-                    })
-                    .eq('owner_id', linkedOwnerId);
+                        data_conclusao: dataConclusao,
+                        contract_value: requestBody.contract_value || 0
+                    });
 
-                if (updateError) {
-                    console.error("Error updating ml_tokens:", updateError);
+                if (insertTokenError) {
+                    console.error("Error creating initial ml_tokens:", insertTokenError);
                 }
+            }
+
+            // Atualizar contagem de licenças se for aluno white label
+            if (userRoleData.role === 'aluno_white_label' && licenseData) {
+                await supabase
+                    .from('white_label_licenses')
+                    .update({ used_slots: licenseData.used_slots + 1 })
+                    .eq('owner_id', user.id);
             }
 
             return res.json({
@@ -834,6 +917,65 @@ export class AuthController {
         }
     }
 
+    // GET /api/auth/my-clients
+    async listMyClients(req: AuthenticatedRequest, res: Response) {
+        try {
+            const user = req.user;
+            if (!user) return res.status(401).json({ error: 'Unauthorized' });
+
+            // Busca os clientes vinculados ao usuário gestor, excluindo o próprio gestor
+            const { data: clients, error } = await supabase
+                .from('user_roles')
+                .select('*')
+                .eq('linked_owner_id', user.id)
+                .eq('role', 'cliente_white_label')
+                .neq('user_id', user.id);
+
+            if (error) throw error;
+
+            if (!clients || clients.length === 0) {
+                return res.json([]);
+            }
+
+            // Busca detalhes de email nos auth.users (usando admin auth config do supabase)
+            const { data: authUsers } = await supabase.auth.admin.listUsers({ perPage: 1000 });
+            
+            // Verifica os tokens conectados para saber o status
+            const clientIds = clients.map(c => c.user_id);
+            const { data: mlTokens } = await supabase
+                .from('ml_tokens')
+                .select('owner_id, ml_user_id, contract_value, format_contrat, data_inicio, data_conclusao, refresh_fail_count')
+                .in('owner_id', clientIds);
+
+            const results = (clients || []).map(c => {
+                 const currentUsers = (authUsers?.users || []) as any[];
+                 const currentTokens = (mlTokens || []) as any[];
+                 const authUser = currentUsers.find(u => u.id === c.user_id);
+                 const clientToken = currentTokens.find(t => t.owner_id === c.user_id);
+                 const failCount = clientToken?.refresh_fail_count || 0;
+
+                 return {
+                     id: c.user_id,
+                     name: c.user_name || 'Sem nome',
+                     email: authUser?.email || '',
+                     created_at: c.created_at,
+                     has_ml_connected: !!(clientToken?.ml_user_id) && failCount < 3,
+                     refresh_fail_count: failCount,
+                     ml_user_id: clientToken?.ml_user_id,
+                     contract_value: clientToken?.contract_value || 0,
+                     format_contrat: clientToken?.format_contrat || 'N/A',
+                     data_inicio: clientToken?.data_inicio || null,
+                     data_conclusao: clientToken?.data_conclusao || null
+                 }
+            });
+
+            return res.json(results);
+        } catch (error: any) {
+             console.error("Error in listMyClients:", error);
+             return res.status(500).json({ error: error.message });
+        }
+    }
+
     // PUT /api/auth/update-client
     async updateClient(req: AuthenticatedRequest, res: Response) {
         try {
@@ -864,7 +1006,8 @@ export class AuthController {
                 low_stock_threshold,
                 is_robot_active,
                 extra_cost,
-                password
+                password,
+                contract_value
             } = req.body;
 
             if (!owner_id) {
@@ -874,16 +1017,27 @@ export class AuthController {
 
             // Validate user has access to this owner_id
             if (owner_id !== user.id) {
-                const { data: roles } = await supabase
+                const { data: currentRoles } = await supabase
                     .from('user_roles')
-                    .select('role, linked_owner_id')
+                    .select('role')
                     .eq('user_id', user.id);
 
-                const hasAccess = Array.isArray(roles) && roles.some((r: any) =>
-                    r.role === 'admin' ||
-                    r.role === 'funcionario' ||
-                    (['cliente', 'cliente_saas'].includes(r.role) && r.linked_owner_id === owner_id)
-                );
+                let hasAccess = false;
+                const isSysAdmin = Array.isArray(currentRoles) && currentRoles.some((r: any) => r.role === 'admin' || r.role === 'funcionario');
+                
+                if (isSysAdmin) {
+                    hasAccess = true;
+                } else {
+                    // Check if current user owns the target client
+                    const { data: targetClients } = await supabase
+                        .from('user_roles')
+                        .select('linked_owner_id')
+                        .eq('user_id', owner_id);
+                        
+                    if (targetClients && targetClients.some(t => t.linked_owner_id === user.id)) {
+                        hasAccess = true;
+                    }
+                }
 
                 if (!hasAccess) {
                     return res.status(403).json({ error: 'Forbidden: No access to this owner' });
@@ -891,24 +1045,26 @@ export class AuthController {
             }
 
             // Get the current state for comparison and logging
-            const { data: tokenData, error: tokenError } = await supabase
+            const { data: tokenDataArray, error: tokenError } = await supabase
                 .from('ml_tokens')
                 .select('*')
                 .eq('owner_id', owner_id)
-                .single();
+                .limit(1);
+            
+            const tokenData = tokenDataArray?.[0];
 
             if (tokenError || !tokenData) {
                 console.error("[AuthController] Erro ao buscar ml_tokens para updateClient:", tokenError);
                 return res.status(404).json({ error: 'Cliente não encontrado', details: tokenError?.message });
             }
 
-            // Find the auth user associated with this owner
-            const { data: roleData } = await supabase
+            // Find the auth user associated with this owner (the actual client being edited)
+            const { data: roleDataArray } = await supabase
                 .from('user_roles')
                 .select('user_id, user_name')
-                .eq('linked_owner_id', owner_id)
-                .in('role', ['cliente', 'cliente_saas'])
-                .maybeSingle();
+                .eq('user_id', owner_id)
+                .limit(1);
+            const roleData = roleDataArray?.[0];
 
             // Update ml_tokens table
             const mlTokenUpdates: any = {};
@@ -922,7 +1078,7 @@ export class AuthController {
             if (list_id !== undefined) mlTokenUpdates.list_id = list_id;
             if (data_inicio !== undefined) mlTokenUpdates.data_inicio = data_inicio;
             if (data_conclusao !== undefined) mlTokenUpdates.data_conclusao = data_conclusao;
-            if (data_conclusao !== undefined) mlTokenUpdates.data_conclusao = data_conclusao;
+            if (contract_value !== undefined) mlTokenUpdates.contract_value = contract_value;
             if (health_threshold !== undefined) mlTokenUpdates.health_threshold = health_threshold;
             if (experience_threshold !== undefined) mlTokenUpdates.experience_threshold = experience_threshold;
             if (low_stock_threshold !== undefined) mlTokenUpdates.low_stock_threshold = low_stock_threshold;
@@ -1050,27 +1206,44 @@ export class AuthController {
 
             console.log(`[DeleteClient] Iniciando exclusão cascata para owner_id: ${owner_id}`);
 
-            // 1. Validar se o executor tem permissão (admin ou funcionario)
-            const { data: userRoleData, error: userRoleError } = await supabase
+            // 1. Validar se o executor tem permissão (admin, funcionario ou dono do cliente)
+            const { data: currentRoles } = await supabase
                 .from('user_roles')
                 .select('role')
-                .eq('user_id', user.id)
-                .single();
+                .eq('user_id', user.id);
 
-            if (userRoleError || !userRoleData || !['admin', 'funcionario'].includes(userRoleData.role)) {
-                return res.status(403).json({ error: 'Proibido: Acesso exclusivo para Admin ou Funcionário' });
+            let hasAccess = false;
+            const isSysAdmin = Array.isArray(currentRoles) && currentRoles.some((r: any) => r.role === 'admin' || r.role === 'funcionario');
+            
+            if (isSysAdmin) {
+                hasAccess = true;
+            } else {
+                const { data: targetClients } = await supabase
+                    .from('user_roles')
+                    .select('linked_owner_id')
+                    .eq('user_id', owner_id);
+                    
+                if (targetClients && targetClients.some(t => t.linked_owner_id === user.id)) {
+                    hasAccess = true;
+                }
+            }
+
+            if (!hasAccess) {
+                return res.status(403).json({ error: 'Proibido: Sem permissão para excluir este cliente' });
             }
 
             // 2. Identificar o ID do usuário no Supabase Auth
             let authUserId: string | null = null;
 
             // Tentar encontrar por linked_owner_id (fluxo antigo ou vinculado)
-            const { data: roleByLinked } = await supabase
+            const { data: roleByLinkedArray } = await supabase
                 .from('user_roles')
                 .select('user_id')
                 .eq('linked_owner_id', owner_id)
                 .in('role', ['cliente', 'cliente_saas'])
-                .maybeSingle();
+                .limit(1);
+
+            const roleByLinked = roleByLinkedArray?.[0];
 
             if (roleByLinked) {
                 authUserId = roleByLinked.user_id;

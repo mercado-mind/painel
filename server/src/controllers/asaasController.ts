@@ -35,6 +35,34 @@ export class AsaasController {
     }
 
     /**
+     * Inicia o processo de checkout avulso para recarga de créditos de fotos
+     */
+    async createRecharge(req: any, res: Response) {
+        try {
+            const userId = req.user.id;
+            const checkoutData = await SubscriptionService.createRecharge(userId, {
+                ...req.body,
+                remoteIp: req.ip
+            });
+
+            res.json(checkoutData);
+        } catch (error: any) {
+            console.error("[AsaasController] Erro no checkout de recarga:", error);
+            res.status(500).json({ error: error.message });
+        }
+    }
+
+    async checkPaymentStatus(req: Request, res: Response) {
+        try {
+            const { id } = req.params;
+            const result = await SubscriptionService.processRechargePayment(id);
+            res.json(result);
+        } catch (error: any) {
+            res.status(500).json({ error: error.message });
+        }
+    }
+
+    /**
      * Webhook público para receber notificações do Asaas
      */
     async handleWebhook(req: Request, res: Response) {

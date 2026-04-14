@@ -1,6 +1,6 @@
-import { useState, useMemo, useEffect } from "react";
+﻿import { useState, useMemo, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { useAuth } from "@/hooks/useAuth";
+import { useAuth, isCliente } from "@/hooks/useAuth";
 import { useRobotAlertsCache } from "@/hooks/useRobotAlertsCache";
 import { UpgradeModal } from "@/components/UpgradePrompt";
 import { Input } from "@/components/ui/input";
@@ -45,7 +45,9 @@ export default function Alertas() {
 
   useEffect(() => {
     if (!authLoading && !user) navigate("/login");
-    if (!authLoading && user && role && role !== "cliente" && role !== "cliente_saas") navigate("/");
+    if (!authLoading && !isCliente(role) && user) {
+      navigate("/anuncios");
+    }
   }, [user, role, authLoading, navigate]);
 
   const [searchMLB, setSearchMLB] = useState("");
@@ -131,17 +133,11 @@ export default function Alertas() {
       <div className="border-b bg-white sticky top-0 z-50 shadow-sm">
         <div className="px-4 py-3 md:px-6 md:py-4 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <SidebarTrigger className="md:hidden" />
-            <div className="h-10 w-10 rounded-xl bg-blue-50 flex items-center justify-center">
-              <Bell className="h-5 w-5 text-blue-600" />
-            </div>
+
             <div>
               <h1 className="text-xl md:text-2xl font-bold text-slate-900 tracking-tight">
                 Central de Alertas
               </h1>
-              <p className="text-[10px] md:text-xs text-slate-500 font-medium uppercase tracking-widest mt-0.5">
-                Diagnósticos do Robô
-              </p>
             </div>
           </div>
           <Button
@@ -218,7 +214,7 @@ export default function Alertas() {
                     <div className="flex items-center gap-2 shrink-0 ml-2">
                       <span className="text-[10px] font-black text-slate-400">{option.count}</span>
                       {activeFilters.includes(option.id) && (
-                        <div className="h-1.5 w-1.5 rounded-full bg-blue-600" />
+                        <div className="h-1.5 w-1.5 rounded-full bg-primary" />
                       )}
                     </div>
                   </DropdownMenuItem>
@@ -247,8 +243,8 @@ export default function Alertas() {
           <div
             className="absolute inset-0 z-10 flex flex-col items-center justify-center cursor-pointer rounded-2xl m-4 md:m-6"
             onClick={() => setShowUpgradeModal(true)}
-            style={{ 
-              backdropFilter: "blur(8px)", 
+            style={{
+              backdropFilter: "blur(8px)",
               WebkitBackdropFilter: "blur(8px)",
               backgroundColor: "rgba(255, 255, 255, 0.3)"
             }}
@@ -326,7 +322,7 @@ export default function Alertas() {
                       onClick={() => setSelectedAlert(alert)}
                     >
                       <TableCell className="py-4">
-                        <Badge className="bg-blue-600 text-white border-none text-[10px] font-black px-2 py-0.5 rounded-md">
+                        <Badge className="bg-primary text-white border-none text-[10px] font-black px-2 py-0.5 rounded-md">
                           {alert.mlb_id || "—"}
                         </Badge>
                       </TableCell>
@@ -447,8 +443,8 @@ export default function Alertas() {
                               isFirst
                                 ? "font-bold text-slate-800 border-b border-slate-200 pb-2 mb-1"
                                 : isAction
-                                ? "text-amber-800 font-semibold bg-amber-50 -mx-1.5 px-2 py-1.5 rounded-lg border border-amber-200/50"
-                                : "text-slate-600"
+                                  ? "text-amber-800 font-semibold bg-amber-50 -mx-1.5 px-2 py-1.5 rounded-lg border border-amber-200/50"
+                                  : "text-slate-600"
                             )}
                           >
                             {line}
@@ -461,7 +457,7 @@ export default function Alertas() {
                   <div className="flex gap-3 pt-2">
                     <Button
                       variant="outline"
-                      className="flex-1 font-bold h-10 border-blue-200 text-blue-600 hover:bg-blue-600 hover:text-white hover:border-blue-600 transition-all gap-2 rounded-xl"
+                      className="flex-1 font-bold h-10 border-blue-200 text-blue-600 hover:bg-primary hover:text-white hover:border-blue-600 transition-all gap-2 rounded-xl"
                       onClick={() => { setSelectedAlert(null); navigate(`/pricing?itemId=${selectedAlert.mlb_id}`); }}
                     >
                       <ExternalLink className="h-4 w-4" />

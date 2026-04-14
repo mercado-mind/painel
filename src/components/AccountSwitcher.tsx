@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 
 import { useAccountSelection } from "@/hooks/useAccountSelection";
 import { useMLAccounts } from "@/hooks/useMLAccounts";
+import { useAuth } from "@/hooks/useAuth";
 
 interface MLAccount {
   owner_id: string;
@@ -23,28 +24,45 @@ interface MLAccount {
   ml_user_data: any;
   client_name?: string | null;
   tax_rate?: number | null;
+  role?: string;
 }
 
 interface AccountSwitcherProps {
-  onAccountChange?: (ownerId: string) => void;
+  onAccountChange?: (ownerId: string, mlUserId?: string) => void;
   currentOwnerId?: string | null;
   variant?: 'default' | 'sidebar';
 }
 
 export function AccountSwitcher({ onAccountChange, currentOwnerId: propOwnerId, variant = 'default' }: AccountSwitcherProps) {
-  const { selectedOwnerId, setSelectedAccount } = useAccountSelection();
+  const { selectedOwnerId, selectedMLUserId, setSelectedAccount } = useAccountSelection();
   const currentOwnerId = propOwnerId || selectedOwnerId;
   const handleChange = onAccountChange || setSelectedAccount;
 
+  const { role: userRole } = useAuth();
   const { data: accountsData, isLoading: loading } = useMLAccounts();
-  const accounts = accountsData?.accounts || [];
+  // Filtrar somente contas com ml_user_id válido (excluir clientes sem conexão ML)
+  // E filtrar somente role 'cliente' se for funcionário
+  const accounts = (accountsData?.accounts || [])
+    .filter(acc => acc.ml_user_id && acc.ml_user_id !== 'null')
+    .filter(acc => userRole !== 'funcionario' || acc.role === 'cliente');
 
   useEffect(() => {
     // Se houver contas e nenhuma selecionada, seleciona a primeira
     if (accounts.length > 0 && !currentOwnerId && handleChange) {
-      handleChange(accounts[0].owner_id);
+      handleChange(accounts[0].owner_id, accounts[0].ml_user_id);
     }
-  }, [accounts, currentOwnerId, handleChange]);
+    // Se a conta selecionada não existir entre as contas válidas, limpar a seleção
+    if (currentOwnerId && accounts.length >= 0) {
+      const isValid = accounts.some(acc => acc.owner_id === currentOwnerId);
+      if (!isValid && accounts.length === 0) {
+        // sem contas válidas, limpar seleção
+        setSelectedAccount(null, null);
+      } else if (!isValid && accounts.length > 0) {
+        // conta selecionada não é válida, selecionar a primeira válida
+        handleChange(accounts[0].owner_id, accounts[0].ml_user_id);
+      }
+    }
+  }, [accounts, currentOwnerId]);
 
   const getAccountName = (account: MLAccount) => {
     // Priorizar client_name definido pelo usuário
@@ -58,10 +76,11 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId: propOwnerId, 
     if (account.ml_user_data?.first_name && account.ml_user_data?.last_name) {
       return `${account.ml_user_data.first_name} ${account.ml_user_data.last_name}`;
     }
-    return `Conta ${account.ml_user_id}`;
+    return `Conta ${account.ml_user_id}` || 'Conta sem nome';
   };
 
-  const currentAccount = accounts.find(acc => acc.owner_id === currentOwnerId);
+  const currentAccount = accounts.find(acc => acc.owner_id === currentOwnerId && acc.ml_user_id === selectedMLUserId) ||
+    accounts.find(acc => acc.owner_id === currentOwnerId);
 
   if (loading) {
     return (
@@ -93,7 +112,7 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId: propOwnerId, 
           )}
         >
           <div className="flex items-center gap-2 truncate">
-            <User className={cn("h-4 w-4 flex-shrink-0", variant === 'sidebar' ? "text-blue-300" : "text-slate-400")} />
+            <User className={cn("h-4 w-4 flex-shrink-0", variant === 'sidebar' ? "text-blue-500" : "text-slate-400")} />
             <span className="truncate text-sm font-bold">
               {currentAccount ? getAccountName(currentAccount) : "Selecionar Conta"}
             </span>
@@ -106,17 +125,17 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId: propOwnerId, 
         <DropdownMenuSeparator />
         {accounts.map((account) => (
           <DropdownMenuItem
-            key={account.owner_id}
-            onClick={() => handleChange(account.owner_id)}
+            key={account.ml_user_id}
+            onClick={() => handleChange(account.owner_id, account.ml_user_id)}
             className="flex items-center justify-between cursor-pointer py-2 px-3 focus:bg-blue-50"
           >
             <span className={cn(
               "font-bold text-sm truncate max-w-[160px]",
-              currentOwnerId === account.owner_id ? "text-blue-600" : "text-slate-700"
+              (currentOwnerId === account.owner_id && selectedMLUserId === account.ml_user_id) ? "text-blue-600" : "text-slate-700"
             )}>
               {getAccountName(account)}
             </span>
-            {currentOwnerId === account.owner_id && (
+            {(currentOwnerId === account.owner_id && selectedMLUserId === account.ml_user_id) && (
               <Check className="h-4 w-4 text-blue-600 flex-shrink-0" />
             )}
           </DropdownMenuItem>

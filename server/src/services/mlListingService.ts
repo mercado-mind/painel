@@ -19,15 +19,15 @@ export class MLListingService {
     private static CACHE_TTL_MS = 10 * 60 * 1000;
     private static categoryAttributesCache = new Map<string, { data: any; timestamp: number }>();
     private static sizeGridCache = new Map<string, { data: any; timestamp: number }>();
-    
+
     private static async updateSyncStatus(ownerId: string, status: 'idle' | 'syncing' | 'completed' | 'error', progress: number = 0) {
         try {
             await supabase
                 .from('ml_tokens')
-                .update({ 
-                    sync_status: status, 
+                .update({
+                    sync_status: status,
                     sync_progress: progress,
-                    updated_at: new Date().toISOString() 
+                    updated_at: new Date().toISOString()
                 } as any) // Cast to any because the type might not have been updated yet
                 .eq('owner_id', ownerId);
         } catch (err) {
@@ -417,6 +417,52 @@ export class MLListingService {
                 }).catch(() => null);
             }
 
+            // 6. Inserir imediatamente no banco local (ml_listings)
+            try {
+                let resolvedSku = '';
+                if (newItem.variations && newItem.variations.length > 0) {
+                    for (const variation of newItem.variations) {
+                        if (variation.attributes && Array.isArray(variation.attributes)) {
+                            const skuAttr = variation.attributes.find((a: any) => a.id === 'SELLER_SKU');
+                            if (skuAttr?.value_name) {
+                                resolvedSku = skuAttr.value_name;
+                                break;
+                            }
+                        }
+                    }
+                } else {
+                    const attrs: any[] = Array.isArray(newItem.attributes) ? newItem.attributes : [];
+                    const skuAttr = attrs.find(
+                        (a) => a?.id?.toUpperCase?.() === 'SELLER_SKU' || a?.name?.toUpperCase?.() === 'SKU'
+                    );
+                    resolvedSku = skuAttr?.value_name || (Array.isArray(skuAttr?.values) ? skuAttr.values[0]?.name : undefined) || newItem.seller_custom_field || '';
+                }
+
+                const fallbackThumbnail = newItem.pictures?.[0]?.secure_url || newItem.pictures?.[0]?.url || '';
+
+                const dbItem = {
+                    owner_id: owner_id,
+                    item_id: newItem.id,
+                    title: newItem.title,
+                    price: newItem.price,
+                    available_quantity: newItem.available_quantity || 0,
+                    status: newItem.status,
+                    permalink: newItem.permalink,
+                    thumbnail: newItem.thumbnail || fallbackThumbnail,
+                    catalog_listing: newItem.catalog_listing || false,
+                    logistic_type: newItem.shipping?.logistic_type || null,
+                    sku: resolvedSku || null,
+                    date_created: newItem.date_created || new Date().toISOString(),
+                    last_synced_at: new Date().toISOString()
+                };
+
+                await supabase.from('ml_listings').upsert([dbItem], { onConflict: 'item_id,owner_id' });
+                console.log(`[MLListingService] Novo anúncio duplicado ${newItem.id} inserido no banco com sucesso.`);
+            } catch (dbErr: any) {
+                console.error(`[MLListingService] Erro ao inserir anúncio duplicado no banco:`, dbErr.message);
+                // Não quebramos o fluxo em caso de falha local, dependeremos do sync em background
+            }
+
             return { success: true, new_item_id: newItem.id, permalink: newItem.permalink };
         } catch (error: any) {
             const errMsg = JSON.stringify(error.response?.data || {}).toLowerCase();
@@ -461,7 +507,7 @@ export class MLListingService {
                     .update(dbUpdates)
                     .eq('item_id', itemId)
                     .eq('owner_id', ownerId);
-                
+
                 console.log(`[MLListingService] Local database updated for ${itemId} with:`, JSON.stringify(dbUpdates));
             }
 
@@ -479,7 +525,7 @@ export class MLListingService {
         console.log(`[MLListingService] 🔄 Iniciando sincronização completa de anúncios para ${ownerId}`);
         const { logSystemEvent } = await import("../utils/logger");
         await logSystemEvent('info', `Iniciando sincronização de anúncios para conta ${ownerId}`, { ownerId });
-        
+
         await this.updateSyncStatus(ownerId, 'syncing', 5);
         const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken(userId, ownerId);
 
@@ -597,7 +643,7 @@ export class MLListingService {
                 const remainingCount = allItemIds.length - syncedCount;
                 const progressMsg = `Sincronizados ${syncedCount}/${allItemIds.length} anúncios para ${ownerId}. Faltam ${remainingCount} itens...`;
                 console.log(`[MLListingService] ${progressMsg}`);
-                
+
                 // Enviar para log de sistema para aparecer no Dashboard Admin
                 await logSystemEvent('info', progressMsg, { ownerId, syncedCount, total: allItemIds.length });
 
@@ -642,7 +688,7 @@ export class MLListingService {
                 console.error(`[MLListingService] Erro na esteira de saúde (background):`, errSync.message);
             });
         }
-        
+
         // Retorna para IDLE após 5 segundos
         setTimeout(() => this.updateSyncStatus(ownerId, 'idle', 0), 5000);
 
@@ -651,11 +697,11 @@ export class MLListingService {
 
     static async syncHealth(userId: string, ownerId: string) {
         console.log(`[MLListingService] 🏥 Analisando saúde dos anúncios para ${ownerId}...`);
-        
+
         // Nota: Não chamamos updateSyncStatus para 'syncing' aqui se rodar em background 
         // para dar por encerrado o fluxo principal no frontend.
         // O progresso da saúde agora é enriquecimento em background.
-        
+
         const { logSystemEvent } = await import("../utils/logger");
         await logSystemEvent('info', `Iniciando sincronização de saúde/performance em background para conta ${ownerId}`, { ownerId });
 
@@ -733,17 +779,17 @@ export class MLListingService {
                     await supabase.from('ml_item_health_cache').upsert(validResults, { onConflict: 'item_id,owner_id' });
                 }
 
-                const healthProgress = 75 + Math.floor((Math.min(i + batchSize, eligibleItems.length) / eligibleItems.length) * 25); 
-                
+                const healthProgress = 75 + Math.floor((Math.min(i + batchSize, eligibleItems.length) / eligibleItems.length) * 25);
+
                 const remainingHealth = eligibleItems.length - Math.min(i + batchSize, eligibleItems.length);
                 const healthMsg = `Processando saúde para ${ownerId}: ${Math.min(i + batchSize, eligibleItems.length)}/${eligibleItems.length}. Faltam ${remainingHealth}.`;
                 await logSystemEvent('info', healthMsg, { ownerId });
-                
+
                 if (i + batchSize < eligibleItems.length) {
                     await new Promise(r => setTimeout(r, 600)); // Delay um pouco maior para evitar Rate Limit
                 }
             }
-            
+
             console.log(`[MLListingService] ✅ Camada 2 concluída para ${ownerId}.`);
             await logSystemEvent('info', `Sincronização de saúde concluída para conta ${ownerId}`, { ownerId });
             await this.updateSyncStatus(ownerId, 'completed', 100);

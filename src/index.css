@@ -1,6 +1,8 @@
+@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap');
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
 
 /* Definition of the design system. All colors, gradients, fonts, etc should be defined here. 
 All colors MUST be HSL.
@@ -17,7 +19,8 @@ All colors MUST be HSL.
     --popover: 0 0% 100%;
     --popover-foreground: 222 47% 11%;
 
-    --primary: 232 84% 56%;
+    --primary: 210 68% 17%;
+    --primary-dark: 210 68% 10%;
     --primary-foreground: 0 0% 100%;
 
     --secondary: 210 40% 96%;
@@ -34,25 +37,25 @@ All colors MUST be HSL.
 
     --border: 214 32% 91%;
     --input: 214 32% 91%;
-    --ring: 232 84% 56%;
+    --ring: 210 68% 17%;
 
     --radius: 0.75rem;
 
     /* Gradientes e efeitos */
-    --gradient-primary: linear-gradient(135deg, hsl(232 84% 56%), hsl(232 84% 66%));
+    --gradient-primary: linear-gradient(135deg, hsl(210 68% 17%), hsl(210 68% 27%));
     --gradient-subtle: linear-gradient(180deg, hsl(0 0% 100%), hsl(210 40% 98%));
     --shadow-soft: 0 2px 8px -2px hsl(222 47% 11% / 0.08);
     --shadow-medium: 0 4px 16px -4px hsl(222 47% 11% / 0.12);
     --shadow-large: 0 12px 32px -8px hsl(222 47% 11% / 0.16);
 
-    --sidebar-background: 209 73% 27%;
+    --sidebar-background: 210 68% 17%;
     --sidebar-foreground: 210 40% 98%;
     --sidebar-primary: 0 0% 100%;
-    --sidebar-primary-foreground: 209 73% 27%;
-    --sidebar-accent: 209 73% 35%;
+    --sidebar-primary-foreground: 210 68% 17%;
+    --sidebar-accent: 210 68% 25%;
     --sidebar-accent-foreground: 210 40% 98%;
-    --sidebar-border: 209 73% 20%;
-    --sidebar-ring: 209 73% 40%;
+    --sidebar-border: 210 68% 12%;
+    --sidebar-ring: 210 68% 33%;
   }
 
   .dark {
@@ -65,7 +68,8 @@ All colors MUST be HSL.
     --popover: 222 47% 14%;
     --popover-foreground: 210 40% 98%;
 
-    --primary: 232 84% 56%;
+    --primary: 210 68% 17%;
+    --primary-dark: 210 68% 10%;
     --primary-foreground: 0 0% 100%;
 
     --secondary: 217 33% 17%;
@@ -82,23 +86,23 @@ All colors MUST be HSL.
 
     --border: 217 33% 20%;
     --input: 217 33% 20%;
-    --ring: 232 84% 56%;
+    --ring: 210 68% 17%;
 
     /* Gradientes e efeitos dark */
-    --gradient-primary: linear-gradient(135deg, hsl(232 84% 56%), hsl(232 84% 66%));
+    --gradient-primary: linear-gradient(135deg, hsl(210 68% 17%), hsl(210 68% 27%));
     --gradient-subtle: linear-gradient(180deg, hsl(222 47% 11%), hsl(222 47% 14%));
     --shadow-soft: 0 2px 8px -2px hsl(0 0% 0% / 0.2);
     --shadow-medium: 0 4px 16px -4px hsl(0 0% 0% / 0.3);
     --shadow-large: 0 12px 32px -8px hsl(0 0% 0% / 0.4);
     
-    --sidebar-background: 209 73% 27%;
+    --sidebar-background: 210 68% 17%;
     --sidebar-foreground: 210 40% 98%;
     --sidebar-primary: 0 0% 100%;
-    --sidebar-primary-foreground: 209 73% 27%;
-    --sidebar-accent: 209 73% 35%;
+    --sidebar-primary-foreground: 210 68% 17%;
+    --sidebar-accent: 210 68% 25%;
     --sidebar-accent-foreground: 210 40% 98%;
-    --sidebar-border: 209 73% 20%;
-    --sidebar-ring: 209 73% 40%;
+    --sidebar-border: 210 68% 12%;
+    --sidebar-ring: 210 68% 33%;
   }
 }
 

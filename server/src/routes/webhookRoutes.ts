@@ -1,14 +1,17 @@
 import { Router } from "express";
 import { MarketResearchController } from "../controllers/marketResearchController";
 import { AsaasController } from "../controllers/asaasController";
+import { CourseWebhookController } from "../controllers/courseWebhookController";
 
 const router = Router();
 const marketController = new MarketResearchController();
 const asaasController = new AsaasController();
+const courseWebhookController = new CourseWebhookController();
 
 // Rotas de Callback Públicas (Sem autenticação - Uso Interno)
 router.post("/callback", (req, res) => marketController.receiveMarketResearch(req, res));
 router.post("/pricing-callback", (req, res) => marketController.receivePricing(req, res));
 router.post("/asaas-checkout", (req, res) => asaasController.handleWebhook(req, res));
+router.post("/course-buyer", (req, res) => courseWebhookController.handleCoursePurchase(req, res));
 
 export default router;

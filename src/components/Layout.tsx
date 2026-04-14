@@ -15,8 +15,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
     const navigate = useNavigate();
 
     // Pages that don't should show the sidebar
-    const noSidebarPaths = ["/login", "/forgot-password", "/reset-password", "/obrigado"];
-    const isNoSidebarPath = noSidebarPaths.includes(location.pathname);
+    const noSidebarPaths = ["/", "/login", "/forgot-password", "/reset-password", "/obrigado", "/checkout", "/checkout-licenca", "/faq", "/assets"];
+    const isNoSidebarPath = noSidebarPaths.some(path => location.pathname === path || location.pathname.startsWith("/assets/"));
 
     // Protection and Redirect logic
     useEffect(() => {
@@ -25,7 +25,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
             // 1. Admin redirection logic
             if (role === 'admin') {
-                const adminAllowedPaths = ["/admin", "/admin-dashboard", "/admin-logs", "/admin-announcements", "/log", "/settings"];
+                const adminAllowedPaths = ["/admin", "/admin-dashboard", "/admin-logs", "/admin-announcements", "/log", "/settings", "/estudio-pro"];
                 const isAdminAllowed = adminAllowedPaths.includes(currentPath);
 
                 if (!isAdminAllowed && !isNoSidebarPath) {
@@ -35,13 +35,26 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 }
             }
 
-            // 2. Cliente redirection logic
+            // 2. White Label Aluno (Gestor) redirection logic
+            if (role === 'aluno_white_label') {
+                const wlAllowedPaths = ["/white-label", "/white-label/dashboard", "/white-label/ads", "/white-label/metrics", "/white-label/licenses", "/white-label/clients", "/white-label/tasks", "/white-label/settings", "/settings", "/log", "/checkout-licenca", "/estudio-pro"];
+                const isWlAllowed = wlAllowedPaths.includes(currentPath);
+
+                if (!isWlAllowed && !isNoSidebarPath) {
+                    navigate("/white-label", { replace: true });
+                    return;
+                }
+            }
+
+            // 3. Cliente / Cliente White Label redirection logic
             if (isCliente(role)) {
                 // Tier access control (Gestão = 'full')
                 const restrictedTierPaths = ["/dashboard", "/planos"];
                 const isRestrictedForTier = restrictedTierPaths.some(p => currentPath === p || currentPath.startsWith(p + "/"));
 
-                if (isRestrictedForTier && tier !== 'full') {
+                // Clientes White Label não têm tier por enquanto, vamos tratar como acesso básico ou conforme o plano deles.
+                // Mas por enquanto vamos manter a lógica de restrição se tier não for full para os clientes normais.
+                if (isRestrictedForTier && tier !== 'full' && role !== 'cliente_white_label') {
                     navigate("/overview", { replace: true });
                     return;
                 }
@@ -56,16 +69,18 @@ export function Layout({ children }: { children: React.ReactNode }) {
                     "/settings",
                     "/support",
                     "/checkout",
+                    "/checkout-licenca",
                     "/autorizar-ml",
                     "/mlb/callback",
-                    "/log"
+                    "/log",
+                    "/estudio-pro"
                 ];
                 const isAllowed = allowedPaths.includes(currentPath) ||
                     currentPath.startsWith("/planos/") ||
                     currentPath.startsWith("/pesquisa-mercado/");
 
                 if (!isAllowed && !isNoSidebarPath) {
-                    navigate("/pricing", { replace: true });
+                    navigate("/overview", { replace: true });
                 }
             }
         }
@@ -79,10 +94,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <SidebarProvider>
             <div className={cn(
                 "flex min-h-screen w-full bg-slate-50",
-                isCliente(role) && "pb-24' md:pb-0" // Space for mobile nav
+                (isCliente(role) || role === 'aluno_white_label') && "pb-24 md:pb-0" // Space for mobile nav
             )}>
-                {/* Hide sidebar on mobile for clients */}
-                <div className={cn(isCliente(role) && "hidden md:block")}>
+                {/* Hide sidebar on mobile for clients and white label alunos */}
+                <div className={cn((isCliente(role) || role === 'aluno_white_label') && "hidden md:block")}>
                     <AppSidebar />
                 </div>
                 
@@ -91,17 +106,17 @@ export function Layout({ children }: { children: React.ReactNode }) {
                         <div className="px-6 pt-6">
                             <GlobalAnnouncements />
                         </div>
-                        <div className={cn(isCliente(role) && "pb-24 md:pb-0")}>
+                        <div className={cn((isCliente(role) || role === 'aluno_white_label') && "pb-24 md:pb-0")}>
                             {children}
                         </div>
                     </main>
                 </div>
 
-                {isCliente(role) && <MobileNav />}
+                {(isCliente(role) || role === 'aluno_white_label') && <MobileNav />}
             </div>
 
             {/* Global style to hide SidebarTrigger on mobile for clients */}
-            {isCliente(role) && (
+            {(isCliente(role) || role === 'aluno_white_label') && (
                 <style dangerouslySetInnerHTML={{ __html: `
                     @media (max-width: 768px) {
                         [data-sidebar="trigger"] { display: none !important; }

@@ -1,0 +1,2382 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gerador Mercado Mind Premium</title>
+    <!-- Fonte Oficial Idêntica ao Layout -->
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+        rel="stylesheet">
+    <!-- html2canvas Seguro e Estável -->
+    <script src="https://html2canvas.hertzen.com/dist/html2canvas.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+
+    <style>
+        *,
+        *::before,
+        *::after {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            font-family: 'Plus Jakarta Sans', sans-serif;
+        }
+
+        :root {
+            --accent: #3b82f6;
+            --accent-hover: #2563eb;
+            --bg: #0f172a;
+            --surface: #1e293b;
+            --surface-hover: #334155;
+            --text: #f8fafc;
+            --text-dim: #94a3b8;
+            --border: #334155;
+            --glass: rgba(30, 41, 59, 0.7);
+        }
+
+        body {
+            background: var(--bg);
+            color: var(--text);
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 2rem;
+        }
+
+        .container {
+            width: 100%;
+            max-width: 1400px;
+            background: var(--surface);
+            border-radius: 24px;
+            padding: 2.5rem;
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+            border: 1px solid var(--border);
+            backdrop-filter: blur(10px);
+        }
+
+        .header {
+            margin-bottom: 2.5rem;
+            text-align: center;
+        }
+
+        .header h1 {
+            font-size: 2.5rem;
+            font-weight: 800;
+            background: linear-gradient(135deg, #fff 0%, #94a3b8 100%);
+            -webkit-background-clip: text;
+            background-clip: text;
+            -webkit-text-fill-color: transparent;
+            margin-bottom: 0.5rem;
+        }
+
+        .header p {
+            color: var(--text-dim);
+            font-size: 1.1rem;
+        }
+
+        .grid {
+            display: grid;
+            grid-template-columns: 380px 1fr;
+            gap: 2.5rem;
+        }
+
+        .checklist {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            background: rgba(30, 41, 59, 0.3);
+            padding: 15px;
+            border-radius: 12px;
+            border: 1px solid var(--border);
+        }
+
+        .check-item {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            cursor: pointer;
+            padding: 8px;
+            border-radius: 6px;
+            transition: background 0.2s;
+        }
+
+        .check-item:hover {
+            background: rgba(255, 255, 255, 0.05);
+        }
+
+        .check-item input[type="checkbox"] {
+            width: 18px;
+            height: 18px;
+            cursor: pointer;
+        }
+
+        .check-label {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            font-size: 0.8rem;
+            color: var(--text);
+        }
+
+        .check-label span {
+            font-weight: 700;
+            font-size: 0.85rem;
+        }
+
+        .check-label small {
+            color: var(--text-dim);
+            font-size: 0.75rem;
+        }
+
+        /* Benefit Overlay Editor */
+        .benefit-editor {
+            margin-top: 15px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            padding: 15px;
+            background: rgba(15, 24, 44, 0.5);
+            border-radius: 12px;
+            border: 1px solid var(--border);
+        }
+
+        .benefit-editor input {
+            background: var(--bg);
+            border: 1px solid var(--border);
+            padding: 8px 12px;
+            border-radius: 6px;
+            color: var(--text);
+            font-size: 0.8rem;
+        }
+
+        /* 1024x1024 Preview Canvas (Hidden or Overlay) */
+        #render-container {
+            position: fixed;
+            left: -10000px;
+            top: -10000px;
+        }
+
+        .canvas-1024 {
+            width: 1024px;
+            height: 1024px;
+            position: relative;
+            background: #fff;
+            overflow: hidden;
+        }
+
+        .canvas-bg {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        .overlay-layer {
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+        }
+
+        /* Benefit Card Styles (New Reference Style) */
+        .bf-card {
+            position: absolute;
+            width: 280px;
+            color: #000;
+            cursor: grab;
+            pointer-events: auto;
+            z-index: 10;
+            padding: 10px;
+        }
+        
+        .bf-card:active { cursor: grabbing; }
+
+        .bf-title {
+            font-weight: 800;
+            font-size: 24px;
+            line-height: 1;
+            text-transform: uppercase;
+            margin-bottom: 2px;
+        }
+
+        .bf-desc {
+            font-weight: 500;
+            font-size: 18px;
+            line-height: 1.1;
+            color: #333;
+        }
+
+        .curved-svg {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 5;
+            pointer-events: none;
+        }
+
+        /* Positions */
+        .bf-pos-1 { top: 10%; left: 5%; text-align: left; }
+        .bf-pos-2 { top: 10%; right: 5%; text-align: right; }
+        .bf-pos-3 { bottom: 10%; left: 5%; text-align: left; }
+        .bf-pos-4 { bottom: 10%; right: 5%; text-align: right; }
+
+        /* Sidebar & Controls */
+        .sidebar {
+            display: flex;
+            flex-direction: column;
+            gap: 1.5rem;
+            background: rgba(15, 23, 42, 0.5);
+            padding: 1.5rem;
+            border-radius: 20px;
+            border: 1px solid var(--border);
+        }
+
+        .form-group {
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+        }
+
+        .form-group label {
+            font-size: 0.75rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--text-dim);
+        }
+
+        .form-group input,
+        .form-group textarea,
+        .form-group select {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 0.8rem 1rem;
+            color: var(--text);
+            font-size: 0.95rem;
+            transition: all 0.2s ease;
+        }
+
+        .form-group input:focus,
+        .form-group textarea:focus,
+        .form-group select:focus {
+            outline: none;
+            border-color: var(--accent);
+            box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.1);
+        }
+
+        .upload-area {
+            border: 2px dashed var(--border);
+            border-radius: 16px;
+            height: 180px;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            position: relative;
+            overflow: hidden;
+            background: rgba(30, 41, 59, 0.3);
+        }
+
+        .upload-area:hover {
+            border-color: var(--accent);
+            background: rgba(30, 41, 59, 0.5);
+        }
+
+        .upload-area input {
+            position: absolute;
+            inset: 0;
+            opacity: 0;
+            cursor: pointer;
+            z-index: 10;
+        }
+
+        #preview {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+            padding: 10px;
+            z-index: 5;
+            display: none;
+        }
+
+        .btn {
+            width: 100%;
+            padding: 1.2rem;
+            border: none;
+            border-radius: 14px;
+            font-weight: 700;
+            font-size: 1rem;
+            cursor: pointer;
+            background: var(--accent);
+            color: white;
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.5rem;
+            box-shadow: 0 10px 15px -3px rgba(59, 130, 246, 0.3);
+        }
+
+        .btn:hover:not(:disabled) {
+            background: var(--accent-hover);
+            transform: translateY(-2px);
+            box-shadow: 0 20px 25px -5px rgba(59, 130, 246, 0.4);
+        }
+
+        .btn:active:not(:disabled) {
+            transform: translateY(0);
+        }
+
+        .btn:disabled {
+            background: var(--border);
+            color: var(--text-dim);
+            cursor: not-allowed;
+            box-shadow: none;
+        }
+
+        .log-box {
+            background: #020617;
+            color: #10b981;
+            padding: 1rem;
+            border-radius: 12px;
+            font-family: 'JetBrains Mono', 'Fira Code', monospace;
+            font-size: 0.8rem;
+            height: 200px;
+            overflow-y: auto;
+            border: 1px solid var(--border);
+        }
+
+        /* Mode Specific Controls */
+        .mode-options {
+            padding: 1rem;
+            background: rgba(30, 41, 59, 0.5);
+            border-radius: 12px;
+            border: 1px solid var(--border);
+            display: none;
+        }
+
+        .mode-options.active {
+            display: flex;
+            flex-direction: column;
+            gap: 1rem;
+        }
+
+        /* Main Content */
+        .main {
+            display: flex;
+            flex-direction: column;
+            gap: 2rem;
+        }
+
+        .results {
+            display: flex;
+            justify-content: center;
+            min-height: 500px;
+            background: rgba(15, 23, 42, 0.3);
+            border-radius: 20px;
+            border: 1px solid var(--border);
+            padding: 2rem;
+            position: relative;
+        }
+
+        .res-card {
+            width: 100%;
+            max-width: 600px;
+            background: var(--surface);
+            border-radius: 20px;
+            overflow: hidden;
+            border: 1px solid var(--border);
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.3);
+        }
+
+        .res-img {
+            background: #fff;
+            aspect-ratio: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .res-img img {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+        }
+
+        .res-footer {
+            padding: 1.5rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: var(--surface);
+        }
+
+        .res-footer span {
+            font-weight: 600;
+            color: var(--text);
+        }
+
+        .dl-btn {
+            background: var(--accent);
+            padding: 0.6rem 1.2rem;
+            border-radius: 10px;
+            font-size: 0.9rem;
+            font-weight: 700;
+            color: white;
+            text-decoration: none;
+            transition: all 0.2s;
+        }
+
+        .dl-btn:hover {
+            background: var(--accent-hover);
+            transform: scale(1.05);
+        }
+
+        /* Custom Scrollbar */
+        ::-webkit-scrollbar {
+            width: 8px;
+        }
+
+        ::-webkit-scrollbar-track {
+            background: var(--bg);
+        }
+
+        ::-webkit-scrollbar-thumb {
+            background: var(--border);
+            border-radius: 4px;
+        }
+
+        ::-webkit-scrollbar-thumb:hover {
+            background: var(--accent);
+        }
+
+        /* Visual Grid Selectors */
+        .visual-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 0.5rem;
+            margin-top: 0.5rem;
+        }
+
+        .pose-item {
+            cursor: pointer;
+            border: 2px solid var(--border);
+            border-radius: 8px;
+            overflow: hidden;
+            transition: all 0.2s ease;
+            position: relative;
+            background: #fff;
+        }
+
+        .pose-item:hover {
+            border-color: var(--accent);
+            transform: translateY(-2px);
+        }
+
+        .pose-item.active {
+            border-color: var(--accent);
+            box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.4);
+        }
+
+        .pose-item img {
+            width: 100%;
+            height: auto;
+            display: block;
+            aspect-ratio: 1;
+            object-fit: cover;
+        }
+
+        .pose-label {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            background: rgba(0, 0, 0, 0.6);
+            color: white;
+            font-size: 0.6rem;
+            padding: 2px;
+            text-align: center;
+            font-weight: 700;
+        }
+
+        /* Collapsible List */
+        .collapsible-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            background: var(--surface-hover);
+            padding: 0.6rem 1rem;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 0.8rem;
+            font-weight: 700;
+            margin-bottom: 0.5rem;
+            transition: all 0.2s;
+        }
+
+        .collapsible-header:hover {
+            background: var(--border);
+        }
+
+        .collapsible-content {
+            display: none;
+            padding: 0.5rem;
+            background: rgba(30, 41, 59, 0.3);
+            border-radius: 8px;
+            margin-bottom: 1rem;
+        }
+
+        .collapsible-content.active {
+            display: block;
+        }
+
+        .arrow-icon {
+            transition: transform 0.2s;
+        }
+
+        .active .arrow-icon {
+            transform: rotate(90deg);
+        }
+
+        /* Loader Animation */
+        .loader {
+            width: 48px;
+            height: 48px;
+            border: 5px solid var(--border);
+            border-bottom-color: var(--accent);
+            border-radius: 50%;
+            display: inline-block;
+            box-sizing: border-box;
+            animation: rotation 1s linear infinite;
+        }
+
+        @keyframes rotation {
+            0% {
+                transform: rotate(0deg);
+            }
+
+            100% {
+                transform: rotate(360deg);
+            }
+        }
+
+        /* Render Zone & Editor (Still needed for layout composition if used) */
+        #render-zone {
+            position: absolute;
+            left: -9999px;
+            top: -9999px;
+        }
+
+        .tpl {
+            width: 1024px;
+            height: 1024px;
+            background: #fff;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .tpl-bg {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+
+        .tpl-p-wrap {
+            position: absolute;
+            inset: 0;
+            z-index: 2;
+            pointer-events: none;
+        }
+
+        .tpl-prod {
+            position: absolute;
+            cursor: move;
+            pointer-events: auto;
+            z-index: 2;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            transition: filter 0.2s;
+        }
+
+        .tpl-prod:hover {
+            filter: brightness(1.1);
+        }
+
+        .tpl-prod.active-glow {
+            outline: 3px solid #1a73e8;
+            outline-offset: 10px;
+        }
+
+        /* -------------------------------------
+           SHOT 2: BENEFÍCIOS (Caixas + Linhas de Bolinha)
+           ------------------------------------- */
+        .pill {
+            position: absolute;
+            background: rgba(255, 255, 255, 0.95);
+            border-radius: 12px;
+            padding: 24px;
+            text-align: center;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.06);
+            max-width: 320px;
+            font-size: 20px;
+            transition: font-size 0.2s;
+        }
+
+        .p-tit {
+            font-size: 1.2em;
+            font-weight: 800;
+            color: #111;
+            margin-bottom: 4px;
+        }
+
+        .p-sub {
+            font-size: 0.9em;
+            font-weight: 500;
+            color: #555;
+            line-height: 1.2;
+        }
+
+        .pill.tl {
+            top: 180px;
+            left: 80px;
+        }
+
+        .pill.tr {
+            top: 180px;
+            right: 80px;
+        }
+
+        .pill.bl {
+            bottom: 200px;
+            left: 80px;
+        }
+
+        .pill.br {
+            bottom: 200px;
+            right: 80px;
+        }
+
+        /* As Linhas com SVG direto (Garante renderização perfeita do html2canvas) */
+        .sv-line {
+            position: absolute;
+            z-index: 2;
+            overflow: visible;
+            width: 140px;
+            height: 100px;
+        }
+
+        .sv-line.tl {
+            top: 220px;
+            left: 380px;
+        }
+
+        .sv-line.tr {
+            top: 220px;
+            right: 380px;
+            transform: scaleX(-1);
+        }
+
+        .sv-line.bl {
+            bottom: 240px;
+            left: 380px;
+            transform: scaleY(-1);
+        }
+
+        .sv-line.br {
+            bottom: 240px;
+            right: 380px;
+            transform: scale(-1, -1);
+        }
+
+        /* -------------------------------------
+           SHOT 3: OBJEÇÕES (Bolhas c/ Check verde)
+           ------------------------------------- */
+        .bubble-list {
+            position: absolute;
+            top: 150px;
+            right: 60px;
+            display: flex;
+            flex-direction: column;
+            gap: 30px;
+            z-index: 4;
+        }
+
+        .bubble {
+            background: rgba(255, 255, 255, 0.95);
+            border-radius: 24px;
+            padding: 25px 30px 25px 100px;
+            width: 500px;
+            box-shadow: 0 8px 30px rgba(0, 0, 0, 0.08);
+            position: relative;
+        }
+
+        .bubble::before {
+            content: "✔";
+            position: absolute;
+            left: 25px;
+            top: 25px;
+            width: 50px;
+            height: 50px;
+            background: #34d399;
+            color: white;
+            border-radius: 50%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 26px;
+            font-weight: 800;
+        }
+
+        .b-tit {
+            font-size: 28px;
+            font-weight: 800;
+            color: #111;
+            margin-bottom: 6px;
+            line-height: 1.1;
+        }
+
+        .b-sub {
+            font-size: 24px;
+            font-weight: 500;
+            color: #555;
+            line-height: 1.3;
+        }
+
+        /* -------------------------------------
+           SHOT 4: BANNER CORINGA (Puro Texto Direita)
+           ------------------------------------- */
+        .ban-t {
+            position: absolute;
+            top: 300px;
+            right: 80px;
+            width: 450px;
+            text-align: right;
+            color: #fff;
+            text-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+        }
+
+        .bt-h {
+            font-size: 72px;
+            font-weight: 800;
+            line-height: 1.05;
+            margin-bottom: 24px;
+            letter-spacing: -1px;
+        }
+
+        .bt-s {
+            font-size: 30px;
+            font-weight: 500;
+            line-height: 1.3;
+            color: rgba(255, 255, 255, 0.9);
+        }
+
+        /* -------------------------------------
+           SHOT 6: BANNER DE CONEXÃO (Texto Direita Soft)
+           ------------------------------------- */
+        .emo-t {
+            position: absolute;
+            top: 250px;
+            right: 80px;
+            width: 450px;
+            text-align: left;
+            color: #fff;
+            text-shadow: 0 2px 15px rgba(0, 0, 0, 0.3);
+            z-index: 4;
+        }
+
+        .et-h {
+            font-size: 68px;
+            font-weight: 800;
+            line-height: 1;
+            margin-bottom: 20px;
+            color: #fff;
+        }
+
+        .et-s {
+            font-size: 34px;
+            font-weight: 500;
+            color: rgba(255, 255, 255, 0.9);
+            line-height: 1.2;
+        }
+
+        /* MODO EDIÇÃO */
+        .editable {
+            cursor: move;
+            border: 1px dashed rgba(66, 133, 244, 0.3);
+            z-index: 10;
+        }
+
+        .editable:hover {
+            border-color: #4285f4;
+            background: rgba(66, 133, 244, 0.05);
+        }
+
+        [contenteditable] {
+            outline: none;
+            cursor: text;
+        }
+
+        .floating-controls {
+            position: fixed;
+            bottom: 30px;
+            right: 30px;
+            background: #fff;
+            padding: 1.5rem;
+            border-radius: 16px;
+            box-shadow: 0 15px 50px rgba(0, 0, 0, 0.25);
+            z-index: 10000;
+            display: none;
+            width: 300px;
+            border: 1px solid #4285f4;
+        }
+
+        .f-row {
+            margin-bottom: 1rem;
+        }
+
+        .f-row label {
+            display: block;
+            font-size: 10px;
+            font-weight: 800;
+            color: #888;
+            margin-bottom: 5px;
+            text-transform: uppercase;
+        }
+
+        .f-row input {
+            width: 100%;
+            accent-color: #4285f4;
+        }
+
+        /* INTEGRATED EDITOR LAYOUT (FIXED) */
+        .editor-layout {
+            display: none;
+            flex-direction: column;
+            width: 100%;
+            background: #f8fafc;
+            border-radius: 24px;
+            overflow: visible;
+            border: 1px solid var(--border);
+            margin-top: 2rem;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.1);
+            padding: 20px;
+        }
+
+        .editor-sidebar {
+            background: #fff;
+            padding: 1.5rem;
+            border-radius: 16px;
+            margin-bottom: 20px;
+            border: 1px solid #e2e8f0;
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+            gap: 12px;
+            max-height: 400px;
+            overflow-y: auto;
+        }
+        
+        .tpl-scroller {
+            width: 100%;
+            background: #1e293b;
+            padding: 60px 20px;
+            border-radius: 16px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            overflow-x: auto;
+        }
+
+        .tpl-scroller-inner {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 0;
+            padding: 2rem;
+            min-width: max-content;
+        }
+
+        /* Physical shrink wrapper: takes 666x666 space in layout, but renders 1024x1024 inside */
+        .tpl-wrap {
+            width: 666px;
+            height: 666px;
+            flex-shrink: 0;
+            position: relative;
+            margin-bottom: 2rem;
+            border: 1px solid #ddd;
+            border-radius: 12px;
+            overflow: visible; /* Necessário para ver as pontas das flechas se sairem */
+            background: #fff;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.1);
+        }
+
+        .tpl-scaler {
+            width: 1024px;
+            height: 1024px;
+            transform: scale(0.65);
+            transform-origin: top left;
+            position: absolute;
+            top: 0;
+            left: 0;
+            background: #fff;
+        }
+
+        .edit-item {
+            padding: 16px;
+            cursor: pointer;
+            border-radius: 12px;
+            margin-bottom: 8px;
+            font-size: 13px;
+            font-weight: 600;
+            color: #444;
+            transition: 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+            border: 1px solid #eee;
+            background: #fafafa;
+        }
+
+        .edit-item:hover {
+            background: #f0f7ff;
+            border-color: #4285f4;
+            color: #1a73e8;
+            transform: translateX(5px);
+        }
+
+        .edit-item.active {
+            background: #1a73e8;
+            color: #fff;
+            font-weight: 700;
+            border-color: #1a73e8;
+            box-shadow: 0 4px 20px rgba(26, 115, 232, 0.4);
+        }
+
+        .edit-img-title {
+            font-weight: 800;
+            font-size: 11px;
+            color: #475569;
+            text-transform: uppercase;
+            margin: 20px 0 8px;
+            letter-spacing: 0.5px;
+            border-bottom: 2px solid #3b82f6;
+            padding-bottom: 4px;
+        }
+
+        /* Feedback Visual */
+        .editable {
+            cursor: grab;
+            outline: 3px solid transparent;
+            transition: outline 0.2s, box-shadow 0.2s;
+            padding: 10px;
+            margin: -10px;
+        }
+
+        /* Hitbox maior */
+        .editable:active {
+            cursor: grabbing;
+        }
+
+        .editable.active-glow {
+            outline: 4px solid #1a73e8;
+            box-shadow: 0 0 30px rgba(26, 115, 232, 0.6);
+            z-index: 999;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="container">
+        <div class="header">
+            <h1>Gerador Mercado Mind Premium</h1>
+            <p>Combine Inteligência Artificial com Design Profissional</p>
+            <div style="margin-top: 15px; display: flex; justify-content: center; gap: 10px;">
+                <button onclick="conectarCanvaGlobal()" style="background: #00c4cc; color: white; padding: 8px 16px; border: none; border-radius: 8px; cursor: pointer; font-weight: 700; display: flex; align-items: center; gap: 8px; transition: all 0.2s;">
+                    <img src="https://upload.wikimedia.org/wikipedia/commons/0/08/Canva_icon_2021.svg" style="width: 18px; height: 18px; filter: brightness(0) invert(1);" />
+                    Conectar Canva (Admin Global)
+                </button>
+                <button onclick="exportarParaCanva()" id="btnExportCanva" style="background: #8b5cf6; color: white; padding: 8px 16px; border: none; border-radius: 8px; cursor: pointer; font-weight: 700; display: flex; align-items: center; gap: 8px; transition: all 0.2s;">
+                    <img src="https://upload.wikimedia.org/wikipedia/commons/0/08/Canva_icon_2021.svg" style="width: 18px; height: 18px; filter: brightness(0) invert(1);" />
+                    Exportar para Canva
+                </button>
+            </div>
+        </div>
+
+        <script>
+            async function exportarParaCanva() {
+                const img = document.querySelector('.res-img img');
+                if (!img || !img.src) {
+                    alert('Por favor, gere ou processe uma imagem primeiro.');
+                    return;
+                }
+
+                const btn = document.getElementById('btnExportCanva');
+                const originalText = btn.innerHTML;
+                btn.disabled = true;
+                btn.innerHTML = 'Convertendo...';
+
+                try {
+                    // Converte a URL (mesmo que seja blob:) em Base64 real
+                    const responseImg = await fetch(img.src);
+                    const blob = await responseImg.blob();
+                    
+                    const base64Data = await new Promise((resolve) => {
+                        const reader = new FileReader();
+                        reader.onloadend = () => resolve(reader.result);
+                        reader.readAsDataURL(blob);
+                    });
+
+                    btn.innerHTML = 'Enviando...';
+
+                    const API_URL = 'https://ungnawn-georgette-nondeprecating.ngrok-free.dev';
+                    const response = await fetch(`${API_URL}/api/canva/export`, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'ngrok-skip-browser-warning': 'true'
+                        },
+                        body: JSON.stringify({
+                            imageBase64: base64Data,
+                            filename: `MM_Test_${Date.now()}.png`
+                        })
+                    });
+
+                    const data = await response.json();
+                    if (data.success) {
+                        alert('Sucesso! A imagem está sendo processada no Canva (Pasta de Uploads).');
+                        window.open('https://www.canva.com/folder/all', '_blank');
+                    } else {
+                        alert('Erro: ' + (data.error?.message || JSON.stringify(data.error) || 'Falha ao exportar.'));
+                    }
+                } catch (err) {
+                    alert('Erro na conversão/envio: ' + err.message);
+                } finally {
+                    btn.disabled = false;
+                    btn.innerHTML = originalText;
+                }
+            }
+
+            async function conectarCanvaGlobal() {
+                try {
+                    const API_URL = 'https://ungnawn-georgette-nondeprecating.ngrok-free.dev'; 
+                    const response = await fetch(`${API_URL}/api/canva/auth/init`, {
+                        headers: {
+                            'ngrok-skip-browser-warning': 'true'
+                        }
+                    });
+                    const data = await response.json();
+                    if (data.url) {
+                        window.location.href = data.url;
+                    } else {
+                        alert('Erro ao obter URL: ' + (data.error || 'Desconhecido'));
+                    }
+                } catch (err) {
+                    alert('Erro ao conectar: ' + err.message);
+                }
+            }
+        </script>
+
+        <div class="grid">
+            <div class="sidebar">
+                <div class="form-group" style="display:none;">
+                    <label>Photoroom API Key</label>
+                    <input type="password" id="api-key" value="sandbox_sk_pr_default_6f96dced58f3e76ea257d13f3033c4ced5337939">
+                </div>
+                
+                <div class="form-group" style="display:none;">
+                    <label>OpenAI API Key</label>
+                    <input type="password" id="oa-key" value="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">
+                </div>
+
+                <div class="form-group">
+                    <label>Título do Produto</label>
+                    <input type="text" id="p-title" placeholder="Ex: Camiseta Masculina Slim Fit">
+                </div>
+
+                <div class="form-group">
+                    <label>Descrição Curta</label>
+                    <textarea id="p-desc" placeholder="Descreva os diferenciais do produto..." style="height: 60px;"></textarea>
+                </div>
+
+                <div class="form-group">
+                    <label>Foto do Produto</label>
+                    <div class="upload-area" id="up">
+                        <input type="file" id="f-in" accept="image/*" />
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                            stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                            style="color:var(--text-dim); margin-bottom: 8px;">
+                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                            <polyline points="17 8 12 3 7 8" />
+                            <line x1="12" y1="3" x2="12" y2="15" />
+                        </svg>
+                        <span style="font-size:0.8rem; font-weight:700; color:var(--text-dim);">CARREGAR IMAGEM</span>
+                        <img id="preview" />
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label>Modo Photoroom</label>
+                    <select id="pr-mode" onchange="toggleModeOptions()">
+                        <option value="background">Remover Fundo + Novo Cenário</option>
+                        <option value="ghost">Manequim Fantasma (Ghost Mannequin)</option>
+                        <option value="virtual">Modelo Virtual (Human AI Model)</option>
+                        <option value="flat">Vista de Cima (Flat Lay)</option>
+                        <option value="edit">Editar com IA (Edit with AI)</option>
+                        <option value="mercadomind">Pack Mercado Mind (6 Imagens Profissionais)</option>
+                    </select>
+                </div>
+
+                <div class="form-group" style="flex-direction: row; align-items: center; gap: 10px; margin-top: -5px;">
+                    <input type="checkbox" id="rm-bg"
+                        style="width: auto; height: 18px; width: 18px; cursor: pointer;">
+                    <label for="rm-bg" style="margin-bottom: 0; cursor: pointer; color: var(--text);">Remover Fundo
+                        Original</label>
+                </div>
+
+                <!-- Background Options -->
+                <div id="opts-background" class="mode-options active">
+                    <div class="form-group">
+                        <label>Cenário (Prompt)</label>
+                        <input type="text" id="bg-prompt" placeholder="Clean studio with soft shadows" />
+                    </div>
+                </div>
+
+                <!-- Ghost Options -->
+                <div id="opts-ghost" class="mode-options">
+                    <div class="form-group">
+                        <label>Estilo (Prompt - Opcional)</label>
+                        <input type="text" id="ghost-prompt" placeholder="ghost mannequin outfit" />
+                    </div>
+                    <div class="form-group">
+                        <label>Formato</label>
+                        <select id="ghost-size">
+                            <option value="SQUARE_HD">Quadrado HD</option>
+                            <option value="PORTRAIT_HD_4_3">Retrato 4:3</option>
+                            <option value="LANDSCAPE_HD_4_3">Paisagem 4:3</option>
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Virtual Model Options -->
+                <div id="opts-virtual" class="mode-options">
+                    <div class="form-group">
+                        <label>Escolher Modelo</label>
+                        <div class="collapsible-header" onclick="toggleCollapsible(this)">
+                            <span>Visualizar Lista de Modelos</span>
+                            <svg class="arrow-icon" width="16" height="16" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="2">
+                                <polyline points="9 18 15 12 9 6" />
+                            </svg>
+                        </div>
+                        <div class="collapsible-content">
+                            <div class="visual-grid" id="model-grid">
+                                <!-- Modelos representados via imagens do public/modelo -->
+                                <div class="pose-item active" onclick="selectModel('avery', this)">
+                                    <img src="public/modelo/model-avery.jpg" alt="Avery">
+                                    <div class="pose-label">AVERY</div>
+                                </div>
+                                <div class="pose-item" onclick="selectModel('sam', this)">
+                                    <img src="public/modelo/model-sam.jpg" alt="Sam">
+                                    <div class="pose-label">SAM</div>
+                                </div>
+                                <div class="pose-item" onclick="selectModel('taylor', this)">
+                                    <img src="public/modelo/model-taylor.jpg" alt="Taylor">
+                                    <div class="pose-label">TAYLOR</div>
+                                </div>
+                                <div class="pose-item" onclick="selectModel('kendall', this)">
+                                    <img src="public/modelo/model-kendall.jpg" alt="Kendall">
+                                    <div class="pose-label">KENDALL</div>
+                                </div>
+                                <div class="pose-item" onclick="selectModel('jordan', this)">
+                                    <img src="public/modelo/model-jordan.jpg" alt="Jordan">
+                                    <div class="pose-label">JORDAN</div>
+                                </div>
+                                <div class="pose-item" onclick="selectModel('casey', this)">
+                                    <img src="public/modelo/model-casey.jpg" alt="Casey">
+                                    <div class="pose-label">CASEY</div>
+                                </div>
+                                <div class="pose-item" onclick="selectModel('maya', this)">
+                                    <img src="public/modelo/model-maya.jpg" alt="Maya">
+                                    <div class="pose-label">MAYA</div>
+                                </div>
+                                <div class="pose-item" onclick="selectModel('reece', this)">
+                                    <img src="public/modelo/model-reece.jpg" alt="Reece">
+                                    <div class="pose-label">REECE</div>
+                                </div>
+                                <div class="pose-item" onclick="selectModel('lena', this)">
+                                    <img src="public/modelo/model-lena.jpg" alt="Lena">
+                                    <div class="pose-label">LENA</div>
+                                </div>
+                                <div class="pose-item" onclick="selectModel('julia', this)">
+                                    <img src="public/modelo/model-julia.jpg" alt="Julia">
+                                    <div class="pose-label">JULIA</div>
+                                </div>
+                                <div class="pose-item" onclick="selectModel('jackson', this)">
+                                    <img src="public/modelo/model-jackson.jpg" alt="Jackson">
+                                    <div class="pose-label">JACKSON</div>
+                                </div>
+                                <div class="pose-item" onclick="selectModel('sophia', this)">
+                                    <img src="public/modelo/model-shopia.jpg" alt="Sophia">
+                                    <div class="pose-label">SOPHIA</div>
+                                </div>
+                                <div class="pose-item" onclick="selectModel('emma', this)">
+                                    <img src="public/modelo/model-emma.jpg" alt="Emma">
+                                    <div class="pose-label">EMMA</div>
+                                </div>
+                                <div class="pose-item" onclick="selectModel('ava', this)">
+                                    <img src="public/modelo/model-ava.jpg" alt="Ava">
+                                    <div class="pose-label">AVA</div>
+                                </div>
+                                <div class="pose-item" onclick="selectModel('zoe', this)">
+                                    <img src="public/modelo/model-zoe.jpg" alt="Zoe">
+                                    <div class="pose-label">ZOE</div>
+                                </div>
+                                <div class="pose-item" onclick="selectModel('fiona', this)">
+                                    <img src="public/modelo/model-fiona.jpg" alt="Fiona">
+                                    <div class="pose-label">FIONA</div>
+                                </div>
+                            </div>
+                        </div>
+                        <input type="hidden" id="vm-model" value="avery">
+                    </div>
+                    <div class="form-group">
+                        <label>Escolher Cenário</label>
+                        <div class="collapsible-header" onclick="toggleCollapsible(this)">
+                            <span>Visualizar Lista de Cenários</span>
+                            <svg class="arrow-icon" width="16" height="16" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="2">
+                                <polyline points="9 18 15 12 9 6" />
+                            </svg>
+                        </div>
+                        <div class="collapsible-content">
+                            <div class="visual-grid" id="scene-grid">
+                                <!-- Cenas representadas via imagens do public/cenas -->
+                                <div class="pose-item active" onclick="selectScene('random', this)">
+                                    <img src="public/cenas/cena-aleatoria.jpg" alt="Random">
+                                    <div class="pose-label">RANDOM</div>
+                                </div>
+                                <div class="pose-item" onclick="selectScene('street', this)">
+                                    <img src="public/cenas/cena-rua.jpg" alt="Street">
+                                    <div class="pose-label">STREET</div>
+                                </div>
+                                <div class="pose-item" onclick="selectScene('bedroom', this)">
+                                    <img src="public/cenas/cena-quarto.jpg" alt="Bedroom">
+                                    <div class="pose-label">BEDROOM</div>
+                                </div>
+                                <div class="pose-item" onclick="selectScene('sunset', this)">
+                                    <img src="public/cenas/cena-por-do-sol.jpg" alt="Sunset">
+                                    <div class="pose-label">SUNSET</div>
+                                </div>
+                                <div class="pose-item" onclick="selectScene('factory', this)">
+                                    <img src="public/cenas/cena-fabrica.jpg" alt="Factory">
+                                    <div class="pose-label">FACTORY</div>
+                                </div>
+                                <div class="pose-item" onclick="selectScene('studio', this)">
+                                    <img src="public/cenas/cena-studio.jpg" alt="Studio">
+                                    <div class="pose-label">STUDIO</div>
+                                </div>
+                                <div class="pose-item" onclick="selectScene('coloredstudio', this)">
+                                    <img src="public/cenas/cena-studio-colorido.jpg" alt="Colored">
+                                    <div class="pose-label">COLORED</div>
+                                </div>
+                                <div class="pose-item" onclick="selectScene('concretestudio', this)">
+                                    <img src="public/cenas/cena-studio-concreto.jpg" alt="Concrete">
+                                    <div class="pose-label">CONCRETE</div>
+                                </div>
+                                <div class="pose-item" onclick="selectScene('beach', this)">
+                                    <img src="public/cenas/cena-praia.jpg" alt="Beach">
+                                    <div class="pose-label">BEACH</div>
+                                </div>
+                                <div class="pose-item" onclick="selectScene('tropical', this)">
+                                    <img src="public/cenas/cena-tropical.jpg" alt="Tropical">
+                                    <div class="pose-label">TROPICAL</div>
+                                </div>
+                                <div class="pose-item" onclick="selectScene('library', this)">
+                                    <img src="public/cenas/cena-biblioteca.jpg" alt="Library">
+                                    <div class="pose-label">LIBRARY</div>
+                                </div>
+                                <div class="pose-item" onclick="selectScene('forest', this)">
+                                    <img src="public/cenas/cena-floresta.jpg" alt="Forest">
+                                    <div class="pose-label">FOREST</div>
+                                </div>
+                                <div class="pose-item" onclick="selectScene('businessdistrict', this)">
+                                    <img src="public/cenas/cena-distrito-comercial.jpg" alt="Business">
+                                    <div class="pose-label">BUSINESS</div>
+                                </div>
+                                <div class="pose-item" onclick="selectScene('countryside', this)">
+                                    <img src="public/cenas/cena-interior.jpg" alt="Countryside">
+                                    <div class="pose-label">COUNTRY</div>
+                                </div>
+                                <div class="pose-item" onclick="selectScene('flowers', this)">
+                                    <img src="public/cenas/cena-flores.jpg" alt="Flowers">
+                                    <div class="pose-label">FLOWERS</div>
+                                </div>
+                                <div class="pose-item" onclick="selectScene('goldenlight', this)">
+                                    <img src="public/cenas/cena-luz-dourada.jpg" alt="Golden">
+                                    <div class="pose-label">GOLDEN</div>
+                                </div>
+                                <div class="pose-item" onclick="selectScene('mountain', this)">
+                                    <img src="public/cenas/cena-montanha.jpg" alt="Mountain">
+                                    <div class="pose-label">MOUNTAIN</div>
+                                </div>
+                                <div class="pose-item" onclick="selectScene('pool', this)">
+                                    <img src="public/cenas/cena-piscina.jpg" alt="Pool">
+                                    <div class="pose-label">POOL</div>
+                                </div>
+                                <div class="pose-item" onclick="selectScene('latincity', this)">
+                                    <img src="public/cenas/cena-cidade-latina.jpg" alt="Latin City">
+                                    <div class="pose-label">LATIN</div>
+                                </div>
+                                <div class="pose-item" onclick="selectScene('cafe', this)">
+                                    <img src="public/cenas/cena-cafe.jpg" alt="Cafe">
+                                    <div class="pose-label">CAFE</div>
+                                </div>
+                                <div class="pose-item" onclick="selectScene('asiancity', this)">
+                                    <img src="public/cenas/cena-cidade-asiatica.jpg" alt="Asian City">
+                                    <div class="pose-label">ASIAN</div>
+                                </div>
+                                <div class="pose-item" onclick="selectScene('nightlights', this)">
+                                    <img src="public/cenas/cena-luzes-noturnas.jpg" alt="Night Lights">
+                                    <div class="pose-label">NIGHT</div>
+                                </div>
+                                <div class="pose-item" onclick="selectScene('desert', this)">
+                                    <img src="public/cenas/cena-deserto.jpg" alt="Desert">
+                                    <div class="pose-label">DESERT</div>
+                                </div>
+                            </div>
+                        </div>
+                        <input type="hidden" id="vm-scene" value="random">
+                    </div>
+
+                    <div class="form-group">
+                        <label>Escolher Pose</label>
+                        <div class="collapsible-header" onclick="toggleCollapsible(this)">
+                            <span>Visualizar Lista de Poses</span>
+                            <svg class="arrow-icon" width="16" height="16" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="2">
+                                <polyline points="9 18 15 12 9 6" />
+                            </svg>
+                        </div>
+                        <div class="collapsible-content">
+                            <div class="visual-grid" id="pose-grid">
+                                <!-- Poses representadas via imagens do public/poses -->
+                                <div class="pose-item active" onclick="selectPose('random', this)">
+                                    <img src="public/poses/pose-aleatoria.jpg" alt="Random">
+                                    <div class="pose-label">RANDOM</div>
+                                </div>
+                                <div class="pose-item" onclick="selectPose('standing', this)">
+                                    <img src="public/poses/pose-standing.webp" alt="Standing">
+                                    <div class="pose-label">STANDING</div>
+                                </div>
+                                <div class="pose-item" onclick="selectPose('34turn', this)">
+                                    <img src="public/poses/pose-34-turn.webp" alt="34 Turn">
+                                    <div class="pose-label">34TURN</div>
+                                </div>
+                                <div class="pose-item" onclick="selectPose('powerstance', this)">
+                                    <img src="public/poses/pose-power.webp" alt="Power Stance">
+                                    <div class="pose-label">POWER</div>
+                                </div>
+                                <div class="pose-item" onclick="selectPose('walkingforward', this)">
+                                    <img src="public/poses/pose-walking.webp" alt="Walking Forward">
+                                    <div class="pose-label">WALKING</div>
+                                </div>
+                                <div class="pose-item" onclick="selectPose('handinpocket', this)">
+                                    <img src="public/poses/pose-handingpocket.webp" alt="Hand in Pocket">
+                                    <div class="pose-label">POCKET</div>
+                                </div>
+                                <div class="pose-item" onclick="selectPose('crossedarms', this)">
+                                    <img src="public/poses/pose-crossdar.webp" alt="Crossed Arms">
+                                    <div class="pose-label">CROSSED</div>
+                                </div>
+                                <div class="pose-item" onclick="selectPose('back', this)">
+                                    <img src="public/poses/pose-back.jpg" alt="Back">
+                                    <div class="pose-label">BACK</div>
+                                </div>
+                                <div class="pose-item" onclick="selectPose('overtheshoulder', this)">
+                                    <img src="public/poses/pose-overtheshoulde.jpg" alt="Over the Shoulder">
+                                    <div class="pose-label">SHOULDER</div>
+                                </div>
+                                <div class="pose-item" onclick="selectPose('seated', this)">
+                                    <img src="public/poses/pose-seated.jpg" alt="Seated">
+                                    <div class="pose-label">SEATED</div>
+                                </div>
+                                <div class="pose-item" onclick="selectPose('adjustingclothing', this)">
+                                    <img src="public/poses/pose-adjustingclothing.jpg" alt="Adjusting Clothing">
+                                    <div class="pose-label">ADJUST</div>
+                                </div>
+                                <div class="pose-item" onclick="selectPose('playfulspin', this)">
+                                    <img src="public/poses/pose-playfulspin.jpg" alt="Playful Spin">
+                                    <div class="pose-label">SPIN</div>
+                                </div>
+                            </div>
+                        </div>
+                        <input type="hidden" id="vm-pose" value="random">
+                    </div>
+                </div>
+
+                <!-- Flat Lay Options -->
+                <div id="opts-flat" class="mode-options">
+                    <div class="form-group">
+                        <label>Estilo (Prompt - Opcional)</label>
+                        <input type="text" id="flat-prompt" placeholder="clean minimal flat lay" />
+                    </div>
+                </div>
+
+                <!-- Mercado Mind Template Options -->
+                <div id="opts-mercadomind" class="mode-options">
+                    <div class="form-group">
+                        <label>Pack Mercado Mind - Selecione o que Gerar</label>
+                        <div class="checklist" id="mm-checklist">
+                             <label class="check-item">
+                                <input type="checkbox" value="1" checked>
+                                <div class="check-label">
+                                    <span>1. Foto de Capa</span>
+                                    <small>Fundo profissional limpo.</small>
+                                </div>
+                            </label>
+                            <label class="check-item">
+                                <input type="checkbox" value="2" checked>
+                                <div class="check-label">
+                                    <span>2. Foto de Benefícios</span>
+                                    <small>Fundo neutro + 4 benefícios (Automático).</small>
+                                </div>
+                            </label>
+                            <label class="check-item">
+                                <input type="checkbox" value="3" checked>
+                                <div class="check-label">
+                                    <span>3. Quebra de Objeções</span>
+                                    <small>Fundo borrado + Selo Transparência.</small>
+                                </div>
+                            </label>
+                            <label class="check-item">
+                                <input type="checkbox" value="4" checked>
+                                <div class="check-label">
+                                    <span>4. Banner Coringa</span>
+                                    <small>Cenário realista + Headline.</small>
+                                </div>
+                            </label>
+                            <label class="check-item">
+                                <input type="checkbox" value="5" checked>
+                                <div class="check-label">
+                                    <span>5. Foto Ambientada</span>
+                                    <small>Cenário completo de uso real.</small>
+                                </div>
+                            </label>
+                            <label class="check-item">
+                                <input type="checkbox" value="6" checked>
+                                <div class="check-label">
+                                    <span>6. Banner de Conexão</span>
+                                    <small>Pessoa usando o produto.</small>
+                                </div>
+                            </label>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Edit IA Options -->
+                <div id="opts-edit" class="mode-options">
+                    <div class="form-group">
+                        <label>O que deseja editar?</label>
+                        <textarea id="edit-prompt"
+                            placeholder="Ex: Mudar a cor para azul e adicionar reflexos"></textarea>
+                    </div>
+                </div>
+
+                <button class="btn" id="btn-rodar" disabled>
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <polygon points="5 3 19 12 5 21 5 3" />
+                    </svg>
+                    GERAR IMAGEM ÚNICA
+                </button>
+
+                <div class="log-box" id="log"></div>
+            </div>
+
+            <div class="main">
+                <div class="results" id="output">
+                    <div
+                        style="display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--text-dim); gap: 1rem;">
+                        <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                            stroke-width="1" stroke-linecap="round" stroke-linejoin="round" style="opacity: 0.2;">
+                            <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+                            <circle cx="8.5" cy="8.5" r="1.5" />
+                            <polyline points="21 15 16 10 5 21" />
+                        </svg>
+                        <p>As imagens geradas aparecerão aqui.</p>
+                    </div>
+                </div>
+
+                <!-- EDITOR LIVE (Integrado no flow, abaixo do feedback visual) -->
+                <div class="editor-layout" id="editor-layout">
+                    <div class="editor-sidebar" id="edit-sidebar">
+                        <h3 style="font-size:14px; font-weight:800; margin-bottom: 15px;">MENU DE EDIÇÃO</h3>
+                    </div>
+                    <div class="tpl-scroller" id="editor-area">
+                        <div class="tpl-scroller-inner" id="editor-inner"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- FERRAMENTAS DE EDIÇÃO RÁPIDA -->
+    <div class="floating-controls" id="f-ctrl">
+        <div class="f-row">
+            <label>Tamanho da Fonte</label>
+            <input type="range" id="f-size" min="10" max="150" value="30"
+                oninput="updateStyle('fontSize', this.value + 'px')">
+        </div>
+        <div class="f-row">
+            <label>Cor do Título</label>
+            <input type="color" id="f-color-title" value="#000000"
+                oninput="updateChildStyle('bf-title', 'color', this.value); updateChildStyle('b-tit', 'color', this.value); updateChildStyle('bt-h', 'color', this.value); updateChildStyle('et-h', 'color', this.value);">
+        </div>
+        <div class="f-row">
+            <label>Cor do Subtexto</label>
+            <input type="color" id="f-color-sub" value="#333333"
+                oninput="updateChildStyle('bf-desc', 'color', this.value); updateChildStyle('b-sub', 'color', this.value); updateChildStyle('bt-s', 'color', this.value); updateChildStyle('et-s', 'color', this.value);">
+        </div>
+        <div class="f-row">
+            <label>Curvatura da Flecha</label>
+            <input type="range" id="f-curve" min="-1" max="1" value="0.1" step="0.05"
+                oninput="updateArrowConfig('curve', this.value)">
+        </div>
+        <div class="f-row">
+            <label>Espessura da Flecha</label>
+            <input type="range" id="f-arrow-thick" min="0.5" max="8" value="1.2" step="0.1"
+                oninput="updateArrowConfig('thick', this.value)">
+        </div>
+        <div class="f-row" style="display:none;">
+            <label>Escala do Bloco</label>
+            <input type="range" id="f-scale" min="0.5" max="2" value="1" step="0.1"
+                oninput="updateStyle('transform', 'scale(' + this.value + ')')">
+        </div>
+    </div>
+
+    <!-- O CANTO ESCURO DA CRIAÇÃO HTML -->
+    <div id="render-zone">
+
+        <!-- LÂMINA 1: CAPA (Limpa) -->
+        <div class="tpl" id="tpl-1">
+            <img class="tpl-bg" id="bg-1" />
+        </div>
+
+        <!-- LÂMINA 2: BENEFÍCIOS (FLECHAS CURVAS) -->
+        <div class="tpl" id="tpl-2">
+            <img class="tpl-bg" id="bg-2" />
+            
+            <svg class="curved-svg">
+                <defs>
+                    <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+                        <polygon points="0 0, 10 3.5, 0 7" fill="#000" />
+                    </marker>
+                </defs>
+                <path id="curve-1" d="" fill="none" stroke="#000" stroke-width="2.5" marker-end="url(#arrowhead)" />
+                <path id="curve-2" d="" fill="none" stroke="#000" stroke-width="2.5" marker-end="url(#arrowhead)" />
+                <path id="curve-3" d="" fill="none" stroke="#000" stroke-width="2.5" marker-end="url(#arrowhead)" />
+                <path id="curve-4" d="" fill="none" stroke="#000" stroke-width="2.5" marker-end="url(#arrowhead)" />
+            </svg>
+
+            <div class="tpl-content">
+                <div class="bf-card bf-pos-1 editable" data-curve="curve-1">
+                    <div class="bf-title" id="b1-t" contenteditable="true">Proteção Total</div>
+                    <div class="bf-desc" id="b1-d" contenteditable="true">Bordas reforçadas contra quedas e impactos</div>
+                </div>
+                <div class="bf-card bf-pos-2 editable" data-curve="curve-2">
+                    <div class="bf-title" id="b2-t" contenteditable="true">Privacidade 9D</div>
+                    <div class="bf-desc" id="b2-d" contenteditable="true">Bloqueia olhares laterais sem distorcer</div>
+                </div>
+                <div class="bf-card bf-pos-3 editable" data-curve="curve-3">
+                    <div class="bf-title" id="b3-t" contenteditable="true">Toque Sensível</div>
+                    <div class="bf-desc" id="b3-d" contenteditable="true">Alta resposta e precisão ao toque</div>
+                </div>
+                <div class="bf-card bf-pos-4 editable" data-curve="curve-4">
+                    <div class="bf-title" id="b4-t" contenteditable="true">MagSafe</div>
+                    <div class="bf-desc" id="b4-d" contenteditable="true">Compatibilidade total e carga rápida</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- LÂMINA 3: OBJEÇÕES (Bolhas e Checks) -->
+        <div class="tpl" id="tpl-3">
+            <img class="tpl-bg" id="bg-3" />
+            <div class="tpl-content">
+                <div class="bubble-list editable">
+                    <div class="bubble">
+                        <div class="b-tit" id="o1-q" contenteditable="true">Q1?</div>
+                        <div class="b-sub" id="o1-a" contenteditable="true">A1</div>
+                    </div>
+                    <div class="bubble">
+                        <div class="b-tit" id="o2-q" contenteditable="true">Q2?</div>
+                        <div class="b-sub" id="o2-a" contenteditable="true">A2</div>
+                    </div>
+                    <div class="bubble">
+                        <div class="b-tit" id="o3-q" contenteditable="true">Q3?</div>
+                        <div class="b-sub" id="o3-a" contenteditable="true">A3</div>
+                    </div>
+                    <div class="bubble">
+                        <div class="b-tit" id="o4-q" contenteditable="true">Q4?</div>
+                        <div class="b-sub" id="o4-a" contenteditable="true">A4</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- LÂMINA 4: BANNER CORINGA (Puro Texto Direita) -->
+        <div class="tpl" id="tpl-4">
+            <img class="tpl-bg" id="bg-4" />
+            <div class="tpl-content">
+                <div class="ban-t editable">
+                    <div class="bt-h" id="bc-h" contenteditable="true">Veste sua<br>Autoconfiança.</div>
+                    <div class="bt-s" id="bc-s" contenteditable="true">Valoriza o seu perfil em qualquer ambiente.</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- LÂMINA 5: AMBIENTADA IA (Limpa) -->
+        <div class="tpl" id="tpl-5">
+            <img class="tpl-bg" id="bg-5" />
+        </div>
+
+        <!-- LÂMINA 6: BANNER DE CONEXÃO -->
+        <div class="tpl" id="tpl-6">
+            <img class="tpl-bg" id="bg-6" />
+            <div class="tpl-content">
+                <div class="emo-t editable">
+                    <div class="et-h" id="ce-h" contenteditable="true">Conforto que você sente.</div>
+                    <div class="et-s" id="ce-s" contenteditable="true">Não precisa provar, é feito para você brilhar.
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div><!-- /render-zone -->
+
+    <script>
+        let fileRaw = null; 
+        let b64 = null;
+        const btnRodar = document.getElementById('btn-rodar');
+
+        // HARDCODED KEYS AS REQUESTED
+        const PHOTO_KEY = "sandbox_sk_pr_default_6f96dced58f3e76ea257d13f3033c4ced5337939";
+        const OAI_KEY = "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";
+
+        document.getElementById('f-in').addEventListener('change', e => {
+            if (e.target.files[0]) {
+                fileRaw = e.target.files[0];
+                const r = new FileReader();
+                r.onload = ev => {
+                    b64 = ev.target.result;
+                    document.getElementById('preview').src = b64;
+                    document.getElementById('preview').style.display = 'block';
+                    btnRodar.disabled = false;
+                };
+                r.readAsDataURL(fileRaw);
+            }
+        });
+
+        function toggleModeOptions() {
+            const mode = document.getElementById('pr-mode').value;
+            document.querySelectorAll('.mode-options').forEach(opt => opt.classList.remove('active'));
+            const target = document.getElementById('opts-' + mode);
+            if (target) target.classList.add('active');
+        }
+
+        function toggleCollapsible(header) {
+            header.classList.toggle('active');
+            const content = header.nextElementSibling;
+            content.classList.toggle('active');
+        }
+
+        function selectPose(pose, el) {
+            document.querySelectorAll('#pose-grid .pose-item').forEach(item => item.classList.remove('active'));
+            el.classList.add('active');
+            document.getElementById('vm-pose').value = pose;
+        }
+
+        function selectScene(scene, el) {
+            document.querySelectorAll('#scene-grid .pose-item').forEach(item => item.classList.remove('active'));
+            el.classList.add('active');
+            document.getElementById('vm-scene').value = scene;
+        }
+
+        function selectModel(model, el) {
+            document.querySelectorAll('#model-grid .pose-item').forEach(item => item.classList.remove('active'));
+            el.classList.add('active');
+            document.getElementById('vm-model').value = model;
+        }
+
+        function l(type, m) {
+            const log = document.getElementById('log');
+            const color = type === 'ok' ? '#34d399' : type === 'e' ? '#f87171' : '#60a5fa';
+            log.innerHTML += `<div style="margin-bottom:4px;color:${color}">${m}</div>`;
+            log.scrollTop = 999;
+        }
+
+        /**
+         * OpenAI Assistant: Prompts + Benefits Generation
+         */
+        async function callOpenAI(title, desc, ids) {
+            // Filtra IDs para enviar apenas o que foi selecionado
+            const filterStr = ids.join(', ');
+            
+            const systemPrompt = `Você é um diretor de arte especializado em e-commerce. 
+Sua missão é gerar os prompts visuais para o Photoroom e também extrair benefícios.
+
+RETORNE APENAS UM JSON no formato:
+{ 
+  "prompts": { ${ids.map(id => `"${id}": "..."`).join(', ')} },
+  "benefits": ["Benefício 1", "Benefício 2", "Benefício 3", "Benefício 4"]
+}
+
+Regras:
+- Prompts em inglês para os IDs solicitados: ${filterStr}.
+- 4 Benefícios curtos e persuasivos em Português sobre o produto.
+- Siga as especificações visuais do Mercado Livre.`;
+
+            const userContent = `Produto: ${title}\nDescrição: ${desc}`;
+
+            const response = await fetch("https://api.openai.com/v1/chat/completions", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "Authorization": `Bearer ${OAI_KEY}`
+                },
+                body: JSON.stringify({
+                    model: "gpt-4o-mini",
+                    messages: [
+                        { role: "system", content: systemPrompt },
+                        { role: "user", content: userContent }
+                    ],
+                    response_format: { type: "json_object" }
+                })
+            });
+
+            if (!response.ok) throw new Error("OpenAI API Fail");
+            const data = await response.json();
+            return JSON.parse(data.choices[0].message.content);
+        }
+
+        /**
+         * Template Renderer (Benefits/Objections)
+         */
+        async function renderTemplate(type, imgUrl, aiBenefits = []) {
+            return new Promise((resolve) => {
+                // Cria container persistente no render-zone (não será destruído)
+                const rz = document.getElementById('render-zone');
+                
+                let overlayHTML = '';
+                if (type === 'beneficios') {
+                    const getBD = (idx) => {
+                        const b = aiBenefits[idx] || '';
+                        const parts = b.split(':');
+                        return { t: (parts[0] || 'Destaque').trim(), d: (parts[1] || b).trim() };
+                    };
+                    const b1 = getBD(0); const b2 = getBD(1); const b3 = getBD(2); const b4 = getBD(3);
+
+                    overlayHTML = `
+                        <svg style="position:absolute;inset:0;width:100%;height:100%; overflow:visible; z-index:3;" pointer-events="none">
+                            <defs><marker id="ah" markerWidth="5" markerHeight="5" refX="4" refY="2.5" orient="auto"><polygon points="0 0, 5 2.5, 0 5" fill="rgba(0,0,0,0.7)" /></marker></defs>
+                            <path id="c1" d="" fill="none" stroke="rgba(0,0,0,0.7)" stroke-width="1" marker-end="url(#ah)" />
+                            <path id="c2" d="" fill="none" stroke="rgba(0,0,0,0.7)" stroke-width="1" marker-end="url(#ah)" />
+                            <path id="c3" d="" fill="none" stroke="rgba(0,0,0,0.7)" stroke-width="1" marker-end="url(#ah)" />
+                            <path id="c4" d="" fill="none" stroke="rgba(0,0,0,0.7)" stroke-width="1" marker-end="url(#ah)" />
+                            <circle id="h-c1" class="a-handle" r="8" fill="#3b82f6" stroke="#fff" stroke-width="2" style="display:none; pointer-events:auto; cursor:move;" />
+                            <circle id="h-c2" class="a-handle" r="8" fill="#3b82f6" stroke="#fff" stroke-width="2" style="display:none; pointer-events:auto; cursor:move;" />
+                            <circle id="h-c3" class="a-handle" r="8" fill="#3b82f6" stroke="#fff" stroke-width="2" style="display:none; pointer-events:auto; cursor:move;" />
+                            <circle id="h-c4" class="a-handle" r="8" fill="#3b82f6" stroke="#fff" stroke-width="2" style="display:none; pointer-events:auto; cursor:move;" />
+                        </svg>
+                        <div class="bf-card bf-pos-1 editable" data-curve="c1"><div class="bf-title">${b1.t}</div><div class="bf-desc">${b1.d}</div></div>
+                        <div class="bf-card bf-pos-2 editable" data-curve="c2"><div class="bf-title">${b2.t}</div><div class="bf-desc">${b2.d}</div></div>
+                        <div class="bf-card bf-pos-3 editable" data-curve="c3"><div class="bf-title">${b3.t}</div><div class="bf-desc">${b3.d}</div></div>
+                        <div class="bf-card bf-pos-4 editable" data-curve="c4"><div class="bf-title">${b4.t}</div><div class="bf-desc">${b4.d}</div></div>
+                    `;
+                } else if (type === 'objecoes') {
+                    overlayHTML = `
+                        <div style="position:absolute; bottom:5%; left:5%; right:5%; background:rgba(255,255,255,0.9); padding:20px; border-radius:15px; display:flex; align-items:center; gap:20px; border:2px solid #3b82f6;">
+                            <div style="background:#3b82f6; width:60px; height:60px; border-radius:50%; display:flex; align-items:center; justify-content:center; color:white;">
+                                <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>
+                            </div>
+                            <div>
+                                <div style="font-weight:800; font-size:24px; color:#1e293b;">Compra 100% Segura</div>
+                                <div style="font-size:16px; color:#64748b;">Garantia de Satisfação e Suporte Premium</div>
+                            </div>
+                        </div>
+                    `;
+                }
+
+                // Cria elemento tpl persistente com fundo via CSS
+                const tplEl = document.createElement('div');
+                tplEl.id = type === 'beneficios' ? 'tpl-2' : 'tpl-3';
+                tplEl.className = 'tpl';
+                tplEl.style.cssText = `
+                    background-image: url('${imgUrl}');
+                    background-size: cover;
+                    background-position: center;
+                `;
+                tplEl.innerHTML = overlayHTML;
+                rz.appendChild(tplEl);
+
+                // Aguarda a imagem carregar (via Image object) e captura com html2canvas
+                const imgObj = new Image();
+                imgObj.onload = () => {
+                    // Inicializa as curvas de beneficios
+                    if (type === 'beneficios') {
+                        tplEl.querySelectorAll('.bf-card').forEach((card, i) => {
+                            const path = tplEl.querySelector(`#c${i+1}`);
+                            updatePathCurve(card, path, true);
+                        });
+                    }
+
+                    setTimeout(() => {
+                        html2canvas(tplEl, {
+                            width: 1024, height: 1024, scale: 1, useCORS: true,
+                            allowTaint: true
+                        }).then(canvas => {
+                            resolve(canvas.toDataURL('image/png'));
+                        });
+                    }, 150);
+                };
+                imgObj.onerror = () => {
+                    // Tenta mesmo assim
+                    setTimeout(() => {
+                        html2canvas(tplEl, { width: 1024, height: 1024, scale: 1, useCORS: true }).then(canvas => {
+                            resolve(canvas.toDataURL('image/png'));
+                        });
+                    }, 300);
+                };
+                imgObj.src = imgUrl;
+            });
+        }
+
+        function updatePathCurve(card, path, isStatic = false) {
+            if (!card || !path) return;
+            const rect = card.getBoundingClientRect();
+            const parent = card.parentElement.getBoundingClientRect();
+            const tpl = card.closest('.tpl') || card.closest('#render-container');
+            if (!tpl) return;
+            const cx = isStatic ? card.offsetLeft + (card.offsetWidth / 2) : (rect.left - parent.left + rect.width / 2);
+            const cy = isStatic ? card.offsetTop + (card.offsetHeight / 2) : (rect.top - parent.top + rect.height / 2);
+            
+            // Ponto de Destino (Lido do dataset ou calculado a partir da posição do card)
+            let targetX = parseFloat(card.dataset.tx);
+            let targetY = parseFloat(card.dataset.ty);
+            
+            // Se não tem alvo definido, calcula um ponto próximo na direção do produto
+            if (!card.dataset.tx) {
+                // Calcula direção do produto (512,512) mas para a seta curta
+                const prodX = 512, prodY = 512;
+                const dirX = prodX - cx;
+                const dirY = prodY - cy;
+                const dist = Math.sqrt(dirX*dirX + dirY*dirY);
+                // A seta vai apenas ~30% do caminho até o produto
+                const arrowLen = Math.min(dist * 0.35, 200);
+                targetX = cx + (dirX / dist) * arrowLen;
+                targetY = cy + (dirY / dist) * arrowLen;
+                // Ajusta saída da borda do card
+                if (cx < prodX - 30) targetX += card.offsetWidth * 0.2;
+                if (cx > prodX + 30) targetX -= card.offsetWidth * 0.2;
+            }
+
+            // Determina borda de saída
+            let startX = cx; let startY = cy;
+            if (cx < targetX - 50) startX += card.offsetWidth / 2;
+            else if (cx > targetX + 50) startX -= card.offsetWidth / 2;
+            if (cy < targetY - 30) startY += card.offsetHeight / 2;
+            else if (cy > targetY + 30) startY -= card.offsetHeight / 2;
+
+            const dx = targetX - startX;
+            const dy = targetY - startY;
+
+            // CURVATURA 
+            const curveFactor = parseFloat(card.dataset.curveVal || "0.1");
+            const cpX = startX + (targetX - startX) * 0.5 + (dy * curveFactor);
+            const cpY = startY + (targetY - startY) * 0.5 - (dx * curveFactor);
+            
+            path.setAttribute('d', `M ${startX} ${startY} Q ${cpX} ${cpY} ${targetX} ${targetY}`);
+            
+            // Posiciona o Handle (Ponto de Destino) no Editor
+            const handle = tpl.querySelector(`#h-${path.id}`);
+            if (handle) {
+                handle.setAttribute('cx', targetX);
+                handle.setAttribute('cy', targetY);
+            }
+        }
+
+        btnRodar.addEventListener('click', async () => {
+            const ids = Array.from(document.querySelectorAll('#mm-checklist input:checked')).map(i => i.value);
+            if (ids.length === 0) return alert('Selecione ao menos 1 imagem.');
+            if (!fileRaw) return alert('Carregue uma imagem do produto primeiro.');
+
+            document.getElementById('render-zone').innerHTML = ''; // Limpa templates ocultos
+            document.getElementById('output').innerHTML = '';      // Limpa cards de resultado
+            document.getElementById('log').innerHTML = '';         // Limpa logs anteriores
+            document.getElementById('editor-layout').style.display = 'none';
+
+            l('i', `[Mercado Mind] Iniciando Pack Professional de ${ids.length} imagens...`);
+            btnRodar.disabled = true;
+
+            try {
+                const mode = document.getElementById('pr-mode').value;
+                const rmBg = document.getElementById('rm-bg').checked;
+                const resultsContainer = document.getElementById('output');
+                resultsContainer.innerHTML = '';
+
+                if (mode === 'mercadomind') {
+                    const pTitle = document.getElementById('p-title').value || 'Produto';
+                    const pDesc = document.getElementById('p-desc').value || '';
+                    const selectedCheckboxes = Array.from(document.querySelectorAll('#mm-checklist input:checked'));
+                    const selectedIds = selectedCheckboxes.map(i => i.value);
+                    const selectedNames = selectedCheckboxes.map(i => i.parentNode.querySelector('span').innerText);
+
+                    const aiWork = await callOpenAI(pTitle, pDesc, selectedIds);
+                    const promptsAI = aiWork.prompts;
+                    const benefitsAI = aiWork.benefits || [];
+                    l('ok', '✓ Estratégia e Benefícios gerados!');
+
+                    for (let i = 0; i < selectedIds.length; i++) {
+                        const id = selectedIds[i];
+                        const pName = selectedNames[i];
+                        const aiPrompt = promptsAI[id];
+
+                        l('i', `[${i+1}/${selectedIds.length}] Gerando: ${pName}...`);
+                        
+                        const fd = new FormData();
+                        fd.append('imageFile', fileRaw);
+                        // FORÇA REMOVER FUNDO PARA BENEFICIOS E BANNERS
+                        const forceRm = (id === "2" || id === "3" || id === "5" || id === "6");
+                        fd.append('removeBackground', (rmBg || forceRm) ? 'true' : 'false');
+                        fd.append('outputSize', '1024x1024');
+                        fd.append('scaling', 'fill');
+                        fd.append('horizontalAlignment', 'center');
+                        fd.append('verticalAlignment', 'center');
+
+                        if (id === "2") fd.append('padding', '0.35'); 
+                        else if (id === "3") fd.append('padding', '0.2');
+                        else fd.append('padding', '0');
+
+                        fd.append('background.prompt', aiPrompt || 'Minimalist high-end product studio');
+
+                        try {
+                            const response = await fetch("https://image-api.photoroom.com/v2/edit", {
+                                method: "POST",
+                                headers: { 
+                                    'x-api-key': PHOTO_KEY,
+                                    'pr-ai-background-model-version': 'background-studio-beta-2025-03-17'
+                                },
+                                body: fd
+                            });
+                            
+                            if (!response.ok) throw new Error(`Erro API Photoroom`);
+                            const blob = await response.blob();
+                            const url = URL.createObjectURL(blob);
+                            
+                            // IMPORTANTE: Seta a imagem base no template oculto usado para o editor later
+                            const tplBg = document.getElementById(`bg-${id}`);
+                            if (tplBg) tplBg.src = url;
+
+                            let finalUrl = url;
+                            if (id === "2") {
+                                l('i', '[Template] Aplicando Design de Benefícios...');
+                                finalUrl = await renderTemplate('beneficios', url, benefitsAI);
+                            } else if (id === "3") {
+                                l('i', '[Template] Aplicando Design de Objeções...');
+                                finalUrl = await renderTemplate('objecoes', url);
+                            }
+
+                            const card = document.createElement('div');
+                            card.className = 'res-card';
+                            card.innerHTML = `
+                                <div class="res-img"><img src="${finalUrl}"/></div>
+                                <div class="res-footer">
+                                    <span class="res-label text-truncate">${pName}</span>
+                                    <a href="${finalUrl}" download="mm-${pName.replace(/\./g,'').replace(/ /g, '_')}.png" class="dl-btn">BAIXAR</a>
+                                </div>
+                            `;
+                            resultsContainer.appendChild(card);
+                            l('ok', `✓ ${pName} concluído!`);
+                        } catch (e) {
+                            l('e', `Erro em ${pName}: ${e.message}`);
+                        }
+                    }
+                    l('ok', '✓ Pack Mercado Mind concluído!');
+                    // Adiciona botão de editar no log
+                    const logEl = document.getElementById('log');
+                    const editBtn = document.createElement('button');
+                    editBtn.className = 'btn';
+                    editBtn.style.cssText = 'margin-top:12px; width:100%; background: linear-gradient(135deg, #3b82f6, #1d4ed8); font-size:13px; padding:10px;';
+                    editBtn.innerHTML = '🎨 REFINAR LAYOUT (EDITOR)';
+                    editBtn.onclick = setupEditor;
+                    logEl.appendChild(editBtn);
+                } else {
+                    const fd = new FormData();
+                    fd.append('imageFile', fileRaw);
+                    fd.append('removeBackground', rmBg ? 'true' : 'false');
+                    fd.append('outputSize', '1024x1024');
+                    fd.append('padding', '0');
+                    fd.append('scaling', 'fill');
+                    fd.append('horizontalAlignment', 'center');
+                    fd.append('verticalAlignment', 'center');
+
+                    if (mode === 'background') {
+                        fd.append('background.prompt', document.getElementById('bg-prompt').value || 'Clean studio');
+                        fd.append('shadow.mode', 'ai.soft');
+                    } else if (mode === 'ghost') {
+                        fd.append('ghostMannequin.mode', 'ai.auto');
+                        if (document.getElementById('ghost-prompt').value) fd.append('ghostMannequin.prompt', document.getElementById('ghost-prompt').value);
+                    } else if (mode === 'virtual') {
+                        fd.append('virtualModel.mode', 'ai.auto');
+                        fd.append('virtualModel.model.preset.name', document.getElementById('vm-model').value);
+                        fd.append('virtualModel.scene.preset.name', document.getElementById('vm-scene').value);
+                        fd.append('virtualModel.pose', document.getElementById('vm-pose').value);
+                    } else if (mode === 'flat') {
+                        fd.append('flatLay.mode', 'ai.auto');
+                    } else if (mode === 'edit') {
+                        fd.append('editWithAI.mode', 'ai.auto');
+                        fd.append('editWithAI.prompt', document.getElementById('edit-prompt').value || 'refine');
+                    }
+
+                    const response = await fetch("https://image-api.photoroom.com/v2/edit", {
+                        method: "POST",
+                        headers: { 'x-api-key': PHOTO_KEY },
+                        body: fd
+                    });
+
+                    if (!response.ok) throw new Error('API Fail');
+                    const blob = await response.blob();
+                    const url = URL.createObjectURL(blob);
+                    
+                    resultsContainer.innerHTML = `
+                        <div class="res-card">
+                            <div class="res-img"><img src="${url}"/></div>
+                            <div class="res-footer">
+                                <span class="res-label">Resultado Individual</span>
+                                <a href="${url}" download="photoroom-result.png" class="dl-btn">BAIXAR</a>
+                            </div>
+                        </div>
+                    `;
+                    l('ok', '✓ Imagem Única Processada!');
+                }
+            } catch (e) {
+                l('e', 'Erro: ' + e.message);
+            } finally {
+                btnRodar.disabled = false;
+            }
+        });
+
+        // --- LIVE EDITOR ENGINE ---
+        let selectedElement = null;
+
+        function setupEditor() {
+            const inner = document.getElementById('editor-inner');
+            const sidebar = document.getElementById('edit-sidebar');
+            
+            const edLayout = document.getElementById('editor-layout');
+            edLayout.style.display = 'flex';
+            edLayout.scrollIntoView({ behavior: 'smooth' });
+
+            inner.innerHTML = '';
+            sidebar.innerHTML = '<h3 style="grid-column: 1 / -1; font-size:12px; font-weight:800; text-transform:uppercase; color:#64748b; margin-bottom:8px;">Selecione um elemento para editar</h3>';
+
+            const tags = ["Capa", "Benefícios", "Objeções", "Coringa", "Ambientada", "Conexão"];
+
+            for (let i = 1; i <= 6; i++) {
+                const tpl = document.getElementById(`tpl-${i}`);
+                if (!tpl) continue;
+
+                // Wrapper 666x666 que vai mostrar a prévia
+                const wrap = document.createElement('div');
+                wrap.className = 'tpl-wrap';
+                wrap.style.cssText = 'width:666px; height:666px; position:relative; flex-shrink:0; overflow:hidden; border-radius:12px; margin-bottom:24px; box-shadow:0 10px 40px rgba(0,0,0,0.25); cursor:default;';
+
+                // Cria um iframe-like: div que faz scale do tpl vivo
+                const scaler = document.createElement('div');
+                scaler.style.cssText = 'width:1024px; height:1024px; transform:scale(0.65); transform-origin:top left; position:absolute; top:0; left:0; pointer-events:none;';
+                
+                // Clona o tpl para visualização (não move o original)
+                const clone = tpl.cloneNode(true);
+                clone.style.cssText = 'width:1024px; height:1024px; position:relative; overflow:hidden;';
+                
+                // Copia background-image do original para o clone
+                clone.style.backgroundImage = tpl.style.backgroundImage;
+                clone.style.backgroundSize = 'cover';
+                clone.style.backgroundPosition = 'center';
+                
+                scaler.appendChild(clone);
+                wrap.appendChild(scaler);
+
+                // Camada interativa: sobrepõe a clone com os cards arrastáveis em escala
+                const interLayer = document.createElement('div');
+                interLayer.style.cssText = 'position:absolute; inset:0; pointer-events:none;';
+                
+                // Copia os cards editáveis do tpl original para a camada interativa (em escala)
+                tpl.querySelectorAll('.editable').forEach((el, idx) => {
+                    if (el.tagName === 'IMG') return;
+                    
+                    const cardClone = el.cloneNode(true);
+                    // Escala a posição e o tamanho do card em 0.65
+                    const cs = window.getComputedStyle(el);
+                    const origLeft = parseFloat(el.style.left) || parseFloat(cs.left);
+                    const origTop = parseFloat(el.style.top) || parseFloat(cs.top);
+                    const origRight = parseFloat(el.style.right) || parseFloat(cs.right);
+                    const origBottom = parseFloat(el.style.bottom) || parseFloat(cs.bottom);
+                    
+                    cardClone.style.pointerEvents = 'auto';
+                    cardClone.style.border = '2px dashed rgba(66,133,244,0.5)';
+                    cardClone.style.cursor = 'move';
+                    
+                    interLayer.appendChild(cardClone);
+                });
+                
+                wrap.appendChild(interLayer);
+                inner.appendChild(wrap);
+
+                // Sidebar items
+                const ttl = document.createElement('div');
+                ttl.className = 'edit-img-title';
+                ttl.innerText = `Imagem ${i}: ${tags[i - 1]}`;
+                sidebar.appendChild(ttl);
+
+                // Torna os cards do TPL original arrastáveis + inicializa setas
+                tpl.querySelectorAll('.editable').forEach(el => {
+                    if (el.tagName === 'IMG') return;
+
+                    const item = document.createElement('div');
+                    item.className = 'edit-item';
+                    let titlePart = el.querySelector('.bf-title, .b-tit, .bt-h, .et-h')?.innerText || '';
+                    let descPart = el.querySelector('.bf-desc, .b-sub, .bt-s, .et-s')?.innerText || '';
+                    if (!titlePart && !descPart) titlePart = el.innerText;
+                    item.innerHTML = `
+                        <div style="font-weight:800; font-size:11px; margin-bottom:2px;">${titlePart.substring(0,25)}</div>
+                        <div style="font-weight:400; font-size:10px; color:#666; overflow:hidden; text-overflow:ellipsis;">${descPart.substring(0,35)}</div>
+                    `;
+                    item.onclick = e => { e.stopPropagation(); selectElement(el, item, clone); };
+                    sidebar.appendChild(item);
+                    
+                    setupDraggable(el, clone, wrap);
+
+                    if (el.dataset.curve) {
+                        const path = tpl.querySelector(`#${el.dataset.curve}`);
+                        updatePathCurve(el, path, true);
+                    }
+                });
+            }
+
+            // Botão Finalizar
+            const fin = document.createElement('div');
+            fin.style.cssText = 'padding:2rem 0; width:100%; display:flex; justify-content:center;';
+            const finBtn = document.createElement('button');
+            finBtn.className = 'btn';
+            finBtn.style.cssText = 'background:#10b981; max-width:400px;';
+            finBtn.innerHTML = '✨ CONCLUIR E BAIXAR PACK';
+            finBtn.onclick = finalizeAndDownload;
+            fin.appendChild(finBtn);
+            inner.appendChild(fin);
+        }
+
+        function selectElement(el, sidebarItem, clone) {
+            document.querySelectorAll('.edit-item').forEach(i => i.classList.remove('active'));
+            if (sidebarItem) { 
+                sidebarItem.classList.add('active'); 
+                sidebarItem.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); 
+            }
+
+            selectedElement = el;
+            document.querySelectorAll('.editable').forEach(e => e.classList.remove('active-glow'));
+            el.classList.add('active-glow');
+
+            document.getElementById('f-ctrl').style.display = 'block';
+            
+            // Handle da flecha: procura no clone ou no tpl
+            document.querySelectorAll('.a-handle').forEach(h => h.style.display = 'none');
+            if (el.dataset.curve) {
+                const tpl = el.closest('.tpl') || el.closest('#render-zone > div');
+                if (tpl) {
+                    const handle = tpl.querySelector(`#h-${el.dataset.curve}`);
+                    if (handle) { handle.style.display = 'block'; setupHandleDrag(handle, el); }
+                }
+            }
+            
+            const style = window.getComputedStyle(el);
+            document.getElementById('f-size').value = parseInt(style.fontSize) || 30;
+
+            if (el.dataset.curve) {
+                document.getElementById('f-curve').value = el.dataset.curveVal || "0.1";
+            }
+        }
+
+        function setupDraggable(el, clone, wrap) {
+            el.onmousedown = function (e) {
+                if (e.target.contentEditable === "true") return;
+                selectElement(el, null, clone);
+                
+                const startX = e.clientX;
+                const startY = e.clientY;
+                const origLeft = el.offsetLeft;
+                const origTop  = el.offsetTop;
+
+                const move = (e) => {
+                    const dx = e.clientX - startX;
+                    const dy = e.clientY - startY;
+                    
+                    const nx = origLeft + dx / 0.65;
+                    const ny = origTop  + dy / 0.65;
+                    
+                    el.style.left   = nx + 'px';
+                    el.style.top    = ny + 'px';
+                    el.style.right  = 'auto';
+                    el.style.bottom = 'auto';
+
+                    // Sincroniza clone visual
+                    if (clone) {
+                        const cloneCard = clone.querySelector(`[data-curve="${el.dataset.curve}"]`);
+                        if (cloneCard) {
+                            cloneCard.style.left   = nx * 0.65 + 'px';
+                            cloneCard.style.top    = ny * 0.65 + 'px';
+                            cloneCard.style.right  = 'auto';
+                            cloneCard.style.bottom = 'auto';
+                        }
+                    }
+
+                    if (el.dataset.curve) {
+                        const tpl = el.closest('.tpl') || document.getElementById(`tpl-${el.closest('[id]')?.id?.split('-')[1]}`);
+                        const path = document.getElementById(el.dataset.curve);
+                        updatePathCurve(el, path, true);
+                    }
+                };
+                
+                const stop = () => {
+                    window.removeEventListener('mousemove', move);
+                    window.removeEventListener('mouseup', stop);
+                };
+
+                window.addEventListener('mousemove', move);
+                window.addEventListener('mouseup', stop);
+                e.preventDefault();
+            };
+            el.ondragstart = () => false;
+        }
+
+        function setupHandleDrag(handle, card) {
+            handle.onmousedown = function(e) {
+                e.stopPropagation();
+                
+                const move = (e) => {
+                    const tpl = card.closest('.tpl');
+                    const r = tpl.getBoundingClientRect();
+                    const nx = (e.clientX - r.left) / 0.65;
+                    const ny = (e.clientY - r.top) / 0.65;
+                    
+                    card.dataset.tx = nx;
+                    card.dataset.ty = ny;
+                    
+                    const path = tpl.querySelector(`#${card.dataset.curve}`);
+                    updatePathCurve(card, path, false);
+                };
+                
+                const stop = () => {
+                    window.removeEventListener('mousemove', move);
+                    window.removeEventListener('mouseup', stop);
+                };
+                
+                window.addEventListener('mousemove', move);
+                window.addEventListener('mouseup', stop);
+            };
+        }
+
+        function updateChildStyle(childClass, prop, val) {
+            if (!selectedElement) return;
+            const childs = selectedElement.querySelectorAll('.' + childClass);
+            childs.forEach(c => c.style[prop] = val);
+        }
+
+        function updateArrowColor(val) {
+            if (!selectedElement || !selectedElement.dataset.curve) return;
+            const tpl = selectedElement.closest('.tpl');
+            const path = tpl.querySelector(`#${selectedElement.dataset.curve}`);
+            if (path) {
+                path.style.stroke = val;
+                const markers = tpl.querySelectorAll('marker polygon, marker path');
+                markers.forEach(m => m.style.fill = val);
+            }
+        }
+
+        function updateArrowConfig(prop, val) {
+            if (!selectedElement || !selectedElement.dataset.curve) return;
+            const tpl = selectedElement.closest('.tpl');
+            const path = tpl.querySelector(`#${selectedElement.dataset.curve}`);
+            if (!path) return;
+
+            if (prop === 'curve') {
+                selectedElement.dataset.curveVal = val;
+                updatePathCurve(selectedElement, path, false);
+            } else if (prop === 'thick') {
+                path.style.strokeWidth = val;
+            }
+        }
+
+        function updateStyle(prop, val) {
+            if (!selectedElement) return;
+            selectedElement.style[prop] = val;
+            if (selectedElement.dataset.curve) {
+                const tpl = selectedElement.closest('.tpl');
+                updatePathCurve(selectedElement, tpl.querySelector(`#${selectedElement.dataset.curve}`), false);
+            }
+        }
+
+        async function finalizeAndDownload() {
+            l('i', '[Pack] Exportando imagens finais...');
+            document.getElementById('output').innerHTML = '';
+            document.querySelectorAll('.editable').forEach(e => { 
+                e.style.border = 'none'; 
+                e.style.boxShadow = 'none'; 
+                e.classList.remove('active-glow');
+            });
+
+            const tags = ["1_Capa", "2_Beneficios", "3_Objecoes", "4_Coringa", "5_Ambientada", "6_Conexao"];
+            for (let i = 1; i <= 6; i++) {
+                const tpl = document.getElementById(`tpl-${i}`);
+                if (!tpl) continue;
+                
+                // Reseta transform para captura em 1024x1024
+                tpl.style.transform = 'none';
+                const canvas = await html2canvas(tpl, { scale: 1, useCORS: true });
+                tpl.style.transform = 'scale(0.65)';
+                
+                const url = canvas.toDataURL("image/jpeg", 0.95);
+                
+                const card = document.createElement('div');
+                card.className = 'res-card';
+                card.innerHTML = `
+                    <div class="res-img"><img src="${url}"/></div>
+                    <div class="res-footer">
+                        <span>${tags[i-1]}</span>
+                        <a class="dl-btn" href="${url}" download="${tags[i-1]}.jpg">BAIXAR</a>
+                    </div>
+                `;
+                document.getElementById('output').appendChild(card);
+                document.getElementById('render-zone').appendChild(tpl);
+            }
+            
+            document.getElementById('editor-layout').style.display = 'none';
+            document.getElementById('output').style.display = 'grid';
+            document.getElementById('f-ctrl').style.display = 'none';
+            l('ok', '🎉 PACK ATUALIZADO COM SUCESSO!');
+        }
+
+        // Hook para abrir o editor ao terminar o pack
+        const originalBtnRodar = btnRodar.onclick;
+        // (O listener já está registrado no addEventListener acima, apenas adicionei l('ok') lá)
+        // Vou adicionar um botão manual na log-box caso o usuário queira abrir o editor.
+        l('i', '<button onclick="setupEditor()" style="background:var(--accent);border:none;color:white;padding:5px 10px;border-radius:5px;cursor:pointer;margin-top:10px;font-weight:700;">🎨 REFINAR LAYOUT (EDITOR)</button>');
+    </script>
+</body>
+</html>

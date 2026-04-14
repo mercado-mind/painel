@@ -18,7 +18,15 @@ import plansActionRoutes from "./routes/plansActionRoutes";
 import asaasRoutes from "./routes/asaasRoutes";
 import announcementRoutes from "./routes/announcementRoutes";
 import supportRoutes from "./routes/supportRoutes";
+import whiteLabelTasksRoutes from "./routes/whiteLabelTasksRoutes";
+import whiteLabelFormsRoutes from "./routes/whiteLabelFormsRoutes";
+import licenseRoutes from "./routes/licenseRoutes";
+import extensionRoutes from "./routes/extensionRoutes";
+import mindxExtensionRoutes from "./routes/mindxExtensionRoutes";
+import iaRoutes from "./routes/iaRoutes";
+import canvaRoutes from "./routes/canvaRoutes";
 import { globalLimiter } from "./middlewares/rateLimiter";
+
 
 const mainRouter = express.Router();
 
@@ -53,7 +61,7 @@ app.use(globalLimiter);
 app.use(cors({
     origin: '*',
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'x-client-info', 'apikey', 'DNT', 'User-Agent', 'X-Requested-With', 'If-Modified-Since', 'Cache-Control', 'Range', 'ngrok-skip-browser-warning'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'x-client-info', 'apikey', 'DNT', 'User-Agent', 'X-Requested-With', 'If-Modified-Since', 'Cache-Control', 'Range', 'ngrok-skip-browser-warning', 'x-extension-api-key'],
     optionsSuccessStatus: 200
 }));
 app.use(express.json({ limit: '50mb' }));
@@ -70,6 +78,14 @@ mainRouter.use("/logs", logsRoutes);
 mainRouter.use("/asaas", asaasRoutes);
 mainRouter.use("/announcements", announcementRoutes);
 mainRouter.use("/support", supportRoutes);
+mainRouter.use("/white-label-tasks", whiteLabelTasksRoutes);
+mainRouter.use("/white-label-forms", whiteLabelFormsRoutes);
+mainRouter.use("/licenses", licenseRoutes);
+mainRouter.use("/extension", extensionRoutes);
+mainRouter.use("/mindx-extension", mindxExtensionRoutes);
+mainRouter.use("/ia", iaRoutes);
+mainRouter.use("/canva", canvaRoutes);
+
 
 mainRouter.get("/", (req, res) => {
     res.json({ message: "🚀 Painel API rodando!", note: "Se você vê isso, a rota raiz do roteador está funcionando." });
@@ -100,6 +116,6 @@ export default app;
 // O listen só roda se não estiver no ambiente da Vercel
 if (process.env.NODE_ENV !== 'production') {
     app.listen(port, () => {
-        console.log(`🔥 Servidor rodando na porta ${port}`);
+        console.log(`🔥 Servidor rodando na porta ${port} `);
     });
 }

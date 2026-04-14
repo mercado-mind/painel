@@ -51,8 +51,10 @@ export class PlansActionController {
                 .select('*')
                 .order('created_at', { ascending: false });
 
-            if (roleData?.role === 'cliente' || roleData?.role === 'cliente_saas') {
-                if (!roleData.linked_owner_id) {
+            if (roleData?.role === 'cliente' || roleData?.role === 'cliente_saas' || roleData?.role === 'cliente_white_label') {
+                const effectiveOwnerId = roleData.role === 'cliente_white_label' ? userId : roleData.linked_owner_id;
+
+                if (!effectiveOwnerId) {
                     return res.json([]);
                 }
 
@@ -60,14 +62,14 @@ export class PlansActionController {
                 const { data: account } = await supabase
                     .from('ml_tokens')
                     .select('ml_user_id')
-                    .eq('owner_id', roleData.linked_owner_id)
+                    .eq('owner_id', effectiveOwnerId)
                     .maybeSingle();
 
                 if (account?.ml_user_id) {
                     // Busca por UUID (owner_id) ou ID numérico (ml_user_id)
-                    query = query.or(`owner_id.eq."${roleData.linked_owner_id}",owner_id.eq."${account.ml_user_id}"`);
+                    query = query.or(`owner_id.eq."${effectiveOwnerId}",owner_id.eq."${account.ml_user_id}"`);
                 } else {
-                    query = query.eq('owner_id', roleData.linked_owner_id);
+                    query = query.eq('owner_id', effectiveOwnerId);
                 }
             }
 
@@ -185,14 +187,16 @@ export class PlansActionController {
             }
 
             // Validar acesso: admin ou o dono do plano (vincular via owner_id ou ml_user_id)
-            if (roleData?.role === 'cliente' || roleData?.role === 'cliente_saas') {
+            if (roleData?.role === 'cliente' || roleData?.role === 'cliente_saas' || roleData?.role === 'cliente_white_label') {
+                const effectiveOwnerId = roleData.role === 'cliente_white_label' ? userId : roleData.linked_owner_id;
+                
                 const { data: account } = await supabase
                     .from('ml_tokens')
                     .select('ml_user_id')
-                    .eq('owner_id', roleData.linked_owner_id)
+                    .eq('owner_id', effectiveOwnerId)
                     .maybeSingle();
 
-                const isOwner = plan.owner_id === roleData.linked_owner_id || plan.owner_id === account?.ml_user_id;
+                const isOwner = plan.owner_id === effectiveOwnerId || plan.owner_id === account?.ml_user_id;
 
                 if (!isOwner) {
                     return res.status(403).json({ error: "Sem permissão para editar este plano" });
@@ -273,14 +277,16 @@ export class PlansActionController {
 
             if (error) throw error;
 
-            if (roleData?.role === 'cliente' || roleData?.role === 'cliente_saas') {
+            if (roleData?.role === 'cliente' || roleData?.role === 'cliente_saas' || roleData?.role === 'cliente_white_label') {
+                const effectiveOwnerId = roleData.role === 'cliente_white_label' ? userId : roleData.linked_owner_id;
+
                 const { data: account } = await supabase
                     .from('ml_tokens')
                     .select('ml_user_id')
-                    .eq('owner_id', roleData.linked_owner_id)
+                    .eq('owner_id', effectiveOwnerId)
                     .maybeSingle();
 
-                const isOwner = data.owner_id === roleData.linked_owner_id || data.owner_id === account?.ml_user_id;
+                const isOwner = data.owner_id === effectiveOwnerId || data.owner_id === account?.ml_user_id;
 
                 if (!isOwner) {
                     return res.status(403).json({ error: "Acesso negado" });
@@ -483,6 +489,12 @@ export class PlansActionController {
             const { id, name, description, structure, plan_data } = req.body;
             const userId = req.user!.id;
 
+            // Role check: Only admin/funcionario
+            const { data: roleData } = await supabase.from('user_roles').select('role').eq('user_id', userId).single();
+            if (!roleData || !['admin', 'funcionario'].includes(roleData.role)) {
+                return res.status(403).json({ error: "Acesso negado: apenas gestores podem criar modelos." });
+            }
+
             const { data, error } = await supabase
                 .from('plan_templates')
                 .upsert({ id, name, description, structure, plan_data, created_by: userId })
@@ -499,6 +511,14 @@ export class PlansActionController {
     async deleteTemplate(req: AuthenticatedRequest, res: Response) {
         try {
             const { id } = req.params;
+            const userId = req.user!.id;
+
+            // Role check: Only admin/funcionario
+            const { data: roleData } = await supabase.from('user_roles').select('role').eq('user_id', userId).single();
+            if (!roleData || !['admin', 'funcionario'].includes(roleData.role)) {
+                return res.status(403).json({ error: "Acesso negado." });
+            }
+
             const { error } = await supabase.from('plan_templates').delete().eq('id', id);
             if (error) throw error;
             return res.json({ success: true });

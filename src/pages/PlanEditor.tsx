@@ -65,6 +65,12 @@ export default function PlanEditor() {
     const [formData, setFormData] = useState<Record<string, any>>({});
 
     useEffect(() => {
+        if (role && !['admin', 'funcionario', 'cliente', 'cliente_saas'].includes(role)) {
+            navigate("/overview");
+        }
+    }, [role, navigate]);
+
+    useEffect(() => {
         const loadData = async () => {
             try {
                 setLoading(true);
@@ -83,8 +89,8 @@ export default function PlanEditor() {
             }
         };
 
-        if (id) loadData();
-    }, [id, navigate]);
+        if (id && role) loadData();
+    }, [id, navigate, role]);
 
     const handleInputChange = (fieldId: string, value: any) => {
         setFormData(prev => ({ ...prev, [fieldId]: value }));

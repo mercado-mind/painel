@@ -1,0 +1,18 @@
+name: Studio Pro Monthly Credits Reset
+
+on:
+  schedule:
+    # Executa às 00:00 UTC (21:00 BRT do dia anterior) no dia 01 de cada mês
+    - cron: '0 0 1 * *'
+  workflow_dispatch: # Permite rodar manualmente pelo painel do GitHub
+
+jobs:
+  reset-credits:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Reset Monthly Credits via Supabase RPC
+        run: |
+          curl -X POST "${{ secrets.SUPABASE_URL }}/rest/v1/rpc/reset_monthly_credits" \
+          -H "apikey: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}" \
+          -H "Authorization: Bearer ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}" \
+          -H "Content-Type: application/json"

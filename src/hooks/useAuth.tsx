@@ -4,7 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import type { User, Session } from "@supabase/supabase-js";
 import { useMe } from "./useMe";
 
-type UserRole = "admin" | "funcionario" | "cliente" | "cliente_saas" | null;
+type UserRole = "admin" | "funcionario" | "cliente" | "cliente_saas" | "aluno_white_label" | "cliente_white_label" | null;
 type SubscriptionTier = "free" | "pro" | "full" | null;
 
 interface AuthContextType {
@@ -180,5 +180,5 @@ export function useAuth() {
 }
 
 export function isCliente(role: UserRole): boolean {
-  return role === 'cliente' || role === 'cliente_saas';
+  return role === 'cliente' || role === 'cliente_saas' || role === 'cliente_white_label';
 }

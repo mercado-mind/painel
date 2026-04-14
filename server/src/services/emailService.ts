@@ -3,19 +3,19 @@ import { Resend } from 'resend';
 const resend = new Resend(process.env.RESEND_APIKEY);
 
 interface EmailParams {
-    to: string;
-    subject: string;
-    html: string;
+  to: string;
+  subject: string;
+  html: string;
 }
 
 export class EmailService {
-    private static readonly FROM = 'Mercado Mind <contato@mercadomind.com.br>';
+  private static readonly FROM = 'Mercado Mind <contato@mercadomind.com.br>';
 
-    // Se você não tiver um domínio verificado no Resend, use o domínio onboarded do Resend temporariamente
-    // private static readonly FROM = 'Mercado Mind <onboarding@resend.dev>';
+  // Se você não tiver um domínio verificado no Resend, use o domínio onboarded do Resend temporariamente
+  // private static readonly FROM = 'Mercado Mind <onboarding@resend.dev>';
 
-    private static getBaseTemplate(content: string, title: string) {
-        return `
+  private static getBaseTemplate(content: string, title: string) {
+    return `
       <!DOCTYPE html>
       <html>
       <head>
@@ -50,33 +50,33 @@ export class EmailService {
       </body>
       </html>
     `;
+  }
+
+  static async sendEmail({ to, subject, html }: EmailParams) {
+    try {
+      const { data, error } = await resend.emails.send({
+        from: this.FROM,
+        to,
+        subject,
+        html
+      });
+
+      if (error) {
+        console.error('[EmailService] Erro ao enviar e-mail:', error);
+        return { success: false, error };
+      }
+
+      return { success: true, data };
+    } catch (error) {
+      console.error('[EmailService] Erro inesperado:', error);
+      return { success: false, error };
     }
+  }
 
-    static async sendEmail({ to, subject, html }: EmailParams) {
-        try {
-            const { data, error } = await resend.emails.send({
-                from: this.FROM,
-                to,
-                subject,
-                html
-            });
-
-            if (error) {
-                console.error('[EmailService] Erro ao enviar e-mail:', error);
-                return { success: false, error };
-            }
-
-            return { success: true, data };
-        } catch (error) {
-            console.error('[EmailService] Erro inesperado:', error);
-            return { success: false, error };
-        }
-    }
-
-    // 1. Boas-vindas
-    static async sendWelcomeEmail(email: string, name: string) {
-        const title = `Bem-vindo a bordo, ${name}! 🚀`;
-        const content = `
+  // 1. Boas-vindas
+  static async sendWelcomeEmail(email: string, name: string) {
+    const title = `Bem-vindo a bordo, ${name}! 🚀`;
+    const content = `
       <p>Olá, tudo bem?</p>
       <p>É um prazer ter você no <span class="highlight">Mercado Mind</span>. Você acaba de dar o primeiro passo para profissionalizar sua operação no Mercado Livre.</p>
       <p>Com sua conta gratuita, você já pode começar a explorar nosso painel e conectar sua primeira conta.</p>
@@ -90,13 +90,13 @@ export class EmailService {
       </div>
       <a href="${process.env.FRONTEND_URL}/settings" class="button">Acessar Meu Painel</a>
     `;
-        return this.sendEmail({ to: email, subject: 'Bem-vindo ao Mercado Mind! 🧠', html: this.getBaseTemplate(content, title) });
-    }
+    return this.sendEmail({ to: email, subject: 'Bem-vindo ao Mercado Mind! 🧠', html: this.getBaseTemplate(content, title) });
+  }
 
-    // 2. Assinatura Confirmada
-    static async sendSubscriptionConfirmed(email: string, name: string) {
-        const title = `Você agora é PRO! 💎`;
-        const content = `
+  // 2. Assinatura Confirmada
+  static async sendSubscriptionConfirmed(email: string, name: string) {
+    const title = `Você agora é PRO! 💎`;
+    const content = `
       <p>Parabéns, ${name}!</p>
       <p>Seu pagamento foi confirmado e seu acesso <span class="highlight">PRO</span> está liberado. Agora você tem o poder total das nossas ferramentas exclusivas.</p>
       <div style="background: #f8fafc; padding: 20px; border-radius: 12px; margin: 20px 0;">
@@ -104,20 +104,20 @@ export class EmailService {
         <ul style="margin: 10px 0 0 0; padding-left: 20px;">
           <li>Anúncios Ilimitados na base</li>
           <li>Precificação Dinâmica em Tempo Real</li>
-          <li>Planos de Ação Estratégicos</li>
-          <li>Monitoramento de Concorrência 24/7</li>
+          <li>Alertas gerais da conta</li>
+          <li>Robô 24/7</li>
         </ul>
       </div>
       <p>Vamos extrair o máximo de lucro da sua conta hoje?</p>
       <a href="${process.env.FRONTEND_URL}" class="button">Ir para o Dashboard</a>
     `;
-        return this.sendEmail({ to: email, subject: 'Sua assinatura PRO está ativa! 🚀', html: this.getBaseTemplate(content, title) });
-    }
+    return this.sendEmail({ to: email, subject: 'Sua assinatura PRO está ativa! 🚀', html: this.getBaseTemplate(content, title) });
+  }
 
-    // 3. Pagamento Pendente (Recuperação)
-    static async sendPaymentFailed(email: string, name: string, expiryDate: string) {
-        const title = `Ops! Tivemos um problema com seu pagamento ⚠️`;
-        const content = `
+  // 3. Pagamento Pendente (Recuperação)
+  static async sendPaymentFailed(email: string, name: string, expiryDate: string) {
+    const title = `Ops! Tivemos um problema com seu pagamento ⚠️`;
+    const content = `
       <p>Olá, ${name}.</p>
       <p>Notamos que a sua última tentativa de cobrança não foi processada com sucesso.</p>
       <div style="border-left: 4px solid #ef4444; padding: 10px 20px; background: #fee2e2; color: #991b1b; margin: 20px 0;">
@@ -132,13 +132,13 @@ export class EmailService {
       <p>Seu acesso garantido vai até: <span class="highlight">${expiryDate}</span></p>
       <a href="${process.env.FRONTEND_URL}/settings" class="button">Atualizar Cartão agora</a>
     `;
-        return this.sendEmail({ to: email, subject: 'IMPORTANTE: Problema no faturamento (Mercado Mind)', html: this.getBaseTemplate(content, title) });
-    }
+    return this.sendEmail({ to: email, subject: 'IMPORTANTE: Problema no faturamento (Mercado Mind)', html: this.getBaseTemplate(content, title) });
+  }
 
-    // 4. Assinatura Cancelada
-    static async sendSubscriptionCancelled(email: string, name: string, accessUntil: string) {
-        const title = `Confirmação de Cancelamento`;
-        const content = `
+  // 4. Assinatura Cancelada
+  static async sendSubscriptionCancelled(email: string, name: string, accessUntil: string) {
+    const title = `Confirmação de Cancelamento`;
+    const content = `
       <p>Olá, ${name}.</p>
       <p>Conforme sua solicitação, a renovação automática da sua assinatura foi interrompida.</p>
       <p>Você continuará com acesso total às ferramentas <span class="highlight">PRO</span> até o dia <span class="highlight">${accessUntil}</span>.</p>
@@ -147,32 +147,67 @@ export class EmailService {
         <p style="font-size: 14px; color: #64748b;">Mudou de ideia? Você pode reativar seu plano a qualquer momento nas configurações.</p>
       </div>
     `;
-        return this.sendEmail({ to: email, subject: 'Sua renovação foi cancelada 🧠', html: this.getBaseTemplate(content, title) });
-    }
+    return this.sendEmail({ to: email, subject: 'Sua renovação foi cancelada 🧠', html: this.getBaseTemplate(content, title) });
+  }
 
-    // 5. Acesso Encerrado
-    static async sendAccessExpired(email: string, name: string) {
-        const title = `Sentiremos sua falta no time PRO! 😢`;
-        const content = `
+  // 5. Acesso Encerrado
+  static async sendAccessExpired(email: string, name: string) {
+    const title = `Sentiremos sua falta no time PRO! 😢`;
+    const content = `
       <p>Olá, ${name}.</p>
       <p>Seu período de acesso PRO chegou ao fim e sua conta agora está no plano <span class="highlight">Free</span>.</p>
       <p>Suas ferramentas avançadas de precificação e monitoramento foram desativadas, mas seus dados continuam seguros aqui.</p>
       <p>Sua operação está crescendo e o Mercado Mind quer continuar sendo seu braço direito.</p>
       <a href="${process.env.FRONTEND_URL}/checkout" class="button">Reativar Meu Plano PRO</a>
     `;
-        return this.sendEmail({ to: email, subject: 'Seu acesso ao Mercado Mind expirou', html: this.getBaseTemplate(content, title) });
-    }
+    return this.sendEmail({ to: email, subject: 'Seu acesso ao Mercado Mind expirou', html: this.getBaseTemplate(content, title) });
+  }
 
-    // 6. Conta ML Conectada
-    static async sendMLAccountConnected(email: string, name: string, mlAccountName: string) {
-        const title = `Integração realizada com sucesso! 🔗`;
-        const content = `
+  // 6. Conta ML Conectada
+  static async sendMLAccountConnected(email: string, name: string, mlAccountName: string) {
+    const title = `Integração realizada com sucesso! 🔗`;
+    const content = `
       <p>Olá, ${name}.</p>
       <p>A conta <span class="highlight">${mlAccountName}</span> do Mercado Livre foi conectada com sucesso ao seu painel.</p>
       <p>Nossos robôs já estão sincronizando seus anúncios e preparando seus primeiros relatórios de métricas.</p>
       <p>Em alguns minutos, tudo estará pronto para você começar a gerenciar.</p>
       <a href="${process.env.FRONTEND_URL}" class="button">Ver Meus Anúncios</a>
     `;
-        return this.sendEmail({ to: email, subject: 'CONECTADO: Mercado Livre + Mercado Mind 🧠', html: this.getBaseTemplate(content, title) });
-    }
+    return this.sendEmail({ to: email, subject: 'CONECTADO: Mercado Livre + Mercado Mind 🧠', html: this.getBaseTemplate(content, title) });
+  }
+  // 7. Acesso de Aluno White Label (Curso)
+  static async sendCourseStudentWelcomeEmail(email: string, name: string, password: string) {
+    const title = `Vip liberado! Bem-vindo(a) 🎓`;
+    const content = `
+      <p>Olá, ${name}!</p>
+      <p>Seu pagamento foi confirmado e seu acesso exclusivo ao painel <span class="highlight">Mercado Mind</span> como Aluno acaba de ser liberado.</p>
+      <p>Aqui estão as suas credenciais de acesso seguro:</p>
+      <div style="background: #f8fafc; padding: 20px; border-radius: 12px; margin: 20px 0; border-left: 4px solid #0f172a;">
+        <p style="margin: 0; font-family: monospace; font-size: 16px;"><strong>E-mail:</strong> ${email}</p>
+        <p style="margin: 10px 0 0 0; font-family: monospace; font-size: 16px;"><strong>Senha:</strong> ${password}</p>
+      </div>
+      <p>⚠️ Recomendamos fortemente que você altere essa senha temporária no seu primeiro acesso através das Configurações.</p>
+      <a href="${process.env.FRONTEND_URL}/login" class="button">Acessar Meu Painel</a>
+
+      <div style="margin-top: 30px; border-top: 1px solid #e2e8f0; padding-top: 20px;">
+        <p class="highlight">🚀 Ferramentas Incluídas:</p>
+        <p>Além do painel, você também tem acesso a estas ferramentas exclusivas:</p>
+        
+        <div style="margin: 20px 0; background: #f8fafc; padding: 15px; border-radius: 12px;">
+          <p style="margin: 0;"><strong>MM - Extrator de Leads</strong></p>
+          <a href="https://chromewebstore.google.com/detail/eniafaghakfclhoekcinkhckjkhddhja?utm_source=item-share-cb" class="button" style="margin-top: 10px;">Instalar Extrator de Leads</a>
+        </div>
+
+        <div style="margin: 20px 0; background: #f8fafc; padding: 15px; border-radius: 12px;">
+          <p style="margin: 0;"><strong>Mindx - Pesquisa de mercado</strong></p>
+          <a href="https://chromewebstore.google.com/detail/laoeagklelhmnpobpdlgnpffplcflilm?utm_source=item-share-cb" class="button" style="margin-top: 10px;">Instalar Mindx</a>
+        </div>
+      </div>
+      
+      <p style="background: #eff6ff; padding: 15px; border-radius: 8px; border: 1px solid #dbeafe; color: #1e40af; margin-top: 25px;">
+        <strong>📢 Importante:</strong> O e-mail que você cadastrou ao comprar (<strong>${email}</strong>) é o mesmo que você utilizará para acessar as 3 ferramentas (as 2 extensões e o painel).
+      </p>
+    `;
+    return this.sendEmail({ to: email, subject: 'Seu acesso VIP ao Mercado Mind chegou! 🚀', html: this.getBaseTemplate(content, title) });
+  }
 }

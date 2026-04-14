@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from "react";
+﻿import React, { useState, useEffect } from "react";
 import { useAuth } from "@/hooks/useAuth";
+import { useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { apiGet, apiPut, apiPost } from "@/lib/api";
 import { SidebarTrigger } from "@/components/ui/sidebar";
+import { useAccountSelection } from "@/hooks/useAccountSelection";
 import { formatCPFCNPJ, formatPhone, formatCardNumber, formatExpiry, formatName } from "@/lib/utils";
 import {
     User,
@@ -60,6 +62,8 @@ interface MLAccount {
 
 export default function Settings() {
     const { user, tier, loading: authLoading } = useAuth();
+    const { selectedOwnerId, setSelectedAccount } = useAccountSelection();
+    const queryClient = useQueryClient();
     const { toast } = useToast();
     const [accounts, setAccounts] = useState<MLAccount[]>([]);
     const [taxRates, setTaxRates] = useState<Record<string, string>>({});
@@ -72,6 +76,9 @@ export default function Settings() {
     const [savingConfig, setSavingConfig] = useState<string | null>(null);
     const [accountConfigs, setAccountConfigs] = useState<Record<string, any>>({});
     const [activeTab, setActiveTab] = useState("geral");
+    const [isDisconnectModalOpen, setIsDisconnectModalOpen] = useState(false);
+    const [accountToDisconnect, setAccountToDisconnect] = useState<MLAccount | null>(null);
+    const [isDisconnecting, setIsDisconnecting] = useState(false);
     const [cardFormData, setCardFormData] = useState({
         name: "",
         cpfCnpj: "",
@@ -81,11 +88,13 @@ export default function Settings() {
         cardCvv: ""
     });
 
+
     useEffect(() => {
         if (!authLoading) {
             fetchAccounts();
         }
     }, [authLoading, tier]);
+
 
     useEffect(() => {
         if (!authLoading && activeTab === 'faturamento') {
@@ -143,7 +152,7 @@ export default function Settings() {
                 title: "Erro",
                 description: "Não foi possível carregar suas configurações",
                 variant: "destructive",
-            });
+             });
         } finally {
             setLoading(false);
         }
@@ -205,6 +214,40 @@ export default function Settings() {
             });
         } finally {
             setSavingConfig(null);
+        }
+    };
+
+    const handleDisconnect = async () => {
+        if (!accountToDisconnect) return;
+        setIsDisconnecting(true);
+        try {
+            await apiPost('/api/ml/disconnect', { owner_id: accountToDisconnect.owner_id });
+            
+            // Limpa o cache local
+            if (user) {
+                localStorage.removeItem(`pricing_cache_${user.id}_${accountToDisconnect.owner_id}`);
+                localStorage.removeItem(`dashboard_cache_${user.id}`);
+            }
+
+            // Remove os itens do React Query cache
+            queryClient.removeQueries({ queryKey: ["listings", accountToDisconnect.owner_id] });
+            queryClient.removeQueries({ queryKey: ["pricing"] });
+            queryClient.removeQueries({ queryKey: ["dashboard"] });
+            queryClient.removeQueries({ queryKey: ["ml-accounts"] });
+            queryClient.invalidateQueries({ queryKey: ["ml-accounts"] });
+
+            if (selectedOwnerId === accountToDisconnect.owner_id) {
+                setSelectedAccount(null);
+            }
+
+            toast({ title: "Sucesso", description: "Conta desconectada e dados limpos" });
+            fetchAccounts();
+            setIsDisconnectModalOpen(false);
+            setAccountToDisconnect(null);
+        } catch (error: any) {
+            toast({ title: "Erro ao desconectar", description: error.message, variant: "destructive" });
+        } finally {
+            setIsDisconnecting(false);
         }
     };
 
@@ -355,6 +398,9 @@ export default function Settings() {
                             </CardContent>
                         </Card>
 
+                        {/* Integração Canva - REMOVIDO */}
+
+
                         {/* Resumo do Plano */}
                         <Card className="border-none shadow-sm overflow-hidden">
                             <CardHeader className="bg-white border-b pb-4">
@@ -437,7 +483,16 @@ export default function Settings() {
                                                             </div>
                                                         </div>
                                                     </div>
-                                                    <Button variant="ghost" size="sm" className="text-slate-400 hover:text-red-600" title="Remover conta">
+                                                    <Button
+                                                        variant="ghost"
+                                                        size="sm"
+                                                        className="text-slate-400 hover:text-red-600"
+                                                        title="Remover conta"
+                                                        onClick={() => {
+                                                            setAccountToDisconnect(account);
+                                                            setIsDisconnectModalOpen(true);
+                                                        }}
+                                                    >
                                                         Desconectar
                                                     </Button>
                                                 </div>
@@ -570,7 +625,7 @@ export default function Settings() {
                                             Assine o Plano Pro para gerenciar seu faturamento e ver suas notas fiscais aqui.
                                         </p>
                                     </div>
-                                    <Button className="bg-blue-600 font-bold" onClick={() => window.location.href = '/checkout'}>
+                                    <Button className="bg-primary font-bold" onClick={() => window.location.href = '/checkout'}>
                                         Assinar Agora
                                     </Button>
                                 </CardContent>
@@ -676,7 +731,7 @@ export default function Settings() {
 
                                                     <Button
                                                         type="submit"
-                                                        className="w-full bg-blue-600 hover:bg-blue-700 font-bold py-6 shadow-lg shadow-blue-200"
+                                                        className="w-full bg-primary hover:bg-primary-dark font-bold py-6 shadow-lg shadow-primary/20"
                                                         disabled={loadingBilling}
                                                     >
                                                         {loadingBilling ? <RefreshCw className="h-4 w-4 animate-spin" /> : "Confirmar Alteração"}
@@ -910,13 +965,74 @@ export default function Settings() {
                                                 )}
                                             </TableBody>
                                         </Table>
-                                    </CardContent>
-                                </Card>
-                            </>
-                        )}
+                    </CardContent>
+                </Card>
+            </>
+        )}
                     </TabsContent>
                 </Tabs>
             </div>
+
+            {/* Modal de Confirmação de Desconexão */}
+            <AlertDialog open={isDisconnectModalOpen} onOpenChange={setIsDisconnectModalOpen}>
+                <AlertDialogContent className="max-w-md p-0 overflow-hidden border-none shadow-2xl rounded-2xl">
+                    <div className="bg-gradient-to-br from-red-950 via-red-900 to-slate-900 p-6 text-white">
+                        <AlertDialogHeader className="space-y-3">
+                            <div className="h-10 w-10 bg-red-500/20 rounded-xl flex items-center justify-center border border-red-500/30">
+                                <AlertCircle className="h-5 w-5 text-red-400" />
+                            </div>
+                            <div>
+                                <AlertDialogTitle className="text-xl font-black text-white leading-tight">
+                                    Desconectar conta?
+                                </AlertDialogTitle>
+                                <AlertDialogDescription className="text-red-200 mt-1 text-sm font-medium">
+                                    Esta ação <strong>não pode ser desfeita</strong>. Os seguintes dados serão removidos permanentemente:
+                                </AlertDialogDescription>
+                            </div>
+                        </AlertDialogHeader>
+
+                        <ul className="mt-4 space-y-2 text-sm text-red-100/80">
+                            {[
+                                "Tokens de acesso ao Mercado Livre",
+                                "Todos os anúncios sincronizados",
+                                "Cache de saúde dos anúncios",
+                                "Histórico de precificação",
+                                "Alertas do robô de auditoria",
+                            ].map((item, i) => (
+                                <li key={i} className="flex items-center gap-2">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-red-400 shrink-0" />
+                                    {item}
+                                </li>
+                            ))}
+                        </ul>
+
+                        {accountToDisconnect && (
+                            <div className="mt-5 p-3 rounded-xl bg-white/5 border border-white/10 text-sm">
+                                <span className="text-slate-400 font-medium">Conta: </span>
+                                <span className="font-bold text-white">{getAccountName(accountToDisconnect)}</span>
+                            </div>
+                        )}
+                    </div>
+
+                    <AlertDialogFooter className="p-4 bg-white flex gap-2">
+                        <AlertDialogCancel
+                            onClick={() => { setIsDisconnectModalOpen(false); setAccountToDisconnect(null); }}
+                            disabled={isDisconnecting}
+                            className="flex-1"
+                        >
+                            Cancelar
+                        </AlertDialogCancel>
+                        <AlertDialogAction
+                            onClick={handleDisconnect}
+                            disabled={isDisconnecting}
+                            className="flex-1 bg-red-600 hover:bg-red-700 text-white font-bold"
+                        >
+                            {isDisconnecting ? <RefreshCw className="h-4 w-4 animate-spin mr-2" /> : null}
+                            {isDisconnecting ? "Removendo..." : "Sim, desconectar"}
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
         </div>
     );
 }

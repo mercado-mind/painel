@@ -13,31 +13,22 @@ export default function ForgotPassword() {
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
-
         if (!email) {
             toast.error("Por favor, digite seu email");
             return;
         }
-
         setLoading(true);
-
         try {
             const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
-
             const response = await fetch(`${apiUrl}/api/auth/forgot-password`, {
                 method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json'
-                },
+                headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ email })
             });
-
             const data = await response.json();
-
             if (!response.ok) {
                 throw new Error(data.error || "Erro ao solicitar reset de senha");
             }
-
             setEmailSent(true);
             toast.success("Email de recuperação enviado! Verifique sua caixa de entrada.");
         } catch (error: unknown) {
@@ -49,110 +40,277 @@ export default function ForgotPassword() {
     };
 
     return (
-        <div className="min-h-screen w-full flex items-center justify-center bg-[#F8FAFC] relative overflow-hidden font-sans">
-            {/* Background decoration */}
-            <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] bg-blue-500/5 rounded-full blur-[120px] pointer-events-none" />
-            <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] bg-indigo-500/5 rounded-full blur-[120px] pointer-events-none" />
-
-            <div className="w-full max-w-[400px] px-6 relative z-10 animate-in fade-in zoom-in duration-500 py-8">
-                <div className="flex flex-col items-center mb-6">
-                    <div className="h-14 w-14 p-3 bg-white rounded-2xl shadow-xl shadow-blue-500/10 mb-4 flex items-center justify-center border border-white/50 cursor-pointer" onClick={() => navigate('/login')}>
-                        <img src="/favicon.png" alt="Mercado Mind Logo" className="w-full h-full object-contain" />
+        <div className="auth-root">
+                <div className="auth-video-container">
+                    {/* Desktop Video */}
+                    <div className="hidden lg:block w-full h-full">
+                        <video
+                            autoPlay
+                            muted
+                            loop
+                            playsInline
+                            className="auth-gif w-full h-full object-cover"
+                        >
+                            <source src="https://mercadomind.com.br/tela-de-login/VENDA.mp4" type="video/mp4" />
+                        </video>
                     </div>
-                    <h1 className="text-2xl font-black tracking-tight text-[#124675]">
-                        Mercado <span className="text-blue-500">Mind</span>
-                    </h1>
+
+                    {/* Mobile GIF */}
+                    <div className="block lg:hidden w-full h-full">
+                        <img 
+                            src="https://mercadomind.com.br/tela-de-login/VENDA-mob.gif" 
+                            alt="Mercado Mind Venda" 
+                            className="auth-gif w-full h-full object-contain object-bottom"
+                        />
+                    </div>
                 </div>
 
-                <div className="bg-white/80 backdrop-blur-xl border border-white p-6 rounded-[1.5rem] shadow-2xl shadow-blue-900/5">
-                    {emailSent ? (
-                        <div className="text-center py-4">
-                            <div className="mx-auto mb-6 w-20 h-20 bg-green-50 rounded-3xl flex items-center justify-center border border-green-100 animate-bounce">
-                                <CheckCircle2 className="h-10 w-10 text-green-500" />
-                            </div>
-                            <h2 className="text-2xl font-bold text-slate-900">Email Enviado!</h2>
-                            <p className="text-slate-500 mt-3 text-sm leading-relaxed px-4">
-                                Enviamos as instruções de recuperação para <br />
-                                <strong className="text-slate-800">{email}</strong>
-                            </p>
-
-                            <div className="mt-8 pt-8 border-t border-slate-100">
-                                <Button
-                                    variant="outline"
-                                    className="w-full h-12 border-slate-200 rounded-xl font-bold text-slate-600 hover:bg-slate-50 transition-all"
-                                    onClick={() => navigate("/login")}
-                                >
-                                    <ArrowLeft className="mr-2 h-4 w-4" />
+            <div className="auth-form-side">
+                <div className="auth-card-wrapper">
+                    <div className="auth-card">
+                        {emailSent ? (
+                            <div className="auth-success-wrapper">
+                                <div className="auth-success-icon">
+                                    <CheckCircle2 className="h-12 w-12" style={{ color: '#0c3154' }} />
+                                </div>
+                                <div className="auth-card-header" style={{ textAlign: 'center' }}>
+                                    <h1 className="auth-title">E-mail Enviado!</h1>
+                                    <p className="auth-subtitle">
+                                        Enviamos as instruções para:<br />
+                                        <span style={{ color: '#0c3154', fontWeight: 'bold' }}>{email}</span>
+                                    </p>
+                                </div>
+                                <Button className="auth-btn-primary" onClick={() => navigate("/login")}>
+                                    <ArrowLeft className="h-4 w-4 mr-2" />
                                     Voltar para o Login
                                 </Button>
                             </div>
-                        </div>
-                    ) : (
-                        <>
-                            <div className="mb-8">
-                                <h2 className="text-xl font-bold text-slate-900">Recuperar Senha</h2>
-                                <p className="text-sm text-slate-500 mt-1">Insira seu e-mail para receber um link de reset</p>
-                            </div>
+                        ) : (
+                            <>
+                                <div className="auth-card-header">
+                                    <button type="button" onClick={() => navigate('/login')} className="auth-back-btn">
+                                        <ArrowLeft className="h-4 w-4" /> Voltar
+                                    </button>
+                                    <h1 className="auth-title">Recuperar Senha</h1>
+                                    <p className="auth-subtitle">Insira seu e-mail para receber um link de reset.</p>
+                                </div>
 
-                            <form onSubmit={handleSubmit} className="space-y-6">
-                                <div className="space-y-2">
-                                    <label htmlFor="email" className="text-xs font-bold uppercase tracking-wider text-slate-400 ml-1">
-                                        E-mail cadastrado
-                                    </label>
-                                    <div className="relative group">
-                                        <div className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-blue-500 transition-colors">
-                                            <Mail className="h-5 w-5" />
+                                <form onSubmit={handleSubmit} className="auth-form">
+                                    <div className="auth-field">
+                                        <label htmlFor="fp-email" className="auth-label">E-mail cadastrado</label>
+                                        <div className="auth-input-wrap">
+                                            <Mail className="auth-icon" />
+                                            <Input
+                                                id="fp-email"
+                                                type="email"
+                                                value={email}
+                                                onChange={(e) => setEmail(e.target.value)}
+                                                placeholder="seu@email.com"
+                                                className="auth-input"
+                                                required
+                                                disabled={loading}
+                                                autoFocus
+                                            />
                                         </div>
-                                        <Input
-                                            id="email"
-                                            type="email"
-                                            value={email}
-                                            onChange={(e) => setEmail(e.target.value)}
-                                            placeholder="seu@email.com"
-                                            className="pl-12 h-11 bg-slate-50/50 border-slate-200 rounded-xl focus:ring-blue-500 focus:border-blue-500 transition-all text-slate-900 placeholder:text-slate-400"
-                                            required
-                                            disabled={loading}
-                                            autoFocus
-                                        />
                                     </div>
-                                </div>
 
-                                <div className="space-y-4 pt-2">
-                                    <Button
-                                        type="submit"
-                                        disabled={loading}
-                                        className="w-full h-11 bg-[#124675] hover:bg-[#0d3458] text-white rounded-xl font-bold text-sm shadow-lg shadow-blue-900/20 transition-all active:scale-[0.98]"
-                                    >
+                                    <Button type="submit" disabled={loading} className="auth-btn-primary">
                                         {loading ? (
-                                            <div className="flex items-center gap-2">
-                                                <Loader2 className="h-5 w-5 animate-spin" />
-                                                <span>Enviando link...</span>
-                                            </div>
-                                        ) : (
-                                            "Enviar Instruções"
-                                        )}
+                                            <span className="auth-btn-loading">
+                                                <Loader2 className="h-4 w-4 animate-spin" />
+                                                Enviando link...
+                                            </span>
+                                        ) : "Enviar Instruções"}
                                     </Button>
+                                </form>
+                            </>
+                        )}
+                    </div>
 
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        className="w-full h-12 text-slate-500 hover:text-[#124675] hover:bg-transparent font-bold text-sm"
-                                        onClick={() => navigate("/login")}
-                                        disabled={loading}
-                                    >
-                                        <ArrowLeft className="mr-2 h-4 w-4" />
-                                        Cancelar e Voltar
-                                    </Button>
-                                </div>
-                            </form>
-                        </>
-                    )}
-                </div>
-
-                <div className="mt-8 text-center text-slate-400 text-[10px] font-medium">
-                    &copy; {new Date().getFullYear()} Mercado Mind. Todos os direitos reservados.
+                    <div className="auth-social-proof">
+                        <span className="auth-social-text">+2 mil anúncios já cadastrados</span>
+                    </div>
                 </div>
             </div>
+
+            <style>{`
+                .auth-root {
+                    min-height: 100vh;
+                    width: 100%;
+                    height: 100vh;
+                    display: flex;
+                    background-color: #FFFFFF;
+                    position: relative;
+                    overflow: hidden;
+                    font-family: 'Manrope', system-ui, sans-serif;
+                    box-sizing: border-box;
+                }
+
+                /* DESKTOP: left side blue panel */
+                .auth-video-container {
+                    flex: 1.2;
+                    position: relative;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    overflow: hidden;
+                    background-color: #0c3154;
+                    border-top-right-radius: 60px;
+                    border-bottom-right-radius: 60px;
+                    z-index: 11;
+                    box-shadow: 15px 0 40px rgba(0,0,0,0.1);
+                }
+
+                .auth-picture, .auth-gif {
+                    width: 100%;
+                    height: 100%;
+                    display: block;
+                }
+
+                .auth-gif {
+                    object-fit: cover;
+                    z-index: 1;
+                }
+
+                /* DESKTOP: right side white form */
+                .auth-form-side {
+                    flex: 1;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    position: relative;
+                    padding: 40px;
+                    z-index: 10;
+                    background: #FFFFFF;
+                }
+
+                /* MOBILE: stacked layout */
+                @media (max-width: 1024px) {
+                    .auth-root {
+                        flex-direction: column;
+                        overflow-y: auto;
+                        height: auto;
+                        min-height: 100vh;
+                        background-color: #0c3154;
+                    }
+
+                    .auth-video-container {
+                        flex: none;
+                        width: 100%;
+                        /* 55vw height for the GIF container - scales with screen width */
+                        height: 95vw;
+                        background: transparent;
+                        border-radius: 0;
+                        box-shadow: none;
+                        z-index: 1;
+                        overflow: hidden;
+                        display: block;
+                    }
+
+                    .auth-picture {
+                        display: block;
+                        width: 100%;
+                        height: 100%;
+                        line-height: 0;
+                    }
+
+                    .auth-gif {
+                        width: 100%;
+                        height: 100%;
+                        object-fit: contain;
+                        /* Pin GIF to the bottom so characters sit at the base */
+                        object-position: bottom;
+                        display: block;
+                        vertical-align: bottom;
+                    }
+
+                    /* White card: -8vw overlap scales with screen, same ratio as GIF */
+                    .auth-form-side {
+                        flex: 1;
+                        width: 100%;
+                        padding: 40px 24px 60px;
+                        border-top-left-radius: 40px;
+                        border-top-right-radius: 40px;
+                        background: #FFFFFF;
+                        margin-top: -35vw;
+                        position: relative;
+                        z-index: 2;
+                        min-height: 70vh;
+                        box-sizing: border-box;
+                        display: flex;
+                        align-items: flex-start;
+                        justify-content: center;
+                    }
+                }
+
+                /* WRAPPER */
+                .auth-card-wrapper {
+                    position: relative;
+                    width: 100%;
+                    max-width: 440px;
+                    display: flex;
+                    flex-direction: column;
+                    align-items: center;
+                    gap: 32px;
+                }
+
+                .auth-card {
+                    width: 100%;
+                    background: transparent;
+                }
+
+                .auth-card-header { margin-bottom: 36px; }
+                .auth-title { font-size: 2rem; font-weight: 800; color: #111827; letter-spacing: -0.04em; margin: 0 0 10px; }
+                .auth-subtitle { font-size: 1rem; color: #6B7280; font-weight: 500; }
+
+                .auth-form { display: flex; flex-direction: column; gap: 24px; }
+                .auth-field { display: flex; flex-direction: column; gap: 8px; }
+                .auth-label { font-size: 0.75rem; font-weight: 700; color: #374151; text-transform: uppercase; letter-spacing: 0.05em; }
+
+                .auth-input-wrap { position: relative; display: flex; align-items: center; }
+                .auth-icon { position: absolute; left: 16px; width: 18px; height: 18px; color: #9CA3AF; pointer-events: none; }
+
+                .auth-input {
+                    width: 100%; height: 56px !important;
+                    background: #F9FAFB !important;
+                    border: 1px solid #E5E7EB !important;
+                    border-radius: 14px !important;
+                    color: #111827 !important; font-size: 1rem !important;
+                    padding-left: 48px !important; transition: all 0.3s !important;
+                }
+                .auth-input:focus {
+                    background: #FFFFFF !important;
+                    border-color: #0c3154 !important;
+                    box-shadow: 0 0 0 4px rgba(12, 49, 84, 0.1) !important;
+                }
+
+                .auth-btn-primary {
+                    width: 100%; height: 56px !important;
+                    border-radius: 14px !important;
+                    font-size: 0.9rem !important; font-weight: 700 !important;
+                    background: #0c3154 !important;
+                    border: none !important; color: #fff !important;
+                    box-shadow: 0 10px 20px rgba(12, 49, 84, 0.2) !important;
+                    transition: all 0.3s !important; cursor: pointer; margin-top: 12px;
+                }
+                .auth-btn-primary:hover:not(:disabled) {
+                    transform: translateY(-2px);
+                    box-shadow: 0 15px 30px rgba(12, 49, 84, 0.3) !important;
+                    filter: brightness(1.1);
+                }
+
+                .auth-success-wrapper { display: flex; flex-direction: column; align-items: center; gap: 16px; }
+                .auth-success-icon {
+                    width: 80px; height: 80px; background: #f0f7ff;
+                    border-radius: 20px; display: flex; align-items: center;
+                    justify-content: center; margin-bottom: 8px;
+                }
+
+                .auth-back-btn { display: flex; align-items: center; gap: 8px; font-size: 0.85rem; color: #6B7280; border: none; background: none; cursor: pointer; margin-bottom: 24px; transition: color 0.2s; }
+                .auth-back-btn:hover { color: #0c3154; }
+
+                .auth-social-proof { color: #9CA3AF; font-weight: 600; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.1em; }
+            `}</style>
         </div>
     );
 }

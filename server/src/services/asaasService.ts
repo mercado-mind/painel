@@ -14,7 +14,7 @@ export class AsaasService {
         return { apiKey, baseURL };
     }
 
-    private static get api() {
+    public static get api() {
         const { apiKey, baseURL } = this.getConfiguration();
         return axios.create({
             baseURL,
@@ -23,6 +23,34 @@ export class AsaasService {
                 'Content-Type': 'application/json'
             }
         });
+    }
+
+    /**
+     * Busca um cliente pelo ID
+     */
+    static async getCustomer(id: string) {
+        try {
+            const response = await this.api.get(`/customers/${id}`);
+            return response.data;
+        } catch (error: any) {
+            const asaasError = error.response?.data?.errors?.[0]?.description || error.response?.data?.error || error.message;
+            console.error("[AsaasService] Erro ao buscar cliente por ID:", asaasError);
+            throw new Error(asaasError);
+        }
+    }
+
+    /**
+     * Busca os detalhes de uma cobrança pelo ID
+     */
+    static async getPayment(id: string) {
+        try {
+            const response = await this.api.get(`/payments/${id}`);
+            return response.data;
+        } catch (error: any) {
+            const asaasError = error.response?.data?.errors?.[0]?.description || error.response?.data?.error || error.message;
+            console.error("[AsaasService] Erro ao buscar cobrança por ID:", asaasError);
+            throw new Error(asaasError);
+        }
     }
 
     /**
@@ -160,6 +188,32 @@ export class AsaasService {
         } catch (error: any) {
             const asaasError = error.response?.data?.errors?.[0]?.description || error.response?.data?.error || error.message;
             console.error("[AsaasService] Erro ao buscar histórico de pagamentos:", asaasError);
+            throw new Error(asaasError);
+        }
+    }
+
+    /**
+     * Cria uma cobrança única (Pagamento avulso)
+     */
+    static async createPayment(data: {
+        customer: string,
+        billingType: 'CREDIT_CARD' | 'PIX' | 'BOLETO' | 'UNDEFINED',
+        dueDate: string,
+        value: number,
+        description: string,
+        externalReference?: string,
+        creditCard?: any,
+        creditCardHolderInfo?: any,
+        remoteIp?: string,
+        postalCode?: string,
+        addressNumber?: string
+    }) {
+        try {
+            const response = await this.api.post('/payments', data);
+            return response.data;
+        } catch (error: any) {
+            const asaasError = error.response?.data?.errors?.[0]?.description || error.response?.data?.error || error.message;
+            console.error("[AsaasService] Erro ao criar cobrança:", asaasError);
             throw new Error(asaasError);
         }
     }

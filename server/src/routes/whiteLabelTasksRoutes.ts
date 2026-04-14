@@ -1,0 +1,61 @@
+import { Router } from "express";
+import { WhiteLabelTasksController } from "../controllers/whiteLabelTasksController";
+import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
+import { supabase } from "../config/supabase";
+import axios from "axios";
+
+const router = Router();
+const controller = new WhiteLabelTasksController();
+
+/**
+ * GET /api/white-label-tasks/assets/*
+ * Proxy de assets para o bucket white-label-tasks (Público para tags <img>)
+ */
+router.get("/assets/*", async (req: any, res) => {
+  try {
+    const filePath = req.params[0]; // Captura tudo após /assets/
+    if (!filePath) return res.status(400).send("Caminho do arquivo ausente");
+
+    const { data: { publicUrl } } = supabase.storage.from('white-label-tasks').getPublicUrl(filePath);
+
+    const response = await axios({
+      url: publicUrl,
+      method: 'GET',
+      responseType: 'stream'
+    });
+
+    res.setHeader('Content-Type', response.headers['content-type'] || 'image/png');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    response.data.pipe(res);
+  } catch (err: any) {
+    console.error("[TasksProxy] Erro ao buscar asset:", err.message);
+    res.status(404).send("Arquivo não encontrado");
+  }
+});
+
+// Todas as rotas de tarefas operacionais requerem autenticação
+router.use(authenticateUser);
+
+/**
+ * GET /api/white-label-tasks
+ * Retorna lista de tarefas
+ */
+router.get("/", (req, res) => controller.getTasks(req as AuthenticatedRequest, res));
+
+/**
+ * POST /api/white-label-tasks
+ * Cria uma nova tarefa
+ */
+router.post("/", (req, res) => controller.createTask(req as AuthenticatedRequest, res));
+
+/**
+ * PATCH /api/white-label-tasks/:id
+ */
+router.patch("/:id", (req, res) => controller.updateTask(req as AuthenticatedRequest, res));
+
+/**
+ * DELETE /api/white-label-tasks/:id
+ */
+router.delete("/:id", (req, res) => controller.deleteTask(req as AuthenticatedRequest, res));
+
+export default router;

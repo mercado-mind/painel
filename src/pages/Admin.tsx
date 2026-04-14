@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+﻿import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { apiPost, apiRequest, apiGet, apiPut, apiDelete } from "@/lib/api";
@@ -19,6 +19,8 @@ import {
   Loader2,
   Lock,
   Zap,
+  Check,
+  Copy,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -60,6 +62,13 @@ export default function Admin() {
   const [searchTerm, setSearchTerm] = useState("");
   const [activeTab, setActiveTab] = useState("all");
 
+  const [createdCredentials, setCreatedCredentials] = useState<{email:string, password:string}|null>(null);
+
+  const copyToClipboard = (text: string) => {
+    navigator.clipboard.writeText(text);
+    toast({ title: "Copiado!", description: "Informação copiada para a área de transferência." });
+  };
+
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   const [creating, setCreating] = useState(false);
   const [formData, setFormData] = useState({
@@ -74,7 +83,7 @@ export default function Admin() {
 
   useEffect(() => {
     if (!authLoading && role !== "admin") {
-      navigate("/");
+      navigate("/anuncios");
     } else if (role === "admin") {
       loadData();
     }
@@ -118,7 +127,7 @@ export default function Admin() {
       const data = await apiPost('/api/auth/create-employee', formData);
       if (data.error) throw new Error(data.error);
       toast({ title: "Sucesso", description: "Usuário cadastrado com sucesso!" });
-      setShowCreateDialog(false);
+      setCreatedCredentials({ email: formData.email, password: formData.password });
       setFormData({ email: "", password: "", name: "", role: "funcionario", linked_owner_id: "" });
       loadData();
     } catch (err: any) {
@@ -217,9 +226,8 @@ export default function Admin() {
               variant={activeTab === tab ? "default" : "ghost"}
               size="sm"
               onClick={() => setActiveTab(tab)}
-              className={`text-[11px] uppercase font-bold h-8 px-4 ${
-                activeTab === tab ? "bg-white text-[#124675] shadow-sm hover:bg-white" : "text-slate-500 hover:bg-slate-200"
-              }`}
+              className={`text-[11px] uppercase font-bold h-8 px-4 ${activeTab === tab ? "bg-white text-[#124675] shadow-sm hover:bg-white" : "text-slate-500 hover:bg-slate-200"
+                }`}
             >
               {tab === "all" ? "Todos" : tab === "funcionario" ? "Equipe" : "Clientes"}
             </Button>
@@ -289,18 +297,18 @@ export default function Admin() {
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end" className="w-48">
                           <DropdownMenuLabel className="text-[10px] font-bold uppercase text-slate-400 px-3 py-2">Administrar</DropdownMenuLabel>
-                          
+
                           <DropdownMenuItem onClick={() => handleUpdateUser(user, { is_active: !user.is_active })} className="text-xs font-medium cursor-pointer">
                             {user.is_active ? <UserX className="h-3.5 w-3.5 mr-2 text-red-500" /> : <UserCheck className="h-3.5 w-3.5 mr-2 text-emerald-500" />}
                             {user.is_active ? 'Bloquear Acesso' : 'Ativar Acesso'}
                           </DropdownMenuItem>
 
                           <DropdownMenuSeparator />
-                          
+
                           <DropdownMenuLabel className="text-[10px] font-bold uppercase text-slate-400 px-3 py-2">Alterar Cargo</DropdownMenuLabel>
                           {['admin', 'funcionario', 'cliente'].map((r) => (
-                            <DropdownMenuItem 
-                              key={r} 
+                            <DropdownMenuItem
+                              key={r}
                               disabled={user.role === r}
                               onClick={() => handleUpdateUser(user, { role: r })}
                               className="text-xs font-medium cursor-pointer"
@@ -311,11 +319,11 @@ export default function Admin() {
                           ))}
 
                           <DropdownMenuSeparator />
-                          
+
                           <DropdownMenuLabel className="text-[10px] font-bold uppercase text-slate-400 px-3 py-2">Alterar Plano</DropdownMenuLabel>
                           {['free', 'pro', 'full'].map((t) => (
-                            <DropdownMenuItem 
-                              key={t} 
+                            <DropdownMenuItem
+                              key={t}
                               disabled={user.tier === t}
                               onClick={() => handleUpdateUser(user, { tier: t })}
                               className="text-xs font-medium cursor-pointer"
@@ -341,16 +349,58 @@ export default function Admin() {
       </Card>
 
       {/* Dialog Cadastro */}
-      <Dialog open={showCreateDialog} onOpenChange={setShowCreateDialog}>
+      <Dialog open={showCreateDialog} onOpenChange={(val) => {
+        if (!val && createdCredentials) setCreatedCredentials(null);
+        setShowCreateDialog(val);
+      }}>
         <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>Novo Usuário</DialogTitle>
-            <DialogDescription>
-              Preencha os dados para criar um novo acesso ao sistema.
-            </DialogDescription>
-          </DialogHeader>
+          {createdCredentials ? (
+            <div className="flex flex-col items-center justify-center p-6 space-y-6">
+              <div className="h-16 w-16 bg-emerald-100 rounded-full flex items-center justify-center text-emerald-600 mb-2">
+                <UserCheck className="h-8 w-8" />
+              </div>
+              <div className="text-center">
+                <h2 className="text-xl font-bold text-slate-900">Usuário Cadastrado com Sucesso!</h2>
+                <p className="text-sm text-slate-500 mt-2">Envie os dados de acesso abaixo para o novo usuário antes de fechar esta tela.</p>
+              </div>
+              <div className="w-full bg-slate-50 p-4 rounded-xl border border-slate-100 space-y-4">
+                <div>
+                  <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">E-mail de acesso</p>
+                  <div className="flex items-center gap-2">
+                    <Input readOnly value={createdCredentials.email} className="bg-white font-medium" />
+                    <Button type="button" variant="outline" size="icon" onClick={() => copyToClipboard(createdCredentials.email)}>
+                      <Copy className="h-4 w-4 text-slate-500" />
+                    </Button>
+                  </div>
+                </div>
+                <div>
+                  <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">Senha de acesso</p>
+                  <div className="flex items-center gap-2">
+                    <Input readOnly value={createdCredentials.password} className="bg-white font-medium" />
+                    <Button type="button" variant="outline" size="icon" onClick={() => copyToClipboard(createdCredentials.password)}>
+                      <Copy className="h-4 w-4 text-slate-500" />
+                    </Button>
+                  </div>
+                </div>
+              </div>
+              <Button className="w-full h-12 text-md font-bold mt-4" onClick={() => {
+                setCreatedCredentials(null);
+                setShowCreateDialog(false);
+              }}>
+                <Check className="h-5 w-5 mr-2" />
+                Concluí, pode fechar
+              </Button>
+            </div>
+          ) : (
+            <>
+              <DialogHeader>
+                <DialogTitle>Novo Usuário</DialogTitle>
+                <DialogDescription>
+                  Preencha os dados para criar um novo acesso ao sistema.
+                </DialogDescription>
+              </DialogHeader>
 
-          <form onSubmit={handleCreateUser} className="space-y-4 pt-2">
+              <form onSubmit={handleCreateUser} className="space-y-4 pt-2">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label>Nome Completo</Label>
@@ -399,24 +449,8 @@ export default function Admin() {
               </div>
             </div>
 
-            {formData.role === 'cliente' && (
-              <div className="space-y-2 border-t pt-4">
-                <Label className="flex items-center gap-2">
-                  <Zap className="h-3.5 w-3.5 text-primary" /> Conta ML vinculada
-                </Label>
-                <select
-                  value={formData.linked_owner_id}
-                  onChange={e => setFormData({ ...formData, linked_owner_id: e.target.value })}
-                  required
-                  className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-                >
-                  <option value="">Selecione a conta MLB...</option>
-                  {accounts.map(acc => (
-                    <option key={acc.owner_id} value={acc.owner_id}>{acc.client_name || acc.owner_id}</option>
-                  ))}
-                </select>
-              </div>
-            )}
+            {/* O campo de 'Vincular Conta ML' foi removido permanentemente. 
+                Agora, clientes recém-criados farão a integração na sua própria dashboard. */}
 
             <DialogFooter className="pt-4">
               <Button type="button" variant="outline" onClick={() => setShowCreateDialog(false)}>
@@ -428,6 +462,8 @@ export default function Admin() {
               </Button>
             </DialogFooter>
           </form>
+            </>
+          )}
         </DialogContent>
       </Dialog>
     </main>

@@ -1,17 +1,20 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { CheckCircle, XCircle, Loader2 } from "lucide-react";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from "@/components/ui/card";
+import { CheckCircle, XCircle, Loader2, ArrowLeft } from "lucide-react";
+import { Button } from "@/components/ui/button";
 
 export default function Obrigado() {
   const [searchParams] = useSearchParams();
-  const [authStatus, setAuthStatus] = useState<"success" | "failed" | "processing">("processing");
+  const [authStatus, setAuthStatus] = useState<"success" | "failed" | "processing" | "duplicate">("processing");
 
   useEffect(() => {
     const status = searchParams.get("auth");
     if (status === "success") {
       setAuthStatus("success");
-    } else if (status === "failed") {
+    } else if (status === "duplicate") {
+      setAuthStatus("duplicate");
+    } else if (status === "failed" || status?.includes('failed')) {
       setAuthStatus("failed");
     } else {
       // If no status after 5 seconds, assume processing
@@ -48,6 +51,16 @@ export default function Obrigado() {
                 Não foi possível conectar sua conta do Mercado Livre. Por favor, tente novamente.
               </CardDescription>
             </>
+          ) : authStatus === "duplicate" ? (
+            <>
+              <div className="flex justify-center mb-4">
+                <XCircle className="w-16 h-16 text-amber-500" />
+              </div>
+              <CardTitle className="text-2xl">Conta já vinculada</CardTitle>
+              <CardDescription>
+                Esta conta do Mercado Livre já está associada a outro cadastro em nosso sistema.
+              </CardDescription>
+            </>
           ) : (
             <>
               <div className="flex justify-center mb-4">
@@ -63,13 +76,27 @@ export default function Obrigado() {
         <CardContent className="text-center text-sm text-muted-foreground">
           <p>
             {authStatus === "success"
-              ? "Você pode fechar esta página agora. Em breve entraremos em contato."
-              : authStatus === "failed"
-              ? "Entre em contato com nosso suporte se o problema persistir."
-              : "Aguarde um momento..."}
+              ? "Você pode fechar esta página agora."
+              : authStatus === "duplicate"
+                ? "Você pode fechar esta página agora. Se houver algum erro, entre em contato com nosso suporte."
+                : authStatus === "failed"
+                  ? "Entre em contato com nosso suporte se o problema persistir."
+                  : "Aguarde um momento..."}
           </p>
         </CardContent>
+        {authStatus !== "processing" && (
+          <CardFooter className="flex justify-center pb-8 pt-2">
+            <Button 
+                onClick={() => window.location.href = '/'}
+                className="font-bold bg-slate-900 text-white hover:bg-slate-800 rounded-xl"
+            >
+              <ArrowLeft className="w-4 h-4 mr-2" />
+              Voltar ao Painel
+            </Button>
+          </CardFooter>
+        )}
       </Card>
+
     </div>
   );
 }

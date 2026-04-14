@@ -10,6 +10,7 @@ interface MLTokenAccount {
     access_token: string;
     refresh_token: string;
     expires_at: string;
+    refresh_fail_count?: number;
 }
 
 export class MLTokenService {
@@ -89,23 +90,52 @@ export class MLTokenService {
         }
     }
 
-    // Mapa para evitar múltiplas renovações simultâneas do mesmo token
+    // Mapa para evitar múltiplas renovações simultâneas no MESMO processo
     private static refreshPromises = new Map<string, Promise<string>>();
 
     /**
      * Renova o token junto ao Mercado Livre e atualiza no banco
-     * Implementa um bloqueio para evitar múltiplas renovações simultâneas
+     * Implementa um bloqueio local E distribuído (Redis) para evitar múltiplas renovações
      */
     private static async refreshAccessToken(account: MLTokenAccount): Promise<string> {
-        // Se já existe uma renovação em curso para esta conta, retorna a promessa existente
+        // 1. Bloqueio em Nível de Processo (Local)
         const existingPromise = this.refreshPromises.get(account.id);
         if (existingPromise) {
-            console.log(`[MLTokenService] ⌛ Aguardando renovação em curso para ${account.id}...`);
+            console.log(`[MLTokenService] ⌛ Aguardando renovação local em curso para ${account.id}...`);
             return existingPromise;
         }
 
         const refreshPromise = (async () => {
+            const { redis } = await import("../config/redis");
+            const lockKey = `lock:refresh_token:${account.id}`;
+            
             try {
+                // 2. Bloqueio em Nível de Cluster (Distribuído via Redis)
+                // Tenta adquirir um lock de 15 segundos
+                const acquired = await redis.set(lockKey, 'locked', 'EX', 15, 'NX');
+                
+                if (!acquired) {
+                    console.log(`[MLTokenService] 🔒 Lock distribuído ativo para ${account.id}. Aguardando processo externo...`);
+                    // Espera 2 segundos e tenta buscar do banco novamente (o outro worker já deve ter atualizado)
+                    await new Promise(resolve => setTimeout(resolve, 2000));
+                    
+                    // Rekindling: buscar do banco o que foi renovado pelo outro worker
+                    const { data: freshAccount } = await supabase
+                        .from('ml_tokens')
+                        .select('access_token, ml_user_id')
+                        .eq('id', account.id)
+                        .single();
+
+                    if (freshAccount) {
+                        try {
+                           return decrypt(freshAccount.access_token);
+                        } catch (e) {
+                           return await this.decryptRemote(freshAccount.access_token);
+                        }
+                    }
+                    throw new Error("Não foi possível recuperar o token renovado por outro worker.");
+                }
+
                 console.log(`[MLTokenService] 🔄 Renovando token para ${account.id}...`);
                 let refreshToken: string;
 
@@ -123,12 +153,14 @@ export class MLTokenService {
                     throw new Error("Falha ao decriptar refresh_token (resultado vazio).");
                 }
 
-                const response = await axios.post('https://api.mercadolibre.com/oauth/token', {
-                    grant_type: 'refresh_token',
-                    client_id: process.env.ML_CLIENT_ID,
-                    client_secret: process.env.ML_CLIENT_SECRET,
-                    refresh_token: refreshToken
-                }, {
+                // 3. Payload como URLSearchParams (Garantia de x-www-form-urlencoded real)
+                const params = new URLSearchParams();
+                params.append('grant_type', 'refresh_token');
+                params.append('client_id', process.env.ML_CLIENT_ID || '');
+                params.append('client_secret', process.env.ML_CLIENT_SECRET || '');
+                params.append('refresh_token', refreshToken);
+
+                const response = await axios.post('https://api.mercadolibre.com/oauth/token', params.toString(), {
                     headers: { 'Content-Type': 'application/x-www-form-urlencoded' }
                 });
 
@@ -144,20 +176,17 @@ export class MLTokenService {
                 const encryptedAccess = encrypt(newAccessToken);
                 const encryptedRefresh = encrypt(newRefreshToken);
 
-                // Atualizar no banco
-                const { error } = await supabase
+                // 4. SUCESSO: Atualizamos o banco com o novo token e RESETAMOS o contador de falhas
+                await supabase
                     .from('ml_tokens')
-                    .update({
+                    .update({ 
                         access_token: encryptedAccess,
                         refresh_token: encryptedRefresh,
                         expires_at: newExpiresAt.toISOString(),
-                        updated_at: new Date().toISOString()
+                        updated_at: new Date().toISOString(),
+                        refresh_fail_count: 0 // Resetamos em caso de sucesso
                     })
                     .eq('id', account.id);
-
-                if (error) {
-                    console.error("Erro ao salvar novos tokens:", error);
-                }
 
                 return newAccessToken;
             } catch (error: unknown) {
@@ -165,15 +194,40 @@ export class MLTokenService {
                 const errorDetail = axiosError.response?.data || axiosError.message;
                 console.error("Erro ao renovar token ML:", errorDetail);
                 
-                // LOG CRÍTICO
-                logSystemEvent('error', `Falha na renovação automática de token ML para conta ${account.ml_user_id}`, {
-                    owner_id: account.owner_id,
-                    error: errorDetail
-                });
+                // 5. TRATAMENTO DE FALHA E RETENTATIVAS
+                const { data: currentAccount } = await supabase
+                    .from('ml_tokens')
+                    .select('refresh_fail_count')
+                    .eq('id', account.id)
+                    .single();
 
-                throw new Error("Falha ao renovar token do Mercado Livre. Conecte sua conta novamente.");
+                const currentCount = currentAccount?.refresh_fail_count || 0;
+                const nextCount = Math.min(3, currentCount + 1);
+
+                // Se já bateu 3, não faz nada (o alerta já deve estar na tela)
+                if (currentCount >= 3) {
+                     throw new Error("Integração Mercado Livre desconectada. Por favor, reconecte sua conta.");
+                }
+
+                await supabase
+                    .from('ml_tokens')
+                    .update({ 
+                        refresh_fail_count: nextCount 
+                    })
+                    .eq('id', account.id);
+
+                if (nextCount >= 3) {
+                    logSystemEvent('error', `Integração ML (${account.ml_user_id}) atingiu o limite de 3 falhas de refresh. Requer reconexão manual.`, {
+                        owner_id: account.owner_id,
+                        reason: errorDetail
+                    });
+                    throw new Error("Sua conexão com o Mercado Livre expirou. Por favor, reconecte sua conta.");
+                }
+
+                throw error;
             } finally {
-                // Remove do mapa após concluir (sucesso ou erro)
+                // Remove o lock e a promessa local após concluir
+                await redis.del(lockKey).catch(() => {});
                 this.refreshPromises.delete(account.id);
             }
         })();

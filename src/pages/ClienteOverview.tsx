@@ -1,6 +1,6 @@
-import { useState, useEffect } from "react";
+﻿import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { useAuth } from "@/hooks/useAuth";
+import { useAuth, isCliente } from "@/hooks/useAuth";
 import { usePricingCache } from "@/hooks/usePricingCache";
 import { useDashboardCache } from "@/hooks/useDashboardCache";
 import { useQualityCache, PendingAction, PendingBucket, PendingVariable } from "@/hooks/useQualityCache";
@@ -15,7 +15,7 @@ import { useToast } from "@/hooks/use-toast";
 import {
     Loader2, LogOut, Package, AlertTriangle, CheckCircle2, BarChart3,
     ClipboardList, ShoppingBag, RefreshCw, DollarSign, TrendingUp, FileWarning,
-    ExternalLink, Activity
+    ExternalLink, Activity, Bell
 } from "lucide-react";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { UpgradeOverlay, UpgradeModal } from "@/components/UpgradePrompt";
@@ -59,8 +59,8 @@ export default function ClienteOverview() {
     // Check if account is actually connected
     const { data: accountsData, refetch: refetchAccounts } = useMLAccounts();
     const isConnected = accountsData?.accounts?.some(a => 
-        (role === 'cliente' || role === 'cliente_saas') 
-        ? a.owner_id === (roleData?.linked_owner_id || user?.id)
+        isCliente(role) 
+        ? a.owner_id === (role === 'cliente_white_label' ? user?.id : (roleData?.linked_owner_id || user?.id))
         : a.owner_id === effectiveOwnerId
     );
 
@@ -75,14 +75,14 @@ export default function ClienteOverview() {
     const { data: dashboardData, isLoading: dashboardLoading, refetchDashboard } = useDashboardCache(
         user?.id || null,
         roleData,
-        isConnected && (role === "cliente" || role === "cliente_saas" || !!effectiveOwnerId),
+        isConnected && (isCliente(role) || !!effectiveOwnerId),
         effectiveOwnerId
     );
 
     // Today's metrics (ads investment & revenue)
     const { data: metricsData, isLoading: metricsLoading, refetch: refetchMetrics } = useMetricsCache(
         pricingData?.linkedOwnerId || null,
-        isConnected && (role === "cliente" || role === "cliente_saas" || !!effectiveOwnerId)
+        isConnected && (isCliente(role) || !!effectiveOwnerId)
     );
 
     // Quality alerts — items with pending improvements (using cache)
@@ -91,14 +91,14 @@ export default function ClienteOverview() {
         role,
         pricingData?.listings || [],
         pricingData?.linkedOwnerId || null,
-        isConnected && (role === "cliente" || role === "cliente_saas")
+        isConnected && isCliente(role)
     );
 
     // Robot alerts (using cache)
     const { data: robotAlerts = [], isLoading: robotLoading, refetch: refetchRobot, markAlertAsRead } = useRobotAlertsCache(
         user?.id || null,
         role,
-        isConnected && (role === "cliente" || role === "cliente_saas")
+        isConnected && isCliente(role)
     );
 
     // Dialog state for quality detail
@@ -110,8 +110,8 @@ export default function ClienteOverview() {
 
     // Only clientes
     useEffect(() => {
-        if (!authLoading && role !== "cliente" && role !== "cliente_saas" && role !== "admin" && role !== "funcionario") {
-            navigate("/");
+        if (!authLoading && !isCliente(role) && role !== "admin" && role !== "funcionario") {
+            navigate("/anuncios");
         }
     }, [authLoading, role, navigate]);
 
@@ -546,7 +546,7 @@ export default function ClienteOverview() {
                                         <span className="text-xs font-bold">Métricas</span>
                                     </Button>
 
-                                    {tier === 'full' && (
+                                    {(tier === 'full' || role === 'cliente_white_label') && (
                                         <>
                                             <Button
                                                 variant="outline"
@@ -556,14 +556,27 @@ export default function ClienteOverview() {
                                                 <ClipboardList className="h-5 w-5" />
                                                 <span className="text-xs font-bold">Tarefas</span>
                                             </Button>
-                                            <Button
-                                                variant="outline"
-                                                className="h-auto py-4 flex flex-col items-center gap-2 bg-white border-slate-200 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-700 transition-all shadow-sm"
-                                                onClick={() => navigate('/planos')}
-                                            >
-                                                <Activity className="h-5 w-5" />
-                                                <span className="text-xs font-bold">Plano de Ação</span>
-                                            </Button>
+                                            {role === 'cliente_white_label' ? (
+                                                <Button
+                                                    variant="outline"
+                                                    className="h-auto py-4 flex flex-col items-center gap-2 bg-white border-slate-200 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-700 transition-all shadow-sm"
+                                                    onClick={() => navigate('/alertas')}
+                                                >
+                                                    <Bell className="h-5 w-5" />
+                                                    <span className="text-xs font-bold">Alertas</span>
+                                                </Button>
+                                            ) : (
+                                                tier === 'full' && (
+                                                    <Button
+                                                        variant="outline"
+                                                        className="h-auto py-4 flex flex-col items-center gap-2 bg-white border-slate-200 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-700 transition-all shadow-sm"
+                                                        onClick={() => navigate('/planos')}
+                                                    >
+                                                        <Activity className="h-5 w-5" />
+                                                        <span className="text-xs font-bold">Plano de Ação</span>
+                                                    </Button>
+                                                )
+                                            )}
                                         </>
                                     )}
                                 </div>
@@ -723,7 +736,7 @@ export default function ClienteOverview() {
                                     <div className="flex flex-col gap-2 pt-1">
                                         <div className="flex gap-3">
                                             <Button
-                                                className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold h-10 text-xs"
+                                                className="flex-1 bg-primary hover:bg-primary-dark text-white font-bold h-10 text-xs"
                                                 onClick={() => {
                                                     navigate(`/pricing?itemId=${selectedRobotAlert.mlb_id}`);
                                                     setSelectedRobotAlert(null);

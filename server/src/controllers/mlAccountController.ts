@@ -28,20 +28,35 @@ export class MLAccountController {
                 query = supabase
                     .from('ml_tokens')
                     .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao');
-            } else if (roleData && (roleData.role === 'cliente' || roleData.role === 'cliente_saas')) {
-                // Ao ser cliente, vê sua própria conta
-                const ownerId = roleData.linked_owner_id || userId;
-                // Client fetching account
+            } else if (roleData && roleData.role === 'aluno_white_label') {
+                // Aluno White Label (Gestor) vê as contas de seus clientes vinculados
+                const { data: clients } = await supabase
+                    .from('user_roles')
+                    .select('user_id')
+                    .eq('linked_owner_id', userId);
+                
+                const clientIds = (clients || []).map(c => c.user_id);
+                clientIds.push(userId); // Ver a própria conta também
+
                 query = supabase
                     .from('ml_tokens')
-                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao')
+                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao, refresh_fail_count')
+                    .in('owner_id', clientIds);
+            } else if (roleData && (roleData.role === 'cliente' || roleData.role === 'cliente_saas' || roleData.role === 'cliente_white_label')) {
+                // Ao ser cliente, vê sua própria conta
+                // White Label clients always see their own tokens (owner_id === userId)
+                // Regular clients see linked account (gestor) or their own
+                const ownerId = (roleData.role === 'cliente_white_label') ? userId : (roleData.linked_owner_id || userId);
+                
+                query = supabase
+                    .from('ml_tokens')
+                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao, refresh_fail_count')
                     .eq('owner_id', ownerId);
             } else {
-                // Fallback: tenta carregar pela própria ID
                 // Fallback: carregar pela própria ID
                 query = supabase
                     .from('ml_tokens')
-                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao')
+                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao, refresh_fail_count')
                     .eq('owner_id', userId);
             }
 
@@ -58,14 +73,15 @@ export class MLAccountController {
             const { data: clientRoles } = await supabase
                 .from('user_roles')
                 .select('user_id, linked_owner_id, is_active, market_research_extra_access, role')
-                .in('role', ['cliente', 'cliente_saas']);
+                .in('role', ['cliente', 'cliente_saas', 'cliente_white_label']);
 
             const { data: authUsers } = await supabase.auth.admin.listUsers({
                 perPage: 1000
             });
 
             const finalAccounts = (accounts || []).map((acc: any) => {
-                const roleData = clientRoles?.find(r => r.linked_owner_id === acc.owner_id);
+                // Find roles: match by user_id preferably, then linked_owner_id
+                const roleData = clientRoles?.find(r => r.user_id === acc.owner_id || r.linked_owner_id === acc.owner_id);
                 const authUser = (roleData && authUsers?.users) ? (authUsers.users as any[]).find(u => u.id === roleData.user_id) : null;
 
                 // Limpar ml_user_data para conter apenas o básico
@@ -98,7 +114,8 @@ export class MLAccountController {
                     format_contrat: acc.format_contrat,
                     data_inicio: acc.data_inicio,
                     data_conclusao: acc.data_conclusao,
-                    extra_cost: acc.extra_cost
+                    extra_cost: acc.extra_cost,
+                    refresh_fail_count: acc.refresh_fail_count || 0
                 };
             });
 
@@ -109,6 +126,64 @@ export class MLAccountController {
         } catch (error: unknown) {
             console.error("Erro ao buscar contas ML:", error);
             return res.status(500).json({ error: "Erro ao buscar contas vinculadas" });
+        }
+    }
+
+    /**
+     * POST /api/ml/disconnect
+     * Remove todos os dados vinculados a uma conta ML (tokens, listings, health, pricing, alerts).
+     * Apenas admin/funcionario podem desconectar qualquer conta; cliente só pode desconectar a própria.
+     */
+    async disconnectAccount(req: AuthenticatedRequest, res: Response) {
+        try {
+            const userId = req.user!.id;
+            const { owner_id } = req.body;
+
+            if (!owner_id) {
+                return res.status(400).json({ error: "owner_id é obrigatório" });
+            }
+
+            // Verificar role do usuário
+            const { data: roleData } = await supabase
+                .from('user_roles')
+                .select('role')
+                .eq('user_id', userId)
+                .single();
+
+            const isAdminOrFuncionario = roleData && ['admin', 'funcionario'].includes(roleData.role);
+
+            // Clientes só podem desconectar a própria conta
+            if (!isAdminOrFuncionario && owner_id !== userId) {
+                return res.status(403).json({ error: "Sem permissão para desconectar esta conta" });
+            }
+
+            console.log(`[Disconnect] Removendo dados da conta ${owner_id} (solicitado por ${userId})`);
+
+            // Excluir em paralelo todas as tabelas vinculadas
+            const [listingsRes, healthRes, pricingRes, alertsRes, tokenRes] = await Promise.all([
+                supabase.from('ml_listings').delete().eq('owner_id', owner_id),
+                supabase.from('ml_item_health_cache').delete().eq('owner_id', owner_id),
+                supabase.from('item_pricing').delete().eq('owner_id', owner_id),
+                supabase.from('ml_robot_alerts').delete().eq('owner_id', owner_id),
+                supabase.from('ml_tokens').delete().eq('owner_id', owner_id),
+            ]);
+
+            // Log de erros individuais (não fatais, mas queremos saber)
+            if (listingsRes.error) console.error("[Disconnect] Erro ao limpar ml_listings:", listingsRes.error);
+            if (healthRes.error) console.error("[Disconnect] Erro ao limpar ml_item_health_cache:", healthRes.error);
+            if (pricingRes.error) console.error("[Disconnect] Erro ao limpar item_pricing:", pricingRes.error);
+            if (alertsRes.error) console.error("[Disconnect] Erro ao limpar ml_robot_alerts:", alertsRes.error);
+            if (tokenRes.error) {
+                console.error("[Disconnect] Erro ao remover ml_tokens:", tokenRes.error);
+                return res.status(500).json({ error: "Erro ao desconectar conta. Tente novamente." });
+            }
+
+            console.log(`[Disconnect] Conta ${owner_id} desconectada com sucesso.`);
+            return res.json({ success: true, message: "Conta desconectada e dados removidos com sucesso" });
+
+        } catch (error: unknown) {
+            console.error("Erro ao desconectar conta ML:", error);
+            return res.status(500).json({ error: "Erro interno ao desconectar conta" });
         }
     }
 }

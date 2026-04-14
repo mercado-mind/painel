@@ -43,21 +43,18 @@ export class MLRobotController {
         try {
             const userId = req.user?.id;
 
-            // Buscar vinculado
             const { data: roleData } = await supabase
                 .from('user_roles')
-                .select('linked_owner_id')
+                .select('role, linked_owner_id')
                 .eq('user_id', userId)
                 .single();
 
-            if (!roleData?.linked_owner_id) {
-                return res.json([]);
-            }
+            const ownerId = roleData?.role === 'cliente_white_label' ? userId : (roleData?.linked_owner_id || userId);
 
             const { data, error } = await supabase
                 .from('ml_robot_alerts')
                 .select('*')
-                .eq('owner_id', roleData.linked_owner_id)
+                .eq('owner_id', ownerId)
                 .eq('is_read', false)
                 .order('created_at', { ascending: false });
 
@@ -78,23 +75,20 @@ export class MLRobotController {
             const { id } = req.params;
             const userId = req.user?.id;
 
-            // Verificar permissão via linked_owner_id
             const { data: roleData } = await supabase
                 .from('user_roles')
-                .select('linked_owner_id')
+                .select('role, linked_owner_id')
                 .eq('user_id', userId)
                 .single();
 
-            if (!roleData?.linked_owner_id) {
-                return res.status(403).json({ error: 'Sem permissão para acessar este recurso' });
-            }
+            const ownerId = roleData?.role === 'cliente_white_label' ? userId : (roleData?.linked_owner_id || userId);
 
             // Marcar como lido somente se pertence ao owner do usuário
             const { error: updateError } = await supabase
                 .from('ml_robot_alerts')
                 .update({ is_read: true })
                 .eq('id', id)
-                .eq('owner_id', roleData.linked_owner_id);
+                .eq('owner_id', ownerId);
 
             if (updateError) throw updateError;
 
@@ -111,7 +105,7 @@ export class MLRobotController {
                 await supabase
                     .from('ml_robot_tasks')
                     .update({ updated_at: new Date().toISOString() })
-                    .eq('owner_id', roleData.linked_owner_id)
+                    .eq('owner_id', ownerId)
                     .eq('mlb_id', alertData.mlb_id);
             }
 

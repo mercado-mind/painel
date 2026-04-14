@@ -1,0 +1,958 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Shot 2 — Benefícios com Setas</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
+
+        *,
+        *::before,
+        *::after {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0
+        }
+
+        :root {
+            --bg: #f7f5f0;
+            --surface: #fff;
+            --border: #e2ddd6;
+            --text: #1a1714;
+            --muted: #8c8680;
+            --accent: #ff6b00;
+            --accent-light: #fff3eb;
+            --success: #1a7f4e;
+        }
+
+        body {
+            background: var(--bg);
+            color: var(--text);
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            min-height: 100vh;
+            display: grid;
+            grid-template-rows: auto 1fr;
+            overflow: hidden
+        }
+
+        header {
+            background: var(--text);
+            padding: .75rem 1.5rem;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            z-index: 100
+        }
+
+        .logo {
+            font-family: 'Bebas Neue', sans-serif;
+            font-size: 1.3rem;
+            color: #fff;
+            letter-spacing: .08em
+        }
+
+        .logo span {
+            color: var(--accent)
+        }
+
+        .logo small {
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            font-size: .68rem;
+            font-weight: 500;
+            color: #888;
+            letter-spacing: 0;
+            margin-left: .6rem
+        }
+
+        .hbtns {
+            display: flex;
+            gap: .5rem
+        }
+
+        .hbtn {
+            background: rgba(255, 255, 255, .1);
+            border: 1px solid rgba(255, 255, 255, .15);
+            color: #fff;
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            font-size: .72rem;
+            font-weight: 600;
+            padding: .35rem .85rem;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: all .15s
+        }
+
+        .hbtn:hover {
+            background: rgba(255, 255, 255, .2)
+        }
+
+        .hbtn.primary {
+            background: var(--accent);
+            border-color: var(--accent)
+        }
+
+        .hbtn.primary:hover {
+            background: #e05a00
+        }
+
+        .layout {
+            display: grid;
+            grid-template-columns: 270px 1fr;
+            height: calc(100vh - 52px)
+        }
+
+        /* SIDEBAR */
+        .sidebar {
+            background: var(--surface);
+            border-right: 1px solid var(--border);
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column
+        }
+
+        .sb-section {
+            padding: .85rem 1rem;
+            border-bottom: 1px solid var(--border)
+        }
+
+        .sb-label {
+            font-size: .6rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: .1em;
+            color: var(--muted);
+            margin-bottom: .6rem;
+            display: flex;
+            align-items: center;
+            gap: .35rem
+        }
+
+        .sb-label::before {
+            content: '';
+            display: inline-block;
+            width: 3px;
+            height: 9px;
+            background: var(--accent);
+            border-radius: 2px
+        }
+
+        .upload-zone {
+            border: 2px dashed var(--border);
+            border-radius: 8px;
+            padding: .9rem;
+            text-align: center;
+            cursor: pointer;
+            position: relative;
+            transition: all .2s;
+            min-height: 80px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: .3rem
+        }
+
+        .upload-zone:hover {
+            border-color: var(--accent);
+            background: var(--accent-light)
+        }
+
+        .upload-zone input {
+            position: absolute;
+            inset: 0;
+            opacity: 0;
+            cursor: pointer;
+            width: 100%;
+            height: 100%
+        }
+
+        .upload-zone p {
+            font-size: .68rem;
+            color: var(--muted)
+        }
+
+        .upload-zone strong {
+            color: var(--accent)
+        }
+
+        #file-thumb {
+            width: 100%;
+            max-height: 65px;
+            object-fit: contain;
+            border-radius: 4px;
+            display: none;
+            margin-bottom: .3rem
+        }
+
+        .field {
+            margin-bottom: .6rem
+        }
+
+        .field label {
+            display: block;
+            font-size: .6rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: .06em;
+            color: var(--muted);
+            margin-bottom: .22rem
+        }
+
+        .field input,
+        .field select {
+            width: 100%;
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            color: var(--text);
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            font-size: .75rem;
+            padding: .4rem .6rem;
+            outline: none;
+            transition: border-color .2s
+        }
+
+        .field input:focus,
+        .field select:focus {
+            border-color: var(--accent);
+            background: #fff
+        }
+
+        .key-wrap {
+            position: relative
+        }
+
+        .key-wrap input {
+            padding-right: 2rem
+        }
+
+        .key-toggle {
+            position: absolute;
+            right: .45rem;
+            top: 50%;
+            transform: translateY(-50%);
+            background: none;
+            border: none;
+            cursor: pointer;
+            color: var(--muted);
+            font-size: .7rem
+        }
+
+        .sandbox-note {
+            background: var(--accent-light);
+            border: 1px solid #ffd5b0;
+            border-radius: 6px;
+            padding: .45rem .6rem;
+            font-size: .63rem;
+            color: #b86000;
+            line-height: 1.45;
+            margin-bottom: .6rem
+        }
+
+        .sandbox-note strong {
+            color: var(--accent)
+        }
+
+        /* Arrow slots */
+        .arrow-slots {
+            display: flex;
+            flex-direction: column;
+            gap: .4rem
+        }
+
+        .arrow-slot {
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: 7px;
+            padding: .5rem .65rem;
+            display: grid;
+            grid-template-columns: 24px 1fr;
+            gap: .45rem;
+            align-items: center;
+            transition: border-color .2s
+        }
+
+        .arrow-slot:focus-within {
+            border-color: var(--accent)
+        }
+
+        .slot-icon {
+            width: 24px;
+            height: 24px;
+            border-radius: 50%;
+            color: #fff;
+            font-size: .72rem;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+            font-weight: 700
+        }
+
+        .slot-top .slot-icon {
+            background: #ff6b00
+        }
+
+        .slot-right .slot-icon {
+            background: #1a7f4e
+        }
+
+        .slot-bottom .slot-icon {
+            background: #8b2fc9
+        }
+
+        .slot-left .slot-icon {
+            background: #1a5fa0
+        }
+
+        .slot-input {
+            width: 100%;
+            background: #fff;
+            border: 1px solid var(--border);
+            border-radius: 5px;
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            font-size: .72rem;
+            color: var(--text);
+            padding: .27rem .45rem;
+            outline: none;
+            transition: border-color .2s
+        }
+
+        .slot-input:focus {
+            border-color: var(--accent)
+        }
+
+        /* Style controls */
+        .style-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: .45rem;
+            margin-bottom: .5rem
+        }
+
+        .color-row {
+            display: flex;
+            align-items: center;
+            gap: .35rem
+        }
+
+        .color-row label {
+            font-size: .6rem;
+            color: var(--muted);
+            flex: 1;
+            white-space: nowrap
+        }
+
+        .color-row input[type=color] {
+            width: 28px;
+            height: 22px;
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            padding: 1px;
+            cursor: pointer;
+            background: none;
+            flex-shrink: 0
+        }
+
+        .range-row {
+            display: flex;
+            align-items: center;
+            gap: .4rem;
+            margin-bottom: .35rem
+        }
+
+        .range-row label {
+            font-size: .6rem;
+            color: var(--muted);
+            width: 90px;
+            flex-shrink: 0
+        }
+
+        .range-row input[type=range] {
+            flex: 1;
+            accent-color: var(--accent)
+        }
+
+        .range-row span {
+            font-size: .62rem;
+            color: var(--text);
+            min-width: 20px;
+            text-align: right
+        }
+
+        .gen-btn {
+            width: 100%;
+            background: var(--accent);
+            color: #fff;
+            border: none;
+            border-radius: 8px;
+            padding: .65rem;
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            font-size: .78rem;
+            font-weight: 700;
+            cursor: pointer;
+            transition: all .15s;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: .4rem
+        }
+
+        .gen-btn:hover {
+            background: #e05a00;
+            transform: translateY(-1px)
+        }
+
+        .gen-btn:disabled {
+            background: var(--border);
+            color: var(--muted);
+            transform: none;
+            cursor: not-allowed
+        }
+
+        .spin {
+            width: 13px;
+            height: 13px;
+            border: 2px solid rgba(255, 255, 255, .3);
+            border-top-color: #fff;
+            border-radius: 50%;
+            animation: spin .7s linear infinite;
+            display: none;
+            flex-shrink: 0
+        }
+
+        @keyframes spin {
+            to {
+                transform: rotate(360deg)
+            }
+        }
+
+        /* Canvas area */
+        .canvas-area {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: #dedad4;
+            position: relative;
+            overflow: hidden
+        }
+
+        .canvas-wrap {
+            position: relative;
+            box-shadow: 0 10px 50px rgba(0, 0, 0, .2)
+        }
+
+        canvas {
+            display: block
+        }
+
+        .placeholder {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 1rem;
+            color: var(--muted);
+            text-align: center
+        }
+
+        .placeholder .num {
+            font-family: 'Bebas Neue', sans-serif;
+            font-size: 6rem;
+            color: #c0bab3;
+            line-height: 1
+        }
+
+        .placeholder p {
+            font-size: .8rem;
+            max-width: 220px;
+            line-height: 1.5
+        }
+
+        .status {
+            position: absolute;
+            bottom: 1rem;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(26, 23, 20, .82);
+            color: #fff;
+            font-size: .63rem;
+            padding: .3rem .9rem;
+            border-radius: 20px;
+            backdrop-filter: blur(6px);
+            white-space: nowrap;
+            pointer-events: none;
+            transition: opacity .4s
+        }
+
+        .status.hide {
+            opacity: 0
+        }
+    </style>
+</head>
+
+<body>
+
+    <header>
+        <div class="logo">Image<span>Studio</span><small>Shot 2 · Benefícios</small></div>
+        <div class="hbtns">
+            <button class="hbtn" onclick="resetAll()">↺ Limpar</button>
+            <button class="hbtn primary" onclick="exportImg()">↓ Exportar PNG</button>
+        </div>
+    </header>
+
+    <div class="layout">
+
+        <!-- SIDEBAR -->
+        <aside class="sidebar">
+
+            <div class="sb-section">
+                <div class="sb-label">1 · Imagem do produto</div>
+                <div class="sandbox-note"><strong>⚡ Sandbox</strong> — deixe a API Key vazia para usar gratuitamente
+                    (marca d'água). Com key real, sem marca d'água.</div>
+                <div class="field">
+                    <label>API Key Photoroom</label>
+                    <div class="key-wrap">
+                        <input type="password" id="api-key" placeholder="Vazio = Sandbox gratuito" />
+                        <button class="key-toggle" onclick="toggleKey()">👁</button>
+                    </div>
+                </div>
+                <div class="upload-zone" id="upload-zone">
+                    <input type="file" id="file-input" accept="image/*" />
+                    <img id="file-thumb" alt="thumb" />
+                    <p><strong>Clique ou arraste</strong> a foto do produto</p>
+                    <p>JPG · PNG · WEBP</p>
+                </div>
+                <br>
+                <button class="gen-btn" id="gen-btn" disabled onclick="generateBase()">
+                    <div class="spin" id="spin"></div>
+                    <span id="gen-label">Remover fundo e gerar base</span>
+                </button>
+            </div>
+
+            <div class="sb-section">
+                <div class="sb-label">2 · Textos dos benefícios</div>
+                <div class="arrow-slots">
+                    <div class="arrow-slot slot-top">
+                        <div class="slot-icon">↑</div>
+                        <input class="slot-input" id="text-top" type="text" placeholder="Benefício topo..."
+                            value="100% Natural" oninput="redraw()" />
+                    </div>
+                    <div class="arrow-slot slot-right">
+                        <div class="slot-icon">→</div>
+                        <input class="slot-input" id="text-right" type="text" placeholder="Benefício direita..."
+                            value="Alta Concentração" oninput="redraw()" />
+                    </div>
+                    <div class="arrow-slot slot-bottom">
+                        <div class="slot-icon">↓</div>
+                        <input class="slot-input" id="text-bottom" type="text" placeholder="Benefício base..."
+                            value="15ml Rende Muito" oninput="redraw()" />
+                    </div>
+                    <div class="arrow-slot slot-left">
+                        <div class="slot-icon">←</div>
+                        <input class="slot-input" id="text-left" type="text" placeholder="Benefício esquerda..."
+                            value="Aroma Duradouro" oninput="redraw()" />
+                    </div>
+                </div>
+            </div>
+
+            <div class="sb-section">
+                <div class="sb-label">3 · Estilo visual</div>
+                <div class="style-grid">
+                    <div class="color-row">
+                        <label>Seta / pill</label>
+                        <input type="color" id="clr-arrow" value="#ff6b00" oninput="redraw()" />
+                    </div>
+                    <div class="color-row">
+                        <label>Texto pill</label>
+                        <input type="color" id="clr-pill-text" value="#ffffff" oninput="redraw()" />
+                    </div>
+                    <div class="color-row">
+                        <label>Fundo</label>
+                        <input type="color" id="clr-bg" value="#f2f0eb" oninput="redraw()" />
+                    </div>
+                    <div class="color-row">
+                        <label>Linha tracejada</label>
+                        <input type="color" id="clr-line" value="#aaa69e" oninput="redraw()" />
+                    </div>
+                </div>
+                <div class="range-row">
+                    <label>Tamanho fonte</label>
+                    <input type="range" id="font-size" min="12" max="36" value="20"
+                        oninput="updRange('font-size','fs-val');redraw()" />
+                    <span id="fs-val">20</span>
+                </div>
+                <div class="range-row">
+                    <label>Espessura seta</label>
+                    <input type="range" id="arrow-w" min="1" max="5" value="2" step="0.5"
+                        oninput="updRange('arrow-w','aw-val');redraw()" />
+                    <span id="aw-val">2</span>
+                </div>
+                <div class="range-row">
+                    <label>Tamanho ponta</label>
+                    <input type="range" id="arrow-sz" min="6" max="24" value="12"
+                        oninput="updRange('arrow-sz','as-val');redraw()" />
+                    <span id="as-val">12</span>
+                </div>
+            </div>
+
+            <div class="sb-section">
+                <div class="sb-label">4 · Fundo</div>
+                <div class="field" style="margin-bottom:0">
+                    <label>Estilo de fundo</label>
+                    <select id="bg-style" onchange="redraw()">
+                        <option value="solid">Cor sólida</option>
+                        <option value="gradient">Gradiente suave</option>
+                        <option value="dots">Pontilhado sutil</option>
+                    </select>
+                </div>
+            </div>
+
+        </aside>
+
+        <!-- CANVAS -->
+        <div class="canvas-area" id="canvas-area">
+            <div class="placeholder" id="placeholder">
+                <div class="num">02</div>
+                <p>Suba a imagem do produto e clique em <strong>Remover fundo e gerar base</strong></p>
+            </div>
+            <div class="canvas-wrap" id="canvas-wrap" style="display:none">
+                <canvas id="cvs"></canvas>
+            </div>
+            <div class="status hide" id="status-bar"></div>
+        </div>
+
+    </div>
+
+    <script>
+        const CVS = 800;
+        let productImg = null;
+        let rawFile = null;
+
+        // ── UPLOAD ────────────────────────────────────────────────────────────────────
+        document.getElementById('file-input').addEventListener('change', e => {
+            const f = e.target.files[0];
+            if (f) handleFile(f);
+        });
+        const uz = document.getElementById('upload-zone');
+        uz.addEventListener('dragover', e => { e.preventDefault(); uz.style.borderColor = 'var(--accent)'; });
+        uz.addEventListener('dragleave', () => { uz.style.borderColor = ''; });
+        uz.addEventListener('drop', e => {
+            e.preventDefault(); uz.style.borderColor = '';
+            const f = e.dataTransfer.files[0];
+            if (f && f.type.startsWith('image/')) handleFile(f);
+        });
+        function handleFile(f) {
+            rawFile = f;
+            const th = document.getElementById('file-thumb');
+            th.src = URL.createObjectURL(f);
+            th.style.display = 'block';
+            document.getElementById('gen-btn').disabled = false;
+            setStatus('Imagem carregada — clique em Remover fundo');
+        }
+        function toggleKey() {
+            const el = document.getElementById('api-key');
+            el.type = el.type === 'password' ? 'text' : 'password';
+        }
+
+        // ── GENERATE BASE ─────────────────────────────────────────────────────────────
+        async function generateBase() {
+            const apiKey = document.getElementById('api-key').value.trim() || 'sandbox';
+            const btn = document.getElementById('gen-btn');
+            const spin = document.getElementById('spin');
+            const label = document.getElementById('gen-label');
+
+            btn.disabled = true;
+            spin.style.display = 'block';
+            label.textContent = 'Removendo fundo...';
+            setStatus('Chamando Photoroom API...');
+
+            try {
+                const form = new FormData();
+                form.append('imageFile', rawFile);
+                form.append('removeBackground', 'true');
+                form.append('background.color', document.getElementById('clr-bg').value.replace('#', ''));
+                form.append('margin', '16%');
+                form.append('shadow.mode', 'ai.soft');
+                form.append('outputSize', CVS + 'x' + CVS);
+
+                const resp = await fetch('https://image-api.photoroom.com/v2/edit', {
+                    method: 'POST',
+                    headers: { 'x-api-key': apiKey },
+                    body: form,
+                });
+
+                if (!resp.ok) throw new Error('HTTP ' + resp.status + ': ' + (await resp.text()).slice(0, 100));
+
+                const blob = await resp.blob();
+                const img = new Image();
+                img.onload = () => {
+                    productImg = img;
+                    document.getElementById('placeholder').style.display = 'none';
+                    document.getElementById('canvas-wrap').style.display = 'block';
+                    initCanvas();
+                    redraw();
+                    setStatus('✓ Pronto! Edite os textos dos benefícios à esquerda.');
+                };
+                img.src = URL.createObjectURL(blob);
+            } catch (err) {
+                setStatus('Erro: ' + err.message, true);
+            } finally {
+                btn.disabled = false;
+                spin.style.display = 'none';
+                label.textContent = 'Atualizar base';
+            }
+        }
+
+        // ── CANVAS ────────────────────────────────────────────────────────────────────
+        function initCanvas() {
+            const cvs = document.getElementById('cvs');
+            cvs.width = CVS; cvs.height = CVS;
+            const area = document.getElementById('canvas-area');
+            const max = Math.min(area.clientWidth - 48, area.clientHeight - 48);
+            const scale = max / CVS;
+            const wrap = document.getElementById('canvas-wrap');
+            wrap.style.width = (CVS * scale) + 'px';
+            wrap.style.height = (CVS * scale) + 'px';
+            cvs.style.width = '100%';
+            cvs.style.height = '100%';
+        }
+        window.addEventListener('resize', () => { if (productImg) { initCanvas(); redraw(); } });
+
+        // ── REDRAW ────────────────────────────────────────────────────────────────────
+        function redraw() {
+            if (!productImg) return;
+            const cvs = document.getElementById('cvs');
+            const ctx = cvs.getContext('2d');
+            const S = CVS;
+
+            const clrBg = document.getElementById('clr-bg').value;
+            const clrArrow = document.getElementById('clr-arrow').value;
+            const clrPillTx = document.getElementById('clr-pill-text').value;
+            const clrLine = document.getElementById('clr-line').value;
+            const fontSize = parseInt(document.getElementById('font-size').value);
+            const arrowW = parseFloat(document.getElementById('arrow-w').value);
+            const arrowSz = parseInt(document.getElementById('arrow-sz').value);
+            const bgStyle = document.getElementById('bg-style').value;
+
+            const texts = {
+                top: document.getElementById('text-top').value,
+                right: document.getElementById('text-right').value,
+                bottom: document.getElementById('text-bottom').value,
+                left: document.getElementById('text-left').value,
+            };
+
+            // 1. Background
+            ctx.clearRect(0, 0, S, S);
+            if (bgStyle === 'gradient') {
+                const g = ctx.createRadialGradient(S / 2, S / 2, 40, S / 2, S / 2, S * 0.75);
+                g.addColorStop(0, lighten(clrBg, 18)); g.addColorStop(1, clrBg);
+                ctx.fillStyle = g;
+            } else {
+                ctx.fillStyle = clrBg;
+            }
+            ctx.fillRect(0, 0, S, S);
+
+            if (bgStyle === 'dots') {
+                ctx.fillStyle = 'rgba(0,0,0,0.04)';
+                for (let x = 20; x < S; x += 22)
+                    for (let y = 20; y < S; y += 22) {
+                        ctx.beginPath(); ctx.arc(x, y, 1.4, 0, Math.PI * 2); ctx.fill();
+                    }
+            }
+
+            // 2. Product
+            ctx.drawImage(productImg, 0, 0, S, S);
+
+            // 3. Arrow zones
+            // Product lives roughly in the center 60% of the canvas
+            // Label zone is the outer ~20% on each side
+            const PAD = S * 0.04;   // canvas padding
+            const ZONE = S * 0.20;   // depth of label zone
+
+            // Arrow definitions: label center → arrowhead tip near product edge
+            // We draw: pill at label pos, dashed line, arrowhead near product
+            const PROD_EDGE = S * 0.26; // approx where product border is from each side
+
+            const defs = [
+                {
+                    key: 'top',
+                    // pill center
+                    px: S * 0.5,
+                    py: PAD + (ZONE - PAD) * 0.5,
+                    // arrowhead tip
+                    ax: S * 0.5,
+                    ay: PROD_EDGE,
+                },
+                {
+                    key: 'right',
+                    px: S - PAD - (ZONE - PAD) * 0.5,
+                    py: S * 0.5,
+                    ax: S - PROD_EDGE,
+                    ay: S * 0.5,
+                },
+                {
+                    key: 'bottom',
+                    px: S * 0.5,
+                    py: S - PAD - (ZONE - PAD) * 0.5,
+                    ax: S * 0.5,
+                    ay: S - PROD_EDGE,
+                },
+                {
+                    key: 'left',
+                    px: PAD + (ZONE - PAD) * 0.5,
+                    py: S * 0.5,
+                    ax: PROD_EDGE,
+                    ay: S * 0.5,
+                },
+            ];
+
+            ctx.save();
+            ctx.font = `700 ${fontSize}px 'Plus Jakarta Sans', sans-serif`;
+            ctx.textBaseline = 'middle';
+            ctx.textAlign = 'center';
+
+            defs.forEach(d => {
+                const txt = texts[d.key];
+                if (!txt || !txt.trim()) return;
+
+                const lines = wrapWords(ctx, txt, 120);
+                const lineH = fontSize * 1.3;
+                const maxW = Math.max(...lines.map(l => ctx.measureText(l).width));
+                const pillW = Math.min(maxW + 22, 148);
+                const pillH = lines.length * lineH + 14;
+
+                // clamp pill inside canvas
+                let bx = d.px - pillW / 2;
+                let by = d.py - pillH / 2;
+                bx = Math.max(PAD, Math.min(S - pillW - PAD, bx));
+                by = Math.max(PAD, Math.min(S - pillH - PAD, by));
+
+                const pcx = bx + pillW / 2; // actual pill center x after clamp
+                const pcy = by + pillH / 2;
+
+                // dashed line from pill edge toward arrowhead
+                const angle = Math.atan2(d.ay - pcy, d.ax - pcx);
+                const gapLen = 6; // gap between pill and line start
+
+                // line start: pill edge + small gap
+                const lx1 = pcx + Math.cos(angle) * (Math.max(pillW, pillH) / 2 + gapLen);
+                const ly1 = pcy + Math.sin(angle) * (Math.max(pillW, pillH) / 2 + gapLen);
+                // line end: just before arrowhead
+                const tipGap = arrowSz * 1.2;
+                const lx2 = d.ax - Math.cos(angle) * tipGap;
+                const ly2 = d.ay - Math.sin(angle) * tipGap;
+
+                ctx.save();
+                ctx.setLineDash([5, 4]);
+                ctx.strokeStyle = clrLine;
+                ctx.lineWidth = 1.2;
+                ctx.beginPath();
+                ctx.moveTo(lx1, ly1);
+                ctx.lineTo(lx2, ly2);
+                ctx.stroke();
+                ctx.restore();
+
+                // arrowhead
+                drawHead(ctx, d.ax, d.ay, angle, arrowSz, arrowW, clrArrow);
+
+                // pill
+                ctx.fillStyle = clrArrow;
+                rRect(ctx, bx, by, pillW, pillH, 8);
+                ctx.fill();
+
+                // pill text
+                ctx.fillStyle = clrPillTx;
+                lines.forEach((line, i) => {
+                    ctx.fillText(line, bx + pillW / 2, by + 7 + lineH * i + lineH / 2);
+                });
+            });
+
+            ctx.restore();
+        }
+
+        // ── HELPERS ───────────────────────────────────────────────────────────────────
+        function wrapWords(ctx, text, maxW) {
+            const words = text.split(' ');
+            const lines = []; let cur = '';
+            words.forEach(w => {
+                const test = cur ? cur + ' ' + w : w;
+                if (ctx.measureText(test).width > maxW && cur) { lines.push(cur); cur = w; }
+                else cur = test;
+            });
+            if (cur) lines.push(cur);
+            return lines;
+        }
+
+        function drawHead(ctx, x, y, angle, size, lw, color) {
+            ctx.save();
+            ctx.fillStyle = color;
+            ctx.strokeStyle = color;
+            ctx.lineWidth = lw;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            ctx.lineTo(x - size * Math.cos(angle - Math.PI / 6), y - size * Math.sin(angle - Math.PI / 6));
+            ctx.lineTo(x - size * Math.cos(angle + Math.PI / 6), y - size * Math.sin(angle + Math.PI / 6));
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+        }
+
+        function rRect(ctx, x, y, w, h, r) {
+            ctx.beginPath();
+            ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y);
+            ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+            ctx.lineTo(x + w, y + h - r);
+            ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+            ctx.lineTo(x + r, y + h);
+            ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+            ctx.lineTo(x, y + r);
+            ctx.quadraticCurveTo(x, y, x + r, y);
+            ctx.closePath();
+        }
+
+        function lighten(hex, amt) {
+            const n = parseInt(hex.slice(1), 16);
+            return `rgb(${Math.min(255, (n >> 16) + amt)},${Math.min(255, ((n >> 8) & 0xff) + amt)},${Math.min(255, (n & 0xff) + amt)})`;
+        }
+
+        function updRange(id, valId) {
+            document.getElementById(valId).textContent = document.getElementById(id).value;
+        }
+
+        // ── STATUS ────────────────────────────────────────────────────────────────────
+        let stTimer;
+        function setStatus(msg, isErr) {
+            const el = document.getElementById('status-bar');
+            el.textContent = msg;
+            el.style.background = isErr ? 'rgba(192,57,43,.85)' : 'rgba(26,23,20,.82)';
+            el.classList.remove('hide');
+            clearTimeout(stTimer);
+            stTimer = setTimeout(() => el.classList.add('hide'), 4000);
+        }
+
+        // ── EXPORT ────────────────────────────────────────────────────────────────────
+        function exportImg() {
+            if (!productImg) { alert('Gere a imagem base primeiro.'); return; }
+            const a = document.createElement('a');
+            a.download = 'shot2_beneficios.png';
+            a.href = document.getElementById('cvs').toDataURL('image/png');
+            a.click();
+            setStatus('✓ Exportado com sucesso!');
+        }
+
+        function resetAll() {
+            productImg = null; rawFile = null;
+            document.getElementById('placeholder').style.display = '';
+            document.getElementById('canvas-wrap').style.display = 'none';
+            document.getElementById('file-thumb').style.display = 'none';
+            document.getElementById('file-input').value = '';
+            document.getElementById('gen-btn').disabled = true;
+            document.getElementById('gen-label').textContent = 'Remover fundo e gerar base';
+        }
+    </script>
+</body>
+
+</html>

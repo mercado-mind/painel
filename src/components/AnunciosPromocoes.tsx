@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+﻿import React, { useState, useEffect } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,16 +16,22 @@ import {
   Package,
   RefreshCw,
   ShoppingBag,
-  Link
+  Link,
+  Filter
 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { useSyncStatus } from "@/hooks/useSyncStatus";
 import { useMLAccounts } from "@/hooks/useMLAccounts";
 import { useAuth, isCliente } from "@/hooks/useAuth";
+import { useAccountSelection } from "@/hooks/useAccountSelection";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
+  DropdownMenuCheckboxItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import {
   Dialog,
@@ -35,6 +41,16 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { toast } from "@/components/ui/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 import { invokeFunction } from "@/lib/supabaseClient";
@@ -59,6 +75,7 @@ interface ListingItem {
   catalog_listing?: boolean;
   date_created?: string;
   original_price?: number;
+  ml_user_id?: string;
 }
 
 interface PricingInfo {
@@ -67,6 +84,10 @@ interface PricingInfo {
   cost_price: number;
   profit: number;
   profit_margin: number;
+  ml_fee?: number;
+  tax_amount?: number;
+  shipping_cost?: number;
+  extra_cost?: number;
 }
 
 interface AnunciosPromocoesProps {
@@ -104,10 +125,24 @@ export function AnunciosPromocoes({
 
   const [listingsWithPrices, setListingsWithPrices] = useState<ListingItem[]>(listings);
 
+  const handleFilterChange = (setter: (val: boolean) => void, currentVal: boolean) => {
+    const activeFiltersCount = [showCatalog, showActive, showRecent, showPriceMismatch, showUnpriced, showPriced].filter(Boolean).length;
+    if (!currentVal && activeFiltersCount >= 3) {
+      toast({
+        title: "Limite de filtros",
+        description: "Você só pode selecionar até 3 filtros simultâneos.",
+        variant: "destructive"
+      });
+      return;
+    }
+    setter(!currentVal);
+  };
+
   const [successDialogOpen, setSuccessDialogOpen] = useState(false);
   const [successData, setSuccessData] = useState<{ mlb: string; permalink: string } | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
-  const { data: syncStatus } = useSyncStatus(selectedOwnerId, true);
+  const { selectedMLUserId } = useAccountSelection();
+  const { data: syncStatus } = useSyncStatus(selectedOwnerId, selectedMLUserId, true);
   const isCurrentlySyncing = isSyncing || syncStatus?.status === 'syncing';
 
   const handleManualSync = async () => {
@@ -137,6 +172,10 @@ export function AnunciosPromocoes({
     canRetry: boolean;
   } | null>(null);
 
+  // Dialogs de confirmação para ações destrutivas
+  const [deleteDialogItem, setDeleteDialogItem] = useState<{id: string, title: string} | null>(null);
+  const [pauseDialogItem, setPauseDialogItem] = useState<{id: string, title: string, currentStatus: string} | null>(null);
+
   // Pricing dialog states
   const [pricingDialogOpen, setPricingDialogOpen] = useState(false);
   const [selectedItemForPricing, setSelectedItemForPricing] = useState<ListingItem | null>(null);
@@ -150,7 +189,7 @@ export function AnunciosPromocoes({
   const [pricingResult, setPricingResult] = useState<any>(null);
 
   const { data: accountsData } = useMLAccounts();
-  const currentAccount = accountsData?.accounts?.find((a: any) => a.owner_id === selectedOwnerId) || null;
+  const currentAccount = accountsData?.accounts?.find((a: any) => a.owner_id === selectedOwnerId && a.ml_user_id && a.ml_user_id !== 'null') || null;
 
   // Bulk pricing by SKU dialog states
   const [skuPricingDialogOpen, setSkuPricingDialogOpen] = useState(false);
@@ -234,6 +273,11 @@ export function AnunciosPromocoes({
 
   const filteredListings = listingsWithPrices
     .filter((item) => {
+      // 1. Filter by ML User ID se houver para não misturar anúncios
+      if (selectedMLUserId && item.ml_user_id && item.ml_user_id !== selectedMLUserId) {
+         return false;
+      }
+
       const isSkuMatch = skuMatchIds.has(item.id);
       const q = searchQuery.toLowerCase();
       const matchesText = searchQuery === "" ||
@@ -275,17 +319,25 @@ export function AnunciosPromocoes({
 
   const handleDelete = async (itemId: string) => {
     setLoading(true);
+    setDeleteDialogItem(null);
     try {
-      const { error } = await invokeFunction("ml-delete-item", {
-        body: { item_id: itemId, owner_id: selectedOwnerId },
+      // É necessário pausar/fechar antes de excluir (deletar) no Mercado Livre
+      await apiPut(`/api/ml/listings/${itemId}`, {
+        owner_id: selectedOwnerId,
+        updates: { status: "closed" }
       });
-      if (error) throw error;
+      
+      await apiPut(`/api/ml/listings/${itemId}`, {
+        owner_id: selectedOwnerId,
+        updates: { deleted: "true" }
+      });
+      
       toast({ title: "Anúncio excluído com sucesso" });
       onRefresh();
     } catch (error: any) {
       toast({
         title: "Erro ao excluir anúncio",
-        description: error.message,
+        description: error.message || "Falha ao excluir o anúncio no Mercado Livre",
         variant: "destructive",
       });
     } finally {
@@ -295,17 +347,18 @@ export function AnunciosPromocoes({
 
   const handlePause = async (itemId: string) => {
     setLoading(true);
+    setPauseDialogItem(null);
     try {
-      const { error } = await invokeFunction("ml-pause-item", {
-        body: { item_id: itemId, owner_id: selectedOwnerId },
+      await apiPut(`/api/ml/listings/${itemId}`, {
+        owner_id: selectedOwnerId,
+        updates: { status: "paused" }
       });
-      if (error) throw error;
       toast({ title: "Anúncio pausado com sucesso" });
       onRefresh();
     } catch (error: any) {
       toast({
         title: "Erro ao pausar anúncio",
-        description: error.message,
+        description: error.message || "Falha ao pausar o anúncio",
         variant: "destructive",
       });
     } finally {
@@ -315,17 +368,18 @@ export function AnunciosPromocoes({
 
   const handleActivate = async (itemId: string) => {
     setLoading(true);
+    setPauseDialogItem(null);
     try {
-      const { error } = await invokeFunction("ml-activate-item", {
-        body: { item_id: itemId, owner_id: selectedOwnerId },
+      await apiPut(`/api/ml/listings/${itemId}`, {
+        owner_id: selectedOwnerId,
+        updates: { status: "active" }
       });
-      if (error) throw error;
       toast({ title: "Anúncio ativado com sucesso" });
       onRefresh();
     } catch (error: any) {
       toast({
         title: "Erro ao ativar anúncio",
-        description: error.message,
+        description: error.message || "Falha ao ativar o anúncio",
         variant: "destructive",
       });
     } finally {
@@ -700,7 +754,7 @@ export function AnunciosPromocoes({
           </div>
           <div className="h-3 w-full bg-blue-50 rounded-full border border-blue-100 overflow-hidden p-0.5">
             <div
-              className="h-full bg-blue-600 rounded-full transition-all duration-1000 ease-out shadow-[0_0_10px_rgba(37,99,235,0.3)]"
+              className="h-full bg-primary rounded-full transition-all duration-1000 ease-out shadow-[0_0_10px_rgba(37,99,235,0.3)]"
               style={{ width: `${Math.max(syncStatus?.progress || 0, 5)}%` }}
             />
           </div>
@@ -713,95 +767,77 @@ export function AnunciosPromocoes({
 
   return (
     <div className="space-y-4">
-      <div className="flex gap-4 mb-4 items-start flex-wrap">
-        <Card className="p-4 flex flex-col justify-center min-w-[140px]">
-          <span className="text-xs text-muted-foreground mb-1">Total de Anúncios</span>
-          <div className="flex items-center gap-2">
-            <Package className="h-4 w-4 text-primary" />
-            <span className="text-2xl font-bold">
+      <div className="flex gap-3 mb-6 items-center flex-wrap bg-white p-4 rounded-2xl shadow-sm border border-slate-100">
+        <div className="px-5 py-2 flex flex-col justify-center min-w-[130px] border-r border-slate-100">
+          <span className="text-[10px] uppercase font-black text-slate-400 tracking-widest mb-0.5">Anúncios</span>
+          <div className="flex items-baseline gap-1">
+            <span className="text-2xl font-black text-slate-900 leading-none">
               {filteredListings.length}
-              {filteredListings.length !== listings.length && (
-                <span className="text-sm font-normal text-muted-foreground ml-1">
-                  / {listings.length}
-                </span>
-              )}
             </span>
+            {filteredListings.length !== listings.length && (
+              <span className="text-xs font-bold text-slate-400">
+                / {listings.length}
+              </span>
+            )}
           </div>
-        </Card>
+        </div>
 
-        <Card className="p-4">
-          <h3 className="text-sm font-semibold mb-3">Filtros Combinados</h3>
-          <div className="grid grid-cols-2 gap-3">
-            {[
-              { label: "Catálogo", state: showCatalog, setter: setShowCatalog },
-              { label: "Ativos", state: showActive, setter: setShowActive },
-              { label: "Mais Recentes", state: showRecent, setter: setShowRecent },
-              { label: "Preço ≠ Final", state: showPriceMismatch, setter: setShowPriceMismatch },
-              { label: "Não Precificados", state: showUnpriced, setter: setShowUnpriced },
-              { label: "Precificados", state: showPriced, setter: setShowPriced },
-            ].map((f) => (
-              <label key={f.label} className="flex items-center space-x-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={f.state}
-                  onChange={(e) => f.setter(e.target.checked)}
-                  className="rounded border-border"
-                />
-                <span className="text-sm">{f.label}</span>
-              </label>
-            ))}
-          </div>
-        </Card>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="outline" className="h-11 px-5 gap-2 border-slate-200 rounded-xl font-bold text-slate-600 hover:bg-slate-50 transition-all active:scale-95">
+              <Filter className="h-4 w-4" />
+              Filtros
+              {(showCatalog || showActive || showRecent || showPriceMismatch || showUnpriced || showPriced) && (
+                <Badge className="ml-1 h-5 w-5 p-0 flex items-center justify-center bg-primary text-white rounded-full text-[10px] border-none">
+                  {[showCatalog, showActive, showRecent, showPriceMismatch, showUnpriced, showPriced].filter(Boolean).length}
+                </Badge>
+              )}
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-60 p-2 rounded-2xl border-slate-100 shadow-2xl">
+            <DropdownMenuLabel className="text-[10px] font-black uppercase text-slate-400 tracking-widest px-3 py-2 flex justify-between items-center">
+              Filtros Combinados <Badge variant="secondary" className="text-[9px] px-1.5 h-4 bg-slate-100">Máx 3</Badge>
+            </DropdownMenuLabel>
+            <DropdownMenuSeparator className="bg-slate-100 my-1" />
+            <div className="space-y-0.5">
+              <DropdownMenuCheckboxItem checked={showCatalog} onCheckedChange={() => handleFilterChange(setShowCatalog, showCatalog)} className="rounded-xl font-bold text-slate-600 py-2.5 focus:bg-blue-50 focus:text-blue-700">Catálogo</DropdownMenuCheckboxItem>
+              <DropdownMenuCheckboxItem checked={showActive} onCheckedChange={() => handleFilterChange(setShowActive, showActive)} className="rounded-xl font-bold text-slate-600 py-2.5 focus:bg-blue-50 focus:text-blue-700">Ativos</DropdownMenuCheckboxItem>
+              <DropdownMenuCheckboxItem checked={showRecent} onCheckedChange={() => handleFilterChange(setShowRecent, showRecent)} className="rounded-xl font-bold text-slate-600 py-2.5 focus:bg-blue-50 focus:text-blue-700">Mais Recentes</DropdownMenuCheckboxItem>
+              <DropdownMenuCheckboxItem checked={showPriceMismatch} onCheckedChange={() => handleFilterChange(setShowPriceMismatch, showPriceMismatch)} className="rounded-xl font-bold text-slate-600 py-2.5 focus:bg-blue-50 focus:text-blue-700">Preço ≠ Final</DropdownMenuCheckboxItem>
+              <DropdownMenuCheckboxItem checked={showUnpriced} onCheckedChange={() => handleFilterChange(setShowUnpriced, showUnpriced)} className="rounded-xl font-bold text-slate-600 py-2.5 focus:bg-blue-50 focus:text-blue-700">Não Precificados</DropdownMenuCheckboxItem>
+              <DropdownMenuCheckboxItem checked={showPriced} onCheckedChange={() => handleFilterChange(setShowPriced, showPriced)} className="rounded-xl font-bold text-slate-600 py-2.5 focus:bg-blue-50 focus:text-blue-700">Precificados</DropdownMenuCheckboxItem>
+            </div>
+          </DropdownMenuContent>
+        </DropdownMenu>
 
-        <div className="relative flex-1">
-          <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
+        <div className="relative flex-1 min-w-[240px]">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
           <Input
             placeholder="Pesquisar por MLB ou SKU..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="pl-8"
+            className="pl-10 h-11 bg-slate-50 border-none rounded-xl font-medium focus-visible:ring-blue-500/20"
           />
-          {skuLoading && (
-            <span className="absolute right-2 top-2.5 text-xs text-muted-foreground">
-              Buscando SKU...
-            </span>
-          )}
         </div>
 
         <Button
-          variant="default"
           onClick={openSkuPricingDialog}
-          className="whitespace-nowrap"
+          className="h-11 bg-primary hover:bg-primary-dark text-white rounded-xl font-bold px-6 shadow-lg shadow-primary/20 border-none transition-all active:scale-95"
         >
           <DollarSign className="mr-2 h-4 w-4" />
           Precificar por SKU
         </Button>
 
-        {isCliente(role as any) && !currentAccount ? (
+        {isCliente(role as any) && (!currentAccount || !currentAccount.ml_user_id || currentAccount.ml_user_id === 'null') && (
           <Button
             variant="default"
             onClick={() => window.location.href = '/autorizar-ml'}
-            className="font-black bg-blue-600 hover:bg-blue-700 text-white h-10 px-4"
+            className="font-black bg-primary hover:bg-primary-dark text-white h-10 px-4"
           >
             <Link className="mr-2 h-4 w-4" />
             CONECTAR CONTA
           </Button>
-        ) : currentAccount ? (
-          <Button
-            variant="outline"
-            onClick={handleRefresh}
-            disabled={isCurrentlySyncing}
-            className="font-black border-blue-200 text-blue-700 hover:bg-blue-50 h-10 px-4 transition-all"
-            title="Sincronizar com Mercado Livre"
-          >
-            {isCurrentlySyncing ? (
-              <Loader2 className="mr-2 h-4 w-4 animate-spin text-blue-600" />
-            ) : (
-              <RefreshCw className="mr-2 h-4 w-4" />
-            )}
-            {isCurrentlySyncing ? "Sincronizando..." : "Sincronizar"}
-          </Button>
-        ) : null}
+        )}
       </div>
 
       {/* Barra de Progresso Discreta (quando já existem anúncios) */}
@@ -815,8 +851,8 @@ export function AnunciosPromocoes({
             <span className="text-[9px] font-medium text-slate-400">Varredura em segundo plano</span>
           </div>
           <div className="h-1 w-full bg-slate-100 rounded-full overflow-hidden">
-            <div 
-              className="h-full bg-blue-600 transition-all duration-500 ease-out"
+            <div
+              className="h-full bg-primary transition-all duration-500 ease-out"
               style={{ width: `${Math.max(syncStatus?.progress || 0, 2)}%` }}
             />
           </div>
@@ -828,7 +864,7 @@ export function AnunciosPromocoes({
           <div className="h-16 w-16 bg-blue-100 rounded-full flex items-center justify-center mb-6">
             <ShoppingBag className="h-8 w-8 text-blue-600" />
           </div>
-          {isCliente(role as any) && !currentAccount ? (
+          {isCliente(role as any) && (!currentAccount || !currentAccount.ml_user_id || currentAccount.ml_user_id === 'null') ? (
             <>
               <h3 className="text-xl font-black text-slate-900 mb-2">Conecte sua conta</h3>
               <p className="text-slate-500 font-medium text-center max-w-sm mb-8">
@@ -836,7 +872,7 @@ export function AnunciosPromocoes({
               </p>
               <Button
                 onClick={() => window.location.href = '/autorizar-ml'}
-                className="bg-blue-600 hover:bg-blue-700 text-white font-black px-10 py-6 rounded-xl shadow-lg shadow-blue-200 transition-all hover:scale-105 active:scale-95 text-base"
+                className="bg-primary hover:bg-primary-dark text-white font-black px-10 py-6 rounded-xl shadow-lg shadow-primary/20 transition-all hover:scale-105 active:scale-95 text-base"
               >
                 <Link className="mr-2 h-5 w-5" />
                 CONECTAR CONTA DO ML
@@ -851,7 +887,7 @@ export function AnunciosPromocoes({
               <Button
                 onClick={handleManualSync}
                 disabled={isCurrentlySyncing}
-                className="bg-blue-600 hover:bg-blue-700 text-white font-black px-10 py-6 rounded-xl shadow-lg shadow-blue-200 transition-all hover:scale-105 active:scale-95 text-base"
+                className="bg-primary hover:bg-primary-dark text-white font-black px-10 py-6 rounded-xl shadow-lg shadow-primary/20 transition-all hover:scale-105 active:scale-95 text-base"
               >
                 {isCurrentlySyncing ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
                 {isCurrentlySyncing ? "Sincronizando..." : "Sincronizar Anúncios"}
@@ -956,7 +992,7 @@ export function AnunciosPromocoes({
                                 }}
                                 title="Clique para editar"
                               >
-                                  R$ {Number(pricingData[item.id].final_price || 0).toFixed(2)}
+                                R$ {Number(pricingData[item.id].final_price || 0).toFixed(2)}
                               </span>
                               {item.price &&
                                 Math.abs(pricingData[item.id].final_price - item.price) > 0.01 && (
@@ -989,10 +1025,51 @@ export function AnunciosPromocoes({
                         </div>
                         <div className="flex items-center gap-2">
                           <span className="text-xs text-muted-foreground">Margem %:</span>
-                          <span className={`text-sm font-semibold ${Number(pricingData[item.id].profit_margin || 0) > 10 ? 'text-green-600' : 'text-orange-600'
-                            }`}>
-                            {Number(pricingData[item.id].profit_margin || 0).toFixed(1)}%
-                          </span>
+                          <TooltipProvider>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <span className={`text-sm font-semibold cursor-help ${Number(pricingData[item.id].profit_margin || 0) > 10 ? 'text-green-600' : 'text-orange-600'
+                                  }`}>
+                                  {Number(pricingData[item.id].profit_margin || 0).toFixed(1)}%
+                                </span>
+                              </TooltipTrigger>
+                              <TooltipContent side="top" className="bg-slate-900 border-slate-800 text-white p-3 shadow-2xl w-56">
+                                <div className="space-y-1.5">
+                                  <p className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-2 border-b border-white/10 pb-1">Composição de Custos</p>
+                                  <div className="flex justify-between gap-4 text-[11px]">
+                                    <span className="text-slate-400">Custo Produto:</span>
+                                    <span className="font-bold">R$ {Number(pricingData[item.id].cost_price || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+                                  </div>
+                                  {(pricingData[item.id].extra_cost && pricingData[item.id].extra_cost > 0) ? (
+                                    <div className="flex justify-between gap-4 text-[11px]">
+                                      <span className="text-slate-400">Custo Extra:</span>
+                                      <span className="font-bold text-orange-400">R$ {Number(pricingData[item.id].extra_cost).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+                                    </div>
+                                  ) : null}
+                                  <div className="flex justify-between gap-4 text-[11px]">
+                                    <span className="text-slate-400">Taxa ML:</span>
+                                    <span className="font-bold">R$ {Number(pricingData[item.id].ml_fee || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+                                  </div>
+                                  <div className="flex justify-between gap-4 text-[11px]">
+                                    <span className="text-slate-400">Imposto:</span>
+                                    <span className="font-bold">R$ {Number(pricingData[item.id].tax_amount || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+                                  </div>
+                                  <div className="flex justify-between gap-4 text-[11px]">
+                                    <span className="text-slate-400">Frete:</span>
+                                    <span className="font-bold">R$ {Number(pricingData[item.id].shipping_cost || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+                                  </div>
+                                  <div className="border-t border-white/10 mt-2 pt-2 flex justify-between gap-4 text-[11px]">
+                                    <span className="font-black text-red-400 uppercase text-[9px]">Total Custos:</span>
+                                    <span className="font-black text-red-400">R$ {((Number(pricingData[item.id].cost_price || 0)) + (Number(pricingData[item.id].extra_cost || 0)) + (Number(pricingData[item.id].ml_fee || 0)) + (Number(pricingData[item.id].tax_amount || 0)) + (Number(pricingData[item.id].shipping_cost || 0))).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+                                  </div>
+                                  <div className="flex justify-between gap-4 text-[11px]">
+                                    <span className="font-black text-emerald-400 uppercase text-[9px]">Lucro Líquido:</span>
+                                    <span className="font-black text-emerald-400">R$ {Number(pricingData[item.id].profit || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+                                  </div>
+                                </div>
+                              </TooltipContent>
+                            </Tooltip>
+                          </TooltipProvider>
                         </div>
                       </div>
                     )}
@@ -1007,14 +1084,14 @@ export function AnunciosPromocoes({
                     <DropdownMenuItem onClick={() => openDuplicateDialog(item)}>
                       <Copy className="mr-2 h-4 w-4" /> Duplicar
                     </DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => item.status === "paused" ? handleActivate(item.id) : handlePause(item.id)}>
+                    <DropdownMenuItem onClick={() => setPauseDialogItem({ id: item.id, title: item.title, currentStatus: item.status })}>
                       {item.status === "paused" ? <Play className="mr-2 h-4 w-4" /> : <Pause className="mr-2 h-4 w-4" />}
                       {item.status === "paused" ? "Ativar" : "Pausar"}
                     </DropdownMenuItem>
                     <DropdownMenuItem onClick={() => openPricingDialog(item)}>
                       <DollarSign className="mr-2 h-4 w-4" /> Precificação
                     </DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => handleDelete(item.id)} className="text-destructive">
+                    <DropdownMenuItem onClick={() => setDeleteDialogItem({ id: item.id, title: item.title })} className="text-destructive">
                       <Trash2 className="mr-2 h-4 w-4" /> Excluir
                     </DropdownMenuItem>
                   </DropdownMenuContent>
@@ -1026,6 +1103,43 @@ export function AnunciosPromocoes({
       )}
 
       {/* Dialogs */}
+      <AlertDialog open={!!deleteDialogItem} onOpenChange={() => setDeleteDialogItem(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Você tem certeza que deseja excluir?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Esta ação removerá permanentemente o anúncio <strong>{deleteDialogItem?.title}</strong> da sua conta do Mercado Livre. O status será alterado para finalizado e em seguida o anúncio será deletado. Essa ação não poderá ser desfeita.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction onClick={() => deleteDialogItem && handleDelete(deleteDialogItem.id)} className="bg-destructive hover:bg-destructive/90 text-white">
+              {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Trash2 className="mr-2 h-4 w-4" />}
+              Excluir Anúncio
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={!!pauseDialogItem} onOpenChange={() => setPauseDialogItem(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Confirmar alteração de status?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Você está prestes a <strong>{pauseDialogItem?.currentStatus === 'paused' ? 'ativar' : 'pausar'}</strong> o anúncio "{pauseDialogItem?.title}". 
+              Deseja continuar?
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction onClick={() => pauseDialogItem && (pauseDialogItem.currentStatus === 'paused' ? handleActivate(pauseDialogItem.id) : handlePause(pauseDialogItem.id))}>
+              {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : (pauseDialogItem?.currentStatus === 'paused' ? <Play className="mr-2 h-4 w-4" /> : <Pause className="mr-2 h-4 w-4" />)}
+              Confirmar
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       <Dialog open={successDialogOpen} onOpenChange={setSuccessDialogOpen}>
         <DialogContent>
           <DialogHeader>
@@ -1174,7 +1288,7 @@ export function AnunciosPromocoes({
             <Button
               onClick={handleSavePricing}
               disabled={savingPricing || pricingMargin === null}
-              className="bg-blue-600 hover:bg-blue-700"
+              className="bg-primary hover:bg-primary-dark"
             >
               {savingPricing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Salvar Precificação
@@ -1210,7 +1324,7 @@ export function AnunciosPromocoes({
                 </div>
                 <Button
                   onClick={handleSearchSkuForPricing}
-                  className="w-full h-12 text-base bg-blue-600 hover:bg-blue-700"
+                  className="w-full h-12 text-base bg-primary hover:bg-primary-dark"
                   disabled={skuPricingLoading || !skuPricingInput}
                 >
                   {skuPricingLoading ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : <Search className="mr-2 h-5 w-5" />}
@@ -1261,7 +1375,7 @@ export function AnunciosPromocoes({
                       <Button
                         size="sm"
                         variant={skuPricingMainItem === item.id ? "default" : "outline"}
-                        className={`w-full sm:w-auto h-9 text-xs sm:text-sm ${skuPricingMainItem === item.id ? 'bg-blue-600' : ''
+                        className={`w-full sm:w-auto h-9 text-xs sm:text-sm ${skuPricingMainItem === item.id ? 'bg-primary' : ''
                           }`}
                         onClick={() => setSkuPricingMainItem(item.id)}
                       >
@@ -1281,7 +1395,7 @@ export function AnunciosPromocoes({
                   </Button>
                   <Button
                     onClick={handleContinueToSkuPricing}
-                    className="w-full sm:flex-[2] h-12 bg-blue-600 hover:bg-blue-700"
+                    className="w-full sm:flex-[2] h-12 bg-primary hover:bg-primary-dark"
                     disabled={skuPricingSelectedItems.size === 0 || !skuPricingMainItem}
                   >
                     Continuar
@@ -1344,7 +1458,7 @@ export function AnunciosPromocoes({
 
                 <Button
                   onClick={handleCalculateSkuPricing}
-                  className="w-full h-11 bg-blue-600 hover:bg-blue-700 text-white"
+                  className="w-full h-11 bg-primary hover:bg-primary-dark text-white"
                   disabled={skuPricingCalculating || !skuPricingCost || !skuPricingFinalPrice}
                 >
                   {skuPricingCalculating && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
@@ -1412,7 +1526,7 @@ export function AnunciosPromocoes({
                   </Button>
                   <Button
                     onClick={handleApplySkuPricing}
-                    className="w-full sm:flex-[2] h-12 bg-blue-600 hover:bg-blue-700"
+                    className="w-full sm:flex-[2] h-12 bg-primary hover:bg-primary-dark"
                     disabled={skuPricingLoading || !skuPricingResult}
                   >
                     {skuPricingLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
@@ -1426,7 +1540,7 @@ export function AnunciosPromocoes({
       </Dialog>
 
       <Dialog open={duplicateDialogOpen} onOpenChange={setDuplicateDialogOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Duplicar Anúncio</DialogTitle>
             <DialogDescription>
@@ -1474,7 +1588,7 @@ export function AnunciosPromocoes({
             {hasVariations && (
               <div className="space-y-3 p-3 bg-muted/50 rounded-lg border border-border">
                 <Label className="text-sm font-semibold">Variações ({skuInputs.length})</Label>
-                <div className="space-y-3 mt-2">
+                <div className="space-y-3 mt-2 max-h-[300px] overflow-y-auto pr-2">
                   {skuInputs.map(v => (
                     <div key={v.id} className="grid gap-1.5 p-2 bg-background rounded border">
                       <Label className="text-[11px] font-medium leading-tight">{v.name}</Label>
@@ -1494,7 +1608,7 @@ export function AnunciosPromocoes({
             <Button
               onClick={() => handleDuplicate()}
               disabled={loading || duplicateNewTitle.length === 0}
-              className="w-full bg-blue-600 hover:bg-blue-700"
+              className="w-full bg-primary hover:bg-primary-dark"
             >
               {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Duplicar

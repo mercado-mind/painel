@@ -47,6 +47,7 @@ interface Client {
   list_id: string | null;
   is_active?: boolean;
   market_research_extra_access?: boolean;
+  role?: string;
 }
 
 export function Clientes() {
@@ -77,6 +78,8 @@ export function Clientes() {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [clientToDelete, setClientToDelete] = useState<Client | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
+  const itemsPerPage = 20;
 
   useEffect(() => {
     loadClients();
@@ -89,7 +92,11 @@ export function Clientes() {
       const data = await apiRequest("/api/ml/accounts");
 
       if (data?.accounts) {
-        setClients(data.accounts);
+        // Filtrar somente role 'cliente' se for funcionário
+        const filtered = role === 'funcionario'
+          ? data.accounts.filter((acc: any) => acc.role === 'cliente')
+          : data.accounts;
+        setClients(filtered);
       } else {
         setClients([]);
       }
@@ -103,6 +110,7 @@ export function Clientes() {
       setClients([]);
     } finally {
       setLoading(false);
+      setCurrentPage(1);
     }
   };
 
@@ -126,6 +134,18 @@ export function Clientes() {
   const handleSave = async () => {
     if (!selectedClient) return;
 
+    const trimmedName = editName?.trim() || "";
+    const trimmedEmail = editEmail?.trim() || "";
+
+    if (!trimmedName || !trimmedEmail) {
+      toast({
+        title: "Erro",
+        description: "Preencha o nome e e-mail com informações válidas.",
+        variant: "destructive",
+      });
+      return;
+    }
+
     const taxRate = parseFloat(editTaxRate);
     if (isNaN(taxRate) || taxRate < 0 || taxRate > 100) {
       toast({
@@ -140,8 +160,8 @@ export function Clientes() {
     try {
       const data = await apiPut('/api/auth/update-client', {
         owner_id: selectedClient.owner_id,
-        client_name: editName,
-        email: editEmail,
+        client_name: trimmedName,
+        email: trimmedEmail,
         tax_rate: taxRate,
         reunioes: parseInt(editReuniones) || 0,
         anuncios: parseInt(editAnuncios) || 0,
@@ -322,7 +342,8 @@ export function Clientes() {
     );
   }
 
-  if (loading) {
+  // We only show the full-page loader if it's the very first time loading (empty clients)
+  if (loading && clients.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center h-[500px] space-y-4">
         <Loader2 className="h-12 w-12 animate-spin text-primary" />
@@ -393,23 +414,24 @@ export function Clientes() {
               </div>
             </div>
           ) : (
+            <div className="space-y-4">
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Nome</TableHead>
-                  <TableHead>ML User ID</TableHead>
-                  <TableHead>Email</TableHead>
-                  <TableHead>Alíquota (%)</TableHead>
-                  <TableHead>Data Início</TableHead>
-                  <TableHead>Data Fim</TableHead>
+                  <TableHead>Cliente</TableHead>
+                  <TableHead>Plano</TableHead>
+                  <TableHead>Gestão</TableHead>
                   <TableHead>Anúncios</TableHead>
                   <TableHead>Pesquisa</TableHead>
+                  <TableHead>Contrato</TableHead>
+                  <TableHead>Vigência</TableHead>
+                  <TableHead>Alíquota</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead className="text-right">Ações</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {clients.map((client) => (
+                {clients.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage).map((client) => (
                   <TableRow
                     key={client.owner_id}
                     className="cursor-pointer hover:bg-muted/50"
@@ -418,29 +440,57 @@ export function Clientes() {
                       setSelectedClientName(getDisplayName(client));
                     }}
                   >
-                    <TableCell className="font-medium">
-                      {getDisplayName(client)}
-                      {selectedClientOwnerId === client.owner_id && (
-                        <span className="ml-2 text-xs text-primary">(Selecionado)</span>
-                      )}
-                    </TableCell>
-                    <TableCell>{client.ml_user_id}</TableCell>
-                    <TableCell>{client.auth_email || client.ml_user_data?.email || "N/A"}</TableCell>
-                    <TableCell>{client.tax_rate?.toFixed(2) || "0.00"}%</TableCell>
                     <TableCell>
-                      {client.data_inicio
-                        ? new Date(client.data_inicio).toLocaleDateString('pt-BR')
-                        : "N/A"}
+                      <div className="flex flex-col">
+                        <span className="font-medium">
+                          {getDisplayName(client)}
+                          {selectedClientOwnerId === client.owner_id && (
+                            <span className="ml-2 text-xs text-primary font-normal">(Selecionado)</span>
+                          )}
+                        </span>
+                        <span className="text-xs text-muted-foreground">
+                          {client.auth_email || client.ml_user_data?.email || "N/A"}
+                        </span>
+                      </div>
                     </TableCell>
                     <TableCell>
-                      {client.data_conclusao
-                        ? new Date(client.data_conclusao).toLocaleDateString('pt-BR')
-                        : "N/A"}
+                      <Badge variant="outline" className="font-normal">
+                        {client.plano || "N/A"}
+                      </Badge>
                     </TableCell>
-                    <TableCell>{client.anuncios || 0}</TableCell>
-                    <TableCell>{client.pesquisa_mercado || 0}</TableCell>
                     <TableCell>
-                      <Badge className={client.is_active !== false ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-700"}>
+                      <div className="text-sm">
+                        {client.reunioes || 0} reuniões
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <div className="text-sm">
+                        {client.anuncios || 0} An
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <div className="text-sm">
+                        {client.pesquisa_mercado || 0} un.
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <span className="capitalize text-sm">{client.format_contrat || "N/A"}</span>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex flex-col text-xs">
+                        <span>{client.data_inicio ? new Date(client.data_inicio).toLocaleDateString('pt-BR') : "N/A"}</span>
+                        {client.format_contrat === 'contrato' && client.data_conclusao && (
+                          <span className="text-muted-foreground italic">
+                            até {new Date(client.data_conclusao).toLocaleDateString('pt-BR')}
+                          </span>
+                        )}
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <span className="text-sm font-mono">{client.tax_rate?.toFixed(2) || "0.00"}%</span>
+                    </TableCell>
+                    <TableCell>
+                      <Badge className={client.is_active !== false ? "bg-emerald-100 text-emerald-700 hover:bg-emerald-100" : "bg-red-100 text-red-700 hover:bg-red-100"}>
                         {client.is_active !== false ? "Ativo" : "Inativo"}
                       </Badge>
                     </TableCell>
@@ -492,6 +542,30 @@ export function Clientes() {
                 ))}
               </TableBody>
             </Table>
+            {Math.ceil(clients.length / itemsPerPage) > 1 && (
+              <div className="flex items-center justify-center gap-2 mt-4 pt-4 border-t border-muted/50">
+                <Button 
+                  variant="outline" 
+                  size="sm" 
+                  onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
+                  disabled={currentPage === 1}
+                >
+                  Anterior
+                </Button>
+                <span className="text-sm font-medium text-muted-foreground flex items-center justify-center px-4">
+                  Página {currentPage} de {Math.ceil(clients.length / itemsPerPage)}
+                </span>
+                <Button 
+                  variant="outline" 
+                  size="sm" 
+                  onClick={() => setCurrentPage(prev => Math.min(prev + 1, Math.ceil(clients.length / itemsPerPage)))}
+                  disabled={currentPage === Math.ceil(clients.length / itemsPerPage)}
+                >
+                  Próxima
+                </Button>
+              </div>
+            )}
+            </div>
           )}
         </CardContent>
       </Card>
@@ -548,7 +622,7 @@ export function Clientes() {
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="reunioes">Quantidade de Reuniões</Label>
+              <Label htmlFor="reunioes">Gestão (Reuniões)</Label>
               <Input
                 id="reunioes"
                 type="number"
@@ -561,7 +635,7 @@ export function Clientes() {
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="anuncios">Quantidade de Anúncios</Label>
+              <Label htmlFor="anuncios">Anúncios</Label>
               <Input
                 id="anuncios"
                 type="number"
@@ -575,7 +649,7 @@ export function Clientes() {
 
             {editPlano !== "Publicidade" && (
               <div className="space-y-2">
-                <Label htmlFor="pesquisaMercado">Quantidade de Pesquisa de Mercado</Label>
+                <Label htmlFor="pesquisaMercado">Pesquisa de Mercado</Label>
                 <Input
                   id="pesquisaMercado"
                   type="number"
