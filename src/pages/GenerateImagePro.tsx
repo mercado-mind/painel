@@ -14,8 +14,18 @@ const API_URL = import.meta.env.VITE_API_URL || "http://localhost:3000";
 
 type Mode = "edit" | "ghost" | "virtual" | "flat" | "remove_bg" | "ai_background" | "beautify" | "static_background" | "text_removal" | "converting";
 
-const SmartImage = ({ src, alt, className, objectFit = "cover" }: { src: string, alt: string, className?: string, objectFit?: "cover" | "contain" }) => {
+const SmartImage = ({ src, alt, className, objectFit = "cover", priority = false }: { src: string, alt: string, className?: string, objectFit?: "cover" | "contain", priority?: boolean }) => {
   const [loaded, setLoaded] = useState(false);
+  
+  // Use um cache simples em memória para evitar o estado 'false' inicial se já estiver no cache do navegador
+  useEffect(() => {
+    const img = new Image();
+    img.src = src;
+    if (img.complete) {
+      setLoaded(true);
+    }
+  }, [src]);
+
   return (
     <div className={cn("relative overflow-hidden bg-slate-100 w-full h-full", className)}>
       {!loaded && (
@@ -26,10 +36,10 @@ const SmartImage = ({ src, alt, className, objectFit = "cover" }: { src: string,
       <img
         src={src}
         alt={alt}
-        loading="lazy"
+        loading={priority ? "eager" : "lazy"}
         onLoad={() => setLoaded(true)}
         className={cn(
-          "w-full h-full transition-opacity duration-500",
+          "w-full h-full transition-opacity duration-300", // Reduzi de 500ms para 300ms para parecer mais rápido
           objectFit === "cover" ? "object-cover" : "object-contain",
           loaded ? "opacity-100" : "opacity-0"
         )}
@@ -37,6 +47,126 @@ const SmartImage = ({ src, alt, className, objectFit = "cover" }: { src: string,
     </div>
   );
 };
+
+// --- FERRAMENTAS (MOVIDO PARA FORA PARA CACHE/MEMO) ---
+const AI_TOOLS = [
+  {
+    id: "edit",
+    label: "Editar com IA",
+    icon: Sparkles,
+    desc: "Refine fotos reais",
+    bg: "https://mercadomind.com.br/antesxdepois/antesxdepois-editar-com-ia-antes.jpg",
+    examples: [
+      { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-editar-com-ia-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-editar-com-ia-depois.jpg" },
+      { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-editar-com-ia-mesa-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-editar-com-ia-mesa-depois.jpg" },
+      { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-editar-com-ia-cafeteria-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-editar-com-ia-cafeteria-depois.jpg" }
+    ]
+  },
+  {
+    id: "ghost",
+    label: "Manequim Fantasma",
+    icon: Shirt,
+    desc: "Efeito 3D para roupas",
+    bg: "https://mercadomind.com.br/antesxdepois/antesxdepois-manequin-fantasm-blusa-antes.jpg",
+    examples: [
+      { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-manequin-fantasm-blusa-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-manequin-fantasm-blusa-depois.jpg" },
+      { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-manequin-fantasm-calca-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-manequin-fantasm-calca-depois.jpg" },
+      { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-manequin-fantasm-blusa-azul-vermelha-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-manequin-fantasm-blusa-azul-vermelha-depois.jpg" }
+    ]
+  },
+  {
+    id: "virtual",
+    label: "Modelo Virtual",
+    icon: UserPlus,
+    desc: "Vestir em modelos humanos",
+    bg: "https://mercadomind.com.br/antesxdepois/antesxdepois-modelo-ia-antes.jpg",
+    examples: [
+      { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-modelo-ia-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-modelo-ia-depois.jpg" },
+      { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-modelo-ia-jaqueta-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-modelo-ia-jaqueta-depois.jpg" },
+      { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-modelo-ia-camisa-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-modelo-ia-camisa-depois.jpg" }
+    ]
+  },
+  {
+    id: "flat",
+    label: "Vista de Cima",
+    icon: Eye,
+    desc: "Estilo Flat Lay estúdio",
+    bg: "https://mercadomind.com.br/antesxdepois/antesxdepois-vista-de-cima-antes.jpg",
+    examples: [
+      { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-vista-de-cima-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-vista-de-cima-depois.jpg" },
+      { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-vista-de-cima-camiseta-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-vista-de-cima-camiseta-depois.jpg" },
+      { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-vista-de-cima-calca-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-vista-de-cima-calca-depois.jpg" }
+    ]
+  },
+  {
+    id: "remove_bg",
+    label: "Remover Fundo",
+    icon: EyeOff,
+    desc: "Remoção instantânea",
+    bg: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-antes.jpg",
+    examples: [
+      { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-depois.jpg" },
+      { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-tenis-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-tenis-depois.jpg" },
+      { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-tenis-nike-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-tenis-nike-depois.jpg" }
+    ]
+  },
+  /* {
+    id: "converting",
+    label: "Imagens que Convertem",
+    icon: LayoutTemplate,
+    desc: "Gere fotos de alta conversão",
+    bg: "https://mercadomind.com.br/antesxdepois/antesxdepois-ia-background-perfume-antes.jpg",
+    examples: [
+      { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-ia-background-perfume-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-ia-background-perfume-depois.jpg" },
+      { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-ia-background-relogio-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-ia-background-relogio-depois.jpg" },
+      { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-ia-background-sapato-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-ia-background-sapato-depois.jpg" }
+    ]
+  }, */
+  {
+    id: "ai_background",
+    label: "Cenário com IA",
+    icon: LayoutTemplate,
+    desc: "Gere cenários únicos",
+    bg: "https://mercadomind.com.br/antesxdepois/antesxdepois-editar-com-ia-cafeteria-antes.jpg",
+    examples: [
+      { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-editar-com-ia-cafeteria-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-editar-com-ia-cafeteria-depois.jpg" }
+    ]
+  },
+  {
+    id: "beautify",
+    label: "Embelezador IA",
+    icon: Wand2,
+    desc: "Toque Final Estético",
+    bg: "https://mercadomind.com.br/antesxdepois/antesxdepois-embelezar-esmalte-antes.jpg",
+    examples: [
+      { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-embelezar-esmalte-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-embelezar-esmalte-depois.jpg" },
+      { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-embelezar-blusa-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-embelezar-blusa-depois.jpg" },
+      { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-embelezar-comida-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-embelezar-comida-depois.jpg" }
+    ]
+  },
+  {
+    id: "static_background",
+    label: "Fundo Estático",
+    icon: ImageIcon,
+    desc: "Cor sólida ou Imagem",
+    bg: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-tenis-depois.jpg",
+    examples: [
+      { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-tenis-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-tenis-depois.jpg" }
+    ]
+  },
+  {
+    id: "text_removal",
+    label: "Remover Texto",
+    icon: RemoveFormatting,
+    desc: "Limpeza de Marcas d'água",
+    bg: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-texto-original.jpg",
+    examples: [
+      { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-texto-original.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-texto-artificial.jpg", label: "Conteúdo Digital" },
+      { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-texto-original.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-texto-natural.jpg", label: "Elementos Reais" },
+      { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-texto-original.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-texto-tudo.jpg", label: "Limpeza Completa" }
+    ]
+  }
+];
 
 export default function GenerateImagePro() {
   const { toast } = useToast();
@@ -100,122 +230,7 @@ export default function GenerateImagePro() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // --- FERRAMENTAS ---
-  const aiTools = [
-    {
-      id: "edit",
-      label: "Editar com IA",
-      icon: Sparkles,
-      desc: "Refine fotos reais",
-      bg: "https://mercadomind.com.br/antesxdepois/antesxdepois-editar-com-ia-antes.jpg",
-      examples: [
-        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-editar-com-ia-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-editar-com-ia-depois.jpg" },
-        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-editar-com-ia-mesa-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-editar-com-ia-mesa-depois.jpg" },
-        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-editar-com-ia-cafeteria-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-editar-com-ia-cafeteria-depois.jpg" }
-      ]
-    },
-    {
-      id: "ghost",
-      label: "Manequim Fantasma",
-      icon: Shirt,
-      desc: "Efeito 3D para roupas",
-      bg: "https://mercadomind.com.br/antesxdepois/antesxdepois-manequin-fantasm-blusa-antes.jpg",
-      examples: [
-        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-manequin-fantasm-blusa-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-manequin-fantasm-blusa-depois.jpg" },
-        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-manequin-fantasm-calca-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-manequin-fantasm-calca-depois.jpg" },
-        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-manequin-fantasm-blusa-azul-vermelha-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-manequin-fantasm-blusa-azul-vermelha-depois.jpg" }
-      ]
-    },
-    {
-      id: "virtual",
-      label: "Modelo Virtual",
-      icon: UserPlus,
-      desc: "Vestir em modelos humanos",
-      bg: "https://mercadomind.com.br/antesxdepois/antesxdepois-modelo-ia-antes.jpg",
-      examples: [
-        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-modelo-ia-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-modelo-ia-depois.jpg" },
-        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-modelo-ia-jaqueta-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-modelo-ia-jaqueta-depois.jpg" },
-        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-modelo-ia-camisa-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-modelo-ia-camisa-depois.jpg" }
-      ]
-    },
-    {
-      id: "flat",
-      label: "Vista de Cima",
-      icon: Eye,
-      desc: "Estilo Flat Lay estúdio",
-      bg: "https://mercadomind.com.br/antesxdepois/antesxdepois-vista-de-cima-antes.jpg",
-      examples: [
-        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-vista-de-cima-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-vista-de-cima-depois.jpg" },
-        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-vista-de-cima-camiseta-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-vista-de-cima-camiseta-depois.jpg" },
-        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-vista-de-cima-calca-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-vista-de-cima-calca-depois.jpg" }
-      ]
-    },
-    {
-      id: "remove_bg",
-      label: "Remover Fundo",
-      icon: EyeOff,
-      desc: "Remoção instantânea",
-      bg: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-antes.jpg",
-      examples: [
-        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-depois.jpg" },
-        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-tenis-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-tenis-depois.jpg" },
-        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-tenis-nike-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-tenis-nike-depois.jpg" }
-      ]
-    },
-    {
-      id: "converting",
-      label: "Imagens que Convertem",
-      icon: LayoutTemplate,
-      desc: "Gere fotos de alta conversão",
-      bg: "https://mercadomind.com.br/antesxdepois/antesxdepois-ia-background-perfume-antes.jpg",
-      examples: [
-        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-ia-background-perfume-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-ia-background-perfume-depois.jpg" },
-        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-ia-background-relogio-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-ia-background-relogio-depois.jpg" },
-        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-ia-background-sapato-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-ia-background-sapato-depois.jpg" }
-      ]
-    },
-    {
-      id: "ai_background",
-      label: "Cenário com IA",
-      icon: LayoutTemplate,
-      desc: "Gere cenários únicos",
-      bg: "https://mercadomind.com.br/antesxdepois/antesxdepois-editar-com-ia-cafeteria-antes.jpg",
-      examples: [
-        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-editar-com-ia-cafeteria-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-editar-com-ia-cafeteria-depois.jpg" }
-      ]
-    },
-    {
-      id: "beautify",
-      label: "Embelezador IA",
-      icon: Wand2,
-      desc: "Toque Final Estético",
-      bg: "https://mercadomind.com.br/antesxdepois/antesxdepois-embelezar-esmalte-antes.jpg",
-      examples: [
-        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-embelezar-esmalte-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-embelezar-esmalte-depois.jpg" },
-        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-embelezar-blusa-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-embelezar-blusa-depois.jpg" },
-        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-embelezar-comida-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-embelezar-comida-depois.jpg" }
-      ]
-    },
-    {
-      id: "static_background",
-      label: "Fundo Estático",
-      icon: ImageIcon,
-      desc: "Cor sólida ou Imagem",
-      bg: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-tenis-depois.jpg",
-      examples: [
-        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-tenis-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-tenis-depois.jpg" }
-      ]
-    },
-    {
-      id: "text_removal",
-      label: "Remover Texto",
-      icon: RemoveFormatting,
-      desc: "Limpeza de Marcas d'água",
-      bg: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-tenis-antes.jpg",
-      examples: [
-        { before: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-tenis-antes.jpg", after: "https://mercadomind.com.br/antesxdepois/antesxdepois-remover-fundo-tenis-depois.jpg" }
-      ]
-    },
-  ] as const;
+  const aiTools = AI_TOOLS;
 
   const allModels = [
     { id: "avery", label: "Avery", img: "https://mercadomind.com.br/modelos/model-avery.jpg" },
@@ -520,107 +535,98 @@ export default function GenerateImagePro() {
             ctx.restore();
           }
 
-          arrows.forEach((copy: any, idx: number) => {
-            ctx.save();
+          ctx.save();
+          const p = 580; // Margin right
+          
+          arrows.forEach((arrow, i) => {
+            const y = 200 + (i * 180);
             
-            // Novos pontos para o layout "Produtos na Esquerda, Texto na Direita"
-            const textX = 660; // Coluna da direita para o texto
-            const textY = 220 + (idx * 210); // Espaçamento vertical entre callouts
-            
-            // Título do Benefício
             ctx.fillStyle = "#1e293b";
-            ctx.font = "900 32px Inter, sans-serif";
+            ctx.font = "900 34px Inter, sans-serif";
             ctx.textAlign = "left";
-            ctx.fillText(copy.q.toUpperCase(), textX, textY);
+            ctx.fillText(arrow.q.toUpperCase(), p, y);
 
-            // Descrição do Benefício
             ctx.fillStyle = "#64748b";
-            ctx.font = "600 22px Inter, sans-serif";
-            const descLines = copy.a.match(/.{1,30}(\s|$)/g) || [copy.a];
-            descLines.slice(0, 2).forEach((line: string, i: number) => {
-              ctx.fillText(line.trim(), textX, textY + 35 + (i * 26));
-            });
+            ctx.font = "600 18px Inter, sans-serif";
+            const words = arrow.a.split(" ");
+            let line = "";
+            let ly = y + 35;
+            for(let n=0; n<words.length; n++) {
+              let test = line + words[n] + " ";
+              if (ctx.measureText(test).width > 420 && n > 0) {
+                ctx.fillText(line.trim(), p, ly);
+                line = words[n] + " ";
+                ly += 22;
+              } else { line = test; }
+            }
+            ctx.fillText(line.trim(), p, ly);
 
-            // Seta Amarela Curvada (Estilo Imagem 2)
-            const arrowStartY = textY + 40;
-            const arrowStartX = textX - 20;
-            const arrowEndX = 480; // Apontando para o produto na esquerda
-            const arrowEndY = textY + 60;
-
-            ctx.strokeStyle = "#facc15"; // Amarelo vibrante
-            ctx.lineWidth = 5;
+            // Seta amarela curva (mais curta e assertiva)
+            ctx.strokeStyle = "#facc15";
+            ctx.lineWidth = 6;
             ctx.lineCap = "round";
             ctx.beginPath();
-            ctx.moveTo(arrowStartX, arrowStartY);
-            ctx.quadraticCurveTo(arrowStartX - 80, arrowStartY + 10, arrowEndX, arrowEndY);
+            ctx.moveTo(p - 20, y + 10);
+            ctx.quadraticCurveTo(p - 80, y + 15, p - 100, y - 5);
             ctx.stroke();
 
-            // Ponta da Seta
-            const angle = Math.atan2(arrowEndY - (arrowStartY + 10), arrowEndX - (arrowStartX - 80));
+            // Ponta da seta
             ctx.save();
-            ctx.translate(arrowEndX, arrowEndY);
-            ctx.rotate(angle);
+            ctx.translate(p - 100, y - 5);
+            ctx.rotate(-Math.PI / 4.5);
             ctx.beginPath();
-            ctx.moveTo(0, 0);
-            ctx.lineTo(-15, -10);
-            ctx.lineTo(-15, 10);
-            ctx.closePath();
-            ctx.fillStyle = "#facc15";
-            ctx.fill();
-            ctx.restore();
-
+            ctx.moveTo(-12, 0); ctx.lineTo(0,0); ctx.lineTo(-4,-10);
+            ctx.stroke();
             ctx.restore();
           });
+          ctx.restore();
         }
         else if (config.type === "title_top") {
           ctx.save();
           ctx.textAlign = "center";
-          const title = copiesToUse?.headline_card4?.title;
-          const subtitle = copiesToUse?.headline_card4?.subtitle;
-          if (!title) return resolve(base64);
+          
+          const titleToUse = copiesToUse?.headline_card4?.title?.replace("\\n", " ") || productTitle;
+          const subtitleToUse = copiesToUse?.headline_card4?.subtitle || "";
 
           ctx.fillStyle = "#1e293b";
           ctx.font = "900 64px Inter, sans-serif";
-          const lines = title?.split("\\n") || title?.split("\n") || title?.match(/.{1,20}(\s|$)/g) || [];
-          lines.forEach((line: string, i: number) => ctx.fillText(line.trim(), canvas.width / 2, 180 + (i * 75)));
+          const titleLines = titleToUse.match(/.{1,25}(\s|$)/g) || [titleToUse];
+          titleLines.forEach((line: string, i: number) => ctx.fillText(line.trim(), canvas.width / 2, 120 + (i * 75)));
 
-          ctx.fillStyle = "#475569";
-          ctx.font = "600 28px Inter, sans-serif";
-          const subtitleToUse = subtitle || "";
-          const subLines = subtitleToUse.match(/.{1,65}(\s|$)/g) || [];
-          subLines.forEach((line: string, i: number) => ctx.fillText(line.trim(), canvas.width / 2, 180 + (lines.length * 75) + 30 + (i * 40)));
+          ctx.fillStyle = "#64748b";
+          ctx.font = "700 38px Inter, sans-serif";
+          const subLines = subtitleToUse.match(/.{1,45}(\s|$)/g) || [subtitleToUse];
+          subLines.forEach((line: string, i: number) => ctx.fillText(line.trim(), canvas.width / 2, 120 + (titleLines.length * 75) + 35 + (i * 45)));
           ctx.restore();
         }
         else if (config.type === "title_side") {
           ctx.save();
           const isLeftText = position === "right";
-          const p = isLeftText ? 560 : 70;
+          const p = isLeftText ? 560 : 80;
           ctx.textAlign = "left";
 
-          const title = copiesToUse?.headline_card6?.title;
-          const subtitle = copiesToUse?.headline_card6?.subtitle;
-          if (!title) return resolve(base64);
+          const title = copiesToUse?.headline_card6?.title || productTitle;
+          const subtitle = copiesToUse?.headline_card6?.subtitle || "";
 
           ctx.fillStyle = "#1e293b";
-          ctx.font = "900 52px Inter, sans-serif";
-          const titleLines = title?.split("\\n") || title?.split("\n") || title?.match(/.{1,18}(\s|$)/g) || [];
-          titleLines.forEach((line: string, i: number) => ctx.fillText(line.trim(), p, 320 + (i * 65)));
+          ctx.font = "900 48px Inter, sans-serif";
+          const titleLines = title?.split("\\n") || title?.split("\n") || title?.match(/.{1,16}(\s|$)/g) || [];
+          titleLines.forEach((line: string, i: number) => ctx.fillText(line.trim(), p, 320 + (i * 60)));
 
           ctx.fillStyle = "#64748b";
-          ctx.font = "600 22px Inter, sans-serif";
-          const subLines = subtitle?.match(/.{1,38}(\s|$)/g) || [];
-          subLines.forEach((line: string, i: number) => ctx.fillText(line.trim(), p, 320 + (titleLines.length * 65) + 20 + (i * 32)));
+          ctx.font = "600 20px Inter, sans-serif";
+          const subLines = subtitle?.match(/.{1,35}(\s|$)/g) || [];
+          subLines.forEach((line: string, i: number) => ctx.fillText(line.trim(), p, 320 + (titleLines.length * 60) + 20 + (i * 30)));
           ctx.restore();
         }
-        // ... cards logic with wrapping ...
         else if (config.type === "cards") {
           const cards = copiesToUse?.cards;
           if (!cards || !Array.isArray(cards)) return resolve(base64);
-          const cardWidth = canvas.width * 0.45;
-          const cardHeight = cards.length > 2 ? canvas.height * 0.12 : canvas.height * 0.15;
-          const spacing = canvas.height * 0.02;
-          const startY = (canvas.height - (cards.length * (cardHeight + spacing))) / 2;
-          const marginX = canvas.width * 0.05;
+          const cardWidth = canvas.width * 0.44;
+          const cardHeight = cards.length > 2 ? canvas.height * 0.14 : canvas.height * 0.18;
+          const spacing = canvas.height * 0.015;
+          const startY = (canvas.height - (cards.length * (cardHeight + spacing))) / 2 + 20;
+          const marginX = canvas.width * 0.04;
 
           cards.forEach((copy, idx) => {
             const x = position === "left" ? marginX : canvas.width - cardWidth - marginX;
@@ -645,29 +651,29 @@ export default function GenerateImagePro() {
             ctx.restore();
 
             ctx.fillStyle = "#1e293b";
-            ctx.font = `900 ${cards.length > 2 ? '24px' : '32px'} Inter, sans-serif`;
+            ctx.font = `900 ${cards.length > 2 ? '22px' : '28px'} Inter, sans-serif`;
             const qHeader = copy.q.toUpperCase();
-            ctx.fillText(qHeader, x + 40, y + cardHeight * 0.38);
+            ctx.fillText(qHeader, x + 40, y + cardHeight * 0.35);
 
             ctx.fillStyle = "#64748b";
-            ctx.font = `600 ${cards.length > 2 ? '18px' : '24px'} Inter, sans-serif`;
-            const maxWidth = cardWidth - 150;
+            ctx.font = `600 ${cards.length > 2 ? '21px' : '26px'} Inter, sans-serif`;
+            const maxWidth = cardWidth - 110;
             const words = copy.a.split(" ");
             let line = "";
-            let lineY = y + cardHeight * 0.62;
+            let lineY = y + cardHeight * 0.58;
 
             for (let n = 0; n < words.length; n++) {
               const testLine = line + words[n] + " ";
               const metrics = ctx.measureText(testLine);
               if (metrics.width > maxWidth && n > 0) {
-                ctx.fillText(line.trim(), x + 110, lineY);
+                ctx.fillText(line.trim(), x + 95, lineY);
                 line = words[n] + " ";
-                lineY += cards.length > 2 ? 22 : 28;
+                lineY += cards.length > 2 ? 19 : 24;
               } else {
                 line = testLine;
               }
             }
-            ctx.fillText(line.trim(), x + 110, lineY);
+            ctx.fillText(line.trim(), x + 95, lineY);
 
             ctx.fillStyle = "#22c55e";
             ctx.beginPath(); ctx.arc(x + 65, y + cardHeight * 0.65, 20, 0, Math.PI * 2); ctx.fill();
@@ -808,7 +814,8 @@ export default function GenerateImagePro() {
         for (let i = 1; i <= 6; i++) {
           try {
             setBatchProgress({ current: i, total: 6 });
-            const vPadding = i === 1 ? "0" : "0.05";
+            // Removemos qualquer padding forçado; Photoroom cuida disso nativamente
+            const vPadding = "0";
             const versionOptions = { ...options, productTitle, version: i, padding: vPadding };
 
             const data = await apiPost("/api/ia/studio-processor", {
@@ -1089,7 +1096,7 @@ export default function GenerateImagePro() {
       <div className="flex-1 p-4 md:p-8 space-y-6 md:space-y-8 bg-slate-50/50 min-h-screen">
         {activeStep === 1 && (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-            {aiTools.map((tool) => (
+            {AI_TOOLS.map((tool) => (
               <div key={tool.id} onClick={() => { setToolToPreview(tool); setShowPreviewModal(true); }} className="group cursor-pointer bg-white border border-slate-100 rounded-3xl p-8 hover:border-[#0F182C] hover:shadow-xl transition-all flex flex-col items-center text-center space-y-4">
                 <div className="w-16 h-16 bg-slate-50 rounded-2xl flex items-center justify-center group-hover:bg-[#0F182C] transition-colors"><tool.icon className="w-8 h-8 text-blue-600 group-hover:text-white" /></div>
                 <div className="space-y-1"><h3 className="font-bold text-slate-900 text-lg group-hover:text-blue-600 transition-colors uppercase tracking-tight">{tool.label}</h3><p className="text-slate-400 text-[10px] font-bold uppercase tracking-tighter">{tool.desc}</p></div>
@@ -1105,19 +1112,27 @@ export default function GenerateImagePro() {
                 {toolToPreview?.examples ? (
                   <div className="h-full w-full flex">
                     <div className="flex-1 relative border-r border-white/20">
-                      <SmartImage src={toolToPreview.examples[exampleIndex].before} alt="Antes" />
-                      <div className="absolute top-4 left-4 bg-black/40 backdrop-blur-md px-4 py-1.5 rounded-full text-[10px] font-black text-white uppercase border border-white/20">ANTES</div>
+                      <SmartImage src={toolToPreview.examples[exampleIndex].before} alt="Antes" priority objectFit={toolToPreview.id === "text_removal" ? "contain" : "cover"} />
+                      <div className="absolute top-6 left-6 bg-black/40 backdrop-blur-md px-4 py-1.5 rounded-full text-[10px] font-black text-white uppercase border border-white/20">ANTES</div>
                     </div>
                     <div className="flex-1 relative">
-                      <SmartImage src={toolToPreview.examples[exampleIndex].after} alt="Depois" />
-                      <div className="absolute top-4 right-4 bg-primary/60 backdrop-blur-md px-4 py-1.5 rounded-full text-[10px] font-black text-white uppercase border border-white/20">DEPOIS</div>
+                      <SmartImage src={toolToPreview.examples[exampleIndex].after} alt="Depois" priority objectFit={toolToPreview.id === "text_removal" ? "contain" : "cover"} />
+                      <div className="absolute top-6 right-6 bg-primary/60 backdrop-blur-md px-4 py-1.5 rounded-full text-[10px] font-black text-white uppercase border border-white/20">DEPOIS</div>
                     </div>
                     {toolToPreview.examples.length > 1 && (<><button onClick={() => setExampleIndex((prev) => (prev > 0 ? prev - 1 : toolToPreview.examples.length - 1))} className="absolute left-4 top-1/2 -translate-y-1/2 w-10 h-10 bg-white/90 rounded-full flex items-center justify-center shadow-lg hover:bg-white transition-all z-10"><ChevronRight className="w-5 h-5 rotate-180" /></button><button onClick={() => setExampleIndex((prev) => (prev < toolToPreview.examples.length - 1 ? prev + 1 : 0))} className="absolute right-4 top-1/2 -translate-y-1/2 w-10 h-10 bg-white/90 rounded-full flex items-center justify-center shadow-lg hover:bg-white transition-all z-10"><ChevronRight className="w-5 h-5" /></button></>)}
                   </div>
                 ) : (<SmartImage src={toolToPreview?.bg} alt="Preview" />)}
               </div>
               <div className="p-8 flex flex-col items-center gap-4">
-                <div className="text-center"><h2 className="text-2xl font-black text-slate-900 uppercase tracking-tighter">{toolToPreview?.label}</h2><p className="text-slate-400 text-[10px] font-black uppercase tracking-[3px] mt-1">{toolToPreview?.desc}</p></div>
+                <div className="text-center">
+                    <h2 className="text-2xl font-black text-slate-900 uppercase tracking-tighter">{toolToPreview?.label}</h2>
+                    {toolToPreview?.examples[exampleIndex]?.label && (
+                        <p className="text-blue-600 text-[10px] font-black uppercase tracking-[2px] mt-1 bg-blue-50 px-3 py-1 rounded-full inline-block">
+                            {toolToPreview.examples[exampleIndex].label}
+                        </p>
+                    )}
+                    <p className="text-slate-400 text-[10px] font-black uppercase tracking-[3px] mt-2 italic">{toolToPreview?.desc}</p>
+                </div>
                 <Button onClick={() => { setMode(toolToPreview.id); setShowPreviewModal(false); setActiveStep(2); }} className="w-full h-14 rounded-2xl bg-[#0F182C] text-white font-black uppercase tracking-[3px] text-xs hover:scale-[1.02] transition-transform active:scale-95 shadow-xl">Prosseguir para o Estúdio</Button>
                 {toolToPreview?.examples?.length > 1 && (<div className="flex gap-1.5">{toolToPreview.examples.map((_: any, i: number) => (<div key={i} className={cn("w-1.5 h-1.5 rounded-full transition-all", i === exampleIndex ? "bg-primary w-4" : "bg-slate-200")} />))}</div>)}
               </div>
@@ -1155,7 +1170,7 @@ export default function GenerateImagePro() {
                 </div>
                 <h2 className="text-xl font-black uppercase tracking-tight text-[#0F182C]">Recarregar Estúdio</h2>
                 <p className="text-[11px] font-medium text-slate-400 leading-relaxed px-4">
-                  Trabalhe com autonomia. Cada foto custa apenas <strong className="text-[#0F182C]">R$ 6,00</strong>.
+                  Trabalhe com autonomia. Cada foto custa apenas <strong className="text-[#0F182C]">R$ 5,00</strong>.
                 </p>
               </div>
 
@@ -1186,7 +1201,7 @@ export default function GenerateImagePro() {
                     </div>
                     <div className="flex justify-between items-center text-xs font-bold pt-2 border-t border-slate-200/50">
                       <span className="text-slate-400 uppercase tracking-widest">Total:</span>
-                      <span className="text-blue-600 text-base">R$ {(rechargeParams.quantity * 6).toFixed(2).replace('.', ',')}</span>
+                      <span className="text-blue-600 text-base">R$ {(rechargeParams.quantity * 5).toFixed(2).replace('.', ',')}</span>
                     </div>
                   </div>
 

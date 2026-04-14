@@ -402,7 +402,7 @@ export class SubscriptionService {
             await supabase.from("subscriptions").update({ asaas_customer_id: asaasCustomerId }).eq("user_id", userId);
         }
 
-        const UNIT_PRICE = 6.00;
+        const UNIT_PRICE = 5.00;
         const totalValue = Number((data.quantity * UNIT_PRICE).toFixed(2));
 
         // Injetar e-mail se estiver vindo cartão para garantir processamento

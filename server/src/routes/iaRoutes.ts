@@ -79,8 +79,10 @@ Siga exatamente esta estrutura:
     {"q": "TITULO BENEFÍCIO 4", "a": "Descrição curta"}
   ],
   "cards": [
-    {"q": "Pergunta curta?", "a": "Resposta persuasiva"},
-    {"q": "Pergunta curta?", "a": "Resposta persuasiva"}
+    {"q": "PERGUNTA 1?", "a": "Resposta curta e persuasiva."},
+    {"q": "PERGUNTA 2?", "a": "Resposta curta e persuasiva."},
+    {"q": "PERGUNTA 3?", "a": "Resposta curta e persuasiva."},
+    {"q": "PERGUNTA 4?", "a": "Resposta curta e persuasiva."}
   ],
   "headline_card4": {
     "title": "Headline Principal\\nCurta",
@@ -139,9 +141,14 @@ router.post("/studio-processor", authenticateUser as any, async (req: Authentica
 
     let ownerId = userId;
     let userName = 'Usuário';
+    let mode = "unknown";
+    let options: any = {};
 
     try {
-        const { imageBase64, options = {}, mode = "unknown", skipHistory } = req.body;
+        const body = req.body;
+        mode = body.mode || "unknown";
+        options = body.options || {};
+        const { imageBase64, skipHistory } = body;
 
         // VERIFICAÇÃO DE CRÉDITOS
         const { data: credits, error: creditError } = await supabase
@@ -212,7 +219,7 @@ router.post("/studio-processor", authenticateUser as any, async (req: Authentica
                         break;
 
                     case 4: // Banner Coringa (Top Copy - Product at Bottom)
-                        options['editWithAI.prompt'] = `Create a premium product marketing image. Product title: ${title}. High-quality wide shot. Place the product at the BOTTOM of the frame, fully visible and naturally resting on a surface. Ensure the TOP 50% of the image is intentionally clean, minimal, and empty for a large title placement. Avoid zooming in; show the complete product and its connection to the surface. Elegant and commercially viable. No text or logos.`;
+                        options['editWithAI.prompt'] = `Create a premium product marketing image. Product title: ${title}. High-quality wide shot. Place the product at the BOTTOM of the frame, fully visible and naturally resting on a surface. Ensure the TOP 50% of the image is intentionally clean and minimal (part of the natural environment) for a large title placement. Avoid zooming in; show the complete product. Elegant and commercially viable. No text or logos.`;
                         break;
 
                     case 5: // Foto Ambientada (Natural Lifestyle)
@@ -220,7 +227,7 @@ router.post("/studio-processor", authenticateUser as any, async (req: Authentica
                         break;
 
                     case 6: // Conexão (Right Copy - Subject on Left)
-                        options['editWithAI.prompt'] = `Create a lifestyle product image focused on human interaction. Product title: ${title}. Complete wide shot. Include a person interacting naturally with the product on the LEFT side of the image. The entire subject (person and product) must be fully visible and centered in their quadrant. Leave significant clean, empty space on the RIGHT side for a large text block. Avoid cropping or zooming into the subject; show the full context of the room or environment. No text or logos.`;
+                        options['editWithAI.prompt'] = `Create a lifestyle product image focused on human interaction. Product title: ${title}. The environment and background must occupy 100% of the frame, showing a rich and complete professional scene. Include a person interacting naturally with the product on the LEFT side of the image. Position the subject (person and product) so that the RIGHT side of the image has clear space for a large text block. Avoid cropping; show the full context of the room. No text or logos.`;
                         break;
                 }
 
@@ -383,9 +390,12 @@ router.post("/studio-processor", authenticateUser as any, async (req: Authentica
         }
 
         if (error?.response?.status === 429) {
+            const retryAfter = error?.response?.headers?.['retry-after'];
             return res.status(429).json({
-                error: "Muitos pedidos",
-                details: "Nosso estúdio está em alta demanda. Sua imagem será processada em instantes, por favor tente novamente em 30 segundos."
+                error: "Limite de Velocidade",
+                details: retryAfter 
+                    ? `O Estúdio está muito ocupado. Por favor, aguarde ${retryAfter} segundos antes de tentar novamente.`
+                    : "Muitos pedidos simultâneos. Por favor, aguarde um momento e tente novamente."
             });
         }
 
@@ -403,6 +413,7 @@ router.get("/history", authenticateUser as any, async (req: AuthenticatedRequest
             .from('studio_pro_history')
             .select('*')
             .eq('user_id', userId)
+            .neq('image_url', 'FAILED') // Filtra imagens que falharam da galeria principal
             .order('created_at', { ascending: false })
             .limit(50);
 
@@ -606,6 +617,7 @@ router.get("/studio-history", authenticateUser as any, async (req: Authenticated
             .from('studio_pro_history')
             .select('*', { count: 'exact' })
             .eq('user_id', userId)
+            .neq('image_url', 'FAILED') // Filtra imagens que falharam
             .order('created_at', { ascending: false })
             .range(offset, offset + limit - 1);
 
