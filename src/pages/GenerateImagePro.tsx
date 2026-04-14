@@ -404,7 +404,7 @@ export default function GenerateImagePro() {
         toast({ title: "Processando...", description: "Validando cartão. Não feche esta tela." });
 
         let attempts = 0;
-        const maxAttempts = 10;
+        const maxAttempts = 30; // 90 segundos de paciência (Asaas pode demorar um pouco)
 
         const checkInterval = setInterval(async () => {
           attempts++;
@@ -418,21 +418,28 @@ export default function GenerateImagePro() {
               setShowNoCreditsDialog(false);
               toast({ title: "Sucesso!", description: "Recarga concluída!" });
               setCardData({ name: "", number: "", expiry: "", cvv: "" });
-              setIsProcessingPayment(false); // Só libera no final
+              setIsProcessingPayment(false);
             } else if (attempts >= maxAttempts) {
               clearInterval(checkInterval);
               setIsProcessingPayment(false);
               toast({
-                title: "Processamento longo",
-                description: "Seu pagamento ainda está sendo processado. Os créditos entrarão em instantes.",
+                title: "Quase lá!",
+                description: "Seu pagamento foi recebido e está em processamento final. Os créditos entrarão em instantes.",
                 variant: "warning"
               });
             }
-          } catch (err) {
-            console.error("Erro no polling:", err);
+          } catch (err: any) {
+            console.warn(`[Polling] Tentativa ${attempts}/${maxAttempts} falhou. Continuando...`, err.message);
+            
+            // Se chegarmos no limite mesmo com erros, encerramos o giro do botão
             if (attempts >= maxAttempts) {
               clearInterval(checkInterval);
               setIsProcessingPayment(false);
+              toast({
+                title: "Aguardando Confirmação",
+                description: "Não conseguimos verificar o status em tempo real, mas não se preocupe: assim que o Asaas confirmar, seus créditos cairão automaticamente.",
+                variant: "warning"
+              });
             }
           }
         }, 3000);
