@@ -560,10 +560,9 @@ router.post("/generate-images", async (req, res) => {
 
 
 router.post("/save-history", authenticateUser as any, async (req: AuthenticatedRequest, res: any) => {
+    const { imageBase64, mode, prompt, options } = req.body;
+    const userId = req.user?.id;
     try {
-        const { imageBase64, mode, prompt, options } = req.body;
-        const userId = req.user?.id;
-
         if (!userId || !imageBase64) {
             return res.status(400).json({ error: "Missing data" });
         }
