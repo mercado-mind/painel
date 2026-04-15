@@ -26,12 +26,12 @@ export class SubscriptionService {
             console.log(`[SubscriptionService] Nenhum registro encontrado para ${userId}. Criando padrão Free.`);
             const { data: newData, error: insertError } = await supabase
                 .from("subscriptions")
-                .insert({
+                .upsert({
                     user_id: userId,
                     tier: 'free',
                     status: 'active',
                     updated_at: new Date().toISOString()
-                })
+                }, { onConflict: 'user_id' })
                 .select("*")
                 .single();
 
@@ -497,13 +497,13 @@ export class SubscriptionService {
              console.log(`[SubscriptionService] Usuário ${userId} não tem registro de créditos. Criando novo...`);
              const { error: insError } = await supabase
                  .from("user_credits")
-                 .insert({
+                 .upsert({
                       user_id: userId,
                       credit_type: 'estudio_pro',
                       paid_balance: creditsToAdd,
                       free_balance: 0,
                       updated_at: new Date().toISOString()
-                 });
+                 }, { onConflict: ['user_id', 'credit_type'] });
              if (insError) console.error(`[SubscriptionService] Erro no insert:`, insError);
         } else {
              console.log(`[SubscriptionService] Atualizando saldo de ${userId}. Saldo atual pago: ${currentCredits.paid_balance}`);

@@ -326,16 +326,16 @@ export class AuthController {
             const userId = authData.user.id;
             logSystemEvent('info', `Cadastro concluído: ${email}`, { user_id: userId });
 
-            // 3. Criar role de cliente_saas
-            // IMPORTANTE: Criamos a ROLE primeiro por ser a tabela principal de perfil que usamos
+            // 3. Criar ou atualizar role de cliente_saas (usando upsert para evitar erros se já existir)
             const { error: roleError } = await supabase
                 .from("user_roles")
-                .insert({
+                .upsert({
                     user_id: userId,
                     role: 'cliente_saas',
                     user_name: name,
-                    phone: phone
-                });
+                    phone: phone,
+                    updated_at: new Date().toISOString()
+                }, { onConflict: 'user_id' });
 
             if (roleError) {
                 console.error("Register Role error:", roleError);
@@ -351,14 +351,15 @@ export class AuthController {
             // Para resolver o erro imediato sem mudar o banco, vamos tentar inserir em 'users' se falhar em 'subscriptions'
             
             try {
-                // Tentativa de garantir que a entrada em 'subscriptions' funcione
+                // Tentativa de garantir que a entrada em 'subscriptions' funcione (Upsert para evitar duplicidade)
                 const { error: subError } = await supabase
                     .from("subscriptions")
-                    .insert({
+                    .upsert({
                         user_id: userId,
                         tier: 'free',
-                        status: 'active'
-                    });
+                        status: 'active',
+                        updated_at: new Date().toISOString()
+                    }, { onConflict: 'user_id' });
 
                 if (subError) {
                     console.error("Register Subscription error:", subError);
