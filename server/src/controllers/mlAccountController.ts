@@ -40,7 +40,7 @@ export class MLAccountController {
 
                 query = supabase
                     .from('ml_tokens')
-                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao, refresh_fail_count, extra_cost')
+                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao, refresh_fail_count')
                     .in('owner_id', clientIds);
             } else if (roleData && (roleData.role === 'cliente' || roleData.role === 'cliente_saas' || roleData.role === 'cliente_white_label')) {
                 // Ao ser cliente, vê sua própria conta
@@ -50,13 +50,13 @@ export class MLAccountController {
                 
                 query = supabase
                     .from('ml_tokens')
-                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao, refresh_fail_count, extra_cost')
+                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao, refresh_fail_count')
                     .eq('owner_id', ownerId);
             } else {
                 // Fallback: carregar pela própria ID
                 query = supabase
                     .from('ml_tokens')
-                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao, refresh_fail_count, extra_cost')
+                    .select('owner_id, ml_user_id, ml_user_data, client_name, tax_rate, health_threshold, experience_threshold, low_stock_threshold, is_robot_active, list_id, anuncios, pesquisa_mercado, reunioes, plano, format_contrat, data_inicio, data_conclusao, refresh_fail_count')
                     .eq('owner_id', userId);
             }
 
@@ -117,7 +117,6 @@ export class MLAccountController {
                     format_contrat: acc.format_contrat,
                     data_inicio: acc.data_inicio,
                     data_conclusao: acc.data_conclusao,
-                    extra_cost: acc.extra_cost,
                     refresh_fail_count: acc.refresh_fail_count || 0
                 };
             });
