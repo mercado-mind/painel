@@ -503,7 +503,7 @@ export class SubscriptionService {
                       paid_balance: creditsToAdd,
                       free_balance: 0,
                       updated_at: new Date().toISOString()
-                 }, { onConflict: ['user_id', 'credit_type'] });
+                 }, { onConflict: 'user_id,credit_type' });
              if (insError) console.error(`[SubscriptionService] Erro no insert:`, insError);
         } else {
              console.log(`[SubscriptionService] Atualizando saldo de ${userId}. Saldo atual pago: ${currentCredits.paid_balance}`);

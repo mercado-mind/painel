@@ -80,7 +80,7 @@ export class CourseWebhookController {
                 if (authError.message.includes("already registered") || authError.message.includes("already exists")) {
                     console.log(`[CourseWebhook] Usuário ${finalEmail} já existe. Recuperando ID...`);
                     const { data: listData } = await supabase.auth.admin.listUsers();
-                    const existingUser = listData?.users?.find(u => u.email === finalEmail);
+                    const existingUser = (listData?.users as any[])?.find(u => u.email === finalEmail);
                     
                     if (existingUser) {
                         userId = existingUser.id;
