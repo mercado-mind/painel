@@ -817,7 +817,7 @@ export class AuthController {
                 const { error: insertTokenError } = await supabase
                     .from('ml_tokens')
                     .insert({
-                        owner_id: authData.user.id, // ID do novo cliente
+                        owner_id: authUser.id, // ID do novo cliente
                         reunioes,
                         anuncios,
                         pesquisa_mercado: pesquisaMercado,
