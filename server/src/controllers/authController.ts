@@ -834,6 +834,34 @@ export class AuthController {
                 }
             }
 
+            // Definir tier da subscription conforme o tipo de usuário:
+            // - cliente e cliente_white_label (gestão) → full
+            // - outros (funcionario, etc.) → free
+            const subscriptionTier =
+                (normalizedRole === 'cliente' || normalizedRole === 'cliente_white_label')
+                    ? 'full'
+                    : 'free';
+
+            console.log(`Creating subscription for new user ${authUser.id} with tier: ${subscriptionTier}`);
+            try {
+                const { error: subInsertError } = await supabase
+                    .from('subscriptions' as any)
+                    .upsert({
+                        user_id: authUser.id,
+                        tier: subscriptionTier,
+                        status: 'active',
+                        updated_at: new Date().toISOString()
+                    }, { onConflict: 'user_id' });
+
+                if (subInsertError) {
+                    console.error("Error creating subscription for employee/client:", subInsertError);
+                } else {
+                    console.log(`Subscription criada com sucesso: user=${authUser.id}, tier=${subscriptionTier}`);
+                }
+            } catch (subErr) {
+                console.error("Unexpected error creating subscription:", subErr);
+            }
+
             // Atualizar contagem de licenças se for aluno white label
             if (userRoleData.role === 'aluno_white_label' && licenseData) {
                 await supabase
