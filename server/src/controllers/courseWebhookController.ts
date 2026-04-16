@@ -64,87 +64,83 @@ export class CourseWebhookController {
                  return res.status(400).json({ error: "E-mail inválido após limpeza: " + finalEmail });
             }
 
-            // 3. Verificar se o usuário já existe
-            const { data: users, error: listError } = await supabase.auth.admin.listUsers();
-            if (listError) {
-                console.error("[CourseWebhook] Erro ao listar usuários:", listError);
-                return res.status(500).json({ error: "Erro na listagem de usuários do sistema" });
-            }
-
-            const existingUser = (users.users as any[]).find(u => u.email === finalEmail);
-
-            if (existingUser) {
-                console.log(`[CourseWebhook] Usuário ${finalEmail} já existe. Garantindo Role de Aluno...`);
-                // Somente garante a role de aluno_white_label se não tiver.
-                const { data: roleData } = await supabase.from("user_roles").select("role").eq("user_id", existingUser.id).maybeSingle();
-                
-                if (!roleData || roleData.role !== 'aluno_white_label') {
-                    // Impede overwrite se for admin, mas de resto garante acesso vip.
-                    if (roleData?.role !== 'admin' && roleData?.role !== 'funcionario') {
-                        await supabase.from("user_roles").upsert({
-                            user_id: existingUser.id,
-                            role: 'aluno_white_label',
-                            user_name: finalName,
-                            phone: finalPhone,
-                            created_at: finalDateStr || new Date().toISOString()
-                        });
-                        console.log(`[CourseWebhook] Fez upgrade/upsert na role para aluno_white_label (${finalEmail})`);
-                    }
-                }
-                
-                return res.json({ message: "Usuário já existe e possui permissões garantidas." });
-            }
-
-            // 4. Usuário Novo - Criar no Supabase Auth com senha randômica
-            // Gera 12 caracteres hex (0-9, a-f) seguros
+            // 3. Garantir que o usuário exista no Auth (Criar ou Recuperar)
+            let userId: string | null = null;
             const generatedPassword = crypto.randomBytes(6).toString("hex");
 
+            // Tenta criar
             const { data: authData, error: authError } = await supabase.auth.admin.createUser({
                 email: finalEmail,
                 password: generatedPassword,
-                email_confirm: true, // Já vem confirmado do checkout da plataforma
+                email_confirm: true,
             });
 
-            if (authError || !authData.user) {
-                console.error("[CourseWebhook] Erro criando usuário no Auth Supabase:", authError);
-                return res.status(500).json({ error: "Falha ao criar usuário na base de dados Auth." });
+            if (authError) {
+                // Se já existe, buscamos o ID
+                if (authError.message.includes("already registered") || authError.message.includes("already exists")) {
+                    console.log(`[CourseWebhook] Usuário ${finalEmail} já existe. Recuperando ID...`);
+                    const { data: listData } = await supabase.auth.admin.listUsers();
+                    const existingUser = listData?.users?.find(u => u.email === finalEmail);
+                    
+                    if (existingUser) {
+                        userId = existingUser.id;
+                        // Opcional: Atualizar a senha para a nova gerada ou manter a antiga
+                        await supabase.auth.admin.updateUserById(userId, { password: generatedPassword });
+                    } else {
+                        console.error("[CourseWebhook] Erro crítico: Usuário existe mas não foi encontrado na listagem.");
+                        return res.status(500).json({ error: "Erro ao localizar usuário existente." });
+                    }
+                } else {
+                    console.error("[CourseWebhook] Erro no createUser:", authError);
+                    return res.status(500).json({ error: "Falha ao criar usuário na base Auth." });
+                }
+            } else {
+                userId = authData.user?.id || null;
             }
 
-            const userId = authData.user.id;
+            if (!userId) {
+                return res.status(500).json({ error: "Não foi possível determinar o ID do usuário." });
+            }
 
-            // 5. Inserir Role de Aluno White Label
+            // 4. Inserir/Atualizar Role de Aluno White Label (UPSERT)
             const { error: roleError } = await supabase
                 .from("user_roles")
-                .insert({
+                .upsert({
                     user_id: userId,
                     role: 'aluno_white_label',
-                    user_name: finalName,
+                    user_name: finalName || finalEmail.split('@')[0], // Garante que não seja null
                     phone: finalPhone,
-                    created_at: finalDateStr || new Date().toISOString()
-                });
+                    created_at: finalDateStr || new Date().toISOString(),
+                    last_status_change_at: new Date().toISOString()
+                }, { onConflict: 'user_id' });
 
             if (roleError) {
-                console.error("[CourseWebhook] Erro criando role:", roleError);
-                return res.status(500).json({ error: "Falha ao associar a role do usuário após criar o auth." });
+                console.error("[CourseWebhook] Erro no upsert da role:", roleError);
+                return res.status(500).json({ error: "Falha ao associar a role do usuário." });
             }
 
-            // 6. Criar assinatura FREE (Padrão para liberar o acesso inicial ao sistema antes de comprar assinaturas)
+            // 5. Criar/Atualizar assinatura FREE (UPSERT)
             await supabase
                 .from("subscriptions")
-                .insert({
+                .upsert({
                     user_id: userId,
                     tier: 'free',
-                    status: 'active'
-                });
+                    status: 'active',
+                    updated_at: new Date().toISOString()
+                }, { onConflict: 'user_id' });
 
-            // 7. Enviar E-mail com Acesso
-            await EmailService.sendCourseStudentWelcomeEmail(finalEmail, finalName, generatedPassword);
+            // 6. Enviar E-mail com Acesso
+            try {
+                await EmailService.sendCourseStudentWelcomeEmail(finalEmail, finalName || finalEmail.split('@')[0], generatedPassword);
+            } catch (emailErr) {
+                console.error("[CourseWebhook] Erro ao enviar e-mail de boas-vindas:", emailErr);
+            }
 
-            logSystemEvent("info", `Acesso Aluno Vip gerado e E-mail enviado pelo Webhook do Curso: ${finalEmail}`);
+            logSystemEvent("info", `Acesso Aluno Vip processado pelo Webhook do Curso: ${finalEmail}`);
 
             return res.json({
                 success: true,
-                message: "Aluno Vip cadastrado com sucesso. E-mail de credenciais disparado!"
+                message: "Aluno Vip processado com sucesso!"
             });
 
         } catch (error: any) {

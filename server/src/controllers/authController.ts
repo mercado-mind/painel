@@ -332,7 +332,7 @@ export class AuthController {
                 .upsert({
                     user_id: userId,
                     role: 'cliente_saas',
-                    user_name: name,
+                    user_name: name || email.split('@')[0], // Fallback para prefixo do email
                     phone: phone,
                     updated_at: new Date().toISOString()
                 }, { onConflict: 'user_id' });
@@ -788,7 +788,7 @@ export class AuthController {
             const roleInsertData: any = {
                 user_id: authUser.id,
                 role: normalizedRole,
-                user_name: userName || null,
+                user_name: userName || email.split('@')[0], // Fallback para prefixo do email
             };
 
             if ((normalizedRole === 'cliente' || normalizedRole === 'cliente_white_label') && linkedOwnerId) {
