@@ -36,9 +36,9 @@ export const useMLAccounts = (enabled: boolean = true) => {
       return data;
     },
     enabled,
-    staleTime: 5 * 60 * 1000, // 5 minutos de cache
-    gcTime: 10 * 60 * 1000,
+    staleTime: 30 * 1000, // 30 segundos — necessário para detectar conexão recém-feita
+    gcTime: 5 * 60 * 1000,
     retry: 1,
-    refetchOnWindowFocus: false,
+    refetchOnWindowFocus: true, // Ao voltar ao painel após OAuth, refaz a query automaticamente
   });
 };

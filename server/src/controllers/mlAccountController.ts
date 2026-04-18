@@ -69,22 +69,25 @@ export class MLAccountController {
 
             
 
-            // 3. Buscar informações adicionais de roles
+            const isStaff = roleData && ['admin', 'funcionario', 'aluno_white_label'].includes(roleData.role);
+
+            // 3. Buscar informações adicionais de roles (apenas para staff)
             const { data: clientRoles } = await supabase
                 .from('user_roles')
                 .select('user_id, linked_owner_id, is_active, market_research_extra_access, role')
                 .in('role', ['cliente', 'cliente_saas', 'cliente_white_label']);
 
-            const { data: authUsers } = await supabase.auth.admin.listUsers({
-                perPage: 1000
-            });
+            // Buscar emails via admin somente quando temos permissão (staff)
+            let authUsers: any = null;
+            if (isStaff) {
+                const { data } = await supabase.auth.admin.listUsers({ perPage: 1000 });
+                authUsers = data;
+            }
 
             const finalAccounts = (accounts || []).map((acc: any) => {
-                // Find roles: match by user_id preferably, then linked_owner_id
-                const roleData = clientRoles?.find(r => r.user_id === acc.owner_id || r.linked_owner_id === acc.owner_id);
-                const authUser = (roleData && authUsers?.users) ? (authUsers.users as any[]).find(u => u.id === roleData.user_id) : null;
+                const roleInfo = clientRoles?.find(r => r.user_id === acc.owner_id || r.linked_owner_id === acc.owner_id);
+                const authUser = (roleInfo && authUsers?.users) ? (authUsers.users as any[]).find((u: any) => u.id === roleInfo.user_id) : null;
 
-                // Limpar ml_user_data para conter apenas o básico
                 const mlUserData = acc.ml_user_data ? {
                     nickname: acc.ml_user_data.nickname,
                     first_name: acc.ml_user_data.first_name,
@@ -99,9 +102,9 @@ export class MLAccountController {
                     tax_rate: acc.tax_rate,
                     ml_user_data: mlUserData,
                     auth_email: authUser?.email || acc.ml_user_data?.email || null,
-                    is_active: roleData?.is_active ?? true,
-                    market_research_extra_access: roleData?.market_research_extra_access ?? false,
-                    role: roleData?.role || (acc.owner_id === acc.ml_user_id ? 'cliente_saas' : 'cliente'), // Fallback de role
+                    is_active: roleInfo?.is_active ?? true,
+                    market_research_extra_access: roleInfo?.market_research_extra_access ?? false,
+                    role: roleInfo?.role || 'cliente',
                     health_threshold: acc.health_threshold,
                     experience_threshold: acc.experience_threshold,
                     low_stock_threshold: acc.low_stock_threshold,
@@ -114,7 +117,6 @@ export class MLAccountController {
                     format_contrat: acc.format_contrat,
                     data_inicio: acc.data_inicio,
                     data_conclusao: acc.data_conclusao,
-                    extra_cost: acc.extra_cost,
                     refresh_fail_count: acc.refresh_fail_count || 0
                 };
             });
@@ -123,9 +125,15 @@ export class MLAccountController {
                 accounts: finalAccounts
             });
 
-        } catch (error: unknown) {
-            console.error("Erro ao buscar contas ML:", error);
-            return res.status(500).json({ error: "Erro ao buscar contas vinculadas" });
+        } catch (error: any) {
+            console.error("[MLAccounts] Erro ao buscar contas ML:", {
+                message: error?.message,
+                code: error?.code,
+                details: error?.details,
+                hint: error?.hint,
+                stack: error?.stack
+            });
+            return res.status(500).json({ error: "Erro ao buscar contas vinculadas", details: error?.message });
         }
     }
 

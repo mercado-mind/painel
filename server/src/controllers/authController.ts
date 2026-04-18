@@ -326,16 +326,16 @@ export class AuthController {
             const userId = authData.user.id;
             logSystemEvent('info', `Cadastro concluído: ${email}`, { user_id: userId });
 
-            // 3. Criar role de cliente_saas
-            // IMPORTANTE: Criamos a ROLE primeiro por ser a tabela principal de perfil que usamos
+            // 3. Criar ou atualizar role de cliente_saas (usando upsert para evitar erros se já existir)
             const { error: roleError } = await supabase
                 .from("user_roles")
-                .insert({
+                .upsert({
                     user_id: userId,
                     role: 'cliente_saas',
-                    user_name: name,
-                    phone: phone
-                });
+                    user_name: name || email.split('@')[0], // Fallback para prefixo do email
+                    phone: phone,
+                    updated_at: new Date().toISOString()
+                }, { onConflict: 'user_id' });
 
             if (roleError) {
                 console.error("Register Role error:", roleError);
@@ -351,14 +351,15 @@ export class AuthController {
             // Para resolver o erro imediato sem mudar o banco, vamos tentar inserir em 'users' se falhar em 'subscriptions'
             
             try {
-                // Tentativa de garantir que a entrada em 'subscriptions' funcione
+                // Tentativa de garantir que a entrada em 'subscriptions' funcione (Upsert para evitar duplicidade)
                 const { error: subError } = await supabase
                     .from("subscriptions")
-                    .insert({
+                    .upsert({
                         user_id: userId,
                         tier: 'free',
-                        status: 'active'
-                    });
+                        status: 'active',
+                        updated_at: new Date().toISOString()
+                    }, { onConflict: 'user_id' });
 
                 if (subError) {
                     console.error("Register Subscription error:", subError);
@@ -734,23 +735,47 @@ export class AuthController {
             console.log("Creating employee user:", email);
 
             // Create user in Supabase Auth
-            const { data: authData, error: authError } = await supabase.auth.admin.createUser({
+            let authData: any = await supabase.auth.admin.createUser({
                 email,
                 password,
                 email_confirm: true,
             });
 
-            if (authError) {
-                console.error("Auth error:", authError);
-                return res.status(400).json({ error: authError.message });
+            if (authData.error) {
+                // Se o usuário já existir, vamos tentar atualizar a senha dele em vez de dar erro
+                // Isso resolve o problema de tentativas que falharam no meio do caminho
+                if (authData.error.message.includes("already registered") || authData.error.message.includes("already exists")) {
+                    console.log("[CreateEmployee] Usuário já registrado, tentando recuperar ID e atualizar senha...");
+                    const { data: listUsers } = await supabase.auth.admin.listUsers();
+                    const existingUser = listUsers?.users?.find((u: any) => u.email === email);
+                    
+                    if (existingUser) {
+                        console.log(`[CreateEmployee] Usuário encontrado: ${existingUser.id}. Atualizando senha.`);
+                        const { data: updateData, error: updateError } = await supabase.auth.admin.updateUserById(
+                            existingUser.id,
+                            { password }
+                        );
+                        if (updateError) {
+                            return res.status(400).json({ error: "Usuário já existe e não foi possível atualizar sua senha: " + updateError.message });
+                        }
+                        authData = { data: { user: existingUser }, error: null };
+                    } else {
+                        return res.status(400).json({ error: authData.error.message });
+                    }
+                } else {
+                    console.error("Auth error:", authData.error);
+                    return res.status(400).json({ error: authData.error.message });
+                }
+            }
+            
+            const authUser = authData.data?.user;
+
+            if (!authUser) {
+                return res.status(500).json({ error: "Erro ao criar ou recuperar usuário" });
             }
 
-            if (!authData.user) {
-                return res.status(500).json({ error: "Erro ao criar usuário" });
-            }
-
-            console.log("User created successfully:", authData.user.id);
-            logSystemEvent('info', `Cadastro concluído: ${email}`, { user_id: authData.user.id });
+            console.log("User ready (new or recovered):", authUser.id);
+            logSystemEvent('info', `Cadastro/Recuperação concluído: ${email}`, { user_id: authUser.id });
 
             // Enviar e-mail de Boas-vindas
             try {
@@ -761,9 +786,9 @@ export class AuthController {
 
             // Prepare role data
             const roleInsertData: any = {
-                user_id: authData.user.id,
+                user_id: authUser.id,
                 role: normalizedRole,
-                user_name: userName || null,
+                user_name: userName || email.split('@')[0], // Fallback para prefixo do email
             };
 
             if ((normalizedRole === 'cliente' || normalizedRole === 'cliente_white_label') && linkedOwnerId) {
@@ -771,15 +796,15 @@ export class AuthController {
                 console.log("Linking cliente/cliente_white_label to owner:", linkedOwnerId);
             }
 
-            // Insert role in user_roles table (using upsert to prevent unique constraint errors)
+            // Insert role in user_roles table (using upsert with onConflict to prevent unique constraint errors)
             const { data: roleData, error: roleError } = await supabase
                 .from("user_roles")
-                .upsert(roleInsertData)
+                .upsert(roleInsertData, { onConflict: 'user_id' })
                 .select();
 
             if (roleError) {
                 console.error("Role insertion error:", JSON.stringify(roleError));
-                await supabase.auth.admin.deleteUser(authData.user.id);
+                // Não deletamos mais o usuário aqui para permitir que o admin tente novamente e o upsert resolva
                 return res.status(500).json({
                     error: "Erro ao atribuir função ao usuário",
                     details: roleError.message
@@ -792,7 +817,7 @@ export class AuthController {
                 const { error: insertTokenError } = await supabase
                     .from('ml_tokens')
                     .insert({
-                        owner_id: authData.user.id, // ID do novo cliente
+                        owner_id: authUser.id, // ID do novo cliente
                         reunioes,
                         anuncios,
                         pesquisa_mercado: pesquisaMercado,
@@ -809,6 +834,34 @@ export class AuthController {
                 }
             }
 
+            // Definir tier da subscription conforme o tipo de usuário:
+            // - cliente e cliente_white_label (gestão) → full
+            // - outros (funcionario, etc.) → free
+            const subscriptionTier =
+                (normalizedRole === 'cliente' || normalizedRole === 'cliente_white_label')
+                    ? 'full'
+                    : 'free';
+
+            console.log(`Creating subscription for new user ${authUser.id} with tier: ${subscriptionTier}`);
+            try {
+                const { error: subInsertError } = await supabase
+                    .from('subscriptions' as any)
+                    .upsert({
+                        user_id: authUser.id,
+                        tier: subscriptionTier,
+                        status: 'active',
+                        updated_at: new Date().toISOString()
+                    }, { onConflict: 'user_id' });
+
+                if (subInsertError) {
+                    console.error("Error creating subscription for employee/client:", subInsertError);
+                } else {
+                    console.log(`Subscription criada com sucesso: user=${authUser.id}, tier=${subscriptionTier}`);
+                }
+            } catch (subErr) {
+                console.error("Unexpected error creating subscription:", subErr);
+            }
+
             // Atualizar contagem de licenças se for aluno white label
             if (userRoleData.role === 'aluno_white_label' && licenseData) {
                 await supabase
@@ -820,7 +873,7 @@ export class AuthController {
             return res.json({
                 success: true,
                 message: `${normalizedRole === 'cliente' ? 'Cliente' : 'Funcionário'} cadastrado com sucesso`,
-                user_id: authData.user.id,
+                user_id: authUser.id,
                 role_assigned: true
             });
 
@@ -982,6 +1035,7 @@ export class AuthController {
                 low_stock_threshold,
                 is_robot_active,
                 extra_cost,
+                password,
                 contract_value
             } = req.body;
 
@@ -1104,16 +1158,20 @@ export class AuthController {
                 }
             }
 
-            // Update auth email if provided
-            if (roleData && email !== undefined) {
-                const { error: emailError } = await supabase.auth.admin.updateUserById(
+            // Update auth email/password if provided
+            if (roleData && (email !== undefined || password !== undefined)) {
+                const updates: any = {};
+                if (email !== undefined) updates.email = email;
+                if (password !== undefined) updates.password = password;
+
+                const { error: authUpdateError } = await supabase.auth.admin.updateUserById(
                     roleData.user_id,
-                    { email }
+                    updates
                 );
 
-                if (emailError) {
-                    console.error("Error updating email:", emailError);
-                    throw emailError;
+                if (authUpdateError) {
+                    console.error("Error updating auth user:", authUpdateError);
+                    // Não travamos o fluxo por isso, mas logamos
                 }
             }
 
