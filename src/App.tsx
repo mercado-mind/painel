@@ -91,7 +91,7 @@ const App = () => (
               <Route path="/settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
               <Route path="/support" element={<ProtectedRoute><Support /></ProtectedRoute>} />
               <Route path="/checkout" element={<ProtectedRoute><Checkout /></ProtectedRoute>} />
-              <Route path="/checkout-licenca" element={<ProtectedRoute><LicenseCheckout /></ProtectedRoute>} />
+              <Route path="/checkout-licenca" element={<ProtectedRoute allowedRoles={["admin", "aluno_white_label"]}><LicenseCheckout /></ProtectedRoute>} />
 
               <Route path="*" element={<NotFound />} />
             </Routes>

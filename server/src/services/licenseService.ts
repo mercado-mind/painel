@@ -28,17 +28,29 @@ export class LicenseService {
         }
 
         if (!data) {
-            // Cria o registro inicial sincronizado caso não exista
-            const { data: newData } = await supabase
-                .from("white_label_licenses")
-                .insert({
-                    owner_id: userId,
-                    total_slots: 0,
-                    used_slots: actualUsed
-                })
-                .select("*")
+            // Verifica o papel do usuário antes de criar o registro
+            const { data: roleData } = await supabase
+                .from('user_roles')
+                .select('role')
+                .eq('user_id', userId)
                 .single();
-            return newData || { total_slots: 0, used_slots: actualUsed };
+
+            // Só cria registro para alunos White Label
+            if (roleData?.role === 'aluno_white_label') {
+                const { data: newData } = await supabase
+                    .from("white_label_licenses")
+                    .insert({
+                        owner_id: userId,
+                        total_slots: 0,
+                        used_slots: actualUsed
+                    })
+                    .select("*")
+                    .single();
+                return newData || { total_slots: 0, used_slots: actualUsed };
+            }
+
+            // Para outros usuários, retorna apenas o objeto padrão sem salvar no banco
+            return { total_slots: 0, used_slots: 0 };
         } else if (data.used_slots !== actualUsed) {
             // Sincroniza se houver alguma divergência
             await supabase
