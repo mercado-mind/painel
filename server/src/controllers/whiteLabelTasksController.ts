@@ -192,4 +192,45 @@ export class WhiteLabelTasksController {
       return res.status(500).json({ error: error.message || "Erro ao excluir tarefa" });
     }
   }
+
+  /**
+   * POST /api/white-label-tasks/upload
+   * Processa o upload de um único arquivo para o bucket white-label-tasks
+   */
+  async uploadFile(req: AuthenticatedRequest, res: Response) {
+    try {
+      const user = req.user;
+      if (!user) return res.status(401).json({ error: "Unauthorized" });
+
+      const file = req.file;
+      if (!file) {
+        return res.status(400).json({ error: "Nenhum arquivo enviado." });
+      }
+
+      // Gerar caminho único
+      const fileExt = file.originalname.split('.').pop();
+      const fileName = `${Math.random().toString(36).substring(2)}-${Date.now()}.${fileExt}`;
+      const filePath = `tasks/${fileName}`;
+
+      const { error } = await supabase.storage
+        .from('white-label-tasks')
+        .upload(filePath, file.buffer, {
+          contentType: file.mimetype,
+          upsert: false
+        });
+
+      if (error) throw error;
+
+      // Retornamos a URL interna (proxy) para ocultar o ID do Supabase
+      const internalUrl = `/api/white-label-tasks/assets/${filePath}`;
+
+      return res.json({ 
+        message: "Arquivo enviado com sucesso.", 
+        url: internalUrl 
+      });
+    } catch (error: any) {
+      console.error("[WhiteLabelTasksController] Erro no upload:", error);
+      return res.status(500).json({ error: error.message || "Erro ao processar upload do arquivo" });
+    }
+  }
 }

@@ -1,4 +1,4 @@
-﻿import { useState } from "react";
+import { useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -16,7 +16,13 @@ interface WhiteLabelTaskDetailsDialogProps {
 }
 
 const getProxyUrl = (url: string) => {
-  if (typeof url === 'string' && url.includes('white-label-tasks')) {
+  if (typeof url !== 'string') return url;
+  
+  // Se já for uma URL de proxy, não faz nada
+  if (url.toLowerCase().startsWith('/api/white-label-tasks/assets/')) return url;
+
+  // Se for uma URL original do Supabase, converte para proxy
+  if (url.includes('white-label-tasks')) {
     const parts = url.split('white-label-tasks/');
     if (parts.length > 1) {
       return `/api/white-label-tasks/assets/${parts[1]}`;
@@ -87,7 +93,13 @@ export function WhiteLabelTaskDetailsDialog({
                   if (key === 'form_id' || key === 'form_title') return null;
 
                   const valueArray = Array.isArray(value) ? value : (value ? [value] : []);
-                  const isUrlArray = valueArray.every(v => typeof v === 'string' && (v.startsWith('http') || v.includes('supabase.co/storage')));
+                  const isUrlArray = valueArray.every(v => 
+                    typeof v === 'string' && (
+                      v.toLowerCase().startsWith('http') || 
+                      v.toLowerCase().includes('supabase.co/storage') || 
+                      v.toLowerCase().startsWith('/api/white-label-tasks/assets/')
+                    )
+                  );
 
                   return (
                     <div key={key} className={cn(

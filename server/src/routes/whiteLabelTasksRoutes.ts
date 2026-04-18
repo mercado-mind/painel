@@ -3,9 +3,15 @@ import { WhiteLabelTasksController } from "../controllers/whiteLabelTasksControl
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { supabase } from "../config/supabase";
 import axios from "axios";
+import multer from "multer";
 
 const router = Router();
 const controller = new WhiteLabelTasksController();
+
+// Configuração de upload local com limite de 5MB
+const upload = multer({
+  limits: { fileSize: 5 * 1024 * 1024 }
+});
 
 /**
  * GET /api/white-label-tasks/assets/*
@@ -35,6 +41,12 @@ router.get("/assets/*", async (req: any, res) => {
 
 // Todas as rotas de tarefas operacionais requerem autenticação
 router.use(authenticateUser);
+
+/**
+ * POST /api/white-label-tasks/upload
+ * Endpoint para upload de arquivos via backend (evita RLS do Supabase e limita tamanho)
+ */
+router.post("/upload", upload.single("file"), (req, res) => controller.uploadFile(req as AuthenticatedRequest, res));
 
 /**
  * GET /api/white-label-tasks
