@@ -893,13 +893,14 @@ export class AuthController {
             const { data: adminCheck } = await supabase.from('user_roles').select('role').eq('user_id', user.id).single();
             if (adminCheck?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
 
-            // Busca usuários, assinaturas e contagens globais
-            const [usersRes, subsRes, listingsCount, pricingCount, errorsCount] = await Promise.all([
+            // Busca usuários, assinaturas, dados de autenticação e contagens globais
+            const [usersRes, subsRes, listingsCount, pricingCount, errorsCount, authUsersRes] = await Promise.all([
                 supabase.from('user_roles').select('*').order('created_at', { ascending: false }),
                 supabase.from('subscriptions' as any).select('*'),
                 supabase.from('ml_listings').select('id', { count: 'exact', head: true }),
                 supabase.from('item_pricing').select('id', { count: 'exact', head: true }),
-                supabase.from('system_logs').select('id', { count: 'exact', head: true }).eq('level', 'error')
+                supabase.from('system_logs').select('id', { count: 'exact', head: true }).eq('level', 'error'),
+                supabase.auth.admin.listUsers({ perPage: 1000 })
             ]);
 
             if (usersRes.error) throw usersRes.error;
@@ -911,22 +912,28 @@ export class AuthController {
             console.log(`[DashboardStats] Listings Count: ${listingsCount.count}, Sample Item:`, sampleListing?.[0] || 'NONE');
 
             const subscriptions = subsRes.data || [];
+            const authUsers = authUsersRes.data?.users || [];
             
-            // Mapeia usuários com seus respectivos tiers
-            const usersWithTiers = usersRes.data.map(u => {
+            // Mapeia usuários com seus respectivos tiers e e-mails do Auth
+            const usersWithTiers = (usersRes.data || []).map(u => {
                 const sub = subscriptions.find((s: any) => s.user_id === u.user_id);
+                const authUser = authUsers.find((au: any) => au.id === u.user_id);
                 return {
                     ...u,
+                    email: authUser?.email || u.email || '---',
                     tier: sub?.tier || 'free',
                     status_pagamento: sub?.status || 'inactive'
                 };
             });
 
-            // Gerar estatísticas para o dashboard
+            // Gerar estatísticas para o dashboard (Mapeamento solicitado pelo usuário)
             const stats = {
                 totalUsers: usersWithTiers.length,
+                gestaoClients: usersWithTiers.filter(u => u.role === 'cliente').length,
+                alunos: usersWithTiers.filter(u => u.role === 'aluno_white_label').length,
+                clienteAluno: usersWithTiers.filter(u => u.role === 'cliente_white_label').length,
                 saasClients: usersWithTiers.filter(u => u.role === 'cliente_saas').length,
-                activeUsers: usersWithTiers.filter(u => u.is_active !== false).length,
+                staffUsers: usersWithTiers.filter(u => u.role === 'funcionario').length,
                 totalListings: listingsCount.count || 0,
                 totalPriced: pricingCount.count || 0,
                 totalErrors: errorsCount.count || 0

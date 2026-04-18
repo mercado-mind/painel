@@ -1,4 +1,4 @@
-﻿import { useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { apiPost, apiRequest, apiGet, apiPut, apiDelete } from "@/lib/api";
@@ -105,6 +105,7 @@ export default function Admin() {
           name: u.user_name || u.name || "Sem Nome",
           email: u.email || "---",
           role: u.role,
+          phone: u.phone || u.whatsapp || "---",
           is_active: u.is_active !== false,
           created_at: u.created_at,
           tier: u.tier || 'free'
@@ -174,9 +175,22 @@ export default function Admin() {
   });
 
   const getRoleBadge = (role: string) => {
-    if (role === 'admin') return <Badge variant="destructive" className="text-[10px] font-bold uppercase">Admin</Badge>;
-    if (role === 'funcionario') return <Badge variant="secondary" className="text-[10px] font-bold uppercase">Staff</Badge>;
-    return <Badge variant="outline" className="text-[10px] font-bold uppercase border-blue-200 text-blue-700 bg-blue-50">Cliente</Badge>;
+    switch (role) {
+      case 'admin':
+        return <Badge variant="destructive" className="text-[10px] font-bold uppercase">Admin</Badge>;
+      case 'funcionario':
+        return <Badge variant="secondary" className="text-[10px] font-bold uppercase">Funcionários</Badge>;
+      case 'aluno_white_label':
+        return <Badge className="text-[10px] font-bold uppercase bg-purple-100 text-purple-700 border-purple-200">Alunos</Badge>;
+      case 'cliente_white_label':
+        return <Badge className="text-[10px] font-bold uppercase bg-indigo-100 text-indigo-700 border-indigo-200">Clientes | Aluno</Badge>;
+      case 'cliente_saas':
+        return <Badge className="text-[10px] font-bold uppercase bg-blue-100 text-blue-700 border-blue-200">Clientes SaaS</Badge>;
+      case 'cliente':
+        return <Badge className="text-[10px] font-bold uppercase bg-emerald-100 text-emerald-700 border-emerald-200">Clientes Gestão</Badge>;
+      default:
+        return <Badge variant="outline" className="text-[10px] font-bold uppercase border-slate-200 text-slate-500 bg-slate-50">{role}</Badge>;
+    }
   };
 
   const getTierBadge = (tier: string) => {
@@ -219,17 +233,24 @@ export default function Admin() {
             onChange={(e) => setSearchTerm(e.target.value)}
           />
         </div>
-        <div className="bg-slate-100 p-1 rounded-lg border border-slate-200">
-          {["all", "funcionario", "cliente"].map((tab) => (
+        <div className="bg-slate-100 p-1 rounded-lg border border-slate-200 flex flex-wrap gap-1">
+          {[
+            { id: "all", label: "Todos" },
+            { id: "funcionario", label: "Equipe" },
+            { id: "aluno_white_label", label: "Alunos" },
+            { id: "cliente_white_label", label: "Clie | Aluno" },
+            { id: "cliente_saas", label: "SaaS" },
+            { id: "cliente", label: "Gestão" }
+          ].map((tab) => (
             <Button
-              key={tab}
-              variant={activeTab === tab ? "default" : "ghost"}
+              key={tab.id}
+              variant={activeTab === tab.id ? "default" : "ghost"}
               size="sm"
-              onClick={() => setActiveTab(tab)}
-              className={`text-[11px] uppercase font-bold h-8 px-4 ${activeTab === tab ? "bg-white text-[#124675] shadow-sm hover:bg-white" : "text-slate-500 hover:bg-slate-200"
+              onClick={() => setActiveTab(tab.id)}
+              className={`text-[11px] uppercase font-bold h-8 px-4 ${activeTab === tab.id ? "bg-white text-[#124675] shadow-sm hover:bg-white" : "text-slate-500 hover:bg-slate-200"
                 }`}
             >
-              {tab === "all" ? "Todos" : tab === "funcionario" ? "Equipe" : "Clientes"}
+              {tab.label}
             </Button>
           ))}
         </div>
@@ -274,7 +295,10 @@ export default function Admin() {
                         </div>
                         <div>
                           <p className="font-bold text-slate-800">{user.name || "Sem Nome"}</p>
-                          <p className="text-[11px] text-slate-400 font-medium">{user.email}</p>
+                          <div className="flex flex-col gap-0.5 mt-0.5">
+                            <p className="text-[11px] text-slate-400 font-medium">{user.email}</p>
+                            <p className="text-[11px] text-[#124675] font-bold">{user.phone}</p>
+                          </div>
                         </div>
                       </div>
                     </td>

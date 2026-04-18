@@ -185,9 +185,9 @@ export default function Login() {
 
           {/* Mobile GIF */}
           <div className="block lg:hidden w-full h-full">
-            <img 
-              src="https://mercadomind.com.br/tela-de-login/VENDA-mob.gif" 
-              alt="Mercado Mind Venda" 
+            <img
+              src="https://mercadomind.com.br/tela-de-login/VENDA-mob.gif"
+              alt="Mercado Mind Venda"
               className="auth-gif w-full h-full object-contain object-bottom"
               onLoad={() => setGifLoaded(true)}
             />
@@ -299,7 +299,7 @@ export default function Login() {
                             type="text"
                             value={name}
                             onChange={handleNameChange}
-                            placeholder="Pedro Henrique"
+                            placeholder="John Doe"
                             className="auth-input"
                             required
                           />
@@ -329,7 +329,7 @@ export default function Login() {
                           type="email"
                           value={email}
                           onChange={(e) => setEmail(e.target.value)}
-                          placeholder="exemplo@mercado.com"
+                          placeholder="exemplo@gmail.com"
                           className="auth-input"
                           required
                         />
