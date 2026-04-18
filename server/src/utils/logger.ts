@@ -28,6 +28,7 @@ export async function logSystemEvent(
     const isWhitelistedInfo = 
         message.includes('Cadastro concluído') || 
         message.includes('Senha atualizada') ||
+        message.includes('Hotmart') ||
         message.includes('Novo usuário registrado'); // Mensagem atual de registro
 
     if (!isError && !isWhitelistedInfo) {

@@ -55,6 +55,10 @@ export const faqData: FaqCategory[] = [
       {
         question: "Com qual frequência os dados do painel são atualizados?",
         answer: "Os relatórios de vendas brutas e gerais podem ser puxados em tempo real (via botão de sincronizar). O robô auditor global passa pela sua conta pelo menos 1 a 2 vezes por dia para atualizações de performance densas (Buy Box e Saúde)."
+      },
+      {
+        question: "Conectei minha conta do Mercado Livre, mas o botão de sincronizar não apareceu. O que fazer?",
+        answer: "Às vezes, o navegador pode manter uma versão antiga da página no cache. Se você já autorizou o Mercado Livre e a mensagem de conexão concluída apareceu, mas o painel ainda pede para conectar, basta limpar o cache do seu navegador ou pressionar Ctrl + F5 para forçar a atualização dos dados."
       }
     ]
   },
