@@ -214,7 +214,7 @@ const LandingPage = () => {
                 <span className="text-transparent bg-clip-text bg-gradient-to-r from-primary to-blue-400">Mercado Livre.</span>
               </h1>
 
-              <p className="text-lg md:text-sm text-slate-500 font-medium max-w-xl mx-auto lg:mx-0 leading-relaxed animate-in fade-in slide-in-from-bottom-10 duration-1000">
+              <p className="text-lg md:text-sm text-slate-600 font-medium max-w-xl mx-auto lg:mx-0 leading-relaxed animate-in fade-in slide-in-from-bottom-10 duration-1000">
                 Acompanhe suas métricas, precifique com lucro real e deixe nosso robô monitorar a saúde da sua conta 24 horas por dia.
               </p>
 
@@ -266,7 +266,7 @@ const LandingPage = () => {
             <h2 className="text-primary text-xs font-black uppercase tracking-[0.3em] mb-2 text-center">Incluso no seu Painel</h2>
             <h3 className="text-3xl md:text-5xl font-black tracking-tighter text-slate-900 leading-none">
               O controle total da sua conta <br />
-              <span className="text-slate-400 italic font-medium">na palma da mão.</span>
+              <span className="text-slate-500 italic font-medium">na palma da mão.</span>
             </h3>
           </div>
 
@@ -277,7 +277,7 @@ const LandingPage = () => {
                   {f.icon}
                 </div>
                 <h4 className="text-lg font-black text-slate-900 mb-2 tracking-tight">{f.title}</h4>
-                <p className="text-slate-500 font-medium leading-relaxed text-sm">{f.description}</p>
+                <p className="text-slate-600 font-medium leading-relaxed text-sm">{f.description}</p>
               </div>
             ))}
           </div>
@@ -294,7 +294,7 @@ const LandingPage = () => {
                 Pare de "achar" que tem lucro. <br />
                 <span className="text-primary italic font-medium">Tenha certeza no centavo.</span>
               </h3>
-              <p className="text-slate-500 font-medium text-base md:text-lg leading-relaxed">
+              <p className="text-slate-600 font-medium text-base md:text-lg leading-relaxed">
                 Nossa calculadora oficializa os dados reais logados do ML: taxa da categoria, fixo por unidade e frete. Altere os valores abaixo e veja como a margem reage.
               </p>
             </div>
@@ -432,7 +432,7 @@ const LandingPage = () => {
               Veja como o Mercado Mind <br />
               <span className="text-primary italic font-medium">calcula sua lucratividade.</span>
             </h3>
-            <p className="text-slate-500 font-medium text-sm md:text-lg max-w-2xl mx-auto">
+            <p className="text-slate-600 font-medium text-sm md:text-lg max-w-2xl mx-auto">
               Nossa ferramenta cruza dados oficiais do Mercado Livre com seus custos reais para entregar a margem líquida de cada anúncio em tempo real.
             </p>
           </div>
@@ -486,7 +486,7 @@ const LandingPage = () => {
                 Um robô cuidando da sua conta <br />
                 <span className="text-blue-400 italic">enquanto você dorme.</span>
               </h2>
-              <p className="text-base text-slate-400 font-medium leading-relaxed">
+              <p className="text-base text-slate-300 font-medium leading-relaxed">
                 Nosso robô realiza varreduras contínuas procurando por problemas que fazem você perder vendas ou exposição.
               </p>
 
@@ -502,8 +502,8 @@ const LandingPage = () => {
                       <CheckCircle2 className="h-3 w-3 text-blue-400" />
                     </div>
                     <div>
-                      <h5 className="font-bold text-white text-xs tracking-tight">{item.title}</h5>
-                      <p className="text-slate-500 text-[10px] mt-0.5">{item.desc}</p>
+                      <h4 className="font-bold text-white text-xs tracking-tight">{item.title}</h4>
+                      <p className="text-slate-300 text-[10px] mt-0.5">{item.desc}</p>
                     </div>
                   </div>
                 ))}
@@ -603,7 +603,7 @@ const LandingPage = () => {
               Sua operação blindada <br />
               <span className="text-primary italic font-medium">contra erros silenciosos.</span>
             </h3>
-            <p className="text-slate-500 font-medium text-base md:text-lg max-w-2xl mx-auto">
+            <p className="text-slate-600 font-medium text-base md:text-lg max-w-2xl mx-auto">
               No Mercado Livre, muitos anúncios perdem exposição sem avisar o porquê. Teste clicando no botão abaixo e veja o nível de problemas que nosso sistema caça automaticamente.
             </p>
           </div>

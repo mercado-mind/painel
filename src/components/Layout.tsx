@@ -87,7 +87,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
     }, [loading, role, tier, location.pathname, navigate, isNoSidebarPath]);
 
     if (isNoSidebarPath) {
-        return <>{children}</>;
+        return <main>{children}</main>;
     }
 
     return (
