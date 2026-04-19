@@ -51,17 +51,21 @@ export default function ForgotPassword() {
                             playsInline
                             className="auth-gif w-full h-full object-cover"
                         >
-                            <source src="https://mercadomind.com.br/tela-de-login/VENDA.mp4" type="video/mp4" />
+                            <source src="https://mercadomind.com.br/tela-de-login/tela-login.mp4" type="video/mp4" />
                         </video>
                     </div>
 
-                    {/* Mobile GIF */}
+                    {/* Mobile Video */}
                     <div className="block lg:hidden w-full h-full">
-                        <img 
-                            src="https://mercadomind.com.br/tela-de-login/VENDA-mob.gif" 
-                            alt="Mercado Mind Venda" 
+                        <video
+                            autoPlay
+                            muted
+                            loop
+                            playsInline
                             className="auth-gif w-full h-full object-contain object-bottom"
-                        />
+                        >
+                            <source src="https://mercadomind.com.br/tela-de-login/tela-login-mob.mp4" type="video/mp4" />
+                        </video>
                     </div>
                 </div>
 
@@ -71,13 +75,14 @@ export default function ForgotPassword() {
                         {emailSent ? (
                             <div className="auth-success-wrapper">
                                 <div className="auth-success-icon">
-                                    <CheckCircle2 className="h-12 w-12" style={{ color: '#0c3154' }} />
+                                    <CheckCircle2 className="h-12 w-12" style={{ color: '#0E2C49' }} />
                                 </div>
                                 <div className="auth-card-header" style={{ textAlign: 'center' }}>
                                     <h1 className="auth-title">E-mail Enviado!</h1>
+                                    <h1 className="auth-title">E-mail Enviado!</h1>
                                     <p className="auth-subtitle">
                                         Enviamos as instruções para:<br />
-                                        <span style={{ color: '#0c3154', fontWeight: 'bold' }}>{email}</span>
+                                        <span style={{ color: '#0E2C49', fontWeight: 'bold' }}>{email}</span>
                                     </p>
                                 </div>
                                 <Button className="auth-btn-primary" onClick={() => navigate("/login")}>
@@ -154,7 +159,7 @@ export default function ForgotPassword() {
                     align-items: center;
                     justify-content: center;
                     overflow: hidden;
-                    background-color: #0c3154;
+                    background-color: #0E2C49;
                     border-top-right-radius: 60px;
                     border-bottom-right-radius: 60px;
                     z-index: 11;
@@ -191,7 +196,7 @@ export default function ForgotPassword() {
                         overflow-y: auto;
                         height: auto;
                         min-height: 100vh;
-                        background-color: #0c3154;
+                        background-color: #0E2C49;
                     }
 
                     .auth-video-container {
@@ -280,22 +285,22 @@ export default function ForgotPassword() {
                 }
                 .auth-input:focus {
                     background: #FFFFFF !important;
-                    border-color: #0c3154 !important;
-                    box-shadow: 0 0 0 4px rgba(12, 49, 84, 0.1) !important;
+                    border-color: #0E2C49 !important;
+                    box-shadow: 0 0 0 4px rgba(14, 44, 73, 0.1) !important;
                 }
 
                 .auth-btn-primary {
                     width: 100%; height: 56px !important;
                     border-radius: 14px !important;
                     font-size: 0.9rem !important; font-weight: 700 !important;
-                    background: #0c3154 !important;
+                    background: #0E2C49 !important;
                     border: none !important; color: #fff !important;
-                    box-shadow: 0 10px 20px rgba(12, 49, 84, 0.2) !important;
+                    box-shadow: 0 10px 20px rgba(14, 44, 73, 0.2) !important;
                     transition: all 0.3s !important; cursor: pointer; margin-top: 12px;
                 }
                 .auth-btn-primary:hover:not(:disabled) {
                     transform: translateY(-2px);
-                    box-shadow: 0 15px 30px rgba(12, 49, 84, 0.3) !important;
+                    box-shadow: 0 15px 30px rgba(14, 44, 73, 0.3) !important;
                     filter: brightness(1.1);
                 }
 
@@ -307,7 +312,7 @@ export default function ForgotPassword() {
                 }
 
                 .auth-back-btn { display: flex; align-items: center; gap: 8px; font-size: 0.85rem; color: #6B7280; border: none; background: none; cursor: pointer; margin-bottom: 24px; transition: color 0.2s; }
-                .auth-back-btn:hover { color: #0c3154; }
+                .auth-back-btn:hover { color: #0E2C49; }
 
                 .auth-social-proof { color: #9CA3AF; font-weight: 600; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.1em; }
             `}</style>

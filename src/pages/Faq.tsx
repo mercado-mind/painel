@@ -1,4 +1,4 @@
-﻿import { useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import {
@@ -42,7 +42,7 @@ const Faq = () => {
   const currentCategoryData = faqData.find((c) => c.id === activeCategory);
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] font-sans selection:bg-[#124675] selection:text-white">
+    <div className="min-h-screen bg-[#F8FAFC] font-sans selection:bg-[#0E2C49] selection:text-white">
       {/* 1. Header (Fixo, Branco, com Busca Geral Centralizada) */}
       <nav className="fixed top-0 w-full z-50 bg-white border-b border-slate-200 h-16 flex items-center shadow-sm">
         <div className="container mx-auto px-4 lg:px-6 flex items-center justify-between gap-4 lg:gap-8">
@@ -52,11 +52,11 @@ const Faq = () => {
             <div className="flex items-center gap-3 cursor-pointer" onClick={() => navigate("/")}>
               <img src="/favicon.png" alt="M" className="h-8 w-8 object-contain" />
               <span className="text-xl font-black tracking-tighter text-slate-800 hidden md:block leading-none">
-                MERCADO<span className="text-[#124675]"> MIND</span>
+                MERCADO<span className="text-[#0E2C49]"> MIND</span>
               </span>
             </div>
             <div className="hidden lg:flex items-center gap-2 ml-4 px-3 border-l border-slate-200 cursor-pointer" onClick={() => { setActiveCategory(null); setSearchQuery(""); navigate("/faq"); }}>
-              <span className="text-sm font-bold text-slate-600 hover:text-[#124675] transition-colors">Central de Ajuda</span>
+              <span className="text-sm font-bold text-slate-600 hover:text-[#0E2C49] transition-colors">Central de Ajuda</span>
             </div>
           </div>
 
@@ -67,7 +67,7 @@ const Faq = () => {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Buscar por termo, dúvida ou funcionalidade..." 
-              className="w-full pl-10 h-10 rounded-full bg-slate-50 border-slate-200 focus-visible:ring-2 focus-visible:ring-[#124675]/20 text-sm font-medium transition-all"
+              className="w-full pl-10 h-10 rounded-full bg-slate-50 border-slate-200 focus-visible:ring-2 focus-visible:ring-[#0E2C49]/20 text-sm font-medium transition-all"
             />
           </div>
 
@@ -79,8 +79,8 @@ const Faq = () => {
               </Button>
             ) : (
               <>
-                <Link to="/login" className="hidden lg:block text-sm font-bold text-slate-600 hover:text-[#124675] transition-colors px-4">Entrar</Link>
-                <Button onClick={() => navigate("/login")} className="rounded-full bg-[#124675] hover:bg-[#0c3154] text-white font-bold h-9 shadow-sm">
+                <Link to="/login" className="hidden lg:block text-sm font-bold text-slate-600 hover:text-[#0E2C49] transition-colors px-4">Entrar</Link>
+                <Button onClick={() => navigate("/login")} className="rounded-full bg-[#0E2C49] hover:bg-[#0E2C49] text-white font-bold h-9 shadow-sm">
                   Começar Agora
                 </Button>
               </>
@@ -90,7 +90,7 @@ const Faq = () => {
       </nav>
 
       {/* 2. Banner Block (Azul Sólido Estilo API Docs / Mercado Livre) */}
-      <div className="bg-[#124675] pt-28 pb-32 text-white relative flex items-center justify-center overflow-hidden">
+      <div className="bg-[#0E2C49] pt-28 pb-32 text-white relative flex items-center justify-center overflow-hidden">
         {/* Curvas Radiais no Fundo */}
         <div className="absolute top-0 right-0 w-[600px] h-[600px] bg-blue-500/10 rounded-full blur-[120px] pointer-events-none" />
         <div className="absolute -bottom-20 -left-20 w-[400px] h-[400px] bg-indigo-500/10 rounded-full blur-[100px] pointer-events-none" />
@@ -146,7 +146,7 @@ const Faq = () => {
                       <AccordionTrigger className="hover:no-underline py-5 text-left">
                         <div className="flex flex-col gap-1 items-start">
                           <span className="text-[10px] font-black text-blue-500 uppercase tracking-widest bg-blue-50 px-2 py-0.5 rounded-sm">{item.categoryTitle}</span>
-                          <span className="text-[17px] font-bold text-slate-800 hover:text-[#124675] leading-tight">
+                          <span className="text-[17px] font-bold text-slate-800 hover:text-[#0E2C49] leading-tight">
                             {item.question}
                           </span>
                         </div>
@@ -182,11 +182,11 @@ const Faq = () => {
                 className="group bg-white rounded-2xl p-8 hover:shadow-2xl shadow-lg border border-slate-100 cursor-pointer transition-all duration-300 transform hover:-translate-y-2 flex flex-col min-h-[220px] overflow-hidden relative"
               >
                 {/* Efeito de Coruja / Splash Colorido Padrão ML */}
-                <div className="absolute -top-12 -right-12 w-32 h-32 rounded-full bg-[#124675] opacity-5 group-hover:scale-[2.5] transition-transform duration-700 pointer-events-none" />
-                <div className="absolute top-4 right-4 h-6 w-6 rounded-full bg-[#124675]/10 group-hover:bg-[#124675]/20 pointer-events-none transition-colors duration-300" />
+                <div className="absolute -top-12 -right-12 w-32 h-32 rounded-full bg-[#0E2C49] opacity-5 group-hover:scale-[2.5] transition-transform duration-700 pointer-events-none" />
+                <div className="absolute top-4 right-4 h-6 w-6 rounded-full bg-[#0E2C49]/10 group-hover:bg-[#0E2C49]/20 pointer-events-none transition-colors duration-300" />
                 
                 <div className="flex-1 relative z-10 flex flex-col items-center justify-center text-center">
-                  <div className="h-12 w-12 text-[#124675] group-hover:scale-110 transition-transform duration-300 mb-6">
+                  <div className="h-12 w-12 text-[#0E2C49] group-hover:scale-110 transition-transform duration-300 mb-6">
                     {iconMap[category.iconName]}
                   </div>
                   <h3 className="text-2xl font-black text-slate-800 mb-2 leading-tight px-2">{category.title}</h3>
@@ -214,7 +214,7 @@ const Faq = () => {
                       onClick={() => setActiveCategory(cat.id)}
                       className={`text-left px-4 py-3 rounded-lg text-[15px] transition-all flex items-center justify-between ${
                         activeCategory === cat.id 
-                        ? "bg-blue-50 text-[#124675] font-black border-l-4 border-[#124675]" 
+                        ? "bg-blue-50 text-[#0E2C49] font-black border-l-4 border-[#0E2C49]" 
                         : "text-slate-600 hover:bg-slate-50 hover:text-slate-900 border-l-4 border-transparent font-medium"
                       }`}
                     >
@@ -232,7 +232,7 @@ const Faq = () => {
                      onClick={() => setActiveCategory(cat.id)}
                      className={`shrink-0 px-5 py-2.5 rounded-full text-sm font-bold transition-all whitespace-nowrap ${
                        activeCategory === cat.id 
-                       ? "bg-[#124675] text-white shadow-md shadow-[#1a5c99]/30" 
+                       ? "bg-[#0E2C49] text-white shadow-md shadow-[#1a5c99]/30" 
                        : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                      }`}
                    >
@@ -256,7 +256,7 @@ const Faq = () => {
                       {currentCategoryData.description}
                     </p>
                   </div>
-                  <div className="hidden sm:flex h-16 w-16 bg-[#F8FAFC] text-[#124675] rounded-[1.5rem] items-center justify-center shrink-0 shadow-inner">
+                  <div className="hidden sm:flex h-16 w-16 bg-[#F8FAFC] text-[#0E2C49] rounded-[1.5rem] items-center justify-center shrink-0 shadow-inner">
                     {iconMap[currentCategoryData.iconName]}
                   </div>
                 </div>
@@ -269,7 +269,7 @@ const Faq = () => {
                         value={`cat-item-${idx}`} 
                         className="border-b border-slate-100 group"
                       >
-                        <AccordionTrigger className="hover:no-underline py-6 text-left group-hover:text-[#124675]">
+                        <AccordionTrigger className="hover:no-underline py-6 text-left group-hover:text-[#0E2C49]">
                           <span className="text-[17px] font-bold text-slate-800 leading-tight pr-4 transition-colors">
                             {item.question}
                           </span>

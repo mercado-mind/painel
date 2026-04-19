@@ -228,9 +228,9 @@ const LandingPage = () => {
                   muted
                   loop
                   playsInline
-                  preload="none"
+                  preload="metadata"
                 >
-                  <source src="https://mercadomind.com.br/anuncio-lp/video-geral-desk%20(1).mp4" type="video/mp4" />
+                  <source src="https://mercadomind.com.br/anuncio-lp/video-principal-lp.mp4" type="video/mp4" />
                 </video>
               </div>
 
@@ -242,9 +242,9 @@ const LandingPage = () => {
                   muted
                   loop
                   playsInline
-                  preload="none"
+                  preload="metadata"
                 >
-                  <source src="https://mercadomind.com.br/anuncio-lp/video-geral-mob.mp4" type="video/mp4" />
+                  <source src="https://mercadomind.com.br/anuncio-lp/video-principal-mob-lp.mp4" type="video/mp4" />
                 </video>
               </div>
             </div>
@@ -441,9 +441,9 @@ const LandingPage = () => {
                 muted
                 loop
                 playsInline
-                preload="none"
+                preload="metadata"
               >
-                <source src="https://mercadomind.com.br/anuncio-lp/anuncio-video.mp4" type="video/mp4" />
+                <source src="https://mercadomind.com.br/anuncio-lp/precificando-lp.mp4" type="video/mp4" />
                 Seu navegador não suporta vídeos em HTML5.
               </video>
             </div>
@@ -456,9 +456,9 @@ const LandingPage = () => {
                 muted
                 loop
                 playsInline
-                preload="none"
+                preload="metadata"
               >
-                <source src="https://mercadomind.com.br/anuncio-lp/video-anuncio-mob.mp4" type="video/mp4" />
+                <source src="https://mercadomind.com.br/anuncio-lp/precificar-lp-Mob.mp4" type="video/mp4" />
                 Seu navegador não suporta vídeos em HTML5.
               </video>
             </div>

@@ -179,18 +179,22 @@ export default function Login() {
               onCanPlayThrough={() => setGifLoaded(true)}
               className="auth-gif w-full h-full object-cover"
             >
-              <source src="https://mercadomind.com.br/tela-de-login/VENDA.mp4" type="video/mp4" />
+              <source src="https://mercadomind.com.br/tela-de-login/tela-login.mp4" type="video/mp4" />
             </video>
           </div>
 
-          {/* Mobile GIF */}
+          {/* Mobile Video */}
           <div className="block lg:hidden w-full h-full">
-            <img
-              src="https://mercadomind.com.br/tela-de-login/VENDA-mob.gif"
-              alt="Mercado Mind Venda"
+            <video
+              autoPlay
+              muted
+              loop
+              playsInline
+              onCanPlayThrough={() => setGifLoaded(true)}
               className="auth-gif w-full h-full object-contain object-bottom"
-              onLoad={() => setGifLoaded(true)}
-            />
+            >
+              <source src="https://mercadomind.com.br/tela-de-login/tela-login-mob.mp4" type="video/mp4" />
+            </video>
           </div>
         </div>
 
@@ -402,7 +406,7 @@ export default function Login() {
           align-items: center;
           justify-content: center;
           overflow: hidden;
-          background-color: #0c3154;
+          background-color: #0E2C49;
           border-top-right-radius: 60px;
           border-bottom-right-radius: 60px;
           z-index: 11;
@@ -440,7 +444,7 @@ export default function Login() {
             overflow-y: auto;
             height: auto;
             min-height: 100vh;
-            background-color: #0c3154;
+            background-color: #0E2C49;
           }
 
           .auth-video-container {
