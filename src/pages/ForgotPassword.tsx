@@ -9,6 +9,8 @@ export default function ForgotPassword() {
     const [email, setEmail] = useState("");
     const [loading, setLoading] = useState(false);
     const [emailSent, setEmailSent] = useState(false);
+    const [gifLoaded, setGifLoaded] = useState(false);
+    const [isMobile, setIsMobile] = useState(window.innerWidth < 1024);
     const navigate = useNavigate();
 
     const handleSubmit = async (e: React.FormEvent) => {
@@ -39,24 +41,34 @@ export default function ForgotPassword() {
         }
     };
 
+    useEffect(() => {
+        const handleResize = () => {
+            setIsMobile(window.innerWidth < 1024);
+        };
+        window.addEventListener('resize', handleResize);
+        return () => window.removeEventListener('resize', handleResize);
+    }, []);
+
     return (
         <div className="auth-root">
-                <div className="auth-video-container">
-                    {/* Desktop Video */}
-                    <div className="hidden lg:block w-full h-full">
-                        <video
-                            autoPlay
-                            muted
-                            loop
-                            playsInline
-                            className="auth-gif w-full h-full object-cover"
-                        >
-                            <source src="https://mercadomind.com.br/tela-de-login/tela-login.mp4" type="video/mp4" />
-                        </video>
+            {/* Full Page Loader Section */}
+            {!gifLoaded && (
+                <div className="fixed inset-0 z-[100] bg-[#0E2C49] flex flex-col items-center justify-center space-y-6 animate-pulse">
+                    <img src="/favicon.png" alt="Mercado Mind" className="w-16 h-16 rounded-3xl glow-effect" />
+                    <div className="flex flex-col items-center gap-2">
+                        <Loader2 className="w-8 h-8 text-white animate-spin" />
+                        <span className="text-white/40 text-[10px] font-black uppercase tracking-[4px]">Carregando...</span>
                     </div>
+                    <style>{`
+                        .glow-effect { filter: drop-shadow(0 0 20px rgba(255,255,255,0.2)); }
+                    `}</style>
+                </div>
+            )}
 
-                    {/* Mobile Video */}
-                    <div className="block lg:hidden w-full h-full">
+            {/* Main Content with Fade In */}
+            <div className={`flex flex-col lg:flex-row w-full h-full transition-all duration-1000 ${gifLoaded ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'}`}>
+                <div className="auth-video-container">
+                    {isMobile ? (
                         <video
                             autoPlay
                             muted
@@ -66,7 +78,18 @@ export default function ForgotPassword() {
                         >
                             <source src="https://mercadomind.com.br/tela-de-login/tela-login-mob.mp4" type="video/mp4" />
                         </video>
-                    </div>
+                    ) : (
+                        <video
+                            autoPlay
+                            muted
+                            loop
+                            playsInline
+                            onCanPlayThrough={() => setGifLoaded(true)}
+                            className="auth-gif w-full h-full object-cover"
+                        >
+                            <source src="https://mercadomind.com.br/tela-de-login/tela-login.mp4" type="video/mp4" />
+                        </video>
+                    )}
                 </div>
 
             <div className="auth-form-side">
@@ -316,6 +339,7 @@ export default function ForgotPassword() {
 
                 .auth-social-proof { color: #9CA3AF; font-weight: 600; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.1em; }
             `}</style>
+            </div>
         </div>
     );
 }

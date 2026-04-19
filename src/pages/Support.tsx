@@ -73,8 +73,25 @@ export default function Support() {
 
     const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         if (e.target.files) {
-            const newFiles = Array.from(e.target.files);
-            setFiles(prev => [...prev, ...newFiles]);
+            const selectedFiles = Array.from(e.target.files);
+            const MAX_SIZE = 4.5 * 1024 * 1024; // 4.5MB
+            
+            const validFiles = selectedFiles.filter(file => {
+                if (file.size > MAX_SIZE) {
+                    toast.error(`O arquivo "${file.name}" é muito grande (máximo 4.5MB).`);
+                    return false;
+                }
+                return true;
+            });
+
+            if (validFiles.length > 0) {
+                setFiles(prev => [...prev, ...validFiles]);
+            }
+            
+            // Limpa o input para permitir selecionar o mesmo arquivo novamente se necessário
+            if (fileInputRef.current) {
+                fileInputRef.current.value = "";
+            }
         }
     };
 

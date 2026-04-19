@@ -64,8 +64,8 @@ app.use(cors({
     allowedHeaders: ['Content-Type', 'Authorization', 'x-client-info', 'apikey', 'DNT', 'User-Agent', 'X-Requested-With', 'If-Modified-Since', 'Cache-Control', 'Range', 'ngrok-skip-browser-warning', 'x-extension-api-key'],
     optionsSuccessStatus: 200
 }));
-app.use(express.json({ limit: '50mb' }));
-app.use(express.urlencoded({ limit: '50mb', extended: true }));
+app.use(express.json({ limit: '4.5mb' }));
+app.use(express.urlencoded({ limit: '4.5mb', extended: true }));
 
 // Registrar todas as rotas no roteador principal (SEM o prefixo /api interno)
 mainRouter.use("/auth", authRoutes);

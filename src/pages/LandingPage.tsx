@@ -28,6 +28,7 @@ const LandingPage = () => {
   const { user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
   const [scrolled, setScrolled] = useState(false);
+  const [isMobile, setIsMobile] = useState(window.innerWidth < 1024);
 
   // Robot Simulation State
   const [scanStep, setScanStep] = useState(0);
@@ -52,6 +53,11 @@ const LandingPage = () => {
     };
     window.addEventListener("scroll", handleScroll);
 
+    const handleResize = () => {
+      setIsMobile(window.innerWidth < 1024);
+    };
+    window.addEventListener("resize", handleResize);
+
     // Robot Simulation Loop
     const timer = setInterval(() => {
       setScanProgress(prev => {
@@ -65,6 +71,7 @@ const LandingPage = () => {
 
     return () => {
       window.removeEventListener("scroll", handleScroll);
+      window.removeEventListener("resize", handleResize);
       clearInterval(timer);
     };
   }, [user, authLoading, navigate]);
@@ -219,34 +226,34 @@ const LandingPage = () => {
 
               </div>
             </div>
-
             <div className="flex-1 w-full max-w-full lg:max-w-none relative animate-in fade-in zoom-in duration-1000 flex items-center justify-center">
-              <div className="hidden lg:block relative group w-full scale-110 lg:scale-[1.10] xl:scale-[1.23] lg:origin-right xl:translate-x-6">
-                <video
-                  className="w-full h-auto object-contain transition-transform duration-700 pointer-events-none mix-blend-multiply"
-                  autoPlay
-                  muted
-                  loop
-                  playsInline
-                  preload="metadata"
-                >
-                  <source src="https://mercadomind.com.br/anuncio-lp/video-principal-lp.mp4" type="video/mp4" />
-                </video>
-              </div>
-
-              {/* Mobile Video - Normalized and Increased Size */}
-              <div className="lg:hidden relative group w-full max-w-[540px] scale-110 mt-6 mx-auto">
-                <video
-                  className="w-full h-auto object-contain pointer-events-none mix-blend-multiply"
-                  autoPlay
-                  muted
-                  loop
-                  playsInline
-                  preload="metadata"
-                >
-                  <source src="https://mercadomind.com.br/anuncio-lp/video-principal-mob-lp.mp4" type="video/mp4" />
-                </video>
-              </div>
+              {!isMobile ? (
+                <div className="hidden lg:block relative group w-full scale-110 lg:scale-[1.10] xl:scale-[1.23] lg:origin-right xl:translate-x-6">
+                  <video
+                    className="w-full h-auto object-contain transition-transform duration-700 pointer-events-none mix-blend-multiply"
+                    autoPlay
+                    muted
+                    loop
+                    playsInline
+                    preload="metadata"
+                  >
+                    <source src="https://mercadomind.com.br/anuncio-lp/video-principal-lp.mp4" type="video/mp4" />
+                  </video>
+                </div>
+              ) : (
+                <div className="lg:hidden relative group w-full max-w-[540px] scale-110 mt-6 mx-auto">
+                  <video
+                    className="w-full h-auto object-contain pointer-events-none mix-blend-multiply"
+                    autoPlay
+                    muted
+                    loop
+                    playsInline
+                    preload="metadata"
+                  >
+                    <source src="https://mercadomind.com.br/anuncio-lp/video-principal-mob-lp.mp4" type="video/mp4" />
+                  </video>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -433,35 +440,35 @@ const LandingPage = () => {
           <div className="max-w-5xl mx-auto relative group">
             <div className="absolute -inset-4 bg-primary/5 rounded-[2.5rem] blur-2xl -z-10 group-hover:bg-primary/10 transition-all duration-700" />
 
-            {/* Desktop Video */}
-            <div className="hidden md:block relative aspect-video rounded-[2rem] overflow-hidden bg-slate-900 shadow-2xl shadow-[#12385C]/10 border-[12px] border-white ring-1 ring-slate-200 pointer-events-none">
-              <video
-                className="w-full h-full object-cover"
-                autoPlay
-                muted
-                loop
-                playsInline
-                preload="metadata"
-              >
-                <source src="https://mercadomind.com.br/anuncio-lp/precificando-lp.mp4" type="video/mp4" />
-                Seu navegador não suporta vídeos em HTML5.
-              </video>
-            </div>
-
-            {/* Mobile Video */}
-            <div className="md:hidden relative max-w-sm mx-auto mix-blend-multiply pointer-events-none">
-              <video
-                className="w-full h-auto object-cover"
-                autoPlay
-                muted
-                loop
-                playsInline
-                preload="metadata"
-              >
-                <source src="https://mercadomind.com.br/anuncio-lp/precificar-lp-Mob.mp4" type="video/mp4" />
-                Seu navegador não suporta vídeos em HTML5.
-              </video>
-            </div>
+            {!isMobile ? (
+              <div className="hidden md:block relative aspect-video rounded-[2rem] overflow-hidden bg-slate-900 shadow-2xl shadow-[#12385C]/10 border-[12px] border-white ring-1 ring-slate-200 pointer-events-none">
+                <video
+                  className="w-full h-full object-cover"
+                  autoPlay
+                  muted
+                  loop
+                  playsInline
+                  preload="metadata"
+                >
+                  <source src="https://mercadomind.com.br/anuncio-lp/precificando-lp.mp4" type="video/mp4" />
+                  Seu navegador não suporta vídeos em HTML5.
+                </video>
+              </div>
+            ) : (
+              <div className="md:hidden relative max-w-sm mx-auto mix-blend-multiply pointer-events-none">
+                <video
+                  className="w-full h-auto object-cover"
+                  autoPlay
+                  muted
+                  loop
+                  playsInline
+                  preload="metadata"
+                >
+                  <source src="https://mercadomind.com.br/anuncio-lp/precificar-lp-Mob.mp4" type="video/mp4" />
+                  Seu navegador não suporta vídeos em HTML5.
+                </video>
+              </div>
+            )}
           </div>
         </div>
       </section>

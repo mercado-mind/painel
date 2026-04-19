@@ -18,6 +18,7 @@ export default function Login() {
   const [showPassword, setShowPassword] = useState(false);
   const [gifLoaded, setGifLoaded] = useState(false);
   const [statusText, setStatusText] = useState("Autenticando...");
+  const [isMobile, setIsMobile] = useState(window.innerWidth < 1024);
   const { login } = useAuth();
   const navigate = useNavigate();
 
@@ -45,6 +46,13 @@ export default function Login() {
       }
     };
     checkAuth();
+
+    const handleResize = () => {
+      setIsMobile(window.innerWidth < 1024);
+    };
+
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
   }, [navigate]);
 
   const formatPhone = (value: string) => {
@@ -154,7 +162,7 @@ export default function Login() {
     <div className="auth-root">
       {/* Full Page Loader Section */}
       {!gifLoaded && (
-        <div className="fixed inset-0 z-[100] bg-[#0c3154] flex flex-col items-center justify-center space-y-6 animate-pulse">
+        <div className="fixed inset-0 z-[100] bg-[#0E2C49] flex flex-col items-center justify-center space-y-6 animate-pulse">
           <img src="/favicon.png" alt="Mercado Mind" className="w-16 h-16 rounded-3xl glow-effect" />
           <div className="flex flex-col items-center gap-2">
             <Loader2 className="w-8 h-8 text-white animate-spin" />
@@ -169,22 +177,7 @@ export default function Login() {
       {/* Main Content with Fade In */}
       <div className={`flex flex-col lg:flex-row w-full h-full transition-all duration-1000 ${gifLoaded ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'}`}>
         <div className="auth-video-container">
-          {/* Desktop Video */}
-          <div className="hidden lg:block w-full h-full">
-            <video
-              autoPlay
-              muted
-              loop
-              playsInline
-              onCanPlayThrough={() => setGifLoaded(true)}
-              className="auth-gif w-full h-full object-cover"
-            >
-              <source src="https://mercadomind.com.br/tela-de-login/tela-login.mp4" type="video/mp4" />
-            </video>
-          </div>
-
-          {/* Mobile Video */}
-          <div className="block lg:hidden w-full h-full">
+          {isMobile ? (
             <video
               autoPlay
               muted
@@ -195,7 +188,18 @@ export default function Login() {
             >
               <source src="https://mercadomind.com.br/tela-de-login/tela-login-mob.mp4" type="video/mp4" />
             </video>
-          </div>
+          ) : (
+            <video
+              autoPlay
+              muted
+              loop
+              playsInline
+              onCanPlayThrough={() => setGifLoaded(true)}
+              className="auth-gif w-full h-full object-cover"
+            >
+              <source src="https://mercadomind.com.br/tela-de-login/tela-login.mp4" type="video/mp4" />
+            </video>
+          )}
         </div>
 
         {/* Lado Direito: Formulário */}
