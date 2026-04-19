@@ -53,9 +53,7 @@ export class UserService {
         try {
             const BUCKET = 'white-label-tasks';
             // Listar todos os arquivos na pasta do usuário
-            const { data: files, error } = await supabase.storage.from(BUCKET).list(id, {
-                recursive: true
-            });
+            const { data: files, error } = await supabase.storage.from(BUCKET).list(id);
 
             if (error) throw error;
 

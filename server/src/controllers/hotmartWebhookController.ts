@@ -70,10 +70,11 @@ export class HotmartWebhookController {
 
         try {
             // 1. Verificar se o usuário já existe
-            const { data: listUsers, error: listError } = await supabase.auth.admin.listUsers();
+            const { data, error: listError } = await supabase.auth.admin.listUsers();
             if (listError) throw listError;
             
-            const existingUser = listUsers.users.find(u => u.email === email);
+            const users = data.users as any[];
+            const existingUser = users.find(u => u.email === email);
 
             if (existingUser) {
                 console.log(`[HotmartWebhook] Usuário ${email} já existe. Renovando/Garantindo Role...`);
@@ -154,10 +155,11 @@ export class HotmartWebhookController {
             console.log(`[HotmartWebhook] Buscando usuário para revogação: ${email}`);
 
             // 1. Buscar o usuário pelo e-mail
-            const { data: listUsers, error: listError } = await supabase.auth.admin.listUsers();
+            const { data, error: listError } = await supabase.auth.admin.listUsers();
             if (listError) throw listError;
 
-            const user = listUsers.users.find(u => u.email === email);
+            const users = data.users as any[];
+            const user = users.find(u => u.email === email);
 
             if (!user) {
                 console.warn(`[HotmartWebhook] Usuário ${email} não encontrado no banco.`);

@@ -68,9 +68,9 @@ export function CreateWhiteLabelTaskDialog({ open, onOpenChange, taskToEdit }: C
   const selectedForm = forms?.find(f => f.id === selectedFormId);
 
   const handleFileSelect = (fieldName: string, file: File) => {
-    const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB
+    const MAX_FILE_SIZE = 4.5 * 1024 * 1024; // 4.5MB
     if (file.size > MAX_FILE_SIZE) {
-      toast.error("O arquivo é muito grande. O limite é de 5MB.");
+      toast.error("O arquivo é muito grande. O limite é de 4.5MB.");
       return;
     }
 

@@ -8,9 +8,9 @@ import multer from "multer";
 const router = Router();
 const controller = new WhiteLabelTasksController();
 
-// Configuração de upload local com limite de 5MB
+// Configuração de upload local com limite de 4.5MB (Limite da Vercel)
 const upload = multer({
-  limits: { fileSize: 5 * 1024 * 1024 }
+  limits: { fileSize: 4.5 * 1024 * 1024 }
 });
 
 /**
@@ -46,7 +46,19 @@ router.use(authenticateUser);
  * POST /api/white-label-tasks/upload
  * Endpoint para upload de arquivos via backend (evita RLS do Supabase e limita tamanho)
  */
-router.post("/upload", upload.single("file"), (req, res) => controller.uploadFile(req as AuthenticatedRequest, res));
+router.post("/upload", (req, res, next) => {
+  upload.single("file")(req, res, (err) => {
+    if (err instanceof multer.MulterError) {
+      if (err.code === 'LIMIT_FILE_SIZE') {
+        return res.status(400).json({ error: "O arquivo é muito grande. O limite máximo permitido é de 4.5MB." });
+      }
+      return res.status(400).json({ error: `Erro no upload: ${err.message}` });
+    } else if (err) {
+      return res.status(500).json({ error: "Ocorreu um erro interno ao processar o arquivo." });
+    }
+    next();
+  });
+}, (req, res) => controller.uploadFile(req as AuthenticatedRequest, res));
 
 /**
  * GET /api/white-label-tasks

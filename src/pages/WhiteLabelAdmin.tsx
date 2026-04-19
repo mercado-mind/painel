@@ -1139,7 +1139,7 @@ export default function WhiteLabelAdmin() {
 
                                   const renderValue = () => {
                                     const valueArray = Array.isArray(value) ? value : (value ? String(value).split(',') : []);
-                                    const hasUrls = valueArray.some(v => typeof v === 'string' && (v.startsWith('http') || v.includes('supabase.co/storage')));
+                                    const hasUrls = valueArray.some(v => typeof v === 'string' && (v.toLowerCase().includes('http') || v.toLowerCase().includes('supabase') || v.toLowerCase().includes('white-label-tasks')));
 
                                     if (hasUrls) {
                                       return (
