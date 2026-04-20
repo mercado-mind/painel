@@ -75,8 +75,9 @@ export class MLRobotService {
 
         const { data: accounts, error } = await supabase
             .from('ml_tokens')
-            .select('owner_id, ml_user_id, is_robot_active')
-            .eq('is_robot_active', true);
+            .select('owner_id, ml_user_id, is_robot_active, refresh_fail_count')
+            .eq('is_robot_active', true)
+            .or('refresh_fail_count.is.null,refresh_fail_count.lt.3');
 
         if (error) {
             console.error("[DISPATCHER] Erro ao buscar contas:", error);

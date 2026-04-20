@@ -50,6 +50,11 @@ export class MLTokenService {
         const isExpired = now >= (expiresAt - 5 * 60 * 1000);
 
         if (isExpired) {
+            // Se já falhou 3 vezes, não tentamos renovar automaticamente
+            if ((account.refresh_fail_count || 0) >= 3) {
+                throw new Error("Integração Mercado Livre desconectada por excesso de falhas. Por favor, reconecte sua conta.");
+            }
+
             console.log(`🔄 Token expirado para ${account.owner_id}. Renovando...`);
             const newAccessToken = await this.refreshAccessToken(account);
             return {
@@ -134,6 +139,11 @@ export class MLTokenService {
                         }
                     }
                     throw new Error("Não foi possível recuperar o token renovado por outro worker.");
+                }
+
+                if ((account.refresh_fail_count || 0) >= 3) {
+                    console.warn(`[MLTokenService] 🛑 Abortando renovação para ${account.id}: limite de falhas atingido.`);
+                    throw new Error("Integração Mercado Livre desconectada. Por favor, reconecte sua conta.");
                 }
 
                 console.log(`[MLTokenService] 🔄 Renovando token para ${account.id}...`);
