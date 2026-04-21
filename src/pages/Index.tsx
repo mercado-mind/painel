@@ -941,7 +941,7 @@ const Index = () => {
                                                 ) : (
                                                     <>
                                                         <div className="space-y-4">
-                                                            <Label className="text-sm font-bold uppercase tracking-wider text-slate-700">Passo 5: Imagens e Descrição</Label>
+                                                            <Label className="text-sm font-bold uppercase tracking-wider text-slate-700">Passo 5: Imagens</Label>
                                                             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                                                                 {scratchData.images.map((img, idx) => (
                                                                     <div key={idx} className="relative aspect-square rounded-2xl border bg-white overflow-hidden group">
@@ -1021,16 +1021,6 @@ const Index = () => {
                                                             </div>
                                                         </div>
 
-                                                        <div className="space-y-1 mt-4">
-                                                            <Label className="text-[10px] font-black uppercase text-slate-500">Descrição Textual</Label>
-                                                            <textarea
-                                                                rows={5}
-                                                                value={scratchData.description}
-                                                                onChange={(e) => setScratchData({ ...scratchData, description: e.target.value })}
-                                                                className="w-full p-4 rounded-2xl border border-slate-200 text-xs font-semibold focus:ring-1 focus:ring-primary outline-none"
-                                                                placeholder="Detalhes do produto..."
-                                                            />
-                                                        </div>
 
                                                         <div className="flex flex-col gap-4 mt-4">
                                                             <div className="p-4 bg-slate-50 rounded-2xl border border-slate-100 flex items-center justify-between">
@@ -1120,6 +1110,16 @@ const Index = () => {
                                                                     ))}
                                                                 </div>
                                                             )}
+                                                            <div className="space-y-1 mt-6 pt-6 border-t">
+                                                                <Label className="text-[10px] font-black uppercase text-slate-500">Descrição Textual do Produto</Label>
+                                                                <textarea
+                                                                    rows={5}
+                                                                    value={scratchData.description}
+                                                                    onChange={(e) => setScratchData({ ...scratchData, description: e.target.value })}
+                                                                    className="w-full p-4 rounded-2xl border border-slate-200 text-xs font-semibold focus:ring-1 focus:ring-primary outline-none"
+                                                                    placeholder="Descreva os detalhes do produto que aparecerão em todas as variações..."
+                                                                />
+                                                            </div>
                                                         </div>
 
                                                         <div className="flex gap-2">
