@@ -878,7 +878,7 @@ export class MLListingService {
         const response = await MLApiClient.get(`/categories/${categoryId}/attributes`, {
             headers: { Authorization: `Bearer ${accessToken}` }
         });
-        
+
         // Filtramos atributos proibidos ou read-only para não poluir o front
         const forbidden = ['PARENT_SKU', 'FAMILY_ID', 'PRODUCT_IDENTIFIER', 'HAZMAT_TRANSPORTABILITY'];
         return (response.data || []).filter((attr: any) => {
@@ -900,9 +900,47 @@ export class MLListingService {
         }
     }
 
+    static async getUserSizeGrids(userId: string, owner_id: string, domain_id: string, attributes?: any[]) {
+        const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken(userId, owner_id);
+
+        // Se domain_id parece ser um category_id (ex: MLB3112), resolve o domain real
+        let resolvedDomain = domain_id.replace(/^MLB-/, '');
+        if (/^MLB\d+$/i.test(domain_id) || /^\d+$/.test(domain_id)) {
+            try {
+                const catResp = await MLApiClient.get(`/categories/${domain_id}`, {
+                    headers: { Authorization: `Bearer ${accessToken}` }
+                });
+                const rawDomain: string = catResp.data?.domain_id || domain_id;
+                resolvedDomain = rawDomain; // Mantém o prefixo MLB- se existir
+                console.log(`[MLListingService] domain_id resolvido de ${domain_id} -> ${resolvedDomain}`);
+            } catch (e) {
+                console.warn(`[MLListingService] Nao foi possivel resolver domain para ${domain_id}, usando como está.`);
+            }
+        }
+
+        console.log(`[MLListingService] Buscando tabelas de medidas para o domínio ${resolvedDomain}...`);
+        const payload: any = {
+            domain_id: resolvedDomain,
+            site_id: "MLB",
+            seller_id: Number(mlUserId),
+        };
+        if (attributes && attributes.length > 0) {
+            payload.attributes = attributes;
+        }
+
+        const response = await MLApiClient.post('/catalog/charts/search?offset=0&limit=100', payload, {
+            headers: { Authorization: `Bearer ${accessToken}` }
+        });
+
+        if (response.data && response.data.charts) {
+            return response.data.charts;
+        }
+        return [];
+    }
+
     static async uploadPicture(userId: string, ownerId: string, fileBuffer: Buffer, fileName: string, contentType: string) {
         const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
-        
+
         const form = new FormData();
         form.append('file', fileBuffer, {
             filename: fileName,
@@ -917,13 +955,13 @@ export class MLListingService {
                 Authorization: `Bearer ${accessToken}`
             }
         });
-        
+
         return response.data;
     }
 
     static async createItemFromZero(userId: string, ownerId: string, data: any) {
         const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
-        
+
         let createResp;
         // Extraímos scaling e description_text para não enviar no payload principal do ML
         const { scaling, description_text, ...itemPayload } = data;
@@ -933,6 +971,7 @@ export class MLListingService {
 
         for (let attempt = 0; attempt < 3; attempt++) {
             try {
+                console.log(`[MLListingService] Criando item no ML: ${JSON.stringify(currentPayload, null, 2)}`);
                 createResp = await MLApiClient.post("/items", currentPayload, {
                     headers: { Authorization: `Bearer ${accessToken}` }
                 });
@@ -944,7 +983,7 @@ export class MLListingService {
                 const causes = data.cause || [];
                 const errorMsg = (data.message || "") + (data.error || "");
                 const isInvalidFields = data.message === "body.invalid_fields" || data.error === "body.invalid_fields";
-                
+
                 let corrected = false;
 
                 // 1. Swap title/family_name
@@ -965,7 +1004,7 @@ export class MLListingService {
                 const invalidAttrs = causes.filter((c: any) => c.code?.includes("invalid") || c.message?.includes("not valid")).map((c: any) => {
                     const match = c.message.match(/Attribute \[([A-Z_]+)\]/);
                     return match ? match[1] : null;
-                }).filter(Boolean);
+                }).filter(Boolean).filter((attrId: string) => attrId !== 'SIZE_GRID_ID' && attrId !== 'SIZE_GRID_ROW_ID');
 
                 if (invalidAttrs.length > 0) {
                     console.log(`[MLListingService] Removendo atributos inválidos: ${invalidAttrs.join(", ")}`);
@@ -973,12 +1012,11 @@ export class MLListingService {
                     corrected = true;
                 }
 
-                // 3. Tratar erros de Fashion Grid (Moda)
+                // 3. Fashion Grid: SIZE_GRID_ID ou SIZE_GRID_ROW_ID inválido
+                // Não remove silenciosamente — propaga o erro para o usuário corrigir no front
                 if (errorMsg.includes("fashion_grid") || causes.some((c: any) => c.code?.includes("fashion_grid"))) {
-                    console.log("[MLListingService] Erro de Fashion Grid detectado. Tentando remover atributos de grid para forçar criação offline.");
-                    currentPayload.attributes = currentPayload.attributes.filter((a: any) => a.id !== 'SIZE_GRID_ID' && a.id !== 'SIZE_GRID_ROW_ID');
-                    // Infelizmente grid é obrigatório em moda, mas alguns tipos permitem criação se não enviarmos nada e o sistema for "under_review"
-                    corrected = true; 
+                    console.log("[MLListingService] Erro de Fashion Grid: verifique SIZE_GRID_ID e SIZE_GRID_ROW_ID no passo 4.");
+                    break;
                 }
 
                 if (!corrected) break; // Se não soubermos como corrigir, paramos as tentativas
@@ -986,7 +1024,7 @@ export class MLListingService {
         }
 
         if (lastError) throw lastError;
-        
+
         const newItem = createResp.data;
 
         // 3. Pós-Processo: Descrição

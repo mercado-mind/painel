@@ -156,13 +156,13 @@ export class MLListingController {
                 console.log(`[MLListingController] Criando anúncio (lote): ${options.new_title}`);
                 const result = await MLListingService.duplicateItem(userId, options as any);
                 results.push(result);
-                
+
                 if (result.needs_manual_input) {
-                    return res.json({ 
-                        success: false, 
-                        needs_manual_input: true, 
-                        missing_attributes: result.missing_attributes, 
-                        results_so_far: results 
+                    return res.json({
+                        success: false,
+                        needs_manual_input: true,
+                        missing_attributes: result.missing_attributes,
+                        results_so_far: results
                     });
                 }
             }
@@ -471,7 +471,7 @@ export class MLListingController {
                 .from('ml_tokens')
                 .select('sync_status, sync_progress')
                 .eq('owner_id', owner_id);
-            
+
             if (ml_user_id) {
                 query = query.eq('ml_user_id', ml_user_id);
             }
@@ -521,7 +521,7 @@ export class MLListingController {
             const userId = req.user!.id;
             const { title, owner_id } = req.method === 'POST' ? req.body : req.query;
             if (!title || !owner_id) return res.status(400).json({ error: "Título e owner_id são obrigatórios" });
-            
+
             const result = await MLListingService.predictCategory(userId, owner_id as string, title as string);
             return res.json(result);
         } catch (error: any) {
@@ -537,9 +537,9 @@ export class MLListingController {
         try {
             const userId = req.user!.id;
             const { category_id, owner_id, type } = req.method === 'POST' ? req.body : req.query;
-            
+
             if (!category_id || !owner_id) return res.status(400).json({ error: "category_id e owner_id são obrigatórios" });
-            
+
             if (type === 'grids') {
                 const result = await MLListingService.getCategorySizeGrids(userId, owner_id as string, category_id as string);
                 return res.json(result);
@@ -554,22 +554,39 @@ export class MLListingController {
     }
 
     /**
-     * POST /api/ml/listings/create-zero
+     * POST /api/ml/size-grids
+     * Busca as guias de tamanho criadas pelo próprio vendedor
      */
+    async getUserSizeGrids(req: AuthenticatedRequest, res: Response) {
+        try {
+            const userId = req.user!.id;
+            const { owner_id, domain_id, attributes } = req.method === 'POST' ? req.body : req.query;
+            if (!owner_id || !domain_id) return res.status(400).json({ error: "owner_id e domain_id são obrigatórios" });
+            const result = await MLListingService.getUserSizeGrids(userId, owner_id as string, domain_id as string, attributes);
+            return res.json(result);
+        } catch (error: any) {
+            console.error("[MLListingController] Erro ao buscar guias do usuário:", error.response?.data || error.message);
+            if (error.response?.data?.error === 'filters_validation_error') {
+                return res.status(400).json(error.response.data);
+            }
+            return res.status(500).json({ error: "Erro ao buscar guias de tamanho" });
+        }
+    }
+
     async createItemFromZero(req: AuthenticatedRequest, res: Response) {
         try {
             const userId = req.user!.id;
             const { owner_id, data, scaling } = req.body;
             if (!owner_id || !data) return res.status(400).json({ error: "owner_id e data são obrigatórios" });
-            
+
             // Passamos o scaling dentro do objeto data para simplicidade no service
             const result = await MLListingService.createItemFromZero(userId, owner_id, { ...data, scaling });
             return res.json(result);
         } catch (error: any) {
             console.error("[MLListingController] Erro ao criar anúncio do zero:", error.response?.data || error.message);
-            return res.status(500).json({ 
-                error: (error.response?.data?.message || "Erro ao criar anúncio do zero"), 
-                details: error.response?.data 
+            return res.status(500).json({
+                error: (error.response?.data?.message || "Erro ao criar anúncio do zero"),
+                details: error.response?.data
             });
         }
     }
@@ -587,19 +604,19 @@ export class MLListingController {
             if (!file) return res.status(400).json({ error: "Arquivo não enviado" });
 
             const result = await MLListingService.uploadPicture(
-                userId, 
-                ownerId, 
-                file.buffer, 
-                file.originalname, 
+                userId,
+                ownerId,
+                file.buffer,
+                file.originalname,
                 file.mimetype
             );
 
             return res.json(result);
         } catch (error: any) {
             console.error("[MLListingController] Erro no upload de imagem para ML:", error.response?.data || error.message);
-            return res.status(500).json({ 
-                error: (error.response?.data?.message || "Erro no upload da imagem"), 
-                details: error.response?.data 
+            return res.status(500).json({
+                error: (error.response?.data?.message || "Erro no upload da imagem"),
+                details: error.response?.data
             });
         }
     }
