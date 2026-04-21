@@ -56,6 +56,21 @@ const Index = () => {
     const [sizeGrids, setSizeGrids] = useState<any[]>([]); // grades de tamanho disponíveis
     const [selectedGridId, setSelectedGridId] = useState<string>("");
 
+    // Variations state
+    const hasVariations = categoryAttributes.some((a: any) => a.tags?.allow_variations);
+    const [variationsCards, setVariationsCards] = useState<Array<{
+        id: string; // unique frontend id
+        attributes: Record<string, string>; // e.g. COLOR: "Red"
+        images: Array<{ id: string, url: string, loading?: boolean }>;
+        sizes: Array<{
+            id: string;
+            sizeValue: string; 
+            quantity: string;
+            sku: string;
+            ean: string;
+        }>;
+    }>>([]);
+
     const handleSignOut = async () => {
         await signOut();
         navigate("/login");
@@ -247,21 +262,30 @@ const Index = () => {
                                                         <Label className="text-[10px] font-black text-slate-400">Preço (R$)</Label>
                                                         <Input type="number" placeholder="0,00" value={scratchData.price} onChange={e => setScratchData({ ...scratchData, price: e.target.value })} className="h-12 rounded-xl font-bold" />
                                                     </div>
-                                                    <div className="space-y-1">
-                                                        <Label className="text-[10px] font-black text-slate-400">Estoque</Label>
-                                                        <Input type="number" value={scratchData.available_quantity} onChange={e => setScratchData({ ...scratchData, available_quantity: e.target.value })} className="h-12 rounded-xl font-bold" />
-                                                    </div>
+                                                    {!hasVariations && (
+                                                        <div className="space-y-1">
+                                                            <Label className="text-[10px] font-black text-slate-400">Estoque</Label>
+                                                            <Input type="number" value={scratchData.available_quantity} onChange={e => setScratchData({ ...scratchData, available_quantity: e.target.value })} className="h-12 rounded-xl font-bold" />
+                                                        </div>
+                                                    )}
                                                 </div>
-                                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                                    <div className="space-y-1">
-                                                        <Label className="text-[10px] font-black text-slate-400">SKU de Referência</Label>
-                                                        <Input placeholder="Ex: PROD-01" value={scratchData.sku} onChange={e => setScratchData({ ...scratchData, sku: e.target.value })} className="h-12 rounded-xl font-bold" />
+                                                {!hasVariations && (
+                                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                                        <div className="space-y-1">
+                                                            <Label className="text-[10px] font-black text-slate-400">SKU de Referência</Label>
+                                                            <Input placeholder="Ex: PROD-01" value={scratchData.sku} onChange={e => setScratchData({ ...scratchData, sku: e.target.value })} className="h-12 rounded-xl font-bold" />
+                                                        </div>
+                                                        <div className="space-y-1">
+                                                            <Label className="text-[10px] font-black text-slate-400">GTIN / EAN (Cód. de Barras)</Label>
+                                                            <Input placeholder="789..." value={scratchData.ean} onChange={e => setScratchData({ ...scratchData, ean: e.target.value })} className="h-12 rounded-xl font-bold" />
+                                                        </div>
                                                     </div>
-                                                    <div className="space-y-1">
-                                                        <Label className="text-[10px] font-black text-slate-400">GTIN / EAN (Cód. de Barras)</Label>
-                                                        <Input placeholder="789..." value={scratchData.ean} onChange={e => setScratchData({ ...scratchData, ean: e.target.value })} className="h-12 rounded-xl font-bold" />
+                                                )}
+                                                {hasVariations && (
+                                                    <div className="p-4 bg-blue-50 border border-blue-100 rounded-2xl text-blue-600 text-xs font-medium">
+                                                        Esta categoria permite/exige variações. Estoque, fotos e código de barras serão definidos nos próximos passos por variação específica!
                                                     </div>
-                                                </div>
+                                                )}
 
                                                 <div className="flex gap-2 pt-6">
                                                     <Button variant="ghost" onClick={() => setCreationStep(1)} className="h-12 rounded-xl font-bold">Voltar</Button>
@@ -289,7 +313,7 @@ const Index = () => {
                                                             { id: 'SELLER_PACKAGE_LENGTH', name: 'Comprimento do pacote', value_type: 'number_unit', tags: { required: true }, allowed_units: [{ id: 'cm', name: 'cm' }] },
                                                         ];
 
-                                                        const finalVisible = [...categoryAttributes.filter(a => !SYSTEM_IDS.includes(a.id) && !a.tags?.read_only)];
+                                                        const finalVisible = [...categoryAttributes.filter(a => !SYSTEM_IDS.includes(a.id) && !a.tags?.read_only && !a.tags?.allow_variations)];
                                                         for (const d of DIMENSION_ATTRS) {
                                                             if (!finalVisible.some(a => a.id === d.id)) {
                                                                 finalVisible.push(d);
@@ -411,6 +435,9 @@ const Index = () => {
                                                                 }).catch(() => []);
                                                                 setSizeGrids(Array.isArray(grids) ? grids : []);
                                                                 setSelectedGridId("");
+                                                                if (hasVariations && variationsCards.length === 0) {
+                                                                    setVariationsCards([{ id: Date.now().toString(), attributes: {}, images: [], sizes: [] }]);
+                                                                }
                                                                 setCreationStep(4);
                                                             } finally {
                                                                 setLoadingStepData(false);
@@ -557,7 +584,7 @@ const Index = () => {
                                                             disabled={!selectedGridId && sizeGrids.length > 0}
                                                             onClick={() => setCreationStep(5)}
                                                         >
-                                                            MÍDIA E DESCRIÇÃO
+                                                            {hasVariations ? 'VARIAÇÕES, MÍDIA E DESCRIÇÃO' : 'MÍDIA E DESCRIÇÃO'}
                                                         </Button>
                                                     </div>
                                                 </div>
@@ -565,10 +592,174 @@ const Index = () => {
                                         })()}
                                         {creationStep === 5 && (
                                             <div className="space-y-6 animate-in fade-in slide-in-from-right-4">
-                                                <div className="space-y-4">
-                                                    <Label className="text-sm font-bold uppercase tracking-wider text-slate-700">Passo 5: Imagens e Descrição</Label>
-                                                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                                                        {scratchData.images.map((img, idx) => (
+                                                
+                                                {/* INICIO BLOCO VARIACOES */}
+                                                {hasVariations ? (
+                                                    <div className="space-y-8">
+                                                        <div className="flex items-center justify-between">
+                                                            <div className="space-y-1">
+                                                                <Label className="text-sm font-bold uppercase tracking-wider text-slate-700">Passo 5: Variações (Cores e Tamanhos)</Label>
+                                                                <p className="text-[10px] text-slate-500 font-medium">Crie grupos para cada cor ou estampa. Dentro deles, adicione os tamanhos disponíveis.</p>
+                                                            </div>
+                                                            <Button variant="outline" size="sm" onClick={() => {
+                                                                setVariationsCards([...variationsCards, { id: Date.now().toString(), attributes: {}, images: [], sizes: [] }]);
+                                                            }} className="rounded-xl border-primary text-primary hover:bg-primary/5 font-black uppercase tracking-wider shadow-sm transition-all">+ Novo Bloco (Ex: Cor)</Button>
+                                                        </div>
+                                                        {variationsCards.map((card, cIndex) => (
+                                                            <div key={card.id} className="p-6 border border-slate-200 bg-white rounded-3xl shadow-sm relative space-y-6 overflow-hidden">
+                                                                <div className="absolute top-0 left-0 w-2 h-full bg-primary" />
+                                                                <div className="flex items-center justify-between">
+                                                                    <h3 className="font-black text-slate-800 text-sm flex items-center gap-2">Variação {cIndex + 1}</h3>
+                                                                    {variationsCards.length > 0 && (
+                                                                        <button onClick={() => {
+                                                                            const n = [...variationsCards]; n.splice(cIndex, 1); setVariationsCards(n);
+                                                                        }} className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors"><Trash2 className="h-5 w-5" /></button>
+                                                                    )}
+                                                                </div>
+                                                                
+                                                                {/* Eixos da Variacao */}
+                                                                <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+                                                                    {categoryAttributes.filter(a => a.tags?.allow_variations && a.id !== 'SIZE').map(attr => (
+                                                                        <div key={attr.id} className="space-y-1">
+                                                                            <Label className="text-[10px] font-black uppercase text-slate-500">{attr.name} (obrigatório)</Label>
+                                                                            {attr.values && attr.values.length > 0 ? (
+                                                                                <select
+                                                                                    className="w-full h-11 text-xs rounded-xl bg-slate-50 border border-slate-200 px-3 font-semibold focus:ring-1 focus:ring-primary outline-none"
+                                                                                    value={card.attributes[attr.id] || ""}
+                                                                                    onChange={e => {
+                                                                                        const n = [...variationsCards];
+                                                                                        n[cIndex].attributes[attr.id] = e.target.value;
+                                                                                        setVariationsCards(n);
+                                                                                    }}
+                                                                                >
+                                                                                    <option value="">Selecione a {attr.name.toLowerCase()}...</option>
+                                                                                    {attr.values.map((v: any) => <option key={v.id} value={v.name}>{v.name}</option>)}
+                                                                                </select>
+                                                                            ) : (
+                                                                                <Input
+                                                                                    className="h-11 text-xs rounded-xl bg-slate-50 border-slate-200 font-semibold"
+                                                                                    placeholder={`Ex: ${attr.name}`}
+                                                                                    value={card.attributes[attr.id] || ""}
+                                                                                    onChange={e => {
+                                                                                        const n = [...variationsCards];
+                                                                                        n[cIndex].attributes[attr.id] = e.target.value;
+                                                                                        setVariationsCards(n);
+                                                                                    }}
+                                                                                />
+                                                                            )}
+                                                                        </div>
+                                                                    ))}
+                                                                </div>
+
+                                                                {/* Fotos da Variacao */}
+                                                                <div className="space-y-2 pt-4 border-t border-slate-100">
+                                                                    <Label className="text-[10px] font-black uppercase text-slate-500">Fotos desta Variação</Label>
+                                                                    <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
+                                                                        {card.images.map((img, idx) => (
+                                                                            <div key={idx} className="relative aspect-square rounded-lg border bg-white overflow-hidden group">
+                                                                                {img.loading ? (
+                                                                                    <Loader2 className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 h-5 w-5 animate-spin text-primary" />
+                                                                                ) : (
+                                                                                    <>
+                                                                                        <img src={img.url} className="h-full w-full object-cover" />
+                                                                                        <button onClick={() => {
+                                                                                            const n = [...variationsCards]; n[cIndex].images.splice(idx, 1); setVariationsCards(n);
+                                                                                        }} className="absolute top-1 right-1 p-1 bg-red-500 text-white rounded bg-opacity-80 opacity-0 group-hover:opacity-100"><Trash2 className="h-3 w-3" /></button>
+                                                                                    </>
+                                                                                )}
+                                                                            </div>
+                                                                        ))}
+                                                                        {card.images.length < 10 && (
+                                                                            <div className="relative aspect-square rounded-lg border border-dashed border-slate-300 bg-slate-50 flex flex-col items-center justify-center cursor-pointer hover:bg-slate-100 p-2">
+                                                                                <input type="file" multiple accept="image/*" className="absolute inset-0 opacity-0 cursor-pointer" onChange={async (e) => {
+                                                                                    const files = e.target.files;
+                                                                                    if (!files) return;
+                                                                                    for (let i = 0; i < files.length; i++) {
+                                                                                        const file = files[i];
+                                                                                        const tempUrl = URL.createObjectURL(file);
+                                                                                        setVariationsCards(curr => {
+                                                                                            const n = [...curr];
+                                                                                            n[cIndex].images.push({ id: "", url: tempUrl, loading: true });
+                                                                                            return n;
+                                                                                        });
+                                                                                        try {
+                                                                                            const fd = new FormData(); fd.append('file', file); fd.append('owner_id', selectedOwnerId);
+                                                                                            const res = await apiPostMultipart('/api/ml/pictures/upload', fd);
+                                                                                            if (res?.id) {
+                                                                                                setVariationsCards(curr => {
+                                                                                                    const n = [...curr];
+                                                                                                    const imgRef = n[cIndex].images.find(img => img.url === tempUrl);
+                                                                                                    if (imgRef) { imgRef.id = res.id; imgRef.loading = false; }
+                                                                                                    return n;
+                                                                                                });
+                                                                                            }
+                                                                                        } catch (err) {}
+                                                                                    }
+                                                                                    e.target.value = "";
+                                                                                }} />
+                                                                                <Plus className="h-5 w-5 text-slate-400 mb-1" />
+                                                                                <span className="text-[8px] font-black uppercase text-center text-slate-400 leading-tight">Anexar</span>
+                                                                            </div>
+                                                                        )}
+                                                                    </div>
+                                                                </div>
+
+                                                                {/* Tamanhos da Grid */}
+                                                                <div className="space-y-3 pt-4 border-t border-slate-100">
+                                                                    <div className="flex items-center justify-between">
+                                                                        <Label className="text-[10px] font-black uppercase text-slate-500">Tamanhos Disponíveis</Label>
+                                                                    </div>
+                                                                    {card.sizes.map((sz, sIdx) => (
+                                                                        <div key={sz.id} className="p-4 bg-slate-50 border border-slate-200 rounded-2xl grid grid-cols-2 md:grid-cols-4 gap-4 relative group">
+                                                                            <button onClick={() => {
+                                                                                const n = [...variationsCards]; n[cIndex].sizes.splice(sIdx, 1); setVariationsCards(n);
+                                                                            }} className="absolute top-2 right-2 text-slate-400 hover:text-red-500 transition-colors"><Trash className="h-4 w-4" /></button>
+                                                                            
+                                                                            <div className="space-y-1">
+                                                                                <Label className="text-[9px] font-bold text-slate-400 uppercase">Tamanho da Grid</Label>
+                                                                                <select className="w-full h-10 text-xs rounded-xl bg-white border border-slate-200 px-3 font-bold" value={sz.sizeValue} onChange={e => {
+                                                                                    const n = [...variationsCards];
+                                                                                    const rowId = sizeGrids.find((g:any) => g.id === selectedGridId)?.rows?.find((r:any) => r.attributes?.some((a:any) => a.id === 'SIZE' && a.values?.[0]?.name === e.target.value))?.id;
+                                                                                    n[cIndex].sizes[sIdx].sizeValue = e.target.value;
+                                                                                    if (rowId) n[cIndex].sizes[sIdx].rowId = rowId;
+                                                                                    setVariationsCards(n);
+                                                                                }}>
+                                                                                    <option value="">Selecione...</option>
+                                                                                    {sizeGrids.find((g:any) => g.id === selectedGridId)?.rows?.map((r:any) => {
+                                                                                        const sizeName = r.attributes?.find((a:any) => a.id === 'SIZE')?.values?.[0]?.name;
+                                                                                        return sizeName ? <option key={r.id} value={sizeName}>{sizeName}</option> : null;
+                                                                                    })}
+                                                                                </select>
+                                                                            </div>
+                                                                            <div className="space-y-1">
+                                                                                <Label className="text-[9px] font-bold text-slate-400 uppercase">Estoque *</Label>
+                                                                                <Input type="number" className="h-10 text-xs rounded-xl font-bold bg-white" placeholder="Unid." value={sz.quantity} onChange={e => { const n = [...variationsCards]; n[cIndex].sizes[sIdx].quantity = e.target.value; setVariationsCards(n); }} />
+                                                                            </div>
+                                                                            <div className="space-y-1">
+                                                                                <Label className="text-[9px] font-bold text-slate-400 uppercase">Cód. Univ (GTIN/EAN)</Label>
+                                                                                <Input placeholder="EAN..." className="h-10 text-xs rounded-xl font-bold bg-white" value={sz.ean} onChange={e => { const n = [...variationsCards]; n[cIndex].sizes[sIdx].ean = e.target.value; setVariationsCards(n); }} />
+                                                                            </div>
+                                                                            <div className="space-y-1 pr-6">
+                                                                                <Label className="text-[9px] font-bold text-slate-400 uppercase">SKU (Referência)</Label>
+                                                                                <Input placeholder="PROD-XXX" className="h-10 text-xs rounded-xl font-bold bg-white" value={sz.sku} onChange={e => { const n = [...variationsCards]; n[cIndex].sizes[sIdx].sku = e.target.value; setVariationsCards(n); }} />
+                                                                            </div>
+                                                                        </div>
+                                                                    ))}
+                                                                    {card.sizes.length === 0 && <div className="text-center p-4 border border-dashed rounded-xl border-slate-200 text-slate-400 text-xs font-bold">Nenhum tamanho adicionado.</div>}
+                                                                    <Button variant="outline" size="sm" onClick={() => {
+                                                                        const n = [...variationsCards];
+                                                                        n[cIndex].sizes.push({ id: Date.now().toString(), sizeValue: '', quantity: '1', sku: '', ean: '' });
+                                                                        setVariationsCards(n);
+                                                                    }} className="w-full h-11 rounded-xl border-2 border-dashed border-slate-300 text-slate-500 font-bold hover:bg-slate-50 bg-transparent">+ Adicionar Tamanho</Button>
+                                                                </div>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                ) : (
+                                                    <div className="space-y-4">
+                                                        <Label className="text-sm font-bold uppercase tracking-wider text-slate-700">Passo 5: Imagens e Descrição</Label>
+                                                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                                                            {scratchData.images.map((img, idx) => (
                                                             <div key={idx} className="relative aspect-square rounded-2xl border bg-white overflow-hidden group">
                                                                 {img.loading ? (
                                                                     <div className="absolute inset-0 flex items-center justify-center bg-white/80">
@@ -638,17 +829,19 @@ const Index = () => {
                                                         )}
                                                     </div>
                                                 </div>
-                                                <div className="space-y-1">
-                                                    <Label className="text-[10px] font-black uppercase text-slate-500">Descrição Textual</Label>
-                                                    <textarea
-                                                        rows={5}
-                                                        value={scratchData.description}
-                                                        onChange={(e) => setScratchData({ ...scratchData, description: e.target.value })}
-                                                        className="w-full p-4 rounded-2xl border border-slate-200 text-xs font-semibold focus:ring-1 focus:ring-primary outline-none"
-                                                        placeholder="Detalhes do produto..."
-                                                    />
-                                                </div>
-                                                <div className="flex flex-col gap-4">
+                                            )}
+                                            
+                                            <div className="space-y-1 mt-4">
+                                                <Label className="text-[10px] font-black uppercase text-slate-500">Descrição Textual</Label>
+                                                <textarea
+                                                    rows={5}
+                                                    value={scratchData.description}
+                                                    onChange={(e) => setScratchData({ ...scratchData, description: e.target.value })}
+                                                    className="w-full p-4 rounded-2xl border border-slate-200 text-xs font-semibold focus:ring-1 focus:ring-primary outline-none"
+                                                    placeholder="Detalhes do produto..."
+                                                />
+                                            </div>
+                                            <div className="flex flex-col gap-4 mt-4">
                                                     <div className="p-4 bg-slate-50 rounded-2xl border border-slate-100 flex items-center justify-between">
                                                         <div className="flex items-center gap-3">
                                                             <div className="p-2 bg-primary/10 rounded-xl">
@@ -749,61 +942,94 @@ const Index = () => {
                                 <DialogFooter className="mt-8 border-t pt-6">
                                     <Button variant="ghost" onClick={() => setCreateAdDialogOpen(false)} className="font-bold text-slate-400">Cancelar</Button>
                                     {creationStep === 5 && (
-                                        <Button disabled={isDuplicating || !scratchData.title || !scratchData.price || scratchData.images.length === 0 || (!!manualAttributes['SIZE_GRID_ID'] && !manualAttributes['SIZE_GRID_ROW_ID'])} onClick={async () => {
+                                        <Button 
+                                            disabled={
+                                                isDuplicating || 
+                                                !scratchData.title || 
+                                                !scratchData.price || 
+                                                (hasVariations ? variationsCards.length === 0 || variationsCards.some(c => c.images.length === 0 || c.sizes.length === 0) : scratchData.images.length === 0) || 
+                                                (!hasVariations && !!manualAttributes['SIZE_GRID_ID'] && !manualAttributes['SIZE_GRID_ROW_ID'])
+                                            } 
+                                            onClick={async () => {
                                             setIsDuplicating(true);
                                             try {
+                                                const globalAttributes = Object.entries(manualAttributes)
+                                                    .map(([id, val]: [string, any]) => {
+                                                        const attr = categoryAttributes.find(a => a.id === id);
+                                                        if (attr?.value_type === 'number_unit' || id.includes('PACKAGE_') || val.value_number !== undefined) {
+                                                            const num = Number(val.value_number);
+                                                            if (isNaN(num) || (num === 0 && !id.includes('PACKAGE_'))) return null;
+                                                            let unit = val.value_unit || attr?.default_unit || (id.includes('WEIGHT') ? 'g' : 'cm');
+                                                            return { id, value_name: `${num} ${unit}` };
+                                                        }
+                                                        if (!val.value_id && !val.value_name) return null;
+                                                        return { id, value_id: val.value_id ? String(val.value_id) : undefined, value_name: val.value_name };
+                                                    }).filter(Boolean);
+
+                                                let payloadData: any = {
+                                                    title: scratchData.title,
+                                                    category_id: suggestedCategories.find(c => c.domain_id === scratchData.category_id)?.category_id || scratchData.category_id,
+                                                    price: Number(scratchData.price),
+                                                    condition: scratchData.condition,
+                                                    currency_id: "BRL",
+                                                    listing_type_id: scratchData.listing_type_id,
+                                                    family_name: scratchData.title,
+                                                    description_text: scratchData.description,
+                                                };
+
+                                                if (!hasVariations) {
+                                                    payloadData.available_quantity = Number(scratchData.available_quantity);
+                                                    payloadData.seller_custom_field = scratchData.sku;
+                                                    payloadData.pictures = scratchData.images.filter(i => !i.loading).map(img => ({ id: img.id }));
+                                                    payloadData.attributes = [
+                                                        ...(scratchData.ean ? [{ id: "EAN", value_name: scratchData.ean }] : []),
+                                                        ...globalAttributes.map((a: any) => {
+                                                            if (a.id === 'SIZE' && manualAttributes['SIZE_GRID_ID']) {
+                                                                const selectedGrid = sizeGrids?.find(g => String(g.id) === String(manualAttributes['SIZE_GRID_ID']?.value_id));
+                                                                const sizeAttr = selectedGrid?.rows?.find((r: any) => String(r.id) === String(manualAttributes['SIZE_GRID_ROW_ID']?.value_id))?.attributes?.find((at: any) => at.id === 'SIZE');
+                                                                return { id: "SIZE", value_name: sizeAttr?.values?.[0]?.name || a.value_name };
+                                                            }
+                                                            return a;
+                                                        })
+                                                    ];
+                                                } else {
+                                                    payloadData.attributes = globalAttributes.filter((a: any) => {
+                                                        const ca = categoryAttributes.find(ca => ca.id === a.id);
+                                                        return ca && !ca.tags?.allow_variations && ca.id !== 'SIZE';
+                                                    });
+                                                    
+                                                    payloadData.variations = variationsCards.flatMap(card => {
+                                                        return card.sizes.map(sz => {
+                                                            const comb = categoryAttributes
+                                                                .filter(a => a.tags?.allow_variations && a.id !== 'SIZE')
+                                                                .map(a => ({
+                                                                    id: a.id,
+                                                                    value_name: card.attributes[a.id]
+                                                                })).filter(a => a.value_name);
+                                                            
+                                                            comb.push({ id: 'SIZE', value_name: sz.sizeValue });
+
+                                                            const attrs = [
+                                                                ...(sz.sku ? [{ id: 'SELLER_SKU', value_name: sz.sku }] : []),
+                                                                ...(sz.ean ? [{ id: 'EAN', value_name: sz.ean }] : []),
+                                                                ...(sz.rowId ? [{ id: 'SIZE_GRID_ROW_ID', value_id: sz.rowId }] : []),
+                                                                ...(manualAttributes['SIZE_GRID_ID'] ? [{ id: 'SIZE_GRID_ID', value_id: String(manualAttributes['SIZE_GRID_ID']?.value_id) }] : [])
+                                                            ];
+
+                                                            return {
+                                                                price: Number(scratchData.price),
+                                                                available_quantity: Number(sz.quantity),
+                                                                attribute_combinations: comb,
+                                                                attributes: attrs,
+                                                                picture_ids: card.images.filter(i => !i.loading && i.id).map(i => i.id)
+                                                            };
+                                                        });
+                                                    });
+                                                }
+
                                                 const payload = {
                                                     owner_id: selectedOwnerId,
-                                                    data: {
-                                                        title: scratchData.title,
-                                                        category_id: suggestedCategories.find(c => c.domain_id === scratchData.category_id)?.category_id || scratchData.category_id,
-                                                        price: Number(scratchData.price),
-                                                        available_quantity: Number(scratchData.available_quantity),
-                                                        condition: scratchData.condition,
-                                                        currency_id: "BRL",
-                                                        listing_type_id: scratchData.listing_type_id,
-                                                        family_name: scratchData.title,
-                                                        pictures: scratchData.images.filter(i => !i.loading).map(img => ({ id: img.id })),
-                                                        attributes: [
-                                                            ...(scratchData.ean ? [{ id: "EAN", value_name: scratchData.ean }] : []),
-                                                            ...Object.entries(manualAttributes).map(([id, val]: [string, any]) => {
-                                                                // SIZE_GRID: value_id como string
-                                                                if (id === 'SIZE' && manualAttributes['SIZE_GRID_ID']) return null;
-                                                                if (id === 'SIZE_GRID_ID' || id === 'SIZE_GRID_ROW_ID') {
-                                                                    const gridVal = String(val.value_id || val.value_name || '');
-                                                                    if (!gridVal) return null;
-                                                                    return { id, value_id: gridVal };
-                                                                }
-
-                                                                // number_unit (DIMENSÕES/PESO)
-                                                                const attr = categoryAttributes.find(a => a.id === id);
-                                                                const isNumberUnit = attr?.value_type === 'number_unit' || id.includes('PACKAGE_') || val.value_number !== undefined;
-                                                                
-                                                                if (isNumberUnit) {
-                                                                    const num = Number(val.value_number);
-                                                                    if (isNaN(num) || (num === 0 && !id.includes('PACKAGE_'))) return null;
-                                                                    
-                                                                    // Fallback de unidade se não informada
-                                                                    let unit = val.value_unit || attr?.default_unit || attr?.allowed_units?.[0]?.id;
-                                                                    if (!unit) {
-                                                                        unit = id.includes('WEIGHT') ? 'g' : 'cm';
-                                                                    }
-
-                                                                    return { id, value_name: `${num} ${unit}` };
-                                                                }
-
-                                                                // Outros atributos
-                                                                if (!val.value_id && !val.value_name) return null;
-                                                                return { 
-                                                                    id, 
-                                                                    value_id: val.value_id ? String(val.value_id) : undefined, 
-                                                                    value_name: val.value_name 
-                                                                };
-                                                            }).filter(Boolean)
-                                                        ],
-                                                        description_text: scratchData.description,
-                                                        seller_custom_field: scratchData.sku
-                                                    },
+                                                    data: payloadData,
                                                     scaling: batchQuantity > 1 ? {
                                                         quantity: batchQuantity - 1,
                                                         items: duplicationsData.slice(0, batchQuantity - 1).map(d => ({

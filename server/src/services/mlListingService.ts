@@ -903,15 +903,15 @@ export class MLListingService {
     static async getUserSizeGrids(userId: string, owner_id: string, domain_id: string, attributes?: any[]) {
         const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken(userId, owner_id);
 
-        // Se domain_id parece ser um category_id (ex: MLB3112), resolve o domain real
-        let resolvedDomain = domain_id.replace(/^MLB-/, '');
+        // Garante que o domain_id esteja limpo (sem MLB-) de forma robusta
+        let resolvedDomain = domain_id.trim().replace(/^MLB-/i, '').toUpperCase();
+        
         if (/^MLB\d+$/i.test(domain_id) || /^\d+$/.test(domain_id)) {
             try {
                 const catResp = await MLApiClient.get(`/categories/${domain_id}`, {
                     headers: { Authorization: `Bearer ${accessToken}` }
                 });
-                const rawDomain: string = catResp.data?.domain_id || domain_id;
-                resolvedDomain = rawDomain; // Mantém o prefixo MLB- se existir
+                resolvedDomain = (catResp.data?.domain_id || domain_id).trim().replace(/^MLB-/i, '').toUpperCase();
                 console.log(`[MLListingService] domain_id resolvido de ${domain_id} -> ${resolvedDomain}`);
             } catch (e) {
                 console.warn(`[MLListingService] Nao foi possivel resolver domain para ${domain_id}, usando como está.`);
@@ -963,15 +963,21 @@ export class MLListingService {
         const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
 
         let createResp;
-        // Extraímos scaling e description_text para não enviar no payload principal do ML
         const { scaling, description_text, ...itemPayload } = data;
 
-        let currentPayload = { ...itemPayload };
+        // [1] Início: Força family_name sobre o title na primeira tentativa
+        let currentPayload: any = { ...itemPayload };
+        const initialTitle = currentPayload.title || currentPayload.family_name;
+        if (initialTitle) {
+            currentPayload.family_name = initialTitle;
+            delete currentPayload.title;
+        }
+
         let lastError: any = null;
 
         for (let attempt = 0; attempt < 3; attempt++) {
             try {
-                console.log(`[MLListingService] Criando item no ML: ${JSON.stringify(currentPayload, null, 2)}`);
+                console.log(`[MLListingService] Tentativa ${attempt + 1} - Usando: ${currentPayload.title ? 'title' : 'family_name'}`);
                 createResp = await MLApiClient.post("/items", currentPayload, {
                     headers: { Authorization: `Bearer ${accessToken}` }
                 });
@@ -979,47 +985,42 @@ export class MLListingService {
                 break;
             } catch (err: any) {
                 lastError = err;
-                const data = err.response?.data || {};
-                const causes = data.cause || [];
-                const errorMsg = (data.message || "") + (data.error || "");
-                const isInvalidFields = data.message === "body.invalid_fields" || data.error === "body.invalid_fields";
-
+                const errorData = err.response?.data || {};
+                const causes = errorData.cause || [];
+                const errorBody = JSON.stringify(errorData).toLowerCase();
                 let corrected = false;
 
-                // 1. Swap title/family_name
-                const errorCauseMsg = causes[0]?.message || "";
-                if (errorCauseMsg.includes("family_name") || (isInvalidFields && errorMsg.includes("[title]"))) {
-                    console.log("[MLListingService] Auto-correção: title -> family_name");
-                    currentPayload.family_name = currentPayload.title;
-                    delete (currentPayload as any).title;
+                // [2] Fallback de Nome: SÓ inverte se o erro for explicitly sobre title ou family_name
+                const isNameError = errorBody.includes("title") || errorBody.includes("family_name") || errorData.message?.includes("invalid_fields");
+                if (attempt === 0 && isNameError) {
+                    const toggleValue = currentPayload.family_name || currentPayload.title;
+                    if (currentPayload.family_name) {
+                        currentPayload.title = toggleValue;
+                        delete currentPayload.family_name;
+                    } else {
+                        currentPayload.family_name = toggleValue;
+                        delete currentPayload.title;
+                    }
                     corrected = true;
-                } else if (isInvalidFields && errorMsg.includes("[family_name]")) {
-                    console.log("[MLListingService] Auto-correção: family_name -> title");
-                    currentPayload.title = currentPayload.family_name || (currentPayload as any).title;
-                    delete (currentPayload as any).family_name;
-                    corrected = true;
+                    console.log("[MLListingService] Ajustando campo de nome para fallback...");
                 }
 
-                // 2. Tratar atributos inválidos específicos
-                const invalidAttrs = causes.filter((c: any) => c.code?.includes("invalid") || c.message?.includes("not valid")).map((c: any) => {
-                    const match = c.message.match(/Attribute \[([A-Z_]+)\]/);
-                    return match ? match[1] : null;
-                }).filter(Boolean).filter((attrId: string) => attrId !== 'SIZE_GRID_ID' && attrId !== 'SIZE_GRID_ROW_ID');
+                // [3] Auto-correção de Atributos 
+                if (!corrected) {
+                    const invalidAttrs = causes
+                        .filter((c: any) => c.code?.includes("invalid") || c.message?.includes("not valid"))
+                        .map((c: any) => c.message.match(/Attribute \[([A-Z_]+)\]/)?.[1])
+                        // JAMAIS removemos SIZE ou GRID, pois são obrigatórios.
+                        .filter((id) => id && !['SIZE', 'SIZE_GRID_ID', 'SIZE_GRID_ROW_ID', 'COLOR'].includes(id));
 
-                if (invalidAttrs.length > 0) {
-                    console.log(`[MLListingService] Removendo atributos inválidos: ${invalidAttrs.join(", ")}`);
-                    currentPayload.attributes = currentPayload.attributes.filter((a: any) => !invalidAttrs.includes(a.id));
-                    corrected = true;
+                    if (invalidAttrs.length > 0) {
+                        currentPayload.attributes = currentPayload.attributes.filter((a: any) => !invalidAttrs.includes(a.id));
+                        corrected = true;
+                        console.log(`[MLListingService] Removendo atributos inválidos: ${invalidAttrs.join(", ")}`);
+                    }
                 }
 
-                // 3. Fashion Grid: SIZE_GRID_ID ou SIZE_GRID_ROW_ID inválido
-                // Não remove silenciosamente — propaga o erro para o usuário corrigir no front
-                if (errorMsg.includes("fashion_grid") || causes.some((c: any) => c.code?.includes("fashion_grid"))) {
-                    console.log("[MLListingService] Erro de Fashion Grid: verifique SIZE_GRID_ID e SIZE_GRID_ROW_ID no passo 4.");
-                    break;
-                }
-
-                if (!corrected) break; // Se não soubermos como corrigir, paramos as tentativas
+                if (!corrected) break;
             }
         }
 
