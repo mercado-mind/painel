@@ -70,6 +70,7 @@ router.post("/pictures/upload", upload.single("file"), (req, res) => listingCont
 router.get("/category-attributes", (req, res) => listingController.getCategoryAttributes(req as AuthenticatedRequest, res));
 router.post("/category-attributes", (req, res) => listingController.getCategoryAttributes(req as AuthenticatedRequest, res));
 router.get("/predict-category", (req, res) => listingController.predictCategory(req as AuthenticatedRequest, res));
+router.post("/predict-category", (req, res) => listingController.predictCategory(req as AuthenticatedRequest, res));
 router.get("/listings/details/:itemId", (req, res) => listingController.getItemDetails(req as AuthenticatedRequest, res));
 router.get("/listings/performance/:itemId", (req, res) => listingController.getItemPerformance(req as AuthenticatedRequest, res));
 router.get("/listings/experience/:itemId", (req, res) => listingController.getItemExperience(req as AuthenticatedRequest, res));

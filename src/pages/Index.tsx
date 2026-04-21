@@ -12,7 +12,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { apiPost, apiPostMultipart } from "@/lib/api";
+import { apiGet, apiPost, apiPostMultipart } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 
 const Index = () => {
@@ -194,7 +194,7 @@ const Index = () => {
                                             onClick={async () => {
                                                 setLoadingStepData(true);
                                                 try {
-                                                    const resp = await apiPost('/api/ml/predict-category', { title: scratchData.title, owner_id: selectedOwnerId });
+                                                    const resp = await apiGet('/api/ml/predict-category', { title: scratchData.title, owner_id: selectedOwnerId });
                                                     setSuggestedCategories(resp || []);
                                                     if (resp?.[0]) setScratchData(s => ({...s, category_id: resp[0].category_id}));
                                                 } finally {
@@ -268,20 +268,100 @@ const Index = () => {
                             <div className="space-y-4 animate-in fade-in slide-in-from-right-4">
                                 <Label className="text-sm font-bold uppercase tracking-wider text-slate-700">Passo 3: Detalhes Técnicos</Label>
                                 <div className="max-h-[350px] overflow-y-auto space-y-3 pr-2">
-                                    {categoryAttributes.filter(a => a.tags?.required).map(attr => (
+                                    {(() => {
+                                        // Apenas IDs verdadeiramente internos do sistema ML que o usuário não deve preencher
+                                        const SYSTEM_IDS = [
+                                            'SIZE_GRID_ROW_ID',  // Requer grade interna da ML
+                                            'SELLER_SKU',        // Já é preenchido pelo campo SKU acima
+                                            'FAMILY_ID', 'PARENT_SKU', 'PRODUCT_IDENTIFIER',
+                                            'HAZMAT_TRANSPORTABILITY', 'IS_DANGEROUS_GOOD',
+                                            'IS_TOM_BRAND', 'IS_EMERGING_BRAND', 'IS_HIGHLIGHT_BRAND',
+                                        ];
+                                        const visible = categoryAttributes.filter(a =>
+                                            !SYSTEM_IDS.includes(a.id) &&
+                                            !a.tags?.read_only
+                                        );
+                                        const required = visible.filter(a => a.tags?.required);
+                                        const optional = visible.filter(a => !a.tags?.required);
+                                        return [...required, ...optional];
+                                    })().map(attr => (
                                         <div key={attr.id} className="p-4 bg-slate-50 rounded-2xl border border-slate-100">
-                                            <Label className="text-[10px] font-black uppercase text-slate-500">{attr.name} *</Label>
-                                            <Input 
-                                                className="h-10 text-xs rounded-xl bg-white mt-1 font-bold" 
-                                                value={manualAttributes[attr.id] || ""} 
-                                                onChange={e => setManualAttributes({...manualAttributes, [attr.id]: e.target.value})} 
-                                                placeholder={`Informe o(a) ${attr.name.toLowerCase()}`}
-                                            />
+                                            <Label className="text-[10px] font-black uppercase text-slate-500">
+                                              {attr.name} {attr.tags?.required && "*"}
+                                            </Label>
+                                            
+                                            {attr.values && attr.values.length > 0 ? (
+                                              /* Handle Attributes with Predefined Values (List/Boolean) */
+                                              <select
+                                                className="w-full h-10 text-xs rounded-xl bg-white border border-slate-200 mt-1 font-bold px-3 focus:ring-1 focus:ring-primary outline-none appearance-none"
+                                                value={manualAttributes[attr.id]?.value_id || manualAttributes[attr.id]?.value_name || ""}
+                                                onChange={e => {
+                                                  const selectedVal = e.target.value;
+                                                  const found = attr.values.find((v: any) => v.id === selectedVal || v.name === selectedVal);
+                                                  if (found) {
+                                                    setManualAttributes({
+                                                      ...manualAttributes, 
+                                                      [attr.id]: { value_id: found.id, value_name: found.name }
+                                                    });
+                                                  } else {
+                                                    setManualAttributes({
+                                                      ...manualAttributes, 
+                                                      [attr.id]: { value_name: selectedVal }
+                                                    });
+                                                  }
+                                                }}
+                                              >
+                                                <option value="">Selecione {attr.name.toLowerCase()}...</option>
+                                                {attr.values.map((v: any) => (
+                                                  <option key={v.id} value={v.id}>{v.name}</option>
+                                                ))}
+                                              </select>
+                                            ) : attr.value_type === 'number_unit' ? (
+                                              /* Handle Number with Unit (e.g., Dimensions) */
+                                              <div className="flex gap-2 mt-1">
+                                                <Input 
+                                                  type="number"
+                                                  placeholder="Valor"
+                                                  className="h-10 text-xs rounded-xl bg-white font-bold flex-1"
+                                                  value={manualAttributes[attr.id]?.value_number || ""}
+                                                  onChange={e => setManualAttributes({
+                                                    ...manualAttributes,
+                                                    [attr.id]: { 
+                                                      ...manualAttributes[attr.id],
+                                                      value_number: Number(e.target.value),
+                                                      value_unit: manualAttributes[attr.id]?.value_unit || attr.default_unit || attr.allowed_units?.[0]?.id
+                                                    }
+                                                  })}
+                                                />
+                                                {attr.allowed_units && attr.allowed_units.length > 0 && (
+                                                  <select
+                                                    className="w-24 h-10 text-[10px] rounded-xl bg-white border border-slate-200 font-bold px-2 outline-none"
+                                                    value={manualAttributes[attr.id]?.value_unit || attr.default_unit || attr.allowed_units[0].id}
+                                                    onChange={e => setManualAttributes({
+                                                      ...manualAttributes,
+                                                      [attr.id]: { ...manualAttributes[attr.id], value_unit: e.target.value }
+                                                    })}
+                                                  >
+                                                    {attr.allowed_units.map((u: any) => (
+                                                      <option key={u.id} value={u.id}>{u.name}</option>
+                                                    ))}
+                                                  </select>
+                                                )}
+                                              </div>
+                                            ) : (
+                                              /* Handle Simple String/Number Attributes */
+                                              <Input 
+                                                  className="h-10 text-xs rounded-xl bg-white mt-1 font-bold" 
+                                                  value={manualAttributes[attr.id]?.value_name || ""} 
+                                                  onChange={e => setManualAttributes({...manualAttributes, [attr.id]: { value_name: e.target.value }})} 
+                                                  placeholder={`Informe o(a) ${attr.name.toLowerCase()}`}
+                                              />
+                                            )}
                                         </div>
                                     ))}
-                                    {categoryAttributes.filter(a => a.tags?.required).length === 0 && (
-                                        <div className="text-center p-8 text-slate-400 italic text-xs">A categoria não exige atributos obrigatórios específicos.</div>
-                                    )}
+                                     {categoryAttributes.filter(a => !a.tags?.read_only && !a.tags?.variation_attribute && (a.tags?.required || !a.tags?.hidden)).length === 0 && (
+                                         <div className="text-center p-8 text-slate-400 italic text-xs">A categoria não exige atributos específicos.</div>
+                                     )}
                                 </div>
                                 <div className="flex gap-2 pt-6">
                                     <Button variant="ghost" onClick={() => setCreationStep(2)} className="h-12 rounded-xl font-bold">Voltar</Button>
@@ -492,7 +572,16 @@ const Index = () => {
                                         pictures: scratchData.images.filter(i => !i.loading).map(img => ({ id: img.id })),
                                         attributes: [
                                             ...(scratchData.ean ? [{ id: "EAN", value_name: scratchData.ean }] : []),
-                                            ...Object.entries(manualAttributes).map(([id, value]) => ({ id, value_name: value }))
+                                            ...Object.entries(manualAttributes).map(([id, val]: [string, any]) => {
+                                                const attr = categoryAttributes.find(a => a.id === id);
+                                                if (attr?.value_type === 'number_unit') {
+                                                    return { id, value_number: val.value_number, value_unit: val.value_unit };
+                                                }
+                                                if (val.value_id) {
+                                                    return { id, value_id: val.value_id, value_name: val.value_name };
+                                                }
+                                                return { id, value_name: val.value_name };
+                                            })
                                         ],
                                         description_text: scratchData.description,
                                         seller_custom_field: scratchData.sku

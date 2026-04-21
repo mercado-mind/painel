@@ -519,7 +519,7 @@ export class MLListingController {
     async predictCategory(req: AuthenticatedRequest, res: Response) {
         try {
             const userId = req.user!.id;
-            const { title, owner_id } = req.query;
+            const { title, owner_id } = req.method === 'POST' ? req.body : req.query;
             if (!title || !owner_id) return res.status(400).json({ error: "Título e owner_id são obrigatórios" });
             
             const result = await MLListingService.predictCategory(userId, owner_id as string, title as string);
