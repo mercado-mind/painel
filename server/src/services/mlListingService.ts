@@ -905,7 +905,7 @@ export class MLListingService {
 
         // Garante que o domain_id esteja limpo (sem MLB-) de forma robusta
         let resolvedDomain = domain_id.trim().replace(/^MLB-/i, '').toUpperCase();
-        
+
         if (/^MLB\d+$/i.test(domain_id) || /^\d+$/.test(domain_id)) {
             try {
                 const catResp = await MLApiClient.get(`/categories/${domain_id}`, {
@@ -924,8 +924,25 @@ export class MLListingService {
             site_id: "MLB",
             seller_id: Number(mlUserId),
         };
+
         if (attributes && attributes.length > 0) {
-            payload.attributes = attributes;
+            // SEGUE ESTRITAMENTE O DOC buscar.grid.md (Linha 825)
+            // O endpoint /catalog/charts/search EXIGE o array 'values'
+            payload.attributes = attributes.map((attr: any) => {
+                const val = attr.values?.[0] || {};
+
+                // Monta o objeto de valor conforme o doc
+                const valueObj: any = {};
+                if (val.id || attr.value_id) valueObj.id = String(val.id || attr.value_id);
+                if (val.name || attr.value_name) valueObj.name = val.name || attr.value_name;
+
+                return {
+                    id: attr.id,
+                    values: [valueObj]
+                };
+            }).filter((a: any) => a.values[0].id || a.values[0].name);
+
+            console.log(`[MLListingService] Payload de Busca de Tabela:\n`, JSON.stringify(payload, null, 2));
         }
 
         const response = await MLApiClient.post('/catalog/charts/search?offset=0&limit=100', payload, {
@@ -960,17 +977,111 @@ export class MLListingService {
     }
 
     static async createItemFromZero(userId: string, ownerId: string, data: any) {
-        const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
+        // Buscamos o token e o ID do usuário ML real que será usado
+        const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken(userId, ownerId);
 
+        // 1. Verificar se o usuário é "User Product Seller" (Novo Fluxo)
+        // Buscamos pelo ml_user_id para garantir que pegamos os dados da conta certa
+        const { data: tokenData } = await supabase
+            .from('ml_tokens')
+            .select('ml_user_data')
+            .eq('ml_user_id', mlUserId)
+            .single();
+
+        const tags = (tokenData?.ml_user_data as any)?.tags || [];
+        const isUserProductSeller = tags.includes('user_product_seller');
+        const hasVariations = Array.isArray(data.variations) && data.variations.length > 0;
+
+        console.log(`[MLListingService] Conta ML: ${mlUserId} | Tags: ${JSON.stringify(tags)}`);
+        console.log(`[MLListingService] Identificando fluxo: ${isUserProductSeller ? 'NOVO (UP)' : 'ANTIGO'}. Variações: ${hasVariations}`);
+
+        // --- FLUXO 1: NOVO MODELO (UM POST POR VARIAÇÃO) ---
+        if (isUserProductSeller && hasVariations) {
+            console.log(`[MLListingService] Iniciando publicação no NOVO FLUXO (Loop de itens independentes)`);
+            const familyName = data.title || data.family_name;
+            const results: any[] = [];
+
+            for (const variation of data.variations) {
+                try {
+                    const sku = variation.attributes?.find((a: any) => a.id === 'SELLER_SKU')?.value_name ||
+                        variation.attributes?.find((a: any) => a.id === 'GTIN')?.value_name || 'N/A';
+
+                    console.log(`[MLListingService] Publicando variação SKU: ${sku}`);
+
+                    // Montar Payload Independente (conforme docs/novo.fluxo.subir.anuncio.md)
+                    const itemPayload = {
+                        family_name: familyName,
+                        category_id: data.category_id,
+                        price: variation.price,
+                        available_quantity: variation.available_quantity,
+                        condition: data.condition,
+                        currency_id: data.currency_id,
+                        buying_mode: "buy_it_now",
+                        listing_type_id: data.listing_type_id,
+                        listing_source: data.listing_source,
+                        sale_terms: data.sale_terms,
+                        shipping: data.shipping,
+                        pictures: variation.picture_ids.map((id: string) => ({ id })),
+                        attributes: [
+                            ...(data.attributes || []), // Atributos fixos do Root
+                            ...(variation.attribute_combinations || []), // Atributos de eixo (COLOR, SIZE)
+                            ...(variation.attributes || []) // Atributos específicos (SKU, GTIN, GRID_ID)
+                        ]
+                    };
+
+                    const resp = await MLApiClient.post("/items", itemPayload, {
+                        headers: { Authorization: `Bearer ${accessToken}` }
+                    });
+
+                    const newItem = resp.data;
+
+                    // Descrição (obrigatória em cada item independente)
+                    if (data.description_text) {
+                        await MLApiClient.post(`/items/${newItem.id}/description`, {
+                            plain_text: data.description_text
+                        }, { headers: { Authorization: `Bearer ${accessToken}` } }).catch(() => { });
+                    }
+
+                    // Salvar no Banco Individualmente
+                    await this.persistItemToDb(ownerId, newItem, sku);
+
+                    results.push({
+                        success: true,
+                        item_id: newItem.id,
+                        sku: sku,
+                        permalink: newItem.permalink
+                    });
+
+                } catch (err: any) {
+                    const mlError = err.response?.data || { message: err.message };
+                    console.error(`[MLListingService] Erro na variação:`, mlError);
+                    results.push({
+                        success: false,
+                        error: mlError,
+                        sku: variation.attributes?.find((a: any) => a.id === 'SELLER_SKU')?.value_name
+                    });
+                }
+            }
+
+            return { success: true, mode: 'new_flow', results };
+        }
+
+        // --- FLUXO 2: MODELO ANTIGO OU ITEM SIMPLES ---
         let createResp;
         const { scaling, description_text, ...itemPayload } = data;
 
-        // [1] Início: Força family_name sobre o title na primeira tentativa
         let currentPayload: any = { ...itemPayload };
-        const initialTitle = currentPayload.title || currentPayload.family_name;
-        if (initialTitle) {
-            currentPayload.family_name = initialTitle;
-            delete currentPayload.title;
+
+        if (hasVariations) {
+            const finalTitle = currentPayload.title || currentPayload.family_name;
+            currentPayload.title = finalTitle;
+            delete currentPayload.family_name;
+        } else {
+            const initialTitle = currentPayload.title || currentPayload.family_name;
+            if (initialTitle) {
+                currentPayload.family_name = initialTitle;
+                delete currentPayload.title;
+            }
         }
 
         let lastError: any = null;
@@ -978,6 +1089,11 @@ export class MLListingService {
         for (let attempt = 0; attempt < 3; attempt++) {
             try {
                 console.log(`[MLListingService] Tentativa ${attempt + 1} - Usando: ${currentPayload.title ? 'title' : 'family_name'}`);
+
+                if (attempt === 0) {
+                    console.log(`[MLListingService] Payload Enviado (Fluxo Tradicional):\n`, JSON.stringify(currentPayload, null, 2));
+                }
+
                 createResp = await MLApiClient.post("/items", currentPayload, {
                     headers: { Authorization: `Bearer ${accessToken}` }
                 });
@@ -990,28 +1106,33 @@ export class MLListingService {
                 const errorBody = JSON.stringify(errorData).toLowerCase();
                 let corrected = false;
 
-                // [2] Fallback de Nome: SÓ inverte se o erro for explicitly sobre title ou family_name
-                const isNameError = errorBody.includes("title") || errorBody.includes("family_name") || errorData.message?.includes("invalid_fields");
-                if (attempt === 0 && isNameError) {
-                    const toggleValue = currentPayload.family_name || currentPayload.title;
-                    if (currentPayload.family_name) {
-                        currentPayload.title = toggleValue;
-                        delete currentPayload.family_name;
-                    } else {
-                        currentPayload.family_name = toggleValue;
-                        delete currentPayload.title;
+                if (attempt === 0) {
+                    console.error(`[MLListingService] Detalhe do Erro na Tentativa 1:`, JSON.stringify(errorData, null, 2));
+
+                    if (hasVariations) {
+                        console.error('[MLListingService] Erro com variações detectado no fluxo antigo.');
                     }
-                    corrected = true;
-                    console.log("[MLListingService] Ajustando campo de nome para fallback...");
+
+                    const isNameError = errorBody.includes("title") || errorBody.includes("family_name") || errorData.message?.includes("invalid_fields");
+                    if (isNameError) {
+                        const toggleValue = currentPayload.family_name || currentPayload.title;
+                        if (currentPayload.family_name) {
+                            currentPayload.title = toggleValue;
+                            delete currentPayload.family_name;
+                        } else {
+                            currentPayload.family_name = toggleValue;
+                            delete currentPayload.title;
+                        }
+                        corrected = true;
+                        console.log("[MLListingService] Ajustando campo de nome para fallback simples...");
+                    }
                 }
 
-                // [3] Auto-correção de Atributos 
                 if (!corrected) {
                     const invalidAttrs = causes
                         .filter((c: any) => c.code?.includes("invalid") || c.message?.includes("not valid"))
                         .map((c: any) => c.message.match(/Attribute \[([A-Z_]+)\]/)?.[1])
-                        // JAMAIS removemos SIZE ou GRID, pois são obrigatórios.
-                        .filter((id) => id && !['SIZE', 'SIZE_GRID_ID', 'SIZE_GRID_ROW_ID', 'COLOR'].includes(id));
+                        .filter((id: string) => id && !['SIZE', 'SIZE_GRID_ID', 'SIZE_GRID_ROW_ID', 'COLOR'].includes(id));
 
                     if (invalidAttrs.length > 0) {
                         currentPayload.attributes = currentPayload.attributes.filter((a: any) => !invalidAttrs.includes(a.id));
@@ -1028,41 +1149,18 @@ export class MLListingService {
 
         const newItem = createResp.data;
 
-        // 3. Pós-Processo: Descrição
+        // Pós-Processo: Descrição
         if (data.description_text) {
             await MLApiClient.post(`/items/${newItem.id}/description`, {
                 plain_text: data.description_text
-            }, {
-                headers: { Authorization: `Bearer ${accessToken}` }
-            }).catch(err => console.error("[MLListingService] Erro ao subir descrição:", err.response?.data || err.message));
+            }, { headers: { Authorization: `Bearer ${accessToken}` } }).catch(() => { });
         }
 
-        // 4. Inserir no Banco Local
-        try {
-            const fallbackThumbnail = newItem.pictures?.[0]?.secure_url || newItem.pictures?.[0]?.url || '';
-            const dbItem = {
-                owner_id: ownerId,
-                item_id: newItem.id,
-                title: newItem.title,
-                price: newItem.price,
-                available_quantity: newItem.available_quantity || 0,
-                status: newItem.status,
-                permalink: newItem.permalink,
-                thumbnail: newItem.thumbnail || fallbackThumbnail,
-                catalog_listing: newItem.catalog_listing || false,
-                logistic_type: newItem.shipping?.logistic_type || null,
-                sku: data.seller_custom_field || '',
-                date_created: newItem.date_created || new Date().toISOString(),
-                last_synced_at: new Date().toISOString()
-            };
-            await supabase.from('ml_listings').upsert([dbItem], { onConflict: 'item_id,owner_id' });
-        } catch (e) {
-            console.error("[MLListingService] Erro ao salvar novo item no DB:", e);
-        }
+        // Salvar no Banco Local
+        await this.persistItemToDb(ownerId, newItem, data.seller_custom_field);
 
-        // 5. Scaling (Escala Imediata)
+        // Scaling (Escala Imediata)
         if (data.scaling && data.scaling.quantity > 0) {
-            console.log(`[MLListingService] Iniciando escala imediata para ${data.scaling.quantity} cópias adicionais.`);
             for (let i = 0; i < data.scaling.quantity; i++) {
                 try {
                     const scalingItem = data.scaling.items?.[i] || {};
@@ -1079,6 +1177,33 @@ export class MLListingService {
             }
         }
 
-        return { success: true, item: newItem };
+        return { success: true, item_id: newItem.id, permalink: newItem.permalink };
+    }
+
+    /**
+     * Helper para persistir um item recém criado no banco de dados local
+     */
+    private static async persistItemToDb(ownerId: string, newItem: any, customSku?: string) {
+        try {
+            const fallbackThumbnail = newItem.pictures?.[0]?.secure_url || newItem.pictures?.[0]?.url || '';
+            const dbItem = {
+                owner_id: ownerId,
+                item_id: newItem.id,
+                title: newItem.title,
+                price: newItem.price,
+                available_quantity: newItem.available_quantity || 0,
+                status: newItem.status,
+                permalink: newItem.permalink,
+                thumbnail: newItem.thumbnail || fallbackThumbnail,
+                catalog_listing: newItem.catalog_listing || false,
+                logistic_type: newItem.shipping?.logistic_type || null,
+                sku: customSku || '',
+                date_created: newItem.date_created || new Date().toISOString(),
+                last_synced_at: new Date().toISOString()
+            };
+            await supabase.from('ml_listings').upsert([dbItem], { onConflict: 'item_id,owner_id' });
+        } catch (e) {
+            console.error("[MLListingService] Erro ao salvar novo item no DB:", e);
+        }
     }
 }
