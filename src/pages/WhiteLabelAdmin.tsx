@@ -11,6 +11,7 @@ import {
   Mail,
   Lock,
   Loader2,
+  Copy,
   UserPlus,
   LayoutDashboard,
   Activity,
@@ -43,13 +44,16 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
+import axios from "axios";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
   DialogHeader,
-  DialogTitle
+  DialogTitle,
+  DialogFooter
 } from "@/components/ui/dialog";
+import { cn } from "@/lib/utils";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -64,9 +68,8 @@ import { useToast } from "@/hooks/use-toast";
 import { AnunciosPromocoes } from "@/components/AnunciosPromocoes";
 import { MetricsTab } from "@/components/MetricsTab";
 import { useMLAccounts } from "@/hooks/useMLAccounts";
-import { apiGet, apiPost, apiPut, apiDelete } from "@/lib/api";
+import { apiGet, apiPost, apiPut, apiDelete, apiPostMultipart } from "@/lib/api";
 import { useAccountSelection } from "@/hooks/useAccountSelection";
-import { cn } from "@/lib/utils";
 import {
   Select,
   SelectContent,
@@ -136,6 +139,38 @@ export default function WhiteLabelAdmin() {
   // Date Filtering States
   const [dateFilter, setDateFilter] = useState("30"); // 7, 15, 30, custom, tudo
   const [customRange, setCustomRange] = useState({ start: "", end: "" });
+
+  // Criação de Anúncios Profissional
+  const [createAdDialogOpen, setCreateAdDialogOpen] = useState(false);
+  const [createMode, setCreateMode] = useState<"duplication" | "scratch">("scratch");
+  const [creationStep, setCreationStep] = useState(1);
+  const [selectedAdId, setSelectedAdId] = useState("");
+  const [batchQuantity, setBatchQuantity] = useState(1);
+  const [duplicationsData, setDuplicationsData] = useState([
+    { title: "", longTail: "", sku: "" },
+    { title: "", longTail: "", sku: "" }
+  ]);
+  const [isDuplicating, setIsDuplicating] = useState(false);
+
+  // Scratch Mode Data
+  const [scratchData, setScratchData] = useState({
+    title: "",
+    category_id: "",
+    price: "",
+    available_quantity: "1",
+    condition: "new",
+    listing_type_id: "gold_special",
+    sku: "",
+    ean: "",
+    description: "",
+    images: [] as { id: string, url?: string, loading?: boolean }[]
+  });
+  const [suggestedCategories, setSuggestedCategories] = useState<any[]>([]);
+  const [categoryAttributes, setCategoryAttributes] = useState<any[]>([]);
+  const [sizeGrids, setSizeGrids] = useState<any[]>([]);
+  const [manualAttributes, setManualAttributes] = useState<Record<string, any>>({});
+  const [loadingStepData, setLoadingStepData] = useState(false);
+  const [isLoadingAttributes, setIsLoadingAttributes] = useState(false);
 
   // Helper to check if a date is within selected range
   const isWithinRange = (dateStr: string | null | undefined) => {
@@ -752,20 +787,34 @@ export default function WhiteLabelAdmin() {
             <SectionHeader
               title="Central de Anúncios"
               actions={
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => loadAds(true)}
-                  disabled={loadingAds}
-                  className="font-bold h-9 bg-white border-slate-200 text-slate-700 hover:bg-slate-50 px-4 gap-2 transition-all shadow-sm"
-                >
-                  {loadingAds ? (
-                    <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
-                  ) : (
-                    <RefreshCw className="h-4 w-4" />
+                <div className="flex items-center gap-2">
+                  {(role === "aluno_white_label" || role === "funcionario") && (
+                    <Button
+                      className="bg-primary hover:bg-primary-dark text-white font-bold h-9 px-4 gap-2 shadow-sm transition-all active:scale-95"
+                      onClick={() => {
+                        console.log("Opening Ad Dialog...");
+                        setCreateAdDialogOpen(true);
+                      }}
+                    >
+                      <Plus className="h-4 w-4" />
+                      <span className="hidden sm:inline">Criar Anúncio</span>
+                    </Button>
                   )}
-                  <span>{loadingAds ? "Sincronizando..." : "Sincronizar"}</span>
-                </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => loadAds(true)}
+                    disabled={loadingAds}
+                    className="font-bold h-9 bg-white border-slate-200 text-slate-700 hover:bg-slate-50 px-4 gap-2 transition-all shadow-sm"
+                  >
+                    {loadingAds ? (
+                      <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
+                    ) : (
+                      <RefreshCw className="h-4 w-4" />
+                    )}
+                    <span>{loadingAds ? "Sincronizando..." : "Sincronizar"}</span>
+                  </Button>
+                </div>
               }
             />
 
@@ -1227,6 +1276,735 @@ export default function WhiteLabelAdmin() {
   return (
     <div className="flex-1 flex flex-col min-h-screen bg-slate-50 overflow-hidden">
       {renderContent()}
+
+      <Dialog open={createAdDialogOpen} onOpenChange={setCreateAdDialogOpen}>
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl">
+          <DialogHeader className="border-b pb-4 mb-4">
+            <DialogTitle className="flex items-center gap-2 text-xl font-black text-slate-900">
+              <Zap className="h-6 w-6 text-primary" />
+              Publicação Profissional ML
+            </DialogTitle>
+            <DialogDescription className="font-medium text-slate-500">
+              Crie do zero ou duplique anúncios existentes seguindo o padrão Mercado Livre.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-6 pt-2">
+            {createMode === "duplication" ? (
+              // --- FLOW: DUPLICATION ---
+              <div className="space-y-6">
+                {!selectedAdId ? (
+                  <div className="space-y-4 animate-in fade-in slide-in-from-bottom-4">
+                    <Label className="text-sm font-bold text-slate-700 uppercase tracking-wider">1. Selecione o Anúncio Base</Label>
+                    <Select onValueChange={(val) => {
+                      const ad = (listings as any[]).find(l => (l.id === val || l.ml_id === val));
+                      if (ad) {
+                        setSelectedAdId(val);
+                        setDuplicationsData([{ title: ad.title || "", longTail: "", sku: "" }, { title: ad.title || "", longTail: "", sku: "" }]);
+                      }
+                    }}>
+                      <SelectTrigger className="h-14 border-slate-200 rounded-2xl shadow-sm bg-white text-slate-900 font-bold">
+                        <SelectValue placeholder="Buscar anúncio na conta..." />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {(listings as any[]).length > 0 ? (
+                          (listings as any[]).slice(0, 30).map(ad => (
+                            <SelectItem key={ad.id || ad.ml_id} value={ad.id || ad.ml_id}>
+                              <div className="flex flex-col text-left py-1">
+                                <span className="font-bold text-sm truncate max-w-[400px]">{ad.title}</span>
+                                <span className="text-[10px] text-slate-400 font-medium">{ad.id || ad.ml_id} | R$ {ad.price} | SKU: {ad.sku || 'N/A'}</span>
+                              </div>
+                            </SelectItem>
+                          ))
+                        ) : (
+                          <div className="p-4 text-center text-xs text-muted-foreground italic">Nenhum anúncio encontrado.</div>
+                        )}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ) : (
+                  <div className="space-y-8 animate-in fade-in zoom-in-95 duration-200">
+                    <div className="p-4 bg-primary/5 rounded-3xl border border-primary/10 flex items-center justify-between">
+                      <div className="flex items-center gap-3">
+                        <div className="p-2.5 bg-white rounded-2xl shadow-sm">
+                          <Package className="h-5 w-5 text-primary" />
+                        </div>
+                        <div className="flex flex-col">
+                          <span className="text-[10px] uppercase font-black text-primary/60 tracking-widest">Base Selecionada</span>
+                          <span className="text-sm font-black text-slate-900 truncate max-w-[300px]">{(listings as any[]).find(l => l.id === selectedAdId || l.ml_id === selectedAdId)?.title}</span>
+                        </div>
+                      </div>
+                      <Button variant="ghost" size="sm" onClick={() => setSelectedAdId("")} className="h-8 text-[11px] text-blue-600 hover:text-blue-700 font-black uppercase tracking-tighter">Trocar Anúncio</Button>
+                    </div>
+
+                    <div className="space-y-4">
+                      <Label className="text-sm font-bold text-slate-700 uppercase tracking-wider">2. Quanto deseja multiplicar?</Label>
+                      <div className="grid grid-cols-2 gap-4">
+                        <button 
+                          onClick={() => setBatchQuantity(1)}
+                          className={cn("p-6 rounded-[2rem] border-2 transition-all flex flex-col items-center gap-2 group", batchQuantity === 1 ? "border-primary bg-primary/5 text-primary" : "border-slate-100 bg-slate-50/50 hover:border-slate-300 hover:bg-white")}
+                        >
+                          <div className={cn("p-3 rounded-2xl transition-all", batchQuantity === 1 ? "bg-primary text-white" : "bg-white text-slate-400 group-hover:scale-110")}>
+                            <Zap className="h-6 w-6" />
+                          </div>
+                          <span className="text-2xl font-black leading-none">01</span>
+                          <span className="text-[10px] font-black uppercase tracking-[0.2em] opacity-60">Única Cópia</span>
+                        </button>
+                        <button 
+                          onClick={() => setBatchQuantity(2)}
+                          className={cn("p-6 rounded-[2rem] border-2 transition-all flex flex-col items-center gap-2 group", batchQuantity === 2 ? "border-primary bg-primary/5 text-primary" : "border-slate-100 bg-slate-50/50 hover:border-slate-300 hover:bg-white")}
+                        >
+                          <div className={cn("p-3 rounded-2xl transition-all", batchQuantity === 2 ? "bg-primary text-white" : "bg-white text-slate-400 group-hover:scale-110")}>
+                            <TrendingUp className="h-6 w-6" />
+                          </div>
+                          <span className="text-2xl font-black leading-none">02</span>
+                          <span className="text-[10px] font-black uppercase tracking-[0.2em] opacity-60">Escala de 2</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-4">
+                      <Label className="text-sm font-bold text-slate-700 uppercase tracking-wider">3. Personalização das Cópias</Label>
+                      <div className="space-y-4 max-h-[400px] overflow-y-auto pr-2 custom-scrollbar">
+                        {[...Array(batchQuantity)].map((_, i) => (
+                          <div key={i} className="p-6 border border-slate-100 rounded-[2.5rem] bg-slate-50/30 space-y-5 relative overflow-hidden group">
+                            <div className="absolute top-0 right-0 p-4 opacity-10 group-hover:opacity-20 transition-opacity">
+                              <Zap className="h-20 w-20 text-slate-400" />
+                            </div>
+                            <div className="flex items-center gap-3 border-b border-white/50 pb-4 mb-4">
+                              <div className="w-8 h-8 rounded-2xl bg-slate-900 text-white text-xs flex items-center justify-center font-black shadow-lg">0{i + 1}</div>
+                              <span className="text-xs font-black uppercase text-slate-800 tracking-widest">Metadata da Publicação</span>
+                            </div>
+                            
+                            <div className="space-y-2">
+                              <Label className="text-[10px] font-black uppercase text-slate-500 ml-1 tracking-tighter">Título Estratégico (Máx 60)</Label>
+                              <Input 
+                                value={duplicationsData[i].title}
+                                onChange={(e) => {
+                                  const newData = [...duplicationsData];
+                                  newData[i].title = e.target.value;
+                                  setDuplicationsData(newData);
+                                }}
+                                placeholder="Título chamativo do produto..."
+                                maxLength={60}
+                                className="h-12 rounded-xl text-sm font-bold border-slate-200 bg-white"
+                              />
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-4">
+                              <div className="space-y-2">
+                                <Label className="text-[10px] font-black uppercase text-slate-500 ml-1 tracking-tighter">Calda Longa (Linha/Modelo)</Label>
+                                <Input 
+                                  value={duplicationsData[i].longTail}
+                                  onChange={(e) => {
+                                    const newData = [...duplicationsData];
+                                    newData[i].longTail = e.target.value;
+                                    setDuplicationsData(newData);
+                                  }}
+                                  placeholder="Linha ou Modelo..."
+                                  className="h-12 rounded-xl text-xs font-bold border-slate-200 bg-white"
+                                />
+                              </div>
+                              <div className="space-y-2">
+                                <Label className="text-[10px] font-black uppercase text-slate-500 ml-1 tracking-tighter">Código SKU Único</Label>
+                                <Input 
+                                  value={duplicationsData[i].sku}
+                                  onChange={(e) => {
+                                    const newData = [...duplicationsData];
+                                    newData[i].sku = e.target.value;
+                                    setDuplicationsData(newData);
+                                  }}
+                                  placeholder="Ex: SKU-01-REF"
+                                  className="h-12 rounded-xl text-xs font-bold border-slate-200 bg-white"
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              // --- FLOW: CREATE FROM ZERO (SCRATCH) ---
+              <div className="space-y-6">
+                {creationStep === 1 && (
+                  <div className="space-y-6 animate-in fade-in slide-in-from-right-4">
+                    <div className="space-y-4">
+                      <Label className="text-sm font-bold text-slate-700 uppercase tracking-wider">Passo 1: Título e Categoria</Label>
+                      <div className="space-y-2">
+                        <Label className="text-[10px] font-black text-slate-400">O que você está vendendo?</Label>
+                        <div className="relative">
+                          <Input 
+                            value={scratchData.title}
+                            onChange={(e) => {
+                                setScratchData({ ...scratchData, title: e.target.value });
+                                if (suggestedCategories.length > 0) setSuggestedCategories([]);
+                            }}
+                            placeholder="Ex: Camiseta Masculina de Algodão Premium"
+                            className="h-14 pl-4 pr-12 rounded-2xl text-base font-bold"
+                          />
+                          <Button 
+                            size="icon" 
+                            variant="ghost" 
+                            disabled={!scratchData.title || loadingStepData}
+                            onClick={async () => {
+                              setLoadingStepData(true);
+                              try {
+                                const resp = await apiGet(`/api/ml/predict-category?title=${encodeURIComponent(scratchData.title)}&owner_id=${selectedOwnerId}`);
+                                setSuggestedCategories(resp || []);
+                                if (resp?.[0]) setScratchData(s => ({ ...s, category_id: resp[0].category_id }));
+                              } finally {
+                                setLoadingStepData(false);
+                              }
+                            }}
+                            className="absolute right-2 top-2 h-10 w-10 text-primary"
+                          >
+                            {loadingStepData ? <Loader2 className="h-5 w-5 animate-spin" /> : <Search className="h-5 w-5" />}
+                          </Button>
+                        </div>
+                      </div>
+
+                      {suggestedCategories.length > 0 && (
+                        <div className="space-y-3">
+                          <Label className="text-[10px] font-black text-slate-400 uppercase">Sugestões de Categoria</Label>
+                           <div className="grid gap-2">
+                             {suggestedCategories.slice(0, 10).map((cat: any) => (
+                               <button
+                                key={cat.category_id}
+                                onClick={() => setScratchData({ ...scratchData, category_id: cat.category_id })}
+                                className={cn(
+                                  "p-4 rounded-2xl border text-left transition-all flex items-center justify-between",
+                                  scratchData.category_id === cat.category_id ? "border-primary bg-primary/5 ring-1 ring-primary" : "border-slate-100 bg-slate-50 hover:bg-white"
+                                )}
+                              >
+                                <div>
+                                  <div className="text-xs font-black text-slate-900 uppercase tracking-tighter">{cat.domain_name}</div>
+                                  <div className="text-[10px] text-slate-400 font-bold">{cat.category_id}</div>
+                                </div>
+                                {scratchData.category_id === cat.category_id && <CheckCircle2 className="h-5 w-5 text-primary" />}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                    
+                    <Button 
+                      className="w-full h-14 rounded-2xl font-black bg-slate-900 text-white" 
+                      disabled={!scratchData.category_id}
+                      onClick={async () => {
+                        setLoadingStepData(true);
+                        try {
+                          const [attrs, grids] = await Promise.all([
+                            apiGet('/api/ml/category-attributes', { category_id: scratchData.category_id, owner_id: selectedOwnerId }),
+                            apiGet('/api/ml/category-attributes', { category_id: scratchData.category_id, owner_id: selectedOwnerId, type: 'grids' }).catch(() => null)
+                          ]);
+                          
+                          setCategoryAttributes(attrs || []);
+                          setSizeGrids(grids || []);
+                          setCreationStep(2);
+                        } finally {
+                          setLoadingStepData(false);
+                        }
+                      }}
+                    >
+                      {loadingStepData ? <Loader2 className="h-5 w-5 animate-spin" /> : "CONTINUAR PARA DADOS DO PRODUTO"}
+                    </Button>
+                  </div>
+                )}
+
+                {creationStep === 2 && (
+                  <div className="space-y-6 animate-in fade-in slide-in-from-right-4">
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-2">
+                        <Label className="text-xs font-black uppercase text-slate-500 ml-1">Preço (R$)</Label>
+                        <Input 
+                          type="number"
+                          value={scratchData.price}
+                          onChange={(e) => setScratchData({ ...scratchData, price: e.target.value })}
+                          placeholder="0,00"
+                          className="h-12 rounded-xl text-sm font-bold"
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label className="text-xs font-black uppercase text-slate-500 ml-1">Estoque Inicial</Label>
+                        <Input 
+                          type="number"
+                          value={scratchData.available_quantity}
+                          onChange={(e) => setScratchData({ ...scratchData, available_quantity: e.target.value })}
+                          className="h-12 rounded-xl text-sm font-bold"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-2">
+                        <Label className="text-xs font-black uppercase text-slate-500 ml-1">Condição</Label>
+                        <Select 
+                          value={scratchData.condition}
+                          onValueChange={(val) => setScratchData({ ...scratchData, condition: val })}
+                        >
+                          <SelectTrigger className="h-12 rounded-xl font-bold">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="new">Novo</SelectItem>
+                            <SelectItem value="used">Usado</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="space-y-2">
+                        <Label className="text-xs font-black uppercase text-slate-500 ml-1">Tipo de Anúncio</Label>
+                        <Select 
+                          value={scratchData.listing_type_id}
+                          onValueChange={(val) => setScratchData({ ...scratchData, listing_type_id: val })}
+                        >
+                          <SelectTrigger className="h-12 rounded-xl font-bold">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="gold_special">Clássico (Taxas menores)</SelectItem>
+                            <SelectItem value="gold_pro">Premium (Parcelamento sem juros)</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="space-y-1">
+                        <Label className="text-[10px] font-black text-slate-400 uppercase ml-1">SKU de Referência</Label>
+                        <Input placeholder="Ex: CAM-AL-001" value={scratchData.sku} onChange={e => setScratchData({ ...scratchData, sku: e.target.value })} className="h-12 rounded-xl font-bold" />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-[10px] font-black text-slate-400 uppercase ml-1">GTIN / EAN (Cód. de Barras)</Label>
+                        <Input placeholder="789..." value={scratchData.ean} onChange={e => setScratchData({ ...scratchData, ean: e.target.value })} className="h-12 rounded-xl font-bold" />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-4">
+                                <div className="p-4 bg-slate-50 rounded-2xl border border-slate-100 flex items-center justify-between">
+                                    <div className="flex items-center gap-3">
+                                        <div className="p-2 bg-primary/10 rounded-xl">
+                                            <Copy className="h-5 w-5 text-primary" />
+                                        </div>
+                                        <div>
+                                            <p className="text-xs font-black text-slate-900">Quantas Cópias Adicionais?</p>
+                                            <p className="text-[10px] text-slate-400 font-medium tracking-tight">Crie anúncios idênticos em massa</p>
+                                        </div>
+                                    </div>
+                                    <select 
+                                        value={batchQuantity} 
+                                        onChange={(e) => {
+                                            const val = Number(e.target.value);
+                                            setBatchQuantity(val);
+                                            if (val > 1) {
+                                                const newDups = [...duplicationsData];
+                                                for(let i=0; i < val-1; i++) {
+                                                    if (!newDups[i].title) newDups[i].title = scratchData.title;
+                                                    if (!newDups[i].sku) newDups[i].sku = scratchData.sku;
+                                                }
+                                                setDuplicationsData(newDups);
+                                            }
+                                        }}
+                                        className="bg-white border text-sm font-bold rounded-xl px-4 h-10 focus:ring-2 focus:ring-primary/20 outline-none transition-all"
+                                    >
+                                        <option value={1}>Apenas 1 (Original)</option>
+                                        <option value={2}>2 Anúncios (Original + 1 Cópia)</option>
+                                        <option value={3}>3 Anúncios (Original + 2 Cópias)</option>
+                                    </select>
+                                </div>
+
+                                {batchQuantity > 1 && (
+                                    <div className="space-y-3 animate-in fade-in slide-in-from-top-2">
+                                        {[...Array(batchQuantity - 1)].map((_, idx) => (
+                                            <div key={idx} className="p-4 bg-orange-50/50 rounded-2xl border border-orange-100 space-y-4">
+                                                <div className="flex items-center gap-2 mb-1">
+                                                    <Zap className="h-4 w-4 text-orange-500 fill-orange-500" />
+                                                    <p className="text-[10px] font-black text-orange-600 uppercase tracking-widest text-center flex-1">Dados da Cópia {idx + 1}</p>
+                                                </div>
+                                                
+                                                <div className="grid grid-cols-1 gap-3">
+                                                    <div className="space-y-1">
+                                                        <Label className="text-[9px] font-bold text-slate-400 uppercase">Título do Anúncio {idx + 2}</Label>
+                                                        <Input 
+                                                            placeholder="Título exclusivo para a cópia" 
+                                                            value={duplicationsData[idx].title} 
+                                                            onChange={e => {
+                                                                const newDups = [...duplicationsData];
+                                                                newDups[idx].title = e.target.value;
+                                                                setDuplicationsData(newDups);
+                                                            }}
+                                                            className="h-10 text-xs rounded-xl border-orange-200 focus:border-orange-400 focus:ring-orange-100"
+                                                        />
+                                                    </div>
+                                                    <div className="grid grid-cols-2 gap-3">
+                                                        <div className="space-y-1">
+                                                            <Label className="text-[9px] font-bold text-slate-400 uppercase">Calda Longa (Anúncio {idx + 2})</Label>
+                                                            <Input 
+                                                                placeholder="Ex: Novo Modelo 2024" 
+                                                                value={duplicationsData[idx].longTail} 
+                                                                onChange={e => {
+                                                                    const newDups = [...duplicationsData];
+                                                                    newDups[idx].longTail = e.target.value;
+                                                                    setDuplicationsData(newDups);
+                                                                }}
+                                                                className="h-10 text-xs rounded-xl border-orange-200 focus:border-orange-400 focus:ring-orange-100"
+                                                            />
+                                                        </div>
+                                                        <div className="space-y-1">
+                                                            <Label className="text-[9px] font-bold text-slate-400 uppercase">SKU (Anúncio {idx + 2})</Label>
+                                                            <Input 
+                                                                placeholder="Ex: SKU-COPIA" 
+                                                                value={duplicationsData[idx].sku} 
+                                                                onChange={e => {
+                                                                    const newDups = [...duplicationsData];
+                                                                    newDups[idx].sku = e.target.value;
+                                                                    setDuplicationsData(newDups);
+                                                                }}
+                                                                className="h-10 text-xs rounded-xl border-orange-200 focus:border-orange-400 focus:ring-orange-100"
+                                                            />
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+
+                    <div className="flex gap-2 pt-4">
+                      <Button variant="ghost" onClick={() => setCreationStep(1)} className="font-bold">VOLTAR</Button>
+                      <Button className="flex-1 h-12 rounded-xl font-black" onClick={() => setCreationStep(3)}>CONTINUAR PARA ATRIBUTOS</Button>
+                    </div>
+                  </div>
+                )}
+
+                {creationStep === 3 && (
+                  <div className="space-y-6 animate-in fade-in slide-in-from-right-4">
+                    <div className="space-y-4 max-h-[500px] overflow-y-auto pr-2 custom-scrollbar">
+                      {/* Seção de Grade de Tamanho (Moda) */}
+                      {sizeGrids && sizeGrids.length > 0 && (
+                        <div className="space-y-2 p-4 bg-primary/5 border border-primary/10 rounded-2xl">
+                          <Label className="text-[10px] font-black uppercase text-primary tracking-tight flex items-center gap-2">
+                            <Zap className="h-3 w-3 fill-primary" /> Grade de Tamanho (Moda) <span className="text-red-500">*</span>
+                          </Label>
+                          <Select 
+                            onValueChange={(val) => setManualAttributes({ ...manualAttributes, SIZE_GRID_ID: val })}
+                            value={manualAttributes.SIZE_GRID_ID || ""}
+                          >
+                            <SelectTrigger className="h-10 bg-white border-primary/20 rounded-xl text-xs font-bold ring-offset-0 focus:ring-1 focus:ring-primary">
+                              <SelectValue placeholder="Selecione a tabela de medidas..." />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {sizeGrids.map((grid: any) => (
+                                <SelectItem key={grid.id} value={grid.id}>{grid.name || `Tabela ${grid.id}`}</SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <p className="text-[9px] text-primary/60 font-medium italic">* Necessário para categorias de vestuário.</p>
+                        </div>
+                      )}
+
+                      {/* Atributos Obrigatórios do ML */}
+                      {categoryAttributes.map((attr: any) => (
+                        <div key={attr.id} className={cn(
+                            "space-y-1.5 p-4 rounded-2xl border transition-all",
+                            attr.tags?.required ? "bg-slate-50 border-slate-100" : "bg-white border-dashed border-slate-200 opacity-80"
+                        )}>
+                          <div className="flex items-center justify-between">
+                            <Label className={cn(
+                                "text-[10px] font-black uppercase tracking-tight",
+                                attr.tags?.required ? "text-slate-500" : "text-slate-400"
+                            )}>
+                              {attr.name} {attr.tags?.required && <span className="text-red-500">*</span>}
+                            </Label>
+                          </div>
+                          
+                          {attr.values ? (
+                            <Select 
+                              onValueChange={(val) => setManualAttributes({ ...manualAttributes, [attr.id]: val })}
+                              value={manualAttributes[attr.id] || ""}
+                            >
+                              <SelectTrigger className="h-10 bg-white border-slate-200 rounded-xl text-xs font-bold">
+                                <SelectValue placeholder={`Selecione ${attr.name}...`} />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {attr.values.map((v: any) => (
+                                  <SelectItem key={v.id} value={v.id}>{v.name}</SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          ) : (
+                            <Input 
+                              placeholder={attr.hint || `Informe ${attr.name}...`}
+                              className="h-10 bg-white border-slate-200 rounded-xl text-xs font-bold"
+                              onChange={(e) => setManualAttributes({ ...manualAttributes, [attr.id]: e.target.value })}
+                              value={manualAttributes[attr.id] || ""}
+                            />
+                          )}
+                        </div>
+                      ))}
+                      
+                      {categoryAttributes.length === 0 && !loadingStepData && (
+                        <div className="text-center p-8 text-slate-400 italic text-xs">Aguardando carregamento de atributos...</div>
+                      )}
+
+                      {loadingStepData && (
+                         <div className="flex flex-col items-center justify-center p-12 space-y-4">
+                            <Loader2 className="h-8 w-8 animate-spin text-primary opacity-20" />
+                            <p className="text-[10px] font-black text-slate-400 uppercase animate-pulse">Sincronizando Esquema do ML...</p>
+                         </div>
+                      )}
+                    </div>
+                    <div className="flex gap-2">
+                        <Button variant="ghost" onClick={() => setCreationStep(2)} className="font-bold">VOLTAR</Button>
+                        <Button className="flex-1 h-12 rounded-xl font-black" onClick={() => setCreationStep(4)}>MÍDIA E DESCRIÇÃO</Button>
+                    </div>
+                  </div>
+                )}
+
+                {creationStep === 4 && (
+                  <div className="space-y-6 animate-in fade-in slide-in-from-right-4">
+                    <div className="space-y-4">
+                      <Label className="text-sm font-bold text-slate-700 uppercase tracking-wider">Imagens do Produto (Anexo)</Label>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                        {scratchData.images.map((img, idx) => (
+                          <div key={idx} className="relative group aspect-square rounded-2xl border-2 border-slate-100 overflow-hidden bg-white hover:border-primary/50 transition-all shadow-sm">
+                            {img.loading ? (
+                              <div className="absolute inset-0 flex items-center justify-center bg-slate-50/80">
+                                <Loader2 className="h-6 w-6 animate-spin text-primary" />
+                              </div>
+                            ) : (
+                              <>
+                                <img src={img.url} alt="Preview" className="h-full w-full object-cover" />
+                                <button 
+                                  onClick={() => {
+                                    const newImgs = scratchData.images.filter((_, i) => i !== idx);
+                                    setScratchData({ ...scratchData, images: newImgs });
+                                  }}
+                                  className="absolute top-2 right-2 p-1.5 bg-red-500 text-white rounded-xl transform translate-y-2 opacity-0 group-hover:translate-y-0 group-hover:opacity-100 transition-all shadow-lg"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        ))}
+                        
+                        {scratchData.images.length < 10 && (
+                          <div className="relative aspect-square">
+                            <input 
+                              type="file" 
+                              accept="image/*"
+                              multiple
+                              className="absolute inset-0 opacity-0 cursor-pointer z-10"
+                              onChange={async (e) => {
+                                 const files = e.target.files;
+                                 if (!files || files.length === 0) return;
+
+                                 console.log(`[Scratch] Iniciando upload de ${files.length} arquivos.`);
+                                 
+                                 for (let i = 0; i < files.length; i++) {
+                                     const file = files[i];
+                                     if (scratchData.images.length >= 10) break;
+
+                                     const tempUrl = URL.createObjectURL(file);
+                                     console.log(`[Scratch] Processando arquivo ${i + 1}: ${file.name}`);
+
+                                     setScratchData(current => ({
+                                         ...current,
+                                         images: [...current.images, { id: "", url: tempUrl, loading: true }]
+                                     }));
+
+                                     try {
+                                         const formData = new FormData();
+                                         formData.append('file', file);
+                                         formData.append('owner_id', selectedOwnerId);
+
+                                         console.log(`[Scratch] Chamando apiPostMultipart para ${file.name}`);
+                                         const resp = await apiPostMultipart('/api/ml/pictures/upload', formData);
+
+                                         if (resp?.id) {
+                                             console.log(`[Scratch] Upload concluído para ${file.name}: ${resp.id}`);
+                                             setScratchData(current => ({
+                                                 ...current,
+                                                 images: current.images.map(img => 
+                                                     img.url === tempUrl ? { id: resp.id, url: resp.variations?.[0]?.url || tempUrl, loading: false } : img
+                                                 )
+                                             }));
+                                         }
+                                     } catch (err: any) {
+                                         console.error(`[Scratch] Erro no upload do arquivo ${file.name}:`, err.message);
+                                         toast({ title: "Erro no upload", description: `Falha ao subir ${file.name}`, variant: "destructive" });
+                                         setScratchData(current => ({
+                                             ...current,
+                                             images: current.images.filter(img => img.url !== tempUrl)
+                                         }));
+                                     }
+                                 }
+                                 e.target.value = "";
+                               }}
+                            />
+                            <div className="h-full w-full rounded-2xl border-2 border-dashed border-slate-200 flex flex-col items-center justify-center gap-2 bg-slate-50 hover:bg-white hover:border-primary transition-all text-slate-400 font-bold group">
+                              <Plus className="h-6 w-6 group-hover:scale-125 transition-transform" />
+                              <span className="text-[10px] uppercase tracking-widest">Anexar</span>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                        <Label className="text-[10px] font-black uppercase text-slate-500 ml-1">Descrição Profissional</Label>
+                        <textarea 
+                          rows={6}
+                          value={scratchData.description}
+                          onChange={(e) => setScratchData({ ...scratchData, description: e.target.value })}
+                          className="w-full p-4 rounded-2xl border border-slate-200 text-xs font-medium focus:ring-1 focus:ring-primary outline-none"
+                          placeholder="Detalhe as características do produto aqui..."
+                        />
+                    </div>
+
+                    <div className="flex gap-2">
+                        <Button variant="ghost" onClick={() => setCreationStep(3)} className="font-bold">VOLTAR</Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <DialogFooter className="mt-8 border-t pt-6 flex items-center gap-3">
+            <Button variant="ghost" onClick={() => setCreateAdDialogOpen(false)} className="font-bold text-slate-400 hover:text-slate-600">Cancelar</Button>
+            
+            {createMode === "duplication" ? (
+              <Button 
+                disabled={!selectedAdId || isDuplicating || duplicationsData.some((d, idx) => idx < batchQuantity && !d.title.trim())}
+                onClick={async () => {
+                  setIsDuplicating(true);
+                  try {
+                    const payload = {
+                      owner_id: selectedOwnerId,
+                      item_id: selectedAdId,
+                      duplications: duplicationsData.slice(0, batchQuantity).map(d => ({
+                        new_title: d.title,
+                        long_tail: d.longTail,
+                        sku: d.sku
+                      }))
+                    };
+                    
+                    const response = await apiPost('/api/ml/listings/duplicate', payload);
+                    
+                    if (response.success) {
+                      toast({ title: "Publicação Finalizada!", description: "Seu(s) anúncio(s) foram subidos com sucesso no Mercado Livre." });
+                      setCreateAdDialogOpen(false);
+                      setSelectedAdId("");
+                      await loadAds();
+                    } else {
+                      throw new Error(response.error || "Erro na publicação");
+                    }
+                  } catch (e: any) {
+                    toast({ title: "Erro na Publicação", description: e.message, variant: "destructive" });
+                  } finally {
+                    setIsDuplicating(false);
+                  }
+                }}
+                className="flex-1 bg-primary hover:bg-primary-dark text-white font-black rounded-2xl h-14 shadow-lg shadow-primary/20 transition-all active:scale-95"
+              >
+                {isDuplicating ? <Loader2 className="h-6 w-6 animate-spin" /> : (
+                  <div className="flex items-center gap-2">
+                    <Zap className="h-5 w-5 fill-white" />
+                    <span>PUBLICAR AGORA</span>
+                  </div>
+                )}
+              </Button>
+            ) : (
+                creationStep === 4 && (
+                    <Button 
+                        disabled={isDuplicating || !scratchData.title || !scratchData.price || scratchData.images.filter(img => !!img).length === 0}
+                        onClick={async () => {
+                            setIsDuplicating(true);
+                            try {
+                                const payload = {
+                                    owner_id: selectedOwnerId,
+                                    data: {
+                                        title: scratchData.title,
+                                        category_id: suggestedCategories.find(c => c.domain_id === scratchData.category_id)?.category_id || scratchData.category_id,
+                                        price: Number(scratchData.price),
+                                        available_quantity: Number(scratchData.available_quantity),
+                                        condition: scratchData.condition,
+                                        currency_id: "BRL",
+                                        listing_type_id: scratchData.listing_type_id,
+                                        family_name: scratchData.title,
+                                        pictures: scratchData.images.filter(i => !i.loading).map(img => ({ id: img.id })),
+                                        attributes: [
+                                            ...(scratchData.ean ? [{ id: "EAN", value_name: scratchData.ean }] : []),
+                                            ...Object.entries(manualAttributes).map(([id, value]) => {
+                                                const attrDef = categoryAttributes.find(a => a.id === id);
+                                                const isFromList = attrDef?.values?.some((v: any) => v.id === value);
+                                                return isFromList ? { id, value_id: value } : { id, value_name: value };
+                                            })
+                                        ],
+                                        description_text: scratchData.description,
+                                        seller_custom_field: scratchData.sku
+                                    },
+                                    scaling: batchQuantity > 1 ? { 
+                                        quantity: batchQuantity - 1,
+                                        items: duplicationsData.slice(0, batchQuantity - 1).map(d => ({
+                                            title: d.title || scratchData.title,
+                                            long_tail: d.longTail,
+                                            custom_sku: d.sku || scratchData.sku
+                                        }))
+                                    } : null
+                                };
+                                
+                                const response = await apiPost('/api/ml/listings/create-zero', payload);
+                                
+                                if (response.success) {
+                                    toast({ title: "Publicado com Sucesso!", description: batchQuantity > 1 ? `Criado e escalado para ${batchQuantity} anúncios.` : "Anúncio publicado no Mercado Livre." });
+                                    // Resetar tudo
+                                    setScratchData({
+                                        title: "",
+                                        category_id: "",
+                                        price: "",
+                                        available_quantity: "1",
+                                        condition: "new",
+                                        listing_type_id: "gold_special",
+                                        sku: "",
+                                        ean: "",
+                                        description: "",
+                                        images: [] as { id: string, url: string, loading?: boolean }[]
+                                    });
+                                    setManualAttributes({});
+                                    setSuggestedCategories([]);
+                                    setBatchQuantity(1);
+                                    setDuplicationsData([
+                                        { title: "", longTail: "", sku: "" },
+                                        { title: "", longTail: "", sku: "" }
+                                    ]);
+                                    setCreateAdDialogOpen(false);
+                                    setCreationStep(1);
+                                    await loadAds();
+                                } else {
+                                    throw new Error(response.error || "Erro ao publicar anúncio");
+                                }
+                            } catch (e: any) {
+                                toast({ title: "Erro", description: e.message, variant: "destructive" });
+                            } finally {
+                                setIsDuplicating(false);
+                            }
+                        }}
+                        className="flex-1 bg-slate-900 hover:bg-black text-white font-black rounded-2xl h-14 shadow-lg transition-all active:scale-95"
+                    >
+                        {isDuplicating ? <Loader2 className="h-6 w-6 animate-spin" /> : "FINALIZAR E SUBIR ANÚNCIO"}
+                    </Button>
+                )
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* ALERT DIALOG DE CONFIRMAÇÃO (BLOQUEIO/EXCLUSÃO) */}
       <AlertDialog open={!!confirmAction} onOpenChange={() => !creating && setConfirmAction(null)}>

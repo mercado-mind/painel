@@ -33,7 +33,7 @@ const mainRouter = express.Router();
 const app = express();
 const port = process.env.PORT || 3000;
 
-// Log de depuração para ver o que chega no Express (visível nos logs da Vercel)
+// Heartbeat for route changes
 app.use((req, res, next) => {
     console.log(`[EXPRESS] Request: ${req.method} ${req.url} - OriginalUrl: ${req.originalUrl}`);
     next();

@@ -7,6 +7,11 @@ import { MLMetricsController } from "../controllers/mlMetricsController";
 import { MLRobotController } from "../controllers/mlRobotController";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { syncLimiter, refreshLimiter } from "../middlewares/rateLimiter";
+import multer from "multer";
+
+const upload = multer({
+    limits: { fileSize: 4.5 * 1024 * 1024 }
+});
 
 const router = Router();
 const listingController = new MLListingController();
@@ -60,6 +65,11 @@ router.get("/listings", (req, res) => {
     return refreshLimiter(req, res, () => listingController.getListings(req as AuthenticatedRequest, res));
 });
 router.post("/listings/duplicate", (req, res) => listingController.duplicateItem(req as AuthenticatedRequest, res));
+router.post("/listings/create-zero", (req, res) => listingController.createItemFromZero(req as AuthenticatedRequest, res));
+router.post("/pictures/upload", upload.single("file"), (req, res) => listingController.uploadPicture(req as AuthenticatedRequest, res));
+router.get("/category-attributes", (req, res) => listingController.getCategoryAttributes(req as AuthenticatedRequest, res));
+router.post("/category-attributes", (req, res) => listingController.getCategoryAttributes(req as AuthenticatedRequest, res));
+router.get("/predict-category", (req, res) => listingController.predictCategory(req as AuthenticatedRequest, res));
 router.get("/listings/details/:itemId", (req, res) => listingController.getItemDetails(req as AuthenticatedRequest, res));
 router.get("/listings/performance/:itemId", (req, res) => listingController.getItemPerformance(req as AuthenticatedRequest, res));
 router.get("/listings/experience/:itemId", (req, res) => listingController.getItemExperience(req as AuthenticatedRequest, res));

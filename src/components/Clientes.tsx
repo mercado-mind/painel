@@ -91,7 +91,7 @@ export function Clientes() {
       const { apiRequest } = await import("@/lib/api");
       const data = await apiRequest("/api/ml/accounts");
 
-      if (data?.accounts) {
+      if (data?.accounts && Array.isArray(data.accounts)) {
         // Filtrar somente role 'cliente' se for funcionário
         const filtered = role === 'funcionario'
           ? data.accounts.filter((acc: any) => acc.role === 'cliente')

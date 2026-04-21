@@ -167,17 +167,26 @@ export async function apiPostMultipart(endpoint: string, formData: FormData) {
     }
 
     const url = `${API_BASE_URL}${endpoint.startsWith('/') ? endpoint : '/' + endpoint}`;
+    console.log(`[apiPostMultipart] Iniciando requisição para: ${url}`);
 
-    let response = await fetch(url, {
-        method: 'POST',
-        headers,
-        body: formData,
-    });
+    try {
+        let response = await fetch(url, {
+            method: 'POST',
+            headers,
+            body: formData,
+        });
 
-    if (!response.ok) {
-        const errorBody = await response.json().catch(() => ({}));
-        throw new Error(errorBody.error || errorBody.message || 'Erro na requisição API');
+        console.log(`[apiPostMultipart] Resposta recebida: ${response.status}`);
+
+        if (!response.ok) {
+            const errorBody = await response.json().catch(() => ({}));
+            console.error(`[apiPostMultipart] Erro na resposta:`, errorBody);
+            throw new Error(errorBody.error || errorBody.message || 'Erro na requisição API');
+        }
+
+        return response.json();
+    } catch (err: any) {
+        console.error(`[apiPostMultipart] Erro na conexão:`, err.message);
+        throw err;
     }
-
-    return response.json();
 }

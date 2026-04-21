@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect } from "react";
+import React, { useState, useEffect } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -123,7 +123,7 @@ export function AnunciosPromocoes({
   const [editingCostItemId, setEditingCostItemId] = useState<string | null>(null);
   const [editingCostValue, setEditingCostValue] = useState("");
 
-  const [listingsWithPrices, setListingsWithPrices] = useState<ListingItem[]>(listings);
+  const [listingsWithPrices, setListingsWithPrices] = useState<ListingItem[]>(listings || []);
 
   const handleFilterChange = (setter: (val: boolean) => void, currentVal: boolean) => {
     const activeFiltersCount = [showCatalog, showActive, showRecent, showPriceMismatch, showUnpriced, showPriced].filter(Boolean).length;
@@ -173,8 +173,8 @@ export function AnunciosPromocoes({
   } | null>(null);
 
   // Dialogs de confirmação para ações destrutivas
-  const [deleteDialogItem, setDeleteDialogItem] = useState<{id: string, title: string} | null>(null);
-  const [pauseDialogItem, setPauseDialogItem] = useState<{id: string, title: string, currentStatus: string} | null>(null);
+  const [deleteDialogItem, setDeleteDialogItem] = useState<{ id: string, title: string } | null>(null);
+  const [pauseDialogItem, setPauseDialogItem] = useState<{ id: string, title: string, currentStatus: string } | null>(null);
 
   // Pricing dialog states
   const [pricingDialogOpen, setPricingDialogOpen] = useState(false);
@@ -217,7 +217,7 @@ export function AnunciosPromocoes({
   const [loadingItemDetails, setLoadingItemDetails] = useState(false);
 
   useEffect(() => {
-    setListingsWithPrices(listings);
+    setListingsWithPrices(listings || []);
   }, [listings]);
 
   // Account is now handled by the useMLAccounts hook automatically
@@ -271,11 +271,11 @@ export function AnunciosPromocoes({
 
   // loadCurrentAccount removed as it's handled by useMLAccounts hook
 
-  const filteredListings = listingsWithPrices
+  const filteredListings = (listingsWithPrices || [])
     .filter((item) => {
       // 1. Filter by ML User ID se houver para não misturar anúncios
       if (selectedMLUserId && item.ml_user_id && item.ml_user_id !== selectedMLUserId) {
-         return false;
+        return false;
       }
 
       const isSkuMatch = skuMatchIds.has(item.id);
@@ -326,12 +326,12 @@ export function AnunciosPromocoes({
         owner_id: selectedOwnerId,
         updates: { status: "closed" }
       });
-      
+
       await apiPut(`/api/ml/listings/${itemId}`, {
         owner_id: selectedOwnerId,
         updates: { deleted: "true" }
       });
-      
+
       toast({ title: "Anúncio excluído com sucesso" });
       onRefresh();
     } catch (error: any) {
@@ -725,7 +725,7 @@ export function AnunciosPromocoes({
   };
 
   // Persistent Syncing State UI - APENAS na primeira sincronização (quando não há anúncios)
-  if (isCurrentlySyncing && listings.length === 0) {
+  if (isCurrentlySyncing && (listings?.length || 0) === 0) {
     return (
       <div className="min-h-[400px] flex flex-col items-center justify-center p-6 text-center bg-white rounded-2xl border border-dashed border-blue-200 shadow-sm">
         <div className="relative mb-8">
@@ -774,9 +774,9 @@ export function AnunciosPromocoes({
             <span className="text-2xl font-black text-slate-900 leading-none">
               {filteredListings.length}
             </span>
-            {filteredListings.length !== listings.length && (
+            {filteredListings.length !== (listings?.length || 0) && (
               <span className="text-xs font-bold text-slate-400">
-                / {listings.length}
+                / {listings?.length || 0}
               </span>
             )}
           </div>
@@ -841,7 +841,7 @@ export function AnunciosPromocoes({
       </div>
 
       {/* Barra de Progresso Discreta (quando já existem anúncios) */}
-      {isCurrentlySyncing && listings.length > 0 && (
+      {isCurrentlySyncing && (listings?.length || 0) > 0 && (
         <div className="space-y-1 mb-4">
           <div className="flex justify-between items-center px-1">
             <span className="text-[10px] font-bold text-blue-600 uppercase tracking-tighter flex items-center gap-1.5">
@@ -859,7 +859,7 @@ export function AnunciosPromocoes({
         </div>
       )}
 
-      {listings.length === 0 && !refreshing && !isSyncing ? (
+      {(listings?.length || 0) === 0 && !refreshing && !isSyncing ? (
         <div className="flex flex-col items-center justify-center py-20 bg-white rounded-2xl border border-dashed border-blue-200 bg-blue-50/20">
           <div className="h-16 w-16 bg-blue-100 rounded-full flex items-center justify-center mb-6">
             <ShoppingBag className="h-8 w-8 text-blue-600" />
@@ -1126,7 +1126,7 @@ export function AnunciosPromocoes({
           <AlertDialogHeader>
             <AlertDialogTitle>Confirmar alteração de status?</AlertDialogTitle>
             <AlertDialogDescription>
-              Você está prestes a <strong>{pauseDialogItem?.currentStatus === 'paused' ? 'ativar' : 'pausar'}</strong> o anúncio "{pauseDialogItem?.title}". 
+              Você está prestes a <strong>{pauseDialogItem?.currentStatus === 'paused' ? 'ativar' : 'pausar'}</strong> o anúncio "{pauseDialogItem?.title}".
               Deseja continuar?
             </AlertDialogDescription>
           </AlertDialogHeader>

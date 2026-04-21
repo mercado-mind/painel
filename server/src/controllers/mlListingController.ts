@@ -126,20 +126,54 @@ export class MLListingController {
     async duplicateItem(req: AuthenticatedRequest, res: Response) {
         try {
             const userId = req.user!.id;
-            const options = req.body;
+            const { owner_id, item_id, duplications } = req.body;
 
-            if (!options.owner_id || !options.item_id || !options.new_title) {
-                return res.status(400).json({ error: "owner_id, item_id e new_title são obrigatórios" });
+            if (!owner_id || !item_id) {
+                return res.status(400).json({ error: "owner_id e item_id são obrigatórios" });
             }
 
-            const result = await MLListingService.duplicateItem(userId, options);
-            return res.json(result);
+            // Se não houver array de duplicações, trata como duplicação única (compatibilidade)
+            if (!duplications || !Array.isArray(duplications)) {
+                if (!req.body.new_title) {
+                    return res.status(400).json({ error: "new_title é obrigatório" });
+                }
+                const result = await MLListingService.duplicateItem(userId, req.body);
+                return res.json(result);
+            }
+
+            // Processamento Profissional em Lote (Batch)
+            const results = [];
+            for (const dup of duplications) {
+                const options = {
+                    owner_id,
+                    item_id,
+                    new_title: dup.new_title || dup.title,
+                    long_tail: dup.long_tail || dup.longTail,
+                    custom_sku: dup.sku || dup.custom_sku,
+                    ignore_gtin: req.body.ignore_gtin
+                };
+
+                console.log(`[MLListingController] Criando anúncio (lote): ${options.new_title}`);
+                const result = await MLListingService.duplicateItem(userId, options as any);
+                results.push(result);
+                
+                if (result.needs_manual_input) {
+                    return res.json({ 
+                        success: false, 
+                        needs_manual_input: true, 
+                        missing_attributes: result.missing_attributes, 
+                        results_so_far: results 
+                    });
+                }
+            }
+
+            return res.json({ success: true, batch_results: results });
 
         } catch (error: unknown) {
             const err = error as any;
-            console.error("[MLListingController] Erro ao duplicar anúncio:", err.response?.data || err.message);
+            console.error("[MLListingController] Erro no fluxo de criação:", err.response?.data || err.message);
             return res.status(500).json({
-                error: "Erro ao duplicar anúncio no Mercado Livre",
+                error: "Erro ao processar criação de anúncios no Mercado Livre",
                 details: err.response?.data
             });
         }
@@ -476,6 +510,97 @@ export class MLListingController {
         } catch (error: any) {
             console.error("[MLListingController] Erro ao buscar cache de saúde:", error.message);
             return res.status(500).json({ error: "Erro interno ao buscar cache de saúde" });
+        }
+    }
+
+    /**
+     * GET /api/ml/predict-category?title=...&owner_id=...
+     */
+    async predictCategory(req: AuthenticatedRequest, res: Response) {
+        try {
+            const userId = req.user!.id;
+            const { title, owner_id } = req.query;
+            if (!title || !owner_id) return res.status(400).json({ error: "Título e owner_id são obrigatórios" });
+            
+            const result = await MLListingService.predictCategory(userId, owner_id as string, title as string);
+            return res.json(result);
+        } catch (error: any) {
+            console.error("[MLListingController] Erro ao predizer categoria:", error.response?.data || error.message);
+            return res.status(500).json({ error: "Erro ao prever categoria", details: error.response?.data });
+        }
+    }
+
+    /**
+     * GET /api/ml/category-attributes?category_id=...&owner_id=...
+     */
+    async getCategoryAttributes(req: AuthenticatedRequest, res: Response) {
+        try {
+            const userId = req.user!.id;
+            const { category_id, owner_id, type } = req.method === 'POST' ? req.body : req.query;
+            
+            if (!category_id || !owner_id) return res.status(400).json({ error: "category_id e owner_id são obrigatórios" });
+            
+            if (type === 'grids') {
+                const result = await MLListingService.getCategorySizeGrids(userId, owner_id as string, category_id as string);
+                return res.json(result);
+            }
+
+            const result = await MLListingService.getCategoryAttributes(userId, owner_id as string, category_id as string);
+            return res.json(result);
+        } catch (error: any) {
+            console.error("[MLListingController] Erro ao buscar atributos de categoria:", error.response?.data || error.message);
+            return res.status(500).json({ error: "Erro ao buscar atributos", details: error.response?.data });
+        }
+    }
+
+    /**
+     * POST /api/ml/listings/create-zero
+     */
+    async createItemFromZero(req: AuthenticatedRequest, res: Response) {
+        try {
+            const userId = req.user!.id;
+            const { owner_id, data, scaling } = req.body;
+            if (!owner_id || !data) return res.status(400).json({ error: "owner_id e data são obrigatórios" });
+            
+            // Passamos o scaling dentro do objeto data para simplicidade no service
+            const result = await MLListingService.createItemFromZero(userId, owner_id, { ...data, scaling });
+            return res.json(result);
+        } catch (error: any) {
+            console.error("[MLListingController] Erro ao criar anúncio do zero:", error.response?.data || error.message);
+            return res.status(500).json({ 
+                error: (error.response?.data?.message || "Erro ao criar anúncio do zero"), 
+                details: error.response?.data 
+            });
+        }
+    }
+
+    /**
+     * POST /api/ml/pictures/upload
+     */
+    async uploadPicture(req: AuthenticatedRequest, res: Response) {
+        try {
+            const userId = req.user!.id;
+            const ownerId = req.body.owner_id;
+            const file = req.file;
+
+            if (!ownerId) return res.status(400).json({ error: "owner_id é obrigatório" });
+            if (!file) return res.status(400).json({ error: "Arquivo não enviado" });
+
+            const result = await MLListingService.uploadPicture(
+                userId, 
+                ownerId, 
+                file.buffer, 
+                file.originalname, 
+                file.mimetype
+            );
+
+            return res.json(result);
+        } catch (error: any) {
+            console.error("[MLListingController] Erro no upload de imagem para ML:", error.response?.data || error.message);
+            return res.status(500).json({ 
+                error: (error.response?.data?.message || "Erro no upload da imagem"), 
+                details: error.response?.data 
+            });
         }
     }
 }

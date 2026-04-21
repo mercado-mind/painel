@@ -2,6 +2,7 @@ import { MLTokenService } from "./mlTokenService";
 import { MLApiClient } from "./mlApiClient";
 import { supabase } from "../config/supabase";
 import axios from "axios";
+import FormData from "form-data";
 
 interface DuplicationOptions {
     owner_id: string;
@@ -214,17 +215,36 @@ export class MLListingService {
                 value_name: attr.value_name
             }));
 
+        payload.attributes = filteredAttributes;
+
         if (!hasVariations) {
             if (gtin) {
-                filteredAttributes = filteredAttributes.filter((a: any) => a.id !== 'GTIN' && a.id !== 'EAN');
-                filteredAttributes.push({ id: 'GTIN', value_name: gtin });
+                payload.attributes = payload.attributes.filter((a: any) => a.id !== 'GTIN' && a.id !== 'EAN');
+                payload.attributes.push({ id: 'GTIN', value_name: gtin });
             } else if (!ignore_gtin) {
-                filteredAttributes = filteredAttributes.filter((a: any) => a.id !== 'GTIN' && a.id !== 'EAN');
-                filteredAttributes.push({ id: 'GTIN', value_name: this.generateGTIN13() });
+                payload.attributes = payload.attributes.filter((a: any) => a.id !== 'GTIN' && a.id !== 'EAN');
+                payload.attributes.push({ id: 'GTIN', value_name: this.generateGTIN13() });
             }
         }
 
-        payload.attributes = filteredAttributes;
+        // Sobrescrever com atributos manuais ou calda longa
+        if (long_tail) {
+            const modelAttr = payload.attributes.find((a: any) => a.id === 'MODEL');
+            if (modelAttr) modelAttr.value_name = long_tail;
+            else payload.attributes.push({ id: 'MODEL', value_name: long_tail });
+
+            const lineAttr = payload.attributes.find((a: any) => a.id === 'LINE');
+            if (lineAttr) lineAttr.value_name = long_tail;
+            else payload.attributes.push({ id: 'LINE', value_name: long_tail });
+        }
+
+        if (manual_attributes) {
+            Object.entries(manual_attributes).forEach(([id, value]) => {
+                const existing = payload.attributes.find((a: any) => a.id === id);
+                if (existing) existing.value_name = value;
+                else payload.attributes.push({ id, value_name: value });
+            });
+        }
 
         // Variações
         if (hasVariations) {
@@ -399,10 +419,35 @@ export class MLListingService {
         }
 
         // 5. Criação Final
+        let createResp;
         try {
-            const createResp = await MLApiClient.post("/items", payload, {
-                headers: { Authorization: `Bearer ${accessToken}` }
-            });
+            try {
+                createResp = await MLApiClient.post("/items", payload, {
+                    headers: { Authorization: `Bearer ${accessToken}` }
+                });
+            } catch (err: any) {
+                const data = err.response?.data || {};
+                const isInvalidFields = data.message === "body.invalid_fields" || data.error === "body.invalid_fields" || (typeof data.error === 'string' && data.error.includes("invalid_fields"));
+                const errorMsg = (data.message || "") + (data.error || "");
+
+                if (isInvalidFields && (errorMsg.includes("[title]") || errorMsg.includes("[family_name]"))) {
+                    console.log("[MLListingService] Retrying duplication with swapped title/family_name...");
+                    const retryPayload = { ...payload };
+                    if (errorMsg.includes("[title]")) {
+                        retryPayload.family_name = payload.title || payload.family_name;
+                        delete retryPayload.title;
+                    } else {
+                        retryPayload.title = payload.title || payload.family_name;
+                        delete retryPayload.family_name;
+                    }
+                    createResp = await MLApiClient.post("/items", retryPayload, {
+                        headers: { Authorization: `Bearer ${accessToken}` }
+                    });
+                } else {
+                    throw err;
+                }
+            }
+
             const newItem = createResp.data;
 
             const descResp = await MLApiClient.get(`/items/${item_id}/description`, {
@@ -460,25 +505,12 @@ export class MLListingService {
                 console.log(`[MLListingService] Novo anúncio duplicado ${newItem.id} inserido no banco com sucesso.`);
             } catch (dbErr: any) {
                 console.error(`[MLListingService] Erro ao inserir anúncio duplicado no banco:`, dbErr.message);
-                // Não quebramos o fluxo em caso de falha local, dependeremos do sync em background
+                // Não quebramos o fluxo em caso de falha local
             }
 
             return { success: true, new_item_id: newItem.id, permalink: newItem.permalink };
         } catch (error: any) {
-            const errMsg = JSON.stringify(error.response?.data || {}).toLowerCase();
-            if (errMsg.includes('title') || errMsg.includes('family_name')) {
-                if (payload.title) {
-                    payload.family_name = payload.title;
-                    delete payload.title;
-                } else if (payload.family_name) {
-                    payload.title = payload.family_name;
-                    delete payload.family_name;
-                }
-                const retryResp = await MLApiClient.post("/items", payload, {
-                    headers: { Authorization: `Bearer ${accessToken}` }
-                });
-                return { success: true, new_item_id: retryResp.data.id, permalink: retryResp.data.permalink };
-            }
+            console.error("[MLListingService] Erro na duplicação:", error.response?.data || error.message);
             throw error;
         }
     }
@@ -829,5 +861,185 @@ export class MLListingService {
             date_created: item.date_created,
             last_synced_at: item.last_synced_at
         }));
+    }
+
+    // --- PROFISSIONAL CREATION FLOW (FROM ZERO) ---
+
+    static async predictCategory(userId: string, ownerId: string, title: string) {
+        const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
+        const response = await MLApiClient.get(`/sites/MLB/domain_discovery/search?q=${encodeURIComponent(title)}`, {
+            headers: { Authorization: `Bearer ${accessToken}` }
+        });
+        return response.data; // Retorna array de categorias sugeridas
+    }
+
+    static async getCategoryAttributes(userId: string, owner_id: string, categoryId: string) {
+        const { accessToken } = await MLTokenService.getValidAccessToken(userId, owner_id);
+        const response = await MLApiClient.get(`/categories/${categoryId}/attributes`, {
+            headers: { Authorization: `Bearer ${accessToken}` }
+        });
+        
+        // Filtramos atributos proibidos ou read-only para não poluir o front
+        const forbidden = ['PARENT_SKU', 'FAMILY_ID', 'PRODUCT_IDENTIFIER', 'HAZMAT_TRANSPORTABILITY'];
+        return (response.data || []).filter((attr: any) => {
+            if (attr.tags?.read_only) return false;
+            if (forbidden.includes(attr.id)) return false;
+            return true;
+        });
+    }
+
+    static async getCategorySizeGrids(userId: string, owner_id: string, categoryId: string) {
+        const { accessToken } = await MLTokenService.getValidAccessToken(userId, owner_id);
+        try {
+            const response = await MLApiClient.get(`/categories/${categoryId}/size_charts`, {
+                headers: { Authorization: `Bearer ${accessToken}` }
+            });
+            return response.data;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    static async uploadPicture(userId: string, ownerId: string, fileBuffer: Buffer, fileName: string, contentType: string) {
+        const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
+        
+        const form = new FormData();
+        form.append('file', fileBuffer, {
+            filename: fileName,
+            contentType: contentType
+        });
+
+        console.log(`[MLListingService] Subindo imagem para ML: ${fileName} (${contentType})`);
+
+        const response = await axios.post('https://api.mercadolibre.com/pictures/items/upload', form, {
+            headers: {
+                ...form.getHeaders(),
+                Authorization: `Bearer ${accessToken}`
+            }
+        });
+        
+        return response.data;
+    }
+
+    static async createItemFromZero(userId: string, ownerId: string, data: any) {
+        const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
+        
+        let createResp;
+        // Extraímos scaling e description_text para não enviar no payload principal do ML
+        const { scaling, description_text, ...itemPayload } = data;
+
+        let currentPayload = { ...itemPayload };
+        let lastError: any = null;
+
+        for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+                createResp = await MLApiClient.post("/items", currentPayload, {
+                    headers: { Authorization: `Bearer ${accessToken}` }
+                });
+                lastError = null;
+                break;
+            } catch (err: any) {
+                lastError = err;
+                const data = err.response?.data || {};
+                const causes = data.cause || [];
+                const errorMsg = (data.message || "") + (data.error || "");
+                const isInvalidFields = data.message === "body.invalid_fields" || data.error === "body.invalid_fields";
+                
+                let corrected = false;
+
+                // 1. Swap title/family_name
+                const errorCauseMsg = causes[0]?.message || "";
+                if (errorCauseMsg.includes("family_name") || (isInvalidFields && errorMsg.includes("[title]"))) {
+                    console.log("[MLListingService] Auto-correção: title -> family_name");
+                    currentPayload.family_name = currentPayload.title;
+                    delete (currentPayload as any).title;
+                    corrected = true;
+                } else if (isInvalidFields && errorMsg.includes("[family_name]")) {
+                    console.log("[MLListingService] Auto-correção: family_name -> title");
+                    currentPayload.title = currentPayload.family_name || (currentPayload as any).title;
+                    delete (currentPayload as any).family_name;
+                    corrected = true;
+                }
+
+                // 2. Tratar atributos inválidos específicos
+                const invalidAttrs = causes.filter((c: any) => c.code?.includes("invalid") || c.message?.includes("not valid")).map((c: any) => {
+                    const match = c.message.match(/Attribute \[([A-Z_]+)\]/);
+                    return match ? match[1] : null;
+                }).filter(Boolean);
+
+                if (invalidAttrs.length > 0) {
+                    console.log(`[MLListingService] Removendo atributos inválidos: ${invalidAttrs.join(", ")}`);
+                    currentPayload.attributes = currentPayload.attributes.filter((a: any) => !invalidAttrs.includes(a.id));
+                    corrected = true;
+                }
+
+                // 3. Tratar erros de Fashion Grid (Moda)
+                if (errorMsg.includes("fashion_grid") || causes.some((c: any) => c.code?.includes("fashion_grid"))) {
+                    console.log("[MLListingService] Erro de Fashion Grid detectado. Tentando remover atributos de grid para forçar criação offline.");
+                    currentPayload.attributes = currentPayload.attributes.filter((a: any) => a.id !== 'SIZE_GRID_ID' && a.id !== 'SIZE_GRID_ROW_ID');
+                    // Infelizmente grid é obrigatório em moda, mas alguns tipos permitem criação se não enviarmos nada e o sistema for "under_review"
+                    corrected = true; 
+                }
+
+                if (!corrected) break; // Se não soubermos como corrigir, paramos as tentativas
+            }
+        }
+
+        if (lastError) throw lastError;
+        
+        const newItem = createResp.data;
+
+        // 3. Pós-Processo: Descrição
+        if (data.description_text) {
+            await MLApiClient.post(`/items/${newItem.id}/description`, {
+                plain_text: data.description_text
+            }, {
+                headers: { Authorization: `Bearer ${accessToken}` }
+            }).catch(err => console.error("[MLListingService] Erro ao subir descrição:", err.response?.data || err.message));
+        }
+
+        // 4. Inserir no Banco Local
+        try {
+            const fallbackThumbnail = newItem.pictures?.[0]?.secure_url || newItem.pictures?.[0]?.url || '';
+            const dbItem = {
+                owner_id: ownerId,
+                item_id: newItem.id,
+                title: newItem.title,
+                price: newItem.price,
+                available_quantity: newItem.available_quantity || 0,
+                status: newItem.status,
+                permalink: newItem.permalink,
+                thumbnail: newItem.thumbnail || fallbackThumbnail,
+                catalog_listing: newItem.catalog_listing || false,
+                logistic_type: newItem.shipping?.logistic_type || null,
+                sku: data.seller_custom_field || '',
+                date_created: newItem.date_created || new Date().toISOString(),
+                last_synced_at: new Date().toISOString()
+            };
+            await supabase.from('ml_listings').upsert([dbItem], { onConflict: 'item_id,owner_id' });
+        } catch (e) {
+            console.error("[MLListingService] Erro ao salvar novo item no DB:", e);
+        }
+
+        // 5. Scaling (Escala Imediata)
+        if (data.scaling && data.scaling.quantity > 0) {
+            console.log(`[MLListingService] Iniciando escala imediata para ${data.scaling.quantity} cópias adicionais.`);
+            for (let i = 0; i < data.scaling.quantity; i++) {
+                try {
+                    const scalingItem = data.scaling.items?.[i] || {};
+                    await this.duplicateItem(userId, {
+                        owner_id: ownerId,
+                        item_id: newItem.id,
+                        new_title: scalingItem.title || newItem.title,
+                        long_tail: scalingItem.long_tail,
+                        custom_sku: scalingItem.custom_sku ? `${scalingItem.custom_sku}` : undefined
+                    } as any);
+                } catch (e: any) {
+                    console.error(`[MLListingService] Erro ao escalar cópia ${i + 1}:`, e.message);
+                }
+            }
+        }
+
+        return { success: true, item: newItem };
     }
 }

@@ -248,11 +248,11 @@ export default function Dashboard() {
   useEffect(() => {
     if (!isCliente(role) || !dashboardData) { if (isCliente(role)) setFilteredTasks([]); return; }
     const { cutoffTimestamp } = getCutoffDate(
-      dashboardData.clientData.data_inicio,
-      dashboardData.clientData.format_contrat,
-      dashboardData.clientData.data_conclusao
+      dashboardData.clientData?.data_inicio || null,
+      dashboardData.clientData?.format_contrat || 'mensal',
+      dashboardData.clientData?.data_conclusao || null
     );
-    const baseTasks = dashboardData.tasks;
+    const baseTasks = dashboardData.tasks || [];
     let visible: Task[] = [];
     if (!showAllTasks && !dateFilter.start && !dateFilter.end) visible = baseTasks.filter(t => parseInt(t.date_created) >= cutoffTimestamp);
     else if (dateFilter.start || dateFilter.end) visible = baseTasks.filter(t => {
@@ -269,7 +269,7 @@ export default function Dashboard() {
     try {
       const { apiRequest } = await import("@/lib/api");
       const res = await apiRequest("/api/ml/accounts");
-      if (res?.accounts) {
+      if (res?.accounts && Array.isArray(res.accounts)) {
         const valid = res.accounts.filter((c: any) => c.client_name && c.list_id);
         setClients(valid);
         if (selectedClientId === "todos" && role !== "cliente") loadAllClientsTasksWithClients(valid);
@@ -327,7 +327,7 @@ export default function Dashboard() {
         const data = await apiPost("/api/clickup/tasks", { listIds, date_created_gt: (forceShowAll || dateFilter.start || dateFilter.end) ? undefined : cutoffTimestamp });
         const all = data.tasks || [];
         setTasks(all);
-        const completed = all.filter((t: Task) => {
+        const completed = (all || []).filter((t: Task) => {
           const s = t.status?.status?.toLowerCase();
           return s === "concluido" || s === "complete" || s === "closed" || t.status?.type === "closed" || t.date_done !== null;
         }).length;
@@ -344,7 +344,7 @@ export default function Dashboard() {
   const loadAllClientsTasksWithClients = async (all: any[]) => {
     setLoading(true);
     try {
-      const valid = all.filter(c => c.list_id);
+      const valid = (all || []).filter(c => c.list_id);
       const { apiGet, apiPost } = await import("@/lib/api");
       const folders = await apiGet("/api/clickup/folders");
       const listIds = [];
@@ -356,7 +356,7 @@ export default function Dashboard() {
         const data = await apiPost("/api/clickup/tasks", { listIds });
         const allTasks = data.tasks || [];
         setTasks(allTasks);
-        const compl = allTasks.filter((t: Task) => {
+        const compl = (allTasks || []).filter((t: Task) => {
           const s = t.status?.status?.toLowerCase();
           return s === "complete" || s === "closed" || s === "concluido" || t.status?.type === "closed" || t.date_done !== null;
         }).length;
