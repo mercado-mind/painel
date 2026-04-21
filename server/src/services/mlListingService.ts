@@ -137,7 +137,7 @@ export class MLListingService {
         const userMeResponse = await MLApiClient.get("/users/me", {
             headers: { Authorization: `Bearer ${accessToken}` }
         });
-        const isCatalogMode = userMeResponse.data.tags?.includes("user_product_seller");
+        const isCatalogMode = true; // Forçar modo User Product conforme solicitado
 
         const itemResponse = await MLApiClient.get(`/items/${item_id}?include_attributes=all`, {
             headers: { Authorization: `Bearer ${accessToken}` }
@@ -982,17 +982,10 @@ export class MLListingService {
 
         // 1. Verificar se o usuário é "User Product Seller" (Novo Fluxo)
         // Buscamos pelo ml_user_id para garantir que pegamos os dados da conta certa
-        const { data: tokenData } = await supabase
-            .from('ml_tokens')
-            .select('ml_user_data')
-            .eq('ml_user_id', mlUserId)
-            .single();
-
-        const tags = (tokenData?.ml_user_data as any)?.tags || [];
-        const isUserProductSeller = tags.includes('user_product_seller');
+        const isUserProductSeller = true; // Forçar novo fluxo UP conforme solicitado
         const hasVariations = Array.isArray(data.variations) && data.variations.length > 0;
 
-        console.log(`[MLListingService] Conta ML: ${mlUserId} | Tags: ${JSON.stringify(tags)}`);
+        console.log(`[MLListingService] Conta ML: ${mlUserId}`);
         console.log(`[MLListingService] Identificando fluxo: ${isUserProductSeller ? 'NOVO (UP)' : 'ANTIGO'}. Variações: ${hasVariations}`);
 
         // --- FLUXO 1: NOVO MODELO (UM POST POR VARIAÇÃO) ---
@@ -1028,6 +1021,8 @@ export class MLListingService {
                             ...(variation.attributes || []) // Atributos específicos (SKU, GTIN, GRID_ID)
                         ]
                     };
+
+                    console.log(`[MLListingService] Payload final da variação:\n`, JSON.stringify(itemPayload, null, 2));
 
                     const resp = await MLApiClient.post("/items", itemPayload, {
                         headers: { Authorization: `Bearer ${accessToken}` }

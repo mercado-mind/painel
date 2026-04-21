@@ -1,4 +1,4 @@
-﻿import { useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate, useSearchParams, useLocation } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { CheckCircle, LogOut, RefreshCw, Loader2, Plus, Zap, Search, CheckCircle2, Trash2, Copy, Trash } from "lucide-react";
@@ -57,7 +57,8 @@ const Index = () => {
     const [selectedGridId, setSelectedGridId] = useState<string>("");
 
     // Variations state
-    const hasVariations = categoryAttributes.some((a: any) => a.tags?.allow_variations);
+    const checkTag = (a: any, tag: string) => a?.tags?.[tag] || (Array.isArray(a?.tags) && a.tags.includes(tag));
+    const hasVariations = categoryAttributes.some((a: any) => checkTag(a, 'allow_variations'));
     const [variationsCards, setVariationsCards] = useState<Array<{
         id: string;
         attributes: Record<string, string>;
@@ -316,7 +317,7 @@ const Index = () => {
                                                 <Label className="text-sm font-bold uppercase tracking-wider text-slate-700">Passo 3: Detalhes Técnicos</Label>
                                                 <div className="max-h-[350px] overflow-y-auto space-y-3 pr-2">
                                                     {(() => {
-                                                        const SYSTEM_IDS = [
+                                                        const EXCLUDED_IDS = [
                                                             'SIZE_GRID_ID', 'SIZE_GRID_ROW_ID',
                                                             'SELLER_SKU',
                                                             'FAMILY_ID', 'PARENT_SKU', 'PRODUCT_IDENTIFIER',
@@ -330,20 +331,29 @@ const Index = () => {
                                                             { id: 'SELLER_PACKAGE_LENGTH', name: 'Comprimento do pacote', value_type: 'number_unit', tags: { required: true }, allowed_units: [{ id: 'cm', name: 'cm' }] },
                                                         ];
 
-                                                        const finalVisible = [...categoryAttributes.filter(a => !SYSTEM_IDS.includes(a.id) && !a.tags?.read_only && !a.tags?.allow_variations)];
+                                                        const checkTag = (a: any, tag: string) => 
+                                                            a.tags?.[tag] || (Array.isArray(a.tags) && a.tags.includes(tag));
+
+                                                        const visible = categoryAttributes.filter(a => 
+                                                            !EXCLUDED_IDS.includes(a.id) && 
+                                                            !checkTag(a, 'read_only') && 
+                                                            !checkTag(a, 'allow_variations') &&
+                                                            !checkTag(a, 'variation_attribute')
+                                                        );
+
                                                         for (const d of DIMENSION_ATTRS) {
-                                                            if (!finalVisible.some(a => a.id === d.id)) {
-                                                                finalVisible.push(d);
+                                                            if (!visible.some(a => a.id === d.id)) {
+                                                                visible.push(d as any);
                                                             }
                                                         }
 
-                                                        const required = finalVisible.filter(a => a.tags?.required);
-                                                        const optional = finalVisible.filter(a => !a.tags?.required);
+                                                        const required = visible.filter(a => checkTag(a, 'required'));
+                                                        const optional = visible.filter(a => !checkTag(a, 'required'));
                                                         return [...required, ...optional];
                                                     })().map(attr => (
                                                         <div key={attr.id} className="p-4 bg-slate-50 rounded-2xl border border-slate-100">
                                                             <Label className="text-[10px] font-black uppercase text-slate-500">
-                                                                {attr.name} {attr.tags?.required && "*"}
+                                                                {attr.name} {(attr.tags?.required || (Array.isArray(attr.tags) && attr.tags.includes('required'))) && "*"}
                                                             </Label>
 
                                                             {attr.values && attr.values.length > 0 ? (
@@ -418,22 +428,63 @@ const Index = () => {
                                                 <div className="flex gap-2 pt-6">
                                                     <Button variant="ghost" onClick={() => setCreationStep(2)} className="h-12 rounded-xl font-bold">Voltar</Button>
                                                     {(() => {
-                                                        const SYSTEM_IDS = ['SIZE_GRID_ID', 'SIZE_GRID_ROW_ID', 'SELLER_SKU', 'FAMILY_ID', 'PARENT_SKU', 'HAZMAT_TRANSPORTABILITY', 'IS_DANGEROUS_GOOD'];
-                                                        const missingRequired = categoryAttributes.filter(a => {
-                                                            if (SYSTEM_IDS.includes(a.id) || a.tags?.read_only || a.tags?.variation_attribute || !a.tags?.required) return false;
+                                                        const EXCLUDED_IDS = [
+                                                            'SIZE_GRID_ID', 'SIZE_GRID_ROW_ID',
+                                                            'SELLER_SKU',
+                                                            'FAMILY_ID', 'PARENT_SKU', 'PRODUCT_IDENTIFIER',
+                                                            'HAZMAT_TRANSPORTABILITY', 'IS_DANGEROUS_GOOD',
+                                                            'IS_TOM_BRAND', 'IS_EMERGING_BRAND', 'IS_HIGHLIGHT_BRAND',
+                                                        ];
+                                                        
+                                                        const checkTag = (a: any, tag: string) => 
+                                                            a.tags?.[tag] || (Array.isArray(a.tags) && a.tags.includes(tag));
+
+                                                        const visible = categoryAttributes.filter(a => 
+                                                            !EXCLUDED_IDS.includes(a.id) && 
+                                                            !checkTag(a, 'read_only') && 
+                                                            !checkTag(a, 'allow_variations') &&
+                                                            !checkTag(a, 'variation_attribute')
+                                                        );
+
+                                                        const DIMENSION_ATTRS = [
+                                                            { id: 'SELLER_PACKAGE_WEIGHT', name: 'Peso do pacote', tags: { required: true }, value_type: 'number_unit' },
+                                                            { id: 'SELLER_PACKAGE_HEIGHT', name: 'Altura do pacote', tags: { required: true }, value_type: 'number_unit' },
+                                                            { id: 'SELLER_PACKAGE_WIDTH', name: 'Largura do pacote', tags: { required: true }, value_type: 'number_unit' },
+                                                            { id: 'SELLER_PACKAGE_LENGTH', name: 'Comprimento do pacote', tags: { required: true }, value_type: 'number_unit' },
+                                                        ];
+
+                                                        const allToValidate = [...visible];
+                                                        for (const d of DIMENSION_ATTRS) {
+                                                            if (!allToValidate.some(a => a.id === d.id)) {
+                                                                allToValidate.push(d as any);
+                                                            }
+                                                        }
+
+                                                        const missingRequired = allToValidate.filter(a => {
+                                                            if (!checkTag(a, 'required')) return false;
                                                             const val = manualAttributes[a.id];
                                                             if (a.value_type === 'number_unit') return !val?.value_number;
                                                             return !val?.value_id && !val?.value_name;
                                                         });
+                                                        
                                                         const isMissing = missingRequired.length > 0;
 
                                                         return (
                                                             <Button
-                                                                className={`flex-1 h-12 rounded-xl font-black ${isMissing ? 'opacity-50 grayscale' : ''}`}
-                                                                disabled={loadingStepData || isMissing}
+                                                                className={cn(
+                                                                    "flex-1 h-12 rounded-xl font-black transition-all",
+                                                                    isMissing 
+                                                                        ? "bg-slate-100 text-slate-400 border border-slate-200 cursor-default" 
+                                                                        : "bg-primary text-white shadow-lg active:scale-95"
+                                                                )}
+                                                                disabled={loadingStepData}
                                                                 onClick={async () => {
                                                                     if (isMissing) {
-                                                                        toast({ title: "Campos Obrigatórios", description: `Preencha: ${missingRequired.map(m => m.name).join(", ")}`, variant: "destructive" });
+                                                                        toast({ 
+                                                                            title: "Atributos Obrigatórios", 
+                                                                            description: `Para prosseguir, preencha: ${missingRequired.map(m => m.name).join(", ")}`, 
+                                                                            variant: "destructive" 
+                                                                        });
                                                                         return;
                                                                     }
 
@@ -474,7 +525,7 @@ const Index = () => {
                                                                     }
                                                                 }}
                                                             >
-                                                                {loadingStepData ? <Loader2 className="h-4 w-4 animate-spin" /> : (categoryAttributes.some(a => a.id === 'SIZE_GRID_ID') ? 'GUIA DE TAMANHOS' : 'MÍDIA E DESCRIÇÃO')}
+                                                                {loadingStepData ? <Loader2 className="h-4 w-4 animate-spin" /> : (categoryAttributes.some(a => a.id === 'SIZE_GRID_ID') ? 'GUIA DE TAMANHOS' : 'PRÓXIMA ETAPA')}
                                                             </Button>
                                                         );
                                                     })()}
@@ -1111,7 +1162,7 @@ const Index = () => {
                                                             }).filter(Boolean);
 
                                                         const payloadData: any = {
-                                                            title: scratchData.title,
+                                                            family_name: scratchData.title,
                                                             category_id: suggestedCategories.find(c => c.domain_id === scratchData.category_id)?.category_id || scratchData.category_id,
                                                             price: Number(scratchData.price),
                                                             condition: scratchData.condition,
@@ -1132,7 +1183,9 @@ const Index = () => {
                                                         } else {
                                                             payloadData.attributes = globalAttributes.filter((a: any) => {
                                                                 const ca = categoryAttributes.find(ca => ca.id === a.id);
-                                                                return ca && !ca.tags?.allow_variations && !['SIZE', 'COLOR'].includes(a.id);
+                                                                const isVariationAttr = ca && checkTag(ca, 'allow_variations');
+                                                                // Excluir atributos de variação e atributos de grid do global (serão enviados nas variações)
+                                                                return !isVariationAttr && !['SIZE', 'COLOR', 'SIZE_GRID_ID', 'SIZE_GRID_ROW_ID'].includes(a.id);
                                                             });
 
                                                             payloadData.variations = variationsCards.flatMap(card => {
