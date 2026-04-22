@@ -106,7 +106,7 @@ export class ClickUpService {
 
     static async getTasksFromList(listId: string, page: number = 0, dateCreatedGt?: number): Promise<ClickUpTask[]> {
         try {
-            let url = `https://api.clickup.com/api/v2/list/${listId}/task?page=${page}&include_closed=true`;
+            let url = `https://api.clickup.com/api/v2/list/${listId}/task?page=${page}&include_closed=true&subtasks=true`;
             if (dateCreatedGt) url += `&date_created_gt=${dateCreatedGt}`;
 
             const response = await this.requestWithRetry(() => axios.get(url, { headers: this.getHeaders() }));

@@ -1,0 +1,225 @@
+    private static async handleErrorGroup(
+        ownerId: string,
+        mlUserId: string,
+        listId: string | null,
+        errorType: string,
+        parentTaskName: string,
+        itemIds: string[],
+        responsibleId: number,
+        isGestao: boolean,
+        descriptionsMap?: Map<string, string>
+    ) {
+        try {
+            // ============================================
+            // CLICKUP: Só para Gestão (plano = 'Gestão')
+            // ============================================
+            let allTasksInList: ClickUpTask[] = [];
+            const tasksByMlb = new Map<string, ClickUpTask>();
+            let parentTask: ClickUpTask | undefined;
+
+            if (isGestao && listId) {
+                // Cache de tarefas no Redis para evitar requisições repetidas em lotes
+                const cacheKey = `clickup-tasks:${listId}`;
+                const cachedTasks = await redis.get(cacheKey);
+
+                if (cachedTasks) {
+                    allTasksInList = JSON.parse(cachedTasks);
+                } else {
+                    allTasksInList = await ClickUpService.getAllTasksFromLists([listId]);
+                    // Salva no Redis por 5 minutos (suficiente para os lotes)
+                    await redis.set(cacheKey, JSON.stringify(allTasksInList), 'EX', 300);
+                }
+
+                allTasksInList.forEach(t => {
+                    const mlb = t.name.startsWith('MLB: ') ? t.name.replace('MLB: ', '').trim() : null;
+                    if (mlb) {
+                        tasksByMlb.set(mlb, t);
+                    }
+                });
+
+                console.log(`[Robot] Cache ClickUp: ${tasksByMlb.size} tarefas MLB indexadas na lista ${listId}.`);
+
+                // Lock para evitar criação duplicada de Tarefa Pai
+                parentTask = allTasksInList.find(t =>
+                    t.name.includes(parentTaskName) &&
+                    !this.isTaskConcluded(t.status?.status)
+                );
+
+                if (!parentTask) {
+                    const parentLockKey = `parent-task-${listId}-${errorType}`;
+                    await LockService.withLock(parentLockKey, async () => {
+                        // Re-checar dentro do lock
+                        const freshTasks = await ClickUpService.getAllTasksFromLists([listId]);
+                        parentTask = freshTasks.find(t =>
+                            t.name.includes(parentTaskName) &&
+                            !this.isTaskConcluded(t.status?.status)
+                        );
+
+                        if (!parentTask) {
+                            try {
+                                const parentResult = await ClickUpService.createTask(listId, {
+                                    name: `[ROBÔ] ${parentTaskName}`,
+                                    description: `O robô identificou pendências de: ${parentTaskName}`,
+                                    assignees: [responsibleId]
+                                }, []);
+                                parentTask = parentResult.task;
+                                console.log(`[Robot] 🆕 Tarefa Pai Criada: ${parentTaskName}`);
+                            } catch (err) {
+                                console.error(`[RobotLogic] Falha ao criar parentTask para ${parentTaskName}:`, err);
+                            }
+                        }
+                    }, 60);
+                }
+            }
+
+            // ============================================
+            // TRACKING: Consulta ml_robot_tasks (para soneca)
+            // ============================================
+            const { data: existingTasks } = await supabase
+                .from('ml_robot_tasks')
+                .select('*')
+                .eq('owner_id', ownerId)
+                .eq('error_type', errorType);
+
+            const dbTaskMap = new Map(existingTasks?.map(t => [t.mlb_id, t]));
+
+            // ============================================
+            // Busca Alertas Existentes (Não-Gestão)
+            // ============================================
+            const { data: existingAlerts } = await supabase
+                .from('ml_robot_alerts')
+                .select('id, mlb_id, error_type, updated_at, created_at, is_read')
+                .eq('owner_id', ownerId)
+                .eq('error_type', errorType);
+
+            const alertMap = new Map(existingAlerts?.map(a => [`${a.mlb_id}-${a.error_type}`, a]));
+
+            const sevenDaysAgo = new Date();
+            sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
+
+            for (const mlbId of itemIds) {
+                const dbEntry: any = dbTaskMap.get(mlbId);
+                const alertEntry: any = alertMap.get(`${mlbId}-${errorType}`);
+
+                // ============================================
+                // 1. VERIFICAÇÃO DE DEDUPLICAÇÃO
+                // ============================================
+                if (isGestao && listId) {
+                    const clickupTask = tasksByMlb.get(mlbId);
+                    
+                    // Se existe no ClickUp e está ABERTA, pula.
+                    if (clickupTask && !this.isTaskConcluded(clickupTask.status?.status)) {
+                        console.log(`[Robot] Deduplicação: MLB ${mlbId} já possui tarefa ABERTA no ClickUp (ID: ${clickupTask.id}). Pulando.`);
+                        continue;
+                    }
+
+                    // Se existe no Banco e está em SONECA, pula.
+                    if (dbEntry) {
+                        const lastUpdate = new Date(dbEntry.updated_at || dbEntry.created_at);
+                        if (lastUpdate > sevenDaysAgo) {
+                            console.log(`[Robot] Soneca: MLB ${mlbId} ainda está em período de 7 dias no banco. Pulando.`);
+                            continue;
+                        }
+                    }
+                } else {
+                    // Não-Gestão: Soneca baseada no Alerta
+                    if (alertEntry) {
+                        const lastUpdate = new Date(alertEntry.updated_at || alertEntry.created_at);
+                        if (lastUpdate > sevenDaysAgo) {
+                            console.log(`[Robot] Alerta Recente: MLB ${mlbId} já notificado nos últimos 7 dias. Pulando.`);
+                            continue;
+                        }
+                    }
+                }
+
+                // ============================================
+                // 2. CRIAÇÃO DE TAREFA / ALERTA
+                // ============================================
+                const customDescription = descriptionsMap?.get(mlbId) || `Identificado pelo robô: ${parentTaskName}`;
+
+                if (isGestao && listId && parentTask) {
+                    try {
+                        console.log(`[Robot] ⚡ Criando tarefa ClickUp para MLB ${mlbId}...`);
+                        const subResult = await ClickUpService.createTask(listId, {
+                            name: `MLB: ${mlbId}`,
+                            parent: parentTask.id,
+                            assignees: [responsibleId],
+                            description: customDescription
+                        }, []);
+
+                        if (subResult.task) {
+                            // Persistência Imediata com Retry
+                            let success = false;
+                            let attempts = 0;
+                            const taskData = !dbEntry ? {
+                                owner_id: ownerId,
+                                ml_user_id: mlUserId,
+                                mlb_id: mlbId,
+                                error_type: errorType,
+                                clickup_task_id: subResult.task.id,
+                                last_status: subResult.task.status?.status || 'to do'
+                            } : {
+                                id: dbEntry.id,
+                                clickup_task_id: subResult.task.id,
+                                last_status: subResult.task.status?.status || 'to do',
+                                updated_at: new Date().toISOString()
+                            };
+
+                            while (!success && attempts < 3) {
+                                attempts++;
+                                const { error } = !dbEntry 
+                                    ? await supabase.from('ml_robot_tasks').insert(taskData)
+                                    : await supabase.from('ml_robot_tasks').upsert(taskData);
+
+                                if (!error) {
+                                    success = true;
+                                    console.log(`[Robot] ✅ MLB ${mlbId} registrado no banco (Tentativa ${attempts}).`);
+                                } else {
+                                    console.error(`[Robot] ⚠️ Erro ao salvar MLB ${mlbId} no banco (Tentativa ${attempts}):`, error.message);
+                                    if (attempts < 3) await new Promise(r => setTimeout(r, 1000));
+                                }
+                            }
+                        }
+                        await new Promise(r => setTimeout(r, 400));
+                    } catch (err) {
+                        console.error(`[RobotLogic] ❌ Erro fatal ao processar ClickUp para ${mlbId}:`, err);
+                    }
+                } else {
+                    // NÃO-GESTÃO ou Falha na Pasta Pai
+                    let success = false;
+                    let attempts = 0;
+                    const alertData = !alertEntry ? {
+                        owner_id: ownerId,
+                        mlb_id: mlbId,
+                        title: `Robô: ${parentTaskName}`,
+                        message: customDescription,
+                        type: 'warning',
+                        error_type: errorType,
+                        is_read: false
+                    } : {
+                        id: alertEntry.id,
+                        is_read: false,
+                        updated_at: new Date().toISOString()
+                    };
+
+                    while (!success && attempts < 3) {
+                        attempts++;
+                        const { error } = !alertEntry
+                            ? await supabase.from('ml_robot_alerts').insert(alertData)
+                            : await supabase.from('ml_robot_alerts').upsert(alertData);
+
+                        if (!error) {
+                            success = true;
+                            console.log(`[Robot] 🔔 Alerta registrado para MLB ${mlbId} (Tentativa ${attempts}).`);
+                        } else {
+                            console.error(`[Robot] ⚠️ Erro ao salvar alerta ${mlbId} (Tentativa ${attempts}):`, error.message);
+                            if (attempts < 3) await new Promise(r => setTimeout(r, 1000));
+                        }
+                    }
+                }
+            }
+        } catch (err: any) {
+            console.error(`[RobotLogic] 🚨 Erro crítico no grupo ${errorType}:`, err.message);
+        }
+    }
+}
