@@ -1201,4 +1201,95 @@ export class MLListingService {
             console.error("[MLListingService] Erro ao salvar novo item no DB:", e);
         }
     }
+
+    /**
+     * Cria uma nova tabela de medidas (Size Chart) no Mercado Livre
+     */
+    static async createSizeChart(userId: string, ownerId: string, chartData: any) {
+        const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
+
+        // Garante que o domain_id esteja limpo
+        if (chartData.domain_id) {
+            chartData.domain_id = chartData.domain_id.trim().replace(/^MLB-/i, '').toUpperCase();
+        }
+
+        console.log(`[MLListingService] Criando Size Chart para o domínio: ${chartData.domain_id}`);
+
+        const response = await MLApiClient.post('/catalog/charts', chartData, {
+            headers: {
+                Authorization: `Bearer ${accessToken}`,
+                'Content-Type': 'application/json'
+            }
+        });
+
+        return response.data;
+    }
+
+    /**
+     * Busca a ficha técnica da tabela de medidas para um domínio específico
+     */
+    static async getChartTechnicalSheet(userId: string, ownerId: string, domainId: string) {
+        const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
+
+        // Se for um ID de categoria (numérico), tenta resolver para Domain ID primeiro
+        let resolvedDomainId = domainId;
+        if (/^MLB\d+$/i.test(domainId) || /^\d+$/.test(domainId)) {
+            try {
+                const catResp = await MLApiClient.get(`/categories/${domainId}`, {
+                    headers: { Authorization: `Bearer ${accessToken}` }
+                });
+                if (catResp.data?.domain_id) {
+                    resolvedDomainId = catResp.data.domain_id;
+                    console.log(`[MLListingService] domain_id resolvido de ${domainId} -> ${resolvedDomainId}`);
+                }
+            } catch (e) {
+                console.warn(`[MLListingService] Não foi possível resolver domain para ${domainId}, usando como está.`);
+            }
+        }
+
+        // Prepara variações do domain_id baseado no resolvido
+        const cleanDomain = resolvedDomainId.trim().replace(/^MLB-/i, '').toUpperCase();
+        const prefixedDomain = `MLB-${cleanDomain}`;
+
+        // Tentaremos as variações mais comuns de endpoint e domain_id
+        // A documentação e a prática variam entre singular/plural e com/sem prefixo
+        const variations = [
+            { url: '/catalog/charts/technical_spec', domain: prefixedDomain },
+            { url: '/catalog/charts/technical_spec', domain: cleanDomain },
+            { url: '/catalog/charts/technical_sheets', domain: prefixedDomain },
+            { url: '/catalog/charts/technical_sheets', domain: cleanDomain },
+            { url: '/catalog/charts/technical_sheet', domain: prefixedDomain },
+            { url: '/catalog/charts/technical_sheet', domain: cleanDomain },
+        ];
+
+        let lastError: any = null;
+
+        for (const variation of variations) {
+            try {
+                console.log(`[MLListingService] Tentando ficha técnica em ${variation.url} com ${variation.domain}...`);
+                const response = await MLApiClient.get(variation.url, {
+                    params: {
+                        domain_id: variation.domain,
+                        site_id: 'MLB'
+                    },
+                    headers: { Authorization: `Bearer ${accessToken}` }
+                });
+                
+                if (response.data) {
+                    console.log(`[MLListingService] Sucesso na ficha técnica: ${variation.url} (${variation.domain})`);
+                    return response.data;
+                }
+            } catch (error: any) {
+                lastError = error;
+                // Se for erro de autorização ou algo grave, não adianta tentar as outras variações de URL
+                if (error.response?.status === 401 || error.response?.status === 403) {
+                    break;
+                }
+                // Continua tentando se for 404 ou 405 (Method Not Allowed)
+            }
+        }
+
+        console.error(`[MLListingService] Todas as tentativas de buscar ficha técnica falharam para ${domainId}`);
+        throw lastError || new Error("Não foi possível encontrar o endpoint de ficha técnica");
+    }
 }

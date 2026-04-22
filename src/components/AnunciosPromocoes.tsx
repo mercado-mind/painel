@@ -96,6 +96,7 @@ interface AnunciosPromocoesProps {
   onRefresh: (sync?: boolean) => Promise<any>;
   pricingData: Record<string, PricingInfo>;
   role?: string;
+  onDuplicate?: (itemId: string) => void;
 }
 
 export function AnunciosPromocoes({
@@ -103,7 +104,8 @@ export function AnunciosPromocoes({
   selectedOwnerId,
   onRefresh,
   pricingData,
-  role
+  role,
+  onDuplicate
 }: AnunciosPromocoesProps) {
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -205,44 +207,13 @@ export function AnunciosPromocoes({
   const [skuPricingCalculating, setSkuPricingCalculating] = useState(false);
   const [skuPricingResult, setSkuPricingResult] = useState<any>(null);
 
-  // Duplication states
-  const [duplicateDialogOpen, setDuplicateDialogOpen] = useState(false);
-  const [itemToDuplicate, setItemToDuplicate] = useState<ListingItem | null>(null);
-  const [duplicateNewTitle, setDuplicateNewTitle] = useState("");
-  const [duplicateSku, setDuplicateSku] = useState("");
-  const [duplicateLongTail, setDuplicateLongTail] = useState("");
-  const [variationSkus, setVariationSkus] = useState<Record<string, string>>({});
-  const [skuInputs, setSkuInputs] = useState<any[]>([]);
-  const [hasVariations, setHasVariations] = useState(false);
-  const [loadingItemDetails, setLoadingItemDetails] = useState(false);
-
   useEffect(() => {
     setListingsWithPrices(listings || []);
   }, [listings]);
 
-  // Account is now handled by the useMLAccounts hook automatically
-
-  const logAction = async (actionType: string, actionDetails: any) => {
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-
-      const { data: userData }: any = await (supabase as any)
-        .from('profiles')
-        .select('user_name')
-        .eq('id', session.user.id)
-        .single();
-
-      await (supabase as any).from('action_logs').insert({
-        owner_id: selectedOwnerId,
-        user_id: session.user.id,
-        user_name: userData?.user_name || session.user.email || 'Usuário',
-        action_type: actionType,
-        action_details: actionDetails,
-        created_at: new Date().toISOString()
-      });
-    } catch (error) {
-      console.error('Error logging action:', error);
+  const openDuplicateDialog = (item: ListingItem) => {
+    if (onDuplicate) {
+      onDuplicate(item.id);
     }
   };
 
@@ -269,11 +240,8 @@ export function AnunciosPromocoes({
     return () => clearTimeout(handler);
   }, [searchQuery, selectedOwnerId]);
 
-  // loadCurrentAccount removed as it's handled by useMLAccounts hook
-
   const filteredListings = (listingsWithPrices || [])
     .filter((item) => {
-      // 1. Filter by ML User ID se houver para não misturar anúncios
       if (selectedMLUserId && item.ml_user_id && item.ml_user_id !== selectedMLUserId) {
         return false;
       }
@@ -285,11 +253,8 @@ export function AnunciosPromocoes({
         item.title.toLowerCase().includes(q) ||
         (item.sku && item.sku.toLowerCase().includes(q));
 
-      // Se temos um match (remoto ou local), ele deve aparecer
-      // Ignoramos filtros de catálogo/ativo para matches de busca diretos
       if (searchQuery !== "" && (isSkuMatch || matchesText)) return true;
 
-      // Filtros normais (aplicados quando NÃO há busca ou se o item NÃO deu match)
       if (showCatalog && !item.catalog_listing) return false;
       if (showActive && item.status !== 'active') return false;
 
@@ -306,11 +271,9 @@ export function AnunciosPromocoes({
       return matchesText;
     })
     .sort((a, b) => {
-      // 1. Prioridade para Ativos
       if (a.status === 'active' && b.status !== 'active') return -1;
       if (a.status !== 'active' && b.status === 'active') return 1;
 
-      // 2. Data de criação se ambos tiverem o mesmo status de prioridade
       if (showRecent && a.date_created && b.date_created) {
         return new Date(b.date_created).getTime() - new Date(a.date_created).getTime();
       }
@@ -321,7 +284,6 @@ export function AnunciosPromocoes({
     setLoading(true);
     setDeleteDialogItem(null);
     try {
-      // É necessário pausar/fechar antes de excluir (deletar) no Mercado Livre
       await apiPut(`/api/ml/listings/${itemId}`, {
         owner_id: selectedOwnerId,
         updates: { status: "closed" }
@@ -394,7 +356,7 @@ export function AnunciosPromocoes({
     setPricingExtraCost((existingPricing as any)?.extra_cost?.toString() || "0");
     setPricingProductPrice(item.price?.toString() || "");
     setPricingProfit(existingPricing?.profit || 0);
-    setPricingMargin(null); // Reset margin to hide results initially as requested
+    setPricingMargin(null);
     setPricingResult(null);
     setPricingDialogOpen(true);
   };
@@ -479,7 +441,6 @@ export function AnunciosPromocoes({
 
       if (data && Array.isArray(data.items) && data.items.length > 0) {
         setSkuPricingItems(data.items);
-        // Pre-selecionar todos os itens encontrados automaticamente
         const allIds = new Set<string>(data.items.map((item: any) => item.id));
         setSkuPricingSelectedItems(allIds);
         setSkuPricingStep('select');
@@ -579,105 +540,6 @@ export function AnunciosPromocoes({
     }
   };
 
-  const openDuplicateDialog = async (item: ListingItem) => {
-    setItemToDuplicate(item);
-    setDuplicateNewTitle(`Cópia de ${item.title}`);
-    setDuplicateSku("");
-    setDuplicateLongTail("");
-    setSkuInputs([]);
-    setHasVariations(false);
-    setVariationSkus({});
-    setDuplicateDialogOpen(true);
-
-    setLoadingItemDetails(true);
-    try {
-      const data = await apiGet(`/api/ml/listings/details/${item.id}`, { owner_id: selectedOwnerId });
-
-      if (data?.sku_inputs && data?.has_variations !== undefined) {
-        setSkuInputs(data.sku_inputs);
-        setHasVariations(data.has_variations);
-
-        if (data.has_variations) {
-          const skuMap: Record<string, string> = {};
-          data.sku_inputs.forEach((input: any) => {
-            skuMap[input.id] = input.sku || "";
-          });
-          setVariationSkus(skuMap);
-        } else {
-          setDuplicateSku(data.sku_inputs[0]?.sku || "");
-        }
-      }
-    } catch (error: any) {
-      console.error("Error loading item details:", error);
-    } finally {
-      setLoadingItemDetails(false);
-    }
-  };
-
-  const handleDuplicate = async (retryWithoutGtin = false) => {
-    if (!itemToDuplicate || !duplicateNewTitle) return;
-
-    setLoading(true);
-    try {
-      const requestBody: any = {
-        owner_id: selectedOwnerId,
-        item_id: itemToDuplicate.id,
-        new_title: duplicateNewTitle,
-        long_tail: duplicateLongTail,
-        ignore_gtin: retryWithoutGtin,
-      };
-
-      if (hasVariations) {
-        requestBody.variation_skus = variationSkus;
-      } else {
-        requestBody.custom_sku = duplicateSku;
-      }
-
-      const data = await apiPost("/api/ml/listings/duplicate", requestBody);
-
-      setDuplicateDialogOpen(false);
-      setErrorDialogOpen(false);
-
-      setSuccessData({
-        mlb: data.new_item_id,
-        permalink: data.permalink || `https://www.mercadolivre.com.br/p/${data.new_item_id}`
-      });
-      setSuccessDialogOpen(true);
-
-      await logAction('anuncio_duplicado', {
-        original_item_id: itemToDuplicate.id,
-        new_item_id: data.new_item_id,
-        new_title: duplicateNewTitle
-      });
-    } catch (error: any) {
-      console.error('Duplicate error:', error);
-      let errorData = error.response?.data || error;
-
-      if (errorData.details && Array.isArray(errorData.details)) {
-        let errorMessage = `❌ ${errorData.mercadolivre_error || 'Erro ao duplicar anúncio'}\n\n`;
-        setErrorDetails({
-          title: "Erro ao duplicar anúncio",
-          message: errorMessage,
-          details: errorData.details.map((detail: any) => ({
-            code: detail.code,
-            user_friendly_message: detail.message,
-            suggested_action: detail.path || ''
-          })),
-          canRetry: false
-        });
-        setErrorDialogOpen(true);
-      } else {
-        toast({
-          title: "Erro ao duplicar anúncio",
-          description: errorData.message || "Ocorreu um erro",
-          variant: "destructive",
-        });
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const handleQuickUpdatePrice = async (item: ListingItem, newValue: string) => {
     const price = parseFloat(newValue);
     if (isNaN(price)) return;
@@ -690,7 +552,6 @@ export function AnunciosPromocoes({
       });
       toast({ title: "Preço atualizado com sucesso" });
       setEditingCostItemId(null);
-      // Invalida o cache do React Query via onRefresh
       onRefresh();
     } catch (error: any) {
       toast({
@@ -1539,83 +1400,7 @@ export function AnunciosPromocoes({
         </DialogContent>
       </Dialog>
 
-      <Dialog open={duplicateDialogOpen} onOpenChange={setDuplicateDialogOpen}>
-        <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Duplicar Anúncio</DialogTitle>
-            <DialogDescription>
-              Crie uma cópia do anúncio com um novo título
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-4 py-4">
-            <div className="space-y-2">
-              <Label htmlFor="dupTitle">Novo Título</Label>
-              <Input
-                id="dupTitle"
-                value={duplicateNewTitle}
-                onChange={e => setDuplicateNewTitle(e.target.value)}
-                placeholder="Título"
-              />
-
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="dupLongTail">Calda Longa</Label>
-              <Input
-                id="dupLongTail"
-                value={duplicateLongTail}
-                onChange={e => setDuplicateLongTail(e.target.value)}
-                placeholder="Digite a calda longa (MODEL ou LINE)"
-              />
-              <p className="text-[10px] text-muted-foreground">
-                Será usado para preencher MODEL ou LINE (prioridade MODEL)
-              </p>
-            </div>
-
-            {!hasVariations && (
-              <div className="space-y-2">
-                <Label htmlFor="dupSku">SKU Principal</Label>
-                <Input
-                  id="dupSku"
-                  value={duplicateSku}
-                  onChange={e => setDuplicateSku(e.target.value)}
-                  placeholder="Ex: SKU-NOVO-001"
-                />
-              </div>
-            )}
-
-            {hasVariations && (
-              <div className="space-y-3 p-3 bg-muted/50 rounded-lg border border-border">
-                <Label className="text-sm font-semibold">Variações ({skuInputs.length})</Label>
-                <div className="space-y-3 mt-2 max-h-[300px] overflow-y-auto pr-2">
-                  {skuInputs.map(v => (
-                    <div key={v.id} className="grid gap-1.5 p-2 bg-background rounded border">
-                      <Label className="text-[11px] font-medium leading-tight">{v.name}</Label>
-                      <Input
-                        className="h-8 text-xs"
-                        value={variationSkus[v.id] || ""}
-                        onChange={e => setVariationSkus(prev => ({ ...prev, [v.id]: e.target.value }))}
-                      />
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-
-          <DialogFooter>
-            <Button
-              onClick={() => handleDuplicate()}
-              disabled={loading || duplicateNewTitle.length === 0}
-              className="w-full bg-primary hover:bg-primary-dark"
-            >
-              {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Duplicar
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* Removido o Dialog de duplicação interna */}
     </div >
   );
 }

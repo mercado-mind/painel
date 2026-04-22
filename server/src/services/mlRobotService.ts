@@ -3,6 +3,8 @@ import { MLTokenService } from "./mlTokenService";
 import { ClickUpService, ClickUpTask } from "./clickupService";
 import { logSystemEvent } from "../utils/logger";
 import { getClientQueue, getPerformanceBatchQueue } from "../queues/robotQueue";
+import { LockService } from "../utils/lock";
+import { redis } from "../config/redis";
 import axios from "axios";
 
 export interface RobotScanResult {
@@ -114,13 +116,18 @@ export class MLRobotService {
         console.log(`[DISPATCHER] Contas válidas para auditoria: ${activeOwnerIds.size} de ${accounts?.length || 0}`);
 
         let enqueuedCount = 0;
+        const today = new Date().toISOString().split('T')[0];
+
         for (const account of (accounts || [])) {
             if (!activeOwnerIds.has(account.owner_id)) {
                 continue;
             }
 
+            // jobId único por dia/cliente para evitar duplicidade na fila
             await getClientQueue().add(`audit-${account.owner_id}`, { 
                 ownerId: account.owner_id 
+            }, { 
+                jobId: `audit-${account.owner_id}-${today}` 
             });
             enqueuedCount++;
         }
@@ -212,8 +219,19 @@ export class MLRobotService {
     }
 
     static async checkGeneralMetadata(ownerId: string): Promise<void> {
-        const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken("", ownerId);
-        const result = this.createEmptyResult(ownerId, mlUserId);
+        // Trava para evitar que dois workers processem o mesmo cliente ao mesmo tempo
+        const lockKey = `process-client-${ownerId}`;
+        const lockAcquired = await LockService.acquire(lockKey, 600); // 10 minutos de trava
+        
+        if (!lockAcquired) {
+            console.log(`[ROBOT] ⏩ Skip: Auditoria Geral para ${ownerId} já está sendo processada por outro worker.`);
+            return;
+        }
+
+        try {
+            console.log(`[ROBOT] 🛡️ Iniciando Auditoria Geral para ${ownerId}`);
+            const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken("", ownerId);
+            const result = this.createEmptyResult(ownerId, mlUserId);
 
         const fetchAllIds = async (params: any) => {
             let allIds: string[] = [];
@@ -410,8 +428,9 @@ export class MLRobotService {
                 }
                 console.log(`[CLIENT_SCAN] ${allItemIds.length} anúncios enfileirados em lotes para ${ownerId}.`);
             }
-        } catch (err: any) {
-            console.error(`[CLIENT_SCAN] Erro ao enfileirar lotes:`, err.message);
+            }
+        } finally {
+            await LockService.release(lockKey);
         }
     }
 
@@ -467,16 +486,29 @@ export class MLRobotService {
     }
 
     static async checkPerformanceBatch(ownerId: string, itemIds: string[]): Promise<void> {
-        const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken("", ownerId);
-        const result = this.createEmptyResult(ownerId, mlUserId);
+        const lockKey = `process-client-${ownerId}`;
+        const lockAcquired = await LockService.acquire(lockKey, 300);
         
-        const { account, userRole } = await this.getAccountContext(ownerId);
-        const thresholds = {
-            health: account?.health_threshold ?? 60,
-            experience: account?.experience_threshold ?? 100
-        };
+        if (!lockAcquired) {
+            console.log(`[ROBOT] ⏳ Re-enfileirando lote de ${ownerId}: Outro processo em andamento.`);
+            await getPerformanceBatchQueue().add(`retry-batch-${ownerId}-${Date.now()}`, { ownerId, itemIds }, { 
+                delay: 15000,
+                attempts: 5,
+                backoff: { type: 'fixed', delay: 30000 }
+            });
+            return;
+        }
 
         try {
+            const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken("", ownerId);
+            const result = this.createEmptyResult(ownerId, mlUserId);
+        
+            const { account, userRole } = await this.getAccountContext(ownerId);
+            const thresholds = {
+                health: account?.health_threshold ?? 60,
+                experience: account?.experience_threshold ?? 100
+            };
+
             const qualityIssues: any[] = [];
             const healthCacheItems: HealthData[] = [];
             
@@ -565,8 +597,8 @@ export class MLRobotService {
             const targetListId = isGestao ? await this.getGeraisListId(account?.list_id) : null;
 
             await MLRobotService.processRobotLogic(result, targetListId, isGestao || false);
-        } catch (err: any) {
-            console.error(`[RobotPerformance] Erro:`, err.message);
+        } finally {
+            await LockService.release(lockKey);
         }
     }
 
@@ -1022,7 +1054,23 @@ export class MLRobotService {
         }
     }
 
-    private static async processRobotLogic(result: RobotScanResult, listId: string | null, isGestao: boolean) {
+    private static isTaskConcluded(status?: string): boolean {
+        if (!status) return false;
+        // Normaliza: remove acentos, espaços extras e converte para minúsculas
+        const normalized = status.toLowerCase()
+            .trim()
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "");
+        
+        const concludedStatuses = [
+            'complete', 'closed', 'concluido', 'concluida', 
+            'finalizado', 'finalizada', 'resolvido', 'resolvida',
+            'entregue', 'arquivado', 'arquivada'
+        ];
+        return concludedStatuses.includes(normalized);
+    }
+
+    static async processRobotLogic(result: RobotScanResult, listId: string | null, isGestao: boolean): Promise<void> {
         const { ownerId, mlUserId } = result;
         const CAUA_ID = 106049124;
 
@@ -1241,7 +1289,18 @@ export class MLRobotService {
             let parentTask: ClickUpTask | undefined;
 
             if (isGestao && listId) {
-                allTasksInList = await ClickUpService.getAllTasksFromLists([listId]);
+                // Cache de tarefas no Redis para evitar requisições repetidas em lotes
+                const cacheKey = `clickup-tasks:${listId}`;
+                const cachedTasks = await redis.get(cacheKey);
+
+                if (cachedTasks) {
+                    allTasksInList = JSON.parse(cachedTasks);
+                } else {
+                    allTasksInList = await ClickUpService.getAllTasksFromLists([listId]);
+                    // Salva no Redis por 5 minutos (suficiente para os lotes)
+                    await redis.set(cacheKey, JSON.stringify(allTasksInList), 'EX', 300);
+                }
+
                 allTasksInList.forEach(t => {
                     const mlb = t.name.startsWith('MLB: ') ? t.name.replace('MLB: ', '') : null;
                     if (mlb && t.parent) {
@@ -1249,10 +1308,37 @@ export class MLRobotService {
                     }
                 });
 
+                // Lock para evitar criação duplicada de Tarefa Pai
                 parentTask = allTasksInList.find(t =>
                     t.name.includes(parentTaskName) &&
-                    !['complete', 'closed', 'concluido'].includes(t.status?.status.toLowerCase() || '')
+                    !this.isTaskConcluded(t.status?.status)
                 );
+
+                if (!parentTask) {
+                    const parentLockKey = `parent-task-${listId}-${errorType}`;
+                    await LockService.withLock(parentLockKey, async () => {
+                        // Re-checar dentro do lock
+                        const freshTasks = await ClickUpService.getAllTasksFromLists([listId]);
+                        parentTask = freshTasks.find(t =>
+                            t.name.includes(parentTaskName) &&
+                            !this.isTaskConcluded(t.status?.status)
+                        );
+
+                        if (!parentTask) {
+                            try {
+                                const parentResult = await ClickUpService.createTask(listId, {
+                                    name: `[ROBÔ] ${parentTaskName}`,
+                                    description: `O robô identificou pendências de: ${parentTaskName}`,
+                                    assignees: [responsibleId]
+                                }, []);
+                                parentTask = parentResult.task;
+                                console.log(`[ROBOT] 🆕 Tarefa Pai Criada: ${parentTaskName}`);
+                            } catch (err) {
+                                console.error(`[RobotLogic] Falha ao criar parentTask para ${parentTaskName}:`, err);
+                            }
+                        }
+                    }, 60);
+                }
             }
 
             // ============================================
@@ -1267,59 +1353,55 @@ export class MLRobotService {
             const dbTaskMap = new Map(existingTasks?.map(t => [t.mlb_id, t]));
 
             // ============================================
-            // Para NÃO-Gestão: verificar alertas não lidos existentes (evitar duplicidade)
+            // Busca Alertas Existentes (para controle de soneca de Não-Gestão)
             // ============================================
-            const existingUnreadAlerts = new Map<string, any>();
-            if (!isGestao) {
-                const alertTitle = `Robô: ${parentTaskName}`;
-                const { data: unreadAlerts } = await supabase
-                    .from('ml_robot_alerts')
-                    .select('*')
-                    .eq('owner_id', ownerId)
-                    .eq('is_read', false)
-                    .eq('title', alertTitle);
+            const { data: existingAlerts } = await supabase
+                .from('ml_robot_alerts')
+                .select('mlb_id, error_type, updated_at, created_at, is_read')
+                .eq('owner_id', ownerId)
+                .eq('error_type', errorType);
 
-                (unreadAlerts || []).forEach((a: any) => {
-                    if (a.mlb_id) existingUnreadAlerts.set(a.mlb_id, a);
-                });
-            }
+            const alertMap = new Map(existingAlerts?.map(a => [`${a.mlb_id}-${a.error_type}`, a]));
 
             const newTasksToDb: any[] = [];
             const updatedTasksToDb: any[] = [];
             const newAlertsToDb: any[] = [];
+            const updatedAlertsToDb: any[] = [];
 
             const sevenDaysAgo = new Date();
             sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
 
             for (const mlbId of itemIds) {
                 const dbEntry: any = dbTaskMap.get(mlbId);
+                const alertEntry: any = alertMap.get(`${mlbId}-${errorType}`);
 
                 // ============================================
-                // VERIFICAÇÃO 1: Tarefa/Alerta ainda aberto?
+                // VERIFICAÇÃO 1: Tarefa/Alerta ainda aberto ou em soneca?
                 // ============================================
                 if (isGestao && listId) {
-                    // Gestão: verificar se tarefa está aberta no ClickUp
+                    // Gestão: verificar ClickUp
                     const clickupTask = tasksByMlb.get(mlbId);
-                    if (clickupTask && !['complete', 'closed', 'concluido'].includes(clickupTask.status?.status.toLowerCase() || '')) {
+                    if (clickupTask && !this.isTaskConcluded(clickupTask.status?.status)) {
                         console.log(`[Robot] Pulando ${mlbId} (${errorType}): Tarefa já está ABERTA no ClickUp.`);
                         continue;
                     }
-                } else {
-                    // Não-Gestão: verificar se já existe alerta não lido
-                    if (existingUnreadAlerts.has(mlbId)) {
-                        console.log(`[Robot] Pulando ${mlbId} (${errorType}): Alerta ainda não foi concluído pelo usuário.`);
-                        continue;
-                    }
-                }
 
-                // ============================================
-                // VERIFICAÇÃO 2: Soneca de 7 dias
-                // ============================================
-                if (dbEntry) {
-                    const lastUpdate = new Date(dbEntry.updated_at || dbEntry.created_at);
-                    if (lastUpdate > sevenDaysAgo) {
-                        console.log(`[Robot] Pulando ${mlbId} (${errorType}): Em período de SONECA (7 dias).`);
-                        continue;
+                    // Gestão: Soneca de 7 dias baseada na Task do banco
+                    if (dbEntry) {
+                        const lastUpdate = new Date(dbEntry.updated_at || dbEntry.created_at);
+                        if (lastUpdate > sevenDaysAgo) {
+                            console.log(`[Robot] Pulando ${mlbId} (${errorType}): Em período de SONECA (7 dias).`);
+                            continue;
+                        }
+                    }
+                } else {
+                    // Não-Gestão: Soneca baseada no Alerta do banco
+                    if (alertEntry) {
+                        const lastUpdate = new Date(alertEntry.updated_at || alertEntry.created_at);
+                        if (lastUpdate > sevenDaysAgo) {
+                            console.log(`[Robot] Pulando ${mlbId} (${errorType}): Alerta ainda recente ou em soneca.`);
+                            continue;
+                        }
                     }
                 }
 
@@ -1328,107 +1410,69 @@ export class MLRobotService {
                 // ============================================
                 const customDescription = descriptionsMap?.get(mlbId) || `Identificado pelo robô: ${parentTaskName}`;
 
-                if (isGestao && listId) {
-                    // Se ainda não temos uma parentTask (não encontrada aberta e não criada neste loop), criamos agora
-                    if (!parentTask) {
-                        try {
-                            const parentResult = await ClickUpService.createTask(listId, {
-                                name: `[ROBÔ] ${parentTaskName}`,
-                                description: `O robô identificou pendências de: ${parentTaskName}`,
-                                assignees: [responsibleId]
-                            }, []);
-                            parentTask = parentResult.task;
-                        } catch (err) {
-                            console.error(`[RobotLogic] Falha ao criar parentTask para ${parentTaskName}:`, err);
-                        }
-                    }
+                if (isGestao && listId && parentTask) {
+                    // GESTÃO: Criar tarefa no ClickUp + rastrear no banco de Tasks
+                    try {
+                        const subResult = await ClickUpService.createTask(listId, {
+                            name: `MLB: ${mlbId}`,
+                            parent: parentTask.id,
+                            assignees: [responsibleId],
+                            description: customDescription
+                        }, []);
 
-                    if (parentTask) {
-                        // GESTÃO: Criar tarefa no ClickUp + rastrear no banco
-                        try {
-                            const subResult = await ClickUpService.createTask(listId, {
-                                name: `MLB: ${mlbId}`,
-                                parent: parentTask.id,
-                                assignees: [responsibleId],
-                                description: customDescription
-                            }, []);
-
-                            if (subResult.task) {
-                                if (!dbEntry) {
-                                    newTasksToDb.push({
-                                        owner_id: ownerId,
-                                        ml_user_id: mlUserId,
-                                        mlb_id: mlbId,
-                                        error_type: errorType,
-                                        clickup_task_id: subResult.task.id,
-                                        last_status: subResult.task.status?.status || 'to do'
-                                    });
-                                } else {
-                                    updatedTasksToDb.push({
-                                        id: dbEntry.id,
-                                        clickup_task_id: subResult.task.id,
-                                        last_status: subResult.task.status?.status || 'to do',
-                                        updated_at: new Date().toISOString()
-                                    });
-                                }
+                        if (subResult.task) {
+                            if (!dbEntry) {
+                                newTasksToDb.push({
+                                    owner_id: ownerId,
+                                    ml_user_id: mlUserId,
+                                    mlb_id: mlbId,
+                                    error_type: errorType,
+                                    clickup_task_id: subResult.task.id,
+                                    last_status: subResult.task.status?.status || 'to do'
+                                });
+                            } else {
+                                updatedTasksToDb.push({
+                                    id: dbEntry.id,
+                                    clickup_task_id: subResult.task.id,
+                                    last_status: subResult.task.status?.status || 'to do',
+                                    updated_at: new Date().toISOString()
+                                });
                             }
-                            await new Promise(r => setTimeout(r, 400));
-                        } catch (err) {
-                            console.error(`[RobotLogic] Erro ao criar tarefa ClickUp para ${mlbId}:`, err);
                         }
-                    } else {
-                        // Caso falhe a criação da Parent Task, rastrear apenas alerta para não perder o registro
-                        if (!dbEntry) {
-                            newTasksToDb.push({
-                                owner_id: ownerId,
-                                ml_user_id: mlUserId,
-                                mlb_id: mlbId,
-                                error_type: errorType,
-                                clickup_task_id: 'alert_only',
-                                last_status: 'alert_only'
-                            });
-                        }
+                        await new Promise(r => setTimeout(r, 400));
+                    } catch (err) {
+                        console.error(`[RobotLogic] Erro ao criar tarefa ClickUp para ${mlbId}:`, err);
                     }
                 } else {
-                    // NÃO-GESTÃO: Apenas rastrear no ml_robot_tasks (para soneca), sem ClickUp
-                    if (!dbEntry) {
-                        newTasksToDb.push({
+                    // NÃO-GESTÃO ou Falha na Pasta Pai: Registrar apenas em Alertas
+                    const alertTitle = `Robô: ${parentTaskName}`;
+                    if (!alertEntry) {
+                        newAlertsToDb.push({
                             owner_id: ownerId,
-                            ml_user_id: mlUserId,
                             mlb_id: mlbId,
+                            title: alertTitle,
+                            message: customDescription,
+                            type: 'warning',
                             error_type: errorType,
-                            clickup_task_id: 'alert_only',  // Marcador, pois a coluna é NOT NULL
-                            last_status: 'alert_only'
+                            is_read: false
                         });
                     } else {
-                        updatedTasksToDb.push({
-                            id: dbEntry.id,
-                            last_status: 'alert_only',
+                        updatedAlertsToDb.push({
+                            id: alertEntry.id,
+                            is_read: false,
                             updated_at: new Date().toISOString()
                         });
                     }
                 }
-
-                // ALERTA: Criado para TODOS (Gestão e não-Gestão)
-                newAlertsToDb.push({
-                    owner_id: ownerId,
-                    mlb_id: mlbId,
-                    title: `Robô: ${parentTaskName}`,
-                    message: customDescription,
-                    type: 'warning'
-                });
             }
 
             // ============================================
             // PERSISTÊNCIA: Salvar tudo no banco
             // ============================================
             if (newTasksToDb.length > 0) await supabase.from('ml_robot_tasks').insert(newTasksToDb);
-            if (updatedTasksToDb.length > 0) {
-                for (const update of updatedTasksToDb) {
-                    await supabase.from('ml_robot_tasks').update(update).eq('id', update.id);
-                }
-            }
+            if (updatedTasksToDb.length > 0) await supabase.from('ml_robot_tasks').upsert(updatedTasksToDb);
             if (newAlertsToDb.length > 0) await supabase.from('ml_robot_alerts').insert(newAlertsToDb);
+            if (updatedAlertsToDb.length > 0) await supabase.from('ml_robot_alerts').upsert(updatedAlertsToDb);
 
         } catch (err: any) {
             console.error(`[RobotLogic] Erro no grupo ${errorType}:`, err.message);

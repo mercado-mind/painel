@@ -1,8 +1,7 @@
-const crypto = require('crypto');
+import crypto from 'crypto';
 
 const ALGORITHM = 'aes-256-cbc';
 const keyText = 'E3ZYho6XGlte3fEX0zUYP0mNe13hyZuU';
-const encrypted = '7637ebbfdf0ed842a1ee9dacd0d7c51e:a3f3509d4dda2298c579e4e870ac2cb924cee580bcaf0b2676d2b254f55c996d4cf47bc3882bccc0478335c82f5a5f3ed6a6a7182cbe3d1847e43388f551966435b9f02af827b7dfbeaa2d243825231d';
 
 function getKey() {
     return crypto.createHash('sha256').update(keyText).digest();
@@ -10,15 +9,24 @@ function getKey() {
 
 function decrypt(text) {
     if (!text) return '';
-    const textParts = text.split(':');
-    const ivHex = textParts.shift();
-    if (!ivHex) return '';
-    const iv = Buffer.from(ivHex, 'hex');
-    const encryptedText = Buffer.from(textParts.join(':'), 'hex');
-    const decipher = crypto.createDecipheriv(ALGORITHM, getKey(), iv);
-    let decrypted = decipher.update(encryptedText);
-    decrypted = Buffer.concat([decrypted, decipher.final()]);
-    return decrypted.toString();
+    try {
+        const textParts = text.split(':');
+        const ivHex = textParts.shift();
+        if (!ivHex) return '';
+        const iv = Buffer.from(ivHex, 'hex');
+        const encryptedText = Buffer.from(textParts.join(':'), 'hex');
+        const decipher = crypto.createDecipheriv(ALGORITHM, getKey(), iv);
+        let decrypted = decipher.update(encryptedText);
+        decrypted = Buffer.concat([decrypted, decipher.final()]);
+        return decrypted.toString();
+    } catch (err) {
+        return "Erro na descriptografia: " + err.message;
+    }
 }
 
+// Cole aqui o valor criptografado que você quer testar:
+const encrypted = '74a8ed60edb799bc77f0c0269970f595:730fe4e5061a6a28791379c761deb33260ae04520d96ab095afc2dab3151ef1f1dba34fdbd71f553bdd1332ae6478ad81f234812b53f78669a07e6c941f81d1e47ff69ecf7407a6f07c21d16224c35b9';
+
+console.log('--- TOKEN DESCRIPTOGRAFADO ---');
 console.log(decrypt(encrypted));
+console.log('------------------------------');

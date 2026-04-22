@@ -620,4 +620,47 @@ export class MLListingController {
             });
         }
     }
+
+    async createSizeChart(req: AuthenticatedRequest, res: Response) {
+        try {
+            const userId = req.user!.id;
+            const { owner_id, ...chartData } = req.body;
+
+            if (!owner_id) return res.status(400).json({ error: "owner_id é obrigatório" });
+
+            const result = await MLListingService.createSizeChart(userId, owner_id, chartData);
+            return res.json(result);
+        } catch (error: any) {
+            console.error("[MLListingController] Erro ao criar Size Chart:", error.response?.data || error.message);
+            return res.status(error.response?.status || 500).json({
+                error: (error.response?.data?.message || "Erro ao criar tabela de medidas"),
+                details: error.response?.data
+            });
+        }
+    }
+
+    async getChartTechnicalSheet(req: AuthenticatedRequest, res: Response) {
+        try {
+            const userId = req.user!.id;
+            const ownerId = req.query.owner_id as string;
+            const domainId = req.query.domain_id as string;
+
+            if (!ownerId || !domainId) {
+                return res.status(400).json({ error: "owner_id e domain_id são obrigatórios" });
+            }
+
+            const result = await MLListingService.getChartTechnicalSheet(userId, ownerId, domainId);
+            return res.json(result);
+        } catch (error: any) {
+            const errorData = error.response?.data;
+            const status = error.response?.status || 500;
+            
+            console.error(`[MLListingController] Erro ${status} ao buscar ficha técnica da guia:`, errorData || error.message);
+            
+            return res.status(status).json({
+                error: (errorData?.message || "Erro ao buscar ficha técnica"),
+                details: errorData || error.message
+            });
+        }
+    }
 }
