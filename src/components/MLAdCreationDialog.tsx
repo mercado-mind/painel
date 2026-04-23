@@ -444,8 +444,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                 <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl">
                     <DialogHeader className="border-b pb-4 mb-4">
                         <DialogTitle className="flex items-center gap-2 text-xl font-black text-slate-900">
-                            <Zap className="h-6 w-6 text-primary" />
-                            Publicação Profissional ML
+                            Criar anúncio
                         </DialogTitle>
                         <DialogDescription className="font-medium text-slate-500">
                             Siga o padrão profissional para subir seus anúncios.
@@ -1229,13 +1228,13 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                                 </div>
                                                             </div>
                                                         ))}
-                                                        
+
                                                         {selectedGridId && card.sizes.length === 0 && (
                                                             <div className="text-center p-8 bg-white border border-dashed rounded-2xl border-slate-200 text-slate-400 text-xs font-bold animate-in fade-in zoom-in-95">
                                                                 Nenhum tamanho adicionado.
                                                             </div>
                                                         )}
-                                                        
+
                                                         {selectedGridId && (
                                                             <Button
                                                                 variant="outline"
