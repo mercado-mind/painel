@@ -29,7 +29,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
 
     const normalizeTechnicalSheet = (sheetResp: any) => {
         if (!sheetResp || Object.keys(sheetResp).length === 0) return null;
-        
+
         // Se já estiver no formato legado (array de attributes no root)
         if (Array.isArray(sheetResp.attributes) && sheetResp.rows) return sheetResp;
         // Se estiver no formato novo do ML (input.groups)
@@ -37,13 +37,13 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
             const gridComponent = sheetResp.input.groups
                 .flatMap((g: any) => g.components || [])
                 .find((c: any) => c.component === 'GRID');
-            
+
             if (gridComponent && gridComponent.components) {
                 const globalHierarchies = ['PARENT_PK', 'FAMILY'];
                 const gridHierarchies = ['CHILD_PK', 'CHILD_DEPENDENT', 'ITEM'];
 
                 // Mapeia os componentes do GRID para serem usados como colunas
-                const gridComponents = gridComponent.components.filter((c: any) => 
+                const gridComponents = gridComponent.components.filter((c: any) =>
                     c.attributes?.some((a: any) => gridHierarchies.includes(a.hierarchy))
                 );
 
@@ -52,11 +52,11 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                 const uniqueMeasureTags = [...new Set(measureTags)] as string[];
 
                 // Detecção de Calçado para especializar BODY_MEASURE
-                const isFootwear = gridComponents.some((c: any) => 
-                    c.label?.toLowerCase().includes('pé') || 
+                const isFootwear = gridComponents.some((c: any) =>
+                    c.label?.toLowerCase().includes('pé') ||
                     c.label?.toLowerCase().includes('foot') ||
-                    c.attributes?.some((a: any) => 
-                        a.name?.toLowerCase().includes('pé') || 
+                    c.attributes?.some((a: any) =>
+                        a.name?.toLowerCase().includes('pé') ||
                         a.name?.toLowerCase().includes('foot') ||
                         ['FOOT_LENGTH', 'BR_SIZE', 'US_SIZE', 'EU_SIZE', 'UK_SIZE'].includes(a.id)
                     )
@@ -94,10 +94,10 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                 };
             }
         }
-        
+
         return sheetResp;
     };
-    
+
     // States for Create Ad flow
     const [creationStep, setCreationStep] = useState(1);
     const [batchQuantity, setBatchQuantity] = useState(1);
@@ -122,14 +122,14 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
         description: "",
         images: [] as { id: string, url: string, loading?: boolean }[]
     });
-    
+
     const [suggestedCategories, setSuggestedCategories] = useState<any[]>([]);
     const [categoryAttributes, setCategoryAttributes] = useState<any[]>([]);
     const [manualAttributes, setManualAttributes] = useState<Record<string, any>>({});
     const [loadingStepData, setLoadingStepData] = useState(false);
     const [sizeGrids, setSizeGrids] = useState<any[]>([]);
     const [selectedGridId, setSelectedGridId] = useState<string>("");
-    
+
     const [createChartDialogOpen, setCreateChartDialogOpen] = useState(false);
     const [chartTechnicalSheet, setChartTechnicalSheet] = useState<any>(null);
     const [loadingTechnicalSheet, setLoadingTechnicalSheet] = useState(false);
@@ -207,7 +207,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                     description: "", // Descriptions are usually separate
                     images: item.pictures?.map((p: any) => ({ id: p.id, url: p.url })) || []
                 });
-                
+
                 // Fetch attributes for category
                 const attrs = await apiPost('/api/ml/category-attributes', { category_id: item.category_id, owner_id: selectedOwnerId });
                 setCategoryAttributes(attrs || []);
@@ -221,7 +221,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
 
     const refreshTechnicalSheet = async (currentAttrs: Record<string, string>) => {
         const domain_id = suggestedCategories.find(c => c.category_id === scratchData.category_id)?.domain_id || scratchData.category_id;
-        
+
         // Converte os atributos globais para o formato da API
         const attributesPayload = Object.entries(currentAttrs).map(([id, val]) => {
             // Se o valor parece um ID (numérico longo), manda como value_id
@@ -230,12 +230,12 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
         });
 
         try {
-            let sheet = await apiPost('/api/ml/charts/technical-sheet', { 
-                owner_id: selectedOwnerId, 
+            let sheet = await apiPost('/api/ml/charts/technical-sheet', {
+                owner_id: selectedOwnerId,
                 domain_id: domain_id,
                 attributes: attributesPayload
             });
-            
+
             sheet = normalizeTechnicalSheet(sheet);
             if (sheet) {
                 setChartTechnicalSheet(sheet);
@@ -256,19 +256,19 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                     .filter(([_, val]) => val?.value_id || val?.value_name)
                     .map(([id, val]) => ({ id, value_id: val.value_id, value_name: val.value_name }));
 
-                sheet = await apiPost('/api/ml/charts/technical-sheet', { 
-                    owner_id: selectedOwnerId, 
+                sheet = await apiPost('/api/ml/charts/technical-sheet', {
+                    owner_id: selectedOwnerId,
                     domain_id: domain_id,
                     attributes: recognizedAttrs
                 });
-                
+
                 sheet = normalizeTechnicalSheet(sheet);
             } catch (e) {
                 console.error("[MLListingService] Falha ao buscar ficha técnica da guia:", e);
-                toast({ 
-                    title: "Falha no Processamento", 
-                    description: "Não foi possível carregar a estrutura da guia de medidas para este domínio. Tente novamente em instantes.", 
-                    variant: "destructive" 
+                toast({
+                    title: "Falha no Processamento",
+                    description: "Não foi possível carregar a estrutura da guia de medidas para este domínio. Tente novamente em instantes.",
+                    variant: "destructive"
                 });
                 setCreateChartDialogOpen(false);
                 setLoadingTechnicalSheet(false);
@@ -277,10 +277,10 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
 
             // Validar se temos uma ficha técnica mínima
             if (!sheet || !sheet.attributes || sheet.attributes.length === 0) {
-                toast({ 
-                    title: "Estrutura não encontrada", 
-                    description: "O Mercado Livre não retornou uma estrutura de guia válida para este produto.", 
-                    variant: "destructive" 
+                toast({
+                    title: "Estrutura não encontrada",
+                    description: "O Mercado Livre não retornou uma estrutura de guia válida para este produto.",
+                    variant: "destructive"
                 });
                 setCreateChartDialogOpen(false);
                 setLoadingTechnicalSheet(false);
@@ -291,7 +291,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
 
             const genderAttr = sheet.attributes?.find((a: any) => a.id === 'GENDER');
             const initialAttrs: Record<string, any> = {};
-            
+
             // Tenta pré-selecionar o gênero se já estiver preenchido nos atributos do produto
             if (genderAttr) {
                 const manualGender = manualAttributes['GENDER'];
@@ -607,26 +607,40 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                 <Label className="text-[10px] font-black uppercase text-slate-500">
                                                     {attr.name} {(attr.tags?.required || (Array.isArray(attr.tags) && attr.tags.includes('required'))) && "*"}
                                                 </Label>
-
                                                 {attr.values && attr.values.length > 0 ? (
-                                                    <select
-                                                        className="w-full h-10 text-xs rounded-xl bg-white border border-slate-200 mt-1 font-bold px-3 focus:ring-1 focus:ring-primary outline-none appearance-none"
-                                                        value={manualAttributes[attr.id]?.value_id || manualAttributes[attr.id]?.value_name || ""}
-                                                        onChange={e => {
-                                                            const selectedVal = e.target.value;
-                                                            const found = attr.values.find((v: any) => v.id === selectedVal || v.name === selectedVal);
-                                                            if (found) {
-                                                                setManualAttributes({ ...manualAttributes, [attr.id]: { value_id: found.id, value_name: found.name } });
-                                                            } else {
-                                                                setManualAttributes({ ...manualAttributes, [attr.id]: { value_name: selectedVal } });
-                                                            }
-                                                        }}
-                                                    >
-                                                        <option value="">Selecione {attr.name.toLowerCase()}...</option>
-                                                        {attr.values.map((v: any) => (
-                                                            <option key={v.id} value={v.id}>{v.name}</option>
-                                                        ))}
-                                                    </select>
+                                                    <div className="relative mt-1 group">
+                                                        <Input
+                                                            className="w-full h-10 text-xs rounded-xl bg-white border border-slate-200 font-bold px-3 pr-10 focus:ring-2 focus:ring-primary/20 transition-all outline-none"
+                                                            value={manualAttributes[attr.id]?.value_name || ""}
+                                                            onChange={e => {
+                                                                const val = e.target.value;
+                                                                const found = attr.values.find((v: any) => v.name.toLowerCase() === val.toLowerCase());
+                                                                if (found) {
+                                                                    setManualAttributes({ ...manualAttributes, [attr.id]: { value_id: found.id, value_name: found.name } });
+                                                                } else {
+                                                                    setManualAttributes({ ...manualAttributes, [attr.id]: { value_name: val } });
+                                                                }
+                                                            }}
+                                                            placeholder={`Digite ou selecione o(a) ${attr.name.toLowerCase()}...`}
+                                                        />
+                                                        <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-slate-400 group-focus-within:text-primary transition-colors">
+                                                            <Search className="h-3.5 w-3.5" />
+                                                        </div>
+                                                        <div className="hidden group-focus-within:block absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-xl z-50 max-h-48 overflow-y-auto custom-scrollbar">
+                                                            {attr.values.filter((v: any) => v.name.toLowerCase().includes((manualAttributes[attr.id]?.value_name || "").toLowerCase())).map((v: any) => (
+                                                                <div
+                                                                    key={v.id}
+                                                                    onMouseDown={() => setManualAttributes({ ...manualAttributes, [attr.id]: { value_id: v.id, value_name: v.name } })}
+                                                                    className="px-4 py-2 text-[11px] font-bold text-slate-600 hover:bg-slate-50 hover:text-primary cursor-pointer transition-colors"
+                                                                >
+                                                                    {v.name}
+                                                                </div>
+                                                            ))}
+                                                            {attr.values.filter((v: any) => v.name.toLowerCase().includes((manualAttributes[attr.id]?.value_name || "").toLowerCase())).length === 0 && (
+                                                                <div className="px-4 py-2 text-[10px] font-bold text-slate-400 italic">Usar valor manual digitado</div>
+                                                            )}
+                                                        </div>
+                                                    </div>
                                                 ) : attr.value_type === 'number_unit' ? (
                                                     <div className="flex gap-2 mt-1">
                                                         <Input
@@ -737,7 +751,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                         setLoadingStepData(true);
                                                         try {
                                                             const domain_id = suggestedCategories.find(c => c.category_id === scratchData.category_id)?.domain_id || scratchData.category_id;
-                                                            
+
                                                             // 1. Tenta buscar a ficha técnica primeiro para saber se o domínio suporta guias e qual a estrutura
                                                             let sheet = null;
                                                             try {
@@ -745,8 +759,8 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                                     .filter(([_, val]) => val?.value_id || val?.value_name)
                                                                     .map(([id, val]) => ({ id, value_id: val.value_id, value_name: val.value_name }));
 
-                                                                const sheetResp = await apiPost('/api/ml/charts/technical-sheet', { 
-                                                                    owner_id: selectedOwnerId, 
+                                                                const sheetResp = await apiPost('/api/ml/charts/technical-sheet', {
+                                                                    owner_id: selectedOwnerId,
                                                                     domain_id,
                                                                     attributes: recognizedAttrs
                                                                 });
@@ -758,11 +772,11 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
 
                                                             // 2. Decide se deve ir para o passo de guias
                                                             if (hasVariations && variationsCards.length === 0) {
-                                                                setVariationsCards([{ 
-                                                                    id: Date.now().toString(), 
-                                                                    attributes: {}, 
-                                                                    images: [], 
-                                                                    sizes: [{ id: Date.now().toString(), sizeValue: '', sizeValueId: '', rowId: '', quantity: '1', sku: '', ean: '' }] 
+                                                                setVariationsCards([{
+                                                                    id: Date.now().toString(),
+                                                                    attributes: {},
+                                                                    images: [],
+                                                                    sizes: [{ id: Date.now().toString(), sizeValue: '', sizeValueId: '', rowId: '', quantity: '1', sku: '', ean: '' }]
                                                                 }]);
                                                             }
 
@@ -793,10 +807,10 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                                 domain_id,
                                                                 attributes: gridFilterAttrs
                                                             }).catch(() => []);
-                                                            
+
                                                             setSizeGrids(Array.isArray(grids) ? grids : []);
                                                             setSelectedGridId("");
-                                                            
+
                                                             setCreationStep(4);
                                                         } finally {
                                                             setLoadingStepData(false);
@@ -845,95 +859,95 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                             )}
 
                                             <div className="flex items-center gap-2">
-                                            <div className="flex-1 relative">
-                                                <select
-                                                    className="w-full h-11 text-sm rounded-xl bg-white border border-slate-200 font-semibold px-4 pr-8 focus:ring-2 focus:ring-blue-400 outline-none appearance-none shadow-sm"
-                                                    value={selectedGridId}
-                                                    onChange={e => {
-                                                        const val = e.target.value;
-                                                        setSelectedGridId(val);
-                                                        const grid = sizeGrids.find((g: any) => g.id === val);
-                                                        const firstRowId = grid?.rows?.[0]?.id;
+                                                <div className="flex-1 relative">
+                                                    <select
+                                                        className="w-full h-11 text-sm rounded-xl bg-white border border-slate-200 font-semibold px-4 pr-8 focus:ring-2 focus:ring-blue-400 outline-none appearance-none shadow-sm"
+                                                        value={selectedGridId}
+                                                        onChange={e => {
+                                                            const val = e.target.value;
+                                                            setSelectedGridId(val);
+                                                            const grid = sizeGrids.find((g: any) => g.id === val);
+                                                            const firstRowId = grid?.rows?.[0]?.id;
 
-                                                        setManualAttributes(prev => {
-                                                            const n = { ...prev };
-                                                            if (val) {
-                                                                n.SIZE_GRID_ID = { value_id: val, value_name: val };
-                                                                if (firstRowId) n.SIZE_GRID_ROW_ID = { value_id: firstRowId, value_name: firstRowId };
-                                                                else delete n.SIZE_GRID_ROW_ID;
-                                                            } else {
-                                                                delete n.SIZE_GRID_ID;
-                                                                delete n.SIZE_GRID_ROW_ID;
-                                                            }
-                                                            return n;
-                                                        });
-                                                    }}
+                                                            setManualAttributes(prev => {
+                                                                const n = { ...prev };
+                                                                if (val) {
+                                                                    n.SIZE_GRID_ID = { value_id: val, value_name: val };
+                                                                    if (firstRowId) n.SIZE_GRID_ROW_ID = { value_id: firstRowId, value_name: firstRowId };
+                                                                    else delete n.SIZE_GRID_ROW_ID;
+                                                                } else {
+                                                                    delete n.SIZE_GRID_ID;
+                                                                    delete n.SIZE_GRID_ROW_ID;
+                                                                }
+                                                                return n;
+                                                            });
+                                                        }}
+                                                    >
+                                                        <option value="">Selecione a guia de tamanhos...</option>
+                                                        {sizeGrids.map((g: any) => {
+                                                            const name = g.names?.MLB || g.names?.MLA || g.id;
+                                                            const type = g.type === 'SPECIFIC' ? 'Personalizada' : g.type === 'BRAND' ? 'Marca' : 'Padrão';
+                                                            return <option key={g.id} value={g.id}>{name} – {type}</option>;
+                                                        })}
+                                                    </select>
+                                                    <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400">▾</div>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    className="text-[11px] font-black text-blue-500 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-3 py-2 rounded-xl transition-colors whitespace-nowrap h-11"
+                                                    onClick={handleOpenCreateChart}
                                                 >
-                                                    <option value="">Selecione a guia de tamanhos...</option>
-                                                    {sizeGrids.map((g: any) => {
-                                                        const name = g.names?.MLB || g.names?.MLA || g.id;
-                                                        const type = g.type === 'SPECIFIC' ? 'Personalizada' : g.type === 'BRAND' ? 'Marca' : 'Padrão';
-                                                        return <option key={g.id} value={g.id}>{name} – {type}</option>;
-                                                    })}
-                                                </select>
-                                                <div className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400">▾</div>
+                                                    + Criar Guia
+                                                </button>
                                             </div>
-                                            <button
-                                                type="button"
-                                                className="text-[11px] font-black text-blue-500 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-3 py-2 rounded-xl transition-colors whitespace-nowrap h-11"
-                                                onClick={handleOpenCreateChart}
-                                            >
-                                                + Criar Guia
-                                            </button>
-                                        </div>
 
-                                        {selectedGridId && (
-                                            <div className="rounded-2xl border border-slate-200 overflow-hidden bg-white shadow-sm min-w-0">
-                                                {rows.length === 0 ? (
-                                                    <div className="p-6 text-center text-slate-400 text-xs">Esta guia não possui linhas.</div>
-                                                ) : (
-                                                    <div className="overflow-x-auto overflow-y-auto max-h-[280px] w-full">
-                                                        <table className="w-full text-xs border-collapse table-auto">
-                                                            <thead className="bg-slate-50 sticky top-0 z-10">
-                                                                <tr>
-                                                                    <th className="text-left px-3 py-2.5 font-black text-slate-700 border-b border-slate-200 whitespace-nowrap">
-                                                                        Tamanho na etiqueta
-                                                                        <div className="text-[9px] text-blue-500 font-black uppercase tracking-wider mt-0.5">Tamanho principal</div>
-                                                                    </th>
-                                                                    <th className="text-left px-3 py-2.5 font-semibold text-slate-500 border-b border-slate-200 whitespace-nowrap">Equivalências</th>
-                                                                    {measureCols.map(col => (
-                                                                        <th key={col.id} className="text-left px-3 py-2.5 font-semibold text-slate-500 border-b border-slate-200 whitespace-nowrap">{col.label}</th>
-                                                                    ))}
-                                                                </tr>
-                                                            </thead>
-                                                            <tbody>
-                                                                {rows.map((row: any, idx: number) => {
-                                                                    const size = getRowAttr(row, 'SIZE');
-                                                                    const equiv = row.attributes?.filter((a: any) => a.id === 'FILTRABLE_SIZE').flatMap((a: any) => a.values?.map((v: any) => v.name)).join(', ') || '—';
-                                                                    const isSelected = manualAttributes['SIZE_GRID_ROW_ID']?.value_name === row.id;
-                                                                    return (
-                                                                        <tr
-                                                                            key={row.id}
-                                                                            className={`transition-colors border-b border-slate-100 last:border-0 ${isSelected ? 'bg-blue-50' : idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/60'}`}
-                                                                        >
-                                                                            <td className="px-3 py-2.5">
-                                                                                <span className={`font-bold ${isSelected ? 'text-blue-700' : 'text-slate-800'}`}>{size || row.id}</span>
-                                                                            </td>
-                                                                            <td className="px-3 py-2.5 text-slate-600">{equiv}</td>
-                                                                            {measureCols.map(col => (
-                                                                                <td key={col.id} className="px-3 py-2.5 text-slate-600 whitespace-nowrap">
-                                                                                    {getRowAttr(row, col.id) || '—'}
+                                            {selectedGridId && (
+                                                <div className="rounded-2xl border border-slate-200 overflow-hidden bg-white shadow-sm min-w-0">
+                                                    {rows.length === 0 ? (
+                                                        <div className="p-6 text-center text-slate-400 text-xs">Esta guia não possui linhas.</div>
+                                                    ) : (
+                                                        <div className="overflow-x-auto overflow-y-auto max-h-[280px] w-full">
+                                                            <table className="w-full text-xs border-collapse table-auto">
+                                                                <thead className="bg-slate-50 sticky top-0 z-10">
+                                                                    <tr>
+                                                                        <th className="text-left px-3 py-2.5 font-black text-slate-700 border-b border-slate-200 whitespace-nowrap">
+                                                                            Tamanho na etiqueta
+                                                                            <div className="text-[9px] text-blue-500 font-black uppercase tracking-wider mt-0.5">Tamanho principal</div>
+                                                                        </th>
+                                                                        <th className="text-left px-3 py-2.5 font-semibold text-slate-500 border-b border-slate-200 whitespace-nowrap">Equivalências</th>
+                                                                        {measureCols.map(col => (
+                                                                            <th key={col.id} className="text-left px-3 py-2.5 font-semibold text-slate-500 border-b border-slate-200 whitespace-nowrap">{col.label}</th>
+                                                                        ))}
+                                                                    </tr>
+                                                                </thead>
+                                                                <tbody>
+                                                                    {rows.map((row: any, idx: number) => {
+                                                                        const size = getRowAttr(row, 'SIZE');
+                                                                        const equiv = row.attributes?.filter((a: any) => a.id === 'FILTRABLE_SIZE').flatMap((a: any) => a.values?.map((v: any) => v.name)).join(', ') || '—';
+                                                                        const isSelected = manualAttributes['SIZE_GRID_ROW_ID']?.value_name === row.id;
+                                                                        return (
+                                                                            <tr
+                                                                                key={row.id}
+                                                                                className={`transition-colors border-b border-slate-100 last:border-0 ${isSelected ? 'bg-blue-50' : idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/60'}`}
+                                                                            >
+                                                                                <td className="px-3 py-2.5">
+                                                                                    <span className={`font-bold ${isSelected ? 'text-blue-700' : 'text-slate-800'}`}>{size || row.id}</span>
                                                                                 </td>
-                                                                            ))}
-                                                                        </tr>
-                                                                    );
-                                                                })}
-                                                            </tbody>
-                                                        </table>
-                                                    </div>
-                                                )}
-                                            </div>
-                                        )}
+                                                                                <td className="px-3 py-2.5 text-slate-600">{equiv}</td>
+                                                                                {measureCols.map(col => (
+                                                                                    <td key={col.id} className="px-3 py-2.5 text-slate-600 whitespace-nowrap">
+                                                                                        {getRowAttr(row, col.id) || '—'}
+                                                                                    </td>
+                                                                                ))}
+                                                                            </tr>
+                                                                        );
+                                                                    })}
+                                                                </tbody>
+                                                            </table>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            )}
 
                                             {!selectedGridId && sizeGrids.length === 0 && !loadingStepData && (
                                                 <div className="text-center py-8 border-2 border-dashed border-slate-200 rounded-2xl">
@@ -972,7 +986,9 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                     variant="outline"
                                                     size="sm"
                                                     onClick={() => {
-                                                        setVariationsCards([...variationsCards, { id: Date.now().toString(), attributes: {}, images: [], sizes: [] }]);
+                                                        const newId = Date.now().toString();
+                                                        const defaultSize = selectedGridId ? [] : [{ id: newId, sizeValue: '', sizeValueId: '', rowId: '', quantity: '1', sku: '', ean: '' }];
+                                                        setVariationsCards([...variationsCards, { id: newId, attributes: {}, images: [], sizes: defaultSize }]);
                                                     }}
                                                     className="rounded-xl border-primary text-primary hover:bg-primary/5 font-black uppercase tracking-wider shadow-sm transition-all"
                                                 >
@@ -1003,7 +1019,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                     <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
                                                         {categoryAttributes.filter(a => a.tags?.allow_variations && a.id !== 'SIZE').map(attr => (
                                                             <div key={attr.id} className="space-y-1">
-                                                                <Label className="text-[10px] font-black uppercase text-slate-500">{attr.name} (obrigatório)</Label>
+                                                                <Label className="text-[10px] font-black uppercase text-slate-500">{attr.name} *</Label>
                                                                 {attr.values && attr.values.length > 0 ? (
                                                                     <select
                                                                         className="w-full h-11 text-xs rounded-xl bg-slate-50 border border-slate-200 px-3 font-semibold focus:ring-1 focus:ring-primary outline-none"
@@ -1035,7 +1051,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
 
                                                     {/* Fotos da Variação */}
                                                     <div className="space-y-2 pt-4 border-t border-slate-100">
-                                                        <Label className="text-[10px] font-black uppercase text-slate-500">Fotos desta Variação</Label>
+                                                        <Label className="text-[10px] font-black uppercase text-slate-500">Fotos desta Variação *</Label>
                                                         <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
                                                             {card.images.map((img, idx) => (
                                                                 <div key={idx} className="relative aspect-square rounded-lg border bg-white overflow-hidden group">
@@ -1101,26 +1117,30 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                         </div>
                                                     </div>
 
-                                                    {/* Tamanhos da Grid */}
-                                                    <div className="space-y-3 pt-4 border-t border-slate-100">
-                                                        <div className="flex items-center justify-between">
-                                                            <Label className="text-[10px] font-black uppercase text-slate-500">Tamanhos Disponíveis</Label>
-                                                        </div>
+                                                    {/* Dados de Estoque/SKU (Variáveis conforme Grid) */}
+                                                    <div className="space-y-4 pt-4 border-t border-slate-100">
+                                                        {selectedGridId && (
+                                                            <div className="flex items-center justify-between mb-1">
+                                                                <Label className="text-[10px] font-black uppercase text-slate-500">Tamanhos Disponíveis</Label>
+                                                            </div>
+                                                        )}
                                                         {card.sizes.map((sz, sIdx) => (
                                                             <div key={sz.id} className={cn(
-                                                                "p-4 bg-slate-50 border border-slate-200 rounded-2xl grid gap-4 relative group",
+                                                                "p-5 bg-slate-50 border border-slate-200 rounded-2xl grid gap-4 relative group transition-all hover:border-primary/20",
                                                                 selectedGridId ? "grid-cols-2 md:grid-cols-4" : "grid-cols-1 md:grid-cols-3"
                                                             )}>
-                                                                <button
-                                                                    onClick={() => {
-                                                                        const n = [...variationsCards];
-                                                                        n[cIndex].sizes.splice(sIdx, 1);
-                                                                        setVariationsCards(n);
-                                                                    }}
-                                                                    className="absolute top-2 right-2 text-slate-400 hover:text-red-500 transition-colors"
-                                                                >
-                                                                    <Trash className="h-4 w-4" />
-                                                                </button>
+                                                                {selectedGridId && (
+                                                                    <button
+                                                                        onClick={() => {
+                                                                            const n = [...variationsCards];
+                                                                            n[cIndex].sizes.splice(sIdx, 1);
+                                                                            setVariationsCards(n);
+                                                                        }}
+                                                                        className="absolute top-2 right-2 text-slate-300 hover:text-red-500 transition-colors"
+                                                                    >
+                                                                        <Trash className="h-4 w-4" />
+                                                                    </button>
+                                                                )}
 
                                                                 {selectedGridId && (
                                                                     <div className="space-y-1">
@@ -1194,7 +1214,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                                         }}
                                                                     />
                                                                 </div>
-                                                                <div className="space-y-1 pr-6">
+                                                                <div className="space-y-1">
                                                                     <Label className="text-[9px] font-bold text-slate-400 uppercase">SKU (Referência)</Label>
                                                                     <Input
                                                                         placeholder="PROD-XXX"
@@ -1209,9 +1229,13 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                                 </div>
                                                             </div>
                                                         ))}
-                                                        {card.sizes.length === 0 && (
-                                                            <div className="text-center p-4 border border-dashed rounded-xl border-slate-200 text-slate-400 text-xs font-bold">Nenhum tamanho adicionado.</div>
+                                                        
+                                                        {selectedGridId && card.sizes.length === 0 && (
+                                                            <div className="text-center p-8 bg-white border border-dashed rounded-2xl border-slate-200 text-slate-400 text-xs font-bold animate-in fade-in zoom-in-95">
+                                                                Nenhum tamanho adicionado.
+                                                            </div>
                                                         )}
+                                                        
                                                         {selectedGridId && (
                                                             <Button
                                                                 variant="outline"
@@ -1401,28 +1425,24 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                         ))}
                                                     </div>
                                                 )}
-                                                <div className="space-y-1 mt-6 pt-6 border-t">
-                                                    <Label className="text-[10px] font-black uppercase text-slate-500">Descrição Textual do Produto</Label>
-                                                    <textarea
-                                                        rows={5}
-                                                        value={scratchData.description}
-                                                        onChange={(e) => setScratchData({ ...scratchData, description: e.target.value })}
-                                                        className="w-full p-4 rounded-2xl border border-slate-200 text-xs font-semibold focus:ring-1 focus:ring-primary outline-none"
-                                                        placeholder="Descreva os detalhes do produto que aparecerão em todas as variações..."
-                                                    />
-                                                </div>
-                                            </div>
-
-                                            <div className="flex gap-2">
-                                                <button
-                                                    onClick={() => setCreationStep(categoryAttributes.some(a => a.id === 'SIZE_GRID_ID') ? 4 : 3)}
-                                                    className="text-xs font-bold text-slate-400 px-4"
-                                                >
-                                                    Voltar
-                                                </button>
                                             </div>
                                         </>
                                     )}
+
+                                    {/* Descrição Global (Fora do ternary para aparecer sempre no Passo 5) */}
+                                    <div className="space-y-2 mt-8 pt-6 border-t border-slate-100">
+                                        <div className="flex items-center gap-2 mb-1">
+                                            <Label className="text-[10px] font-black uppercase text-slate-500 tracking-wider">Descrição Textual do Produto</Label>
+                                            <span className="text-[8px] bg-slate-100 text-slate-400 px-1.5 py-0.5 rounded-full font-bold">ÚNICA PARA TODAS</span>
+                                        </div>
+                                        <textarea
+                                            rows={6}
+                                            value={scratchData.description}
+                                            onChange={(e) => setScratchData({ ...scratchData, description: e.target.value })}
+                                            className="w-full p-4 rounded-2xl border border-slate-200 text-xs font-semibold focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all bg-slate-50/30"
+                                            placeholder="Descreva os detalhes do produto que aparecerão em todas as variações..."
+                                        />
+                                    </div>
                                 </div>
                             )}
 
@@ -1430,7 +1450,18 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                     </div>
 
                     <DialogFooter className="mt-8 border-t pt-6">
-                        <Button variant="ghost" onClick={() => onOpenChange(false)} className="font-bold text-slate-400">Cancelar</Button>
+                        <div className="flex items-center gap-2">
+                            <Button variant="ghost" onClick={() => onOpenChange(false)} className="font-bold text-slate-400">Cancelar</Button>
+                            {creationStep === 5 && (
+                                <Button
+                                    variant="outline"
+                                    onClick={() => setCreationStep(categoryAttributes.some(a => a.id === 'SIZE_GRID_ID') ? 4 : 3)}
+                                    className="rounded-xl font-bold border-slate-200"
+                                >
+                                    Voltar
+                                </Button>
+                            )}
+                        </div>
 
                         {creationStep === 5 && (
                             <div className="flex-1 flex gap-2">
@@ -1490,7 +1521,9 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                                 return { id: attr.id, value_id: foundValue?.id ? String(foundValue.id) : undefined, value_name: valName };
                                                             }).filter(Boolean);
 
-                                                        comb.push({ id: 'SIZE', value_id: sz.sizeValueId || undefined, value_name: sz.sizeValue });
+                                                        if (sz.sizeValue || sz.sizeValueId) {
+                                                            comb.push({ id: 'SIZE', value_id: sz.sizeValueId || undefined, value_name: sz.sizeValue });
+                                                        }
 
                                                         return {
                                                             price: Number(scratchData.price),
@@ -1529,10 +1562,10 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                     title: "Publicado!",
                                                     description: batchQuantity > 1 ? `Criado e escalado para ${batchQuantity} anúncios.` : "Anúncio publicado no Mercado Livre."
                                                 });
-                                                
+
                                                 // Prepara a lista de itens para o modal de sucesso
                                                 const items: any[] = [];
-                                                
+
                                                 if (Array.isArray(resp.results)) {
                                                     resp.results.forEach((r: any) => {
                                                         if (r.success && r.item_id) {
@@ -1545,10 +1578,10 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                     }
                                                     if (Array.isArray(resp.scaled_items)) {
                                                         resp.scaled_items.forEach((si: any, idx: number) => {
-                                                            items.push({ 
-                                                                mlb: si.id, 
-                                                                permalink: si.permalink || "", 
-                                                                title: duplicationsData[idx]?.title || scratchData.title 
+                                                            items.push({
+                                                                mlb: si.id,
+                                                                permalink: si.permalink || "",
+                                                                title: duplicationsData[idx]?.title || scratchData.title
                                                             });
                                                         });
                                                     } else if (Array.isArray(resp.items)) {
@@ -1617,8 +1650,8 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                 const oldMainId = newChartData.selectedMainAttrId;
                                                 const newMainId = e.target.value;
                                                 // Ao mudar o atributo principal, limpamos as linhas para evitar inconsistência de dados
-                                                setNewChartData({ 
-                                                    ...newChartData, 
+                                                setNewChartData({
+                                                    ...newChartData,
                                                     selectedMainAttrId: newMainId,
                                                     rows: newChartData.rows.map(r => ({ id: r.id, [newMainId]: r[oldMainId] || "" }))
                                                 });
@@ -1801,7 +1834,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                             {successData?.items && successData.items.length > 1 ? `${successData.items.length} Anúncios Publicados!` : "Publicado com Sucesso!"}
                         </DialogTitle>
                     </DialogHeader>
-                    
+
                     <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
                         {successData?.items?.map((item, idx) => (
                             <div key={idx} className="p-4 bg-slate-50 border border-slate-100 rounded-2xl space-y-3 relative group hover:border-primary/30 transition-all">
@@ -1810,7 +1843,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                     <span className="text-[9px] font-bold text-slate-400">{item.mlb}</span>
                                 </div>
                                 <p className="text-xs font-bold text-slate-700 line-clamp-1">{item.title}</p>
-                                
+
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
                                     <div className="space-y-1">
                                         <Label className="text-[9px] font-black uppercase text-slate-400">MLB do Produto</Label>
@@ -1832,10 +1865,10 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                     <div className="space-y-1">
                                         <Label className="text-[9px] font-black uppercase text-slate-400">Ações</Label>
                                         <div className="flex gap-2">
-                                            <Button 
-                                                variant="outline" 
+                                            <Button
+                                                variant="outline"
                                                 size="sm"
-                                                onClick={() => window.open(item.permalink, "_blank")} 
+                                                onClick={() => window.open(item.permalink, "_blank")}
                                                 className="flex-1 h-9 rounded-xl font-bold text-[10px] bg-white"
                                             >
                                                 Ver no ML
