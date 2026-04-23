@@ -79,8 +79,10 @@ router.get("/listings/experience/:itemId", (req, res) => listingController.getIt
 router.get("/sync-status", (req, res) => listingController.getSyncStatus(req as AuthenticatedRequest, res));
 router.get("/listings/health/cache", (req, res) => listingController.getHealthCache(req as AuthenticatedRequest, res));
 router.put("/listings/:itemId", (req, res) => listingController.editItem(req as AuthenticatedRequest, res));
-router.post("/charts", (req, res) => listingController.createSizeChart(req as AuthenticatedRequest, res));
 router.get("/charts/technical-sheet", (req, res) => listingController.getChartTechnicalSheet(req as AuthenticatedRequest, res));
+router.post("/charts/technical-sheet", (req, res) => listingController.getChartTechnicalSheet(req as AuthenticatedRequest, res));
+router.post("/charts", (req, res) => listingController.createSizeChart(req as AuthenticatedRequest, res));
+router.get("/test-route", (req, res) => res.json({ status: "OK", controller: !!listingController }));
 
 // Rotas de Pricing
 router.get("/pricing", refreshLimiter, (req, res) => listingController.getPricing(req as AuthenticatedRequest, res));

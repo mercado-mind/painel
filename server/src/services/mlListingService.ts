@@ -1228,7 +1228,7 @@ export class MLListingService {
     /**
      * Busca a ficha técnica da tabela de medidas para um domínio específico
      */
-    static async getChartTechnicalSheet(userId: string, ownerId: string, domainId: string) {
+    static async getChartTechnicalSheet(userId: string, ownerId: string, domainId: string, attributes: any[] = []) {
         const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
 
         // Se for um ID de categoria (numérico), tenta resolver para Domain ID primeiro
@@ -1264,9 +1264,32 @@ export class MLListingService {
 
         let lastError: any = null;
 
+        // Tentar primeiro o novo endpoint sugerido na documentação (POST /domains/:id/technical_specs?section=grids)
+        try {
+            console.log(`[MLListingService] Tentando novo endpoint technical_specs para ${cleanDomain}...`);
+            // Filtrar apenas atributos que podem ser relevantes para a ficha técnica (remover metadados)
+            const filteredAttrs = attributes.map(a => ({
+                id: a.id,
+                value_id: a.value_id,
+                value_name: a.value_name
+            })).filter(a => a.value_id || a.value_name);
+
+            const response = await axios.post(`https://api.mercadolibre.com/domains/${prefixedDomain}/technical_specs?section=grids`, 
+                { attributes: filteredAttrs },
+                { headers: { Authorization: `Bearer ${accessToken}` } }
+            );
+            
+            if (response.data) {
+                console.log(`[MLListingService] Sucesso no novo endpoint technical_specs para ${prefixedDomain}`);
+                return response.data;
+            }
+        } catch (e: any) {
+            console.warn(`[MLListingService] Falha no novo endpoint technical_specs (${e.response?.status}), tentando variações legado...`);
+        }
+
         for (const variation of variations) {
             try {
-                console.log(`[MLListingService] Tentando ficha técnica em ${variation.url} com ${variation.domain}...`);
+                console.log(`[MLListingService] Tentando ficha técnica legado em ${variation.url} com ${variation.domain}...`);
                 const response = await MLApiClient.get(variation.url, {
                     params: {
                         domain_id: variation.domain,

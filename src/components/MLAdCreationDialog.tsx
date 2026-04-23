@@ -3,10 +3,18 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
-import { CheckCircle, RefreshCw, Loader2, Plus, Zap, Search, CheckCircle2, Trash2, Copy, Trash } from "lucide-react";
+import { CheckCircle, RefreshCw, Loader2, Plus, Zap, Search, CheckCircle2, Trash2, Copy, Trash, ExternalLink } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { apiGet, apiPost, apiPostMultipart } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
+
+const FILTRABLE_SIZE_OPTIONS = [
+    { id: '2920261', name: 'P' }, { id: '2920262', name: 'M' }, { id: '13853814', name: 'G' },
+    { id: '2920264', name: 'GG' }, { id: '2920265', name: 'XG' },
+    { id: '12917804', name: 'G1' }, { id: '12917798', name: 'G2' }, { id: '12917801', name: 'G3' }, { id: '12917807', name: 'G4' },
+    { id: '2920257', name: '36' }, { id: '2920258', name: '38' }, { id: '2920259', name: '40' },
+    { id: '2920260', name: '42' }, { id: '2920266', name: '44' }, { id: '2920267', name: '46' }, { id: '2920268', name: '48' }
+];
 
 interface MLAdCreationDialogProps {
     open: boolean;
@@ -18,6 +26,77 @@ interface MLAdCreationDialogProps {
 
 export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSuccess, itemToDuplicateId }: MLAdCreationDialogProps) {
     const { toast } = useToast();
+
+    const normalizeTechnicalSheet = (sheetResp: any) => {
+        if (!sheetResp || Object.keys(sheetResp).length === 0) return null;
+        
+        // Se já estiver no formato legado (array de attributes no root)
+        if (Array.isArray(sheetResp.attributes) && sheetResp.rows) return sheetResp;
+        // Se estiver no formato novo do ML (input.groups)
+        if (sheetResp.input?.groups) {
+            const gridComponent = sheetResp.input.groups
+                .flatMap((g: any) => g.components || [])
+                .find((c: any) => c.component === 'GRID');
+            
+            if (gridComponent && gridComponent.components) {
+                const globalHierarchies = ['PARENT_PK', 'FAMILY'];
+                const gridHierarchies = ['CHILD_PK', 'CHILD_DEPENDENT', 'ITEM'];
+
+                // Mapeia os componentes do GRID para serem usados como colunas
+                const gridComponents = gridComponent.components.filter((c: any) => 
+                    c.attributes?.some((a: any) => gridHierarchies.includes(a.hierarchy))
+                );
+
+                const allAttrs = gridComponent.components.flatMap((c: any) => c.attributes || []);
+                const measureTags = allAttrs.flatMap((a: any) => a.tags || []).filter((t: string) => t.endsWith('_MEASURE'));
+                const uniqueMeasureTags = [...new Set(measureTags)] as string[];
+
+                // Detecção de Calçado para especializar BODY_MEASURE
+                const isFootwear = gridComponents.some((c: any) => 
+                    c.label?.toLowerCase().includes('pé') || 
+                    c.label?.toLowerCase().includes('foot') ||
+                    c.attributes?.some((a: any) => 
+                        a.name?.toLowerCase().includes('pé') || 
+                        a.name?.toLowerCase().includes('foot') ||
+                        ['FOOT_LENGTH', 'BR_SIZE', 'US_SIZE', 'EU_SIZE', 'UK_SIZE'].includes(a.id)
+                    )
+                );
+
+                let measureTypesToMap = uniqueMeasureTags;
+                if (measureTypesToMap.length === 0) {
+                    // Fallback se o ML não enviar as tags de tipo de medida
+                    measureTypesToMap = isFootwear ? ['BODY_MEASURE'] : ['CLOTHING_MEASURE', 'BODY_MEASURE'];
+                }
+
+                const availableMeasureTypes = measureTypesToMap.map(tag => {
+                    if (tag === 'BODY_MEASURE' && isFootwear) {
+                        return { tag, label: 'Medidas do Pé' };
+                    }
+                    const translations: Record<string, string> = {
+                        'BODY_MEASURE': 'Medidas Corporais',
+                        'CLOTHING_MEASURE': 'Medidas da Peça',
+                        'MIXED_MEASURE': 'Ambas as Medidas'
+                    };
+                    return { tag, label: translations[tag] || tag };
+                });
+
+                return {
+                    id: sheetResp.id || 'new',
+                    name: sheetResp.name || '',
+                    attributes: allAttrs.filter((a: any) => globalHierarchies.includes(a.hierarchy)),
+                    main_attribute: {
+                        attributes: allAttrs.filter((a: any) => a.tags?.includes('main_attribute_candidate'))
+                    },
+                    // Agora enviamos os componentes para a tabela para manter o agrupamento De/Até
+                    gridComponents: gridComponents,
+                    availableMeasureTypes,
+                    isFootwear
+                };
+            }
+        }
+        
+        return sheetResp;
+    };
     
     // States for Create Ad flow
     const [creationStep, setCreationStep] = useState(1);
@@ -57,12 +136,13 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
     const [newChartData, setNewChartData] = useState({
         name: "",
         measure_type: "BODY_MEASURE",
+        selectedMainAttrId: "",
         attributes: {} as Record<string, any>,
         rows: [] as any[]
     });
 
     const [successDialogOpen, setSuccessDialogOpen] = useState(false);
-    const [successData, setSuccessData] = useState<{ mlb: string; permalink: string } | null>(null);
+    const [successData, setSuccessData] = useState<{ items: Array<{ mlb: string; permalink: string; title: string }> } | null>(null);
 
     // Variations state
     const checkTag = (a: any, tag: string) => a?.tags?.[tag] || (Array.isArray(a?.tags) && a.tags.includes(tag));
@@ -139,6 +219,32 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
         }
     };
 
+    const refreshTechnicalSheet = async (currentAttrs: Record<string, string>) => {
+        const domain_id = suggestedCategories.find(c => c.category_id === scratchData.category_id)?.domain_id || scratchData.category_id;
+        
+        // Converte os atributos globais para o formato da API
+        const attributesPayload = Object.entries(currentAttrs).map(([id, val]) => {
+            // Se o valor parece um ID (numérico longo), manda como value_id
+            const isId = /^\d+$/.test(val);
+            return isId ? { id, value_id: val } : { id, value_name: val };
+        });
+
+        try {
+            let sheet = await apiPost('/api/ml/charts/technical-sheet', { 
+                owner_id: selectedOwnerId, 
+                domain_id: domain_id,
+                attributes: attributesPayload
+            });
+            
+            sheet = normalizeTechnicalSheet(sheet);
+            if (sheet) {
+                setChartTechnicalSheet(sheet);
+            }
+        } catch (e) {
+            console.warn("[MLListingService] Erro ao atualizar ficha técnica:", e);
+        }
+    };
+
     const handleOpenCreateChart = async () => {
         const domain_id = suggestedCategories.find(c => c.category_id === scratchData.category_id)?.domain_id || scratchData.category_id;
         setLoadingTechnicalSheet(true);
@@ -146,48 +252,39 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
         try {
             let sheet: any = null;
             try {
-                sheet = await apiGet(`/api/ml/charts/technical-sheet?owner_id=${selectedOwnerId}&domain_id=${domain_id}`);
+                const recognizedAttrs = Object.entries(manualAttributes)
+                    .filter(([_, val]) => val?.value_id || val?.value_name)
+                    .map(([id, val]) => ({ id, value_id: val.value_id, value_name: val.value_name }));
+
+                sheet = await apiPost('/api/ml/charts/technical-sheet', { 
+                    owner_id: selectedOwnerId, 
+                    domain_id: domain_id,
+                    attributes: recognizedAttrs
+                });
+                
+                sheet = normalizeTechnicalSheet(sheet);
             } catch (e) {
-                console.warn("[MLListingService] Falha ao buscar ficha técnica da guia, usando template padrão.");
+                console.error("[MLListingService] Falha ao buscar ficha técnica da guia:", e);
+                toast({ 
+                    title: "Falha no Processamento", 
+                    description: "Não foi possível carregar a estrutura da guia de medidas para este domínio. Tente novamente em instantes.", 
+                    variant: "destructive" 
+                });
+                setCreateChartDialogOpen(false);
+                setLoadingTechnicalSheet(false);
+                return;
             }
 
-            // Fallback para template específico de BLOUSES (conforme erro da API)
+            // Validar se temos uma ficha técnica mínima
             if (!sheet || !sheet.attributes || sheet.attributes.length === 0) {
-                sheet = {
-                    attributes: [
-                        { id: 'GENDER', name: 'Gênero', values: [
-                            { id: '339665', name: 'Feminino' }, 
-                            { id: '339666', name: 'Masculino' }, 
-                            { id: '110461', name: 'Sem gênero' }
-                        ], tags: { required: true, grid_filter: true } },
-                        { id: 'BRAND', name: 'Marca', tags: { required: true, grid_filter: true } }
-                    ],
-                    main_attribute: { attributes: [{ id: 'SIZE', name: 'Tamanho (Label)' }] },
-                    rows: {
-                        attributes: [
-                            { 
-                                id: 'FILTRABLE_SIZE', 
-                                name: 'Tamanho Padrão (Filtro)', 
-                                tags: { required: true },
-                                values: [
-                                    { id: '2920261', name: 'P' },
-                                    { id: '2920262', name: 'M' },
-                                    { id: '2920263', name: 'G' },
-                                    { id: '2920264', name: 'GG' },
-                                    { id: '2920265', name: 'XG' },
-                                    { id: '2920257', name: '36' },
-                                    { id: '2920258', name: '38' },
-                                    { id: '2920259', name: '40' },
-                                    { id: '2920260', name: '42' },
-                                    { id: '2920266', name: '44' },
-                                    { id: '2920267', name: '46' },
-                                    { id: '2920268', name: '48' }
-                                ]
-                            },
-                            { id: 'CHEST_CIRCUMFERENCE_FROM', name: 'Contorno do Peito (cm)', tags: { required: true } }
-                        ]
-                    }
-                };
+                toast({ 
+                    title: "Estrutura não encontrada", 
+                    description: "O Mercado Livre não retornou uma estrutura de guia válida para este produto.", 
+                    variant: "destructive" 
+                });
+                setCreateChartDialogOpen(false);
+                setLoadingTechnicalSheet(false);
+                return;
             }
 
             setChartTechnicalSheet(sheet);
@@ -198,21 +295,30 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
             // Tenta pré-selecionar o gênero se já estiver preenchido nos atributos do produto
             if (genderAttr) {
                 const manualGender = manualAttributes['GENDER'];
-                if (manualGender) initialAttrs['GENDER'] = manualGender.value_name || manualGender.value_id;
+                if (manualGender) initialAttrs['GENDER'] = manualGender.value_id || manualGender.value_name;
+                else initialAttrs['GENDER'] = genderAttr.values?.[0]?.id || genderAttr.values?.[0]?.name;
             }
 
             // Tenta pré-selecionar a marca
             const brandAttr = sheet.attributes?.find((a: any) => a.id === 'BRAND');
             if (brandAttr) {
                 const manualBrand = manualAttributes['BRAND'];
-                if (manualBrand) initialAttrs['BRAND'] = manualBrand.value_name || manualBrand.value_id;
+                if (manualBrand) initialAttrs['BRAND'] = manualBrand.value_id || manualBrand.value_name;
+                else initialAttrs['BRAND'] = brandAttr.values?.[0]?.id || brandAttr.values?.[0]?.name;
+            }
+
+            // Se mudou algum atributo inicial, tenta dar um refresh para liberar as colunas se necessário
+            if (Object.keys(initialAttrs).length > 0) {
+                refreshTechnicalSheet(initialAttrs);
             }
 
             const mainAttrId = sheet.main_attribute?.attributes?.[0]?.id || 'SIZE';
+            const defaultMeasureType = sheet.availableMeasureTypes?.[0]?.tag || "CLOTHING_MEASURE";
 
             setNewChartData({
                 name: `Guia de Medidas - ${scratchData.title}`,
-                measure_type: "BODY_MEASURE",
+                measure_type: defaultMeasureType,
+                selectedMainAttrId: mainAttrId,
                 attributes: initialAttrs,
                 rows: [{ id: Date.now().toString(), [mainAttrId]: "" }]
             });
@@ -230,8 +336,9 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
             return;
         }
 
-        const domain_id = suggestedCategories.find(c => c.category_id === scratchData.category_id)?.domain_id || scratchData.category_id;
-        const mainAttrId = chartTechnicalSheet?.main_attribute?.attributes?.[0]?.id || 'SIZE';
+        let domain_id = suggestedCategories.find(c => c.category_id === scratchData.category_id)?.domain_id || scratchData.category_id;
+        domain_id = domain_id.replace('MLB-', '');
+        const mainAttrId = newChartData.selectedMainAttrId || chartTechnicalSheet?.main_attribute?.attributes?.[0]?.id || 'SIZE';
 
         if (newChartData.rows.length === 0) {
             toast({ title: "Erro", description: "Adicione pelo menos uma linha na guia.", variant: "destructive" });
@@ -262,17 +369,35 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                 rows: newChartData.rows.map(r => ({
                     attributes: Object.entries(r)
                         .filter(([id, val]) => id !== 'id' && val)
-                        .map(([id, val]) => ({
-                            id,
-                            values: [{ name: val }]
-                        }))
+                        .map(([id, val]) => {
+                            let finalVal = String(val);
+                            // Adiciona " cm" se for uma medida e o usuário não tiver colocado
+                            if (id !== 'SIZE' && id !== 'FILTRABLE_SIZE' && !finalVal.includes('cm')) {
+                                finalVal = `${finalVal} cm`;
+                            }
+
+                            // Se for FILTRABLE_SIZE, tenta achar o ID
+                            let valId = undefined;
+                            if (id === 'FILTRABLE_SIZE') {
+                                valId = FILTRABLE_SIZE_OPTIONS.find(opt => opt.name === finalVal)?.id;
+                            }
+
+                            return {
+                                id,
+                                values: [{ id: valId, name: finalVal }]
+                            };
+                        })
                 }))
             };
 
             const res = await apiPost('/api/ml/charts', payload);
             if (res.id) {
-                toast({ title: "Sucesso!", description: "Guia de tamanhos criada com sucesso." });
+                toast({ title: "Sucesso!", description: "Guia de tamanhos criada com sucesso. Sincronizando..." });
                 setCreateChartDialogOpen(false);
+                setLoadingStepData(true);
+
+                // Aguarda 2 segundos para o Mercado Livre processar a nova guia
+                await new Promise(resolve => setTimeout(resolve, 2000));
 
                 // Refresh grids
                 const gridFilterAttrs = categoryAttributes
@@ -308,6 +433,8 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
             }
         } catch (err: any) {
             toast({ title: "Erro ao criar guia", description: err.message, variant: "destructive" });
+        } finally {
+            setLoadingStepData(false);
         }
     };
 
@@ -394,7 +521,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                             }
                                         }}
                                     >
-                                        {loadingStepData ? <Loader2 className="h-4 w-4 animate-spin" /> : "PRÓXIMO PASSO"}
+                                        {loadingStepData ? <Loader2 className="h-4 w-4 animate-spin" /> : "PRÓXIMA ETAPA"}
                                     </Button>
                                 </div>
                             )}
@@ -434,7 +561,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                     )}
                                     <div className="flex gap-2 pt-6">
                                         <Button variant="ghost" onClick={() => setCreationStep(1)} className="h-12 rounded-xl font-bold">Voltar</Button>
-                                        <Button className="flex-1 h-12 rounded-xl font-black" onClick={() => setCreationStep(3)}>CONTINUAR ATRIBUTOS</Button>
+                                        <Button className="flex-1 h-12 rounded-xl font-black" onClick={() => setCreationStep(3)}>PRÓXIMA ETAPA</Button>
                                     </div>
                                 </div>
                             )}
@@ -607,12 +734,45 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                             return;
                                                         }
 
-                                                        const needsGrid = categoryAttributes.some(a => a.id === 'SIZE_GRID_ID');
-                                                        if (!needsGrid) return setCreationStep(5);
                                                         setLoadingStepData(true);
                                                         try {
                                                             const domain_id = suggestedCategories.find(c => c.category_id === scratchData.category_id)?.domain_id || scratchData.category_id;
-                                                            const GRID_FILTER_TAGS = ['grid_filter', 'grid_template_required'];
+                                                            
+                                                            // 1. Tenta buscar a ficha técnica primeiro para saber se o domínio suporta guias e qual a estrutura
+                                                            let sheet = null;
+                                                            try {
+                                                                const recognizedAttrs = Object.entries(manualAttributes)
+                                                                    .filter(([_, val]) => val?.value_id || val?.value_name)
+                                                                    .map(([id, val]) => ({ id, value_id: val.value_id, value_name: val.value_name }));
+
+                                                                const sheetResp = await apiPost('/api/ml/charts/technical-sheet', { 
+                                                                    owner_id: selectedOwnerId, 
+                                                                    domain_id,
+                                                                    attributes: recognizedAttrs
+                                                                });
+                                                                sheet = normalizeTechnicalSheet(sheetResp);
+                                                                if (sheet) setChartTechnicalSheet(sheet);
+                                                            } catch (e) {
+                                                                console.warn("[MLListing] Domínio não suporta ficha técnica de guias ou erro na chamada:", e);
+                                                            }
+
+                                                            // 2. Decide se deve ir para o passo de guias
+                                                            if (hasVariations && variationsCards.length === 0) {
+                                                                setVariationsCards([{ 
+                                                                    id: Date.now().toString(), 
+                                                                    attributes: {}, 
+                                                                    images: [], 
+                                                                    sizes: [{ id: Date.now().toString(), sizeValue: '', sizeValueId: '', rowId: '', quantity: '1', sku: '', ean: '' }] 
+                                                                }]);
+                                                            }
+
+                                                            const hasGridAttr = categoryAttributes.some(a => a.id === 'SIZE_GRID_ID');
+                                                            if (!hasGridAttr && !sheet) {
+                                                                return setCreationStep(5);
+                                                            }
+
+                                                            // 3. Busca grids existentes
+                                                            const GRID_FILTER_TAGS = ['grid_filter', 'grid_template_required', 'size_grid_filter'];
                                                             const gridFilterAttrs = categoryAttributes
                                                                 .filter(a => {
                                                                     const tags = Array.isArray(a.tags) ? a.tags : Object.keys(a.tags || {}).filter(k => a.tags[k]);
@@ -627,23 +787,23 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                                     };
                                                                 })
                                                                 .filter(Boolean);
+
                                                             const grids = await apiPost('/api/ml/size-grids', {
                                                                 owner_id: selectedOwnerId,
                                                                 domain_id,
                                                                 attributes: gridFilterAttrs
                                                             }).catch(() => []);
+                                                            
                                                             setSizeGrids(Array.isArray(grids) ? grids : []);
                                                             setSelectedGridId("");
-                                                            if (hasVariations && variationsCards.length === 0) {
-                                                                setVariationsCards([{ id: Date.now().toString(), attributes: {}, images: [], sizes: [] }]);
-                                                            }
+                                                            
                                                             setCreationStep(4);
                                                         } finally {
                                                             setLoadingStepData(false);
                                                         }
                                                     }}
                                                 >
-                                                    {loadingStepData ? <Loader2 className="h-4 w-4 animate-spin" /> : (categoryAttributes.some(a => a.id === 'SIZE_GRID_ID') ? 'GUIA DE TAMANHOS' : 'PRÓXIMA ETAPA')}
+                                                    {loadingStepData ? <Loader2 className="h-4 w-4 animate-spin" /> : 'PRÓXIMA ETAPA'}
                                                 </Button>
                                             );
                                         })()}
@@ -659,15 +819,15 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                 const selectedGrid = sizeGrids.find((g: any) => g.id === selectedGridId);
                                 const rows = selectedGrid?.rows || [];
 
-                                const MEASURE_IDS = ['GARMENT_CHEST_WIDTH_FROM', 'GARMENT_LENGTH_FROM', 'GARMENT_SHOULDER_WIDTH_FROM',
-                                    'GARMENT_CHEST_WIDTH_TO', 'GARMENT_LENGTH_TO'];
+                                const EXCLUDED_IDS = ['SIZE', 'FILTRABLE_SIZE'];
                                 const measureCols: { id: string; label: string }[] = [];
                                 if (rows.length > 0) {
                                     const seen = new Set<string>();
+                                    // Coleta todos os atributos que não são tamanho ou equivalência para mostrar como colunas
                                     rows[0].attributes?.forEach((a: any) => {
-                                        if (MEASURE_IDS.includes(a.id) && !seen.has(a.label)) {
-                                            seen.add(a.label);
-                                            measureCols.push({ id: a.id, label: a.label });
+                                        if (!EXCLUDED_IDS.includes(a.id) && !seen.has(a.id)) {
+                                            seen.add(a.id);
+                                            measureCols.push({ id: a.id, label: a.label || a.name });
                                         }
                                     });
                                 }
@@ -676,7 +836,15 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                     <div className="space-y-4 animate-in fade-in slide-in-from-right-4">
                                         <Label className="text-sm font-bold uppercase tracking-wider text-slate-700">Passo 4: Guia de Tamanhos</Label>
 
-                                        <div className="flex items-center gap-2">
+                                        <div className="relative">
+                                            {loadingStepData && (
+                                                <div className="absolute inset-0 z-50 bg-white/60 backdrop-blur-[2px] flex flex-col items-center justify-center rounded-2xl gap-2 animate-in fade-in duration-300">
+                                                    <Loader2 className="h-8 w-8 animate-spin text-primary" />
+                                                    <p className="text-[10px] font-black uppercase text-slate-500 tracking-widest">Sincronizando com ML...</p>
+                                                </div>
+                                            )}
+
+                                            <div className="flex items-center gap-2">
                                             <div className="flex-1 relative">
                                                 <select
                                                     className="w-full h-11 text-sm rounded-xl bg-white border border-slate-200 font-semibold px-4 pr-8 focus:ring-2 focus:ring-blue-400 outline-none appearance-none shadow-sm"
@@ -767,12 +935,13 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                             </div>
                                         )}
 
-                                        {!selectedGridId && sizeGrids.length === 0 && (
-                                            <div className="text-center py-8 border-2 border-dashed border-slate-200 rounded-2xl">
-                                                <p className="text-[12px] text-slate-400 font-semibold">Nenhuma guia cadastrada ainda.</p>
-                                                <p className="text-[10px] text-slate-300 mt-1">Use o botão "Criar Guia" para começar.</p>
-                                            </div>
-                                        )}
+                                            {!selectedGridId && sizeGrids.length === 0 && !loadingStepData && (
+                                                <div className="text-center py-8 border-2 border-dashed border-slate-200 rounded-2xl">
+                                                    <p className="text-[12px] text-slate-400 font-semibold">Nenhuma guia cadastrada ainda.</p>
+                                                    <p className="text-[10px] text-slate-300 mt-1">Use o botão "Criar Guia" para começar.</p>
+                                                </div>
+                                            )}
+                                        </div>
 
                                         <div className="flex gap-2 pt-1">
                                             <Button variant="ghost" onClick={() => setCreationStep(3)} className="h-12 rounded-xl font-bold">Voltar</Button>
@@ -781,7 +950,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                 disabled={!selectedGridId && sizeGrids.length > 0}
                                                 onClick={() => setCreationStep(5)}
                                             >
-                                                {hasVariations ? 'VARIAÇÕES, MÍDIA E DESCRIÇÃO' : 'MÍDIA E DESCRIÇÃO'}
+                                                PRÓXIMA ETAPA
                                             </Button>
                                         </div>
                                     </div>
@@ -938,7 +1107,10 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                             <Label className="text-[10px] font-black uppercase text-slate-500">Tamanhos Disponíveis</Label>
                                                         </div>
                                                         {card.sizes.map((sz, sIdx) => (
-                                                            <div key={sz.id} className="p-4 bg-slate-50 border border-slate-200 rounded-2xl grid grid-cols-2 md:grid-cols-4 gap-4 relative group">
+                                                            <div key={sz.id} className={cn(
+                                                                "p-4 bg-slate-50 border border-slate-200 rounded-2xl grid gap-4 relative group",
+                                                                selectedGridId ? "grid-cols-2 md:grid-cols-4" : "grid-cols-1 md:grid-cols-3"
+                                                            )}>
                                                                 <button
                                                                     onClick={() => {
                                                                         const n = [...variationsCards];
@@ -950,49 +1122,51 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                                     <Trash className="h-4 w-4" />
                                                                 </button>
 
-                                                                <div className="space-y-1">
-                                                                    <Label className="text-[9px] font-bold text-slate-400 uppercase">Tamanho da Grid</Label>
-                                                                    <select
-                                                                        className="w-full h-10 text-xs rounded-xl bg-white border border-slate-200 px-3 font-bold"
-                                                                        value={sz.rowId}
-                                                                        onChange={e => {
-                                                                            const n = [...variationsCards];
-                                                                            const rowId = e.target.value;
-                                                                            const selectedRow = sizeGrids.find((g: any) => String(g.id) === String(selectedGridId))?.rows?.find((r: any) => String(r.id) === String(rowId));
+                                                                {selectedGridId && (
+                                                                    <div className="space-y-1">
+                                                                        <Label className="text-[9px] font-bold text-slate-400 uppercase">Tamanho da Grid</Label>
+                                                                        <select
+                                                                            className="w-full h-10 text-xs rounded-xl bg-white border border-slate-200 px-3 font-bold"
+                                                                            value={sz.rowId}
+                                                                            onChange={e => {
+                                                                                const n = [...variationsCards];
+                                                                                const rowId = e.target.value;
+                                                                                const selectedRow = sizeGrids.find((g: any) => String(g.id) === String(selectedGridId))?.rows?.find((r: any) => String(r.id) === String(rowId));
 
-                                                                            if (!selectedRow) return;
+                                                                                if (!selectedRow) return;
 
-                                                                            const filtrableAttr = selectedRow.attributes?.find((a: any) => a.id === 'FILTRABLE_SIZE');
-                                                                            const sizeAttr = selectedRow.attributes?.find((a: any) => a.id === 'SIZE');
+                                                                                const filtrableAttr = selectedRow.attributes?.find((a: any) => a.id === 'FILTRABLE_SIZE');
+                                                                                const sizeAttr = selectedRow.attributes?.find((a: any) => a.id === 'SIZE');
 
-                                                                            const sizeNameFromRow = filtrableAttr?.values?.[0]?.name || sizeAttr?.values?.[0]?.name || '';
-                                                                            const sizeIdFromRow = filtrableAttr?.values?.[0]?.id || sizeAttr?.values?.[0]?.id || '';
+                                                                                const sizeNameFromRow = filtrableAttr?.values?.[0]?.name || sizeAttr?.values?.[0]?.name || '';
+                                                                                const sizeIdFromRow = filtrableAttr?.values?.[0]?.id || sizeAttr?.values?.[0]?.id || '';
 
-                                                                            const sizeAttrFromCategory = categoryAttributes
-                                                                                .find((a: any) => a.id === 'SIZE')
-                                                                                ?.values
-                                                                                ?.find((v: any) =>
-                                                                                    String(v.name).trim().toUpperCase() === String(sizeNameFromRow).trim().toUpperCase() ||
-                                                                                    String(v.id) === String(sizeIdFromRow)
-                                                                                );
+                                                                                const sizeAttrFromCategory = categoryAttributes
+                                                                                    .find((a: any) => a.id === 'SIZE')
+                                                                                    ?.values
+                                                                                    ?.find((v: any) =>
+                                                                                        String(v.name).trim().toUpperCase() === String(sizeNameFromRow).trim().toUpperCase() ||
+                                                                                        String(v.id) === String(sizeIdFromRow)
+                                                                                    );
 
-                                                                            const finalSizeId = sizeAttrFromCategory?.id ? String(sizeAttrFromCategory.id) : (sizeIdFromRow ? String(sizeIdFromRow) : '');
+                                                                                const finalSizeId = sizeAttrFromCategory?.id ? String(sizeAttrFromCategory.id) : (sizeIdFromRow ? String(sizeIdFromRow) : '');
 
-                                                                            n[cIndex].sizes[sIdx].sizeValue = sizeNameFromRow;
-                                                                            n[cIndex].sizes[sIdx].rowId = rowId;
-                                                                            n[cIndex].sizes[sIdx].sizeValueId = finalSizeId;
-                                                                            setVariationsCards(n);
-                                                                        }}
-                                                                    >
-                                                                        <option value="">Selecione...</option>
-                                                                        {sizeGrids.find((g: any) => String(g.id) === String(selectedGridId))?.rows?.map((r: any) => {
-                                                                            const filtrableName = r.attributes?.find((a: any) => a.id === 'FILTRABLE_SIZE')?.values?.[0]?.name;
-                                                                            const labelName = r.attributes?.find((a: any) => a.id === 'SIZE')?.values?.[0]?.name;
-                                                                            const displayName = filtrableName ? (filtrableName !== labelName ? `${filtrableName} (${labelName})` : filtrableName) : labelName;
-                                                                            return displayName ? <option key={r.id} value={r.id}>{displayName}</option> : null;
-                                                                        })}
-                                                                    </select>
-                                                                </div>
+                                                                                n[cIndex].sizes[sIdx].sizeValue = sizeNameFromRow;
+                                                                                n[cIndex].sizes[sIdx].rowId = rowId;
+                                                                                n[cIndex].sizes[sIdx].sizeValueId = finalSizeId;
+                                                                                setVariationsCards(n);
+                                                                            }}
+                                                                        >
+                                                                            <option value="">Selecione...</option>
+                                                                            {sizeGrids.find((g: any) => String(g.id) === String(selectedGridId))?.rows?.map((r: any) => {
+                                                                                const filtrableName = r.attributes?.find((a: any) => a.id === 'FILTRABLE_SIZE')?.values?.[0]?.name;
+                                                                                const labelName = r.attributes?.find((a: any) => a.id === 'SIZE')?.values?.[0]?.name;
+                                                                                const displayName = filtrableName ? (filtrableName !== labelName ? `${filtrableName} (${labelName})` : filtrableName) : labelName;
+                                                                                return displayName ? <option key={r.id} value={r.id}>{displayName}</option> : null;
+                                                                            })}
+                                                                        </select>
+                                                                    </div>
+                                                                )}
                                                                 <div className="space-y-1">
                                                                     <Label className="text-[9px] font-bold text-slate-400 uppercase">Estoque *</Label>
                                                                     <Input
@@ -1038,18 +1212,20 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                         {card.sizes.length === 0 && (
                                                             <div className="text-center p-4 border border-dashed rounded-xl border-slate-200 text-slate-400 text-xs font-bold">Nenhum tamanho adicionado.</div>
                                                         )}
-                                                        <Button
-                                                            variant="outline"
-                                                            size="sm"
-                                                            onClick={() => {
-                                                                const n = [...variationsCards];
-                                                                n[cIndex].sizes.push({ id: Date.now().toString(), sizeValue: '', sizeValueId: '', rowId: '', quantity: '1', sku: '', ean: '' });
-                                                                setVariationsCards(n);
-                                                            }}
-                                                            className="w-full h-11 rounded-xl border-2 border-dashed border-slate-300 text-slate-500 font-bold hover:bg-slate-50 bg-transparent"
-                                                        >
-                                                            + Adicionar Tamanho
-                                                        </Button>
+                                                        {selectedGridId && (
+                                                            <Button
+                                                                variant="outline"
+                                                                size="sm"
+                                                                onClick={() => {
+                                                                    const n = [...variationsCards];
+                                                                    n[cIndex].sizes.push({ id: Date.now().toString(), sizeValue: '', sizeValueId: '', rowId: '', quantity: '1', sku: '', ean: '' });
+                                                                    setVariationsCards(n);
+                                                                }}
+                                                                className="w-full h-11 rounded-xl border-2 border-dashed border-slate-300 text-slate-500 font-bold hover:bg-slate-50 bg-transparent"
+                                                            >
+                                                                + Adicionar Tamanho
+                                                            </Button>
+                                                        )}
                                                     </div>
                                                 </div>
                                             ))}
@@ -1288,7 +1464,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
 
                                             if (!hasVariations) {
                                                 payloadData.family_name = scratchData.title;
-                                                payloadData.available_quantity = Number(scratchData.available_quantity);
+                                                payloadData.available_quantity = Math.max(1, Number(scratchData.available_quantity || 1));
                                                 payloadData.seller_custom_field = scratchData.sku;
                                                 payloadData.pictures = scratchData.images.filter(i => !i.loading).map(img => ({ id: img.id }));
                                                 payloadData.attributes = [
@@ -1318,7 +1494,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
 
                                                         return {
                                                             price: Number(scratchData.price),
-                                                            available_quantity: Number(sz.quantity),
+                                                            available_quantity: Math.max(1, Number(sz.quantity || 1)),
                                                             attribute_combinations: comb,
                                                             attributes: [
                                                                 ...(sz.sku ? [{ id: 'SELLER_SKU', value_name: sz.sku }] : []),
@@ -1353,7 +1529,36 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                     title: "Publicado!",
                                                     description: batchQuantity > 1 ? `Criado e escalado para ${batchQuantity} anúncios.` : "Anúncio publicado no Mercado Livre."
                                                 });
-                                                setSuccessData({ mlb: resp.item_id || "", permalink: resp.permalink || "" });
+                                                
+                                                // Prepara a lista de itens para o modal de sucesso
+                                                const items: any[] = [];
+                                                
+                                                if (Array.isArray(resp.results)) {
+                                                    resp.results.forEach((r: any) => {
+                                                        if (r.success && r.item_id) {
+                                                            items.push({ mlb: r.item_id, permalink: r.permalink || "", title: r.title || scratchData.title });
+                                                        }
+                                                    });
+                                                } else {
+                                                    if (resp.item_id) {
+                                                        items.push({ mlb: resp.item_id, permalink: resp.permalink || "", title: scratchData.title });
+                                                    }
+                                                    if (Array.isArray(resp.scaled_items)) {
+                                                        resp.scaled_items.forEach((si: any, idx: number) => {
+                                                            items.push({ 
+                                                                mlb: si.id, 
+                                                                permalink: si.permalink || "", 
+                                                                title: duplicationsData[idx]?.title || scratchData.title 
+                                                            });
+                                                        });
+                                                    } else if (Array.isArray(resp.items)) {
+                                                        resp.items.forEach((item: any) => {
+                                                            items.push({ mlb: item.id, permalink: item.permalink || "", title: item.title || scratchData.title });
+                                                        });
+                                                    }
+                                                }
+
+                                                setSuccessData({ items });
                                                 setSuccessDialogOpen(true);
                                                 onOpenChange(false);
                                                 if (onSuccess) onSuccess();
@@ -1389,6 +1594,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                         </div>
                     ) : chartTechnicalSheet && (
                         <div className="space-y-6 pt-4">
+                            {/* Apenas Nome e Tipo de Medida, como solicitado */}
                             <div className="grid grid-cols-2 gap-4">
                                 <div className="space-y-1">
                                     <Label className="text-[10px] font-black uppercase text-slate-500">Nome da Guia</Label>
@@ -1400,42 +1606,46 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                     />
                                 </div>
                                 <div className="space-y-1">
-                                    <Label className="text-[10px] font-black uppercase text-slate-500">Tipo de Medida</Label>
-                                    <select
-                                        className="w-full h-11 text-xs rounded-xl bg-slate-50 border border-slate-200 px-3 font-semibold"
-                                        value={newChartData.measure_type}
-                                        onChange={e => setNewChartData({ ...newChartData, measure_type: e.target.value })}
-                                    >
-                                        <option value="BODY_MEASURE">Medidas do Corpo (Body)</option>
-                                        <option value="CLOTHING_MEASURE">Medidas da Roupa (Garment)</option>
-                                        <option value="MIXED_MEASURE">Misto (Mixed)</option>
-                                    </select>
+                                    <Label className="text-[10px] font-black uppercase text-slate-500">
+                                        {chartTechnicalSheet.isFootwear ? "Tamanho Principal" : "Tipo de Medida"}
+                                    </Label>
+                                    {chartTechnicalSheet.isFootwear ? (
+                                        <select
+                                            className="w-full h-11 text-xs rounded-xl bg-slate-50 border border-slate-200 px-3 font-semibold"
+                                            value={newChartData.selectedMainAttrId}
+                                            onChange={e => {
+                                                const oldMainId = newChartData.selectedMainAttrId;
+                                                const newMainId = e.target.value;
+                                                // Ao mudar o atributo principal, limpamos as linhas para evitar inconsistência de dados
+                                                setNewChartData({ 
+                                                    ...newChartData, 
+                                                    selectedMainAttrId: newMainId,
+                                                    rows: newChartData.rows.map(r => ({ id: r.id, [newMainId]: r[oldMainId] || "" }))
+                                                });
+                                            }}
+                                        >
+                                            {(chartTechnicalSheet.main_attribute?.attributes || []).map((attr: any) => (
+                                                <option key={attr.id} value={attr.id}>Com tamanho de {attr.name}</option>
+                                            ))}
+                                        </select>
+                                    ) : (
+                                        <select
+                                            className="w-full h-11 text-xs rounded-xl bg-slate-50 border border-slate-200 px-3 font-semibold"
+                                            value={newChartData.measure_type}
+                                            onChange={e => setNewChartData({ ...newChartData, measure_type: e.target.value })}
+                                        >
+                                            {(chartTechnicalSheet?.availableMeasureTypes || []).map((t: any) => (
+                                                <option key={t.tag} value={t.tag}>{t.label}</option>
+                                            ))}
+                                            {(!chartTechnicalSheet?.availableMeasureTypes || chartTechnicalSheet.availableMeasureTypes.length === 0) && (
+                                                <>
+                                                    <option value="CLOTHING_MEASURE">Medidas da peça</option>
+                                                    <option value="BODY_MEASURE">Medidas corporais</option>
+                                                </>
+                                            )}
+                                        </select>
+                                    )}
                                 </div>
-                            </div>
-
-                            {/* Global Attributes */}
-                            <div className="grid grid-cols-3 gap-4">
-                                {chartTechnicalSheet.attributes?.filter((a: any) => a.tags?.grid_filter || a.tags?.required).map((attr: any) => (
-                                    <div key={attr.id} className="space-y-1">
-                                        <Label className="text-[10px] font-black uppercase text-slate-500">{attr.name}</Label>
-                                        {attr.values ? (
-                                            <select
-                                                className="w-full h-11 text-xs rounded-xl bg-slate-50 border border-slate-200 px-3 font-semibold"
-                                                value={newChartData.attributes[attr.id] || ""}
-                                                onChange={e => setNewChartData({ ...newChartData, attributes: { ...newChartData.attributes, [attr.id]: e.target.value } })}
-                                            >
-                                                <option value="">Selecione...</option>
-                                                {attr.values.map((v: any) => <option key={v.id} value={v.name}>{v.name}</option>)}
-                                            </select>
-                                        ) : (
-                                            <Input
-                                                className="h-11 rounded-xl"
-                                                value={newChartData.attributes[attr.id] || ""}
-                                                onChange={e => setNewChartData({ ...newChartData, attributes: { ...newChartData.attributes, [attr.id]: e.target.value } })}
-                                            />
-                                        )}
-                                    </div>
-                                ))}
                             </div>
 
                             <div className="border-t pt-6">
@@ -1445,7 +1655,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                         variant="outline"
                                         size="sm"
                                         onClick={() => {
-                                            const mainAttrId = chartTechnicalSheet.main_attribute?.attributes?.[0]?.id || 'SIZE';
+                                            const mainAttrId = newChartData.selectedMainAttrId || chartTechnicalSheet.main_attribute?.attributes?.[0]?.id || 'SIZE';
                                             setNewChartData({ ...newChartData, rows: [...newChartData.rows, { id: Date.now().toString(), [mainAttrId]: "" }] })
                                         }}
                                         className="rounded-xl h-9 text-[10px] font-black uppercase border-dashed border-2"
@@ -1453,27 +1663,46 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                         + Adicionar Linha
                                     </Button>
                                 </div>
+                                <div className="border border-slate-100 rounded-2xl overflow-hidden">
+                                    <table className="w-full text-left border-collapse">
+                                        <thead>
+                                            <tr className="bg-slate-50">
+                                                <th className="px-3 py-2 text-[10px] font-black uppercase text-slate-500 border-b w-32">
+                                                    {chartTechnicalSheet.main_attribute?.attributes?.find((a: any) => a.id === (newChartData.selectedMainAttrId || 'SIZE'))?.name || 'Tamanho Label'}
+                                                </th>
+                                                {(() => {
+                                                    const mainAttrId = newChartData.selectedMainAttrId || chartTechnicalSheet.main_attribute?.attributes?.[0]?.id || 'SIZE';
+                                                    const type = newChartData.measure_type;
 
-                                <div className="rounded-2xl border border-slate-200 overflow-hidden bg-white">
-                                    <table className="w-full text-[11px]">
-                                        <thead className="bg-slate-50">
-                                            <tr>
-                                                <th className="px-3 py-2 text-left font-black uppercase text-slate-500 border-b">Tamanho Label</th>
-                                                {chartTechnicalSheet.rows?.attributes?.filter((a: any) => a.tags?.required || a.id.includes('_FROM')).map((attr: any) => (
-                                                    <th key={attr.id} className="px-3 py-2 text-left font-black uppercase text-slate-500 border-b">{attr.name}</th>
-                                                ))}
+                                                    return (chartTechnicalSheet.gridComponents || []).filter((comp: any) => {
+                                                        const attrs = comp.attributes || [];
+                                                        if (attrs.some((a: any) => a.id === mainAttrId)) return false;
+
+                                                        const isBody = attrs.some((a: any) => a.tags?.includes('BODY_MEASURE'));
+                                                        const isClothing = attrs.some((a: any) => a.tags?.includes('CLOTHING_MEASURE'));
+
+                                                        if (!isBody && !isClothing) return true;
+                                                        if (type === 'BODY_MEASURE') return isBody;
+                                                        if (type === 'CLOTHING_MEASURE') return isClothing;
+                                                        return true;
+                                                    }).map((comp: any) => (
+                                                        <th key={comp.label} className="px-3 py-2 text-[10px] font-black uppercase text-slate-500 border-b whitespace-nowrap">
+                                                            {comp.label}
+                                                        </th>
+                                                    ));
+                                                })()}
                                                 <th className="w-10 border-b"></th>
                                             </tr>
                                         </thead>
                                         <tbody>
                                             {newChartData.rows.map((row, rIdx) => {
-                                                const mainAttrId = chartTechnicalSheet.main_attribute?.attributes?.[0]?.id || 'SIZE';
+                                                const mainAttrId = newChartData.selectedMainAttrId || chartTechnicalSheet.main_attribute?.attributes?.[0]?.id || 'SIZE';
                                                 return (
-                                                    <tr key={row.id} className="border-b last:border-0">
+                                                    <tr key={row.id} className="border-b last:border-0 hover:bg-slate-50/50 transition-colors">
                                                         <td className="p-2">
                                                             <Input
                                                                 className="h-9 text-xs rounded-lg font-bold border-slate-200 bg-white"
-                                                                placeholder="Ex: P, 38..."
+                                                                placeholder={`Ex: ${chartTechnicalSheet.main_attribute?.attributes?.find((a: any) => a.id === mainAttrId)?.name || '38'}...`}
                                                                 value={row[mainAttrId] || ""}
                                                                 onChange={e => {
                                                                     const n = [...newChartData.rows];
@@ -1482,41 +1711,70 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                                 }}
                                                             />
                                                         </td>
-                                                        {chartTechnicalSheet.rows?.attributes?.filter((a: any) => a.tags?.required || a.id.includes('_FROM')).map((attr: any) => (
-                                                            <td key={attr.id} className="p-2">
-                                                                {attr.values ? (
-                                                                    <select
-                                                                        className="w-full h-9 text-xs rounded-lg border-slate-200 bg-white px-2 font-semibold"
-                                                                        value={row[attr.id] || ""}
-                                                                        onChange={e => {
-                                                                            const n = [...newChartData.rows];
-                                                                            n[rIdx][attr.id] = e.target.value;
-                                                                            setNewChartData({ ...newChartData, rows: n });
-                                                                        }}
-                                                                    >
-                                                                        <option value="">Selecione...</option>
-                                                                        {attr.values.map((v: any) => <option key={v.id} value={v.name}>{v.name}</option>)}
-                                                                    </select>
-                                                                ) : (
-                                                                    <Input
-                                                                        className="h-9 text-xs rounded-lg border-slate-200"
-                                                                        placeholder="Ex: 80 cm"
-                                                                        value={row[attr.id] || ""}
-                                                                        onChange={e => {
-                                                                            const n = [...newChartData.rows];
-                                                                            n[rIdx][attr.id] = e.target.value;
-                                                                            setNewChartData({ ...newChartData, rows: n });
-                                                                        }}
-                                                                    />
-                                                                )}
-                                                            </td>
-                                                        ))}
+                                                        {(() => {
+                                                            const type = newChartData.measure_type;
+
+                                                            return (chartTechnicalSheet.gridComponents || []).filter((comp: any) => {
+                                                                const attrs = comp.attributes || [];
+                                                                if (attrs.some((a: any) => a.id === mainAttrId)) return false;
+
+                                                                const isBody = attrs.some((a: any) => a.tags?.includes('BODY_MEASURE'));
+                                                                const isClothing = attrs.some((a: any) => a.tags?.includes('CLOTHING_MEASURE'));
+
+                                                                if (!isBody && !isClothing) return true;
+                                                                if (type === 'BODY_MEASURE') return isBody;
+                                                                if (type === 'CLOTHING_MEASURE') return isClothing;
+                                                                return true;
+                                                            }).map((comp: any) => (
+                                                                <td key={comp.label} className="p-2">
+                                                                    <div className="flex items-center gap-1">
+                                                                        {comp.attributes?.map((attr: any, aIdx: number) => (
+                                                                            <div key={attr.id} className="flex-1 flex items-center gap-1">
+                                                                                {attr.values ? (
+                                                                                    <select
+                                                                                        className="w-full h-9 text-xs rounded-lg border-slate-200 bg-white px-2 font-semibold"
+                                                                                        value={row[attr.id] || ""}
+                                                                                        onChange={e => {
+                                                                                            const n = [...newChartData.rows];
+                                                                                            n[rIdx][attr.id] = e.target.value;
+                                                                                            setNewChartData({ ...newChartData, rows: n });
+                                                                                        }}
+                                                                                    >
+                                                                                        <option value="">Selecione...</option>
+                                                                                        {attr.values.map((v: any) => <option key={v.id} value={v.name}>{v.name}</option>)}
+                                                                                    </select>
+                                                                                ) : (
+                                                                                    <Input
+                                                                                        className="h-9 text-xs rounded-lg border-slate-200 bg-white"
+                                                                                        placeholder={comp.attributes.length > 1 ? (aIdx === 0 ? "De" : "Até") : "80 cm"}
+                                                                                        value={row[attr.id] || ""}
+                                                                                        onChange={e => {
+                                                                                            const n = [...newChartData.rows];
+                                                                                            n[rIdx][attr.id] = e.target.value;
+                                                                                            setNewChartData({ ...newChartData, rows: n });
+                                                                                        }}
+                                                                                    />
+                                                                                )}
+                                                                                {comp.attributes.length > 1 && aIdx === 0 && <span className="text-slate-300">-</span>}
+                                                                            </div>
+                                                                        ))}
+                                                                    </div>
+                                                                </td>
+                                                            ));
+                                                        })()}
                                                         <td className="p-2 text-center">
-                                                            <button onClick={() => {
-                                                                const n = [...newChartData.rows];
-                                                                n.splice(rIdx, 1);
-                                                                setNewChartData({ ...newChartData, rows: n });
-                                                            }} className="text-slate-400 hover:text-red-500"><Trash2 className="h-4 w-4" /></button>
+                                                            <Button
+                                                                variant="ghost"
+                                                                size="icon"
+                                                                onClick={() => {
+                                                                    const n = [...newChartData.rows];
+                                                                    n.splice(rIdx, 1);
+                                                                    setNewChartData({ ...newChartData, rows: n });
+                                                                }}
+                                                                className="text-slate-300 hover:text-red-500 rounded-full h-8 w-8"
+                                                            >
+                                                                <Trash2 className="h-4 w-4" />
+                                                            </Button>
                                                         </td>
                                                     </tr>
                                                 );
@@ -1527,7 +1785,6 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                             </div>
                         </div>
                     )}
-
                     <DialogFooter className="mt-8 border-t pt-6">
                         <Button variant="ghost" onClick={() => setCreateChartDialogOpen(false)} className="rounded-xl font-bold">Cancelar</Button>
                         <Button onClick={handleSaveChart} className="bg-slate-900 text-white rounded-xl h-11 px-8 font-black uppercase tracking-wider">Criar e Vincular Guia</Button>
@@ -1537,42 +1794,75 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
 
             {/* Success Dialog */}
             <Dialog open={successDialogOpen} onOpenChange={setSuccessDialogOpen}>
-                <DialogContent className="max-w-md rounded-3xl">
-                    <DialogHeader>
+                <DialogContent className="max-w-xl rounded-3xl max-h-[85vh] flex flex-col p-0 overflow-hidden">
+                    <DialogHeader className="p-6 pb-2">
                         <DialogTitle className="flex items-center gap-2 text-xl font-black text-slate-900">
                             <CheckCircle className="h-6 w-6 text-green-500" />
-                            Publicado com Sucesso!
+                            {successData?.items && successData.items.length > 1 ? `${successData.items.length} Anúncios Publicados!` : "Publicado com Sucesso!"}
                         </DialogTitle>
                     </DialogHeader>
-                    <div className="space-y-4 py-4">
-                        <div className="space-y-2">
-                            <Label className="text-[10px] font-black uppercase text-slate-500">MLB do Produto</Label>
-                            <div className="flex gap-2">
-                                <Input value={successData?.mlb || ""} readOnly className="bg-slate-50 border-slate-200 rounded-xl" />
-                                <Button
-                                    variant="outline"
-                                    size="icon"
-                                    onClick={() => {
-                                        navigator.clipboard.writeText(successData?.mlb || "");
-                                        toast({ title: "Copiado!" });
-                                    }}
-                                    className="rounded-xl"
-                                >
-                                    <Copy className="h-4 w-4" />
-                                </Button>
+                    
+                    <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
+                        {successData?.items?.map((item, idx) => (
+                            <div key={idx} className="p-4 bg-slate-50 border border-slate-100 rounded-2xl space-y-3 relative group hover:border-primary/30 transition-all">
+                                <div className="flex items-center justify-between">
+                                    <p className="text-[10px] font-black text-primary uppercase tracking-widest">Anúncio {idx + 1}</p>
+                                    <span className="text-[9px] font-bold text-slate-400">{item.mlb}</span>
+                                </div>
+                                <p className="text-xs font-bold text-slate-700 line-clamp-1">{item.title}</p>
+                                
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                                    <div className="space-y-1">
+                                        <Label className="text-[9px] font-black uppercase text-slate-400">MLB do Produto</Label>
+                                        <div className="flex gap-2">
+                                            <Input value={item.mlb} readOnly className="h-9 text-[10px] bg-white border-slate-200 rounded-xl font-mono" />
+                                            <Button
+                                                variant="outline"
+                                                size="icon"
+                                                onClick={() => {
+                                                    navigator.clipboard.writeText(item.mlb);
+                                                    toast({ title: "MLB Copiado!" });
+                                                }}
+                                                className="h-9 w-9 rounded-xl shrink-0"
+                                            >
+                                                <Copy className="h-3.5 w-3.5" />
+                                            </Button>
+                                        </div>
+                                    </div>
+                                    <div className="space-y-1">
+                                        <Label className="text-[9px] font-black uppercase text-slate-400">Ações</Label>
+                                        <div className="flex gap-2">
+                                            <Button 
+                                                variant="outline" 
+                                                size="sm"
+                                                onClick={() => window.open(item.permalink, "_blank")} 
+                                                className="flex-1 h-9 rounded-xl font-bold text-[10px] bg-white"
+                                            >
+                                                Ver no ML
+                                            </Button>
+                                            <Button
+                                                variant="outline"
+                                                size="icon"
+                                                onClick={() => {
+                                                    navigator.clipboard.writeText(item.permalink);
+                                                    toast({ title: "Link Copiado!" });
+                                                }}
+                                                className="h-9 w-9 rounded-xl shrink-0"
+                                            >
+                                                <ExternalLink className="h-3.5 w-3.5" />
+                                            </Button>
+                                        </div>
+                                    </div>
+                                </div>
                             </div>
-                        </div>
-                        <div className="space-y-2">
-                            <Label className="text-[10px] font-black uppercase text-slate-500">Link do Anúncio</Label>
-                            <div className="flex gap-2 text-primary font-bold break-all p-3 border rounded-xl bg-slate-50">
-                                {successData?.permalink}
-                            </div>
-                        </div>
+                        ))}
                     </div>
-                    <div className="flex justify-end gap-2">
-                        <Button variant="outline" onClick={() => window.open(successData?.permalink || "", "_blank")} className="rounded-xl font-bold">Ver no Mercado Livre</Button>
-                        <Button onClick={() => setSuccessDialogOpen(false)} className="rounded-xl font-black">Fechar</Button>
-                    </div>
+
+                    <DialogFooter className="p-6 border-t bg-slate-50/50">
+                        <Button onClick={() => setSuccessDialogOpen(false)} className="w-full h-12 rounded-2xl font-black bg-slate-900 text-white shadow-lg active:scale-95 transition-all">
+                            FECHAR E VOLTAR AO PAINEL
+                        </Button>
+                    </DialogFooter>
                 </DialogContent>
             </Dialog>
         </>

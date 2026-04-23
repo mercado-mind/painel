@@ -640,16 +640,18 @@ export class MLListingController {
     }
 
     async getChartTechnicalSheet(req: AuthenticatedRequest, res: Response) {
+        console.log(`[MLListingController] getChartTechnicalSheet - Method: ${req.method} - Body:`, JSON.stringify(req.body));
         try {
             const userId = req.user!.id;
-            const ownerId = req.query.owner_id as string;
-            const domainId = req.query.domain_id as string;
+            const ownerId = (req.query.owner_id || req.body.owner_id) as string;
+            const domainId = (req.query.domain_id || req.body.domain_id) as string;
+            const attributes = req.body.attributes || [];
 
             if (!ownerId || !domainId) {
                 return res.status(400).json({ error: "owner_id e domain_id são obrigatórios" });
             }
 
-            const result = await MLListingService.getChartTechnicalSheet(userId, ownerId, domainId);
+            const result = await MLListingService.getChartTechnicalSheet(userId, ownerId, domainId, attributes);
             return res.json(result);
         } catch (error: any) {
             const errorData = error.response?.data;
