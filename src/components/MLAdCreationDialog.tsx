@@ -358,6 +358,8 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
         setVariationsCards([]);
         setSizeGrids([]);
         setSelectedGridId("");
+        setCategoryPath([]);
+        setCurrentCategoryDetails(null);
     };
 
     const handleLoadItemToDuplicate = async (id: string) => {
@@ -644,14 +646,50 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                 <div className="space-y-4 animate-in fade-in slide-in-from-right-4">
                                     <Label className="text-sm font-bold uppercase tracking-wider text-slate-700">Passo 1: Título do Anúncio</Label>
                                     <div className="space-y-1">
-                                        <Label className="text-[10px] font-bold text-slate-400">Qual o título do produto?</Label>
+                                        <div className="flex justify-between items-center">
+                                            <Label className="text-[10px] font-bold text-slate-400">Qual o título do produto?</Label>
+                                            <span className={cn("text-[10px] font-bold", scratchData.title.length >= 60 ? "text-red-500" : "text-slate-400")}>
+                                                {scratchData.title.length}/60
+                                            </span>
+                                        </div>
                                         <Input
                                             value={scratchData.title}
                                             onChange={(e) => setScratchData({ ...scratchData, title: e.target.value })}
                                             placeholder="Digite o título..."
+                                            maxLength={60}
                                             className="h-14 rounded-2xl text-base font-bold shadow-sm"
                                         />
                                     </div>
+                                    <div className="space-y-3 p-4 bg-slate-50 border border-slate-100 rounded-2xl">
+                                        <Label className="text-[10px] font-black uppercase text-slate-400">Tipo de Anúncio</Label>
+                                        <div className="grid grid-cols-2 gap-3">
+                                            <button
+                                                onClick={() => setScratchData({ ...scratchData, listing_type_id: "gold_special" })}
+                                                className={cn(
+                                                    "p-3 rounded-xl border-2 transition-all flex flex-col gap-1 text-left",
+                                                    scratchData.listing_type_id === "gold_special" 
+                                                        ? "border-primary bg-primary/5 ring-4 ring-primary/10" 
+                                                        : "border-white bg-white hover:border-slate-200"
+                                                )}
+                                            >
+                                                <span className="text-[11px] font-black text-slate-900">CLÁSSICO</span>
+                                                <span className="text-[9px] font-medium text-slate-500 leading-tight">Exposição média, sem parcelamento sem juros.</span>
+                                            </button>
+                                            <button
+                                                onClick={() => setScratchData({ ...scratchData, listing_type_id: "gold_pro" })}
+                                                className={cn(
+                                                    "p-3 rounded-xl border-2 transition-all flex flex-col gap-1 text-left",
+                                                    scratchData.listing_type_id === "gold_pro" 
+                                                        ? "border-primary bg-primary/5 ring-4 ring-primary/10" 
+                                                        : "border-white bg-white hover:border-slate-200"
+                                                )}
+                                            >
+                                                <span className="text-[11px] font-black text-slate-900">PREMIUM</span>
+                                                <span className="text-[9px] font-medium text-slate-500 leading-tight">Exposição máxima e parcelamento sem juros.</span>
+                                            </button>
+                                        </div>
+                                    </div>
+
                                     <div className="p-4 bg-slate-50 border border-slate-100 rounded-2xl">
                                         <p className="text-[10px] text-slate-500 font-medium leading-relaxed">
                                             Dica: Use palavras-chave fortes para atrair compradores. Evite usar símbolos como !! ou &&.
@@ -832,8 +870,20 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
 
                                             const required = visible.filter(a => checkTag(a, 'required'));
                                             const optional = visible.filter(a => !checkTag(a, 'required'));
-                                            return [...required, ...optional];
-                                        })().map(attr => (
+                                            const allVisible = [...required, ...optional];
+                                            
+                                            // Validação para habilitar o botão de Próximo
+                                            const isComplete = required.every(attr => {
+                                                const val = manualAttributes[attr.id];
+                                                if (!val) return false;
+                                                if (attr.value_type === 'number_unit') {
+                                                    return val.value_number !== undefined && val.value_number !== null && val.value_number !== "";
+                                                }
+                                                return !!(val.value_name || val.value_id);
+                                            });
+
+                                            return { items: allVisible, isComplete };
+                                        })().items.map(attr => (
                                             <div key={attr.id} className="p-4 bg-slate-50 rounded-2xl border border-slate-100">
                                                 <Label className="text-[10px] font-black uppercase text-slate-500">
                                                     {attr.name} {(attr.tags?.required || (Array.isArray(attr.tags) && attr.tags.includes('required'))) ? "*" : ""}
@@ -868,7 +918,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                                 ...manualAttributes,
                                                                 [attr.id]: {
                                                                     ...manualAttributes[attr.id],
-                                                                    value_number: Number(e.target.value),
+                                                                    value_number: e.target.value === "" ? "" : Number(e.target.value),
                                                                     value_unit: manualAttributes[attr.id]?.value_unit || attr.default_unit || attr.allowed_units?.[0]?.id
                                                                 }
                                                             })}
@@ -895,29 +945,50 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                     </div>
                                                 ) : (
                                                     <Input
+                                                        type={attr.value_type === 'number' ? 'number' : 'text'}
                                                         className="h-10 text-xs rounded-xl bg-white mt-1 font-bold"
                                                         value={manualAttributes[attr.id]?.value_name || ""}
                                                         onChange={e => setManualAttributes({ ...manualAttributes, [attr.id]: { value_name: e.target.value } })}
-                                                        placeholder={`Informe o(a) ${attr.name.toLowerCase()}`}
+                                                        placeholder={`Digite ${attr.name.toLowerCase()}...`}
                                                     />
                                                 )}
                                             </div>
                                         ))}
                                     </div>
-                                                      <div className="flex gap-2 pt-6">
+                                    <div className="flex gap-2 pt-6">
                                         <Button variant="ghost" onClick={() => setCreationStep(3)} className="h-12 rounded-xl font-bold px-8">Voltar</Button>
-                                        <Button 
-                                            className="flex-1 h-12 rounded-xl font-black bg-slate-900 text-white shadow-lg" 
-                                            onClick={() => {
-                                                if (categoryAttributes.some(a => a.id === 'SIZE_GRID_ID')) {
-                                                    setCreationStep(5);
-                                                } else {
-                                                    setCreationStep(6);
+                                        {(() => {
+                                            const required = categoryAttributes.filter(a => checkTag(a, 'required') && !checkTag(a, 'read_only') && a.hierarchy !== 'CHILD_PK' && !checkTag(a, 'variation_attribute'));
+                                            const DIMENSION_ATTRS = [
+                                                { id: 'SELLER_PACKAGE_WEIGHT' }, { id: 'SELLER_PACKAGE_HEIGHT' }, { id: 'SELLER_PACKAGE_WIDTH' }, { id: 'SELLER_PACKAGE_LENGTH' }
+                                            ];
+                                            const allReq = [...required, ...DIMENSION_ATTRS];
+                                            const isComplete = allReq.every(attr => {
+                                                const val = manualAttributes[attr.id];
+                                                if (!val) return false;
+                                                const aDef = categoryAttributes.find(x => x.id === attr.id);
+                                                if (aDef?.value_type === 'number_unit' || DIMENSION_ATTRS.some(d => d.id === attr.id)) {
+                                                    return val.value_number !== undefined && val.value_number !== null && val.value_number !== "";
                                                 }
-                                            }}
-                                        >
-                                            PRÓXIMA ETAPA
-                                        </Button>
+                                                return !!(val.value_name || val.value_id);
+                                            });
+
+                                            return (
+                                                <Button
+                                                    className="flex-1 h-12 rounded-xl font-black bg-slate-900 text-white shadow-lg disabled:opacity-50"
+                                                    disabled={!isComplete}
+                                                    onClick={() => {
+                                                        if (categoryAttributes.some(a => a.id === 'SIZE_GRID_ID')) {
+                                                            setCreationStep(5);
+                                                        } else {
+                                                            setCreationStep(6);
+                                                        }
+                                                    }}
+                                                >
+                                                    PRÓXIMA ETAPA
+                                                </Button>
+                                            );
+                                        })()}
                                     </div>
                                 </div>
                             )}
@@ -1115,19 +1186,36 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                         {categoryAttributes
                                                             .filter(a => a.hierarchy === 'CHILD_PK' && a.id !== 'SIZE' && a.id !== 'SIZE_GRID_ROW_ID')
                                                             .map(attr => (
-                                                                <AttributeSelect
-                                                                    key={attr.id}
-                                                                    label={attr.name}
-                                                                    placeholder={`Selecione ${attr.name.toLowerCase()}...`}
-                                                                    values={attr.values || []}
-                                                                    isMulti={true}
-                                                                    value={card.attributes[attr.id] || []}
-                                                                    onChange={(val) => {
-                                                                        const n = [...variationsCards];
-                                                                        n[cIndex].attributes[attr.id] = Array.isArray(val) ? val : [val];
-                                                                        setVariationsCards(n);
-                                                                    }}
-                                                                />
+                                                                attr.values && attr.values.length > 0 ? (
+                                                                    <AttributeSelect
+                                                                        key={attr.id}
+                                                                        label={attr.name}
+                                                                        placeholder={`Selecione ${attr.name.toLowerCase()}...`}
+                                                                        values={attr.values}
+                                                                        isMulti={true}
+                                                                        value={card.attributes[attr.id] || []}
+                                                                        onChange={(val) => {
+                                                                            const n = [...variationsCards];
+                                                                            n[cIndex].attributes[attr.id] = Array.isArray(val) ? val : [val];
+                                                                            setVariationsCards(n);
+                                                                        }}
+                                                                    />
+                                                                ) : (
+                                                                    <div key={attr.id} className="space-y-1">
+                                                                        <Label className="text-[10px] font-black uppercase text-slate-500">{attr.name}</Label>
+                                                                        <Input
+                                                                            type={attr.value_type === 'number' ? 'number' : 'text'}
+                                                                            className="h-10 text-xs rounded-xl bg-white border-slate-200 font-bold"
+                                                                            placeholder={`Digite ${attr.name.toLowerCase()}...`}
+                                                                            value={card.attributes[attr.id]?.[0] || ""}
+                                                                            onChange={e => {
+                                                                                const n = [...variationsCards];
+                                                                                n[cIndex].attributes[attr.id] = [e.target.value];
+                                                                                setVariationsCards(n);
+                                                                            }}
+                                                                        />
+                                                                    </div>
+                                                                )
                                                             ))}
                                                     </div>
 
@@ -1212,7 +1300,14 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                                                             return n;
                                                                                         });
                                                                                     }
-                                                                                } catch (err) { }
+                                                                                } catch (err) {
+                                                                                    setVariationsCards(curr => {
+                                                                                        const n = [...curr];
+                                                                                        n[cIndex].images = n[cIndex].images.filter(img => img.url !== tempUrl);
+                                                                                        return n;
+                                                                                    });
+                                                                                    toast({ title: "Erro no upload", description: "Não foi possível carregar a imagem.", variant: "destructive" });
+                                                                                }
                                                                             }
                                                                             e.target.value = "";
                                                                         }}
@@ -1812,10 +1907,21 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
 
                                             const resp = await apiPost('/api/ml/listings/create-zero', payload);
                                             if (resp.success) {
-                                                toast({
-                                                    title: "Publicado!",
-                                                    description: batchQuantity > 1 ? `Criado e escalado para ${batchQuantity} anúncios.` : "Anúncio publicado no Mercado Livre."
-                                                });
+                                                const allSuccess = Array.isArray(resp.results) ? resp.results.every((r: any) => r.success !== false) : true;
+                                                
+                                                if (allSuccess) {
+                                                    toast({
+                                                        title: "Publicado!",
+                                                        description: batchQuantity > 1 ? `Criado e escalado para ${batchQuantity} anúncios.` : "Anúncio publicado no Mercado Livre."
+                                                    });
+                                                } else {
+                                                    const successCount = Array.isArray(resp.results) ? resp.results.filter((r: any) => r.success !== false).length : 0;
+                                                    toast({
+                                                        title: "Publicação Parcial",
+                                                        description: `${successCount} anúncios criados, mas alguns falharam. Verifique os detalhes.`,
+                                                        variant: "destructive"
+                                                    });
+                                                }
 
                                                 // Prepara a lista de itens para o modal de sucesso
                                                 const items: any[] = [];
@@ -1838,7 +1944,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
 
                                                 setSuccessData({ items });
                                                 setSuccessDialogOpen(true);
-                                                onOpenChange(false);
+                                                // onOpenChange(false); // REMOVIDO PARA PERMITIR VOLTAR E REVISAR
                                                 if (onSuccess) onSuccess();
                                             }
                                         } catch (e: any) {
@@ -2152,9 +2258,22 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                         ))}
                     </div>
 
-                    <DialogFooter className="p-6 border-t bg-slate-50/50">
-                        <Button onClick={() => setSuccessDialogOpen(false)} className="w-full h-12 rounded-2xl font-black bg-slate-900 text-white shadow-lg active:scale-95 transition-all">
+                    <DialogFooter className="p-6 border-t bg-slate-50/50 flex flex-col gap-2">
+                        <Button 
+                            onClick={() => {
+                                setSuccessDialogOpen(false);
+                                onOpenChange(false);
+                            }} 
+                            className="w-full h-12 rounded-2xl font-black bg-slate-900 text-white shadow-lg active:scale-95 transition-all"
+                        >
                             FECHAR E VOLTAR AO PAINEL
+                        </Button>
+                        <Button 
+                            variant="ghost" 
+                            onClick={() => setSuccessDialogOpen(false)} 
+                            className="w-full h-12 rounded-2xl font-bold text-slate-500"
+                        >
+                            VOLTAR E REVISAR ANÚNCIO
                         </Button>
                     </DialogFooter>
                 </DialogContent>

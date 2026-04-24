@@ -1018,7 +1018,7 @@ export class MLListingService {
                     console.log(`[MLListingService] Publicando variação SKU: ${sku}`);
 
                     // Montar Payload Independente (conforme docs/novo.fluxo.subir.anuncio.md)
-                    const itemPayload = {
+                    const itemPayload: any = {
                         family_name: familyName,
                         category_id: data.category_id,
                         price: variation.price,
@@ -1030,7 +1030,7 @@ export class MLListingService {
                         listing_source: data.listing_source,
                         sale_terms: data.sale_terms,
                         shipping: data.shipping,
-                        pictures: variation.picture_ids.map((id: string) => ({ id })),
+                        pictures: (variation.picture_ids || []).map((id: string) => ({ id })),
                         attributes: [
                             ...(data.attributes || []), // Atributos fixos do Root
                             ...(variation.attribute_combinations || []), // Atributos de eixo (COLOR, SIZE)
