@@ -1030,6 +1030,7 @@ export class MLListingService {
                         listing_source: data.listing_source,
                         sale_terms: data.sale_terms,
                         shipping: data.shipping,
+                        seller_custom_field: sku !== 'N/A' ? sku : undefined,
                         pictures: (variation.picture_ids || []).map((id: string) => ({ id })),
                         attributes: [
                             ...(data.attributes || []), // Atributos fixos do Root

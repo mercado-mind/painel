@@ -1838,7 +1838,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
 
                                                 payloadData.variations = variationsCards.flatMap(card => {
                                                     const gridId = manualAttributes['SIZE_GRID_ID']?.value_id || manualAttributes['SIZE_GRID_ID']?.value_name;
-                                                    return card.sizes.map(sz => {
+                                                    return card.sizes.flatMap(sz => {
                                                         const baseComb = categoryAttributes
                                                             .filter(a => checkTag(a, 'allow_variations') && a.id !== 'SIZE')
                                                             .map(attr => {
