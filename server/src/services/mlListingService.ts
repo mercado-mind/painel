@@ -1044,8 +1044,43 @@ export class MLListingService {
                         success: true,
                         item_id: newItem.id,
                         sku: sku,
-                        permalink: newItem.permalink
+                        permalink: newItem.permalink,
+                        title: familyName
                     });
+
+                    // Scaling (Escala Imediata para este item independente)
+                    if (data.scaling && data.scaling.quantity > 0) {
+                        for (let i = 0; i < data.scaling.quantity; i++) {
+                            try {
+                                const scalingItem = data.scaling.items?.[i] || {};
+                                const dupResult = await this.duplicateItem(userId, {
+                                    owner_id: ownerId,
+                                    item_id: newItem.id,
+                                    new_title: scalingItem.title || newItem.title,
+                                    long_tail: scalingItem.long_tail,
+                                    custom_sku: scalingItem.custom_sku ? `${scalingItem.custom_sku}` : undefined
+                                } as any);
+                                
+                                results.push({
+                                    success: true,
+                                    item_id: dupResult.new_item_id,
+                                    sku: scalingItem.custom_sku || sku,
+                                    permalink: dupResult.permalink,
+                                    title: scalingItem.title || familyName,
+                                    is_duplicate: true
+                                });
+                            } catch (e: any) {
+                                console.error(`[MLListingService] Erro ao escalar cópia independente ${i + 1}:`, e.message);
+                                results.push({
+                                    success: false,
+                                    error: e.response?.data || { message: e.message },
+                                    sku: data.scaling.items?.[i]?.custom_sku || sku,
+                                    title: data.scaling.items?.[i]?.title || familyName,
+                                    is_duplicate: true
+                                });
+                            }
+                        }
+                    }
 
                 } catch (err: any) {
                     const mlError = err.response?.data || { message: err.message };
@@ -1154,25 +1189,49 @@ export class MLListingService {
         // Salvar no Banco Local
         await this.persistItemToDb(ownerId, newItem, data.seller_custom_field);
 
+        const results = [{
+            success: true,
+            item_id: newItem.id,
+            sku: data.seller_custom_field || '',
+            permalink: newItem.permalink,
+            title: newItem.title
+        }];
+
         // Scaling (Escala Imediata)
         if (data.scaling && data.scaling.quantity > 0) {
             for (let i = 0; i < data.scaling.quantity; i++) {
                 try {
                     const scalingItem = data.scaling.items?.[i] || {};
-                    await this.duplicateItem(userId, {
+                    const dupResult = await this.duplicateItem(userId, {
                         owner_id: ownerId,
                         item_id: newItem.id,
                         new_title: scalingItem.title || newItem.title,
                         long_tail: scalingItem.long_tail,
                         custom_sku: scalingItem.custom_sku ? `${scalingItem.custom_sku}` : undefined
                     } as any);
+
+                    results.push({
+                        success: true,
+                        item_id: dupResult.new_item_id,
+                        sku: scalingItem.custom_sku || data.seller_custom_field || '',
+                        permalink: dupResult.permalink,
+                        title: scalingItem.title || newItem.title,
+                        is_duplicate: true
+                    });
                 } catch (e: any) {
                     console.error(`[MLListingService] Erro ao escalar cópia ${i + 1}:`, e.message);
+                    results.push({
+                        success: false,
+                        error: e.response?.data || { message: e.message },
+                        sku: data.scaling.items?.[i]?.custom_sku || data.seller_custom_field || '',
+                        title: data.scaling.items?.[i]?.title || newItem.title,
+                        is_duplicate: true
+                    });
                 }
             }
         }
 
-        return { success: true, item_id: newItem.id, permalink: newItem.permalink };
+        return { success: true, results };
     }
 
     /**

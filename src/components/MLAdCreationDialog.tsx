@@ -101,13 +101,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
     // States for Create Ad flow
     const [creationStep, setCreationStep] = useState(1);
     const [batchQuantity, setBatchQuantity] = useState(1);
-    const [duplicationsData, setDuplicationsData] = useState([
-        { title: "", longTail: "", sku: "" },
-        { title: "", longTail: "", sku: "" },
-        { title: "", longTail: "", sku: "" },
-        { title: "", longTail: "", sku: "" },
-        { title: "", longTail: "", sku: "" }
-    ]);
+    const [duplicationsData, setDuplicationsData] = useState(Array(10).fill(null).map(() => ({ title: "", longTail: "", sku: "" })));
     const [isDuplicating, setIsDuplicating] = useState(false);
 
     const [scratchData, setScratchData] = useState({
@@ -142,7 +136,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
     });
 
     const [successDialogOpen, setSuccessDialogOpen] = useState(false);
-    const [successData, setSuccessData] = useState<{ items: Array<{ mlb: string; permalink: string; title: string }> } | null>(null);
+    const [successData, setSuccessData] = useState<{ items: Array<{ mlb?: string; permalink?: string; title: string; success: boolean; error?: string }> } | null>(null);
 
     // Variations state
     const checkTag = (a: any, tag: string) => a?.tags?.[tag] || (Array.isArray(a?.tags) && a.tags.includes(tag));
@@ -435,6 +429,20 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
             toast({ title: "Erro ao criar guia", description: err.message, variant: "destructive" });
         } finally {
             setLoadingStepData(false);
+        }
+    };
+
+    const handleSetBatchQuantity = (q: number) => {
+        setBatchQuantity(q);
+        if (q > 1) {
+            const newDups = [...duplicationsData];
+            for (let i = 0; i < q - 1; i++) {
+                if (!newDups[i].title) newDups[i].title = scratchData.title;
+                if (!newDups[i].sku) {
+                    newDups[i].sku = scratchData.sku || (variationsCards[0]?.sizes[0]?.sku || "");
+                }
+            }
+            setDuplicationsData(newDups);
         }
     };
 
@@ -1442,6 +1450,94 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                             placeholder="Descreva os detalhes do produto que aparecerão em todas as variações..."
                                         />
                                     </div>
+
+                                    {/* ESCALAMENTO PROFISSIONAL (LONG TAIL) */}
+                                    <div className="mt-10 pt-8 border-t-2 border-dashed border-slate-100">
+                                        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
+                                            <div className="flex items-center gap-3">
+                                                <div className="p-2.5 bg-primary/10 rounded-xl text-primary">
+                                                    <Copy className="h-5 w-5" />
+                                                </div>
+                                                <div>
+                                                    <h4 className="text-sm font-black text-slate-800 uppercase tracking-tight">Escalamento Profissional (Long Tail)</h4>
+                                                    <p className="text-[10px] text-slate-500 font-bold">Domine a primeira página criando cópias estratégicas deste anúncio.</p>
+                                                </div>
+                                            </div>
+                                            <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-2xl w-fit">
+                                                {[1, 2, 3, 5, 10].map(q => (
+                                                    <button
+                                                        key={q}
+                                                        type="button"
+                                                        onClick={() => handleSetBatchQuantity(q)}
+                                                        className={cn(
+                                                            "px-4 py-2 rounded-xl text-[10px] font-black transition-all",
+                                                            batchQuantity === q ? "bg-white text-primary shadow-sm" : "text-slate-400 hover:text-slate-600"
+                                                        )}
+                                                    >
+                                                        {q === 1 ? 'Nenhum' : `${q} Anúncios`}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+
+                                        {batchQuantity > 1 && (
+                                            <div className="space-y-4 animate-in fade-in slide-in-from-bottom-3 duration-500">
+                                                {Array.from({ length: batchQuantity - 1 }).map((_, idx) => (
+                                                    <div key={idx} className="p-5 bg-white border border-slate-200 rounded-3xl shadow-sm space-y-4 relative overflow-hidden group hover:border-primary/30 transition-all">
+                                                        <div className="absolute top-0 left-0 w-1 h-full bg-slate-100 group-hover:bg-primary transition-colors" />
+                                                        <div className="flex items-center justify-between">
+                                                            <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Cópia Estratégica #{idx + 2}</span>
+                                                            <div className="h-5 w-5 rounded-full bg-slate-50 flex items-center justify-center text-[9px] font-black text-slate-400">
+                                                                {idx + 2}
+                                                            </div>
+                                                        </div>
+                                                        
+                                                        <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+                                                            <div className="md:col-span-6 space-y-1.5">
+                                                                <Label className="text-[9px] font-black text-slate-500 uppercase ml-1">Novo Título {idx + 2}</Label>
+                                                                <Input 
+                                                                    value={duplicationsData[idx]?.title || ""} 
+                                                                    onChange={e => {
+                                                                        const n = [...duplicationsData];
+                                                                        n[idx] = { ...n[idx], title: e.target.value };
+                                                                        setDuplicationsData(n);
+                                                                    }}
+                                                                    placeholder="Ex: Bolsa de Mão Luxo Original..."
+                                                                    className="h-11 text-xs rounded-xl font-bold border-slate-200 bg-slate-50/30 focus:bg-white transition-all" 
+                                                                />
+                                                            </div>
+                                                            <div className="md:col-span-3 space-y-1.5">
+                                                                <Label className="text-[9px] font-black text-slate-500 uppercase ml-1">Calda Longa (Marca/Linha)</Label>
+                                                                <Input 
+                                                                    value={duplicationsData[idx]?.longTail || ""} 
+                                                                    onChange={e => {
+                                                                        const n = [...duplicationsData];
+                                                                        n[idx] = { ...n[idx], longTail: e.target.value };
+                                                                        setDuplicationsData(n);
+                                                                    }}
+                                                                    placeholder="MODEL ou LINE"
+                                                                    className="h-11 text-xs rounded-xl font-bold border-slate-200 bg-slate-50/30 focus:bg-white transition-all" 
+                                                                />
+                                                            </div>
+                                                            <div className="md:col-span-3 space-y-1.5">
+                                                                <Label className="text-[9px] font-black text-slate-500 uppercase ml-1">SKU Customizado</Label>
+                                                                <Input 
+                                                                    value={duplicationsData[idx]?.sku || ""} 
+                                                                    onChange={e => {
+                                                                        const n = [...duplicationsData];
+                                                                        n[idx] = { ...n[idx], sku: e.target.value };
+                                                                        setDuplicationsData(n);
+                                                                    }}
+                                                                    placeholder="SKU"
+                                                                    className="h-11 text-xs rounded-xl font-bold border-slate-200 bg-slate-50/30 focus:bg-white transition-all" 
+                                                                />
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
+                                    </div>
                                 </div>
                             )}
 
@@ -1567,26 +1663,17 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
 
                                                 if (Array.isArray(resp.results)) {
                                                     resp.results.forEach((r: any) => {
-                                                        if (r.success && r.item_id) {
-                                                            items.push({ mlb: r.item_id, permalink: r.permalink || "", title: r.title || scratchData.title });
-                                                        }
+                                                        items.push({ 
+                                                            mlb: r.item_id, 
+                                                            permalink: r.permalink || "", 
+                                                            title: r.title || scratchData.title,
+                                                            success: r.success !== false,
+                                                            error: r.error?.message || r.error
+                                                        });
                                                     });
                                                 } else {
                                                     if (resp.item_id) {
-                                                        items.push({ mlb: resp.item_id, permalink: resp.permalink || "", title: scratchData.title });
-                                                    }
-                                                    if (Array.isArray(resp.scaled_items)) {
-                                                        resp.scaled_items.forEach((si: any, idx: number) => {
-                                                            items.push({
-                                                                mlb: si.id,
-                                                                permalink: si.permalink || "",
-                                                                title: duplicationsData[idx]?.title || scratchData.title
-                                                            });
-                                                        });
-                                                    } else if (Array.isArray(resp.items)) {
-                                                        resp.items.forEach((item: any) => {
-                                                            items.push({ mlb: item.id, permalink: item.permalink || "", title: item.title || scratchData.title });
-                                                        });
+                                                        items.push({ mlb: resp.item_id, permalink: resp.permalink || "", title: scratchData.title, success: true });
                                                     }
                                                 }
 
@@ -1836,56 +1923,72 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
 
                     <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
                         {successData?.items?.map((item, idx) => (
-                            <div key={idx} className="p-4 bg-slate-50 border border-slate-100 rounded-2xl space-y-3 relative group hover:border-primary/30 transition-all">
+                            <div key={idx} className={cn(
+                                "p-4 border rounded-2xl space-y-3 relative group transition-all",
+                                item.success ? "bg-slate-50 border-slate-100 hover:border-primary/30" : "bg-red-50 border-red-100"
+                            )}>
                                 <div className="flex items-center justify-between">
-                                    <p className="text-[10px] font-black text-primary uppercase tracking-widest">Anúncio {idx + 1}</p>
-                                    <span className="text-[9px] font-bold text-slate-400">{item.mlb}</span>
+                                    <p className={cn(
+                                        "text-[10px] font-black uppercase tracking-widest",
+                                        item.success ? "text-primary" : "text-red-500"
+                                    )}>
+                                        Anúncio {idx + 1} {item.success ? "" : "- Falhou"}
+                                    </p>
+                                    <span className="text-[9px] font-bold text-slate-400">{item.mlb || "N/A"}</span>
                                 </div>
                                 <p className="text-xs font-bold text-slate-700 line-clamp-1">{item.title}</p>
 
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-                                    <div className="space-y-1">
-                                        <Label className="text-[9px] font-black uppercase text-slate-400">MLB do Produto</Label>
-                                        <div className="flex gap-2">
-                                            <Input value={item.mlb} readOnly className="h-9 text-[10px] bg-white border-slate-200 rounded-xl font-mono" />
-                                            <Button
-                                                variant="outline"
-                                                size="icon"
-                                                onClick={() => {
-                                                    navigator.clipboard.writeText(item.mlb);
-                                                    toast({ title: "MLB Copiado!" });
-                                                }}
-                                                className="h-9 w-9 rounded-xl shrink-0"
-                                            >
-                                                <Copy className="h-3.5 w-3.5" />
+                                {!item.success && item.error && (
+                                    <div className="p-2 bg-red-100/50 rounded-lg">
+                                        <p className="text-[10px] text-red-600 font-medium">Erro: {item.error}</p>
+                                    </div>
+                                )}
+
+                                {item.success && item.mlb && (
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                                        <div className="space-y-1">
+                                            <Label className="text-[9px] font-black uppercase text-slate-400">MLB do Produto</Label>
+                                            <div className="flex gap-2">
+                                                <Input value={item.mlb} readOnly className="h-9 text-[10px] bg-white border-slate-200 rounded-xl font-mono" />
+                                                <Button
+                                                    variant="outline"
+                                                    size="icon"
+                                                    onClick={() => {
+                                                        navigator.clipboard.writeText(item.mlb || "");
+                                                        toast({ title: "MLB Copiado!" });
+                                                    }}
+                                                    className="h-9 w-9 rounded-xl shrink-0"
+                                                >
+                                                    <Copy className="h-3.5 w-3.5" />
+                                                </Button>
+                                            </div>
+                                        </div>
+                                        <div className="space-y-1">
+                                            <Label className="text-[9px] font-black uppercase text-slate-400">Ações</Label>
+                                            <div className="flex gap-2">
+                                                <Button
+                                                    variant="outline"
+                                                    size="sm"
+                                                    onClick={() => window.open(item.permalink, "_blank")}
+                                                    className="flex-1 h-9 rounded-xl font-bold text-[10px] bg-white"
+                                                >
+                                                    Ver no ML
+                                                </Button>
+                                                <Button
+                                                    variant="outline"
+                                                    size="icon"
+                                                    onClick={() => {
+                                                        navigator.clipboard.writeText(item.permalink || "");
+                                                        toast({ title: "Link Copiado!" });
+                                                    }}
+                                                    className="h-9 w-9 rounded-xl shrink-0"
+                                                >
+                                                    <ExternalLink className="h-3.5 w-3.5" />
                                             </Button>
                                         </div>
-                                    </div>
-                                    <div className="space-y-1">
-                                        <Label className="text-[9px] font-black uppercase text-slate-400">Ações</Label>
-                                        <div className="flex gap-2">
-                                            <Button
-                                                variant="outline"
-                                                size="sm"
-                                                onClick={() => window.open(item.permalink, "_blank")}
-                                                className="flex-1 h-9 rounded-xl font-bold text-[10px] bg-white"
-                                            >
-                                                Ver no ML
-                                            </Button>
-                                            <Button
-                                                variant="outline"
-                                                size="icon"
-                                                onClick={() => {
-                                                    navigator.clipboard.writeText(item.permalink);
-                                                    toast({ title: "Link Copiado!" });
-                                                }}
-                                                className="h-9 w-9 rounded-xl shrink-0"
-                                            >
-                                                <ExternalLink className="h-3.5 w-3.5" />
-                                            </Button>
                                         </div>
                                     </div>
-                                </div>
+                                )}
                             </div>
                         ))}
                     </div>
