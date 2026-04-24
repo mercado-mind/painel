@@ -530,6 +530,33 @@ export class MLListingController {
         }
     }
 
+    async getRootCategories(req: AuthenticatedRequest, res: Response) {
+        try {
+            const userId = req.user!.id;
+            const { owner_id } = req.query;
+            if (!owner_id) return res.status(400).json({ error: "owner_id é obrigatório" });
+            const result = await MLListingService.getRootCategories(userId, owner_id as string);
+            return res.json(result);
+        } catch (error: any) {
+            console.error("[MLListingController] Erro ao buscar categorias raiz:", error.response?.data || error.message);
+            return res.status(500).json({ error: "Erro ao buscar categorias", details: error.response?.data });
+        }
+    }
+
+    async getCategory(req: AuthenticatedRequest, res: Response) {
+        try {
+            const userId = req.user!.id;
+            const categoryId = req.params.id;
+            const { owner_id } = req.query;
+            if (!owner_id || !categoryId) return res.status(400).json({ error: "owner_id e id da categoria são obrigatórios" });
+            const result = await MLListingService.getCategory(userId, owner_id as string, categoryId);
+            return res.json(result);
+        } catch (error: any) {
+            console.error("[MLListingController] Erro ao buscar categoria:", error.response?.data || error.message);
+            return res.status(500).json({ error: "Erro ao buscar detalhes da categoria", details: error.response?.data });
+        }
+    }
+
     /**
      * GET /api/ml/category-attributes?category_id=...&owner_id=...
      */

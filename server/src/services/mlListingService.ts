@@ -873,6 +873,22 @@ export class MLListingService {
         return response.data; // Retorna array de categorias sugeridas
     }
 
+    static async getRootCategories(userId: string, ownerId: string) {
+        const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
+        const response = await MLApiClient.get('/sites/MLB/categories', {
+            headers: { Authorization: `Bearer ${accessToken}` }
+        });
+        return response.data;
+    }
+
+    static async getCategory(userId: string, ownerId: string, categoryId: string) {
+        const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
+        const response = await MLApiClient.get(`/categories/${categoryId}`, {
+            headers: { Authorization: `Bearer ${accessToken}` }
+        });
+        return response.data;
+    }
+
     static async getCategoryAttributes(userId: string, owner_id: string, categoryId: string) {
         const { accessToken } = await MLTokenService.getValidAccessToken(userId, owner_id);
         const response = await MLApiClient.get(`/categories/${categoryId}/attributes`, {
