@@ -1206,7 +1206,7 @@ export class MLListingService {
         // Salvar no Banco Local
         await this.persistItemToDb(ownerId, newItem, data.seller_custom_field);
 
-        const results = [{
+        const results: any[] = [{
             success: true,
             item_id: newItem.id,
             sku: data.seller_custom_field || '',
