@@ -561,55 +561,53 @@ export class MLListingService {
         await this.updateSyncStatus(ownerId, 'syncing', 5);
         const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken(userId, ownerId);
 
-        const statuses = ['active', 'paused'];
-        let allItemIds: string[] = [];
+        const statuses = ['active', 'paused', 'closed', 'under_review', 'inactive', 'payment_required'];
+        let allItemIdsSet = new Set<string>();
         let totalExpected = 0;
 
         for (const status of statuses) {
+            let offset = 0;
             let hasMore = true;
-            let scrollId: string | null = null;
             
-            console.log(`[MLListingService] Buscando IDs com status: ${status} via Scroll API`);
+            console.log(`[MLListingService] Buscando IDs com status: ${status}...`);
 
             while (hasMore) {
                 try {
-                    let url = `/users/${mlUserId}/items/search`;
-                    let params: any = { status, limit: 100, scroll: '1m' };
-
-                    if (scrollId) {
-                        url = `/items/search`;
-                        params = { scroll_id: scrollId, scroll: '1m' };
-                    }
-
-                    const searchResponse = await MLApiClient.get(url, {
-                        params,
+                    const searchResponse = await MLApiClient.get(`/users/${mlUserId}/items/search`, {
+                        params: { 
+                            status, 
+                            offset, 
+                            limit: 100 
+                        },
                         headers: { Authorization: `Bearer ${accessToken}` }
                     });
                     
                     const results = searchResponse.data.results || [];
                     const paging = searchResponse.data.paging || { total: 0 };
-                    scrollId = searchResponse.data.scroll_id;
                     
-                    if (allItemIds.length === 0 && paging.total > 0) {
+                    if (offset === 0 && paging.total > 0) {
                         totalExpected += paging.total;
-                        console.log(`[MLListingService] Total estimado no ML: ${paging.total}`);
+                        console.log(`[MLListingService] Total estimado para ${status}: ${paging.total}`);
                     }
 
-                    allItemIds = [...allItemIds, ...results];
+                    results.forEach((id: string) => allItemIdsSet.add(id));
 
-                    if (results.length < 100 || !scrollId) {
+                    if (results.length < 100 || (offset + 100) >= paging.total) {
                         hasMore = false;
+                    } else {
+                        offset += 100;
                     }
                 } catch (err: any) {
-                    console.error(`[MLListingService] Erro ao buscar IDs via Scroll (${status}):`, err.response?.data || err.message);
+                    console.error(`[MLListingService] Erro ao buscar IDs (${status}):`, err.response?.data || err.message);
                     hasMore = false;
-                    throw new Error(`Falha na paginação Scroll: ${err.message}`);
                 }
             }
         }
 
+        const allItemIds = Array.from(allItemIdsSet);
+
         if (allItemIds.length === 0) {
-            console.log(`[MLListingService] ⚠️ Nenhum anúncio encontrado para sincronizar.`);
+            console.log(`[MLListingService] ⚠️ Nenhum anúncio encontrado para sincronizar (Esperados: ${totalExpected}).`);
             // Mesmo se não houver anúncios no ML, devemos limpar o banco local para esta conta
             const { error: clearError } = await supabase
                 .from('ml_listings')
@@ -624,7 +622,7 @@ export class MLListingService {
         }
 
         await this.updateSyncStatus(ownerId, 'syncing', 30);
-        console.log(`[MLListingService] 📦 Detalhando ${allItemIds.length} anúncios em batches...`);
+        console.log(`[MLListingService] 📦 Detalhando ${allItemIds.length} anúncios reais (Estimativa inicial total: ${totalExpected})`);
 
         const batchSize = 20;
         let syncedCount = 0;
@@ -721,36 +719,37 @@ export class MLListingService {
         try {
             console.log(`[MLListingService] 🧹 Iniciando faxina de anúncios órfãos para ${ownerId}...`);
             
-            // Busca todos os IDs que temos atualmente no banco para este owner
-            const { data: dbItems, error: dbError } = await supabase
+            // 1. Busca todos os IDs que temos no banco para este owner que NÃO foram atualizados nesta sincronização
+            // e que foram criados há mais de 20 minutos (margem de segurança para indexação do ML)
+            const twentyMinutesAgo = new Date(Date.now() - 20 * 60 * 1000).toISOString();
+            
+            // Usamos o início da sincronização como referência (aproximadamente 1 minuto atrás para segurança)
+            const syncThreshold = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+
+            const { data: orphans, error: dbError } = await supabase
                 .from('ml_listings')
                 .select('item_id')
-                .eq('owner_id', ownerId);
+                .eq('owner_id', ownerId)
+                .lt('last_synced_at', syncThreshold) // Não foram tocados nesta sync
+                .lt('date_created', twentyMinutesAgo); // Já existem há algum tempo
 
-            if (!dbError && dbItems) {
-                const dbIds = dbItems.map(item => item.item_id);
-                const mlIdsSet = new Set(allItemIds);
+            if (!dbError && orphans && orphans.length > 0) {
+                const idsToRemove = orphans.map(item => item.item_id);
+                console.log(`[MLListingService] 🗑️ Removendo ${idsToRemove.length} anúncios órfãos (antigos e não encontrados no ML).`);
                 
-                // IDs que estão no banco mas NÃO estão na lista recente do ML
-                const idsToRemove = dbIds.filter(id => !mlIdsSet.has(id));
+                const { error: deleteError } = await supabase
+                    .from('ml_listings')
+                    .delete()
+                    .in('item_id', idsToRemove)
+                    .eq('owner_id', ownerId);
 
-                if (idsToRemove.length > 0) {
-                    console.log(`[MLListingService] 🗑️ Removendo ${idsToRemove.length} anúncios excluídos/inativos.`);
-                    
-                    const { error: deleteError } = await supabase
-                        .from('ml_listings')
-                        .delete()
-                        .in('item_id', idsToRemove)
-                        .eq('owner_id', ownerId);
-
-                    if (deleteError) {
-                        console.error(`[MLListingService] Erro ao deletar anúncios órfãos:`, deleteError.message);
-                    } else {
-                        await logSystemEvent('info', `Faxina concluída: ${idsToRemove.length} anúncios removidos por estarem inativos no ML.`, { ownerId, removedCount: idsToRemove.length });
-                    }
+                if (deleteError) {
+                    console.error(`[MLListingService] Erro ao deletar anúncios órfãos:`, deleteError.message);
                 } else {
-                    console.log(`[MLListingService] ✨ Nenhum anúncio órfão encontrado.`);
+                    await logSystemEvent('info', `Faxina concluída: ${idsToRemove.length} anúncios antigos removidos por estarem inativos no ML.`, { ownerId, removedCount: idsToRemove.length });
                 }
+            } else {
+                console.log(`[MLListingService] ✨ Nenhum anúncio órfão antigo encontrado.`);
             }
         } catch (cleanupErr: any) {
             console.error(`[MLListingService] Erro durante a fase de faxina:`, cleanupErr.message);
