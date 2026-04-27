@@ -164,7 +164,7 @@ export default function Settings() {
     };
 
 
-    const handleUpdateTaxRate = async (ownerId: string) => {
+    const handleUpdateTaxRate = async (ownerId: string, silent = false) => {
         const value = parseFloat(taxRates[ownerId]?.replace(',', '.') || '0');
 
         if (Number.isNaN(value) || value < 0 || value > 100) {
@@ -188,9 +188,11 @@ export default function Settings() {
                 description: "Alíquota de imposto atualizada",
             });
 
-            // Abrir modal de recalculo
-            setLastUpdatedOwnerId(ownerId);
-            setRecalcDialogOpen(true);
+            if (!silent) {
+                // Abrir modal de recalculo
+                setLastUpdatedOwnerId(ownerId);
+                setRecalcDialogOpen(true);
+            }
         } catch (error: any) {
             toast({
                 title: "Erro ao atualizar",
@@ -630,7 +632,15 @@ export default function Settings() {
                                                             <Button
                                                                 className="bg-slate-900 hover:bg-slate-800 h-9 px-6 font-bold text-xs"
                                                                 onClick={async () => {
-                                                                    await handleUpdateTaxRate(account.owner_id);
+                                                                    const currentAcc = accounts.find(a => a.owner_id === account.owner_id);
+                                                                    const newTax = parseFloat(taxRates[account.owner_id]?.replace(',', '.') || '0');
+                                                                    const oldTax = currentAcc?.tax_rate ?? 0;
+                                                                    
+                                                                    // Só chama update de taxa e abre popup se mudou
+                                                                    if (newTax !== oldTax) {
+                                                                        await handleUpdateTaxRate(account.owner_id);
+                                                                    }
+                                                                    
                                                                     await handleUpdateAccountConfig(account.owner_id);
                                                                 }}
                                                                 disabled={savingTax === account.owner_id || savingConfig === account.owner_id}

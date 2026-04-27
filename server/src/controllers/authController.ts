@@ -1053,15 +1053,16 @@ export class AuthController {
 
             // Validate user has access to this owner_id
             if (owner_id !== user.id) {
-                const { data: currentRoles } = await supabase
+                const { data: userData } = await supabase
                     .from('user_roles')
-                    .select('role')
-                    .eq('user_id', user.id);
+                    .select('role, linked_owner_id')
+                    .eq('user_id', user.id)
+                    .single();
 
                 let hasAccess = false;
-                const isSysAdmin = Array.isArray(currentRoles) && currentRoles.some((r: any) => r.role === 'admin' || r.role === 'funcionario');
+                const isSysAdmin = userData && (userData.role === 'admin' || userData.role === 'funcionario');
                 
-                if (isSysAdmin) {
+                if (isSysAdmin || (userData && userData.linked_owner_id === owner_id)) {
                     hasAccess = true;
                 } else {
                     // Check if current user owns the target client
