@@ -48,7 +48,7 @@ function AttributeSelect({
     const selectedValues = isMulti ? (Array.isArray(value) ? value : [value].filter(Boolean)) : [value].filter(Boolean);
     const filteredValues = values.filter(v => String(v.name).toLowerCase().includes(search.toLowerCase()));
 
-    // Fechar ao clicar fora sem setTimeout bugado
+    // Fechar ao clicar fora
     useEffect(() => {
         function handleClickOutside(event: MouseEvent) {
             if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
@@ -59,36 +59,64 @@ function AttributeSelect({
         return () => document.removeEventListener("mousedown", handleClickOutside);
     }, []);
 
+    const toggleValue = (val: string) => {
+        if (isMulti) {
+            const next = selectedValues.includes(val)
+                ? selectedValues.filter(x => x !== val)
+                : [...selectedValues, val];
+            onChange(next);
+        } else {
+            onChange(val);
+            setSearch(val);
+            setOpen(false);
+        }
+    };
+
     return (
         <div ref={containerRef} className={cn("space-y-1.5 relative group", className)}>
             {label && <Label className="text-[10px] font-black uppercase tracking-wider text-slate-500 ml-1">{label}</Label>}
             <div className="relative">
-                <Input
+                <div 
                     className={cn(
-                        "h-11 text-sm rounded-2xl bg-white border-slate-200 font-bold px-4 transition-all pr-10 shadow-sm focus:ring-4 focus:ring-primary/10",
-                        open ? "border-primary shadow-md" : "hover:border-slate-300"
+                        "min-h-11 w-full rounded-2xl bg-white border border-slate-200 font-bold px-3 py-2 transition-all pr-10 shadow-sm flex flex-wrap gap-1.5 cursor-text",
+                        open ? "border-primary ring-4 ring-primary/10 shadow-md" : "hover:border-slate-300"
                     )}
-                    placeholder={placeholder || "Selecione..."}
-                    value={open ? search : (isMulti ? (selectedValues.length > 0 ? `${selectedValues.length} selecionados` : "") : (selectedValues[0] || ""))}
-                    onFocus={() => {
-                        setOpen(true);
-                        setSearch(isMulti ? "" : (selectedValues[0] || ""));
-                    }}
-                    onChange={e => {
-                        const val = e.target.value;
-                        setSearch(val);
-                        if (!isMulti) onChange(val);
-                    }}
-                    onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                            if (search && !isMulti) {
-                                onChange(search);
-                                setOpen(false);
+                    onClick={() => setOpen(true)}
+                >
+                    {isMulti && selectedValues.map((val, idx) => (
+                        <div key={idx} className="bg-primary/10 text-primary text-[11px] font-black px-2 py-1 rounded-lg flex items-center gap-1 animate-in zoom-in-95">
+                            <span>{val}</span>
+                            <X 
+                                className="h-3 w-3 cursor-pointer hover:text-primary-foreground hover:bg-primary rounded-full transition-all" 
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleValue(val);
+                                }}
+                            />
+                        </div>
+                    ))}
+                    
+                    <input
+                        className="flex-1 bg-transparent border-none outline-none text-sm font-bold min-w-[60px] placeholder:text-slate-400 placeholder:font-medium h-7"
+                        placeholder={selectedValues.length === 0 ? (placeholder || "Selecione...") : ""}
+                        value={open ? search : (!isMulti ? (selectedValues[0] || "") : "")}
+                        onFocus={() => setOpen(true)}
+                        onChange={e => {
+                            const val = e.target.value;
+                            setSearch(val);
+                            if (!isMulti) onChange(val);
+                        }}
+                        onKeyDown={(e) => {
+                            if (e.key === 'Enter' && search) {
+                                e.preventDefault();
+                                toggleValue(search);
+                                setSearch("");
                             }
-                        }
-                    } }
-                />
-                <div className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 group-hover:text-primary transition-colors pointer-events-none">
+                        }}
+                    />
+                </div>
+
+                <div className="absolute right-4 top-5.5 -translate-y-1/2 text-slate-400 group-hover:text-primary transition-colors pointer-events-none">
                     <ChevronDown className={cn("h-4 w-4 transition-transform duration-300", open && "rotate-180")} />
                 </div>
 
@@ -101,17 +129,9 @@ function AttributeSelect({
                                     <div
                                         key={v.id}
                                         onMouseDown={(e) => {
-                                            e.preventDefault(); // Impede o blur do input
-                                            if (isMulti) {
-                                                const next = isSelected
-                                                    ? selectedValues.filter(x => x !== v.name)
-                                                    : [...selectedValues, v.name];
-                                                onChange(next);
-                                            } else {
-                                                onChange(v.name);
-                                                setSearch(v.name);
-                                                setOpen(false);
-                                            }
+                                            e.preventDefault();
+                                            toggleValue(v.name);
+                                            if (isMulti) setSearch("");
                                         }}
                                         className={cn(
                                             "px-4 py-3 text-xs font-bold flex items-center justify-between cursor-pointer rounded-xl mb-1 transition-all",
@@ -128,8 +148,8 @@ function AttributeSelect({
                                 <div 
                                     onMouseDown={(e) => {
                                         e.preventDefault();
-                                        onChange(search);
-                                        setOpen(false);
+                                        toggleValue(search);
+                                        setSearch("");
                                     }}
                                     className="px-4 py-4 text-xs font-black text-primary bg-primary/5 cursor-pointer rounded-xl flex items-center gap-3 border border-dashed border-primary/30 hover:bg-primary/10 transition-all"
                                 >
@@ -882,6 +902,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                 if (attr.value_type === 'number_unit') {
                                                     return val.value_number !== undefined && val.value_number !== null && val.value_number !== "";
                                                 }
+                                                if (Array.isArray(val)) return val.length > 0;
                                                 return !!(val.value_name || val.value_id);
                                             });
 
@@ -896,7 +917,11 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                         placeholder={`Selecione o(a) ${attr.name.toLowerCase()}...`}
                                                         values={attr.values}
                                                         isMulti={checkTag(attr, 'multivalued')}
-                                                        value={manualAttributes[attr.id]?.value_name || (checkTag(attr, 'multivalued') ? [] : "")}
+                                                        value={
+                                                            checkTag(attr, 'multivalued') 
+                                                                ? (manualAttributes[attr.id] || []).map((v: any) => v.value_name)
+                                                                : (manualAttributes[attr.id]?.value_name || "")
+                                                        }
                                                         onChange={(val) => {
                                                             const names = Array.isArray(val) ? val : [val];
                                                             const results = names.map(name => {
@@ -973,6 +998,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                 if (aDef?.value_type === 'number_unit' || DIMENSION_ATTRS.some(d => d.id === attr.id)) {
                                                     return val.value_number !== undefined && val.value_number !== null && val.value_number !== "";
                                                 }
+                                                if (Array.isArray(val)) return val.length > 0;
                                                 return !!(val.value_name || val.value_id);
                                             });
 

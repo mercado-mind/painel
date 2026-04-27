@@ -15,6 +15,7 @@ import {
   TableBody,
   TableCell,
   TableHead,
+  TableHeader,
   TableRow,
 } from "@/components/ui/table";
 import {
@@ -95,8 +96,10 @@ export function Clientes() {
   const itemsPerPage = 20;
 
   useEffect(() => {
-    loadClients();
-  }, []);
+    if (role && !authLoading) {
+      loadClients();
+    }
+  }, [role, authLoading]);
 
   const loadClients = async () => {
     setLoading(true);
@@ -105,9 +108,13 @@ export function Clientes() {
       const data = await apiRequest("/api/ml/accounts");
 
       if (data?.accounts && Array.isArray(data.accounts)) {
-        // Filtrar somente role 'cliente' se for funcionário
+        // Se for funcionário, filtramos estritamente para aparecer apenas role 'cliente' 
+        // E também removemos qualquer um que tenha o plano 'White Label'
         const filtered = role === 'funcionario'
-          ? data.accounts.filter((acc: any) => acc.role === 'cliente')
+          ? data.accounts.filter((acc: any) => 
+              acc.role?.toLowerCase() === 'cliente' && 
+              acc.plano !== 'White Label'
+            )
           : data.accounts;
         setClients(filtered);
       } else {
@@ -256,7 +263,7 @@ export function Clientes() {
 
     try {
       setIsRecalculating(true);
-      
+
       await apiPost('/api/ml/prices/recalculate-all', {
         owner_id: selectedClient.owner_id,
         tax_rate: lastUpdatedTax
@@ -462,156 +469,156 @@ export function Clientes() {
             </div>
           ) : (
             <div className="space-y-4">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Cliente</TableHead>
-                  <TableHead>Plano</TableHead>
-                  <TableHead>Gestão</TableHead>
-                  <TableHead>Anúncios</TableHead>
-                  <TableHead>Pesquisa</TableHead>
-                  <TableHead>Contrato</TableHead>
-                  <TableHead>Vigência</TableHead>
-                  <TableHead>Alíquota</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="text-right">Ações</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {clients.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage).map((client) => (
-                  <TableRow
-                    key={client.owner_id}
-                    className="cursor-pointer hover:bg-muted/50"
-                    onClick={() => {
-                      setSelectedClientOwnerId(client.owner_id);
-                      setSelectedClientName(getDisplayName(client));
-                    }}
-                  >
-                    <TableCell>
-                      <div className="flex flex-col">
-                        <span className="font-medium">
-                          {getDisplayName(client)}
-                          {selectedClientOwnerId === client.owner_id && (
-                            <span className="ml-2 text-xs text-primary font-normal">(Selecionado)</span>
-                          )}
-                        </span>
-                        <span className="text-xs text-muted-foreground">
-                          {client.auth_email || client.ml_user_data?.email || "N/A"}
-                        </span>
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="outline" className="font-normal">
-                        {client.plano || "N/A"}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>
-                      <div className="text-sm">
-                        {client.reunioes || 0} reuniões
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <div className="text-sm">
-                        {client.anuncios || 0} An
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <div className="text-sm">
-                        {client.pesquisa_mercado || 0} un.
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <span className="capitalize text-sm">{client.format_contrat || "N/A"}</span>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex flex-col text-xs">
-                        <span>{client.data_inicio ? new Date(client.data_inicio).toLocaleDateString('pt-BR') : "N/A"}</span>
-                        {client.format_contrat === 'contrato' && client.data_conclusao && (
-                          <span className="text-muted-foreground italic">
-                            até {new Date(client.data_conclusao).toLocaleDateString('pt-BR')}
-                          </span>
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <span className="text-sm font-mono">{client.tax_rate?.toFixed(2) || "0.00"}%</span>
-                    </TableCell>
-                    <TableCell>
-                      <Badge className={client.is_active !== false ? "bg-emerald-100 text-emerald-700 hover:bg-emerald-100" : "bg-red-100 text-red-700 hover:bg-red-100"}>
-                        {client.is_active !== false ? "Ativo" : "Inativo"}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <div className="flex items-center justify-end gap-2">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleExportPricing(client);
-                          }}
-                          disabled={exporting}
-                          title="Exportar Precificação"
-                        >
-                          {exporting ? (
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                          ) : (
-                            <Download className="h-4 w-4" />
-                          )}
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleEdit(client);
-                          }}
-                          title="Editar Cliente"
-                        >
-                          <Edit className="h-4 w-4" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setClientToDelete(client);
-                            setDeleteDialogOpen(true);
-                          }}
-                          title="Excluir Cliente"
-                          className="text-destructive hover:text-destructive"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </div>
-                    </TableCell>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Cliente</TableHead>
+                    <TableHead>Plano</TableHead>
+                    <TableHead>Gestão</TableHead>
+                    <TableHead>Anúncios</TableHead>
+                    <TableHead>Pesquisa</TableHead>
+                    <TableHead>Contrato</TableHead>
+                    <TableHead>Vigência</TableHead>
+                    <TableHead>Alíquota</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead className="text-right">Ações</TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-            {Math.ceil(clients.length / itemsPerPage) > 1 && (
-              <div className="flex items-center justify-center gap-2 mt-4 pt-4 border-t border-muted/50">
-                <Button 
-                  variant="outline" 
-                  size="sm" 
-                  onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
-                  disabled={currentPage === 1}
-                >
-                  Anterior
-                </Button>
-                <span className="text-sm font-medium text-muted-foreground flex items-center justify-center px-4">
-                  Página {currentPage} de {Math.ceil(clients.length / itemsPerPage)}
-                </span>
-                <Button 
-                  variant="outline" 
-                  size="sm" 
-                  onClick={() => setCurrentPage(prev => Math.min(prev + 1, Math.ceil(clients.length / itemsPerPage)))}
-                  disabled={currentPage === Math.ceil(clients.length / itemsPerPage)}
-                >
-                  Próxima
-                </Button>
-              </div>
-            )}
+                </TableHeader>
+                <TableBody>
+                  {clients.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage).map((client) => (
+                    <TableRow
+                      key={client.owner_id}
+                      className="cursor-pointer hover:bg-muted/50"
+                      onClick={() => {
+                        setSelectedClientOwnerId(client.owner_id);
+                        setSelectedClientName(getDisplayName(client));
+                      }}
+                    >
+                      <TableCell>
+                        <div className="flex flex-col">
+                          <span className="font-medium">
+                            {getDisplayName(client)}
+                            {selectedClientOwnerId === client.owner_id && (
+                              <span className="ml-2 text-xs text-primary font-normal">(Selecionado)</span>
+                            )}
+                          </span>
+                          <span className="text-xs text-muted-foreground">
+                            {client.auth_email || client.ml_user_data?.email || "N/A"}
+                          </span>
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="outline" className="font-normal">
+                          {client.plano || "N/A"}
+                        </Badge>
+                      </TableCell>
+                      <TableCell>
+                        <div className="text-sm">
+                          {client.reunioes || 0} reuniões
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <div className="text-sm">
+                          {client.anuncios || 0} An
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <div className="text-sm">
+                          {client.pesquisa_mercado || 0} un.
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <span className="capitalize text-sm">{client.format_contrat || "N/A"}</span>
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex flex-col text-xs">
+                          <span>{client.data_inicio ? new Date(client.data_inicio).toLocaleDateString('pt-BR') : "N/A"}</span>
+                          {client.format_contrat === 'contrato' && client.data_conclusao && (
+                            <span className="text-muted-foreground italic">
+                              até {new Date(client.data_conclusao).toLocaleDateString('pt-BR')}
+                            </span>
+                          )}
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <span className="text-sm font-mono">{client.tax_rate?.toFixed(2) || "0.00"}%</span>
+                      </TableCell>
+                      <TableCell>
+                        <Badge className={client.is_active !== false ? "bg-emerald-100 text-emerald-700 hover:bg-emerald-100" : "bg-red-100 text-red-700 hover:bg-red-100"}>
+                          {client.is_active !== false ? "Ativo" : "Inativo"}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <div className="flex items-center justify-end gap-2">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleExportPricing(client);
+                            }}
+                            disabled={exporting}
+                            title="Exportar Precificação"
+                          >
+                            {exporting ? (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                              <Download className="h-4 w-4" />
+                            )}
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleEdit(client);
+                            }}
+                            title="Editar Cliente"
+                          >
+                            <Edit className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setClientToDelete(client);
+                              setDeleteDialogOpen(true);
+                            }}
+                            title="Excluir Cliente"
+                            className="text-destructive hover:text-destructive"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+              {Math.ceil(clients.length / itemsPerPage) > 1 && (
+                <div className="flex items-center justify-center gap-2 mt-4 pt-4 border-t border-muted/50">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
+                    disabled={currentPage === 1}
+                  >
+                    Anterior
+                  </Button>
+                  <span className="text-sm font-medium text-muted-foreground flex items-center justify-center px-4">
+                    Página {currentPage} de {Math.ceil(clients.length / itemsPerPage)}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setCurrentPage(prev => Math.min(prev + 1, Math.ceil(clients.length / itemsPerPage)))}
+                    disabled={currentPage === Math.ceil(clients.length / itemsPerPage)}
+                  >
+                    Próxima
+                  </Button>
+                </div>
+              )}
             </div>
           )}
         </CardContent>
@@ -901,7 +908,7 @@ export function Clientes() {
             </div>
 
             <div className="flex flex-col gap-2">
-              <Button 
+              <Button
                 className="h-12 bg-blue-600 hover:bg-blue-700 text-white font-black text-sm rounded-xl shadow-lg shadow-blue-200 transition-all group"
                 onClick={handleRecalculateAll}
                 disabled={isRecalculating}
@@ -915,8 +922,8 @@ export function Clientes() {
                   "RECALCULAR TUDO AGORA"
                 )}
               </Button>
-              <Button 
-                variant="ghost" 
+              <Button
+                variant="ghost"
                 className="h-12 font-bold text-slate-400 hover:text-slate-600 hover:bg-slate-50 rounded-xl"
                 onClick={() => setRecalcDialogOpen(false)}
                 disabled={isRecalculating}
