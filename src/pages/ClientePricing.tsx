@@ -1,4 +1,4 @@
-﻿import { useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth, isCliente } from "@/hooks/useAuth";
 import { usePricingCache } from "@/hooks/usePricingCache";
@@ -10,7 +10,7 @@ import { apiGet, apiPost, apiPut } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
-import { Loader2, LogOut, DollarSign, Package, Search, AlertTriangle, RefreshCw, MoreVertical, CheckCircle2, ShoppingBag, Layers, ExternalLink, BarChart3, Tag, Filter, Database, ChevronDown, Zap, Link } from "lucide-react";
+import { Loader2, LogOut, DollarSign, Package, Search, AlertTriangle, RefreshCw, MoreVertical, CheckCircle2, ShoppingBag, Layers, ExternalLink, BarChart3, Tag, Filter, Database, ChevronDown, Zap, Link, Info } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { SidebarTrigger } from "@/components/ui/sidebar";
@@ -42,6 +42,16 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import {
   Tooltip,
   TooltipContent,
@@ -173,6 +183,8 @@ export default function ClientePricing() {
   const [taxDialogOpen, setTaxDialogOpen] = useState(false);
   const [taxInput, setTaxInput] = useState("");
   const [savingTax, setSavingTax] = useState(false);
+  const [recalcDialogOpen, setRecalcDialogOpen] = useState(false);
+  const [isRecalculating, setIsRecalculating] = useState(false);
 
   // Search states (SKU, title, item_id)
   const [searchQuery, setSearchQuery] = useState("");
@@ -637,11 +649,13 @@ export default function ClientePricing() {
       });
 
       toast({
-        title: "Custos atualizados",
-        description: "A margem de lucro de todos os seus anúncios será recalculada.",
+        title: "Alíquota salva",
+        description: "A nova alíquota foi registrada com sucesso.",
       });
-
+      
       setTaxDialogOpen(false);
+      // Abrir o diálogo de recalculo após salvar a alíquota
+      setRecalcDialogOpen(true);
       refetchPricing();
     } catch (error: any) {
       console.error("Error updating tax rate:", error);
@@ -652,6 +666,36 @@ export default function ClientePricing() {
       });
     } finally {
       setSavingTax(false);
+    }
+  };
+
+  const handleRecalculateAll = async () => {
+    if (!linkedOwnerId) return;
+    
+    setIsRecalculating(true);
+    try {
+      const taxValue = parseFloat(taxInput.replace(',', '.'));
+      await apiPost('/api/ml/prices/recalculate-all', {
+        owner_id: linkedOwnerId,
+        tax_rate: taxValue
+      });
+      
+      toast({
+        title: "Recalculo finalizado",
+        description: "Todos os seus anúncios precificados foram atualizados com a nova alíquota."
+      });
+      
+      setRecalcDialogOpen(false);
+      refetchPricing();
+    } catch (error: any) {
+      console.error("Error recalculating all:", error);
+      toast({
+        title: "Erro no recalculo",
+        description: error.message || "Ocorreu um erro ao recalcular. Tente novamente.",
+        variant: "destructive"
+      });
+    } finally {
+      setIsRecalculating(false);
     }
   };
 
@@ -739,7 +783,7 @@ export default function ClientePricing() {
             <DialogContent>
               <DialogHeader>
                 <DialogTitle>Configurações de Imposto</DialogTitle>
-                <DialogDescription>Ajuste a alíquota de imposto para recalcular suas margens.</DialogDescription>
+                <DialogDescription>Ajuste a alíquota de imposto para atualizar sua precificação.</DialogDescription>
               </DialogHeader>
               <div className="py-4">
                 <div className="space-y-2">
@@ -753,13 +797,71 @@ export default function ClientePricing() {
                     value={taxInput}
                     onChange={(e) => setTaxInput(e.target.value)}
                   />
+                  <p className="text-[10px] text-slate-500 font-medium leading-relaxed italic">
+                    * Esta alíquota será usada como base para o cálculo de lucro de todos os seus anúncios.
+                  </p>
                 </div>
               </div>
               <DialogFooter>
                 <Button variant="outline" onClick={() => setTaxDialogOpen(false)} disabled={savingTax}>Cancelar</Button>
-                <Button onClick={handleConfirmTaxUpdate} disabled={savingTax}>
+                <Button onClick={handleConfirmTaxUpdate} disabled={savingTax} className="font-bold">
                   {savingTax ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-                  Salvar
+                  SALVAR ALTERAÇÃO
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+
+          {/* Diálogo de Recalculo Total */}
+          <Dialog open={recalcDialogOpen} onOpenChange={(open) => !isRecalculating && setRecalcDialogOpen(open)}>
+            <DialogContent className="sm:max-w-md">
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2">
+                  <RefreshCw className={cn("h-5 w-5 text-blue-600", isRecalculating && "animate-spin")} />
+                  Recalcular Margens
+                </DialogTitle>
+                <DialogDescription>
+                  Você alterou a alíquota de imposto. Deseja recalcular o lucro de todos os seus anúncios precificados agora?
+                </DialogDescription>
+              </DialogHeader>
+              
+              {isRecalculating ? (
+                <div className="py-10 flex flex-col items-center justify-center space-y-4">
+                  <div className="relative">
+                    <div className="h-16 w-16 border-4 border-blue-100 rounded-full animate-pulse" />
+                    <Loader2 className="h-8 w-8 text-blue-600 animate-spin absolute inset-0 m-auto" />
+                  </div>
+                  <div className="text-center">
+                    <p className="text-sm font-black text-slate-900 uppercase tracking-widest">Recalculando...</p>
+                    <p className="text-xs text-slate-500 mt-1">Isso pode levar alguns instantes.</p>
+                  </div>
+                </div>
+              ) : (
+                <div className="py-4">
+                  <Alert className="bg-blue-50 border-blue-100 text-blue-800">
+                    <Info className="h-4 w-4" />
+                    <AlertDescription className="text-xs font-medium">
+                      O sistema percorrerá todos os anúncios que possuem custo cadastrado e atualizará o lucro líquido com base na nova alíquota de <strong>{taxInput}%</strong>.
+                    </AlertDescription>
+                  </Alert>
+                </div>
+              )}
+              
+              <DialogFooter className="gap-2 sm:gap-0">
+                <Button 
+                  variant="ghost" 
+                  onClick={() => setRecalcDialogOpen(false)} 
+                  disabled={isRecalculating}
+                  className="text-slate-500 font-bold"
+                >
+                  MAIS TARDE
+                </Button>
+                <Button 
+                  onClick={handleRecalculateAll} 
+                  disabled={isRecalculating}
+                  className="bg-blue-600 hover:bg-blue-700 text-white font-bold px-6"
+                >
+                  RECALCULAR AGORA
                 </Button>
               </DialogFooter>
             </DialogContent>
@@ -1545,6 +1647,64 @@ export default function ClientePricing() {
               </DialogFooter>
             </DialogContent>
           </Dialog>
+
+          {/* Modal de Recalculo */}
+          <AlertDialog open={recalcDialogOpen} onOpenChange={(open) => !isRecalculating && setRecalcDialogOpen(open)}>
+            <AlertDialogContent className="w-[92%] max-w-[440px] p-0 border-none rounded-3xl overflow-hidden shadow-2xl">
+              <div className="p-6 bg-gradient-to-br from-indigo-600 via-blue-600 to-slate-900 text-white">
+                <div className="flex flex-col items-center text-center gap-4">
+                  <div className="p-4 bg-white/20 rounded-2xl backdrop-blur-md">
+                    <RefreshCw className={cn("h-8 w-8 text-white", isRecalculating && "animate-spin")} />
+                  </div>
+                  <div className="space-y-1">
+                    <AlertDialogTitle className="text-xl font-black">
+                      Recalcular Precificações?
+                    </AlertDialogTitle>
+                    <AlertDialogDescription className="text-blue-100 font-medium text-sm">
+                      Você alterou a alíquota de imposto. Deseja atualizar todos os seus anúncios com o novo valor agora?
+                    </AlertDialogDescription>
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-6 bg-white space-y-5">
+                <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100 flex items-start gap-3">
+                  <Info className="h-5 w-5 text-blue-600 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <p className="text-xs font-bold text-slate-700 uppercase tracking-tight">O que acontecerá?</p>
+                    <p className="text-[11px] text-slate-500 leading-relaxed">
+                      O sistema irá varrer todos os seus produtos precificados e atualizar a margem de lucro e lucro líquido baseando-se no novo imposto.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  <Button 
+                    className="h-12 bg-blue-600 hover:bg-blue-700 text-white font-black text-sm rounded-xl shadow-lg shadow-blue-200 transition-all group"
+                    onClick={handleRecalculateAll}
+                    disabled={isRecalculating}
+                  >
+                    {isRecalculating ? (
+                      <>
+                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                        RECALCULANDO...
+                      </>
+                    ) : (
+                      "RECALCULAR TUDO AGORA"
+                    )}
+                  </Button>
+                  <Button 
+                    variant="ghost" 
+                    className="h-12 font-bold text-slate-400 hover:text-slate-600 hover:bg-slate-50 rounded-xl"
+                    onClick={() => setRecalcDialogOpen(false)}
+                    disabled={isRecalculating}
+                  >
+                    DEIXAR PARA DEPOIS
+                  </Button>
+                </div>
+              </div>
+            </AlertDialogContent>
+          </AlertDialog>
         </div>
       </div>
       {/* Upgrade Modal */}

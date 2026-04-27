@@ -98,6 +98,7 @@ router.get("/price/:itemId", (req, res) => priceController.getItemPrice(req as A
 router.post("/prices/batch", syncLimiter, (req, res) => priceController.getBatchPrices(req as AuthenticatedRequest, res));
 router.post("/prices/bulk-process", syncLimiter, (req, res) => priceController.processBulkPricing(req as AuthenticatedRequest, res));
 router.post("/prices/calculate", (req, res) => priceController.calculatePricing(req as AuthenticatedRequest, res));
+router.post("/prices/recalculate-all", (req, res) => priceController.recalculateAll(req as AuthenticatedRequest, res));
 
 // Rotas de Contas
 router.get("/accounts", refreshLimiter, (req, res) => accountController.getAllAccounts(req as AuthenticatedRequest, res));

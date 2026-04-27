@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect } from "react";
+import React, { useState, useEffect } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -10,7 +10,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiGet, apiPut, apiPost } from "@/lib/api";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { useAccountSelection } from "@/hooks/useAccountSelection";
-import { formatCPFCNPJ, formatPhone, formatCardNumber, formatExpiry, formatName } from "@/lib/utils";
+import { formatCPFCNPJ, formatPhone, formatCardNumber, formatExpiry, formatName, cn } from "@/lib/utils";
 import {
     User,
     Settings as SettingsIcon,
@@ -25,7 +25,9 @@ import {
     Calendar,
     Download,
     CreditCard as CardIcon,
-    Package
+    Package,
+    Info,
+    Loader2
 } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
@@ -79,6 +81,9 @@ export default function Settings() {
     const [isDisconnectModalOpen, setIsDisconnectModalOpen] = useState(false);
     const [accountToDisconnect, setAccountToDisconnect] = useState<MLAccount | null>(null);
     const [isDisconnecting, setIsDisconnecting] = useState(false);
+    const [recalcDialogOpen, setRecalcDialogOpen] = useState(false);
+    const [isRecalculating, setIsRecalculating] = useState(false);
+    const [lastUpdatedOwnerId, setLastUpdatedOwnerId] = useState<string | null>(null);
     const [cardFormData, setCardFormData] = useState({
         name: "",
         cpfCnpj: "",
@@ -182,6 +187,10 @@ export default function Settings() {
                 title: "Sucesso",
                 description: "Alíquota de imposto atualizada",
             });
+
+            // Abrir modal de recalculo
+            setLastUpdatedOwnerId(ownerId);
+            setRecalcDialogOpen(true);
         } catch (error: any) {
             toast({
                 title: "Erro ao atualizar",
@@ -305,6 +314,36 @@ export default function Settings() {
             toast({ title: "Erro ao cancelar", description: error.message, variant: "destructive" });
         } finally {
             setLoadingBilling(false);
+        }
+    };
+
+    const handleRecalculateAll = async () => {
+        if (!lastUpdatedOwnerId) return;
+
+        try {
+            setIsRecalculating(true);
+            const currentTax = parseFloat(taxRates[lastUpdatedOwnerId]?.replace(',', '.') || '0');
+            
+            await apiPost('/api/ml/prices/recalculate-all', {
+                owner_id: lastUpdatedOwnerId,
+                tax_rate: currentTax
+            });
+
+            toast({
+                title: "Recalculo Concluído",
+                description: "Todos os seus anúncios foram atualizados com a nova alíquota.",
+            });
+            setRecalcDialogOpen(false);
+            queryClient.invalidateQueries({ queryKey: ["listings", lastUpdatedOwnerId] });
+        } catch (error: any) {
+            console.error("Error recalculating:", error);
+            toast({
+                title: "Erro no Recalculo",
+                description: error.message || "Não foi possível recalcular todos os itens.",
+                variant: "destructive",
+            });
+        } finally {
+            setIsRecalculating(false);
         }
     };
 
@@ -1031,6 +1070,63 @@ export default function Settings() {
                             {isDisconnecting ? "Removendo..." : "Sim, desconectar"}
                         </AlertDialogAction>
                     </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
+            {/* Modal de Recalculo */}
+            <AlertDialog open={recalcDialogOpen} onOpenChange={(open) => !isRecalculating && setRecalcDialogOpen(open)}>
+                <AlertDialogContent className="w-[92%] max-w-[440px] p-0 border-none rounded-3xl overflow-hidden shadow-2xl">
+                    <div className="p-6 bg-gradient-to-br from-indigo-600 via-blue-600 to-slate-900 text-white">
+                        <div className="flex flex-col items-center text-center gap-4">
+                            <div className="p-4 bg-white/20 rounded-2xl backdrop-blur-md">
+                                <RefreshCw className={cn("h-8 w-8 text-white", isRecalculating && "animate-spin")} />
+                            </div>
+                            <div className="space-y-1">
+                                <AlertDialogTitle className="text-xl font-black">
+                                    Recalcular Precificações?
+                                </AlertDialogTitle>
+                                <AlertDialogDescription className="text-blue-100 font-medium text-sm">
+                                    Você alterou a alíquota de imposto. Deseja atualizar todos os seus anúncios com o novo valor agora?
+                                </AlertDialogDescription>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="p-6 bg-white space-y-5">
+                        <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100 flex items-start gap-3">
+                            <Info className="h-5 w-5 text-blue-600 shrink-0 mt-0.5" />
+                            <div className="space-y-1">
+                                <p className="text-xs font-bold text-slate-700 uppercase tracking-tight">O que acontecerá?</p>
+                                <p className="text-[11px] text-slate-500 leading-relaxed">
+                                    O sistema irá varrer todos os seus produtos precificados e atualizar a margem de lucro e lucro líquido baseando-se no novo imposto.
+                                </p>
+                            </div>
+                        </div>
+
+                        <div className="flex flex-col gap-2">
+                            <Button 
+                                className="h-12 bg-blue-600 hover:bg-blue-700 text-white font-black text-sm rounded-xl shadow-lg shadow-blue-200 transition-all group"
+                                onClick={handleRecalculateAll}
+                                disabled={isRecalculating}
+                            >
+                                {isRecalculating ? (
+                                    <>
+                                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                                        RECALCULANDO...
+                                    </>
+                                ) : (
+                                    "RECALCULAR TUDO AGORA"
+                                )}
+                            </Button>
+                            <Button 
+                                variant="ghost" 
+                                className="h-12 font-bold text-slate-400 hover:text-slate-600 hover:bg-slate-50 rounded-xl"
+                                onClick={() => setRecalcDialogOpen(false)}
+                                disabled={isRecalculating}
+                            >
+                                DEIXAR PARA DEPOIS
+                            </Button>
+                        </div>
+                    </div>
                 </AlertDialogContent>
             </AlertDialog>
         </div>

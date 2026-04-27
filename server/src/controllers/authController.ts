@@ -1132,17 +1132,10 @@ export class AuthController {
                     throw mlError;
                 }
 
-                // Se a taxa de imposto mudou, recalcular
+                // Se a taxa de imposto mudou, o frontend agora é responsável por solicitar o recalculo
+                // via modal (api/ml/prices/recalculate-all) para garantir transparência ao usuário.
                 if (tax_rate !== undefined && tax_rate !== tokenData.tax_rate) {
-                    try {
-                        console.log(`[AuthController] Tax rate changed from ${tokenData.tax_rate} to ${tax_rate}. Triggering recalculation for owner ${owner_id}`);
-                        // Roda de forma assíncrona (em background) para que erros de Token ML não bloqueiem a edição do cliente
-                        (MLPriceService as any).recalculateAllForOwner(owner_id, tax_rate).catch((recalcError: any) => {
-                            console.error("[AuthController/Background] Erro ao recalcular precificações após mudar taxa:", recalcError.message);
-                        });
-                    } catch (err: any) {
-                        console.error("[AuthController] Falha ao iniciar recalculo:", err.message);
-                    }
+                    console.log(`[AuthController] Tax rate changed from ${tokenData.tax_rate} to ${tax_rate} for owner ${owner_id}. Waiting for frontend trigger.`);
                 }
             }
 

@@ -139,4 +139,27 @@ export class MLPriceController {
             return res.status(500).json({ error: error.message || "Erro no cálculo de precificação" });
         }
     }
+
+    /**
+     * POST /api/ml/prices/recalculate-all
+     * Recalcula todos os itens de um owner (usado após mudar alíquota)
+     * Body: { owner_id, tax_rate }
+     */
+    async recalculateAll(req: AuthenticatedRequest, res: Response) {
+        try {
+            const { owner_id, tax_rate } = req.body;
+
+            if (!owner_id) {
+                return res.status(400).json({ error: 'owner_id é obrigatório' });
+            }
+
+            const result = await MLPriceService.recalculateAllForOwner(owner_id, parseFloat(tax_rate));
+
+            return res.json({ success: true, ...result });
+
+        } catch (error: any) {
+            console.error("[MLPriceController] Erro no recalculo total:", error);
+            return res.status(500).json({ error: error.message || "Erro no recalculo total" });
+        }
+    }
 }

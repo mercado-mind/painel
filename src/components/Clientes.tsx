@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { invokeFunction } from "@/lib/supabaseClient";
-import { apiPut, apiDelete } from "@/lib/api";
+import { apiPut, apiDelete, apiPost } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -15,9 +15,18 @@ import {
   TableBody,
   TableCell,
   TableHead,
-  TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import {
   Dialog,
   DialogContent,
@@ -26,7 +35,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Edit, Loader2, Users, Download, Upload, UserPlus, AlertCircle, Trash2 } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { Edit, Loader2, Users, Download, Upload, UserPlus, AlertCircle, Trash2, Info, RefreshCw } from "lucide-react";
 import { BulkPricingUpload } from "./BulkPricingUpload";
 import { CreateClientDialog } from "./CreateClientDialog";
 
@@ -78,6 +88,9 @@ export function Clientes() {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [clientToDelete, setClientToDelete] = useState<Client | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [recalcDialogOpen, setRecalcDialogOpen] = useState(false);
+  const [isRecalculating, setIsRecalculating] = useState(false);
+  const [lastUpdatedTax, setLastUpdatedTax] = useState<number | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 20;
 
@@ -181,6 +194,12 @@ export function Clientes() {
         description: "Cliente atualizado com sucesso",
       });
 
+      // Se a alíquota mudou, abrir modal de recalculo
+      if (taxRate !== selectedClient.tax_rate) {
+        setLastUpdatedTax(taxRate);
+        setRecalcDialogOpen(true);
+      }
+
       setEditDialogOpen(false);
       await loadClients();
 
@@ -229,6 +248,34 @@ export function Clientes() {
       });
     } finally {
       setDeleting(false);
+    }
+  };
+
+  const handleRecalculateAll = async () => {
+    if (!selectedClient || lastUpdatedTax === null) return;
+
+    try {
+      setIsRecalculating(true);
+      
+      await apiPost('/api/ml/prices/recalculate-all', {
+        owner_id: selectedClient.owner_id,
+        tax_rate: lastUpdatedTax
+      });
+
+      toast({
+        title: "Recalculo Concluído",
+        description: "Todos os anúncios foram atualizados com a nova alíquota.",
+      });
+      setRecalcDialogOpen(false);
+    } catch (error: any) {
+      console.error("Error recalculating:", error);
+      toast({
+        title: "Erro no Recalculo",
+        description: error.message || "Não foi possível recalcular os itens.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsRecalculating(false);
     }
   };
 
@@ -822,6 +869,64 @@ export function Clientes() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Modal de Recalculo */}
+      <AlertDialog open={recalcDialogOpen} onOpenChange={(open) => !isRecalculating && setRecalcDialogOpen(open)}>
+        <AlertDialogContent className="w-[92%] max-w-[440px] p-0 border-none rounded-3xl overflow-hidden shadow-2xl">
+          <div className="p-6 bg-gradient-to-br from-indigo-600 via-blue-600 to-slate-900 text-white">
+            <div className="flex flex-col items-center text-center gap-4">
+              <div className="p-4 bg-white/20 rounded-2xl backdrop-blur-md">
+                <RefreshCw className={cn("h-8 w-8 text-white", isRecalculating && "animate-spin")} />
+              </div>
+              <div className="space-y-1">
+                <AlertDialogTitle className="text-xl font-black">
+                  Recalcular Precificações?
+                </AlertDialogTitle>
+                <AlertDialogDescription className="text-blue-100 font-medium text-sm">
+                  A alíquota de imposto de <strong>{selectedClient ? getDisplayName(selectedClient) : ''}</strong> foi alterada. Deseja atualizar todos os anúncios agora?
+                </AlertDialogDescription>
+              </div>
+            </div>
+          </div>
+
+          <div className="p-6 bg-white space-y-5">
+            <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100 flex items-start gap-3">
+              <Info className="h-5 w-5 text-blue-600 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="text-xs font-bold text-slate-700 uppercase tracking-tight">O que acontecerá?</p>
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  O sistema irá atualizar a margem de lucro de todos os produtos precificados deste cliente usando a nova taxa de {lastUpdatedTax}%.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <Button 
+                className="h-12 bg-blue-600 hover:bg-blue-700 text-white font-black text-sm rounded-xl shadow-lg shadow-blue-200 transition-all group"
+                onClick={handleRecalculateAll}
+                disabled={isRecalculating}
+              >
+                {isRecalculating ? (
+                  <>
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    RECALCULANDO...
+                  </>
+                ) : (
+                  "RECALCULAR TUDO AGORA"
+                )}
+              </Button>
+              <Button 
+                variant="ghost" 
+                className="h-12 font-bold text-slate-400 hover:text-slate-600 hover:bg-slate-50 rounded-xl"
+                onClick={() => setRecalcDialogOpen(false)}
+                disabled={isRecalculating}
+              >
+                DEIXAR PARA DEPOIS
+              </Button>
+            </div>
+          </div>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
