@@ -9,106 +9,68 @@ import { logSystemEvent } from "./utils/logger";
 dotenv.config();
 
 async function runWorker() {
-    console.log("🤖 [WORKER] Iniciando sistema de filas do robô...");
+    const workerType = process.env.WORKER_TYPE || 'all'; // 'pricing', 'robot', 'all'
+    console.log(`🤖 [WORKER] Iniciando sistema de filas (Modo: ${workerType})...`);
 
-    // Worker para Auditoria de Cliente (Metadados e Preços)
-    const clientWorker = new Worker('client-audit-queue', async (job: any) => {
-        const { ownerId } = job.data;
-        console.log(`[WORKER] Processando Auditoria Geral: ${ownerId}`);
-        
-        await MLRobotService.checkGeneralMetadata(ownerId);
-        await MLRobotService.checkPricingDivergence(ownerId);
-        
-    }, { 
-        connection: redisConnection,
-        concurrency: 1 // Um cliente por vez por worker para não estressar os metadados
-    });
+    let clientWorker, performanceWorker, pricingWorker;
 
-    // Worker para Lotes de Performance
-    // concurrency: 1 → cada worker processa 1 lote por vez
-    // Com 2 workers → máximo 2 lotes simultâneos = 10 chamadas simultâneas ao ML (seguro)
-    const performanceWorker = new Worker('performance-batch-queue', async (job: any) => {
-        const { ownerId, itemIds } = job.data;
-        console.log(`[WORKER] Processando Lote de Performance (${itemIds.length} itens) para ${ownerId}`);
-        
-        await MLRobotService.checkPerformanceBatch(ownerId, itemIds);
-        
-    }, { 
-        connection: redisConnection,
-        concurrency: 1 // Controlado: 1 lote por vez por worker para não estressar a API do ML
-    });
+    // --- WORKER DE ROBÔ (AUDITORIA E PERFORMANCE) ---
+    if (workerType === 'robot' || workerType === 'all') {
+        clientWorker = new Worker('client-audit-queue', async (job: any) => {
+            const { ownerId } = job.data;
+            console.log(`[WORKER] Processando Auditoria Geral: ${ownerId}`);
+            await MLRobotService.auditClientAccount(ownerId);
+        }, { connection: redisConnection, concurrency: 1 });
 
-    // Worker para Lotes de Precificação
-    const pricingWorker = new Worker('pricing-batch-queue', async (job: any) => {
-        const { ownerId, items, taxRate } = job.data;
-        console.log(`[WORKER] Processando Lote de Precificação (${items.length} itens) para ${ownerId}`);
-        
-        await MLPriceService.processRecalculateBatch(ownerId, items, taxRate);
-        
-    }, { 
-        connection: redisConnection,
-        concurrency: 1 // Processamento sequencial por worker para não estourar rate limit de frete/taxas
-    });
+        performanceWorker = new Worker('performance-batch-queue', async (job: any) => {
+            const { ownerId, itemIds } = job.data;
+            console.log(`[WORKER] Processando Lote de Performance (${itemIds.length} itens) para ${ownerId}`);
+            await MLRobotService.checkPerformanceBatch(ownerId, itemIds);
+        }, { connection: redisConnection, concurrency: 1 });
 
-    clientWorker.on('failed', async (job: any, err: any) => {
-        console.error(`❌ [WORKER] Falha no job de auditoria ${job?.id}:`, err.message);
-        await logSystemEvent(
-            'critical',
-            `[ROBOT] Falha definitiva na auditoria geral do cliente: ${job?.data?.ownerId}`,
-            {
-                job_id: job?.id,
-                owner_id: job?.data?.ownerId,
-                attempts_made: job?.attemptsMade,
-            },
-            err.stack || err.message
-        );
-    });
+        clientWorker.on('failed', async (job: any, err: any) => {
+            console.error(`❌ [WORKER] Falha no job de auditoria ${job?.id}:`, err.message);
+            await logSystemEvent('critical', `[ROBOT] Falha definitiva na auditoria: ${job?.data?.ownerId}`, { job_id: job?.id }, err.message);
+        });
 
-    performanceWorker.on('failed', async (job: any, err: any) => {
-        console.error(`❌ [WORKER] Falha no job de performance ${job?.id}:`, err.message);
-        await logSystemEvent(
-            'critical',
-            `[ROBOT] Falha definitiva no lote de performance para: ${job?.data?.ownerId}`,
-            {
-                job_id: job?.id,
-                owner_id: job?.data?.ownerId,
-                item_ids_count: job?.data?.itemIds?.length || 0,
-                attempts_made: job?.attemptsMade,
-            },
-            err.stack || err.message
-        );
-    });
+        performanceWorker.on('failed', async (job: any, err: any) => {
+            console.error(`❌ [WORKER] Falha no job de performance ${job?.id}:`, err.message);
+            await logSystemEvent('critical', `[ROBOT] Falha definitiva na performance: ${job?.data?.ownerId}`, { job_id: job?.id }, err.message);
+        });
 
-    pricingWorker.on('failed', async (job: any, err: any) => {
-        console.error(`❌ [WORKER] Falha no job de precificação ${job?.id}:`, err.message);
-        await logSystemEvent(
-            'critical',
-            `[PRICING] Falha definitiva no lote de recalculo para: ${job?.data?.ownerId}`,
-            {
-                job_id: job?.id,
-                owner_id: job?.data?.ownerId,
-                items_count: job?.data?.items?.length || 0,
-                attempts_made: job?.attemptsMade,
-            },
-            err.stack || err.message
-        );
-    });
+        console.log("✅ [WORKER] Filas de ROBÔ (Auditoria/Performance) ativas.");
+    }
+
+    // --- WORKER DE PRECIFICAÇÃO ---
+    if (workerType === 'pricing' || workerType === 'all') {
+        pricingWorker = new Worker('pricing-batch-queue', async (job: any) => {
+            const { ownerId, items, taxRate } = job.data;
+            console.log(`[WORKER] Processando Lote de Precificação (${items.length} itens) para ${ownerId}`);
+            await MLPriceService.processRecalculateBatch(ownerId, items, taxRate);
+        }, { connection: redisConnection, concurrency: 1 });
+
+        pricingWorker.on('failed', async (job: any, err: any) => {
+            console.error(`❌ [WORKER] Falha no job de precificação ${job?.id}:`, err.message);
+            await logSystemEvent('critical', `[PRICING] Falha definitiva no recalculo: ${job?.data?.ownerId}`, { job_id: job?.id }, err.message);
+        });
+
+        console.log("✅ [WORKER] Fila de PRECIFICAÇÃO ativa.");
+    }
 
     console.log("✅ [WORKER] Workers aguardando tarefas no Redis.");
 
     // Lógica para encerrar o worker em GitHub Actions quando a fila esvaziar
-    // Se ficar 30 segundos sem tarefas, ele encerra para não gastar minutos do Git à toa
     let idleTimeout: NodeJS.Timeout;
 
     const resetIdleTimeout = () => {
         if (idleTimeout) clearTimeout(idleTimeout);
         idleTimeout = setTimeout(async () => {
-        const clientJobs = await getClientQueue().getWaitingCount();
-        const perfJobs = await getPerformanceBatchQueue().getWaitingCount();
-        const pricingJobs = await getPricingQueue().getWaitingCount();
+            const clientJobs = clientWorker ? await getClientQueue().getWaitingCount() : 0;
+            const perfJobs = performanceWorker ? await getPerformanceBatchQueue().getWaitingCount() : 0;
+            const pricingJobs = pricingWorker ? await getPricingQueue().getWaitingCount() : 0;
             
             if (clientJobs === 0 && perfJobs === 0 && pricingJobs === 0) {
-                console.log("💤 [WORKER] Filas vazias por 30s. Encerrando worker para economizar recursos.");
+                console.log("💤 [WORKER] Filas vazias por 30s. Encerrando worker.");
                 process.exit(0);
             } else {
                 resetIdleTimeout();
@@ -116,11 +78,10 @@ async function runWorker() {
         }, 30000);
     };
 
-    clientWorker.on('completed', () => resetIdleTimeout());
-    performanceWorker.on('completed', () => resetIdleTimeout());
-    pricingWorker.on('completed', () => resetIdleTimeout());
+    if (clientWorker) clientWorker.on('completed', () => resetIdleTimeout());
+    if (performanceWorker) performanceWorker.on('completed', () => resetIdleTimeout());
+    if (pricingWorker) pricingWorker.on('completed', () => resetIdleTimeout());
     
-    // Inicia o primeiro timeout
     resetIdleTimeout();
 }
 
