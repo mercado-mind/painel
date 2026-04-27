@@ -81,6 +81,7 @@ import {
 import { WhiteLabelTaskDetailsDialog } from "@/components/WhiteLabelTaskDetailsDialog";
 import { useWhiteLabelTasks } from "@/hooks/useWhiteLabelTasks";
 import { useSyncStatus } from "@/hooks/useSyncStatus";
+import { useListingsCache } from "@/hooks/useListingsCache";
 import { ChevronRight, Info } from "lucide-react";
 import { WhiteLabelFormBuilder } from "@/components/WhiteLabelFormBuilder";
 import {
@@ -110,12 +111,20 @@ export default function WhiteLabelAdmin() {
   // Data for Ads and Metrics
   const { selectedOwnerId, selectedMLUserId, setSelectedAccount } = useAccountSelection();
   const { data: accountsData, isLoading: accountsLoading } = useMLAccounts();
-  const [listings, setListings] = useState<any[]>([]);
-  const [pricingData, setPricingData] = useState<Record<string, any>>({});
-  const [loadingAds, setLoadingAds] = useState(false);
+  
+  // Centralized Hook for Ads and Pricing
+  const { 
+    data: listingsCache, 
+    isLoading: loadingAds, 
+    isFetching: isFetchingAds,
+    refetchListings 
+  } = useListingsCache(selectedOwnerId, activeSection === "ads");
+
+  const listings = listingsCache?.items || [];
+  const pricingData = listingsCache?.pricing || {};
   
   const { data: syncStatus } = useSyncStatus(selectedOwnerId, selectedMLUserId, true);
-  const isCurrentlySyncing = loadingAds || syncStatus?.status === 'syncing';
+  const isCurrentlySyncing = isFetchingAds || syncStatus?.status === 'syncing';
 
   const [myClients, setMyClients] = useState<any[]>([]);
 
@@ -167,8 +176,8 @@ export default function WhiteLabelAdmin() {
     
     setIsActionLoading(true);
     try {
-        await loadAds(true);
-        toast({ title: "Sincronização iniciada", description: "A varredura de anúncios começou." });
+        await refetchListings(true);
+        toast({ title: "Sincronização iniciada", description: "A varredura completa de anúncios começou." });
     } catch (err: any) {
         console.error("Erro ao sincronizar:", err);
         toast({ title: "Erro na sincronização", description: err.message || "Tente novamente.", variant: "destructive" });
@@ -248,41 +257,10 @@ export default function WhiteLabelAdmin() {
     }
   };
 
-  const loadAds = async (sync = false) => {
-    if (!user || !selectedOwnerId) {
-      setListings([]);
-      return;
-    }
-
-    setLoadingAds(true);
-    try {
-      const response = await apiGet('/api/ml/listings', {
-        owner_id: selectedOwnerId,
-        sync: sync ? 'true' : 'false'
-      });
-      setListings(response.items || response.listings || []);
-
-      const pricingRes = await apiGet('/api/ml/pricing', { owner_id: selectedOwnerId });
-      const pMap: any = {};
-      pricingRes.results?.forEach((p: any) => pMap[p.item_id] = p);
-      setPricingData(pMap);
-
-    } catch (e: any) {
-      console.error("Erro ao buscar anúncios:", e);
-      toast({ 
-        title: "Erro ao carregar anúncios", 
-        description: e.message || "Verifique sua conexão.", 
-        variant: "destructive" 
-      });
-      setListings([]);
-    } finally {
-      setLoadingAds(false);
-    }
-  };
-
   useEffect(() => {
-    if (activeSection === "ads" && selectedOwnerId) {
-      loadAds();
+    // Sincronização inicial automática se estiver na aba de anúncios e não houver dados
+    if (activeSection === "ads" && selectedOwnerId && listings.length === 0 && !loadingAds) {
+      refetchListings();
     }
   }, [activeSection, selectedOwnerId]);
 
@@ -846,7 +824,7 @@ export default function WhiteLabelAdmin() {
                 <AnunciosPromocoes
                   listings={listings}
                   selectedOwnerId={selectedOwnerId}
-                  onRefresh={() => loadAds(true)}
+                  onRefresh={() => refetchListings(true)}
                   pricingData={pricingData}
                   role={role}
                   onDuplicate={handleDuplicate}
