@@ -25,9 +25,10 @@ function decrypt(text) {
 }
 
 // Cole aqui o valor criptografado que você quer testar:
-const encrypted = '200031107139f01416dc248fdd0c3316:6ed2500f371a80668690376322726aaa3bbdd377fa5300472596692221a4f15c2654a7f8f1a0702fec14e9fad656a2e9f6479ef2afec2160c93705703ef8cb04e2c92e677b24ac7cd28dde8f963cfecf';
+const encrypted = '3a5be10e5c37bba3f7f0ff289112a4fd:843f8936f3cd0c9ff727f147af1992f2930943ce59a8a76fddb7be7a48d7d96fadad975f628c8a4b129e392c22578c3199d8a29e3e0274edd0f1350b82543b275ecb39fa0c62a9cae95b2fd104f06226';
 
 console.log('--- TOKEN DESCRIPTOGRAFADO ---');
 console.log(decrypt(encrypted));
 console.log('------------------------------');
+
 

@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
-import { CheckCircle, RefreshCw, Loader2, Plus, Zap, Search, CheckCircle2, Trash2, Copy, Trash, ExternalLink, ChevronDown, ChevronRight, Image as ImageIcon, X } from "lucide-react";
+import { CheckCircle, RefreshCw, Loader2, Plus, Zap, Search, CheckCircle2, Trash2, Copy, Trash, ExternalLink, ChevronDown, ChevronRight, Image as ImageIcon, X, Rocket } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { apiGet, apiPost, apiPostMultipart } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
@@ -31,7 +31,8 @@ function AttributeSelect({
     value,
     onChange,
     isMulti = false,
-    className = ""
+    className = "",
+    attributeId = ""
 }: {
     label?: string;
     placeholder?: string;
@@ -40,6 +41,7 @@ function AttributeSelect({
     onChange: (val: string | string[]) => void;
     isMulti?: boolean;
     className?: string;
+    attributeId?: string;
 }) {
     const [open, setOpen] = useState(false);
     const [search, setSearch] = useState("");
@@ -74,9 +76,23 @@ function AttributeSelect({
 
     return (
         <div ref={containerRef} className={cn("space-y-1.5 relative group", className)}>
-            {label && <Label className="text-[10px] font-black uppercase tracking-wider text-slate-500 ml-1">{label}</Label>}
+            <div className="flex items-center justify-between ml-1">
+                {label && <Label className="text-[10px] font-black uppercase tracking-wider text-slate-500">{label}</Label>}
+                {!isMulti && attributeId !== 'BRAND' && attributeId !== 'MODEL' && (
+                    <button
+                        type="button"
+                        onClick={() => {
+                            onChange("Não se aplica");
+                            setSearch("Não se aplica");
+                        }}
+                        className="text-[9px] font-black text-primary hover:underline uppercase tracking-tighter opacity-0 group-hover:opacity-100 transition-opacity"
+                    >
+                        N/A
+                    </button>
+                )}
+            </div>
             <div className="relative">
-                <div 
+                <div
                     className={cn(
                         "min-h-11 w-full rounded-2xl bg-white border border-slate-200 font-bold px-3 py-2 transition-all pr-10 shadow-sm flex flex-wrap gap-1.5 cursor-text",
                         open ? "border-primary ring-4 ring-primary/10 shadow-md" : "hover:border-slate-300"
@@ -86,8 +102,8 @@ function AttributeSelect({
                     {isMulti && selectedValues.map((val, idx) => (
                         <div key={idx} className="bg-primary/10 text-primary text-[11px] font-black px-2 py-1 rounded-lg flex items-center gap-1 animate-in zoom-in-95">
                             <span>{val}</span>
-                            <X 
-                                className="h-3 w-3 cursor-pointer hover:text-primary-foreground hover:bg-primary rounded-full transition-all" 
+                            <X
+                                className="h-3 w-3 cursor-pointer hover:text-primary-foreground hover:bg-primary rounded-full transition-all"
                                 onClick={(e) => {
                                     e.stopPropagation();
                                     toggleValue(val);
@@ -95,7 +111,7 @@ function AttributeSelect({
                             />
                         </div>
                     ))}
-                    
+
                     <input
                         className="flex-1 bg-transparent border-none outline-none text-sm font-bold min-w-[60px] placeholder:text-slate-400 placeholder:font-medium h-7"
                         placeholder={selectedValues.length === 0 ? (placeholder || "Selecione...") : ""}
@@ -145,7 +161,7 @@ function AttributeSelect({
                             })
                         ) : (
                             search && (
-                                <div 
+                                <div
                                     onMouseDown={(e) => {
                                         e.preventDefault();
                                         toggleValue(search);
@@ -243,7 +259,15 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
     const [creationStep, setCreationStep] = useState(1);
     const [batchQuantity, setBatchQuantity] = useState(1);
     const [duplicationsData, setDuplicationsData] = useState(Array(10).fill(null).map(() => ({ title: "", longTail: "", sku: "" })));
-    const [isDuplicating, setIsDuplicating] = useState(false);
+    const [isSubmitting, setIsSubmitting] = useState(false);
+
+    // Global Configs
+    const [enableFlex, setEnableFlex] = useState(false);
+    const [warrantyType, setWarrantyType] = useState("Garantia do vendedor");
+    const [warrantyValue, setWarrantyValue] = useState("");
+    const [warrantyUnit, setWarrantyUnit] = useState("dias");
+    const [isFlexEligible, setIsFlexEligible] = useState(false);
+    const [isLoadingFlex, setIsLoadingFlex] = useState(false);
 
     const [scratchData, setScratchData] = useState({
         title: "",
@@ -262,7 +286,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
     const [categoryAttributes, setCategoryAttributes] = useState<any[]>([]);
     const [manualAttributes, setManualAttributes] = useState<Record<string, any>>({});
     const [loadingStepData, setLoadingStepData] = useState(false);
-    
+
     // Category Navigation State
     const [rootCategories, setRootCategories] = useState<any[]>([]);
     const [categoryPath, setCategoryPath] = useState<any[]>([]);
@@ -376,11 +400,32 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
         setSuggestedCategories([]);
         setBatchQuantity(1);
         setVariationsCards([]);
-        setSizeGrids([]);
-        setSelectedGridId("");
-        setCategoryPath([]);
-        setCurrentCategoryDetails(null);
+        setEnableFlex(false);
+        setIsFlexEligible(false);
     };
+
+    const checkFlexEligibility = async () => {
+        console.log("[FlexCheck] Triggered. Owner:", selectedOwnerId);
+        if (!selectedOwnerId) return;
+        setIsLoadingFlex(true);
+        try {
+            const res = await apiGet(`/api/ml/accounts/${selectedOwnerId}/shipping-modes`);
+            console.log("[FlexCheck] Response RAW:", res);
+            // Agora o backend retorna { mode: 'FLEX', status: 'in' | 'out' | 'not_found' }
+            setIsFlexEligible(res?.status === 'in');
+        } catch (error) {
+            console.error("[FlexCheck] Error:", error);
+            setIsFlexEligible(false);
+        } finally {
+            setIsLoadingFlex(false);
+        }
+    };
+
+    useEffect(() => {
+        if (open && selectedOwnerId) {
+            checkFlexEligibility();
+        }
+    }, [open, selectedOwnerId]);
 
     const handleLoadItemToDuplicate = async (id: string) => {
         setLoadingStepData(true);
@@ -667,6 +712,52 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                             {/* STEP 1: TÍTULO */}
                             {creationStep === 1 && (
                                 <div className="space-y-4 animate-in fade-in slide-in-from-right-4">
+
+                                    {/* Mercado Envios Flex (No Início como solicitado) */}
+                                    {isLoadingFlex ? (
+                                        <div className="p-4 bg-slate-50 border border-slate-100 rounded-2xl animate-pulse mb-2">
+                                            <div className="flex items-center justify-between">
+                                                <div className="flex items-center gap-3">
+                                                    <div className="h-10 w-10 bg-slate-200 rounded-xl" />
+                                                    <div className="space-y-2">
+                                                        <div className="h-3 w-32 bg-slate-200 rounded-full" />
+                                                        <div className="h-2 w-24 bg-slate-100 rounded-full" />
+                                                    </div>
+                                                </div>
+                                                <div className="w-12 h-6 bg-slate-200 rounded-full" />
+                                            </div>
+                                        </div>
+                                    ) : isFlexEligible && (
+                                        <div className="p-4 bg-emerald-50/50 border border-emerald-100 rounded-2xl animate-in zoom-in-95 mb-2">
+                                            <div className="flex items-center justify-between">
+                                                <div className="flex items-center gap-3">
+                                                    <div className="h-10 w-10 bg-emerald-100 rounded-xl flex items-center justify-center">
+                                                        <Rocket className="h-5 w-5 text-emerald-600" />
+                                                    </div>
+                                                    <div className="space-y-0.5">
+                                                        <div className="flex items-center gap-1.5">
+                                                            <Label className="text-xs font-black text-slate-700">Ativar Envios Flex?</Label>
+                                                            <span className="text-[7px] bg-emerald-100 text-emerald-600 px-1.5 py-0.5 rounded-full font-black uppercase tracking-tighter">Disponível</span>
+                                                        </div>
+                                                        <p className="text-[10px] text-slate-500 font-medium italic leading-none">Entregas no mesmo dia para sua região</p>
+                                                    </div>
+                                                </div>
+                                                <div
+                                                    className={cn(
+                                                        "w-12 h-6 rounded-full p-1 cursor-pointer transition-colors duration-300",
+                                                        enableFlex ? "bg-emerald-500" : "bg-slate-200"
+                                                    )}
+                                                    onClick={() => setEnableFlex(!enableFlex)}
+                                                >
+                                                    <div className={cn(
+                                                        "w-4 h-4 bg-white rounded-full shadow-sm transition-transform duration-300",
+                                                        enableFlex ? "translate-x-6" : "translate-x-0"
+                                                    )} />
+                                                </div>
+                                            </div>
+                                        </div>
+                                    )}
+
                                     <Label className="text-sm font-bold uppercase tracking-wider text-slate-700">Passo 1: Título do Anúncio</Label>
                                     <div className="space-y-1">
                                         <div className="flex justify-between items-center">
@@ -690,8 +781,8 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                 onClick={() => setScratchData({ ...scratchData, listing_type_id: "gold_special" })}
                                                 className={cn(
                                                     "p-3 rounded-xl border-2 transition-all flex flex-col gap-1 text-left",
-                                                    scratchData.listing_type_id === "gold_special" 
-                                                        ? "border-primary bg-primary/5 ring-4 ring-primary/10" 
+                                                    scratchData.listing_type_id === "gold_special"
+                                                        ? "border-primary bg-primary/5 ring-4 ring-primary/10"
                                                         : "border-white bg-white hover:border-slate-200"
                                                 )}
                                             >
@@ -702,8 +793,8 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                 onClick={() => setScratchData({ ...scratchData, listing_type_id: "gold_pro" })}
                                                 className={cn(
                                                     "p-3 rounded-xl border-2 transition-all flex flex-col gap-1 text-left",
-                                                    scratchData.listing_type_id === "gold_pro" 
-                                                        ? "border-primary bg-primary/5 ring-4 ring-primary/10" 
+                                                    scratchData.listing_type_id === "gold_pro"
+                                                        ? "border-primary bg-primary/5 ring-4 ring-primary/10"
                                                         : "border-white bg-white hover:border-slate-200"
                                                 )}
                                             >
@@ -741,7 +832,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
 
                                     {/* Breadcrumb */}
                                     <div className="flex flex-wrap items-center gap-2 p-3 bg-slate-50 rounded-2xl border border-slate-100">
-                                        <button 
+                                        <button
                                             onClick={loadRootCategories}
                                             className={cn("text-xs font-bold transition-colors", categoryPath.length === 0 ? "text-slate-400" : "text-primary hover:underline")}
                                         >
@@ -795,8 +886,8 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
 
                                     <div className="flex gap-2 pt-2">
                                         <Button variant="ghost" onClick={() => setCreationStep(1)} className="h-14 rounded-2xl font-bold px-8">Voltar</Button>
-                                        <Button 
-                                            className="flex-1 h-14 rounded-2xl font-black bg-slate-900 text-white shadow-lg shadow-slate-900/10 active:scale-[0.98] transition-all" 
+                                        <Button
+                                            className="flex-1 h-14 rounded-2xl font-black bg-slate-900 text-white shadow-lg shadow-slate-900/10 active:scale-[0.98] transition-all"
                                             disabled={!scratchData.category_id || (currentCategoryDetails?.children_categories?.length > 0) || isLoadingCategoriesList || loadingStepData}
                                             onClick={async () => {
                                                 setLoadingStepData(true);
@@ -894,7 +985,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                             const required = visible.filter(a => checkTag(a, 'required'));
                                             const optional = visible.filter(a => !checkTag(a, 'required'));
                                             const allVisible = [...required, ...optional];
-                                            
+
                                             // Validação para habilitar o botão de Próximo
                                             const isComplete = required.every(attr => {
                                                 const val = manualAttributes[attr.id];
@@ -917,8 +1008,9 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                         placeholder={`Selecione o(a) ${attr.name.toLowerCase()}...`}
                                                         values={attr.values}
                                                         isMulti={checkTag(attr, 'multivalued')}
+                                                        attributeId={attr.id}
                                                         value={
-                                                            checkTag(attr, 'multivalued') 
+                                                            checkTag(attr, 'multivalued')
                                                                 ? (manualAttributes[attr.id] || []).map((v: any) => v.value_name)
                                                                 : (manualAttributes[attr.id]?.value_name || "")
                                                         }
@@ -972,13 +1064,24 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                         )}
                                                     </div>
                                                 ) : (
-                                                    <Input
-                                                        type={attr.value_type === 'number' ? 'number' : 'text'}
-                                                        className="h-10 text-xs rounded-xl bg-white mt-1 font-bold"
-                                                        value={manualAttributes[attr.id]?.value_name || ""}
-                                                        onChange={e => setManualAttributes({ ...manualAttributes, [attr.id]: { value_name: e.target.value } })}
-                                                        placeholder={`Digite ${attr.name.toLowerCase()}...`}
-                                                    />
+                                                    <div className="relative">
+                                                        <Input
+                                                            type={attr.value_type === 'number' ? 'number' : 'text'}
+                                                            className="h-10 text-xs rounded-xl bg-white mt-1 font-bold pr-10"
+                                                            value={manualAttributes[attr.id]?.value_name || ""}
+                                                            onChange={e => setManualAttributes({ ...manualAttributes, [attr.id]: { value_name: e.target.value } })}
+                                                            placeholder={`Digite ${attr.name.toLowerCase()}...`}
+                                                        />
+                                                        {attr.id !== 'BRAND' && attr.id !== 'MODEL' && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setManualAttributes({ ...manualAttributes, [attr.id]: { value_name: "Não se aplica" } })}
+                                                                className="absolute right-3 top-1/2 -translate-y-1/2 text-[9px] font-black text-primary hover:underline uppercase tracking-tighter"
+                                                            >
+                                                                N/A
+                                                            </button>
+                                                        )}
+                                                    </div>
                                                 )}
                                             </div>
                                         ))}
@@ -1687,6 +1790,59 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                         </>
                                     )}
 
+                                    {/* FLEX E GARANTIA (CONFIGURAÇÕES GLOBAIS) */}
+                                    <div className="mt-10 p-8 bg-slate-50 border border-slate-200 rounded-[32px] space-y-8">
+                                        <div className="flex items-center gap-3">
+                                            <div className="h-10 w-10 bg-blue-100 rounded-xl flex items-center justify-center text-blue-600">
+                                                <Zap className="h-5 w-5" />
+                                            </div>
+                                            <h4 className="text-sm font-black text-slate-800 uppercase tracking-wider">Configurações de Envio e Garantia</h4>
+                                        </div>
+
+                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                                            {/* Garantia (Tipo) */}
+                                            <div className="space-y-2">
+                                                <Label className="text-[10px] font-black uppercase text-slate-500 ml-1">Tipo de Garantia</Label>
+                                                <select
+                                                    value={warrantyType}
+                                                    onChange={(e) => setWarrantyType(e.target.value)}
+                                                    className="w-full h-11 px-4 rounded-xl border border-slate-200 bg-white font-bold text-xs outline-none focus:ring-2 focus:ring-primary/20"
+                                                >
+                                                    <option value="Garantia do vendedor">Garantia do vendedor</option>
+                                                    <option value="Garantia de fábrica">Garantia de fábrica</option>
+                                                    <option value="Sem garantia">Sem garantia</option>
+                                                </select>
+                                            </div>
+
+                                            {warrantyType !== "Sem garantia" && (
+                                                <div className="md:col-span-2 grid grid-cols-2 gap-4 animate-in fade-in duration-300">
+                                                    <div className="space-y-2">
+                                                        <Label className="text-[10px] font-black uppercase text-slate-500 ml-1">Tempo de Garantia</Label>
+                                                        <Input
+                                                            type="number"
+                                                            placeholder="Ex: 90"
+                                                            value={warrantyValue}
+                                                            onChange={(e) => setWarrantyValue(e.target.value)}
+                                                            className="h-11 rounded-xl border-slate-200 font-black text-sm"
+                                                        />
+                                                    </div>
+                                                    <div className="space-y-2">
+                                                        <Label className="text-[10px] font-black uppercase text-slate-500 ml-1">Unidade</Label>
+                                                        <select
+                                                            value={warrantyUnit}
+                                                            onChange={(e) => setWarrantyUnit(e.target.value)}
+                                                            className="w-full h-11 px-4 rounded-xl border border-slate-200 bg-white font-bold text-xs outline-none focus:ring-2 focus:ring-primary/20"
+                                                        >
+                                                            <option value="dias">dias</option>
+                                                            <option value="meses">meses</option>
+                                                            <option value="anos">anos</option>
+                                                        </select>
+                                                    </div>
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
+
                                     {/* Descrição Global (Fora do ternary para aparecer sempre no Passo 6) */}
                                     <div className="space-y-2 mt-8 pt-6 border-t border-slate-100">
                                         <div className="flex items-center gap-2 mb-1">
@@ -1714,7 +1870,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                     <p className="text-xs text-slate-500 font-medium">Domine o mercado criando variações estratégicas do seu anúncio.</p>
                                                 </div>
                                             </div>
-                                            
+
                                             <div className="flex items-center gap-1 bg-slate-100/80 p-1.5 rounded-[20px] border border-slate-200/50">
                                                 {[1, 2, 3, 5, 10].map(q => (
                                                     <button
@@ -1723,8 +1879,8 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                         onClick={() => handleSetBatchQuantity(q)}
                                                         className={cn(
                                                             "px-5 py-2.5 rounded-2xl text-xs font-black transition-all duration-300",
-                                                            batchQuantity === q 
-                                                                ? "bg-white text-primary shadow-[0_4px_12px_-2px_rgba(0,0,0,0.08)] scale-105" 
+                                                            batchQuantity === q
+                                                                ? "bg-white text-primary shadow-[0_4px_12px_-2px_rgba(0,0,0,0.08)] scale-105"
                                                                 : "text-slate-400 hover:text-slate-600 hover:bg-white/50"
                                                         )}
                                                     >
@@ -1739,7 +1895,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                 {Array.from({ length: batchQuantity - 1 }).map((_, idx) => (
                                                     <div key={idx} className="group relative bg-white border border-slate-200 rounded-[32px] p-8 shadow-sm hover:shadow-xl hover:border-primary/20 transition-all duration-500 overflow-hidden">
                                                         <div className="absolute left-0 top-0 bottom-0 w-1.5 bg-slate-100 group-hover:bg-primary transition-colors" />
-                                                        
+
                                                         <div className="flex items-center justify-between mb-8">
                                                             <div className="flex items-center gap-3">
                                                                 <span className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-900 text-white text-[10px] font-black shadow-lg">
@@ -1831,14 +1987,14 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                         {creationStep === 6 && (
                             <div className="flex-1 flex gap-2">
                                 <Button
-                                    disabled={isDuplicating || !scratchData.title || !scratchData.price}
+                                    disabled={isSubmitting || !scratchData.title || !scratchData.price}
                                     onClick={async () => {
-                                        setIsDuplicating(true);
+                                        setIsSubmitting(true);
                                         try {
                                             const globalAttributes = Object.entries(manualAttributes)
                                                 .flatMap(([id, val]: [string, any]) => {
                                                     const attr = categoryAttributes.find(a => a.id === id);
-                                                    
+
                                                     // Se for array (multi-valorado)
                                                     if (Array.isArray(val)) {
                                                         return val.map(v => ({
@@ -1854,9 +2010,29 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                         let unit = val.value_unit || attr?.default_unit || (id.includes('WEIGHT') ? 'g' : 'cm');
                                                         return [{ id, value_name: `${num} ${unit}` }];
                                                     }
+
                                                     if (!val.value_id && !val.value_name) return [];
                                                     return [{ id, value_id: val.value_id ? String(val.value_id) : undefined, value_name: val.value_name }];
                                                 });
+
+                                            // Montar sale_terms
+                                            const saleTerms = [];
+                                            if (warrantyType !== "Sem garantia") {
+                                                saleTerms.push({ id: "WARRANTY_TYPE", value_name: warrantyType });
+                                                if (warrantyValue) {
+                                                    saleTerms.push({ id: "WARRANTY_TIME", value_name: `${warrantyValue} ${warrantyUnit}` });
+                                                }
+                                            }
+
+                                            // Montar shipping
+                                            const shipping: any = {
+                                                mode: "me2",
+                                                local_pick_up: false,
+                                                free_shipping: false
+                                            };
+                                            if (enableFlex) {
+                                                shipping.tags = ["self_service_onboarding"]; // Tag para Flex
+                                            }
 
                                             const payloadData: any = {
                                                 family_name: scratchData.title,
@@ -1866,6 +2042,8 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                 currency_id: "BRL",
                                                 listing_type_id: scratchData.listing_type_id,
                                                 description_text: scratchData.description,
+                                                sale_terms: saleTerms,
+                                                shipping: shipping
                                             };
 
                                             if (!hasVariations) {
@@ -1956,7 +2134,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                             const resp = await apiPost('/api/ml/listings/create-zero', payload);
                                             if (resp.success) {
                                                 const allSuccess = Array.isArray(resp.results) ? resp.results.every((r: any) => r.success !== false) : true;
-                                                
+
                                                 if (allSuccess) {
                                                     toast({
                                                         title: "Publicado!",
@@ -1985,17 +2163,17 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                                 const err = r.error;
                                                                 if (!err) return null;
                                                                 if (typeof err === 'string') return err;
-                                                                
+
                                                                 // Procura por 'cause' em vários níveis (err.cause, err.error.cause, err.details.cause, etc)
                                                                 const causeArr = err.cause || err.error?.cause || err.details?.cause || err.details;
-                                                                
+
                                                                 if (Array.isArray(causeArr)) {
                                                                     const msgs = causeArr
                                                                         .map((c: any) => c.message || c.error || (typeof c === 'string' ? c : null))
                                                                         .filter(Boolean);
                                                                     if (msgs.length > 0) return msgs.join(' | ');
                                                                 }
-                                                                
+
                                                                 return err.message || err.details?.message || (typeof err.error === 'string' ? err.error : null) || "Erro desconhecido";
                                                             })()
                                                         });
@@ -2014,15 +2192,15 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                         } catch (e: any) {
                                             const errorData = e.data;
                                             let errorMessage = e.message;
-                                            
+
                                             // Tenta extrair causas de vários níveis possíveis
                                             const rawCause = errorData?.cause || errorData?.error?.cause || errorData?.details?.cause || errorData?.details;
-                                            
+
                                             if (Array.isArray(rawCause)) {
                                                 const messages = rawCause
                                                     .map((c: any) => c.message || c.error || (typeof c === 'string' ? c : null))
                                                     .filter(Boolean);
-                                                
+
                                                 if (messages.length > 0) {
                                                     // Remove duplicados e junta
                                                     errorMessage = Array.from(new Set(messages)).join(' | ');
@@ -2030,20 +2208,20 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                             } else if (errorData?.details?.message || errorData?.message || errorData?.error) {
                                                 errorMessage = errorData.details?.message || errorData.message || (typeof errorData.error === 'string' ? errorData.error : errorMessage);
                                             }
-                                            
-                                            toast({ 
-                                                title: "Erro na Publicação", 
-                                                description: errorMessage, 
+
+                                            toast({
+                                                title: "Erro na Publicação",
+                                                description: errorMessage,
                                                 variant: "destructive",
                                                 duration: 10000 // Aumentado para dar tempo de ler múltiplos erros
                                             });
                                         } finally {
-                                            setIsDuplicating(false);
+                                            setIsSubmitting(false);
                                         }
                                     }}
                                     className="flex-1 bg-slate-900 text-white font-black rounded-2xl h-16 text-lg shadow-xl active:scale-95 hover:bg-slate-800 transition-all w-full font-sans"
                                 >
-                                    {isDuplicating ? <Loader2 className="h-6 w-6 animate-spin" /> : "FINALIZAR E PUBLICAR AGORA"}
+                                    {isSubmitting ? <Loader2 className="h-6 w-6 animate-spin" /> : "FINALIZAR E PUBLICAR AGORA"}
                                 </Button>
                             </div>
                         )}
@@ -2347,18 +2525,18 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                     </div>
 
                     <DialogFooter className="p-6 border-t bg-slate-50/50 flex flex-col gap-2">
-                        <Button 
+                        <Button
                             onClick={() => {
                                 setSuccessDialogOpen(false);
                                 onOpenChange(false);
-                            }} 
+                            }}
                             className="w-full h-12 rounded-2xl font-black bg-slate-900 text-white shadow-lg active:scale-95 transition-all"
                         >
                             FECHAR E VOLTAR AO PAINEL
                         </Button>
-                        <Button 
-                            variant="ghost" 
-                            onClick={() => setSuccessDialogOpen(false)} 
+                        <Button
+                            variant="ghost"
+                            onClick={() => setSuccessDialogOpen(false)}
                             className="w-full h-12 rounded-2xl font-bold text-slate-500"
                         >
                             VOLTAR E REVISAR ANÚNCIO

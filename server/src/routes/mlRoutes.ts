@@ -102,6 +102,7 @@ router.post("/prices/recalculate-all", (req, res) => priceController.recalculate
 
 // Rotas de Contas
 router.get("/accounts", refreshLimiter, (req, res) => accountController.getAllAccounts(req as AuthenticatedRequest, res));
+router.get("/accounts/:owner_id/shipping-modes", (req, res) => accountController.getShippingModes(req as AuthenticatedRequest, res));
 router.post("/disconnect", (req, res) => accountController.disconnectAccount(req as AuthenticatedRequest, res));
 
 export default router;

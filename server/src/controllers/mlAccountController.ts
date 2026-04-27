@@ -1,6 +1,8 @@
 import { Response } from "express";
 import { AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { supabase } from "../config/supabase";
+import { MLTokenService } from "../services/mlTokenService";
+import axios from "axios";
 
 export class MLAccountController {
 
@@ -192,6 +194,45 @@ export class MLAccountController {
         } catch (error: unknown) {
             console.error("Erro ao desconectar conta ML:", error);
             return res.status(500).json({ error: "Erro interno ao desconectar conta" });
+        }
+    }
+
+    /**
+     * GET /api/ml/accounts/:owner_id/shipping-modes
+     * Consulta os modos de envio disponíveis para uma conta ML.
+     */
+    async getShippingModes(req: AuthenticatedRequest, res: Response) {
+        try {
+            const { owner_id } = req.params;
+            const userId = req.user!.id;
+
+            if (!owner_id) {
+                return res.status(400).json({ error: "owner_id é obrigatório" });
+            }
+
+            // Validar acesso (simplificado: admin ou o próprio dono)
+            // Para criação de anúncio, o usuário logado precisa ter acesso a este owner_id
+            const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken(userId, owner_id);
+
+            const response = await axios.get(`https://api.mercadolibre.com/flex/sites/MLB/users/${mlUserId}/subscriptions/v1`, {
+                headers: { Authorization: `Bearer ${accessToken}` }
+            }).catch(err => {
+                if (err.response?.status === 404) {
+                    return { data: { status: 'not_found', mode: 'FLEX' } };
+                }
+                throw err;
+            });
+
+            const data = Array.isArray(response.data) ? response.data[0] : response.data;
+
+            return res.json({
+                mode: data?.mode || 'FLEX',
+                status: data?.status || 'not_found'
+            });
+
+        } catch (error: any) {
+            console.error("[ShippingModes] Erro ao buscar modos de envio:", error?.response?.data || error?.message);
+            return res.status(500).json({ error: "Falha ao consultar modos de envio do Mercado Livre" });
         }
     }
 }
