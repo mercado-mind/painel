@@ -942,9 +942,11 @@ export function AnunciosPromocoes({
                     <Button variant="ghost" size="icon"><MoreVertical className="h-4 w-4" /></Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
-                    <DropdownMenuItem onClick={() => openDuplicateDialog(item)}>
-                      <Copy className="mr-2 h-4 w-4" /> Duplicar
-                    </DropdownMenuItem>
+                    {role === "funcionario" && (
+                      <DropdownMenuItem onClick={() => openDuplicateDialog(item)}>
+                        <Copy className="mr-2 h-4 w-4" /> Duplicar
+                      </DropdownMenuItem>
+                    )}
                     <DropdownMenuItem onClick={() => setPauseDialogItem({ id: item.id, title: item.title, currentStatus: item.status })}>
                       {item.status === "paused" ? <Play className="mr-2 h-4 w-4" /> : <Pause className="mr-2 h-4 w-4" />}
                       {item.status === "paused" ? "Ativar" : "Pausar"}

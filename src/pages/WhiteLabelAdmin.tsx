@@ -80,6 +80,7 @@ import {
 } from "@/components/ui/select";
 import { WhiteLabelTaskDetailsDialog } from "@/components/WhiteLabelTaskDetailsDialog";
 import { useWhiteLabelTasks } from "@/hooks/useWhiteLabelTasks";
+import { useSyncStatus } from "@/hooks/useSyncStatus";
 import { ChevronRight, Info } from "lucide-react";
 import { WhiteLabelFormBuilder } from "@/components/WhiteLabelFormBuilder";
 import {
@@ -107,11 +108,14 @@ export default function WhiteLabelAdmin() {
   const { tasks: wlTasks, isLoading: wlLoading, updateStatus } = useWhiteLabelTasks();
 
   // Data for Ads and Metrics
-  const { selectedOwnerId, setSelectedAccount } = useAccountSelection();
+  const { selectedOwnerId, selectedMLUserId, setSelectedAccount } = useAccountSelection();
   const { data: accountsData, isLoading: accountsLoading } = useMLAccounts();
   const [listings, setListings] = useState<any[]>([]);
   const [pricingData, setPricingData] = useState<Record<string, any>>({});
   const [loadingAds, setLoadingAds] = useState(false);
+  
+  const { data: syncStatus } = useSyncStatus(selectedOwnerId, selectedMLUserId, true);
+  const isCurrentlySyncing = loadingAds || syncStatus?.status === 'syncing';
 
   const [myClients, setMyClients] = useState<any[]>([]);
 
@@ -144,9 +148,41 @@ export default function WhiteLabelAdmin() {
   // Criação de Anúncios Unificada
   const [createAdDialogOpen, setCreateAdDialogOpen] = useState(false);
   const [itemToDuplicateId, setItemToDuplicateId] = useState<string | null>(null);
+  const [isActionLoading, setIsActionLoading] = useState(false);
 
   const handleDuplicate = (itemId: string) => {
+    if (!selectedOwnerId) {
+        toast({ title: "Atenção", description: "Selecione uma conta primeiro.", variant: "destructive" });
+        return;
+    }
     setItemToDuplicateId(itemId);
+    setCreateAdDialogOpen(true);
+  };
+
+  const handleManualSync = async () => {
+    if (!selectedOwnerId) {
+        toast({ title: "Atenção", description: "Selecione uma conta no menu lateral.", variant: "destructive" });
+        return;
+    }
+    
+    setIsActionLoading(true);
+    try {
+        await loadAds(true);
+        toast({ title: "Sincronização iniciada", description: "A varredura de anúncios começou." });
+    } catch (err: any) {
+        console.error("Erro ao sincronizar:", err);
+        toast({ title: "Erro na sincronização", description: err.message || "Tente novamente.", variant: "destructive" });
+    } finally {
+        setIsActionLoading(false);
+    }
+  };
+
+  const handleOpenCreateAd = () => {
+    if (!selectedOwnerId) {
+        toast({ title: "Atenção", description: "Selecione uma conta no menu lateral.", variant: "destructive" });
+        return;
+    }
+    setItemToDuplicateId(null);
     setCreateAdDialogOpen(true);
   };
 
@@ -231,8 +267,13 @@ export default function WhiteLabelAdmin() {
       pricingRes.results?.forEach((p: any) => pMap[p.item_id] = p);
       setPricingData(pMap);
 
-    } catch (e) {
+    } catch (e: any) {
       console.error("Erro ao buscar anúncios:", e);
+      toast({ 
+        title: "Erro ao carregar anúncios", 
+        description: e.message || "Verifique sua conexão.", 
+        variant: "destructive" 
+      });
       setListings([]);
     } finally {
       setLoadingAds(false);
@@ -766,13 +807,11 @@ export default function WhiteLabelAdmin() {
               title="Central de Anúncios"
               actions={
                 <div className="flex items-center gap-2">
-                  {(role === "aluno_white_label" || role === "funcionario") && (
+                  {role === "funcionario" && (
                     <Button
                       className="bg-primary hover:bg-primary-dark text-white font-bold h-9 px-4 gap-2 shadow-sm transition-all active:scale-95"
-                      onClick={() => {
-                        console.log("Opening Ad Dialog...");
-                        setCreateAdDialogOpen(true);
-                      }}
+                      onClick={handleOpenCreateAd}
+                      disabled={isActionLoading || isCurrentlySyncing}
                     >
                       <Plus className="h-4 w-4" />
                       <span className="hidden sm:inline">Criar Anúncio</span>
@@ -781,16 +820,16 @@ export default function WhiteLabelAdmin() {
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => loadAds(true)}
-                    disabled={loadingAds}
+                    onClick={handleManualSync}
+                    disabled={isActionLoading || isCurrentlySyncing}
                     className="font-bold h-9 bg-white border-slate-200 text-slate-700 hover:bg-slate-50 px-4 gap-2 transition-all shadow-sm"
                   >
-                    {loadingAds ? (
+                    {(isActionLoading || isCurrentlySyncing) ? (
                       <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
                     ) : (
                       <RefreshCw className="h-4 w-4" />
                     )}
-                    <span>{loadingAds ? "Sincronizando..." : "Sincronizar"}</span>
+                    <span>{(isActionLoading || isCurrentlySyncing) ? "Sincronizando..." : "Sincronizar"}</span>
                   </Button>
                 </div>
               }
@@ -809,7 +848,7 @@ export default function WhiteLabelAdmin() {
                   selectedOwnerId={selectedOwnerId}
                   onRefresh={() => loadAds(true)}
                   pricingData={pricingData}
-                  role="funcionario"
+                  role={role}
                   onDuplicate={handleDuplicate}
                 />
               )}

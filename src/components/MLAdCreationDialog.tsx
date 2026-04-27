@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
@@ -43,18 +43,30 @@ function AttributeSelect({
 }) {
     const [open, setOpen] = useState(false);
     const [search, setSearch] = useState("");
+    const containerRef = useRef<HTMLDivElement>(null);
 
     const selectedValues = isMulti ? (Array.isArray(value) ? value : [value].filter(Boolean)) : [value].filter(Boolean);
     const filteredValues = values.filter(v => String(v.name).toLowerCase().includes(search.toLowerCase()));
 
+    // Fechar ao clicar fora sem setTimeout bugado
+    useEffect(() => {
+        function handleClickOutside(event: MouseEvent) {
+            if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+                setOpen(false);
+            }
+        }
+        document.addEventListener("mousedown", handleClickOutside);
+        return () => document.removeEventListener("mousedown", handleClickOutside);
+    }, []);
+
     return (
-        <div className={cn("space-y-1 relative group", className)}>
-            {label && <Label className="text-[10px] font-black uppercase text-slate-500">{label}</Label>}
+        <div ref={containerRef} className={cn("space-y-1.5 relative group", className)}>
+            {label && <Label className="text-[10px] font-black uppercase tracking-wider text-slate-500 ml-1">{label}</Label>}
             <div className="relative">
                 <Input
                     className={cn(
-                        "h-10 text-xs rounded-xl bg-white border border-slate-200 font-bold px-3 transition-all pr-10",
-                        open ? "ring-2 ring-primary/20 border-primary/50 shadow-md" : "hover:border-slate-300 shadow-sm"
+                        "h-11 text-sm rounded-2xl bg-white border-slate-200 font-bold px-4 transition-all pr-10 shadow-sm focus:ring-4 focus:ring-primary/10",
+                        open ? "border-primary shadow-md" : "hover:border-slate-300"
                     )}
                     placeholder={placeholder || "Selecione..."}
                     value={open ? search : (isMulti ? (selectedValues.length > 0 ? `${selectedValues.length} selecionados` : "") : (selectedValues[0] || ""))}
@@ -67,50 +79,64 @@ function AttributeSelect({
                         setSearch(val);
                         if (!isMulti) onChange(val);
                     }}
-                    onBlur={() => {
-                        setTimeout(() => setOpen(false), 200);
-                    }}
                     onKeyDown={(e) => {
-                        if (e.key === 'Enter') setOpen(false);
-                    }}
+                        if (e.key === 'Enter') {
+                            if (search && !isMulti) {
+                                onChange(search);
+                                setOpen(false);
+                            }
+                        }
+                    } }
                 />
-                <div className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 group-hover:text-primary transition-colors pointer-events-none">
-                    <ChevronDown className={cn("h-3.5 w-3.5 transition-transform duration-200", open && "rotate-180")} />
+                <div className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 group-hover:text-primary transition-colors pointer-events-none">
+                    <ChevronDown className={cn("h-4 w-4 transition-transform duration-300", open && "rotate-180")} />
                 </div>
 
                 {open && (
-                    <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-2xl z-[100] max-h-60 overflow-y-auto custom-scrollbar p-1 animate-in fade-in zoom-in-95 duration-200">
-                        {filteredValues.map((v: any) => {
-                            const isSelected = selectedValues.includes(v.name);
-                            return (
-                                <div
-                                    key={v.id}
-                                    onClick={() => {
-                                        if (isMulti) {
-                                            const next = isSelected
-                                                ? selectedValues.filter(x => x !== v.name)
-                                                : [...selectedValues, v.name];
-                                            onChange(next);
-                                        } else {
-                                            onChange(v.name);
-                                            setSearch(v.name);
-                                            setOpen(false);
-                                        }
+                    <div className="absolute left-0 right-0 top-[calc(100%+6px)] bg-white border border-slate-100 rounded-2xl shadow-[0_10px_40px_-10px_rgba(0,0,0,0.1)] z-[100] max-h-64 overflow-y-auto custom-scrollbar p-1.5 animate-in fade-in zoom-in-95 duration-200">
+                        {filteredValues.length > 0 ? (
+                            filteredValues.map((v: any) => {
+                                const isSelected = selectedValues.includes(v.name);
+                                return (
+                                    <div
+                                        key={v.id}
+                                        onMouseDown={(e) => {
+                                            e.preventDefault(); // Impede o blur do input
+                                            if (isMulti) {
+                                                const next = isSelected
+                                                    ? selectedValues.filter(x => x !== v.name)
+                                                    : [...selectedValues, v.name];
+                                                onChange(next);
+                                            } else {
+                                                onChange(v.name);
+                                                setSearch(v.name);
+                                                setOpen(false);
+                                            }
+                                        }}
+                                        className={cn(
+                                            "px-4 py-3 text-xs font-bold flex items-center justify-between cursor-pointer rounded-xl mb-1 transition-all",
+                                            isSelected ? "bg-primary text-white shadow-md shadow-primary/20" : "text-slate-600 hover:bg-slate-50 hover:text-primary"
+                                        )}
+                                    >
+                                        <span>{v.name}</span>
+                                        {isSelected && <CheckCircle2 className="h-4 w-4" />}
+                                    </div>
+                                );
+                            })
+                        ) : (
+                            search && (
+                                <div 
+                                    onMouseDown={(e) => {
+                                        e.preventDefault();
+                                        onChange(search);
+                                        setOpen(false);
                                     }}
-                                    className={cn(
-                                        "px-3 py-2 text-[11px] font-bold flex items-center justify-between cursor-pointer rounded-lg mb-0.5 transition-all",
-                                        isSelected ? "bg-primary/10 text-primary" : "text-slate-600 hover:bg-slate-100 hover:text-primary"
-                                    )}
+                                    className="px-4 py-4 text-xs font-black text-primary bg-primary/5 cursor-pointer rounded-xl flex items-center gap-3 border border-dashed border-primary/30 hover:bg-primary/10 transition-all"
                                 >
-                                    <span>{v.name}</span>
-                                    {isSelected && <CheckCircle2 className="h-3.5 w-3.5" />}
+                                    <Plus className="h-4 w-4" />
+                                    <span>Usar "{search}" como valor manual</span>
                                 </div>
-                            );
-                        })}
-                        {filteredValues.length === 0 && search && (
-                            <div className="px-3 py-2 text-[10px] text-slate-400 italic">
-                                Usando valor manual: "{search}"
-                            </div>
+                            )
                         )}
                     </div>
                 )}
@@ -590,7 +616,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
         if (q > 1) {
             const newDups = [...duplicationsData];
             for (let i = 0; i < q - 1; i++) {
-                if (!newDups[i].title) newDups[i].title = scratchData.title;
+                if (!newDups[i].title) newDups[i].title = scratchData.title.slice(0, 60);
                 if (!newDups[i].sku) {
                     newDups[i].sku = scratchData.sku || (variationsCards[0]?.sizes[0]?.sku || "");
                 }
@@ -602,7 +628,10 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
     return (
         <>
             <Dialog open={open} onOpenChange={onOpenChange}>
-                <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl">
+                <DialogContent className={cn(
+                    "max-h-[90vh] overflow-y-auto rounded-3xl transition-all duration-500",
+                    creationStep >= 5 ? "max-w-5xl" : "max-w-2xl"
+                )}>
                     <DialogHeader className="border-b pb-4 mb-4">
                         <DialogTitle className="flex items-center gap-2 text-xl font-black text-slate-900">
                             Criar anúncio
@@ -989,7 +1018,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
 
                                 return (
                                     <div className="space-y-4 animate-in fade-in slide-in-from-right-4">
-                                        <Label className="text-sm font-bold uppercase tracking-wider text-slate-700">Passo 5: Guia de Tamanhos</Label>
+                                        <Label className="text-base font-black uppercase tracking-widest text-slate-900">Passo 5: Guia de Tamanhos</Label>
 
                                         <div className="relative">
                                             {loadingStepData && (
@@ -1119,7 +1148,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                         <div className="space-y-8">
                                             <div className="flex items-center justify-between">
                                                 <div className="space-y-1">
-                                                    <Label className="text-sm font-bold uppercase tracking-wider text-slate-700">Passo 6: Variações (Cores e Tamanhos)</Label>
+                                                    <Label className="text-base font-black uppercase tracking-widest text-slate-900">Passo 6: Variações (Cores e Tamanhos)</Label>
                                                     <p className="text-[10px] text-slate-500 font-medium">Crie grupos para cada cor ou estampa. Dentro deles, adicione os tamanhos disponíveis.</p>
                                                 </div>
                                                 <Button
@@ -1440,7 +1469,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                     ) : (
                                         <>
                                             <div className="space-y-4">
-                                                <Label className="text-sm font-bold uppercase tracking-wider text-slate-700">Passo 6: Imagens</Label>
+                                                <Label className="text-base font-black uppercase tracking-widest text-slate-900">Passo 6: Imagens</Label>
                                                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                                                     {scratchData.images.map((img, idx) => (
                                                         <div
@@ -1635,11 +1664,11 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                     {/* Descrição Global (Fora do ternary para aparecer sempre no Passo 6) */}
                                     <div className="space-y-2 mt-8 pt-6 border-t border-slate-100">
                                         <div className="flex items-center gap-2 mb-1">
-                                            <Label className="text-[10px] font-black uppercase text-slate-500 tracking-wider">Descrição Textual do Produto</Label>
+                                            <Label className="text-xs font-black uppercase text-slate-700 tracking-widest">Descrição Textual do Produto</Label>
                                             <span className="text-[8px] bg-slate-100 text-slate-400 px-1.5 py-0.5 rounded-full font-bold">ÚNICA PARA TODAS</span>
                                         </div>
                                         <textarea
-                                            rows={6}
+                                            rows={10}
                                             value={scratchData.description}
                                             onChange={(e) => setScratchData({ ...scratchData, description: e.target.value })}
                                             className="w-full p-4 rounded-2xl border border-slate-200 text-xs font-semibold focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all bg-slate-50/30"
@@ -1648,26 +1677,29 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                     </div>
 
                                     {/* ESCALAMENTO PROFISSIONAL (LONG TAIL) */}
-                                    <div className="mt-10 pt-8 border-t-2 border-dashed border-slate-100">
-                                        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
-                                            <div className="flex items-center gap-3">
-                                                <div className="p-2.5 bg-primary/10 rounded-xl text-primary">
-                                                    <Copy className="h-5 w-5" />
+                                    <div className="mt-12 pt-10 border-t border-slate-100">
+                                        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 mb-10">
+                                            <div className="flex items-center gap-4">
+                                                <div className="h-14 w-14 bg-primary/10 rounded-2xl flex items-center justify-center text-primary shadow-inner">
+                                                    <Copy className="h-7 w-7" />
                                                 </div>
                                                 <div>
-                                                    <h4 className="text-sm font-black text-slate-800 uppercase tracking-tight">Escalamento Profissional (Long Tail)</h4>
-                                                    <p className="text-[10px] text-slate-500 font-bold">Domine a primeira página criando cópias estratégicas deste anúncio.</p>
+                                                    <h4 className="text-lg font-black text-slate-900 tracking-tight leading-none mb-1">Escalamento Profissional</h4>
+                                                    <p className="text-xs text-slate-500 font-medium">Domine o mercado criando variações estratégicas do seu anúncio.</p>
                                                 </div>
                                             </div>
-                                            <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-2xl w-fit">
+                                            
+                                            <div className="flex items-center gap-1 bg-slate-100/80 p-1.5 rounded-[20px] border border-slate-200/50">
                                                 {[1, 2, 3, 5, 10].map(q => (
                                                     <button
                                                         key={q}
                                                         type="button"
                                                         onClick={() => handleSetBatchQuantity(q)}
                                                         className={cn(
-                                                            "px-4 py-2 rounded-xl text-[10px] font-black transition-all",
-                                                            batchQuantity === q ? "bg-white text-primary shadow-sm" : "text-slate-400 hover:text-slate-600"
+                                                            "px-5 py-2.5 rounded-2xl text-xs font-black transition-all duration-300",
+                                                            batchQuantity === q 
+                                                                ? "bg-white text-primary shadow-[0_4px_12px_-2px_rgba(0,0,0,0.08)] scale-105" 
+                                                                : "text-slate-400 hover:text-slate-600 hover:bg-white/50"
                                                         )}
                                                     >
                                                         {q === 1 ? 'Nenhum' : `${q} Anúncios`}
@@ -1677,33 +1709,48 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                         </div>
 
                                         {batchQuantity > 1 && (
-                                            <div className="space-y-4 animate-in fade-in slide-in-from-bottom-3 duration-500">
+                                            <div className="grid grid-cols-1 gap-6 animate-in fade-in slide-in-from-bottom-4 duration-700">
                                                 {Array.from({ length: batchQuantity - 1 }).map((_, idx) => (
-                                                    <div key={idx} className="p-5 bg-white border border-slate-200 rounded-3xl shadow-sm space-y-4 relative overflow-hidden group hover:border-primary/30 transition-all">
-                                                        <div className="absolute top-0 left-0 w-1 h-full bg-slate-100 group-hover:bg-primary transition-colors" />
-                                                        <div className="flex items-center justify-between">
-                                                            <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Cópia Estratégica #{idx + 2}</span>
-                                                            <div className="h-5 w-5 rounded-full bg-slate-50 flex items-center justify-center text-[9px] font-black text-slate-400">
-                                                                {idx + 2}
+                                                    <div key={idx} className="group relative bg-white border border-slate-200 rounded-[32px] p-8 shadow-sm hover:shadow-xl hover:border-primary/20 transition-all duration-500 overflow-hidden">
+                                                        <div className="absolute left-0 top-0 bottom-0 w-1.5 bg-slate-100 group-hover:bg-primary transition-colors" />
+                                                        
+                                                        <div className="flex items-center justify-between mb-8">
+                                                            <div className="flex items-center gap-3">
+                                                                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-900 text-white text-[10px] font-black shadow-lg">
+                                                                    {idx + 2}
+                                                                </span>
+                                                                <span className="text-xs font-black text-slate-400 uppercase tracking-[0.2em]">Cópia Estratégica</span>
                                                             </div>
                                                         </div>
 
-                                                        <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
-                                                            <div className="md:col-span-6 space-y-1.5">
-                                                                <Label className="text-[9px] font-black text-slate-500 uppercase ml-1">Novo Título {idx + 2}</Label>
-                                                                <Input
-                                                                    value={duplicationsData[idx]?.title || ""}
-                                                                    onChange={e => {
-                                                                        const n = [...duplicationsData];
-                                                                        n[idx] = { ...n[idx], title: e.target.value };
-                                                                        setDuplicationsData(n);
-                                                                    }}
-                                                                    placeholder="Ex: Bolsa de Mão Luxo Original..."
-                                                                    className="h-11 text-xs rounded-xl font-bold border-slate-200 bg-slate-50/30 focus:bg-white transition-all"
-                                                                />
+                                                        <div className="grid grid-cols-1 xl:grid-cols-12 gap-8">
+                                                            <div className="xl:col-span-12 space-y-2">
+                                                                <Label className="text-xs font-black text-slate-500 uppercase tracking-wider ml-1">Título do Anúncio {idx + 2}</Label>
+                                                                <div className="relative">
+                                                                    <Input
+                                                                        value={duplicationsData[idx]?.title || ""}
+                                                                        maxLength={60}
+                                                                        onChange={e => {
+                                                                            const n = [...duplicationsData];
+                                                                            n[idx] = { ...n[idx], title: e.target.value.slice(0, 60) };
+                                                                            setDuplicationsData(n);
+                                                                        }}
+                                                                        placeholder={scratchData.title ? scratchData.title.slice(0, 60) : "Ex: Título chamativo..."}
+                                                                        className="h-16 text-sm rounded-2xl font-black border-slate-200 bg-slate-50/30 focus:bg-white focus:ring-4 focus:ring-primary/10 transition-all px-6"
+                                                                    />
+                                                                    <div className="absolute right-6 top-1/2 -translate-y-1/2 flex items-center gap-2">
+                                                                        <span className={cn(
+                                                                            "text-[10px] font-black px-2 py-1 rounded-md",
+                                                                            (duplicationsData[idx]?.title || "").length >= 55 ? "text-orange-500 bg-orange-50" : "text-slate-300 bg-slate-50"
+                                                                        )}>
+                                                                            {(duplicationsData[idx]?.title || "").length}/60
+                                                                        </span>
+                                                                    </div>
+                                                                </div>
                                                             </div>
-                                                            <div className="md:col-span-3 space-y-1.5">
-                                                                <Label className="text-[9px] font-black text-slate-500 uppercase ml-1">Calda Longa (Marca/Linha)</Label>
+
+                                                            <div className="xl:col-span-8 space-y-2">
+                                                                <Label className="text-[10px] font-black text-slate-400 uppercase tracking-wider ml-1">Calda Longa (Marca ou Linha)</Label>
                                                                 <Input
                                                                     value={duplicationsData[idx]?.longTail || ""}
                                                                     onChange={e => {
@@ -1711,12 +1758,13 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                                         n[idx] = { ...n[idx], longTail: e.target.value };
                                                                         setDuplicationsData(n);
                                                                     }}
-                                                                    placeholder="MODEL ou LINE"
-                                                                    className="h-11 text-xs rounded-xl font-bold border-slate-200 bg-slate-50/30 focus:bg-white transition-all"
+                                                                    placeholder="Ex: Nike Air Max / Linha Premium"
+                                                                    className="h-14 text-xs rounded-2xl font-bold border-slate-200 bg-white"
                                                                 />
                                                             </div>
-                                                            <div className="md:col-span-3 space-y-1.5">
-                                                                <Label className="text-[9px] font-black text-slate-500 uppercase ml-1">SKU Customizado</Label>
+
+                                                            <div className="xl:col-span-4 space-y-2">
+                                                                <Label className="text-[10px] font-black text-slate-400 uppercase tracking-wider ml-1">SKU Customizado</Label>
                                                                 <Input
                                                                     value={duplicationsData[idx]?.sku || ""}
                                                                     onChange={e => {
@@ -1724,8 +1772,8 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                                         n[idx] = { ...n[idx], sku: e.target.value };
                                                                         setDuplicationsData(n);
                                                                     }}
-                                                                    placeholder="SKU"
-                                                                    className="h-11 text-xs rounded-xl font-bold border-slate-200 bg-slate-50/30 focus:bg-white transition-all"
+                                                                    placeholder="SKU-PERSONALIZADO"
+                                                                    className="h-14 text-xs rounded-2xl font-bold border-slate-200 bg-white"
                                                                 />
                                                             </div>
                                                         </div>
@@ -1907,7 +1955,23 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                             permalink: r.permalink || "",
                                                             title: r.title || scratchData.title,
                                                             success: r.success !== false,
-                                                            error: r.error?.message || r.error
+                                                            error: (() => {
+                                                                const err = r.error;
+                                                                if (!err) return null;
+                                                                if (typeof err === 'string') return err;
+                                                                
+                                                                // Procura por 'cause' em vários níveis (err.cause, err.error.cause, err.details.cause, etc)
+                                                                const causeArr = err.cause || err.error?.cause || err.details?.cause || err.details;
+                                                                
+                                                                if (Array.isArray(causeArr)) {
+                                                                    const msgs = causeArr
+                                                                        .map((c: any) => c.message || c.error || (typeof c === 'string' ? c : null))
+                                                                        .filter(Boolean);
+                                                                    if (msgs.length > 0) return msgs.join(' | ');
+                                                                }
+                                                                
+                                                                return err.message || err.details?.message || (typeof err.error === 'string' ? err.error : null) || "Erro desconhecido";
+                                                            })()
                                                         });
                                                     });
                                                 } else {
@@ -1922,12 +1986,36 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                 if (onSuccess) onSuccess();
                                             }
                                         } catch (e: any) {
-                                            toast({ title: "Erro", description: e.message, variant: "destructive" });
+                                            const errorData = e.data;
+                                            let errorMessage = e.message;
+                                            
+                                            // Tenta extrair causas de vários níveis possíveis
+                                            const rawCause = errorData?.cause || errorData?.error?.cause || errorData?.details?.cause || errorData?.details;
+                                            
+                                            if (Array.isArray(rawCause)) {
+                                                const messages = rawCause
+                                                    .map((c: any) => c.message || c.error || (typeof c === 'string' ? c : null))
+                                                    .filter(Boolean);
+                                                
+                                                if (messages.length > 0) {
+                                                    // Remove duplicados e junta
+                                                    errorMessage = Array.from(new Set(messages)).join(' | ');
+                                                }
+                                            } else if (errorData?.details?.message || errorData?.message || errorData?.error) {
+                                                errorMessage = errorData.details?.message || errorData.message || (typeof errorData.error === 'string' ? errorData.error : errorMessage);
+                                            }
+                                            
+                                            toast({ 
+                                                title: "Erro na Publicação", 
+                                                description: errorMessage, 
+                                                variant: "destructive",
+                                                duration: 10000 // Aumentado para dar tempo de ler múltiplos erros
+                                            });
                                         } finally {
                                             setIsDuplicating(false);
                                         }
                                     }}
-                                    className="flex-1 bg-slate-900 text-white font-black rounded-2xl h-14 shadow-lg active:scale-95 transition-all w-full font-sans"
+                                    className="flex-1 bg-slate-900 text-white font-black rounded-2xl h-16 text-lg shadow-xl active:scale-95 hover:bg-slate-800 transition-all w-full font-sans"
                                 >
                                     {isDuplicating ? <Loader2 className="h-6 w-6 animate-spin" /> : "FINALIZAR E PUBLICAR AGORA"}
                                 </Button>
@@ -2179,7 +2267,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
 
                                 {!item.success && item.error && (
                                     <div className="p-2 bg-red-100/50 rounded-lg">
-                                        <p className="text-[10px] text-red-600 font-medium">Erro: {item.error}</p>
+                                        <p className="text-[11px] text-red-600 font-bold leading-tight">Erro: {item.error}</p>
                                     </div>
                                 )}
 

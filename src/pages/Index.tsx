@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 import { apiGet, apiPost, apiPostMultipart } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { MLAdCreationDialog } from "@/components/MLAdCreationDialog";
+import { useSyncStatus } from "@/hooks/useSyncStatus";
 
 
 const Index = () => {
@@ -24,15 +25,49 @@ const Index = () => {
     const { user, role, signOut } = useAuth();
     const tab = searchParams.get("tab") || "operador";
 
-    const { selectedOwnerId } = useAccountSelection();
-    const { data: listingsData, isLoading: loading, refetch: refetchListings } = useListingsCache(selectedOwnerId);
+    const { selectedOwnerId, selectedMLUserId } = useAccountSelection();
+    const { data: listingsData, isFetching: loading, refetchListings } = useListingsCache(selectedOwnerId);
+    const { data: syncStatus } = useSyncStatus(selectedOwnerId, selectedMLUserId, true);
+    const isCurrentlySyncing = loading || syncStatus?.status === 'syncing';
 
     // States for Create Ad flow
     const [createAdDialogOpen, setCreateAdDialogOpen] = useState(false);
     const [itemToDuplicateId, setItemToDuplicateId] = useState<string | null>(null);
+    const [isActionLoading, setIsActionLoading] = useState(false);
 
     const handleDuplicate = (id: string) => {
+        if (!selectedOwnerId) {
+            toast({ title: "Atenção", description: "Selecione uma conta primeiro.", variant: "destructive" });
+            return;
+        }
         setItemToDuplicateId(id);
+        setCreateAdDialogOpen(true);
+    };
+
+    const handleManualSync = async () => {
+        if (!selectedOwnerId) {
+            toast({ title: "Atenção", description: "Selecione uma conta no menu lateral.", variant: "destructive" });
+            return;
+        }
+        
+        setIsActionLoading(true);
+        try {
+            await refetchListings(true);
+            toast({ title: "Sincronização iniciada", description: "A varredura de anúncios começou." });
+        } catch (err: any) {
+            console.error("Erro ao sincronizar:", err);
+            toast({ title: "Erro na sincronização", description: err.message || "Tente novamente.", variant: "destructive" });
+        } finally {
+            setIsActionLoading(false);
+        }
+    };
+
+    const handleOpenCreateAd = () => {
+        if (!selectedOwnerId) {
+            toast({ title: "Atenção", description: "Selecione uma conta no menu lateral.", variant: "destructive" });
+            return;
+        }
+        setItemToDuplicateId(null);
         setCreateAdDialogOpen(true);
     };
 
@@ -54,125 +89,6 @@ const Index = () => {
         }
     }, [user, role, navigate]);
 
-    const handleOpenCreateChart = async () => {
-        const domain_id = suggestedCategories.find(c => c.category_id === scratchData.category_id)?.domain_id || scratchData.category_id;
-        setLoadingTechnicalSheet(true);
-        setCreateChartDialogOpen(true);
-        try {
-            const sheet = await apiGet(`/api/ml/charts/technical-sheet?owner_id=${selectedOwnerId}&domain_id=${domain_id}`);
-            setChartTechnicalSheet(sheet);
-
-            // Inicializar primeira linha e atributos obrigatórios
-            const genderAttr = sheet.attributes?.find((a: any) => a.id === 'GENDER');
-            const initialAttrs: Record<string, any> = {};
-            if (genderAttr) {
-                const manualGender = manualAttributes['GENDER'];
-                if (manualGender) initialAttrs['GENDER'] = manualGender.value_name || manualGender.value_id;
-            }
-
-            const mainAttrId = sheet.main_attribute?.attributes?.[0]?.id || 'SIZE';
-
-            setNewChartData({
-                name: `Guia de Medidas - ${scratchData.title}`,
-                measure_type: "BODY_MEASURE",
-                attributes: initialAttrs,
-                rows: [{ id: Date.now().toString(), [mainAttrId]: "" }]
-            });
-        } catch (err) {
-            toast({ title: "Erro", description: "Não foi possível carregar a ficha técnica da guia.", variant: "destructive" });
-            setCreateChartDialogOpen(false);
-        } finally {
-            setLoadingTechnicalSheet(false);
-        }
-    };
-
-    const handleSaveChart = async () => {
-        if (!newChartData.name) {
-            toast({ title: "Erro", description: "O nome da guia é obrigatório.", variant: "destructive" });
-            return;
-        }
-
-        const domain_id = suggestedCategories.find(c => c.category_id === scratchData.category_id)?.domain_id || scratchData.category_id;
-        const mainAttrId = chartTechnicalSheet?.main_attribute?.attributes?.[0]?.id || 'SIZE';
-
-        if (newChartData.rows.length === 0) {
-            toast({ title: "Erro", description: "Adicione pelo menos uma linha na guia.", variant: "destructive" });
-            return;
-        }
-
-        if (newChartData.rows.some(r => !r[mainAttrId])) {
-            toast({ title: "Erro", description: "Preencha o tamanho principal em todas as linhas.", variant: "destructive" });
-            return;
-        }
-
-        try {
-            const payload = {
-                owner_id: selectedOwnerId,
-                names: { MLB: newChartData.name },
-                domain_id: domain_id,
-                site_id: 'MLB',
-                measure_type: newChartData.measure_type,
-                main_attribute: {
-                    attributes: [{ site_id: 'MLB', id: mainAttrId }]
-                },
-                attributes: Object.entries(newChartData.attributes)
-                    .filter(([_, val]) => val)
-                    .map(([id, val]) => ({
-                        id,
-                        values: [{ name: val }]
-                    })),
-                rows: newChartData.rows.map(r => ({
-                    attributes: Object.entries(r)
-                        .filter(([id, val]) => id !== 'id' && val)
-                        .map(([id, val]) => ({
-                            id,
-                            values: [{ name: val }]
-                        }))
-                }))
-            };
-
-            const res = await apiPost('/api/ml/charts', payload);
-            if (res.id) {
-                toast({ title: "Sucesso!", description: "Guia de tamanhos criada com sucesso." });
-                setCreateChartDialogOpen(false);
-
-                // Atualizar lista de guias
-                const gridFilterAttrs = categoryAttributes
-                    .filter(a => {
-                        const GRID_FILTER_TAGS = ['grid_filter', 'size_grid_filter'];
-                        const tags = Array.isArray(a.tags) ? a.tags : Object.keys(a.tags || {}).filter(k => a.tags[k]);
-                        return tags.some((t: string) => GRID_FILTER_TAGS.includes(t));
-                    })
-                    .map(a => {
-                        const filled = manualAttributes[a.id];
-                        if (!filled?.value_name && !filled?.value_id) return null;
-                        return {
-                            id: a.id,
-                            values: [{ id: filled.value_id || undefined, name: filled.value_name }]
-                        };
-                    })
-                    .filter(Boolean);
-
-                const grids = await apiPost('/api/ml/size-grids', {
-                    owner_id: selectedOwnerId,
-                    domain_id,
-                    attributes: gridFilterAttrs
-                }).catch(() => []);
-
-                setSizeGrids(Array.isArray(grids) ? grids : []);
-                setSelectedGridId(res.id);
-
-                setManualAttributes(prev => ({
-                    ...prev,
-                    SIZE_GRID_ID: { value_id: res.id, value_name: res.id },
-                    SIZE_GRID_ROW_ID: { value_id: res.rows?.[0]?.id, value_name: res.rows?.[0]?.id }
-                }));
-            }
-        } catch (err: any) {
-            toast({ title: "Erro ao criar guia", description: err.message, variant: "destructive" });
-        }
-    };
-
     return (
         <div className="flex flex-col min-h-screen w-full bg-[#F8FAFC]">
             <header className="h-16 border-b bg-white flex items-center justify-between px-6 sticky top-0 z-10">
@@ -190,10 +106,8 @@ const Index = () => {
                             {role === "funcionario" && (
                                 <Button
                                     className="bg-primary hover:bg-slate-900 text-white font-bold h-9 px-4 gap-2 rounded-xl transition-all shadow-sm"
-                                    onClick={() => {
-                                        setItemToDuplicateId(null);
-                                        setCreateAdDialogOpen(true);
-                                    }}
+                                    onClick={handleOpenCreateAd}
+                                    disabled={isActionLoading || isCurrentlySyncing}
                                 >
                                     <Plus className="h-4 w-4" />
                                     Criar Anúncio
@@ -205,15 +119,15 @@ const Index = () => {
                                 variant="outline"
                                 size="sm"
                                 className="h-9 rounded-xl font-bold bg-white border-slate-200 text-slate-600 hover:bg-slate-50 transition-all"
-                                onClick={() => refetchListings(true)}
-                                disabled={loading}
+                                onClick={handleManualSync}
+                                disabled={isActionLoading || isCurrentlySyncing}
                             >
-                                {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4 mr-2" />}
+                                {(isActionLoading || isCurrentlySyncing) ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4 mr-2" />}
                                 Sincronizar
                             </Button>
                         </>
                     )}
-                </div>
+                 </div>
             </header>
 
             <main className="flex-1 p-6">
@@ -233,8 +147,8 @@ const Index = () => {
                         <MLAdCreationDialog
                             open={createAdDialogOpen}
                             onOpenChange={setCreateAdDialogOpen}
-                            selectedOwnerId={selectedOwnerId}
-                            onSuccess={() => refetchListings(true)}
+                            selectedOwnerId={selectedOwnerId!}
+                            onSuccess={() => handleManualSync()}
                             itemToDuplicateId={itemToDuplicateId}
                         />
                     </>
