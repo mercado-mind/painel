@@ -161,8 +161,8 @@ export class MLPriceService {
     /**
      * Calcula a precificação individual de um item (Migrado da Edge Function)
      */
-    static async calculatePricing(userId: string, ownerId: string, itemId: string, promotionalPrice: number, costPrice: number, extraCost: number = 0) {
-        console.log(`[MLPriceService] 🔍 Iniciando cálculo: Item=${itemId}, Preço=${promotionalPrice}, Custo=${costPrice}, Extra=${extraCost}`);
+    static async calculatePricing(userId: string, ownerId: string, itemId: string, promotionalPrice: number, costPrice: number, extraCost: number = 0, forcedTaxRate?: number) {
+        console.log(`[MLPriceService] 🔍 Iniciando cálculo: Item=${itemId}, Preço=${promotionalPrice}, Custo=${costPrice}, Extra=${extraCost}, ForcedTax=${forcedTaxRate ?? 'none'}`);
 
         // 1. Verificar cache local primeiro
         const { data: cached } = await supabase
@@ -200,13 +200,16 @@ export class MLPriceService {
             }
         }
 
-        // 3. Buscar TaxRate (SEMPRE das configurações globais conforme solicitado)
-        console.log(`[MLPriceService] 📑 Buscando alíquota de imposto global...`);
-        const [tokenRes, accountRes] = await Promise.all([
-            supabase.from('ml_tokens').select('tax_rate').eq('owner_id', ownerId).order('created_at', { ascending: false }).limit(1).maybeSingle(),
-            supabase.from('ml_accounts').select('tax_rate').eq('owner_id', ownerId).maybeSingle()
-        ]);
-        const taxRate = tokenRes.data?.tax_rate ?? accountRes.data?.tax_rate ?? 0;
+        let taxRate = forcedTaxRate;
+        
+        if (taxRate === undefined) {
+            console.log(`[MLPriceService] 📑 Buscando alíquota de imposto global...`);
+            const [tokenRes, accountRes] = await Promise.all([
+                supabase.from('ml_tokens').select('tax_rate').eq('owner_id', ownerId).order('created_at', { ascending: false }).limit(1).maybeSingle(),
+                supabase.from('ml_accounts').select('tax_rate').eq('owner_id', ownerId).maybeSingle()
+            ]);
+            taxRate = tokenRes.data?.tax_rate ?? accountRes.data?.tax_rate ?? 0;
+        }
 
         console.log(`[MLPriceService] 📊 Dados base: Category=${categoryId}, TaxRate=${taxRate}, Title=${title}`);
 
@@ -503,7 +506,8 @@ export class MLPriceService {
                         item.item_id,
                         Number(item.final_price),
                         Number(item.cost_price),
-                        Number(item.extra_cost || 0)
+                        Number(item.extra_cost || 0),
+                        newTaxRate // Passamos o imposto para evitar buscas no DB
                     );
 
                     return {
@@ -577,4 +581,72 @@ export class MLPriceService {
 
         return { count: processedCount };
     }
+
+    /**
+     * Processa um lote específico de itens para recalculo (Chamado pelo Worker)
+     */
+    static async processRecalculateBatch(ownerId: string, items: any[], taxRate: number) {
+        const batchId = `BATCH-${Date.now()}`;
+        console.log(`[MLPriceService] [${batchId}] 🚀 Iniciando lote de recalculo (${items.length} itens) para owner: ${ownerId} (Taxa: ${taxRate}%)`);
+        
+        await logSystemEvent('info', `Iniciando lote de recalculo ${batchId}`, { ownerId, items_count: items.length, taxRate });
+
+        const results = [];
+        for (let idx = 0; idx < items.length; idx++) {
+            const item = items[idx];
+            const startTime = Date.now();
+            try {
+                console.log(`[MLPriceService] [${batchId}] [${idx+1}/${items.length}] 🔄 Processando item: ${item.item_id}`);
+                
+                const calculated = await this.calculatePricing(
+                    ownerId,
+                    ownerId,
+                    item.item_id,
+                    Number(item.final_price),
+                    Number(item.cost_price),
+                    Number(item.extra_cost || 0),
+                    taxRate
+                );
+
+                const duration = Date.now() - startTime;
+                console.log(`[MLPriceService] [${batchId}] [${idx+1}/${items.length}] ✅ Sucesso: ${item.item_id} | Lucro: R$ ${calculated.profit} | Frete: R$ ${calculated.shipping_cost} | Taxa: R$ ${calculated.tax_amount} (${duration}ms)`);
+
+                results.push({
+                    owner_id: ownerId,
+                    item_id: item.item_id,
+                    cost_price: calculated.cost_price,
+                    final_price: calculated.promotional_price,
+                    ml_fee: calculated.ml_fee,
+                    shipping_cost: calculated.shipping_cost,
+                    tax_amount: calculated.tax_amount,
+                    profit: calculated.profit,
+                    profit_margin: calculated.profit_margin,
+                    extra_cost: calculated.extra_cost,
+                    category_id: calculated.category_id,
+                    listing_type_id: calculated.listing_type_id,
+                    title: calculated.title,
+                    updated_at: new Date().toISOString()
+                });
+            } catch (err: any) {
+                console.error(`[MLPriceService] [${batchId}] [${idx+1}/${items.length}] ❌ Falha no item ${item.item_id}:`, err.message);
+                await logSystemEvent('error', `Falha no recalculo do item ${item.item_id} (Lote ${batchId})`, { ownerId, error: err.message });
+            }
+        }
+
+        if (results.length > 0) {
+            console.log(`[MLPriceService] [${batchId}] 💾 Salvando resultados no banco de dados...`);
+            const { error: upsertError } = await supabase
+                .from('item_pricing')
+                .upsert(results, { onConflict: 'item_id,owner_id' });
+
+            if (upsertError) {
+                console.error(`[MLPriceService] [${batchId}] ❌ Erro crítico ao salvar lote:`, upsertError.message);
+                throw upsertError;
+            }
+            
+            console.log(`[MLPriceService] [${batchId}] ✨ Lote finalizado com sucesso. ${results.length} itens atualizados.`);
+            await logSystemEvent('info', `Lote de recalculo ${batchId} finalizado com sucesso`, { ownerId, processed_count: results.length });
+        }
+    }
+
 }

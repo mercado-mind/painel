@@ -45,3 +45,25 @@ export const getPerformanceBatchQueue = () => {
     }
     return _performanceBatchQueue;
 };
+
+let _pricingQueue: Queue | null = null;
+
+/**
+ * Retorna a fila de recalculo de preços.
+ */
+export const getPricingQueue = () => {
+    if (!_pricingQueue) {
+        _pricingQueue = new Queue('pricing-batch-queue', {
+            connection: redisConnection,
+            defaultJobOptions: {
+                attempts: 3,
+                backoff: {
+                    type: 'exponential',
+                    delay: 5000,
+                },
+                removeOnComplete: true,
+            }
+        });
+    }
+    return _pricingQueue;
+};

@@ -1,6 +1,10 @@
 import { Response } from "express";
 import { AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { MLPriceService } from "../services/mlPriceService";
+import { getPricingQueue } from "../queues/robotQueue";
+import { supabase } from "../config/supabase";
+import { logSystemEvent } from "../utils/logger";
+import axios from "axios";
 
 export class MLPriceController {
     /**
@@ -153,13 +157,74 @@ export class MLPriceController {
                 return res.status(400).json({ error: 'owner_id é obrigatório' });
             }
 
-            const result = await MLPriceService.recalculateAllForOwner(owner_id, parseFloat(tax_rate));
+            const parsedTaxRate = parseFloat(tax_rate);
 
-            return res.json({ success: true, ...result });
+            // 1. Buscar todos os itens que precisam ser recalculados
+            const { data: items, error: fetchError } = await supabase
+                .from('item_pricing')
+                .select('item_id, final_price, cost_price, extra_cost')
+                .eq('owner_id', owner_id);
+
+            if (fetchError) throw fetchError;
+
+            if (!items || items.length === 0) {
+                return res.json({ success: true, message: "Nenhum item encontrado para recalcular.", count: 0 });
+            }
+
+            // 2. Enfileirar em lotes de 10 para processamento em segundo plano
+            const batchSize = 10;
+            const totalItems = items.length;
+            const queue = getPricingQueue();
+
+            console.log(`[MLPriceController] Enfileirando ${totalItems} itens em ${Math.ceil(totalItems / batchSize)} lotes para ${owner_id}`);
+
+            for (let i = 0; i < items.length; i += batchSize) {
+                const batch = items.slice(i, i + batchSize);
+                await queue.add(`pricing-batch-${owner_id}-${i}`, {
+                    ownerId: owner_id,
+                    items: batch,
+                    taxRate: parsedTaxRate
+                });
+            }
+
+            // 3. Tentar disparar o GitHub Action para processar IMEDIATAMENTE
+            try {
+                const githubToken = process.env.GITHUB_TOKEN;
+                const githubRepo = process.env.GITHUB_REPO; // Formato: dono/repositorio
+
+                if (githubToken && githubRepo) {
+                    console.log(`[MLPriceController] 📡 Disparando GitHub Action para ${githubRepo}...`);
+                    await axios.post(
+                        `https://api.github.com/repos/${githubRepo}/dispatches`,
+                        { event_type: 'recalculate_prices' },
+                        {
+                            headers: {
+                                'Authorization': `Bearer ${githubToken}`,
+                                'Accept': 'application/vnd.github.v3+json'
+                            }
+                        }
+                    );
+                    console.log(`[MLPriceController] ✅ GitHub Action disparado com sucesso.`);
+                    await logSystemEvent('info', `GitHub Action de recalculo disparado`, { ownerId: owner_id, repo: githubRepo });
+                } else {
+                    console.warn(`[MLPriceController] ⚠️ GITHUB_TOKEN ou GITHUB_REPO não configurados. O recalculo ficará na fila até o próximo ciclo.`);
+                    await logSystemEvent('warning', `GitHub Action não disparado: falta de configuração`, { ownerId: owner_id });
+                }
+            } catch (ghError: any) {
+                console.error(`[MLPriceController] ❌ Erro ao disparar GitHub Action:`, ghError.response?.data || ghError.message);
+                await logSystemEvent('error', `Falha ao disparar GitHub Action`, { ownerId: owner_id, error: ghError.message });
+            }
+
+            return res.json({ 
+                success: true, 
+                message: `Processo de recalculo de ${totalItems} itens iniciado em segundo plano.`,
+                total_items: totalItems,
+                total_batches: Math.ceil(totalItems / batchSize)
+            });
 
         } catch (error: any) {
-            console.error("[MLPriceController] Erro no recalculo total:", error);
-            return res.status(500).json({ error: error.message || "Erro no recalculo total" });
+            console.error("[MLPriceController] Erro ao agendar recalculo total:", error);
+            return res.status(500).json({ error: error.message || "Erro ao agendar recalculo total" });
         }
     }
 }

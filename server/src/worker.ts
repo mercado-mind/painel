@@ -1,8 +1,9 @@
 import dotenv from "dotenv";
 import { Worker } from "bullmq";
 import { redisConnection } from "./config/redis";
-import { getClientQueue, getPerformanceBatchQueue } from "./queues/robotQueue";
+import { getClientQueue, getPerformanceBatchQueue, getPricingQueue } from "./queues/robotQueue";
 import { MLRobotService } from "./services/mlRobotService";
+import { MLPriceService } from "./services/mlPriceService";
 import { logSystemEvent } from "./utils/logger";
 
 dotenv.config();
@@ -37,6 +38,18 @@ async function runWorker() {
         concurrency: 1 // Controlado: 1 lote por vez por worker para não estressar a API do ML
     });
 
+    // Worker para Lotes de Precificação
+    const pricingWorker = new Worker('pricing-batch-queue', async (job: any) => {
+        const { ownerId, items, taxRate } = job.data;
+        console.log(`[WORKER] Processando Lote de Precificação (${items.length} itens) para ${ownerId}`);
+        
+        await MLPriceService.processRecalculateBatch(ownerId, items, taxRate);
+        
+    }, { 
+        connection: redisConnection,
+        concurrency: 1 // Processamento sequencial por worker para não estourar rate limit de frete/taxas
+    });
+
     clientWorker.on('failed', async (job: any, err: any) => {
         console.error(`❌ [WORKER] Falha no job de auditoria ${job?.id}:`, err.message);
         await logSystemEvent(
@@ -66,6 +79,21 @@ async function runWorker() {
         );
     });
 
+    pricingWorker.on('failed', async (job: any, err: any) => {
+        console.error(`❌ [WORKER] Falha no job de precificação ${job?.id}:`, err.message);
+        await logSystemEvent(
+            'critical',
+            `[PRICING] Falha definitiva no lote de recalculo para: ${job?.data?.ownerId}`,
+            {
+                job_id: job?.id,
+                owner_id: job?.data?.ownerId,
+                items_count: job?.data?.items?.length || 0,
+                attempts_made: job?.attemptsMade,
+            },
+            err.stack || err.message
+        );
+    });
+
     console.log("✅ [WORKER] Workers aguardando tarefas no Redis.");
 
     // Lógica para encerrar o worker em GitHub Actions quando a fila esvaziar
@@ -77,8 +105,9 @@ async function runWorker() {
         idleTimeout = setTimeout(async () => {
         const clientJobs = await getClientQueue().getWaitingCount();
         const perfJobs = await getPerformanceBatchQueue().getWaitingCount();
+        const pricingJobs = await getPricingQueue().getWaitingCount();
             
-            if (clientJobs === 0 && perfJobs === 0) {
+            if (clientJobs === 0 && perfJobs === 0 && pricingJobs === 0) {
                 console.log("💤 [WORKER] Filas vazias por 30s. Encerrando worker para economizar recursos.");
                 process.exit(0);
             } else {
@@ -89,6 +118,7 @@ async function runWorker() {
 
     clientWorker.on('completed', () => resetIdleTimeout());
     performanceWorker.on('completed', () => resetIdleTimeout());
+    pricingWorker.on('completed', () => resetIdleTimeout());
     
     // Inicia o primeiro timeout
     resetIdleTimeout();
