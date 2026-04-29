@@ -66,6 +66,10 @@ router.get("/listings", (req, res) => {
 });
 router.post("/listings/duplicate", (req, res) => listingController.duplicateItem(req as AuthenticatedRequest, res));
 router.post("/listings/create-zero", (req, res) => listingController.createItemFromZero(req as AuthenticatedRequest, res));
+router.get("/drafts", (req, res) => listingController.getDrafts(req as AuthenticatedRequest, res));
+router.put("/drafts/:id", (req, res) => listingController.updateDraft(req as AuthenticatedRequest, res));
+router.delete("/drafts/:id", (req, res) => listingController.deleteDraft(req as AuthenticatedRequest, res));
+router.post("/drafts/import", (req, res) => listingController.importDraft(req as AuthenticatedRequest, res));
 router.post("/pictures/upload", upload.single("file"), (req, res) => listingController.uploadPicture(req as AuthenticatedRequest, res));
 router.get("/category-attributes", (req, res) => listingController.getCategoryAttributes(req as AuthenticatedRequest, res));
 router.post("/category-attributes", (req, res) => listingController.getCategoryAttributes(req as AuthenticatedRequest, res));

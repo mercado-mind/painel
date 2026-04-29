@@ -22,6 +22,7 @@ interface MLAdCreationDialogProps {
     selectedOwnerId: string;
     onSuccess?: () => void;
     itemToDuplicateId?: string | null;
+    initialData?: any;
 }
 
 function AttributeSelect({
@@ -181,7 +182,7 @@ function AttributeSelect({
     );
 }
 
-export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSuccess, itemToDuplicateId }: MLAdCreationDialogProps) {
+export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSuccess, itemToDuplicateId, initialData }: MLAdCreationDialogProps) {
     const { toast } = useToast();
 
     const normalizeTechnicalSheet = (sheetResp: any) => {
@@ -286,12 +287,51 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
     const [categoryAttributes, setCategoryAttributes] = useState<any[]>([]);
     const [manualAttributes, setManualAttributes] = useState<Record<string, any>>({});
     const [loadingStepData, setLoadingStepData] = useState(false);
+    const [draftCategories, setDraftCategories] = useState<string[]>([]);
 
     // Category Navigation State
     const [rootCategories, setRootCategories] = useState<any[]>([]);
     const [categoryPath, setCategoryPath] = useState<any[]>([]);
     const [currentCategoryDetails, setCurrentCategoryDetails] = useState<any>(null);
     const [isLoadingCategoriesList, setIsLoadingCategoriesList] = useState(false);
+
+    // Função de Normalização para Match Perfeito
+    const normalizeForMatch = (str: string) => {
+        return str.toLowerCase()
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "") // Remove acentos
+            .trim();
+    };
+
+    // GERADOR DE EAN-13 VÁLIDO (GS1 Brazil)
+    const generateEAN13 = () => {
+        const prefix = "789";
+        // Gera 9 dígitos aleatórios para completar os 12 primeiros
+        let digits = prefix;
+        for (let i = 0; i < 9; i++) {
+            digits += Math.floor(Math.random() * 10).toString();
+        }
+
+        // Cálculo do dígito verificador (Check Digit)
+        let sum = 0;
+        for (let i = 0; i < 12; i++) {
+            const digit = parseInt(digits[i]);
+            // Posições ímpares (1, 3, 5...) peso 1, posições pares peso 3
+            // Como o índice i começa em 0, i par é posição ímpar, i ímpar é posição par
+            sum += (i % 2 === 0) ? digit * 1 : digit * 3;
+        }
+        const checkDigit = (10 - (sum % 10)) % 10;
+        return digits + checkDigit.toString();
+    };
+
+    // GERADOR DE SKU INTELIGENTE
+    const generateSKU = (title: string, brand?: string) => {
+        const clean = (s: string) => normalizeForMatch(s).replace(/[^a-z0-9]/g, '');
+        const titleWords = title.split(' ').filter(w => w.length > 2);
+        const productPart = titleWords.slice(0, 2).join(''); // Pega as 2 primeiras palavras significativas
+        const brandPart = brand ? clean(brand) : '';
+        return (clean(productPart) + brandPart).toLowerCase().slice(0, 20);
+    };
 
     const loadRootCategories = async () => {
         setIsLoadingCategoriesList(true);
@@ -312,10 +352,134 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
             setCurrentCategoryDetails(res);
             setCategoryPath(res.path_from_root || []);
             setScratchData(s => ({ ...s, category_id: res.id }));
+            return res; // Retornar para uso na navegação automática
         } finally {
             setIsLoadingCategoriesList(false);
         }
     };
+
+    // Navegação automática de categorias baseada no rascunho
+    const autoNavigateCategories = async () => {
+        if (draftCategories.length === 0) return;
+
+        console.log("[AutoNav] Iniciando navegação para:", draftCategories);
+        let currentList = rootCategories;
+
+        // Se a lista root estiver vazia, carrega primeiro
+        if (currentList.length === 0) {
+            await loadRootCategories();
+            // A lista vai atualizar e o useEffect vai disparar novamente
+            return;
+        }
+
+        // Tenta encontrar a próxima categoria do draft na lista atual
+        for (const targetName of draftCategories) {
+            const targetClean = normalizeForMatch(targetName);
+
+            // Match Perfeito: Apenas se o nome for exatamente igual (ignorando acentos/case)
+            const match = currentList.find(c => normalizeForMatch(c.name) === targetClean);
+
+            if (match) {
+                console.log(`[AutoNav] MATCH PERFEITO: "${targetName}" -> "${match.name}"`);
+                const details = await loadCategory(match.id);
+                if (details.children_categories && details.children_categories.length > 0) {
+                    currentList = details.children_categories;
+                } else {
+                    console.log("[AutoNav] Chegamos na categoria final:", match.name);
+                    // Não avançamos o step automaticamente, deixamos o usuário clicar em Próxima Etapa
+                    break;
+                }
+            } else {
+                console.log(`[AutoNav] Parando: Não encontrei nada parecido com "${targetName}" na lista atual.`);
+                break;
+            }
+        }
+    };
+
+    useEffect(() => {
+        if (creationStep === 2 && draftCategories.length > 0 && rootCategories.length > 0) {
+            autoNavigateCategories();
+        }
+    }, [creationStep, draftCategories, rootCategories]);
+
+    // Lógica de Match de Atributos do Draft
+    const matchAttributesFromDraft = (attrs: any[]) => {
+        if (!initialData || !attrs || attrs.length === 0) return;
+
+        console.log("[MatchAttrs] Iniciando casamento de atributos...");
+        const payload = initialData;
+        const matched: Record<string, any> = { ...manualAttributes };
+
+        // Achata todas as características em um único objeto para facilitar a busca
+        const flatDraft: Record<string, string> = {};
+        Object.keys(payload).forEach(key => {
+            if (key.startsWith('Características') && typeof payload[key] === 'object') {
+                Object.entries(payload[key]).forEach(([attrKey, attrVal]) => {
+                    // Chave normalizada para busca
+                    flatDraft[normalizeForMatch(attrKey)] = String(attrVal);
+                });
+            }
+        });
+
+        // Tenta dar match em cada atributo do ML
+        attrs.forEach(mlAttr => {
+            const mlNameClean = normalizeForMatch(mlAttr.name);
+            const draftValue = flatDraft[mlNameClean];
+
+            if (draftValue && !matched[mlAttr.id]) {
+                console.log(`[MatchAttrs] MATCH PERFEITO: ${mlAttr.name} -> ${draftValue}`);
+
+                // Se o atributo tiver valores pré-definidos, tenta achar o ID (Match Inteligente)
+                if (mlAttr.values && mlAttr.values.length > 0) {
+                    const matchedVal = mlAttr.values.find((v: any) => {
+                        const mlVal = v.name.toLowerCase().trim();
+                        const drVal = draftValue.toLowerCase().trim();
+
+                        // 1. Match Exato (Prioridade Máxima)
+                        if (mlVal === drVal) return true;
+
+                        // 2. Match de Gênero (Apenas se a raiz for igual e grande o suficiente)
+                        const rootML = mlVal.replace(/[ao]$/, '');
+                        const rootDr = drVal.replace(/[ao]$/, '');
+                        if (rootML.length > 3 && rootML === rootDr) return true;
+
+                        // 3. Match de Inclusão (Para nomes compostos)
+                        return mlVal.includes(drVal) || drVal.includes(mlVal);
+                    });
+
+                    if (matchedVal) {
+                        matched[mlAttr.id] = { value_id: matchedVal.id, value_name: matchedVal.name };
+                    } else {
+                        matched[mlAttr.id] = { value_name: draftValue };
+                    }
+                } else {
+                    matched[mlAttr.id] = { value_name: draftValue };
+                }
+            }
+        });
+
+        setManualAttributes(matched);
+    };
+
+    useEffect(() => {
+        if (categoryAttributes.length > 0 && initialData && creationStep >= 3) {
+            matchAttributesFromDraft(categoryAttributes);
+        }
+
+        // FORÇA CONDIÇÃO "NOVO" SEMPRE (Pré-configuração do sistema)
+        if (categoryAttributes.length > 0) {
+            const conditionAttr = categoryAttributes.find(a => a.id === 'ITEM_CONDITION');
+            if (conditionAttr) {
+                const novoVal = conditionAttr.values?.find((v: any) => v.name === 'Novo' || v.id === '2230284');
+                if (novoVal) {
+                    setManualAttributes(prev => ({
+                        ...prev,
+                        ITEM_CONDITION: { value_id: novoVal.id, value_name: novoVal.name }
+                    }));
+                }
+            }
+        }
+    }, [categoryAttributes, creationStep]);
     const [sizeGrids, setSizeGrids] = useState<any[]>([]);
     const [selectedGridId, setSelectedGridId] = useState<string>("");
 
@@ -363,9 +527,75 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
         setDraggedImgIdx(null);
         setDraggedCardIdx(null);
     };
+    useEffect(() => {
+        if (creationStep === 6 && variationsCards.length === 0 && initialData) {
+            console.log("[MatchVariations] Criando primeira variação a partir do draft...");
+            const newId = Date.now().toString();
+            const matchedAttrs: Record<string, string> = {};
+
+            // Achata o draft para busca (Mesma lógica de match perfeito)
+            const flatDraft: Record<string, string> = {};
+            Object.keys(initialData).forEach(key => {
+                if (key.startsWith('Características') && typeof initialData[key] === 'object') {
+                    Object.entries(initialData[key]).forEach(([attrKey, attrVal]) => {
+                        flatDraft[normalizeForMatch(attrKey)] = String(attrVal);
+                    });
+                }
+            });
+
+            // Pega os atributos que pertencem às variações (CHILD_PK)
+            categoryAttributes
+                .filter(a => (a.hierarchy === 'CHILD_PK' || checkTag(a, 'allow_variations')) && a.id !== 'SIZE' && a.id !== 'SIZE_GRID_ROW_ID')
+                .forEach(attr => {
+                    const draftValue = flatDraft[normalizeForMatch(attr.name)];
+
+                    if (draftValue) {
+                        console.log(`[MatchVariations] MATCH PERFEITO: ${attr.name} -> ${draftValue}`);
+                        if (attr.values && attr.values.length > 0) {
+                            const match = attr.values.find((v: any) => {
+                                const mlVal = v.name.toLowerCase().trim();
+                                const drVal = draftValue.toLowerCase().trim();
+
+                                // 1. Match Exato
+                                if (mlVal === drVal) return true;
+
+                                // 2. Match de Gênero (Seguro)
+                                const rootML = mlVal.replace(/[ao]$/, '');
+                                const rootDr = drVal.replace(/[ao]$/, '');
+                                if (rootML.length > 3 && rootML === rootDr) return true;
+
+                                // 3. Match de Inclusão
+                                return mlVal.includes(drVal) || drVal.includes(mlVal);
+                            });
+
+                            if (match) {
+                                console.log(`[MatchVariations] Valor encontrado (Fuzzy Universal): ${draftValue} -> ${match.name}`);
+                                matchedAttrs[attr.id] = [match.name];
+                            } else {
+                                matchedAttrs[attr.id] = [draftValue];
+                            }
+                        } else {
+                            matchedAttrs[attr.id] = [draftValue];
+                        }
+                    }
+                });
+
+            const defaultSize = selectedGridId ? [] : [{
+                id: newId,
+                sizeValue: '',
+                sizeValueId: '',
+                rowId: '',
+                quantity: '1',
+                sku: scratchData.sku, // Corrigido: usando scratchData em vez de autoSku
+                ean: generateEAN13()
+            }];
+            setVariationsCards([{ id: newId, attributes: matchedAttrs, images: [], sizes: defaultSize }]);
+        }
+    }, [creationStep, categoryAttributes, initialData, scratchData.sku]);
+
     const [variationsCards, setVariationsCards] = useState<Array<{
         id: string;
-        attributes: Record<string, string>;
+        attributes: Record<string, any>;
         images: Array<{ id: string, url: string, loading?: boolean }>;
         sizes: Array<{
             id: string;
@@ -383,13 +613,16 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
         if (open) {
             if (itemToDuplicateId) {
                 handleLoadItemToDuplicate(itemToDuplicateId);
+            } else if (initialData) {
+                handleLoadFromDraft(initialData);
             } else {
                 resetForm();
             }
         }
-    }, [open, itemToDuplicateId]);
+    }, [open, itemToDuplicateId, initialData]);
 
     const resetForm = () => {
+        console.log("[MLDialog] Resetando formulário...");
         setCreationStep(1);
         setScratchData({
             title: "", category_id: "", price: "", available_quantity: "1", condition: "new",
@@ -402,6 +635,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
         setVariationsCards([]);
         setEnableFlex(false);
         setIsFlexEligible(false);
+        setDraftCategories([]); // Limpa categorias do draft anterior
     };
 
     const checkFlexEligibility = async () => {
@@ -427,11 +661,69 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
         }
     }, [open, selectedOwnerId]);
 
+    const handleLoadFromDraft = async (data: any) => {
+        resetForm(); // Limpa tudo antes de carregar o novo rascunho
+        setLoadingStepData(true);
+        try {
+            // Mapeia o payload da extensão para o formato do formulário
+            const aiData = data['AI_Optimized'];
+            const title = aiData?.titles?.[0] || data['Título'] || "";
+            const description = aiData?.description || data['Descrição'] || "";
+
+            // 3. Preenchimento Automático de EAN, SKU e Condição
+            const draftBrand = data['Características gerais']?.['Marca'] || data['Características 1']?.['Marca'] || data['Características']?.['Marca'] || '';
+            const autoSku = generateSKU(title, draftBrand);
+            const autoEan = generateEAN13();
+
+            setScratchData(prev => ({
+                ...prev,
+                title: title.slice(0, 60),
+                description: description,
+                condition: "new",
+                sku: autoSku,
+                ean: autoEan,
+                price: "",
+                available_quantity: "1",
+                images: []
+            }));
+
+            // Lógica de Mapeamento Inteligente de Categorias
+            const extractedCategories = data['Categorias'];
+            if (Array.isArray(extractedCategories) && extractedCategories.length > 0) {
+                setDraftCategories(extractedCategories);
+            }
+
+            // NOVA LÓGICA: Se houver dados de IA para múltiplos anúncios, preenche as duplicações
+            if (aiData && aiData.quantity > 1) {
+                const q = aiData.quantity;
+                setBatchQuantity(q);
+
+                const newDups = Array(10).fill(null).map((_, i) => {
+                    const aiTitle = aiData.titles?.[i + 1] || title;
+                    const aiLongTail = aiData.longTailKeywords?.[i + 1] || "";
+                    return {
+                        title: aiTitle.slice(0, 60),
+                        longTail: aiLongTail,
+                        sku: autoSku // Usa o mesmo SKU base para todas as cópias
+                    };
+                });
+                setDuplicationsData(newDups);
+
+                console.log(`[MLDraft] Configurando ${q} anúncios com IA (Títulos e Caldas Longas).`);
+            }
+
+            toast({ title: "Dados importados", description: aiData ? `IA otimizou ${aiData.quantity} anúncios para você.` : "O rascunho da extensão foi carregado com sucesso." });
+        } catch (err) {
+            console.error("Erro ao carregar rascunho:", err);
+            toast({ title: "Erro na importação", description: "Falha ao carregar os dados do rascunho.", variant: "destructive" });
+        } finally {
+            setLoadingStepData(false);
+        }
+    };
+
     const handleLoadItemToDuplicate = async (id: string) => {
         setLoadingStepData(true);
         try {
-            // Logic to load item data and populate scratchData
-            // For now just setting title as placeholder if we had the API
             const item = await apiGet(`/api/ml/listings/${id}`, { owner_id: selectedOwnerId });
             if (item) {
                 setScratchData({
@@ -443,11 +735,10 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                     listing_type_id: item.listing_type_id,
                     sku: "",
                     ean: "",
-                    description: "", // Descriptions are usually separate
+                    description: "",
                     images: item.pictures?.map((p: any) => ({ id: p.id, url: p.url })) || []
                 });
 
-                // Fetch attributes for category
                 const attrs = await apiPost('/api/ml/category-attributes', { category_id: item.category_id, owner_id: selectedOwnerId });
                 setCategoryAttributes(attrs || []);
             }
@@ -600,10 +891,19 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                 },
                 attributes: Object.entries(newChartData.attributes)
                     .filter(([_, val]) => val)
-                    .map(([id, val]) => ({
-                        id,
-                        values: [{ name: val }]
-                    })),
+                    .map(([id, val]) => {
+                        const attrDef = chartTechnicalSheet?.attributes?.find((a: any) => a.id === id);
+                        const valueObj = attrDef?.values?.find((v: any) => String(v.id) === String(val) || v.name === val);
+
+                        return {
+                            id,
+                            values: [
+                                valueObj?.id
+                                    ? { id: String(valueObj.id), name: valueObj.name }
+                                    : { name: String(val) }
+                            ]
+                        };
+                    }),
                 rows: newChartData.rows.map(r => ({
                     attributes: Object.entries(r)
                         .filter(([id, val]) => id !== 'id' && val)
@@ -1090,15 +1390,11 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                         <Button variant="ghost" onClick={() => setCreationStep(3)} className="h-12 rounded-xl font-bold px-8">Voltar</Button>
                                         {(() => {
                                             const required = categoryAttributes.filter(a => checkTag(a, 'required') && !checkTag(a, 'read_only') && a.hierarchy !== 'CHILD_PK' && !checkTag(a, 'variation_attribute'));
-                                            const DIMENSION_ATTRS = [
-                                                { id: 'SELLER_PACKAGE_WEIGHT' }, { id: 'SELLER_PACKAGE_HEIGHT' }, { id: 'SELLER_PACKAGE_WIDTH' }, { id: 'SELLER_PACKAGE_LENGTH' }
-                                            ];
-                                            const allReq = [...required, ...DIMENSION_ATTRS];
-                                            const isComplete = allReq.every(attr => {
+                                            const isComplete = required.every(attr => {
                                                 const val = manualAttributes[attr.id];
                                                 if (!val) return false;
                                                 const aDef = categoryAttributes.find(x => x.id === attr.id);
-                                                if (aDef?.value_type === 'number_unit' || DIMENSION_ATTRS.some(d => d.id === attr.id)) {
+                                                if (aDef?.value_type === 'number_unit') {
                                                     return val.value_number !== undefined && val.value_number !== null && val.value_number !== "";
                                                 }
                                                 if (Array.isArray(val)) return val.length > 0;
@@ -1285,7 +1581,15 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                     size="sm"
                                                     onClick={() => {
                                                         const newId = Date.now().toString();
-                                                        const defaultSize = selectedGridId ? [] : [{ id: newId, sizeValue: '', sizeValueId: '', rowId: '', quantity: '1', sku: '', ean: '' }];
+                                                        const defaultSize = selectedGridId ? [] : [{
+                                                            id: newId,
+                                                            sizeValue: '',
+                                                            sizeValueId: '',
+                                                            rowId: '',
+                                                            quantity: '1',
+                                                            sku: scratchData.sku, // Herda SKU base
+                                                            ean: generateEAN13()  // EAN Único
+                                                        }];
                                                         setVariationsCards([...variationsCards, { id: newId, attributes: {}, images: [], sizes: defaultSize }]);
                                                     }}
                                                     className="rounded-xl border-primary text-primary hover:bg-primary/5 font-black uppercase tracking-wider shadow-sm transition-all"
@@ -1583,7 +1887,15 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                                 size="sm"
                                                                 onClick={() => {
                                                                     const n = [...variationsCards];
-                                                                    n[cIndex].sizes.push({ id: Date.now().toString(), sizeValue: '', sizeValueId: '', rowId: '', quantity: '1', sku: '', ean: '' });
+                                                                    n[cIndex].sizes.push({
+                                                                        id: Date.now().toString(),
+                                                                        sizeValue: '',
+                                                                        sizeValueId: '',
+                                                                        rowId: '',
+                                                                        quantity: '1',
+                                                                        sku: scratchData.sku, // Herda SKU base
+                                                                        ean: generateEAN13()  // EAN Único
+                                                                    });
                                                                     setVariationsCards(n);
                                                                 }}
                                                                 className="w-full h-11 rounded-xl border-2 border-dashed border-slate-300 text-slate-500 font-bold hover:bg-slate-50 bg-transparent"
@@ -2126,7 +2438,8 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                     items: duplicationsData.slice(0, batchQuantity - 1).map(d => ({
                                                         title: d.title || scratchData.title,
                                                         long_tail: d.longTail,
-                                                        custom_sku: d.sku || scratchData.sku
+                                                        custom_sku: d.sku || scratchData.sku,
+                                                        description_text: scratchData.description
                                                     }))
                                                 } : null
                                             };

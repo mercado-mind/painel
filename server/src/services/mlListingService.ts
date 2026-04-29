@@ -14,6 +14,7 @@ interface DuplicationOptions {
     long_tail?: string;
     ignore_gtin?: boolean;
     variation_skus?: Record<string, string>;
+    description_text?: string;
 }
 
 export class MLListingService {
@@ -130,7 +131,7 @@ export class MLListingService {
     }
 
     static async duplicateItem(userId: string, options: DuplicationOptions) {
-        const { owner_id, item_id, new_title, gtin, custom_sku, manual_attributes, long_tail, ignore_gtin, variation_skus } = options;
+        const { owner_id, item_id, new_title, gtin, custom_sku, manual_attributes, long_tail, ignore_gtin, variation_skus, description_text } = options;
         const { accessToken } = await MLTokenService.getValidAccessToken(userId, owner_id);
 
         // 1. Verificar modo da conta e dados do item
@@ -450,13 +451,18 @@ export class MLListingService {
 
             const newItem = createResp.data;
 
-            const descResp = await MLApiClient.get(`/items/${item_id}/description`, {
-                headers: { Authorization: `Bearer ${accessToken}` }
-            }).catch(() => null);
+            // Usar descrição fornecida ou buscar do original
+            let finalDescription = description_text;
+            if (!finalDescription) {
+                const descResp = await MLApiClient.get(`/items/${item_id}/description`, {
+                    headers: { Authorization: `Bearer ${accessToken}` }
+                }).catch(() => null);
+                finalDescription = descResp?.data?.plain_text;
+            }
 
-            if (descResp?.data?.plain_text) {
+            if (finalDescription) {
                 await MLApiClient.post(`/items/${newItem.id}/description`, {
-                    plain_text: descResp.data.plain_text
+                    plain_text: finalDescription
                 }, {
                     headers: { Authorization: `Bearer ${accessToken}` }
                 }).catch(() => null);
@@ -1141,7 +1147,8 @@ export class MLListingService {
                                     item_id: newItem.id,
                                     new_title: scalingItem.title || newItem.title,
                                     long_tail: scalingItem.long_tail,
-                                    custom_sku: scalingItem.custom_sku ? `${scalingItem.custom_sku}` : undefined
+                                    custom_sku: scalingItem.custom_sku ? `${scalingItem.custom_sku}` : undefined,
+                                    description_text: data.description_text
                                 } as any);
                                 
                                 results.push({
@@ -1290,7 +1297,8 @@ export class MLListingService {
                         item_id: newItem.id,
                         new_title: scalingItem.title || newItem.title,
                         long_tail: scalingItem.long_tail,
-                        custom_sku: scalingItem.custom_sku ? `${scalingItem.custom_sku}` : undefined
+                        custom_sku: scalingItem.custom_sku ? `${scalingItem.custom_sku}` : undefined,
+                        description_text: data.description_text
                     } as any);
 
                     results.push({
