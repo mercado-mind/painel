@@ -2438,7 +2438,8 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                     items: duplicationsData.slice(0, batchQuantity - 1).map(d => ({
                                                         title: d.title || scratchData.title,
                                                         long_tail: d.longTail,
-                                                        custom_sku: d.sku || scratchData.sku
+                                                        custom_sku: d.sku || scratchData.sku,
+                                                        description_text: scratchData.description
                                                     }))
                                                 } : null
                                             };
