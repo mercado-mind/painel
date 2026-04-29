@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+\import { useState, useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
@@ -364,7 +364,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
 
         console.log("[AutoNav] Iniciando navegação para:", draftCategories);
         let currentList = rootCategories;
-        
+
         // Se a lista root estiver vazia, carrega primeiro
         if (currentList.length === 0) {
             await loadRootCategories();
@@ -375,7 +375,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
         // Tenta encontrar a próxima categoria do draft na lista atual
         for (const targetName of draftCategories) {
             const targetClean = normalizeForMatch(targetName);
-            
+
             // Match Perfeito: Apenas se o nome for exatamente igual (ignorando acentos/case)
             const match = currentList.find(c => normalizeForMatch(c.name) === targetClean);
 
@@ -428,16 +428,16 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
 
             if (draftValue && !matched[mlAttr.id]) {
                 console.log(`[MatchAttrs] MATCH PERFEITO: ${mlAttr.name} -> ${draftValue}`);
-                
+
                 // Se o atributo tiver valores pré-definidos, tenta achar o ID (Match Inteligente)
                 if (mlAttr.values && mlAttr.values.length > 0) {
                     const matchedVal = mlAttr.values.find((v: any) => {
                         const mlVal = v.name.toLowerCase().trim();
                         const drVal = draftValue.toLowerCase().trim();
-                        
+
                         // 1. Match Exato (Prioridade Máxima)
                         if (mlVal === drVal) return true;
-                        
+
                         // 2. Match de Gênero (Apenas se a raiz for igual e grande o suficiente)
                         const rootML = mlVal.replace(/[ao]$/, '');
                         const rootDr = drVal.replace(/[ao]$/, '');
@@ -465,7 +465,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
         if (categoryAttributes.length > 0 && initialData && creationStep >= 3) {
             matchAttributesFromDraft(categoryAttributes);
         }
-        
+
         // FORÇA CONDIÇÃO "NOVO" SEMPRE (Pré-configuração do sistema)
         if (categoryAttributes.length > 0) {
             const conditionAttr = categoryAttributes.find(a => a.id === 'ITEM_CONDITION');
@@ -570,7 +570,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
 
                             if (match) {
                                 console.log(`[MatchVariations] Valor encontrado (Fuzzy Universal): ${draftValue} -> ${match.name}`);
-                                matchedAttrs[attr.id] = [match.name]; 
+                                matchedAttrs[attr.id] = [match.name];
                             } else {
                                 matchedAttrs[attr.id] = [draftValue];
                             }
@@ -580,14 +580,14 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                     }
                 });
 
-            const defaultSize = selectedGridId ? [] : [{ 
-                id: newId, 
-                sizeValue: '', 
-                sizeValueId: '', 
-                rowId: '', 
-                quantity: '1', 
+            const defaultSize = selectedGridId ? [] : [{
+                id: newId,
+                sizeValue: '',
+                sizeValueId: '',
+                rowId: '',
+                quantity: '1',
                 sku: scratchData.sku, // Corrigido: usando scratchData em vez de autoSku
-                ean: generateEAN13() 
+                ean: generateEAN13()
             }];
             setVariationsCards([{ id: newId, attributes: matchedAttrs, images: [], sizes: defaultSize }]);
         }
@@ -666,39 +666,56 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
         setLoadingStepData(true);
         try {
             // Mapeia o payload da extensão para o formato do formulário
-            const title = data['Título'] || "";
-            const description = data['Descrição'] || "";
-            
+            const aiData = data['AI_Optimized'];
+            const title = aiData?.titles?.[0] || data['Título'] || "";
+            const description = aiData?.description || data['Descrição'] || "";
+
             // 3. Preenchimento Automático de EAN, SKU e Condição
-            const draftBrand = data['Características gerais']?.['Marca'] || data['Características 1']?.['Marca'] || '';
-            const autoSku = generateSKU(data['Título'] || '', draftBrand);
+            const draftBrand = data['Características gerais']?.['Marca'] || data['Características 1']?.['Marca'] || data['Características']?.['Marca'] || '';
+            const autoSku = generateSKU(title, draftBrand);
             const autoEan = generateEAN13();
 
             setScratchData(prev => ({
                 ...prev,
-                title: data['Título']?.slice(0, 60) || "",
-                description: data['Descrição'] || "",
-                condition: "new", // Sempre Novo por padrão
+                title: title.slice(0, 60),
+                description: description,
+                condition: "new",
                 sku: autoSku,
                 ean: autoEan,
-                price: "", 
+                price: "",
                 available_quantity: "1",
-                images: [] 
+                images: []
             }));
 
             // Lógica de Mapeamento Inteligente de Categorias
             const extractedCategories = data['Categorias'];
             if (Array.isArray(extractedCategories) && extractedCategories.length > 0) {
-                console.log("[MLDraft] Iniciando mapeamento de categorias:", extractedCategories);
-                // Aqui vamos disparar a lógica que percorre o array de categorias
-                // Por enquanto, vamos guardar as categorias extraídas para o componente de seleção usar
                 setDraftCategories(extractedCategories);
             }
 
-            toast({ title: "Dados importados", description: "O rascunho da extensão foi carregado com sucesso." });
+            // NOVA LÓGICA: Se houver dados de IA para múltiplos anúncios, preenche as duplicações
+            if (aiData && aiData.quantity > 1) {
+                const q = aiData.quantity;
+                setBatchQuantity(q);
+
+                const newDups = Array(10).fill(null).map((_, i) => {
+                    const aiTitle = aiData.titles?.[i + 1] || title;
+                    const aiLongTail = aiData.longTailKeywords?.[i + 1] || "";
+                    return {
+                        title: aiTitle.slice(0, 60),
+                        longTail: aiLongTail,
+                        sku: autoSku // Usa o mesmo SKU base para todas as cópias
+                    };
+                });
+                setDuplicationsData(newDups);
+
+                console.log(`[MLDraft] Configurando ${q} anúncios com IA (Títulos e Caldas Longas).`);
+            }
+
+            toast({ title: "Dados importados", description: aiData ? `IA otimizou ${aiData.quantity} anúncios para você.` : "O rascunho da extensão foi carregado com sucesso." });
         } catch (err) {
             console.error("Erro ao carregar rascunho:", err);
-            toast({ title: "Erro", description: "Falha ao carregar dados do rascunho.", variant: "destructive" });
+            toast({ title: "Erro na importação", description: "Falha ao carregar os dados do rascunho.", variant: "destructive" });
         } finally {
             setLoadingStepData(false);
         }
@@ -874,10 +891,19 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                 },
                 attributes: Object.entries(newChartData.attributes)
                     .filter(([_, val]) => val)
-                    .map(([id, val]) => ({
-                        id,
-                        values: [{ name: val }]
-                    })),
+                    .map(([id, val]) => {
+                        const attrDef = chartTechnicalSheet?.attributes?.find((a: any) => a.id === id);
+                        const valueObj = attrDef?.values?.find((v: any) => String(v.id) === String(val) || v.name === val);
+
+                        return {
+                            id,
+                            values: [
+                                valueObj?.id
+                                    ? { id: String(valueObj.id), name: valueObj.name }
+                                    : { name: String(val) }
+                            ]
+                        };
+                    }),
                 rows: newChartData.rows.map(r => ({
                     attributes: Object.entries(r)
                         .filter(([id, val]) => id !== 'id' && val)
@@ -1555,12 +1581,12 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                     size="sm"
                                                     onClick={() => {
                                                         const newId = Date.now().toString();
-                                                        const defaultSize = selectedGridId ? [] : [{ 
-                                                            id: newId, 
-                                                            sizeValue: '', 
-                                                            sizeValueId: '', 
-                                                            rowId: '', 
-                                                            quantity: '1', 
+                                                        const defaultSize = selectedGridId ? [] : [{
+                                                            id: newId,
+                                                            sizeValue: '',
+                                                            sizeValueId: '',
+                                                            rowId: '',
+                                                            quantity: '1',
                                                             sku: scratchData.sku, // Herda SKU base
                                                             ean: generateEAN13()  // EAN Único
                                                         }];
@@ -1861,12 +1887,12 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                                 size="sm"
                                                                 onClick={() => {
                                                                     const n = [...variationsCards];
-                                                                    n[cIndex].sizes.push({ 
-                                                                        id: Date.now().toString(), 
-                                                                        sizeValue: '', 
-                                                                        sizeValueId: '', 
-                                                                        rowId: '', 
-                                                                        quantity: '1', 
+                                                                    n[cIndex].sizes.push({
+                                                                        id: Date.now().toString(),
+                                                                        sizeValue: '',
+                                                                        sizeValueId: '',
+                                                                        rowId: '',
+                                                                        quantity: '1',
                                                                         sku: scratchData.sku, // Herda SKU base
                                                                         ean: generateEAN13()  // EAN Único
                                                                     });

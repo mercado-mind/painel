@@ -664,4 +664,76 @@ router.get("/download/:id", async (req, res) => {
     }
 });
 
+/**
+ * Agente de Redação de Anúncios (Dinâmico conforme Quantidade)
+ */
+router.post("/generate-listing-ad", async (req, res) => {
+    try {
+        const { title, description, characteristics, category_name, quantity = 3 } = req.body;
+
+        const systemPromptPath = path.resolve(__dirname, "../../../docs/agente.estrutura.anuncio.md");
+        const systemPrompt = fs.existsSync(systemPromptPath) 
+            ? fs.readFileSync(systemPromptPath, "utf-8") 
+            : "Você é um copywriter especialista em anúncios de marketplace.";
+
+        const promptTemplate = `
+OBJETIVO: Siga rigorosamente as instruções do guia abaixo para gerar o conteúdo.
+REGRAS: Não faça perguntas. Crie a estrutura completa diretamente. Sem HTML. Sem emojis.
+
+GUIA DE ESTRUTURA:
+${systemPrompt}
+
+DADOS DO PRODUTO:
+- Nome/Título Atual: ${title}
+- Marca: ${characteristics?.["Marca"] || "Não informada"}
+- Modelo: ${characteristics?.["Modelo"] || "Não informado"}
+- Cor: ${characteristics?.["Cor"] || "Não informada"}
+- Características Técnicas: ${JSON.stringify(characteristics || {})}
+- Categoria: ${category_name || "Geral"}
+
+REQUISITO DE QUANTIDADE:
+- Gere exatamente ${quantity} opções de Títulos Otimizados (máx 60 caracteres).
+- Gere exatamente ${quantity} Caldas Longas (100 a 120 caracteres, apenas palavras-chave separadas por ESPAÇO, sem vírgulas).
+
+RESTRIÇÕES DA DESCRIÇÃO:
+- Integre as 10 palavras-chave de SEO de forma natural no fluxo do texto.
+- PROIBIDO criar listas de palavras-chave, glossários ou seções do tipo "Palavras de SEO" ou "Tags". O texto deve ser fluido e profissional.
+
+FORMATO DE RETORNO (JSON PURO):
+{
+  "titles": ["Título 1", "Título 2", ...],
+  "longTailKeywords": ["Caldas 1", "Caldas 2", ...],
+  "description": "Descrição completa seguindo os 5 passos do guia, incluindo as 10 palavras-chave de SEO"
+}
+`;
+
+        const response = await openaiText.chat.completions.create({
+            model: "gpt-4o",
+            messages: [
+                { role: "system", content: "Você é um robô de automação que responde apenas em JSON puro. Siga as instruções do usuário sem desvios." },
+                { role: "user", content: promptTemplate }
+            ],
+            response_format: { type: "json_object" },
+            temperature: 0.7,
+        });
+
+        const content = response.choices[0].message.content;
+        if (!content) throw new Error("Sem resposta da OpenAI");
+
+        const parsed = JSON.parse(content);
+        
+        // Log de geração
+        await supabase.from('system_logs').insert({
+            level: 'info',
+            message: `Anúncios duplicados gerados (${quantity}) para: ${title.slice(0, 50)}`,
+            context: { title, quantity, action: 'listing_ad_generation_multi' }
+        });
+
+        res.json(parsed);
+    } catch (error: any) {
+        console.error("[IA Router] Erro ao gerar anúncio:", error.message);
+        res.status(500).json({ error: "Erro ao gerar conteúdo do anúncio via IA." });
+    }
+});
+
 export default router;
