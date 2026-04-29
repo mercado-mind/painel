@@ -16,6 +16,9 @@ import { apiGet, apiPost, apiPostMultipart } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { MLAdCreationDialog } from "@/components/MLAdCreationDialog";
 import { useSyncStatus } from "@/hooks/useSyncStatus";
+import { MLDraftsDialog } from "@/components/MLDraftsDialog";
+import { apiPut, apiDelete } from "@/lib/api";
+import { FileText } from "lucide-react";
 
 
 const Index = () => {
@@ -35,6 +38,11 @@ const Index = () => {
     const [itemToDuplicateId, setItemToDuplicateId] = useState<string | null>(null);
     const [isActionLoading, setIsActionLoading] = useState(false);
 
+    // States for Drafts flow
+    const [draftsDialogOpen, setDraftsDialogOpen] = useState(false);
+    const [draftInitialData, setDraftInitialData] = useState<any>(null);
+    const [pendingDraftId, setPendingDraftId] = useState<string | null>(null);
+
     const handleDuplicate = (id: string) => {
         if (!selectedOwnerId) {
             toast({ title: "Atenção", description: "Selecione uma conta primeiro.", variant: "destructive" });
@@ -49,7 +57,7 @@ const Index = () => {
             toast({ title: "Atenção", description: "Selecione uma conta no menu lateral.", variant: "destructive" });
             return;
         }
-        
+
         setIsActionLoading(true);
         try {
             await refetchListings(true);
@@ -67,8 +75,25 @@ const Index = () => {
             toast({ title: "Atenção", description: "Selecione uma conta no menu lateral.", variant: "destructive" });
             return;
         }
+        setDraftInitialData(null);
         setItemToDuplicateId(null);
         setCreateAdDialogOpen(true);
+    };
+
+    const handleUseDraft = (payload: any, draftId: string) => {
+        setDraftInitialData(payload);
+        setPendingDraftId(draftId);
+        setItemToDuplicateId(null);
+        setDraftsDialogOpen(false);
+        setCreateAdDialogOpen(true);
+    };
+
+    const handleCreationSuccess = async () => {
+        if (pendingDraftId) {
+            await apiDelete(`/api/ml/drafts/${pendingDraftId}`);
+            setPendingDraftId(null);
+        }
+        handleManualSync();
     };
 
 
@@ -114,6 +139,18 @@ const Index = () => {
                                 </Button>
                             )}
 
+                            {role === "funcionario" && (
+                                <Button
+                                    variant="outline"
+                                    size="sm"
+                                    className="h-9 rounded-xl font-bold bg-primary/5 border-primary/20 text-primary hover:bg-primary/10 gap-2 transition-all shadow-sm"
+                                    onClick={() => setDraftsDialogOpen(true)}
+                                >
+                                    <FileText className="h-4 w-4" />
+
+                                </Button>
+                            )}
+
 
                             <Button
                                 variant="outline"
@@ -127,7 +164,7 @@ const Index = () => {
                             </Button>
                         </>
                     )}
-                 </div>
+                </div>
             </header>
 
             <main className="flex-1 p-6">
@@ -148,8 +185,16 @@ const Index = () => {
                             open={createAdDialogOpen}
                             onOpenChange={setCreateAdDialogOpen}
                             selectedOwnerId={selectedOwnerId!}
-                            onSuccess={() => handleManualSync()}
+                            onSuccess={handleCreationSuccess}
                             itemToDuplicateId={itemToDuplicateId}
+                            initialData={draftInitialData}
+                        />
+
+                        <MLDraftsDialog
+                            open={draftsDialogOpen}
+                            onOpenChange={setDraftsDialogOpen}
+                            selectedOwnerId={selectedOwnerId || ""}
+                            onUseDraft={handleUseDraft}
                         />
                     </>
                 )}

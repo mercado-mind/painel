@@ -13,9 +13,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { supabase } from "@/integrations/supabase/client";
 import { invokeFunction } from "@/lib/supabaseClient";
-import { apiPost } from "@/lib/api";
+import { apiPost, apiPut } from "@/lib/api";
 import { Loader2, ShoppingBag, CheckCircle, XCircle, AlertCircle, LogOut, Copy, Package, User, RefreshCw } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth, isCliente } from "@/hooks/useAuth";
@@ -26,6 +25,8 @@ import { Clientes } from "@/components/Clientes";
 import { useListingsCache } from "@/hooks/useListingsCache";
 import { useAccountSelection } from "@/hooks/useAccountSelection";
 import { useMLAccounts } from "@/hooks/useMLAccounts";
+import { MLDraftsDialog } from "@/components/MLDraftsDialog";
+import { MLAdCreationDialog } from "@/components/MLAdCreationDialog";
 
 interface ListingItem {
   id: string;
@@ -113,6 +114,10 @@ const Announcements = () => {
   const [longTail, setLongTail] = useState("");
   const [successDialogOpen, setSuccessDialogOpen] = useState(false);
   const [successData, setSuccessData] = useState<{ mlb: string; permalink: string } | null>(null);
+  const [draftsDialogOpen, setDraftsDialogOpen] = useState(false);
+  const [adCreationOpen, setAdCreationOpen] = useState(false);
+  const [draftInitialData, setDraftInitialData] = useState<any>(null);
+  const [pendingDraftId, setPendingDraftId] = useState<string | null>(null);
   const [missingAttributesDialog, setMissingAttributesDialog] = useState<{
     open: boolean;
     attributes: any[];
@@ -321,6 +326,23 @@ const Announcements = () => {
     }
   };
 
+  const handleUseDraft = (payload: any, draftId: string) => {
+    setDraftInitialData(payload);
+    setPendingDraftId(draftId);
+    setDraftsDialogOpen(false);
+    setAdCreationOpen(true);
+  };
+
+  const handleCreationSuccess = async () => {
+    if (pendingDraftId) {
+      // Marcar rascunho como usado via API
+      await apiPut(`/api/ml/drafts/${pendingDraftId}`, { status: 'used' });
+      setPendingDraftId(null);
+    }
+    setAdCreationOpen(false);
+    await refetchListings();
+  };
+
   const handleSubmitManualAttributes = () => {
     const missingFields = missingAttributesDialog.attributes.filter(
       attr => !manualAttributeValues[attr.id]
@@ -400,6 +422,17 @@ const Announcements = () => {
                 {role === "admin" && (
                   <Button variant="outline" size="sm" onClick={() => navigate("/admin")}>
                     Painel Admin
+                  </Button>
+                )}
+                {role === "funcionario" && (
+                  <Button 
+                    variant="outline" 
+                    size="sm" 
+                    onClick={() => setDraftsDialogOpen(true)}
+                    className="bg-primary/5 border-primary/20 text-primary hover:bg-primary/10 gap-2"
+                  >
+                    <FileText className="h-4 w-4" />
+                    Rascunhos
                   </Button>
                 )}
                 <Button
@@ -683,6 +716,21 @@ const Announcements = () => {
                 </div>
               </DialogContent>
             </Dialog>
+
+            <MLDraftsDialog 
+              open={draftsDialogOpen} 
+              onOpenChange={setDraftsDialogOpen}
+              selectedOwnerId={selectedOwnerId || ""}
+              onUseDraft={handleUseDraft}
+            />
+
+            <MLAdCreationDialog 
+              open={adCreationOpen}
+              onOpenChange={setAdCreationOpen}
+              selectedOwnerId={selectedOwnerId || ""}
+              initialData={draftInitialData}
+              onSuccess={handleCreationSuccess}
+            />
           </div>
         </div>
       </div>

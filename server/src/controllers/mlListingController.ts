@@ -692,4 +692,107 @@ export class MLListingController {
             });
         }
     }
+
+    /**
+     * POST /api/ml/drafts/import
+     * Recebe um rascunho extraído pela extensão e salva no banco
+     */
+    async importDraft(req: AuthenticatedRequest, res: Response) {
+        try {
+            const userId = req.user!.id;
+            const { owner_id, title, payload } = req.body;
+
+            if (!owner_id || !payload) {
+                return res.status(400).json({ error: "owner_id e payload são obrigatórios" });
+            }
+
+            const { data, error } = await supabase
+                .from('ml_draft_listings')
+                .insert({
+                    user_id: userId,
+                    owner_id,
+                    title: title || payload['Título'] || 'Sem título',
+                    payload,
+                    status: 'pending'
+                })
+                .select()
+                .single();
+
+            if (error) throw error;
+
+            return res.json({ success: true, draft: data });
+        } catch (error: any) {
+            console.error("[MLListingController] Erro ao importar rascunho:", error.message);
+            return res.status(500).json({ error: "Erro ao salvar rascunho no banco de dados" });
+        }
+    }
+
+    /**
+     * GET /api/ml/drafts
+     * Lista rascunhos pendentes de um vendedor
+     */
+    async getDrafts(req: AuthenticatedRequest, res: Response) {
+        try {
+            const { owner_id } = req.query;
+
+            if (!owner_id) {
+                return res.status(400).json({ error: "owner_id é obrigatório" });
+            }
+
+            const { data, error } = await supabase
+                .from('ml_draft_listings')
+                .select('*')
+                .eq('owner_id', owner_id)
+                .eq('status', 'pending')
+                .order('created_at', { ascending: false });
+
+            if (error) throw error;
+
+            return res.json(data);
+        } catch (error: any) {
+            console.error("[MLListingController] Erro ao buscar rascunhos:", error.message);
+            return res.status(500).json({ error: "Erro ao buscar rascunhos no banco de dados" });
+        }
+    }
+
+    /**
+     * PUT /api/ml/drafts/:id
+     * Atualiza um rascunho (status, payload, etc)
+     */
+    async updateDraft(req: AuthenticatedRequest, res: Response) {
+        try {
+            const { id } = req.params;
+            const updates = req.body;
+
+            const { data, error } = await supabase
+                .from('ml_draft_listings')
+                .update(updates)
+                .eq('id', id)
+                .select()
+                .single();
+
+            if (error) throw error;
+
+            return res.json(data);
+        } catch (error: any) {
+            console.error("[MLListingController] Erro ao atualizar rascunho:", error.message);
+            return res.status(500).json({ error: "Erro ao atualizar rascunho" });
+        }
+    }
+
+    async deleteDraft(req: any, res: any) {
+        const { id } = req.params;
+        try {
+            const { error } = await supabase
+                .from('ml_draft_listings')
+                .delete()
+                .eq('id', id);
+
+            if (error) throw error;
+            res.json({ success: true });
+        } catch (error: any) {
+            console.error("[MLListingController] Erro ao deletar rascunho:", error);
+            res.status(500).json({ error: error.message });
+        }
+    }
 }
