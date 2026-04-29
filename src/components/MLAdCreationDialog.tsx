@@ -662,6 +662,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
     }, [open, selectedOwnerId]);
 
     const handleLoadFromDraft = async (data: any) => {
+        resetForm(); // Limpa tudo antes de carregar o novo rascunho
         setLoadingStepData(true);
         try {
             // Mapeia o payload da extensão para o formato do formulário
@@ -1363,15 +1364,11 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                         <Button variant="ghost" onClick={() => setCreationStep(3)} className="h-12 rounded-xl font-bold px-8">Voltar</Button>
                                         {(() => {
                                             const required = categoryAttributes.filter(a => checkTag(a, 'required') && !checkTag(a, 'read_only') && a.hierarchy !== 'CHILD_PK' && !checkTag(a, 'variation_attribute'));
-                                            const DIMENSION_ATTRS = [
-                                                { id: 'SELLER_PACKAGE_WEIGHT' }, { id: 'SELLER_PACKAGE_HEIGHT' }, { id: 'SELLER_PACKAGE_WIDTH' }, { id: 'SELLER_PACKAGE_LENGTH' }
-                                            ];
-                                            const allReq = [...required, ...DIMENSION_ATTRS];
-                                            const isComplete = allReq.every(attr => {
+                                            const isComplete = required.every(attr => {
                                                 const val = manualAttributes[attr.id];
                                                 if (!val) return false;
                                                 const aDef = categoryAttributes.find(x => x.id === attr.id);
-                                                if (aDef?.value_type === 'number_unit' || DIMENSION_ATTRS.some(d => d.id === attr.id)) {
+                                                if (aDef?.value_type === 'number_unit') {
                                                     return val.value_number !== undefined && val.value_number !== null && val.value_number !== "";
                                                 }
                                                 if (Array.isArray(val)) return val.length > 0;
