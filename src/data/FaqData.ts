@@ -1,4 +1,4 @@
-import { Users, Briefcase, UserCircle, Settings } from "lucide-react";
+import { Users, Briefcase, UserCircle, Settings, AlertTriangle } from "lucide-react";
 
 export type FaqItem = {
   question: string;
@@ -63,22 +63,110 @@ export const faqData: FaqCategory[] = [
     ]
   },
   {
-    id: "gestao-propria",
-    title: "Gestão de Operação Própria",
-    description: "Para assinantes independentes que operam, validam métricas e executam planos de ação na própria conta.",
-    iconName: "Briefcase",
+    id: "erros-ml",
+    title: "Erros ao Criar Anúncios",
+    description: "Guia completo para resolver rejeições, validações e erros de API que ocorrem durante a publicação de novos produtos.",
+    iconName: "AlertTriangle",
     items: [
       {
-        question: "Qual a diferença entre o 'Plano de Ação' e as 'Tarefas'?",
-        answer: "As Tarefas são ações propostas pela inteligência artificial após a varredura na sua conta (ex: 'Arrumar foto do Anúncio X'). O Módulo de 'Plano de Ação' permite que você agrupe múltiplas estratégias e registre a execução passo a passo do que a sua empresa está alterando nos anúncios ativamente, gerando um histórico poderoso de ações -> resultados."
+        question: "Erro 101: body.invalid_field_types",
+        answer: "O campo enviado possui um tipo de dado que o Mercado Livre não aceita (ex: enviou um número onde era esperada uma URL).\n\n**Solução:** Verifique o campo mencionado e ajuste o formato do valor."
       },
       {
-        question: "Consigo monitorar o crescimento das vendas pós-otimização?",
-        answer: "Sim. Em 'Métricas', você pode selecionar períodos específicos para acompanhar o crescimento das Visitas VS Conversão. Isso valida se o seu Plano de Ação, como melhorar vídeos ou enviar pro FULL, deu ROI."
+        question: "Erro 109/129: Preço abaixo do mínimo ou acima do máximo",
+        answer: "O Mercado Livre impõe limites de preço por categoria.\n\n**Solução:** Ajuste o preço para respeitar o 'minimum_price' da categoria."
       },
       {
-        question: "Como altero meu plano ou assino expansões?",
-        answer: "No menu de Configurações ou ao se deparar com telas bloqueadas por um 'Cadeado' laranja, você pode clicar e realizar o Upgrade rápido de Tier. Todas as mudanças serão refletidas instantaneamente."
+        question: "Erro 126: Categoria Inválida (Not a leaf category)",
+        answer: "Você tentou publicar em uma categoria que possui subcategorias.\n\n**Solução:** Selecione a subcategoria mais específica possível (o 'último galho' da árvore)."
+      },
+      {
+        question: "Erro 147/3419: Atributos obrigatórios ausentes",
+        answer: "Um ou mais campos da ficha técnica marcados como 'required' não foram preenchidos.\n\n**Solução:** Preencha todos os atributos obrigatórios no formulário."
+      },
+      {
+        question: "Erro 154/394: Comprimento de texto excedido",
+        answer: "O valor de um atributo superou o limite de 255 caracteres.\n\n**Solução:** Reduza o texto do atributo mencionado para que fique dentro do limite."
+      },
+      {
+        question: "Erro 173: Imagens obrigatórias para anúncios Premium",
+        answer: "Anúncios do tipo 'gold_special' (Premium) exigem pelo menos uma foto.\n\n**Solução:** Adicione imagens ao produto."
+      },
+      {
+        question: "Erro 201: Quantidade máxima de fotos excedida",
+        answer: "Você enviou mais fotos do que a categoria permite.\n\n**Solução:** Reduza o número de imagens para respeitar o limite da categoria."
+      },
+      {
+        question: "Erro 204: ID de imagem não encontrado",
+        answer: "Uma imagem referenciada não existe nos servidores do Mercado Livre.\n\n**Solução:** Tente fazer o upload da foto novamente."
+      },
+      {
+        question: "Erro 369/372: Problemas nas variações e combinações",
+        answer: "Atributos de combinação (ex: Cor/Tamanho) estão faltando ou são inválidos.\n\n**Solução:** Certifique-se que cada variação tem sua combinação única de atributos preenchida."
+      },
+      {
+        question: "Erro 3250: Seller not authorized (Marca protegida)",
+        answer: "Você não tem autorização para vender esta marca específica.\n\n**Solução:** Solicite autorização de marca no painel do Mercado Livre anexando suas notas fiscais."
+      },
+      {
+        question: "Erro 7710/7711/7714: GTIN/EAN com formato ou valor inválido",
+        answer: "O código universal possui caracteres ilegais ou não segue o padrão EAN/GTIN.\n\n**Solução:** Valide o código. Ele deve ser puramente numérico e ter um dígito verificador válido."
+      },
+      {
+        question: "Erro 7712/3711/3712: GTIN corresponde a outra categoria/marca/domínio",
+        answer: "O código EAN informado já pertence a um produto de outra categoria ou marca cadastrada no Mercado Livre.\n\n**Solução:** Use o código correto do produto ou verifique se você selecionou a categoria correta."
+      },
+      {
+        question: "Erro 7810/3419: GTIN obrigatório para a categoria",
+        answer: "O Mercado Livre exige obrigatoriamente o código universal nesta categoria.\n\n**Solução:** Informe o EAN/GTIN válido."
+      },
+      {
+        question: "Erro 3701: GTIN já utilizado em outro anúncio",
+        answer: "O código informado já está sendo usado em outro anúncio seu ou de outro vendedor.\n\n**Solução:** Cada produto deve ter seu próprio código exclusivo."
+      },
+      {
+        question: "Erro 3702: Formato de registro sanitário incorreto",
+        answer: "O número do registro na Anvisa ou órgão similar está com formato inválido.\n\n**Solução:** Verifique o formato correto (ex: pontuação e quantidade de dígitos) exigido pelo atributo."
+      },
+      {
+        question: "Erro 3703: Tamanho mínimo de foto (500px)",
+        answer: "As fotos devem ter pelo menos 500px em um dos lados.\n\n**Solução:** Use fotos de alta resolução."
+      },
+      {
+        question: "Erro 3704: Atributo de catálogo obrigatório ausente",
+        answer: "Falta preencher um atributo que o Mercado Livre usa para vincular ao catálogo oficial.\n\n**Solução:** Preencha todos os campos da ficha técnica, especialmente os de marca e modelo."
+      },
+      {
+        question: "Erro 3705: Título muito curto",
+        answer: "O título precisa de mais detalhes para diferenciar o produto.\n\n**Solução:** Enriqueça o título com as características principais."
+      },
+      {
+        question: "Erro 3707: Limite de caracteres na descrição",
+        answer: "A descrição ultrapassou o limite máximo permitido.\n\n**Solução:** Reduza o tamanho do texto da descrição."
+      },
+      {
+        question: "Erro 3708: Formato numérico inválido",
+        answer: "Um campo numérico recebeu letras ou símbolos inválidos.\n\n**Solução:** Insira apenas números no campo mencionado."
+      },
+      {
+        question: "Erro 3709: Inconsistência entre Sale Format e Units Per Pack",
+        answer: "Regra: Se vende por 'Unidade', Units per pack deve ser 1. Se vende por 'Pack', deve ser > 1.\n\n**Solução:** Ajuste os campos para que sejam logicamente compatíveis."
+      },
+      {
+        question: "Erro 3710: Voltagem inválida (Restrição regional)",
+        answer: "O produto possui voltagem não permitida em certas regiões (ex: Argentina).\n\n**Solução:** Revise o atributo de voltagem."
+      },
+      {
+        question: "Erro 4210: Conflito de gênero (Título vs Atributo)",
+        answer: "O gênero no título (ex: 'Camisa Masculina') não bate com o atributo GENDER selecionado.\n\n**Solução:** Deixe o título e o atributo em harmonia."
+      },
+      {
+        question: "Erro 3416/3418: Código ANATEL inválido ou ausente",
+        answer: "Produtos regulados exigem o número de homologação da Anatel.\n\n**Solução:** Insira o número de registro oficial da Anatel."
+      },
+      {
+        question: "Erro 3510: Valor de atributo não permitido (Not allow_value)",
+        answer: "Você tentou enviar um valor que não está na lista oficial de opções do Mercado Livre.\n\n**Solução:** Selecione uma das opções disponíveis no menu de seleção (dropdown)."
       }
     ]
   },
@@ -90,15 +178,11 @@ export const faqData: FaqCategory[] = [
     items: [
       {
         question: "Como alterno a visualização entre e acesso dados dos meus clientes?",
-        answer: "No Menu Lateral Superior há um Dropdown com as contas vinculadas a você. Ao trocar a 'Conta Ativa', o painel recarrega (sem sair da navegação principal) todo o Dashboard, Alertas, Anúncios e Métricas focando 100% no cliente selecionado."
+        answer: "No Menu Lateral Superior há um Dropdown com as contas vinculadas a você. Ao trocar a 'Conta Ativa', o painel recarrega todo o Dashboard, Alertas, Anúncios e Métricas focando 100% no cliente selecionado."
       },
       {
         question: "Como funciona a distribuição de Licenças de uso?",
-        answer: "Como Parceiro White Label / Gestor de Rede, você recebe ou adquire um pacote de licenças. Em 'Configurações de White Label > Licenças', você convida o email do cliente/aluno. Ao aceitar, ele ocupa uma licença do seu pacote. Se você desconectá-lo, a licença é estornada para reuso imediato."
-      },
-      {
-        question: "Posso criar formulários e fluxos internos pro meu time?",
-        answer: "Absolutamente! O módulo Gestor permite que você defina 'Templates' fechados de tarefas (como onboarding de nova conta) ou crie Formulários customizados. Sua equipe ou seus clientes submeterão respostas padronizadas que chegam na sua Central."
+        answer: "Em 'Configurações de White Label > Licenças', você convida o email do cliente/aluno. Ao aceitar, ele ocupa uma licença do seu pacote. Se você desconectá-lo, a licença é estornada."
       }
     ]
   }

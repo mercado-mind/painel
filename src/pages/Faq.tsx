@@ -9,7 +9,7 @@ import {
 } from "@/components/ui/accordion";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Search, ChevronRight, Settings, UserCircle, Briefcase, Users } from "lucide-react";
+import { Search, ChevronRight, Settings, UserCircle, Briefcase, Users, AlertTriangle } from "lucide-react";
 import { faqData } from "@/data/FaqData";
 
 const iconMap: Record<string, React.ReactNode> = {
@@ -17,6 +17,7 @@ const iconMap: Record<string, React.ReactNode> = {
   UserCircle: <UserCircle className="h-6 w-6" />,
   Briefcase: <Briefcase className="h-6 w-6" />,
   Users: <Users className="h-6 w-6" />,
+  AlertTriangle: <AlertTriangle className="h-6 w-6" />,
 };
 
 const Faq = () => {

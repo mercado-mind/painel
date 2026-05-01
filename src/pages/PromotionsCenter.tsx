@@ -1,0 +1,753 @@
+import { useState, useMemo } from "react";
+import { useAuth } from "@/hooks/useAuth";
+import { useAccountSelection } from "@/hooks/useAccountSelection";
+import { useQuery } from "@tanstack/react-query";
+import { apiGet } from "@/lib/api";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import {
+    Table,
+    TableBody,
+    TableCell,
+    TableHead,
+    TableHeader,
+    TableRow,
+} from "@/components/ui/table";
+import { Badge } from "@/components/ui/badge";
+import {
+    Search,
+    RefreshCcw,
+    ChevronRight,
+    Package,
+    Megaphone,
+    Calendar,
+    Loader2,
+    AlertCircle,
+    Info,
+    ExternalLink,
+    ArrowRightLeft,
+    ArrowRight,
+    CheckCircle2,
+    XCircle,
+    ArrowDown
+} from "lucide-react";
+import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue
+} from "@/components/ui/select";
+import { Progress } from "@/components/ui/progress";
+import { apiPost } from "@/lib/api";
+import { toast } from "sonner";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+
+interface Promotion {
+    id: string;
+    name: string;
+    type: string;
+    status: string;
+    start_date?: string;
+    deadline_date?: string;
+    finish_date?: string;
+    benefits?: any;
+}
+
+interface PromotionItem {
+    id: string;
+    status: string;
+    price?: number;
+    new_price?: number;
+    original_price: number;
+    offer_id: string;
+}
+
+export default function PromotionsCenter() {
+    const { role } = useAuth();
+    const { selectedOwnerId } = useAccountSelection();
+    const [searchTerm, setSearchTerm] = useState("");
+    const [selectedPromo, setSelectedPromo] = useState<Promotion | null>(null);
+    const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
+
+    // Estados da Transferência
+    const [sourcePromoId, setSourcePromoId] = useState<string>("");
+    const [targetPromoId, setTargetPromoId] = useState<string>("");
+    const [transferLog, setTransferLog] = useState<any[]>([]);
+    const [isTransferring, setIsTransferring] = useState(false);
+    const [transferProgress, setTransferProgress] = useState(0);
+    const [transferStep, setTransferStep] = useState<'selection' | 'processing'>('selection');
+
+    // Busca de Itens para Prévia da Transferência
+    const {
+        data: previewItemsResponse,
+        isLoading: isLoadingPreview
+    } = useQuery({
+        queryKey: ['ml-promotion-preview', sourcePromoId, selectedOwnerId],
+        queryFn: async () => {
+            if (!sourcePromoId || !selectedOwnerId) return { results: [] };
+            const source = promotions.find((p: any) => p.id === sourcePromoId);
+            return await apiGet(`/ml/promotions/${sourcePromoId}/items?ownerId=${selectedOwnerId}&type=${source?.type}`);
+        },
+        enabled: !!sourcePromoId && !!selectedOwnerId && isTransferModalOpen,
+    });
+
+    const activePreviewItems = useMemo(() => {
+        if (!previewItemsResponse) return [];
+        const items = Array.isArray(previewItemsResponse) ? previewItemsResponse : (previewItemsResponse.results || []);
+        return items.filter((item: any) => item.status === 'started' || item.status === 'active');
+    }, [previewItemsResponse]);
+
+    // Proteção de Acesso
+    if (role !== 'funcionario') {
+        return (
+            <div className="flex h-screen items-center justify-center bg-slate-50 p-6">
+                <Card className="max-w-md w-full border-red-100 shadow-xl">
+                    <CardHeader className="text-center">
+                        <AlertCircle className="h-12 w-12 text-red-500 mx-auto mb-4" />
+                        <CardTitle className="text-2xl font-bold text-slate-900">Acesso Restrito</CardTitle>
+                        <CardDescription>
+                            Esta página é exclusiva para a equipe interna de gestão.
+                        </CardDescription>
+                    </CardHeader>
+                    <CardContent className="flex justify-center">
+                        <Button onClick={() => window.location.href = "/pricing"} variant="outline">
+                            Voltar para o Início
+                        </Button>
+                    </CardContent>
+                </Card>
+            </div>
+        );
+    }
+
+    // Busca de Promoções
+    const {
+        data: promotions = [],
+        isLoading: loadingPromos,
+        refetch,
+        isRefetching
+    } = useQuery({
+        queryKey: ['ml-promotions', selectedOwnerId],
+        queryFn: async () => {
+            if (!selectedOwnerId) return [];
+            return await apiGet(`/ml/promotions?ownerId=${selectedOwnerId}`);
+        },
+        enabled: !!selectedOwnerId && role === 'funcionario',
+        staleTime: 1000 * 60 * 15, // Cache de 15 minutos
+        gcTime: 1000 * 60 * 30,    // Mantém no lixo por 30 minutos
+    });
+
+    // Busca de TODOS os Itens de uma Promoção (Backend faz a recursão)
+    const {
+        data: itemsResponse,
+        isLoading: loadingItems
+    } = useQuery({
+        queryKey: ['ml-promotion-items', selectedPromo?.id, selectedOwnerId],
+        queryFn: async () => {
+            if (!selectedPromo || !selectedOwnerId) return { results: [], paging: { total: 0 } };
+            const response = await apiGet(`/ml/promotions/${selectedPromo.id}/items?ownerId=${selectedOwnerId}&type=${selectedPromo.type}`);
+            console.log("[PromotionsCenter] Items Response (Full):", response);
+            return response;
+        },
+        enabled: !!selectedPromo && !!selectedOwnerId,
+        staleTime: 1000 * 60 * 15,
+        gcTime: 1000 * 60 * 30,
+    });
+
+    const promoItems = useMemo(() => {
+        if (!itemsResponse) return [];
+        let items = [];
+        if (Array.isArray(itemsResponse)) {
+            items = itemsResponse;
+        } else if (itemsResponse.results && Array.isArray(itemsResponse.results)) {
+            items = itemsResponse.results;
+        }
+
+        // Filtra apenas os que estão ativos
+        return items.filter((item: PromotionItem) => item.status === 'started' || item.status === 'active');
+    }, [itemsResponse]);
+
+    const totalItems = useMemo(() => {
+        if (!itemsResponse) return 0;
+        if (itemsResponse.paging && typeof itemsResponse.paging.total === 'number') return itemsResponse.paging.total;
+        if (Array.isArray(itemsResponse)) return itemsResponse.length;
+        return 0;
+    }, [itemsResponse]);
+
+    // Filtragem local de campanhas
+    const filteredPromotions = useMemo(() => {
+        if (!Array.isArray(promotions)) return [];
+        return promotions.filter((p: Promotion) => {
+            const name = p.name || "";
+            const id = p.id || "";
+            return name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                id.toLowerCase().includes(searchTerm.toLowerCase());
+        });
+    }, [promotions, searchTerm]);
+
+    const activePromoItems = useMemo(() => {
+        return promoItems.filter((item: PromotionItem) => item.status === 'started' || item.status === 'active');
+    }, [promoItems]);
+
+    const formatCurrency = (val: any) => {
+        const num = parseFloat(val);
+        if (isNaN(num)) return "R$ ---";
+        return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(num);
+    };
+    const getStatusBadge = (status: string) => {
+        const colors: any = {
+            'active': 'bg-emerald-500',
+            'started': 'bg-blue-500',
+            'finished': 'bg-slate-400',
+            'pending': 'bg-amber-500',
+            'candidate': 'bg-slate-500'
+        };
+        return (
+            <Badge className={`${colors[status] || 'bg-slate-500'} text-white font-bold uppercase text-[10px]`}>
+                {status}
+            </Badge>
+        );
+    };
+
+    // Lógica de Transferência
+    const handleTransfer = async () => {
+        if (!sourcePromoId || !targetPromoId || !selectedOwnerId) return;
+
+        const source = promotions.find((p: any) => p.id === sourcePromoId);
+        const target = promotions.find((p: any) => p.id === targetPromoId);
+
+        if (!source || !target) return;
+
+        setIsTransferring(true);
+        setTransferStep('processing');
+        setTransferLog([]);
+        setTransferProgress(0);
+
+        try {
+            // Chamada para o backend processar a transferência
+            // O backend vai retornar um stream ou o resultado final
+            const response = await apiPost('/ml/promotions/transfer', {
+                ownerId: selectedOwnerId,
+                sourceId: source.id,
+                sourceType: source.type,
+                targetId: target.id,
+                targetType: target.type
+            });
+
+            if (response.results) {
+                setTransferLog(response.results);
+                setTransferProgress(100);
+                toast.success("Transferência concluída!");
+            }
+        } catch (error: any) {
+            console.error("Erro na transferência:", error);
+            toast.error("Erro ao processar transferência: " + (error.response?.data?.message || error.message));
+        } finally {
+            setIsTransferring(false);
+        }
+    };
+
+    const sourcePromo = useMemo(() => promotions.find((p: any) => p.id === sourcePromoId), [promotions, sourcePromoId]);
+    const targetPromo = useMemo(() => promotions.find((p: any) => p.id === targetPromoId), [promotions, targetPromoId]);
+
+    return (
+        <div className="flex-1 flex flex-col min-h-screen bg-slate-50/50">
+            {/* Header Padronizado */}
+            <div className="border-b bg-white sticky top-0 z-50 shadow-sm">
+                <div className="px-4 py-3 md:px-6 md:py-4 flex items-center justify-between max-w-7xl mx-auto w-full">
+                    <div>
+                        <h1 className="text-xl md:text-2xl font-bold text-slate-900">Central de Promoções</h1>
+                    </div>
+
+                    <div className="flex items-center gap-3">
+                        <Button
+                            onClick={() => setIsTransferModalOpen(true)}
+                            variant="default"
+                            className="bg-blue-600 hover:bg-blue-700 h-10 px-4 font-bold rounded-lg shadow-sm"
+                        >
+                            <ArrowRightLeft className="h-4 w-4 mr-2" />
+                            Transferir Itens
+                        </Button>
+
+                        <Button
+                            onClick={() => refetch()}
+                            disabled={loadingPromos || isRefetching}
+                            variant="outline"
+                            className="h-10 px-4 font-bold"
+                        >
+                            {loadingPromos || isRefetching ? (
+                                <Loader2 className="h-4 w-4 animate-spin mr-2" />
+                            ) : (
+                                <RefreshCcw className="h-4 w-4 mr-2" />
+                            )}
+                            Verificar Promoções
+                        </Button>
+                    </div>
+                </div>
+            </div>
+
+            {/* Content */}
+            <div className="max-w-7xl mx-auto w-full p-4 md:p-8 pb-32">
+                {!selectedOwnerId ? (
+                    <Card className="border-dashed border-2 bg-white/50">
+                        <CardContent className="flex flex-col items-center justify-center py-20 text-center">
+                            <div className="h-16 w-16 bg-slate-200 rounded-full flex items-center justify-center mb-4">
+                                <Package className="h-8 w-8 text-slate-400" />
+                            </div>
+                            <h3 className="text-lg font-bold text-slate-900">Nenhuma Conta Selecionada</h3>
+                            <p className="text-slate-500 max-w-sm mt-2 font-medium">
+                                Selecione um cliente no menu lateral para visualizar as promoções disponíveis.
+                            </p>
+                        </CardContent>
+                    </Card>
+                ) : (
+                    <div className="space-y-6">
+                        {/* Filters & Summary */}
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                            <Card className="md:col-span-2 shadow-sm border-none overflow-hidden group">
+                                <CardContent className="p-4 flex items-center gap-4">
+                                    <div className="relative flex-1">
+                                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                                        <Input
+                                            placeholder="Filtrar por nome da campanha ou ID..."
+                                            className="pl-10 h-10 bg-white border-slate-200 rounded-lg focus-visible:ring-2 focus-visible:ring-blue-500"
+                                            value={searchTerm}
+                                            onChange={(e) => setSearchTerm(e.target.value)}
+                                        />
+                                    </div>
+                                </CardContent>
+                            </Card>
+
+                            <Card className="shadow-sm border-none bg-white">
+                                <CardContent className="p-4 flex items-center justify-between">
+                                    <div>
+                                        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Total Encontrado</p>
+                                        <h4 className="text-xl font-bold text-slate-900">{filteredPromotions.length} Campanhas</h4>
+                                    </div>
+                                </CardContent>
+                            </Card>
+                        </div>
+
+                        {/* Table */}
+                        <Card className="border-none shadow-sm overflow-hidden">
+                            <Table>
+                                <TableHeader className="bg-white">
+                                    <TableRow className="hover:bg-transparent border-slate-100">
+                                        <TableHead className="font-bold text-slate-900 py-5">Campanha / ID</TableHead>
+                                        <TableHead className="font-bold text-slate-900">Tipo</TableHead>
+                                        <TableHead className="font-bold text-slate-900">Status</TableHead>
+                                        <TableHead className="font-bold text-slate-900">Vigência</TableHead>
+                                        <TableHead className="text-right"></TableHead>
+                                    </TableRow>
+                                </TableHeader>
+                                <TableBody>
+                                    {loadingPromos ? (
+                                        Array.from({ length: 5 }).map((_, i) => (
+                                            <TableRow key={i}>
+                                                <TableCell colSpan={5} className="py-8">
+                                                    <div className="flex items-center gap-3">
+                                                        <div className="h-10 w-10 bg-slate-100 rounded animate-pulse" />
+                                                        <div className="space-y-2">
+                                                            <div className="h-4 w-48 bg-slate-100 rounded animate-pulse" />
+                                                            <div className="h-3 w-24 bg-slate-50 rounded animate-pulse" />
+                                                        </div>
+                                                    </div>
+                                                </TableCell>
+                                            </TableRow>
+                                        ))
+                                    ) : filteredPromotions.length === 0 ? (
+                                        <TableRow>
+                                            <TableCell colSpan={5} className="py-20 text-center">
+                                                <div className="flex flex-col items-center">
+                                                    <Info className="h-8 w-8 text-slate-300 mb-2" />
+                                                    <p className="text-slate-500 font-medium">Nenhuma promoção encontrada.</p>
+                                                </div>
+                                            </TableCell>
+                                        </TableRow>
+                                    ) : (
+                                        filteredPromotions.map((promo: Promotion) => (
+                                            <TableRow key={promo.id} className="hover:bg-slate-50 transition-colors border-slate-50 group">
+                                                <TableCell className="py-4">
+                                                    <div className="flex flex-col">
+                                                        <span className="font-bold text-slate-900 group-hover:text-blue-600 transition-colors">
+                                                            {promo.name}
+                                                        </span>
+                                                        <span className="text-[11px] font-medium text-slate-400 tracking-tight">#{promo.id}</span>
+                                                    </div>
+                                                </TableCell>
+                                                <TableCell>
+                                                    <Badge variant="outline" className="text-[10px] font-bold border-slate-200">
+                                                        {promo.type.replace(/_/g, ' ')}
+                                                    </Badge>
+                                                </TableCell>
+                                                <TableCell>
+                                                    {getStatusBadge(promo.status)}
+                                                </TableCell>
+                                                <TableCell>
+                                                    <div className="flex items-center gap-2 text-slate-500 text-[12px] font-medium">
+                                                        <Calendar className="h-3 w-3" />
+                                                        {promo.start_date ? new Date(promo.start_date).toLocaleDateString('pt-BR') : '-'}
+                                                        <span>até</span>
+                                                        {(promo.deadline_date || promo.finish_date) ? new Date(promo.deadline_date || promo.finish_date || '').toLocaleDateString('pt-BR') : '-'}
+                                                    </div>
+                                                </TableCell>
+                                                <TableCell className="text-right">
+                                                    <Button
+                                                        variant="ghost"
+                                                        size="sm"
+                                                        className="hover:bg-blue-50 hover:text-blue-600 rounded-lg"
+                                                        onClick={() => setSelectedPromo(promo)}
+                                                    >
+                                                        Ver Itens
+                                                        <ChevronRight className="h-4 w-4 ml-1" />
+                                                    </Button>
+                                                </TableCell>
+                                            </TableRow>
+                                        ))
+                                    )}
+                                </TableBody>
+                            </Table>
+                        </Card>
+                    </div>
+                )}
+            </div>
+
+            {/* Modal de Itens */}
+            <Dialog open={!!selectedPromo} onOpenChange={() => setSelectedPromo(null)}>
+                <DialogContent className="max-w-4xl max-h-[90vh] flex flex-col p-0 overflow-hidden border-none shadow-2xl">
+                    <DialogHeader className="p-6 bg-[#0E2C49] text-white">
+                        <div className="flex items-center justify-between mb-2">
+                            <Badge className="bg-blue-500 text-white border-none">{selectedPromo?.type}</Badge>
+                            {!loadingItems && (
+                                <div className="flex items-center gap-4">
+                                    <div className="text-right">
+                                        <p className="text-[10px] uppercase font-bold text-slate-400 tracking-widest">Total na Campanha</p>
+                                        <p className="text-sm font-black">{totalItems}</p>
+                                    </div>
+                                    <div className="text-right border-l border-white/10 pl-4">
+                                        <p className="text-[10px] uppercase font-bold text-emerald-400 tracking-widest">Anúncios Ativos</p>
+                                        <p className="text-sm font-black text-emerald-400">{activePromoItems.length}</p>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                        <DialogTitle className="text-2xl font-black tracking-tight">{selectedPromo?.name}</DialogTitle>
+                        <DialogDescription className="text-slate-400 font-medium">
+                            Listagem completa dos itens participando desta campanha.
+                        </DialogDescription>
+                    </DialogHeader>
+
+                    <div className="flex-1 overflow-y-auto p-6 bg-slate-50">
+                        {loadingItems ? (
+                            <div className="flex flex-col items-center justify-center py-20 gap-4">
+                                <Loader2 className="h-10 w-10 animate-spin text-blue-600" />
+                                <p className="text-slate-500 font-bold animate-pulse text-center">
+                                    Coletando itens do Mercado Livre...<br />
+                                    <span className="text-xs font-medium text-slate-400 italic">(Isso pode levar alguns segundos para campanhas grandes)</span>
+                                </p>
+                            </div>
+                        ) : promoItems.length === 0 ? (
+                            <div className="text-center py-20 bg-white rounded-2xl border-2 border-dashed">
+                                <Package className="h-12 w-12 text-slate-200 mx-auto mb-4" />
+                                <p className="text-slate-500 font-bold">Nenhum item participando desta promoção.</p>
+                            </div>
+                        ) : (
+                            <div className="grid grid-cols-1 gap-4">
+                                <Table>
+                                    <TableHeader>
+                                        <TableRow className="border-slate-200">
+                                            <TableHead className="font-bold">Item ID</TableHead>
+                                            <TableHead className="font-bold">Preço Original</TableHead>
+                                            <TableHead className="font-bold text-blue-600">Preço Promo</TableHead>
+                                            <TableHead className="font-bold text-center">Desconto</TableHead>
+                                            <TableHead className="text-right"></TableHead>
+                                        </TableRow>
+                                    </TableHeader>
+                                    <TableBody>
+                                        {promoItems.map((item: PromotionItem) => {
+                                            const price = item.price || item.new_price;
+                                            const discount = price ? ((item.original_price - price) / item.original_price) * 100 : 0;
+                                            return (
+                                                <TableRow key={item.id} className="bg-white hover:bg-white/80 border-slate-100 transition-colors">
+                                                    <TableCell className="font-bold text-slate-700">
+                                                        <div className="flex items-center gap-2">
+                                                            {item.id}
+                                                            <a href={`https://www.mercadolivre.com.br/p/${item.id}`} target="_blank" rel="noreferrer">
+                                                                <ExternalLink className="h-3 w-3 text-slate-400 hover:text-blue-500" />
+                                                            </a>
+                                                        </div>
+                                                    </TableCell>
+                                                    <TableCell className="text-slate-400 line-through text-[12px]">
+                                                        {formatCurrency(item.original_price)}
+                                                    </TableCell>
+                                                    <TableCell className="font-black text-blue-600">
+                                                        {price ? formatCurrency(price) : "---"}
+                                                    </TableCell>
+                                                    <TableCell className="text-center">
+                                                        {discount > 0 ? (
+                                                            <Badge className="bg-emerald-100 text-emerald-700 border-none font-black">
+                                                                -{discount.toFixed(0)}%
+                                                            </Badge>
+                                                        ) : (
+                                                            <span className="text-slate-300">-</span>
+                                                        )}
+                                                    </TableCell>
+                                                    <TableCell className="text-right">
+                                                        {getStatusBadge(item.status)}
+                                                    </TableCell>
+                                                </TableRow>
+                                            );
+                                        })}
+                                    </TableBody>
+                                </Table>
+                            </div>
+                        )}
+                    </div>
+
+                    <div className="p-4 bg-white border-t flex justify-end">
+                        <Button onClick={() => setSelectedPromo(null)} className="font-bold px-8">Fechar</Button>
+                    </div>
+                </DialogContent>
+            </Dialog>
+            {/* Modal de Transferência */}
+            <Dialog
+                open={isTransferModalOpen}
+                onOpenChange={(open) => {
+                    if (!isTransferring) {
+                        setIsTransferModalOpen(open);
+                        if (!open) {
+                            setTransferStep('selection');
+                            setSourcePromoId("");
+                            setTargetPromoId("");
+                            setTransferLog([]);
+                        }
+                    }
+                }}
+            >
+                <DialogContent className="max-w-4xl max-h-[90vh] flex flex-col p-0 overflow-hidden border-none shadow-2xl bg-white">
+                    <DialogHeader className="p-6 bg-slate-900 text-white">
+                        <div className="flex items-center gap-3 mb-1">
+                            <div className="h-8 w-8 bg-blue-500 rounded-lg flex items-center justify-center">
+                                <ArrowRightLeft className="h-5 w-5 text-white" />
+                            </div>
+                            <DialogTitle className="text-xl font-bold">Transferência de Campanha</DialogTitle>
+                        </div>
+                        <DialogDescription className="text-slate-400">
+                            Migre anúncios ativos de uma campanha para outra mantendo os mesmos valores.
+                        </DialogDescription>
+                    </DialogHeader>
+
+                    <div className="flex-1 overflow-y-auto p-6 space-y-6">
+                        {transferStep === 'selection' ? (
+                            <>
+                                {/* Seleção de Campanhas */}
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
+                                    <div className="space-y-3">
+                                        <label className="text-xs font-black uppercase text-slate-400 tracking-widest">Campanha de Origem</label>
+                                        <Select value={sourcePromoId} onValueChange={setSourcePromoId} disabled={isTransferring}>
+                                            <SelectTrigger className="h-12 bg-white border-slate-200">
+                                                <SelectValue placeholder="Selecione a origem..." />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                {promotions.filter((p: any) => p.status === 'started' || p.status === 'active').map((promo: any) => (
+                                                    <SelectItem key={promo.id} value={promo.id}>
+                                                        {promo.name} ({promo.type})
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+
+                                    <div className="space-y-3">
+                                        <label className="text-xs font-black uppercase text-slate-400 tracking-widest">Campanha de Destino</label>
+                                        <Select value={targetPromoId} onValueChange={setTargetPromoId} disabled={isTransferring}>
+                                            <SelectTrigger className="h-12 bg-white border-slate-200">
+                                                <SelectValue placeholder="Selecione o destino..." />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                {promotions.filter((p: any) => p.id !== sourcePromoId).map((promo: any) => (
+                                                    <SelectItem key={promo.id} value={promo.id}>
+                                                        {promo.name} ({promo.type})
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                </div>
+
+                                {/* Preview de Itens */}
+                                {sourcePromoId && (
+                                    <div className="space-y-4 animate-in fade-in slide-in-from-top-4 duration-500">
+                                        <div className="flex items-center justify-between border-b pb-2">
+                                            <h4 className="text-sm font-black text-slate-900 flex items-center gap-2">
+                                                <Package className="h-4 w-4 text-blue-500" />
+                                                Anúncios Ativos para Migração
+                                            </h4>
+                                            <Badge variant="secondary" className="bg-blue-50 text-blue-700 font-bold">
+                                                {activePreviewItems.length} Itens Identificados
+                                            </Badge>
+                                        </div>
+
+                                        {isLoadingPreview ? (
+                                            <div className="py-12 flex flex-col items-center justify-center gap-3">
+                                                <Loader2 className="h-8 w-8 animate-spin text-blue-500" />
+                                                <p className="text-xs font-bold text-slate-400 uppercase tracking-tighter">Carregando itens ativos...</p>
+                                            </div>
+                                        ) : activePreviewItems.length === 0 ? (
+                                            <div className="py-12 text-center bg-slate-50 rounded-xl border-2 border-dashed">
+                                                <Info className="h-8 w-8 text-slate-300 mx-auto mb-2" />
+                                                <p className="text-sm font-bold text-slate-500">Nenhum anúncio ativo encontrado nesta campanha.</p>
+                                            </div>
+                                        ) : (
+                                            <div className="border rounded-xl overflow-hidden bg-white shadow-sm max-h-[300px] overflow-y-auto">
+                                                <Table>
+                                                    <TableHeader className="bg-slate-50 sticky top-0 z-10">
+                                                        <TableRow className="hover:bg-transparent">
+                                                            <TableHead className="text-[10px] font-black uppercase text-slate-500">Item ID</TableHead>
+                                                            <TableHead className="text-[10px] font-black uppercase text-slate-500 text-right">Preço Orig.</TableHead>
+                                                            <TableHead className="text-[10px] font-black uppercase text-blue-600 text-right">Preço Promo</TableHead>
+                                                            <TableHead className="text-[10px] font-black uppercase text-emerald-600 text-center">Desconto</TableHead>
+                                                        </TableRow>
+                                                    </TableHeader>
+                                                    <TableBody>
+                                                        {activePreviewItems.map((item: any) => {
+                                                            const price = item.price || item.new_price;
+                                                            const discount = price ? ((item.original_price - price) / item.original_price) * 100 : 0;
+                                                            return (
+                                                                <TableRow key={item.id} className="hover:bg-slate-50/50">
+                                                                    <TableCell className="py-2 font-bold text-slate-700 text-xs">{item.id}</TableCell>
+                                                                    <TableCell className="py-2 text-right text-slate-400 line-through text-[11px]">
+                                                                        {formatCurrency(item.original_price)}
+                                                                    </TableCell>
+                                                                    <TableCell className="py-2 text-right font-black text-blue-600 text-xs">
+                                                                        {formatCurrency(price)}
+                                                                    </TableCell>
+                                                                    <TableCell className="py-2 text-center">
+                                                                        <Badge className="bg-emerald-50 text-emerald-700 border-none text-[10px] font-black">
+                                                                            -{discount.toFixed(0)}%
+                                                                        </Badge>
+                                                                    </TableCell>
+                                                                </TableRow>
+                                                            );
+                                                        })}
+                                                    </TableBody>
+                                                </Table>
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+                            </>
+                        ) : (
+                            /* Etapa de Processamento (Log) */
+                            <div className="space-y-6 animate-in fade-in zoom-in-95">
+                                <div className="p-6 bg-slate-900 rounded-2xl text-white relative overflow-hidden">
+                                    <div className="relative z-10">
+                                        <div className="flex items-center justify-between mb-4">
+                                            <div>
+                                                <p className="text-[10px] font-black uppercase text-blue-400 tracking-widest">Processando Transferência</p>
+                                                <h4 className="text-2xl font-black">{sourcePromo?.name} <ArrowRight className="inline h-5 w-5 mx-2 text-slate-500" /> {targetPromo?.name}</h4>
+                                            </div>
+                                            <div className="text-right">
+                                                <p className="text-3xl font-black text-blue-500">{transferProgress}%</p>
+                                            </div>
+                                        </div>
+                                        <Progress value={transferProgress} className="h-3 bg-white/10" indicatorClassName="bg-blue-500" />
+                                    </div>
+                                    <div className="absolute top-0 right-0 p-4 opacity-10">
+                                        <ArrowRightLeft className="h-24 w-24" />
+                                    </div>
+                                </div>
+
+                                <div className="space-y-3">
+                                    <h5 className="text-xs font-black uppercase text-slate-400 tracking-widest flex items-center gap-2">
+                                        <Info className="h-3 w-3" />
+                                        Log de Operações
+                                    </h5>
+                                    <div className="border rounded-2xl overflow-hidden bg-slate-50 max-h-80 overflow-y-auto shadow-inner">
+                                        <Table>
+                                            <TableBody>
+                                                {transferLog.length === 0 ? (
+                                                    <TableRow>
+                                                        <TableCell className="text-center py-16">
+                                                            <Loader2 className="h-8 w-8 animate-spin mx-auto text-blue-500 mb-3" />
+                                                            <p className="text-sm font-bold text-slate-500">Iniciando migração segura...</p>
+                                                            <p className="text-[11px] text-slate-400 mt-1">Verificando tokens e permissões do Mercado Livre</p>
+                                                        </TableCell>
+                                                    </TableRow>
+                                                ) : (
+                                                    transferLog.map((log, idx) => (
+                                                        <TableRow key={idx} className="border-slate-100 hover:bg-white transition-colors">
+                                                            <TableCell className="py-3 pl-6">
+                                                                <span className="font-mono text-[12px] font-bold text-slate-600">{log.item_id}</span>
+                                                            </TableCell>
+                                                            <TableCell className="py-3">
+                                                                {log.success ? (
+                                                                    <div className="flex items-center text-emerald-600 gap-1.5 bg-emerald-50 px-2 py-1 rounded-md w-fit">
+                                                                        <CheckCircle2 className="h-3.5 w-3.5" />
+                                                                        <span className="text-[10px] font-black uppercase">Sucesso</span>
+                                                                    </div>
+                                                                ) : (
+                                                                    <div className="flex items-center text-red-500 gap-1.5 bg-red-50 px-2 py-1 rounded-md w-fit">
+                                                                        <XCircle className="h-3.5 w-3.5" />
+                                                                        <span className="text-[10px] font-black uppercase">Falha</span>
+                                                                    </div>
+                                                                )}
+                                                            </TableCell>
+                                                            <TableCell className="py-3 pr-6 text-right">
+                                                                <span className="text-[11px] font-bold text-slate-500 italic">
+                                                                    {log.message}
+                                                                </span>
+                                                            </TableCell>
+                                                        </TableRow>
+                                                    ))
+                                                )}
+                                            </TableBody>
+                                        </Table>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+
+                    <div className="p-6 bg-slate-50 border-t flex items-center justify-between">
+                        <Button
+                            variant="ghost"
+                            onClick={() => {
+                                setIsTransferModalOpen(false);
+                                setTransferStep('selection');
+                                setTransferLog([]);
+                                setSourcePromoId("");
+                                setTargetPromoId("");
+                            }}
+                            disabled={isTransferring}
+                            className="font-bold text-slate-500"
+                        >
+                            {transferStep === 'processing' ? "Fechar" : "Cancelar"}
+                        </Button>
+
+                        {transferStep === 'selection' && (
+                            <Button
+                                onClick={handleTransfer}
+                                disabled={!sourcePromoId || !targetPromoId || isTransferring || activePreviewItems.length === 0}
+                                className="bg-blue-600 hover:bg-blue-700 text-white font-bold px-8 h-11 rounded-xl shadow-lg shadow-blue-900/20"
+                            >
+                                {isTransferring ? (
+                                    <>
+                                        <Loader2 className="h-4 w-4 animate-spin mr-2" />
+                                        Processando...
+                                    </>
+                                ) : (
+                                    <>
+                                        Confirmar Transferência
+                                        <ArrowRight className="h-4 w-4 ml-2" />
+                                    </>
+                                )}
+                            </Button>
+                        )}
+                    </div>
+                </DialogContent>
+            </Dialog>
+        </div>
+    );
+}

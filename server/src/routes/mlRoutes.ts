@@ -5,6 +5,7 @@ import { MLSkuController } from "../controllers/mlSkuController";
 import { MLPriceController } from "../controllers/mlPriceController";
 import { MLMetricsController } from "../controllers/mlMetricsController";
 import { MLRobotController } from "../controllers/mlRobotController";
+import { MLPromotionController } from "../controllers/mlPromotionController";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { syncLimiter, refreshLimiter } from "../middlewares/rateLimiter";
 import multer from "multer";
@@ -20,6 +21,7 @@ const skuController = new MLSkuController();
 const priceController = new MLPriceController();
 const metricsController = new MLMetricsController();
 const robotController = new MLRobotController();
+const promotionController = new MLPromotionController();
 
 // ============================================
 // Rotas do Robô (SEM autenticação de usuário)
@@ -108,5 +110,10 @@ router.post("/prices/recalculate-all", (req, res) => priceController.recalculate
 router.get("/accounts", refreshLimiter, (req, res) => accountController.getAllAccounts(req as AuthenticatedRequest, res));
 router.get("/accounts/:owner_id/shipping-modes", (req, res) => accountController.getShippingModes(req as AuthenticatedRequest, res));
 router.post("/disconnect", (req, res) => accountController.disconnectAccount(req as AuthenticatedRequest, res));
+
+// Rotas de Promoções
+router.get("/promotions", (req, res) => promotionController.getPromotions(req as AuthenticatedRequest, res));
+router.get("/promotions/:id/items", (req, res) => promotionController.getPromotionItems(req as AuthenticatedRequest, res));
+router.post("/promotions/transfer", (req, res) => promotionController.transferItems(req as AuthenticatedRequest, res));
 
 export default router;

@@ -4,9 +4,11 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { CheckCircle, RefreshCw, Loader2, Plus, Zap, Search, CheckCircle2, Trash2, Copy, Trash, ExternalLink, ChevronDown, ChevronRight, Image as ImageIcon, X, Rocket } from "lucide-react";
+import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 import { apiGet, apiPost, apiPostMultipart } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
+import { getMLErrorDetails } from "@/constants/mlErrors";
 
 const FILTRABLE_SIZE_OPTIONS = [
     { id: '2920261', name: 'P' }, { id: '2920262', name: 'M' }, { id: '13853814', name: 'G' },
@@ -33,7 +35,8 @@ function AttributeSelect({
     onChange,
     isMulti = false,
     className = "",
-    attributeId = ""
+    attributeId = "",
+    disabled = false
 }: {
     label?: string;
     placeholder?: string;
@@ -43,6 +46,7 @@ function AttributeSelect({
     isMulti?: boolean;
     className?: string;
     attributeId?: string;
+    disabled?: boolean;
 }) {
     const [open, setOpen] = useState(false);
     const [search, setSearch] = useState("");
@@ -79,26 +83,15 @@ function AttributeSelect({
         <div ref={containerRef} className={cn("space-y-1.5 relative group", className)}>
             <div className="flex items-center justify-between ml-1">
                 {label && <Label className="text-[10px] font-black uppercase tracking-wider text-slate-500">{label}</Label>}
-                {!isMulti && attributeId !== 'BRAND' && attributeId !== 'MODEL' && (
-                    <button
-                        type="button"
-                        onClick={() => {
-                            onChange("Não se aplica");
-                            setSearch("Não se aplica");
-                        }}
-                        className="text-[9px] font-black text-primary hover:underline uppercase tracking-tighter opacity-0 group-hover:opacity-100 transition-opacity"
-                    >
-                        N/A
-                    </button>
-                )}
             </div>
             <div className="relative">
                 <div
                     className={cn(
                         "min-h-11 w-full rounded-2xl bg-white border border-slate-200 font-bold px-3 py-2 transition-all pr-10 shadow-sm flex flex-wrap gap-1.5 cursor-text",
-                        open ? "border-primary ring-4 ring-primary/10 shadow-md" : "hover:border-slate-300"
+                        open ? "border-primary ring-4 ring-primary/10 shadow-md" : "hover:border-slate-300",
+                        disabled && "opacity-50 pointer-events-none bg-slate-50"
                     )}
-                    onClick={() => setOpen(true)}
+                    onClick={() => !disabled && setOpen(true)}
                 >
                     {isMulti && selectedValues.map((val, idx) => (
                         <div key={idx} className="bg-primary/10 text-primary text-[11px] font-black px-2 py-1 rounded-lg flex items-center gap-1 animate-in zoom-in-95">
@@ -119,6 +112,7 @@ function AttributeSelect({
                         value={open ? search : (!isMulti ? (selectedValues[0] || "") : "")}
                         onFocus={() => setOpen(true)}
                         onChange={e => {
+                            if (disabled) return;
                             const val = e.target.value;
                             setSearch(val);
                             if (!isMulti) onChange(val);
@@ -479,7 +473,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                 }
             }
         }
-    }, [categoryAttributes, creationStep]);
+    }, [categoryAttributes, creationStep, initialData]);
     const [sizeGrids, setSizeGrids] = useState<any[]>([]);
     const [selectedGridId, setSelectedGridId] = useState<string>("");
 
@@ -495,7 +489,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
     });
 
     const [successDialogOpen, setSuccessDialogOpen] = useState(false);
-    const [successData, setSuccessData] = useState<{ items: Array<{ mlb?: string; permalink?: string; title: string; success: boolean; error?: string }> } | null>(null);
+    const [successData, setSuccessData] = useState<{ items: Array<{ mlb?: string; permalink?: string; title: string; success: boolean; errors?: any[] }> } | null>(null);
 
     // Variations state
     const checkTag = (a: any, tag: string) => {
@@ -1314,6 +1308,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                                 ? (manualAttributes[attr.id] || []).map((v: any) => v.value_name)
                                                                 : (manualAttributes[attr.id]?.value_name || "")
                                                         }
+                                                        disabled={manualAttributes[attr.id]?.value_name === "Não se aplica"}
                                                         onChange={(val) => {
                                                             const names = Array.isArray(val) ? val : [val];
                                                             const results = names.map(name => {
@@ -1334,6 +1329,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                             placeholder="Valor"
                                                             className="h-10 text-xs rounded-xl bg-white font-bold flex-1"
                                                             value={manualAttributes[attr.id]?.value_number || ""}
+                                                            disabled={manualAttributes[attr.id]?.value_name === "Não se aplica"}
                                                             onChange={e => setManualAttributes({
                                                                 ...manualAttributes,
                                                                 [attr.id]: {
@@ -1368,19 +1364,30 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                         <Input
                                                             type={attr.value_type === 'number' ? 'number' : 'text'}
                                                             className="h-10 text-xs rounded-xl bg-white mt-1 font-bold pr-10"
-                                                            value={manualAttributes[attr.id]?.value_name || ""}
+                                                            value={manualAttributes[attr.id]?.value_name === "Não se aplica" ? "" : (manualAttributes[attr.id]?.value_name || "")}
+                                                            disabled={manualAttributes[attr.id]?.value_name === "Não se aplica"}
                                                             onChange={e => setManualAttributes({ ...manualAttributes, [attr.id]: { value_name: e.target.value } })}
-                                                            placeholder={`Digite ${attr.name.toLowerCase()}...`}
+                                                            placeholder={manualAttributes[attr.id]?.value_name === "Não se aplica" ? "N/A" : `Digite ${attr.name.toLowerCase()}...`}
                                                         />
-                                                        {attr.id !== 'BRAND' && attr.id !== 'MODEL' && (
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => setManualAttributes({ ...manualAttributes, [attr.id]: { value_name: "Não se aplica" } })}
-                                                                className="absolute right-3 top-1/2 -translate-y-1/2 text-[9px] font-black text-primary hover:underline uppercase tracking-tighter"
-                                                            >
-                                                                N/A
-                                                            </button>
-                                                        )}
+                                                    </div>
+                                                )}
+                                                {/* Checkbox "Não se Aplica" */}
+                                                {attr.id !== 'BRAND' && attr.id !== 'MODEL' && !(attr.tags?.required || (Array.isArray(attr.tags) && attr.tags.includes('required'))) && (
+                                                    <div className="flex items-center gap-2 mt-2 ml-1">
+                                                        <Checkbox
+                                                            id={`na-${attr.id}`}
+                                                            checked={manualAttributes[attr.id]?.value_name === "Não se aplica"}
+                                                            onCheckedChange={(checked) => {
+                                                                if (checked) {
+                                                                    setManualAttributes({ ...manualAttributes, [attr.id]: { value_name: "Não se aplica" } });
+                                                                } else {
+                                                                    const n = { ...manualAttributes };
+                                                                    delete n[attr.id];
+                                                                    setManualAttributes(n);
+                                                                }
+                                                            }}
+                                                        />
+                                                        <Label htmlFor={`na-${attr.id}`} className="text-[10px] font-black text-slate-500 cursor-pointer uppercase tracking-tighter">Não se Aplica</Label>
                                                     </div>
                                                 )}
                                             </div>
@@ -1623,33 +1630,74 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                             .filter(a => a.hierarchy === 'CHILD_PK' && a.id !== 'SIZE' && a.id !== 'SIZE_GRID_ROW_ID')
                                                             .map(attr => (
                                                                 attr.values && attr.values.length > 0 ? (
-                                                                    <AttributeSelect
-                                                                        key={attr.id}
-                                                                        label={attr.name}
-                                                                        placeholder={`Selecione ${attr.name.toLowerCase()}...`}
-                                                                        values={attr.values}
-                                                                        isMulti={true}
-                                                                        value={card.attributes[attr.id] || []}
-                                                                        onChange={(val) => {
-                                                                            const n = [...variationsCards];
-                                                                            n[cIndex].attributes[attr.id] = Array.isArray(val) ? val : [val];
-                                                                            setVariationsCards(n);
-                                                                        }}
-                                                                    />
+                                                                    <div key={attr.id} className="space-y-1">
+                                                                        <AttributeSelect
+                                                                            label={attr.name}
+                                                                            placeholder={`Selecione ${attr.name.toLowerCase()}...`}
+                                                                            values={attr.values}
+                                                                            isMulti={true}
+                                                                            value={card.attributes[attr.id] || []}
+                                                                            disabled={card.attributes[attr.id]?.[0] === "Não se aplica"}
+                                                                            onChange={(val) => {
+                                                                                const n = [...variationsCards];
+                                                                                n[cIndex].attributes[attr.id] = Array.isArray(val) ? val : [val];
+                                                                                setVariationsCards(n);
+                                                                            }}
+                                                                        />
+                                                                        {/* Checkbox "Não se Aplica" para Variação */}
+                                                                        {!(attr.tags?.required || (Array.isArray(attr.tags) && attr.tags.includes('required'))) && (
+                                                                            <div className="flex items-center gap-2 mt-1 ml-0.5">
+                                                                                <Checkbox
+                                                                                    id={`na-var-${cIndex}-${attr.id}`}
+                                                                                    checked={card.attributes[attr.id]?.[0] === "Não se aplica"}
+                                                                                    onCheckedChange={(checked) => {
+                                                                                        const n = [...variationsCards];
+                                                                                        if (checked) {
+                                                                                            n[cIndex].attributes[attr.id] = ["Não se aplica"];
+                                                                                        } else {
+                                                                                            delete n[cIndex].attributes[attr.id];
+                                                                                        }
+                                                                                        setVariationsCards(n);
+                                                                                    }}
+                                                                                />
+                                                                                <Label htmlFor={`na-var-${cIndex}-${attr.id}`} className="text-[9px] font-black text-slate-400 cursor-pointer uppercase tracking-tighter">Não se Aplica</Label>
+                                                                            </div>
+                                                                        )}
+                                                                    </div>
                                                                 ) : (
                                                                     <div key={attr.id} className="space-y-1">
                                                                         <Label className="text-[10px] font-black uppercase text-slate-500">{attr.name}</Label>
                                                                         <Input
                                                                             type={attr.value_type === 'number' ? 'number' : 'text'}
                                                                             className="h-10 text-xs rounded-xl bg-white border-slate-200 font-bold"
-                                                                            placeholder={`Digite ${attr.name.toLowerCase()}...`}
-                                                                            value={card.attributes[attr.id]?.[0] || ""}
+                                                                            placeholder={card.attributes[attr.id]?.[0] === "Não se aplica" ? "N/A" : `Digite ${attr.name.toLowerCase()}...`}
+                                                                            value={card.attributes[attr.id]?.[0] === "Não se aplica" ? "" : (card.attributes[attr.id]?.[0] || "")}
+                                                                            disabled={card.attributes[attr.id]?.[0] === "Não se aplica"}
                                                                             onChange={e => {
                                                                                 const n = [...variationsCards];
                                                                                 n[cIndex].attributes[attr.id] = [e.target.value];
                                                                                 setVariationsCards(n);
                                                                             }}
                                                                         />
+                                                                        {/* Checkbox "Não se Aplica" para Variação */}
+                                                                        {!(attr.tags?.required || (Array.isArray(attr.tags) && attr.tags.includes('required'))) && (
+                                                                            <div className="flex items-center gap-2 mt-1 ml-0.5">
+                                                                                <Checkbox
+                                                                                    id={`na-var-input-${cIndex}-${attr.id}`}
+                                                                                    checked={card.attributes[attr.id]?.[0] === "Não se aplica"}
+                                                                                    onCheckedChange={(checked) => {
+                                                                                        const n = [...variationsCards];
+                                                                                        if (checked) {
+                                                                                            n[cIndex].attributes[attr.id] = ["Não se aplica"];
+                                                                                        } else {
+                                                                                            delete n[cIndex].attributes[attr.id];
+                                                                                        }
+                                                                                        setVariationsCards(n);
+                                                                                    }}
+                                                                                />
+                                                                                <Label htmlFor={`na-var-input-${cIndex}-${attr.id}`} className="text-[9px] font-black text-slate-400 cursor-pointer uppercase tracking-tighter">Não se Aplica</Label>
+                                                                            </div>
+                                                                        )}
                                                                     </div>
                                                                 )
                                                             ))}
@@ -2309,11 +2357,14 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
 
                                                     // Se for array (multi-valorado)
                                                     if (Array.isArray(val)) {
-                                                        return val.map(v => ({
-                                                            id,
-                                                            value_id: v.value_id ? String(v.value_id) : undefined,
-                                                            value_name: v.value_name
-                                                        }));
+                                                        return val.map(v => {
+                                                            const isNA = v.value_name === "Não se aplica";
+                                                            return {
+                                                                id,
+                                                                value_id: isNA ? "-1" : (v.value_id ? String(v.value_id) : undefined),
+                                                                value_name: isNA ? null : v.value_name
+                                                            };
+                                                        });
                                                     }
 
                                                     if (attr?.value_type === 'number_unit' || id.includes('PACKAGE_') || val.value_number !== undefined) {
@@ -2324,7 +2375,12 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                     }
 
                                                     if (!val.value_id && !val.value_name) return [];
-                                                    return [{ id, value_id: val.value_id ? String(val.value_id) : undefined, value_name: val.value_name }];
+                                                    const isNA = val.value_name === "Não se aplica";
+                                                    return [{
+                                                        id,
+                                                        value_id: isNA ? "-1" : (val.value_id ? String(val.value_id) : undefined),
+                                                        value_name: isNA ? null : val.value_name
+                                                    }];
                                                 });
 
                                             // Montar sale_terms
@@ -2395,8 +2451,8 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                                 restCombs.map(c => [
                                                                     {
                                                                         id: first.attr.id,
-                                                                        value_id: first.attr.values?.find((av: any) => av.name === v)?.id,
-                                                                        value_name: v
+                                                                        value_id: v === "Não se aplica" ? "-1" : (first.attr.values?.find((av: any) => av.name === v)?.id ? String(first.attr.values.find((av: any) => av.name === v).id) : undefined),
+                                                                        value_name: v === "Não se aplica" ? null : v
                                                                     },
                                                                     ...c
                                                                 ])
@@ -2472,22 +2528,21 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                             permalink: r.permalink || "",
                                                             title: r.title || scratchData.title,
                                                             success: r.success !== false,
-                                                            error: (() => {
+                                                            errors: (() => {
                                                                 const err = r.error;
-                                                                if (!err) return null;
-                                                                if (typeof err === 'string') return err;
-
-                                                                // Procura por 'cause' em vários níveis (err.cause, err.error.cause, err.details.cause, etc)
+                                                                if (!err) return [];
+                                                                
+                                                                // Procura por 'cause' em vários níveis
                                                                 const causeArr = err.cause || err.error?.cause || err.details?.cause || err.details;
 
                                                                 if (Array.isArray(causeArr)) {
-                                                                    const msgs = causeArr
-                                                                        .map((c: any) => c.message || c.error || (typeof c === 'string' ? c : null))
-                                                                        .filter(Boolean);
-                                                                    if (msgs.length > 0) return msgs.join(' | ');
+                                                                    return causeArr
+                                                                        .filter((c: any) => c.type === 'error' || !c.type) // Apenas erros ou sem tipo definido
+                                                                        .map((c: any) => getMLErrorDetails(c.cause_id || c.id, c.message || c.error));
                                                                 }
 
-                                                                return err.message || err.details?.message || (typeof err.error === 'string' ? err.error : null) || "Erro desconhecido";
+                                                                if (typeof err === 'string') return [getMLErrorDetails(0, err)];
+                                                                return [getMLErrorDetails(0, err.message || "Erro desconhecido")];
                                                             })()
                                                         });
                                                     });
@@ -2782,9 +2837,28 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                 </div>
                                 <p className="text-xs font-bold text-slate-700 line-clamp-1">{item.title}</p>
 
-                                {!item.success && item.error && (
-                                    <div className="p-2 bg-red-100/50 rounded-lg">
-                                        <p className="text-[11px] text-red-600 font-bold leading-tight">Erro: {item.error}</p>
+                                {!item.success && item.errors && item.errors.length > 0 && (
+                                    <div className="space-y-2">
+                                        {item.errors.map((err: any, eIdx: number) => (
+                                            <div key={eIdx} className="p-3 bg-red-100/50 rounded-xl border border-red-200/50 space-y-1">
+                                                <div className="flex items-start gap-2">
+                                                    <div className="h-4 w-4 rounded-full bg-red-500 flex items-center justify-center flex-shrink-0 mt-0.5">
+                                                        <span className="text-[10px] text-white font-bold">!</span>
+                                                    </div>
+                                                    <div className="space-y-1">
+                                                        <p className="text-[11px] text-red-700 font-black leading-tight">
+                                                            {err.description}
+                                                        </p>
+                                                        <div className="flex flex-col gap-1">
+                                                            <span className="text-[9px] text-red-500 font-bold uppercase tracking-wider">Possível Solução:</span>
+                                                            <p className="text-[10px] text-slate-600 font-medium leading-normal bg-white/50 p-1.5 rounded-lg border border-red-100">
+                                                                {err.solution}
+                                                            </p>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        ))}
                                     </div>
                                 )}
 

@@ -58,6 +58,7 @@ const allItems = [
 
   // Employee Exclusive Items
   { title: "Anúncios", url: "/anuncios?tab=operador", icon: Package, value: "operador", roles: ["funcionario"] },
+  { title: "Central de Promoções", url: "/central-promocoes", icon: Megaphone, value: "promotions_center", roles: ["funcionario"] },
   { title: "Clientes", url: "/anuncios?tab=clientes", icon: Users, value: "clientes", roles: ["funcionario"] },
 
   // Cliente / Cliente_SaaS items
@@ -140,6 +141,7 @@ export function AppSidebar() {
     if (value === "wl_tasks") return location.pathname === "/white-label/tasks";
     if (value === "wl_licenses") return location.pathname === "/white-label/licenses";
     if (value === "wl_settings") return location.pathname === "/white-label/settings";
+    if (value === "promotions_center") return location.pathname === "/central-promocoes";
     return currentTab === value;
   };
 
