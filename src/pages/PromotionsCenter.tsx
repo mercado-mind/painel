@@ -88,7 +88,7 @@ export default function PromotionsCenter() {
         queryFn: async () => {
             if (!sourcePromoId || !selectedOwnerId) return { results: [] };
             const source = promotions.find((p: any) => p.id === sourcePromoId);
-            return await apiGet(`/ml/promotions/${sourcePromoId}/items?ownerId=${selectedOwnerId}&type=${source?.type}`);
+            return await apiGet(`/api/ml/promotions/${sourcePromoId}/items?ownerId=${selectedOwnerId}&type=${source?.type}`);
         },
         enabled: !!sourcePromoId && !!selectedOwnerId && isTransferModalOpen,
     });
@@ -131,7 +131,7 @@ export default function PromotionsCenter() {
         queryKey: ['ml-promotions', selectedOwnerId],
         queryFn: async () => {
             if (!selectedOwnerId) return [];
-            return await apiGet(`/ml/promotions?ownerId=${selectedOwnerId}`);
+            return await apiGet(`/api/ml/promotions?ownerId=${selectedOwnerId}`);
         },
         enabled: !!selectedOwnerId && role === 'funcionario',
         staleTime: 1000 * 60 * 15, // Cache de 15 minutos
@@ -146,7 +146,7 @@ export default function PromotionsCenter() {
         queryKey: ['ml-promotion-items', selectedPromo?.id, selectedOwnerId],
         queryFn: async () => {
             if (!selectedPromo || !selectedOwnerId) return { results: [], paging: { total: 0 } };
-            const response = await apiGet(`/ml/promotions/${selectedPromo.id}/items?ownerId=${selectedOwnerId}&type=${selectedPromo.type}`);
+            const response = await apiGet(`/api/ml/promotions/${selectedPromo.id}/items?ownerId=${selectedOwnerId}&type=${selectedPromo.type}`);
             console.log("[PromotionsCenter] Items Response (Full):", response);
             return response;
         },
@@ -227,7 +227,7 @@ export default function PromotionsCenter() {
         try {
             // Chamada para o backend processar a transferência
             // O backend vai retornar um stream ou o resultado final
-            const response = await apiPost('/ml/promotions/transfer', {
+            const response = await apiPost('/api/ml/promotions/transfer', {
                 ownerId: selectedOwnerId,
                 sourceId: source.id,
                 sourceType: source.type,
