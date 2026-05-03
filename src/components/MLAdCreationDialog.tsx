@@ -423,43 +423,51 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
             if (draftValue && !matched[mlAttr.id]) {
                 console.log(`[MatchAttrs] MATCH PERFEITO: ${mlAttr.name} -> ${draftValue}`);
 
-                // Se o atributo tiver valores pré-definidos, tenta achar o ID (Match Inteligente)
+                const isMulti = (() => {
+                    if (!mlAttr?.tags) return false;
+                    const t = Array.isArray(mlAttr.tags) ? mlAttr.tags : Object.keys(mlAttr.tags).filter(k => mlAttr.tags[k]);
+                    return t.includes('multivalued');
+                })();
+
+                // 1. Caso especial: Atributos numéricos ou de unidade (ex: 20 cm, 500 g)
+                if (mlAttr.value_type === 'number_unit' || mlAttr.value_type === 'number') {
+                    const numMatch = draftValue.match(/(\d+(?:[.,]\d+)?)\s*([a-zA-Z]*)/);
+                    if (numMatch) {
+                        const numPart = parseFloat(numMatch[1].replace(',', '.'));
+                        const unitPart = numMatch[2] || mlAttr.default_unit || (mlAttr.allowed_units?.[0]?.id);
+                        
+                        const valObj = { 
+                            value_number: numPart, 
+                            value_unit: unitPart,
+                            value_name: draftValue 
+                        };
+                        matched[mlAttr.id] = isMulti ? [valObj] : valObj;
+                        return;
+                    }
+                }
+
+                // 2. Caso: Atributo com valores pré-definidos (Lista)
                 if (mlAttr.values && mlAttr.values.length > 0) {
                     const matchedVal = mlAttr.values.find((v: any) => {
                         const mlVal = v.name.toLowerCase().trim();
                         const drVal = draftValue.toLowerCase().trim();
-
-                        // 1. Match Exato (Prioridade Máxima)
                         if (mlVal === drVal) return true;
-
-                        // 2. Match de Gênero (Apenas se a raiz for igual e grande o suficiente)
                         const rootML = mlVal.replace(/[ao]$/, '');
                         const rootDr = drVal.replace(/[ao]$/, '');
                         if (rootML.length > 3 && rootML === rootDr) return true;
-
-                        // 3. Match de Inclusão (Para nomes compostos)
                         return mlVal.includes(drVal) || drVal.includes(mlVal);
                     });
 
-                    const isMulti = (() => {
-                        if (!mlAttr?.tags) return false;
-                        const t = Array.isArray(mlAttr.tags) ? mlAttr.tags : Object.keys(mlAttr.tags).filter(k => mlAttr.tags[k]);
-                        return t.includes('multivalued');
-                    })();
-
                     if (matchedVal) {
-                        matched[mlAttr.id] = isMulti ? [{ value_id: matchedVal.id, value_name: matchedVal.name }] : { value_id: matchedVal.id, value_name: matchedVal.name };
-                    } else {
-                        matched[mlAttr.id] = isMulti ? [{ value_name: draftValue }] : { value_name: draftValue };
+                        const valObj = { value_id: matchedVal.id, value_name: matchedVal.name };
+                        matched[mlAttr.id] = isMulti ? [valObj] : valObj;
+                        return;
                     }
-                } else {
-                    const isMulti = (() => {
-                        if (!mlAttr?.tags) return false;
-                        const t = Array.isArray(mlAttr.tags) ? mlAttr.tags : Object.keys(mlAttr.tags).filter(k => mlAttr.tags[k]);
-                        return t.includes('multivalued');
-                    })();
-                    matched[mlAttr.id] = isMulti ? [{ value_name: draftValue }] : { value_name: draftValue };
                 }
+
+                // 3. Caso padrão: Texto simples
+                const defaultVal = { value_name: draftValue };
+                matched[mlAttr.id] = isMulti ? [defaultVal] : defaultVal;
             }
         });
 
