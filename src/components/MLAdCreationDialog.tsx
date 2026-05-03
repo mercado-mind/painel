@@ -441,13 +441,24 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                         return mlVal.includes(drVal) || drVal.includes(mlVal);
                     });
 
+                    const isMulti = (() => {
+                        if (!mlAttr?.tags) return false;
+                        const t = Array.isArray(mlAttr.tags) ? mlAttr.tags : Object.keys(mlAttr.tags).filter(k => mlAttr.tags[k]);
+                        return t.includes('multivalued');
+                    })();
+
                     if (matchedVal) {
-                        matched[mlAttr.id] = { value_id: matchedVal.id, value_name: matchedVal.name };
+                        matched[mlAttr.id] = isMulti ? [{ value_id: matchedVal.id, value_name: matchedVal.name }] : { value_id: matchedVal.id, value_name: matchedVal.name };
                     } else {
-                        matched[mlAttr.id] = { value_name: draftValue };
+                        matched[mlAttr.id] = isMulti ? [{ value_name: draftValue }] : { value_name: draftValue };
                     }
                 } else {
-                    matched[mlAttr.id] = { value_name: draftValue };
+                    const isMulti = (() => {
+                        if (!mlAttr?.tags) return false;
+                        const t = Array.isArray(mlAttr.tags) ? mlAttr.tags : Object.keys(mlAttr.tags).filter(k => mlAttr.tags[k]);
+                        return t.includes('multivalued');
+                    })();
+                    matched[mlAttr.id] = isMulti ? [{ value_name: draftValue }] : { value_name: draftValue };
                 }
             }
         });
@@ -1305,8 +1316,8 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                         attributeId={attr.id}
                                                         value={
                                                             checkTag(attr, 'multivalued')
-                                                                ? (manualAttributes[attr.id] || []).map((v: any) => v.value_name)
-                                                                : (manualAttributes[attr.id]?.value_name || "")
+                                                                ? (Array.isArray(manualAttributes[attr.id]) ? manualAttributes[attr.id] : (manualAttributes[attr.id] ? [manualAttributes[attr.id]] : [])).map((v: any) => v.value_name)
+                                                                : (Array.isArray(manualAttributes[attr.id]) ? manualAttributes[attr.id][0]?.value_name || "" : manualAttributes[attr.id]?.value_name || "")
                                                         }
                                                         disabled={manualAttributes[attr.id]?.value_name === "Não se aplica"}
                                                         onChange={(val) => {
@@ -2426,7 +2437,8 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                             } else {
                                                 payloadData.attributes = globalAttributes.filter((a: any) => {
                                                     const ca = categoryAttributes.find(ca => ca.id === a.id);
-                                                    const isVariationAttr = ca && checkTag(ca, 'allow_variations');
+                                                    // Mantemos SALE_FORMAT e UNITS_PER_PACK no global por segurança
+                                                    const isVariationAttr = ca && checkTag(ca, 'allow_variations') && !['SALE_FORMAT', 'UNITS_PER_PACK'].includes(a.id);
                                                     return !isVariationAttr && !['SIZE', 'COLOR', 'SIZE_GRID_ID', 'SIZE_GRID_ROW_ID'].includes(a.id);
                                                 });
 
@@ -2475,7 +2487,47 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                                     ...(sz.sku ? [{ id: 'SELLER_SKU', value_name: sz.sku }] : []),
                                                                     ...(sz.ean ? [{ id: 'GTIN', value_name: sz.ean }] : []),
                                                                     ...(sz.rowId ? [{ id: 'SIZE_GRID_ROW_ID', value_id: String(sz.rowId), value_name: String(sz.rowId) }] : []),
-                                                                    ...(gridId ? [{ id: 'SIZE_GRID_ID', value_id: String(gridId), value_name: String(gridId) }] : [])
+                                                                    ...(gridId ? [{ id: 'SIZE_GRID_ID', value_id: String(gridId), value_name: String(gridId) }] : []),
+                                                                    // Lógica de Herança: Pega do card (Passo 6) ou fallback para manualAttributes (Passo 4)
+                                                                    ...categoryAttributes
+                                                                        .filter(a => {
+                                                                            const isInComb = finalComb.some(c => c.id === a.id);
+                                                                            const isEssential = ['SALE_FORMAT', 'UNITS_PER_PACK'].includes(a.id);
+                                                                            const isSystemAttr = ['SIZE', 'COLOR', 'SELLER_SKU', 'GTIN', 'SIZE_GRID_ID', 'SIZE_GRID_ROW_ID'].includes(a.id);
+                                                                            return (isEssential || a.hierarchy === 'CHILD_PK') && !isInComb && !isSystemAttr;
+                                                                        })
+                                                                        .flatMap(attr => {
+                                                                            const val = card.attributes[attr.id] || manualAttributes[attr.id];
+                                                                            if (!val) return [];
+                                                                            const names = Array.isArray(val) ? val : [val];
+                                                                            return names.map(v => {
+                                                                                // Se vier como string (comum no Passo 6), normalizamos para objeto
+                                                                                const vObj = typeof v === 'string' ? { value_name: v } : v;
+                                                                                
+                                                                                if (!vObj.value_id && !vObj.value_name && vObj.value_number === undefined) return null;
+                                                                                const isNA = vObj.value_name === "Não se aplica";
+
+                                                                                if (attr.value_type === 'number_unit' || attr.id.includes('PACKAGE_') || vObj.value_number !== undefined) {
+                                                                                    const num = Number(vObj.value_number);
+                                                                                    if (isNaN(num)) return null;
+                                                                                    const unit = vObj.value_unit || attr.default_unit || (attr.id.includes('WEIGHT') ? 'g' : 'cm');
+                                                                                    return { id: attr.id, value_name: `${num} ${unit}` };
+                                                                                }
+
+                                                                                // Tenta recuperar o value_id caso tenha vindo apenas o nome
+                                                                                let finalValueId = vObj.value_id;
+                                                                                if (!finalValueId && vObj.value_name && attr.values) {
+                                                                                    const found = attr.values.find((av: any) => av.name === vObj.value_name);
+                                                                                    if (found) finalValueId = found.id;
+                                                                                }
+
+                                                                                return {
+                                                                                    id: attr.id,
+                                                                                    value_id: isNA ? "-1" : (finalValueId ? String(finalValueId) : undefined),
+                                                                                    value_name: isNA ? null : vObj.value_name
+                                                                                };
+                                                                            }).filter(Boolean);
+                                                                        })
                                                                 ],
                                                                 picture_ids: card.images.filter(i => !i.loading && i.id).map(i => i.id)
                                                             };
@@ -2531,7 +2583,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                             errors: (() => {
                                                                 const err = r.error;
                                                                 if (!err) return [];
-                                                                
+
                                                                 // Procura por 'cause' em vários níveis
                                                                 const causeArr = err.cause || err.error?.cause || err.details?.cause || err.details;
 
