@@ -156,16 +156,122 @@ export default function WhiteLabelAdmin() {
 
   // Criação de Anúncios Unificada
   const [createAdDialogOpen, setCreateAdDialogOpen] = useState(false);
+  const [duplicateDialogOpen, setDuplicateDialogOpen] = useState(false);
+  const [duplicateItemId, setDuplicateItemId] = useState<string | null>(null);
+  const [duplicateItemTitle, setDuplicateItemTitle] = useState("");
+  const [newTitle, setNewTitle] = useState("");
+  const [longTail, setLongTail] = useState("");
+  const [customSku, setCustomSku] = useState("");
+  const [successDialogOpen, setSuccessDialogOpen] = useState(false);
+  const [successData, setSuccessData] = useState<{ mlb: string; permalink: string } | null>(null);
   const [itemToDuplicateId, setItemToDuplicateId] = useState<string | null>(null);
   const [isActionLoading, setIsActionLoading] = useState(false);
+  const [duplicatingItem, setDuplicatingItem] = useState<string | null>(null);
 
-  const handleDuplicate = (itemId: string) => {
-    if (!selectedOwnerId) {
-        toast({ title: "Atenção", description: "Selecione uma conta primeiro.", variant: "destructive" });
-        return;
+  const [missingAttributesDialog, setMissingAttributesDialog] = useState<{
+    open: boolean;
+    attributes: any[];
+    itemId: string;
+    newTitle: string;
+  }>({ open: false, attributes: [], itemId: "", newTitle: "" });
+  const [manualAttributeValues, setManualAttributeValues] = useState<Record<string, string>>({});
+
+  const handleOpenDuplicateDialog = (itemId: string, itemTitle: string, itemSku?: string) => {
+    setDuplicateItemId(itemId);
+    setDuplicateItemTitle(itemTitle);
+    setNewTitle(itemTitle);
+    setLongTail("");
+    setCustomSku(itemSku || "");
+    setDuplicateDialogOpen(true);
+  };
+
+  const handleDuplicateItem = async (manualAttributes?: Record<string, string>) => {
+    const itemId = manualAttributes ? missingAttributesDialog.itemId : duplicateItemId;
+    const titleToUse = manualAttributes ? missingAttributesDialog.newTitle : newTitle.trim();
+
+    if (!user || !selectedOwnerId || !itemId || !titleToUse) {
+      toast({
+        title: "Erro",
+        description: "Título não pode estar vazio",
+        variant: "destructive",
+      });
+      return;
     }
-    setItemToDuplicateId(itemId);
-    setCreateAdDialogOpen(true);
+
+    setDuplicatingItem(itemId);
+    try {
+      const body: any = {
+        owner_id: selectedOwnerId,
+        item_id: itemId,
+        new_title: titleToUse,
+      };
+      if (longTail.trim()) body.long_tail = longTail.trim();
+      if (customSku.trim()) body.custom_sku = customSku.trim();
+      if (manualAttributes) body.manual_attributes = manualAttributes;
+
+      const data = await apiPost("/api/ml/listings/duplicate", body);
+
+      if (data.needs_manual_input && data.missing_attributes) {
+        setMissingAttributesDialog({
+          open: true,
+          attributes: data.missing_attributes,
+          itemId: itemId,
+          newTitle: titleToUse,
+        });
+        setManualAttributeValues({});
+        setDuplicateDialogOpen(false);
+        return;
+      }
+
+      if (data.error) {
+        toast({
+          title: "Erro",
+          description: data.error,
+          variant: "destructive",
+        });
+        return;
+      }
+
+      setSuccessData({
+        mlb: data.new_item_id,
+        permalink: data.permalink || `https://produto.mercadolivre.com.br/${data.new_item_id}`
+      });
+      setSuccessDialogOpen(true);
+
+      setDuplicateDialogOpen(false);
+      setDuplicateItemId(null);
+      setNewTitle("");
+      setLongTail("");
+      setCustomSku("");
+      setMissingAttributesDialog({ open: false, attributes: [], itemId: "", newTitle: "" });
+      await refetchListings(true);
+    } catch (error: any) {
+      console.error("Error duplicating item:", error);
+      toast({
+        title: "Erro",
+        description: error.message || "Falha ao duplicar anúncio",
+        variant: "destructive",
+      });
+    } finally {
+      setDuplicatingItem(null);
+    }
+  };
+
+  const handleSubmitManualAttributes = () => {
+    const missingFields = missingAttributesDialog.attributes.filter(
+      attr => !manualAttributeValues[attr.id]
+    );
+
+    if (missingFields.length > 0) {
+      toast({
+        title: "Erro",
+        description: "Por favor, preencha todos os campos obrigatórios",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    handleDuplicateItem(manualAttributeValues);
   };
 
   const handleManualSync = async () => {
@@ -822,12 +928,12 @@ export default function WhiteLabelAdmin() {
                 </Card>
               ) : (
                 <AnunciosPromocoes
-                  listings={listings}
-                  selectedOwnerId={selectedOwnerId}
-                  onRefresh={() => refetchListings(true)}
+                  listings={listings as any}
                   pricingData={pricingData}
-                  role={role}
-                  onDuplicate={handleDuplicate}
+                  selectedOwnerId={selectedOwnerId}
+                  role={role || ""}
+                  onRefresh={async (sync) => { await refetchListings(sync); }}
+                  onDuplicate={(item) => handleOpenDuplicateDialog(item.id, item.title, item.sku)}
                 />
               )}
             </div>
@@ -1277,9 +1383,104 @@ export default function WhiteLabelAdmin() {
         open={createAdDialogOpen}
         onOpenChange={setCreateAdDialogOpen}
         selectedOwnerId={selectedOwnerId}
-        onSuccess={() => loadAds(true)}
+        onSuccess={() => refetchListings(true)}
         itemToDuplicateId={itemToDuplicateId}
       />
+
+      <Dialog open={duplicateDialogOpen} onOpenChange={setDuplicateDialogOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Duplicar Anúncio</DialogTitle>
+            <DialogDescription>
+              Altere o título do anúncio duplicado
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <div className="space-y-2">
+              <Label htmlFor="original-title">Título Original</Label>
+              <Input id="original-title" value={duplicateItemTitle} disabled className="bg-muted" />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="new-title">Novo Título</Label>
+              <Input id="new-title" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder="Digite o novo título" maxLength={60} />
+              <p className="text-xs text-muted-foreground">{newTitle.length}/60 caracteres</p>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="long-tail">Calda Longa</Label>
+              <Input id="long-tail" value={longTail} onChange={(e) => setLongTail(e.target.value)} placeholder="Digite a calda longa (MODEL ou LINE)" />
+              <p className="text-xs text-muted-foreground">Será usado para preencher MODEL ou LINE (prioridade MODEL)</p>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="custom-sku">SKU Principal</Label>
+              <Input id="custom-sku" value={customSku} onChange={(e) => setCustomSku(e.target.value)} placeholder="Digite o SKU principal" />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setDuplicateDialogOpen(false)} disabled={duplicatingItem !== null}>Cancelar</Button>
+            <Button onClick={() => handleDuplicateItem()} disabled={duplicatingItem !== null || !newTitle.trim()}>
+              {duplicatingItem ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Duplicando...</> : <><Copy className="mr-2 h-4 w-4" />Duplicar</>}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={missingAttributesDialog.open} onOpenChange={(open) => {
+        if (!open) {
+          setMissingAttributesDialog({ open: false, attributes: [], itemId: "", newTitle: "" });
+          setManualAttributeValues({});
+        }
+      }}>
+        <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Atributos Obrigatórios Faltando</DialogTitle>
+            <DialogDescription>Este anúncio requer atributos adicionais que não puderam ser copiados automaticamente.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            {missingAttributesDialog.attributes.map((attr) => (
+              <div key={attr.id} className="space-y-2">
+                <Label htmlFor={attr.id}>{attr.name} <span className="text-red-500">*</span></Label>
+                {attr.values && attr.values.length > 0 ? (
+                  <Select value={manualAttributeValues[attr.id] || ""} onValueChange={(value) => setManualAttributeValues(prev => ({ ...prev, [attr.id]: value }))}>
+                    <SelectTrigger id={attr.id}><SelectValue placeholder="Selecione uma opção" /></SelectTrigger>
+                    <SelectContent>{attr.values.map((val: any) => <SelectItem key={val.id} value={val.name}>{val.name}</SelectItem>)}</SelectContent>
+                  </Select>
+                ) : (
+                  <Input id={attr.id} value={manualAttributeValues[attr.id] || ""} onChange={(e) => setManualAttributeValues(prev => ({ ...prev, [attr.id]: e.target.value }))} placeholder={`Digite ${attr.name.toLowerCase()}`} />
+                )}
+              </div>
+            ))}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => { setMissingAttributesDialog({ open: false, attributes: [], itemId: "", newTitle: "" }); setManualAttributeValues({}); }} disabled={duplicatingItem !== null}>Cancelar</Button>
+            <Button onClick={handleSubmitManualAttributes} disabled={duplicatingItem !== null}>{duplicatingItem ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Duplicando...</> : <><Copy className="mr-2 h-4 w-4" />Duplicar Anúncio</>}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={successDialogOpen} onOpenChange={setSuccessDialogOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2"><CheckCircle className="h-5 w-5 text-green-600" />Anúncio Duplicado com Sucesso!</DialogTitle>
+            <DialogDescription>O anúncio foi criado e já está disponível no Mercado Livre</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <div className="space-y-2">
+              <Label>MLB do Produto</Label>
+              <div className="flex gap-2">
+                <Input value={successData?.mlb || ""} readOnly className="bg-muted" />
+                <Button variant="outline" size="icon" onClick={() => { navigator.clipboard.writeText(successData?.mlb || ""); toast({ title: "MLB copiado!" }); }}><Copy className="h-4 w-4" /></Button>
+              </div>
+            </div>
+            <div className="space-y-2">
+              <Label>Link do Anúncio</Label>
+              <div className="flex gap-2">
+                <Input value={successData?.permalink || ""} readOnly className="bg-muted" />
+                <Button variant="outline" size="icon" onClick={() => { navigator.clipboard.writeText(successData?.permalink || ""); toast({ title: "Link copiado!" }); }}><Copy className="h-4 w-4" /></Button>
+              </div>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* ALERT DIALOG DE CONFIRMAÇÃO (BLOQUEIO/EXCLUSÃO) */}
       <AlertDialog open={!!confirmAction} onOpenChange={() => !creating && setConfirmAction(null)}>

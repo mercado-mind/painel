@@ -96,7 +96,7 @@ interface AnunciosPromocoesProps {
   onRefresh: (sync?: boolean) => Promise<any>;
   pricingData: Record<string, PricingInfo>;
   role?: string;
-  onDuplicate?: (itemId: string) => void;
+  onDuplicate?: (item: ListingItem) => void;
 }
 
 export function AnunciosPromocoes({
@@ -213,7 +213,7 @@ export function AnunciosPromocoes({
 
   const openDuplicateDialog = (item: ListingItem) => {
     if (onDuplicate) {
-      onDuplicate(item.id);
+      onDuplicate(item);
     }
   };
 
@@ -942,7 +942,7 @@ export function AnunciosPromocoes({
                     <Button variant="ghost" size="icon"><MoreVertical className="h-4 w-4" /></Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
-                    {role === "funcionario" && (
+                    {(role === "funcionario" || role === "aluno_white_label") && (
                       <DropdownMenuItem onClick={() => openDuplicateDialog(item)}>
                         <Copy className="mr-2 h-4 w-4" /> Duplicar
                       </DropdownMenuItem>

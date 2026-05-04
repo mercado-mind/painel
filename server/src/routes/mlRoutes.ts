@@ -87,6 +87,7 @@ router.get("/listings/experience/:itemId", (req, res) => listingController.getIt
 router.get("/sync-status", (req, res) => listingController.getSyncStatus(req as AuthenticatedRequest, res));
 router.get("/listings/health/cache", (req, res) => listingController.getHealthCache(req as AuthenticatedRequest, res));
 router.put("/listings/:itemId", (req, res) => listingController.editItem(req as AuthenticatedRequest, res));
+router.get("/listings/:itemId", (req, res) => listingController.getItemDetails(req as AuthenticatedRequest, res));
 router.get("/charts/technical-sheet", (req, res) => listingController.getChartTechnicalSheet(req as AuthenticatedRequest, res));
 router.post("/charts/technical-sheet", (req, res) => listingController.getChartTechnicalSheet(req as AuthenticatedRequest, res));
 router.post("/charts", (req, res) => listingController.createSizeChart(req as AuthenticatedRequest, res));

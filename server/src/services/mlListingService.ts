@@ -226,6 +226,11 @@ export class MLListingService {
                 payload.attributes = payload.attributes.filter((a: any) => a.id !== 'GTIN' && a.id !== 'EAN');
                 payload.attributes.push({ id: 'GTIN', value_name: this.generateGTIN13() });
             }
+
+            if (custom_sku) {
+                payload.attributes = payload.attributes.filter((a: any) => a.id !== 'SELLER_SKU');
+                payload.attributes.push({ id: 'SELLER_SKU', value_name: custom_sku });
+            }
         }
 
         // Sobrescrever com atributos manuais ou calda longa

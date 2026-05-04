@@ -15,7 +15,7 @@ import {
 } from "@/components/ui/select";
 import { invokeFunction } from "@/lib/supabaseClient";
 import { apiPost, apiPut } from "@/lib/api";
-import { Loader2, ShoppingBag, CheckCircle, XCircle, AlertCircle, LogOut, Copy, Package, User, RefreshCw } from "lucide-react";
+import { Loader2, ShoppingBag, CheckCircle, XCircle, AlertCircle, LogOut, Copy, Package, User, RefreshCw, Plus, FileText } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth, isCliente } from "@/hooks/useAuth";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
@@ -112,6 +112,7 @@ const Announcements = () => {
 
   const [newTitle, setNewTitle] = useState("");
   const [longTail, setLongTail] = useState("");
+  const [customSku, setCustomSku] = useState("");
   const [successDialogOpen, setSuccessDialogOpen] = useState(false);
   const [successData, setSuccessData] = useState<{ mlb: string; permalink: string } | null>(null);
   const [draftsDialogOpen, setDraftsDialogOpen] = useState(false);
@@ -253,6 +254,7 @@ const Announcements = () => {
     setDuplicateItemTitle(itemTitle);
     setNewTitle(itemTitle);
     setLongTail("");
+    setCustomSku("");
     setDuplicateDialogOpen(true);
   };
 
@@ -277,6 +279,7 @@ const Announcements = () => {
         new_title: titleToUse,
       };
       if (longTail.trim()) body.long_tail = longTail.trim();
+      if (customSku.trim()) body.custom_sku = customSku.trim();
       if (manualAttributes) body.manual_attributes = manualAttributes;
 
       const data = await apiPost("/api/ml/listings/duplicate", body);
@@ -312,8 +315,9 @@ const Announcements = () => {
       setDuplicateItemId(null);
       setNewTitle("");
       setLongTail("");
+      setCustomSku("");
       setMissingAttributesDialog({ open: false, attributes: [], itemId: "", newTitle: "" });
-      await refetchListings();
+      await refetchListings(true);
     } catch (error: any) {
       console.error("Error duplicating item:", error);
       toast({
@@ -425,15 +429,30 @@ const Announcements = () => {
                   </Button>
                 )}
                 {role === "funcionario" && (
-                  <Button 
-                    variant="outline" 
-                    size="sm" 
-                    onClick={() => setDraftsDialogOpen(true)}
-                    className="bg-primary/5 border-primary/20 text-primary hover:bg-primary/10 gap-2"
-                  >
-                    <FileText className="h-4 w-4" />
-                    Rascunhos
-                  </Button>
+                  <div className="flex items-center gap-2">
+                    <Button 
+                      variant="outline" 
+                      size="sm" 
+                      onClick={() => {
+                        setDraftInitialData(null);
+                        setPendingDraftId(null);
+                        setAdCreationOpen(true);
+                      }}
+                      className="bg-primary hover:bg-primary-dark text-white font-bold h-8 md:h-9 px-4 gap-2 shadow-sm transition-all active:scale-95 border-none"
+                    >
+                      <Plus className="h-4 w-4" />
+                      <span className="hidden sm:inline">Criar Anúncio</span>
+                    </Button>
+                    <Button 
+                      variant="outline" 
+                      size="sm" 
+                      onClick={() => setDraftsDialogOpen(true)}
+                      className="bg-primary/5 border-primary/20 text-primary hover:bg-primary/10 gap-2"
+                    >
+                      <FileText className="h-4 w-4" />
+                      Rascunhos
+                    </Button>
+                  </div>
                 )}
                 <Button
                   variant="outline"
@@ -552,6 +571,10 @@ const Announcements = () => {
                       selectedOwnerId={selectedOwnerId}
                       role={role || ""}
                       onRefresh={async (sync) => { await refetchListings(sync); }}
+                      onDuplicate={(itemId) => {
+                        const item = (listings as any[]).find(i => i.id === itemId);
+                        if (item) handleOpenDuplicateDialog(itemId, item.title);
+                      }}
                     />
                   )
                 )}
@@ -648,6 +671,10 @@ const Announcements = () => {
                     <Label htmlFor="long-tail">Calda Longa</Label>
                     <Input id="long-tail" value={longTail} onChange={(e) => setLongTail(e.target.value)} placeholder="Digite a calda longa (MODEL ou LINE)" />
                     <p className="text-xs text-muted-foreground">Será usado para preencher MODEL ou LINE (prioridade MODEL)</p>
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="custom-sku">SKU Principal</Label>
+                    <Input id="custom-sku" value={customSku} onChange={(e) => setCustomSku(e.target.value)} placeholder="Digite o SKU principal" />
                   </div>
                 </div>
                 <div className="flex justify-end gap-2">
