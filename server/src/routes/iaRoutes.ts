@@ -683,13 +683,13 @@ REGRAS: Não faça perguntas. Crie a estrutura completa diretamente. Sem HTML. S
 GUIA DE ESTRUTURA:
 ${systemPrompt}
 
-DADOS DO PRODUTO:
-- Nome/Título Atual: ${title}
-- Marca: ${characteristics?.["Marca"] || "Não informada"}
-- Modelo: ${characteristics?.["Modelo"] || "Não informado"}
-- Cor: ${characteristics?.["Cor"] || "Não informada"}
-- Características Técnicas: ${JSON.stringify(characteristics || {})}
+DADOS DO PRODUTO PARA BASE:
+- Título Atual: ${title}
 - Categoria: ${category_name || "Geral"}
+- Descrição Base: ${description || "Não informada"}
+
+FICHA TÉCNICA (ATRIBUTOS):
+${Object.entries(characteristics || {}).map(([k, v]) => `- ${k}: ${v}`).join("\n")}
 
 REQUISITO DE QUANTIDADE:
 - Gere exatamente ${quantity} opções de Títulos Otimizados (máx 60 caracteres).
