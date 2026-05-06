@@ -14,12 +14,15 @@ export class HotmartWebhookController {
         try {
             // 1. Validar Header de Segurança da Hotmart (Suporta V2 e legado/sandbox)
             const hotmartSecretV2 = req.headers["h-hotmart-h-secret"];
-            const hotmartTokenOld = req.body?.hottok || req.headers["hottok"]; // Hotmart as vezes manda no body ou header hottok
+            const hotmartTokenV2 = req.headers["h-hotmart-h-token"]; // Algumas versões usam token em vez de secret
+            const hotmartTokenOld = req.body?.hottok || req.headers["hottok"]; 
             
-            const receivedSecret = hotmartSecretV2 || hotmartTokenOld;
+            const receivedSecret = hotmartSecretV2 || hotmartTokenV2 || hotmartTokenOld;
 
             if (this.WEBHOOK_SECRET && receivedSecret !== this.WEBHOOK_SECRET) {
                 console.warn(`[HotmartWebhook] 401 Unauthorized. Recebido: ${receivedSecret} | Esperado: ${this.WEBHOOK_SECRET}`);
+                console.log("[HotmartWebhook] DEBUG - Headers:", JSON.stringify(req.headers, null, 2));
+                console.log("[HotmartWebhook] DEBUG - Body:", JSON.stringify(req.body, null, 2));
                 return res.status(401).json({ error: "Unauthorized", message: "Invalid Secret" });
             }
 
