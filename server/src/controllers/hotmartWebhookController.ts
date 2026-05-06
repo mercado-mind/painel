@@ -82,12 +82,17 @@ export class HotmartWebhookController {
             if (existingUser) {
                 console.log(`[HotmartWebhook] Usuário ${email} já existe. Renovando/Garantindo Role...`);
                 
+                const phone = buyer.checkout_phone_code && buyer.checkout_phone 
+                    ? `${buyer.checkout_phone_code}${buyer.checkout_phone}`
+                    : buyer.checkout_phone;
+
                 await supabase.from("user_roles").upsert({
                     user_id: existingUser.id,
                     role: 'aluno_white_label',
                     user_name: name,
+                    phone: phone,
                     is_active: true,
-                    updated_at: new Date().toISOString()
+                    last_status_change_at: new Date().toISOString()
                 });
 
                 await logSystemEvent("info", `[Hotmart] Acesso Renovado com Sucesso: ${email}`, { 
@@ -113,23 +118,29 @@ export class HotmartWebhookController {
             }
 
             const userId = authData.user.id;
+            const phone = buyer.checkout_phone_code && buyer.checkout_phone 
+                ? `${buyer.checkout_phone_code}${buyer.checkout_phone}`
+                : buyer.checkout_phone;
 
-            // 3. Inserir Role e Assinatura
-            const { error: roleError } = await supabase.from("user_roles").insert({
+            // 3. Upsert Role e Assinatura (Upsert evita erro se Trigger já criou o perfil)
+            const { error: roleError } = await supabase.from("user_roles").upsert({
                 user_id: userId,
                 role: 'aluno_white_label',
-                user_name: name
+                user_name: name,
+                phone: phone,
+                created_at: new Date().toISOString(),
+                is_active: true
             });
 
-            const { error: subError } = await supabase.from("subscriptions").insert({
+            const { error: subError } = await supabase.from("subscriptions").upsert({
                 user_id: userId,
                 tier: 'free',
                 status: 'active'
             });
 
             if (roleError || subError) {
-                await logSystemEvent("error", `[Hotmart] Erro ao criar registros no banco para: ${email}`, { roleError, subError });
-                // Não paramos o fluxo aqui pois o usuário auth já foi criado
+                await logSystemEvent("error", `[Hotmart] Erro ao salvar registros no banco para: ${email}`, { roleError, subError });
+                console.error("[HotmartWebhook] Erro DB:", { roleError, subError });
             }
 
             // 4. Enviar E-mail
