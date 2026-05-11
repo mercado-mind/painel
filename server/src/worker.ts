@@ -19,7 +19,7 @@ async function runWorker() {
         clientWorker = new Worker('client-audit-queue', async (job: any) => {
             const { ownerId } = job.data;
             console.log(`[WORKER] Processando Auditoria Geral: ${ownerId}`);
-            await MLRobotService.auditClientAccount(ownerId);
+            await MLRobotService.checkGeneralMetadata(ownerId);
         }, { connection: redisConnection, concurrency: 1 });
 
         performanceWorker = new Worker('performance-batch-queue', async (job: any) => {
