@@ -131,11 +131,36 @@ export class MLListingService {
     }
 
     /**
-     * Clona um payload existente para fins de escalonamento (clonagem rápida)
-     * sem precisar consultar o ML novamente.
+     * Limpa atributos que devem ser puramente numéricos de sufixos indevidos (ex: "500 cm" -> "500")
      */
+    private static sanitizePayloadAttributes(attributes: any[]): any[] {
+        if (!attributes || !Array.isArray(attributes)) return attributes;
+        return attributes.map(attr => {
+            if (['UNITS_PER_PACK', 'UNITS_PER_PACKAGE'].includes(attr.id)) {
+                if (attr.value_name && typeof attr.value_name === 'string') {
+                    const onlyNumbers = attr.value_name.replace(/[^0-9]/g, '');
+                    if (onlyNumbers && onlyNumbers !== attr.value_name) {
+                        console.log(`[MLListingService] Saneando atributo ${attr.id}: "${attr.value_name}" -> "${onlyNumbers}"`);
+                        return { ...attr, value_name: onlyNumbers };
+                    }
+                }
+            }
+            return attr;
+        });
+    }
+
     private static clonePayloadForScaling(originalPayload: any, scalingItem: any): any {
         const payload = JSON.parse(JSON.stringify(originalPayload));
+        
+        // Sanear atributos do original antes de clonar (segurança extra)
+        if (payload.attributes) {
+            payload.attributes = this.sanitizePayloadAttributes(payload.attributes);
+        }
+        if (payload.variations) {
+            payload.variations.forEach((v: any) => {
+                if (v.attributes) v.attributes = this.sanitizePayloadAttributes(v.attributes);
+            });
+        }
 
         // 1. Atualizar Título
         if (scalingItem.title) {
@@ -1178,7 +1203,7 @@ export class MLListingService {
                         shipping: data.shipping,
                         seller_custom_field: sku !== 'N/A' ? sku : undefined,
                         pictures: (variation.picture_ids || []).map((id: string) => ({ id })),
-                        attributes: Array.from([
+                        attributes: this.sanitizePayloadAttributes(Array.from([
                             ...(data.attributes || []), // Atributos fixos do Root
                             ...(variation.attribute_combinations || []), // Atributos de eixo (COLOR, SIZE)
                             ...(variation.attributes || []) // Atributos específicos (SKU, GTIN, GRID_ID)
@@ -1186,7 +1211,7 @@ export class MLListingService {
                             // Deduplicação: Atributos da variação sobrescrevem os do Root
                             map.set(attr.id, attr);
                             return map;
-                        }, new Map()).values())
+                        }, new Map()).values()))
                     };
 
                     console.log(`[MLListingService] Payload final da variação:\n`, JSON.stringify(itemPayload, null, 2));
@@ -1288,6 +1313,9 @@ export class MLListingService {
         }
 
         let currentPayload: any = { ...itemPayload };
+        if (currentPayload.attributes) {
+            currentPayload.attributes = this.sanitizePayloadAttributes(currentPayload.attributes);
+        }
 
         if (hasVariations) {
             const finalTitle = currentPayload.title || currentPayload.family_name;

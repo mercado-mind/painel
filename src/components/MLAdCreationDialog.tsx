@@ -2386,11 +2386,18 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                         });
                                                     }
 
-                                                    if (attr?.value_type === 'number_unit' || id.includes('PACKAGE_') || val.value_number !== undefined) {
+                                                    if (attr?.value_type === 'number_unit' || (val.value_number !== undefined && attr?.value_type !== 'number')) {
                                                         const num = Number(val.value_number);
                                                         if (isNaN(num) || (num === 0 && !id.includes('PACKAGE_'))) return [];
-                                                        let unit = val.value_unit || attr?.default_unit || (id.includes('WEIGHT') ? 'g' : 'cm');
-                                                        return [{ id, value_name: `${num} ${unit}` }];
+                                                        
+                                                        // Só adiciona unidade se for do tipo number_unit
+                                                        if (attr?.value_type === 'number_unit') {
+                                                            let unit = val.value_unit || attr?.default_unit || (id.includes('WEIGHT') ? 'g' : 'cm');
+                                                            return [{ id, value_name: `${num} ${unit}` }];
+                                                        }
+                                                        
+                                                        // Se for apenas number (como UNITS_PER_PACK), manda apenas o número como string
+                                                        return [{ id, value_name: String(num) }];
                                                     }
 
                                                     if (!val.value_id && !val.value_name) return [];
@@ -2515,11 +2522,17 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                                                 if (!vObj.value_id && !vObj.value_name && vObj.value_number === undefined) return null;
                                                                                 const isNA = vObj.value_name === "Não se aplica";
 
-                                                                                if (attr.value_type === 'number_unit' || attr.id.includes('PACKAGE_') || vObj.value_number !== undefined) {
-                                                                                    const num = Number(vObj.value_number);
+                                                                                if (attr.value_type === 'number_unit' || attr.value_type === 'number' || vObj.value_number !== undefined) {
+                                                                                    const num = Number(vObj.value_number !== undefined ? vObj.value_number : vObj.value_name);
                                                                                     if (isNaN(num)) return null;
-                                                                                    const unit = vObj.value_unit || attr.default_unit || (attr.id.includes('WEIGHT') ? 'g' : 'cm');
-                                                                                    return { id: attr.id, value_name: `${num} ${unit}` };
+
+                                                                                    if (attr.value_type === 'number_unit') {
+                                                                                        const unit = vObj.value_unit || attr.default_unit || (attr.id.includes('WEIGHT') ? 'g' : 'cm');
+                                                                                        return { id: attr.id, value_name: `${num} ${unit}` };
+                                                                                    }
+                                                                                    
+                                                                                    // Para tipo 'number' ou fallback, apenas o número
+                                                                                    return { id: attr.id, value_name: String(num) };
                                                                                 }
 
                                                                                 // Tenta recuperar o value_id caso tenha vindo apenas o nome
