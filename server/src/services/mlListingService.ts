@@ -130,6 +130,75 @@ export class MLListingService {
         return first12 + checkDigit;
     }
 
+    /**
+     * Clona um payload existente para fins de escalonamento (clonagem rápida)
+     * sem precisar consultar o ML novamente.
+     */
+    private static clonePayloadForScaling(originalPayload: any, scalingItem: any): any {
+        const payload = JSON.parse(JSON.stringify(originalPayload));
+
+        // 1. Atualizar Título
+        if (scalingItem.title) {
+            if (payload.title !== undefined) payload.title = scalingItem.title;
+            if (payload.family_name !== undefined) payload.family_name = scalingItem.title;
+        }
+
+        // 2. Atualizar SKU
+        if (scalingItem.custom_sku || scalingItem.sku) {
+            const finalSku = scalingItem.custom_sku || scalingItem.sku;
+            payload.seller_custom_field = finalSku;
+            
+            // Atualizar também no array de atributos para garantir consistência
+            if (payload.attributes && Array.isArray(payload.attributes)) {
+                payload.attributes = payload.attributes.filter((a: any) => a.id !== 'SELLER_SKU');
+                payload.attributes.push({ id: 'SELLER_SKU', value_name: finalSku });
+            }
+
+            // Se tiver variações, atualizar o SKU em cada uma
+            if (payload.variations && payload.variations.length > 0) {
+                payload.variations.forEach((v: any) => {
+                    v.seller_custom_field = finalSku;
+                    if (v.attributes && Array.isArray(v.attributes)) {
+                        v.attributes = v.attributes.filter((a: any) => a.id !== 'SELLER_SKU');
+                        v.attributes.push({ id: 'SELLER_SKU', value_name: finalSku });
+                    }
+                });
+            }
+        }
+
+        // 3. Gerar Novo GTIN para a cópia (Essencial para não ser bloqueado como duplicado)
+        if (payload.variations && payload.variations.length > 0) {
+            payload.variations.forEach((v: any) => {
+                v.attributes = (v.attributes || []).filter((a: any) => a.id !== 'GTIN' && a.id !== 'EAN');
+                v.attributes.push({ id: 'GTIN', value_name: this.generateGTIN13() });
+            });
+        } else {
+            payload.attributes = (payload.attributes || []).filter((a: any) => a.id !== 'GTIN' && a.id !== 'EAN');
+            payload.attributes.push({ id: 'GTIN', value_name: this.generateGTIN13() });
+        }
+
+        // 4. Lógica da Calda Longa (MODEL ou LINE) - Prioridade ao MODEL conforme plano
+        if (scalingItem.long_tail) {
+            const attributes = payload.attributes || [];
+            const modelAttr = attributes.find((a: any) => a.id === 'MODEL');
+            const lineAttr = attributes.find((a: any) => a.id === 'LINE');
+
+            if (modelAttr) {
+                modelAttr.value_name = scalingItem.long_tail;
+                modelAttr.value_id = null;
+            } else if (lineAttr) {
+                lineAttr.value_name = scalingItem.long_tail;
+                lineAttr.value_id = null;
+            } else {
+                // Fallback: Adiciona como MODEL
+                attributes.push({ id: 'MODEL', value_name: scalingItem.long_tail });
+            }
+            payload.attributes = attributes;
+        }
+
+        return payload;
+    }
+
     static async duplicateItem(userId: string, options: DuplicationOptions) {
         const { owner_id, item_id, new_title, gtin, custom_sku, manual_attributes, long_tail, ignore_gtin, variation_skus, description_text } = options;
         const { accessToken } = await MLTokenService.getValidAccessToken(userId, owner_id);
@@ -1109,11 +1178,15 @@ export class MLListingService {
                         shipping: data.shipping,
                         seller_custom_field: sku !== 'N/A' ? sku : undefined,
                         pictures: (variation.picture_ids || []).map((id: string) => ({ id })),
-                        attributes: [
+                        attributes: Array.from([
                             ...(data.attributes || []), // Atributos fixos do Root
                             ...(variation.attribute_combinations || []), // Atributos de eixo (COLOR, SIZE)
                             ...(variation.attributes || []) // Atributos específicos (SKU, GTIN, GRID_ID)
-                        ]
+                        ].reduce((map, attr) => {
+                            // Deduplicação: Atributos da variação sobrescrevem os do Root
+                            map.set(attr.id, attr);
+                            return map;
+                        }, new Map()).values())
                     };
 
                     console.log(`[MLListingService] Payload final da variação:\n`, JSON.stringify(itemPayload, null, 2));
@@ -1142,34 +1215,46 @@ export class MLListingService {
                         title: familyName
                     });
 
-                    // Scaling (Escala Imediata para este item independente)
+                    // Scaling (Escala Imediata - Agora usando Payload em Memória)
                     if (data.scaling && data.scaling.quantity > 0) {
+                        console.log(`[MLListingService] Iniciando escala de ${data.scaling.quantity} cópias para o item ${newItem.id}`);
                         for (let i = 0; i < data.scaling.quantity; i++) {
                             try {
                                 const scalingItem = data.scaling.items?.[i] || {};
-                                const dupResult = await this.duplicateItem(userId, {
-                                    owner_id: ownerId,
-                                    item_id: newItem.id,
-                                    new_title: scalingItem.title || newItem.title,
-                                    long_tail: scalingItem.long_tail,
-                                    custom_sku: scalingItem.custom_sku ? `${scalingItem.custom_sku}` : undefined,
-                                    description_text: data.description_text
-                                } as any);
+                                const scaledPayload = this.clonePayloadForScaling(itemPayload, scalingItem);
                                 
+                                console.log(`[MLListingService] Enviando cópia ${i + 1} para ML...`);
+                                const dupResp = await MLApiClient.post("/items", scaledPayload, {
+                                    headers: { Authorization: `Bearer ${accessToken}` }
+                                });
+                                
+                                const dupItem = dupResp.data;
+
+                                // Descrição da cópia
+                                if (data.description_text) {
+                                    await MLApiClient.post(`/items/${dupItem.id}/description`, {
+                                        plain_text: data.description_text
+                                    }, { headers: { Authorization: `Bearer ${accessToken}` } }).catch(() => { });
+                                }
+
+                                // Salvar cópia no banco
+                                const dupSku = scalingItem.custom_sku || scalingItem.sku || sku;
+                                await this.persistItemToDb(ownerId, dupItem, dupSku);
+
                                 results.push({
                                     success: true,
-                                    item_id: dupResult.new_item_id,
-                                    sku: scalingItem.custom_sku || sku,
-                                    permalink: dupResult.permalink,
-                                    title: scalingItem.title || familyName,
+                                    item_id: dupItem.id,
+                                    sku: dupSku,
+                                    permalink: dupItem.permalink,
+                                    title: dupItem.title,
                                     is_duplicate: true
                                 });
                             } catch (e: any) {
-                                console.error(`[MLListingService] Erro ao escalar cópia independente ${i + 1}:`, e.message);
+                                console.error(`[MLListingService] Erro ao escalar cópia independente ${i + 1}:`, e.response?.data || e.message);
                                 results.push({
                                     success: false,
                                     error: e.response?.data || { message: e.message },
-                                    sku: data.scaling.items?.[i]?.custom_sku || sku,
+                                    sku: data.scaling.items?.[i]?.custom_sku || data.scaling.items?.[i]?.sku || sku,
                                     title: data.scaling.items?.[i]?.title || familyName,
                                     is_duplicate: true
                                 });
@@ -1194,6 +1279,13 @@ export class MLListingService {
         // --- FLUXO 2: MODELO ANTIGO OU ITEM SIMPLES ---
         let createResp;
         const { scaling, description_text, ...itemPayload } = data;
+
+        // Deduplicação de atributos antes de prosseguir
+        if (itemPayload.attributes && Array.isArray(itemPayload.attributes)) {
+            const attrMap = new Map();
+            itemPayload.attributes.forEach((a: any) => attrMap.set(a.id, a));
+            itemPayload.attributes = Array.from(attrMap.values());
+        }
 
         let currentPayload: any = { ...itemPayload };
 
@@ -1292,34 +1384,46 @@ export class MLListingService {
             title: newItem.title
         }];
 
-        // Scaling (Escala Imediata)
+        // Scaling (Escala Imediata - Usando Payload em Memória)
         if (data.scaling && data.scaling.quantity > 0) {
+            console.log(`[MLListingService] Iniciando escala tradicional de ${data.scaling.quantity} cópias para o item ${newItem.id}`);
             for (let i = 0; i < data.scaling.quantity; i++) {
                 try {
                     const scalingItem = data.scaling.items?.[i] || {};
-                    const dupResult = await this.duplicateItem(userId, {
-                        owner_id: ownerId,
-                        item_id: newItem.id,
-                        new_title: scalingItem.title || newItem.title,
-                        long_tail: scalingItem.long_tail,
-                        custom_sku: scalingItem.custom_sku ? `${scalingItem.custom_sku}` : undefined,
-                        description_text: data.description_text
-                    } as any);
+                    const scaledPayload = this.clonePayloadForScaling(currentPayload, scalingItem);
+
+                    console.log(`[MLListingService] Enviando cópia tradicional ${i + 1} para ML...`);
+                    const dupResp = await MLApiClient.post("/items", scaledPayload, {
+                        headers: { Authorization: `Bearer ${accessToken}` }
+                    });
+
+                    const dupItem = dupResp.data;
+
+                    // Pós-Processo: Descrição da cópia
+                    if (data.description_text) {
+                        await MLApiClient.post(`/items/${dupItem.id}/description`, {
+                            plain_text: data.description_text
+                        }, { headers: { Authorization: `Bearer ${accessToken}` } }).catch(() => { });
+                    }
+
+                    // Salvar no Banco Local
+                    const dupSku = scalingItem.custom_sku || scalingItem.sku || data.seller_custom_field || '';
+                    await this.persistItemToDb(ownerId, dupItem, dupSku);
 
                     results.push({
                         success: true,
-                        item_id: dupResult.new_item_id,
-                        sku: scalingItem.custom_sku || data.seller_custom_field || '',
-                        permalink: dupResult.permalink,
-                        title: scalingItem.title || newItem.title,
+                        item_id: dupItem.id,
+                        sku: dupSku,
+                        permalink: dupItem.permalink,
+                        title: dupItem.title,
                         is_duplicate: true
                     });
                 } catch (e: any) {
-                    console.error(`[MLListingService] Erro ao escalar cópia ${i + 1}:`, e.message);
+                    console.error(`[MLListingService] Erro ao escalar cópia ${i + 1}:`, e.response?.data || e.message);
                     results.push({
                         success: false,
                         error: e.response?.data || { message: e.message },
-                        sku: data.scaling.items?.[i]?.custom_sku || data.seller_custom_field || '',
+                        sku: data.scaling.items?.[i]?.custom_sku || data.scaling.items?.[i]?.sku || data.seller_custom_field || '',
                         title: data.scaling.items?.[i]?.title || newItem.title,
                         is_duplicate: true
                     });
