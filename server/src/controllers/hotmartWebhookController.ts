@@ -7,22 +7,15 @@ import crypto from "crypto";
 
 export class HotmartWebhookController {
     
-    // Segredo da Hotmart (Passado via Header h-hotmart-h-secret)
+    // Segredo da Hotmart. A Hotmart pode variar o nome do header enviado.
     private readonly WEBHOOK_SECRET = process.env.HOTMART_WEBHOOK_SECRET || "MERCADO_MIND_HOTMART_2024";
 
     async handleWebhook(req: Request, res: Response) {
         try {
-            // 1. Validar Header de Segurança da Hotmart (Suporta V2 e legado/sandbox)
-            const hotmartSecretV2 = req.headers["h-hotmart-h-secret"];
-            const hotmartTokenV2 = req.headers["h-hotmart-h-token"]; // Algumas versões usam token em vez de secret
-            const hotmartTokenOld = req.body?.hottok || req.headers["hottok"]; 
-            
-            const receivedSecret = hotmartSecretV2 || hotmartTokenV2 || hotmartTokenOld;
-
-            if (this.WEBHOOK_SECRET && receivedSecret !== this.WEBHOOK_SECRET) {
-                console.warn(`[HotmartWebhook] 401 Unauthorized. Recebido: ${receivedSecret} | Esperado: ${this.WEBHOOK_SECRET}`);
-                console.log("[HotmartWebhook] DEBUG - Headers:", JSON.stringify(req.headers, null, 2));
-                console.log("[HotmartWebhook] DEBUG - Body:", JSON.stringify(req.body, null, 2));
+            // 1. Validar segredo da Hotmart em qualquer header ou no hottok legado do body.
+            if (!this.isAuthorizedHotmartRequest(req)) {
+                console.warn(`[HotmartWebhook] 401 Unauthorized. Headers recebidos: ${Object.keys(req.headers).join(", ")}`);
+                console.log("[HotmartWebhook] DEBUG - Body keys:", Object.keys(req.body || {}).join(", "));
                 return res.status(401).json({ error: "Unauthorized", message: "Invalid Secret" });
             }
 
@@ -64,6 +57,27 @@ export class HotmartWebhookController {
         }
     }
 
+    private isAuthorizedHotmartRequest(req: Request): boolean {
+        const expectedSecret = this.normalizeSecret(this.WEBHOOK_SECRET);
+        if (!expectedSecret) return true;
+
+        const receivedSecrets = [
+            ...this.getHeaderValues(req.headers),
+            req.body?.hottok
+        ];
+
+        return receivedSecrets.some((value) => this.normalizeSecret(value) === expectedSecret);
+    }
+
+    private getHeaderValues(headers: Request["headers"]): unknown[] {
+        return Object.values(headers).flatMap((value) => Array.isArray(value) ? value : [value]);
+    }
+
+    private normalizeSecret(value: unknown): string {
+        if (typeof value !== "string") return "";
+        return value.trim();
+    }
+
     private async handlePurchaseApproved(data: any, res: Response) {
         const buyer = data.buyer;
         if (!buyer?.email) return res.status(400).json({ error: "E-mail do comprador não encontrado" });
@@ -73,11 +87,7 @@ export class HotmartWebhookController {
 
         try {
             // 1. Verificar se o usuário já existe
-            const { data, error: listError } = await supabase.auth.admin.listUsers();
-            if (listError) throw listError;
-            
-            const users = data.users as any[];
-            const existingUser = users.find(u => u.email === email);
+            const existingUser = await this.findAuthUserByEmail(email);
 
             if (existingUser) {
                 console.log(`[HotmartWebhook] Usuário ${email} já existe. Renovando/Garantindo Role...`);
@@ -169,11 +179,7 @@ export class HotmartWebhookController {
             console.log(`[HotmartWebhook] Buscando usuário para revogação: ${email}`);
 
             // 1. Buscar o usuário pelo e-mail
-            const { data, error: listError } = await supabase.auth.admin.listUsers();
-            if (listError) throw listError;
-
-            const users = data.users as any[];
-            const user = users.find(u => u.email === email);
+            const user = await this.findAuthUserByEmail(email);
 
             if (!user) {
                 console.warn(`[HotmartWebhook] Usuário ${email} não encontrado no banco.`);
@@ -201,6 +207,24 @@ export class HotmartWebhookController {
             console.error("[HotmartWebhook] Erro na revogação:", error);
             await logSystemEvent("error", `[Hotmart] Falha crítica na Exclusão do usuário ${email}`, { error: error.message });
             return res.status(500).json({ error: "Internal Server Error during account revocation" });
+        }
+    }
+
+    private async findAuthUserByEmail(email: string) {
+        const normalizedEmail = email.toLowerCase().trim();
+        const perPage = 1000;
+        let page = 1;
+
+        while (true) {
+            const { data, error } = await supabase.auth.admin.listUsers({ page, perPage });
+            if (error) throw error;
+
+            const users = data.users as any[];
+            const foundUser = users.find((user) => user.email?.toLowerCase().trim() === normalizedEmail);
+            if (foundUser) return foundUser;
+
+            if (users.length < perPage) return null;
+            page += 1;
         }
     }
 }
