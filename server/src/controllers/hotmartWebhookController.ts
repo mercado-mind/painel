@@ -103,7 +103,7 @@ export class HotmartWebhookController {
                     phone: phone,
                     is_active: true,
                     last_status_change_at: new Date().toISOString()
-                });
+                }, { onConflict: 'user_id' });
 
                 await logSystemEvent("info", `[Hotmart] Acesso Renovado com Sucesso: ${email}`, { 
                     user_id: existingUser.id, 
@@ -140,7 +140,7 @@ export class HotmartWebhookController {
                 phone: phone,
                 created_at: new Date().toISOString(),
                 is_active: true
-            });
+            }, { onConflict: 'user_id' });
 
             const { error: subError } = await supabase.from("subscriptions").upsert({
                 user_id: userId,
