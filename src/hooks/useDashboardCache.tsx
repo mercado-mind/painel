@@ -55,14 +55,23 @@ interface DashboardData {
   clientData: ClientData;
   demandaAnuncioListId: string | null;
   demandaGeraisListId: string | null;
+  summary?: {
+    total: number;
+    completed: number;
+    open: number;
+    anunciosCriados: number;
+    pesquisaFeita: number;
+  };
 }
 
-export const useDashboardCache = (userId: string | null, roleData: any, enabled: boolean = true, ownerId?: string | null) => {
+type TaskMode = "all" | "regular" | "market_research" | "summary";
+
+export const useDashboardCache = (userId: string | null, roleData: any, enabled: boolean = true, ownerId?: string | null, taskMode: TaskMode = "all") => {
   const queryClient = useQueryClient();
   const role = roleData?.role || null;
 
   const query = useQuery<DashboardData | null>({
-    queryKey: ["dashboard", userId, role, ownerId],
+    queryKey: ["dashboard", userId, role, ownerId, taskMode],
     queryFn: async (): Promise<DashboardData | null> => {
       if (!userId) return null;
 
@@ -100,6 +109,20 @@ export const useDashboardCache = (userId: string | null, roleData: any, enabled:
         };
       }
 
+      if (taskMode === "summary") {
+        const summaryData = await apiPost("/api/clickup/tasks-summary", { owner_id: linkedOwnerId });
+        const result = {
+          tasks: [],
+          clientData,
+          demandaAnuncioListId: null,
+          demandaGeraisListId: null,
+          summary: summaryData?.summary,
+        };
+
+        localStorage.setItem(`dashboard_cache_${userId}_${taskMode}`, JSON.stringify(result));
+        return result;
+      }
+
       const foldersData = await apiGet("/api/clickup/folders");
 
       if (!foldersData?.folders) {
@@ -135,8 +158,9 @@ export const useDashboardCache = (userId: string | null, roleData: any, enabled:
       const listIds = clientFolder.lists.map((l: any) => l.id).filter(Boolean);
 
       let tasks = [];
+      let summary = undefined;
       if (listIds.length > 0) {
-        const tasksData = await apiPost("/api/clickup/tasks", { listIds });
+        const tasksData = await apiPost("/api/clickup/tasks", { listIds, owner_id: linkedOwnerId, mode: taskMode });
         tasks = tasksData?.tasks || [];
       }
 
@@ -145,17 +169,18 @@ export const useDashboardCache = (userId: string | null, roleData: any, enabled:
         clientData,
         demandaAnuncioListId: demandaAnuncioList?.id || null,
         demandaGeraisListId: demandaGeraisList?.id || null,
+        summary,
       };
 
       // Store in localStorage
-      localStorage.setItem(`dashboard_cache_${userId}`, JSON.stringify(result));
+      localStorage.setItem(`dashboard_cache_${userId}_${taskMode}`, JSON.stringify(result));
 
       return result;
     },
     placeholderData: (previousData) => {
       if (previousData) return previousData;
       try {
-        const cached = localStorage.getItem(`dashboard_cache_${userId}`);
+        const cached = localStorage.getItem(`dashboard_cache_${userId}_${taskMode}`);
         if (!cached || cached === "undefined") return undefined;
         return JSON.parse(cached);
       } catch (e) {

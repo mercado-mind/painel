@@ -13,6 +13,10 @@ export interface ClickUpTask {
     [key: string]: any;
 }
 
+export type ClickUpTaskMode = "all" | "regular" | "market_research";
+
+export const MARKET_RESEARCH_TAG = "pesquisa de mercado";
+
 export class ClickUpService {
     private static getHeaders() {
         const apiKey = process.env.CHAVE_CLICKUP?.replace(/['"\r\n]+/g, '').trim();
@@ -104,10 +108,85 @@ export class ClickUpService {
         }
     }
 
-    static async getTasksFromList(listId: string, page: number = 0, dateCreatedGt?: number): Promise<ClickUpTask[]> {
+    private static isMarketResearchTask(task: any): boolean {
+        return task.tags?.some((tag: any) => String(tag.name || "").toLowerCase().includes(MARKET_RESEARCH_TAG));
+    }
+
+    private static slimTask(task: any): ClickUpTask {
+        return {
+            id: task.id,
+            custom_id: task.custom_id ?? null,
+            name: task.name,
+            status: task.status ? {
+                status: task.status.status,
+                color: task.status.color,
+                type: task.status.type,
+            } : undefined,
+            due_date: task.due_date ?? null,
+            date_created: task.date_created,
+            date_done: task.date_done ?? null,
+            assignees: (task.assignees || []).map((assignee: any) => ({
+                username: assignee.username,
+                email: assignee.email,
+            })),
+            custom_fields: (task.custom_fields || []).map((field: any) => ({
+                name: field.name,
+                value: field.value,
+            })),
+            list: task.list ? {
+                id: task.list.id,
+                name: task.list.name,
+            } : undefined,
+            tags: (task.tags || []).map((tag: any) => ({
+                name: tag.name,
+                tag_fg: tag.tag_fg,
+                tag_bg: tag.tag_bg,
+            })),
+        } as ClickUpTask;
+    }
+
+    static summarizeTasks(tasks: ClickUpTask[]) {
+        const completed = tasks.filter((task: any) => {
+            const status = task.status?.status?.toLowerCase();
+            return status === "complete" ||
+                status === "closed" ||
+                status === "concluido" ||
+                task.status?.type === "closed" ||
+                task.date_done !== null;
+        }).length;
+
+        const anunciosCriados = tasks.filter((task: any) =>
+            task.list?.name?.toLowerCase().includes("demanda anúncio") ||
+            task.list?.name?.toLowerCase().includes("demanda anuncio")
+        ).length * 3;
+
+        const pesquisaFeita = tasks
+            .filter((task: any) => this.isMarketResearchTask(task))
+            .reduce((sum: number, task: any) => {
+                const field = task.custom_fields?.find((f: any) => f.name === "Qntd de produto");
+                return sum + (field?.value ? parseInt(field.value) : 0);
+            }, 0);
+
+        return {
+            total: tasks.length,
+            completed,
+            open: tasks.length - completed,
+            anunciosCriados,
+            pesquisaFeita,
+        };
+    }
+
+    static async getTasksFromList(listId: string, page: number = 0, dateCreatedGt?: number, tags?: string[]): Promise<ClickUpTask[]> {
         try {
-            let url = `https://api.clickup.com/api/v2/list/${listId}/task?page=${page}&include_closed=true&subtasks=true`;
-            if (dateCreatedGt) url += `&date_created_gt=${dateCreatedGt}`;
+            const params = new URLSearchParams({
+                page: String(page),
+                include_closed: "true",
+                subtasks: "true",
+            });
+            if (dateCreatedGt) params.set("date_created_gt", String(dateCreatedGt));
+            tags?.forEach((tag) => params.append("tags[]", tag));
+
+            const url = `https://api.clickup.com/api/v2/list/${listId}/task?${params.toString()}`;
 
             const response = await this.requestWithRetry(() => axios.get(url, { headers: this.getHeaders() }));
             return response.data.tasks || [];
@@ -117,19 +196,23 @@ export class ClickUpService {
         }
     }
 
-    static async getAllTasksFromLists(listIds: string[], dateCreatedGt?: number): Promise<ClickUpTask[]> {
+    static async getAllTasksFromLists(listIds: string[], dateCreatedGt?: number, mode: ClickUpTaskMode = "all"): Promise<ClickUpTask[]> {
         if (!listIds || listIds.length === 0) return [];
         const allTasks: ClickUpTask[] = [];
+        const tags = mode === "market_research" ? [MARKET_RESEARCH_TAG] : undefined;
 
         for (const listId of listIds) {
             let page = 0;
             let hasMore = true;
             while (hasMore) {
-                const tasks = await this.getTasksFromList(listId, page, dateCreatedGt);
+                const tasks = await this.getTasksFromList(listId, page, dateCreatedGt, tags);
                 if (tasks.length === 0) {
                     hasMore = false;
                 } else {
-                    allTasks.push(...tasks);
+                    const filteredTasks = mode === "regular"
+                        ? tasks.filter((task) => !this.isMarketResearchTask(task))
+                        : tasks;
+                    allTasks.push(...filteredTasks.map((task) => this.slimTask(task)));
                     page++;
                     if (page > 50) hasMore = false;
                 }
