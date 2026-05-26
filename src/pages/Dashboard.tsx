@@ -70,6 +70,7 @@ export default function Dashboard() {
   const { user, role, roleData, loading: authLoading } = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const isClickUpClient = role === 'cliente' || role === 'cliente_saas';
 
   // Get initial state from URL or defaults
   const initialClientId = searchParams.get("client") || "";
@@ -139,7 +140,7 @@ export default function Dashboard() {
   const { data: dashboardData, isLoading: dashboardLoading, refetchDashboard } = useDashboardCache(
     user?.id || null,
     roleData,
-    isCliente(role)
+    isClickUpClient
   );
 
   const [clients, setClients] = useState<any[]>([]);
@@ -746,6 +747,8 @@ export default function Dashboard() {
         )}
       </main>
 
+      {role === 'cliente_white_label' && (
+        <>
       <CreateWhiteLabelTaskDialog 
         open={createWhiteLabelOpen} 
         onOpenChange={(open) => {
@@ -784,6 +787,8 @@ export default function Dashboard() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+        </>
+      )}
 
       <TaskTypeSelector
         open={taskTypeSelectorOpen}
