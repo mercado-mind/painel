@@ -18,8 +18,9 @@ export interface WhiteLabelTask {
 }
 
 export function useWhiteLabelTasks() {
-  const { user } = useAuth();
+  const { user, role } = useAuth();
   const queryClient = useQueryClient();
+  const isWhiteLabelRole = role === 'cliente_white_label' || role === 'aluno_white_label';
 
   const { data: tasks, isLoading, refetch } = useQuery({
     queryKey: ['white-label-tasks', user?.id],
@@ -27,7 +28,7 @@ export function useWhiteLabelTasks() {
       const response = await apiGet('/api/white-label-tasks');
       return response as WhiteLabelTask[];
     },
-    enabled: !!user
+    enabled: !!user && isWhiteLabelRole
   });
 
   const createTaskMutation = useMutation({

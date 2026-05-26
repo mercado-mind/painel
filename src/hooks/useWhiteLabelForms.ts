@@ -22,6 +22,7 @@ export interface WhiteLabelForm {
 export function useWhiteLabelForms() {
   const { user, role } = useAuth();
   const queryClient = useQueryClient();
+  const isWhiteLabelRole = role === 'cliente_white_label' || role === 'aluno_white_label';
 
   const { data: forms, isLoading } = useQuery({
     queryKey: ['white-label-forms', user?.id],
@@ -29,7 +30,7 @@ export function useWhiteLabelForms() {
       const response = await apiGet('/api/white-label-forms');
       return response as WhiteLabelForm[];
     },
-    enabled: !!user && role !== 'funcionario'
+    enabled: !!user && isWhiteLabelRole
   });
 
   const createFormMutation = useMutation({
