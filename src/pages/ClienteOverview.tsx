@@ -76,7 +76,8 @@ export default function ClienteOverview() {
         user?.id || null,
         roleData,
         isConnected && (isCliente(role) || !!effectiveOwnerId),
-        effectiveOwnerId
+        effectiveOwnerId,
+        "summary"
     );
 
     // Today's metrics (ads investment & revenue)
@@ -180,11 +181,14 @@ export default function ClienteOverview() {
     const lowStockItems = listings.filter((l) => (Number(l.available_quantity) || 0) < stockThreshold && (l.status === "active" || l.status === "paused"));
 
     // Task counts from dashboard
+    const taskSummary = dashboardData?.summary;
     const tasks = dashboardData?.tasks || [];
-    const openTasks = tasks.filter((t: any) => {
-        const s = t.status?.status?.toLowerCase();
-        return s !== "complete" && s !== "closed" && s !== "concluido" && t.status?.type !== "closed" && t.date_done === null;
-    });
+    const openTasks = taskSummary
+        ? Array.from({ length: taskSummary.open })
+        : tasks.filter((t: any) => {
+            const s = t.status?.status?.toLowerCase();
+            return s !== "complete" && s !== "closed" && s !== "concluido" && t.status?.type !== "closed" && t.date_done === null;
+        });
 
     const isLoading = pricingLoading || dashboardLoading;
 
@@ -314,7 +318,7 @@ export default function ClienteOverview() {
                                                         }`} />
                                                 </div>
                                                 <Badge className="bg-slate-50 text-slate-500 border-none text-[10px] font-bold shadow-none">
-                                                    {tasks.length} total
+                                                    {taskSummary?.total ?? tasks.length} total
                                                 </Badge>
                                             </div>
                                             <p className={`text-2xl font-black ${openTasks.length > 0 ? 'text-orange-600' : 'text-emerald-700'

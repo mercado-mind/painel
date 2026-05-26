@@ -140,7 +140,16 @@ export default function Dashboard() {
   const { data: dashboardData, isLoading: dashboardLoading, refetchDashboard } = useDashboardCache(
     user?.id || null,
     roleData,
-    isClickUpClient
+    isClickUpClient,
+    undefined,
+    activeTab === "pesquisa" ? "market_research" : "regular"
+  );
+  const { data: dashboardSummaryData, refetchDashboard: refetchDashboardSummary } = useDashboardCache(
+    user?.id || null,
+    roleData,
+    isClickUpClient,
+    undefined,
+    "summary"
   );
 
   const [clients, setClients] = useState<any[]>([]);
@@ -190,7 +199,10 @@ export default function Dashboard() {
 
       const handleUpdate = () => {
         loadClients();
-        if (isCliente(role)) refetchDashboard();
+        if (isCliente(role)) {
+          refetchDashboard();
+          refetchDashboardSummary();
+        }
       };
 
       window.addEventListener('clients-updated', handleUpdate);
@@ -217,7 +229,8 @@ export default function Dashboard() {
         setResetInfo({ currentPeriodStart: currentPeriodStart.toLocaleDateString('pt-BR'), nextReset: nextReset.toLocaleDateString('pt-BR') });
       }
       
-      const baseTasks = showAllTasks ? dashboardData.tasks : dashboardData.tasks.filter(t => parseInt(t.date_created) >= cutoffTimestamp);
+      const summary = dashboardSummaryData?.summary;
+      const baseTasks = (summary && !showAllTasks) ? [] : (showAllTasks ? dashboardData.tasks : dashboardData.tasks.filter(t => parseInt(t.date_created) >= cutoffTimestamp));
 
       const anunciosCriados = baseTasks.filter(t => t.list?.name.toLowerCase().includes("demanda anúncio")).length * 3;
       const pesquisaFeita = baseTasks.filter(t => t.tags?.some(tag => tag.name.toLowerCase().includes("pesquisa de mercado")))
@@ -226,13 +239,13 @@ export default function Dashboard() {
           return sum + (field?.value ? parseInt(field.value) : 0);
         }, 0);
       
-      setMetrics({ anunciosCriados, pesquisaFeita });
+      setMetrics(summary && !showAllTasks ? { anunciosCriados: summary.anunciosCriados, pesquisaFeita: summary.pesquisaFeita } : { anunciosCriados, pesquisaFeita });
       const completed = baseTasks.filter(t => {
         const s = t.status?.status?.toLowerCase();
         return s === "complete" || s === "closed" || s === "concluido" || t.status?.type === "closed" || t.date_done !== null;
       }).length;
       
-      setTaskCounts({ total: baseTasks.length, completed, open: baseTasks.length - completed });
+      setTaskCounts(summary && !showAllTasks ? { total: summary.total, completed: summary.completed, open: summary.open } : { total: baseTasks.length, completed, open: baseTasks.length - completed });
       setClientData({
         anuncios: dashboardData.clientData?.anuncios || 0,
         pesquisa_mercado: dashboardData.clientData?.pesquisa_mercado || 0,
@@ -244,7 +257,7 @@ export default function Dashboard() {
       setDemandaAnuncioListId(dashboardData.demandaAnuncioListId);
       setDemandaGeraisListId(dashboardData.demandaGeraisListId);
     }
-  }, [dashboardData, role, showAllTasks]);
+  }, [dashboardData, dashboardSummaryData, role, showAllTasks]);
 
   useEffect(() => {
     if (!isCliente(role) || !dashboardData) { if (isCliente(role)) setFilteredTasks([]); return; }
@@ -274,7 +287,7 @@ export default function Dashboard() {
         const valid = res.accounts.filter((c: any) => c.client_name && c.list_id);
         setClients(valid);
         if (selectedClientId === "todos" && role !== "cliente") loadAllClientsTasksWithClients(valid);
-        else if (selectedClientId) {
+        else if (selectedClientId && !isClickUpClient) {
           const client = valid.find((c: any) => c.owner_id === selectedClientId);
           if (client) {
             setClientData({
@@ -455,7 +468,10 @@ export default function Dashboard() {
                 </Button>
                 <Button variant="outline" size="sm" onClick={() => {
                   if (role === 'cliente_white_label') refetchDashboard();
-                  else if (isCliente(role)) refetchDashboard();
+                  else if (isCliente(role)) {
+                    refetchDashboard();
+                    refetchDashboardSummary();
+                  }
                   else loadTasksForClient(clients.find(c => c.owner_id === selectedClientId), showAllTasks);
                   toast.success("Tarefas recarregadas");
                 }} className="font-bold whitespace-nowrap">
@@ -832,7 +848,10 @@ export default function Dashboard() {
           listId={demandaGeraisListId}
           owner_id={selectedClientId}
           onTaskCreated={() => {
-            if (isCliente(role)) refetchDashboard();
+            if (isCliente(role)) {
+              refetchDashboard();
+              refetchDashboardSummary();
+            }
             else loadTasksForClient(clients.find(c => c.owner_id === selectedClientId), showAllTasks);
           }}
           open={createGeneralOpen}

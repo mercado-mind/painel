@@ -4,6 +4,60 @@ import { ClickUpService } from "../services/clickupService";
 import { supabase } from "../config/supabase";
 
 export class ClickUpController {
+    private getCurrentCycleStart(clientData: any): number | undefined {
+        if (!clientData?.data_inicio) return undefined;
+
+        const startDate = new Date(clientData.data_inicio);
+        const currentDate = new Date();
+
+        if (clientData.format_contrat === 'contrato' && clientData.data_conclusao) {
+            return startDate.getTime();
+        }
+
+        const resetDay = startDate.getDate();
+        const currentPeriodStart = new Date(currentDate.getFullYear(), currentDate.getMonth(), resetDay);
+        if (currentDate.getDate() < resetDay) {
+            currentPeriodStart.setMonth(currentPeriodStart.getMonth() - 1);
+        }
+        currentPeriodStart.setHours(0, 0, 0, 0);
+        return currentPeriodStart.getTime();
+    }
+
+    private async resolveClientListIds(req: AuthenticatedRequest, requestedOwnerId?: string): Promise<{ listIds: string[]; clientData: any | null }> {
+        const userId = req.user!.id;
+        const { data: roleData } = await supabase
+            .from('user_roles')
+            .select('role, linked_owner_id')
+            .eq('user_id', userId)
+            .single();
+
+        const role = roleData?.role || req.user?.role;
+        const isStaff = role === 'admin' || role === 'funcionario' || role === 'aluno_white_label';
+        const ownerId = isStaff
+            ? requestedOwnerId
+            : (role === 'cliente_white_label' ? userId : (roleData?.linked_owner_id || userId));
+
+        if (!ownerId) {
+            return { listIds: [], clientData: null };
+        }
+
+        const { data: clientData, error } = await supabase
+            .from('ml_tokens')
+            .select('owner_id, client_name, list_id, anuncios, pesquisa_mercado, data_inicio, data_conclusao, format_contrat, plano')
+            .eq('owner_id', ownerId)
+            .maybeSingle();
+
+        if (error || !clientData?.list_id) {
+            return { listIds: [], clientData: clientData || null };
+        }
+
+        const folders = await ClickUpService.getFolders();
+        const clientFolder = folders.find((folder: any) => folder.id === clientData.list_id);
+        const listIds = clientFolder?.lists?.map((list: any) => list.id).filter(Boolean) || [];
+
+        return { listIds, clientData };
+    }
+
     /**
      * GET /api/clickup/folders
      * Busca pastas do espaço configurado
@@ -25,18 +79,50 @@ export class ClickUpController {
      */
     async getTasks(req: AuthenticatedRequest, res: Response) {
         try {
-            const body = req.body as { listIds: string[]; date_created_gt?: number };
-            const { listIds, date_created_gt } = body;
+            const body = req.body as { listIds?: string[]; date_created_gt?: number; mode?: "all" | "regular" | "market_research"; owner_id?: string };
+            const { date_created_gt } = body;
+            let listIds = body.listIds || [];
+
+            if (!listIds.length || req.user?.role === 'cliente' || req.user?.role === 'cliente_saas' || req.user?.role === 'cliente_white_label') {
+                const resolved = await this.resolveClientListIds(req, body.owner_id);
+                listIds = resolved.listIds;
+            }
 
             if (!listIds || !Array.isArray(listIds) || listIds.length === 0) {
                 return res.status(400).json({ error: "listIds array is required" });
             }
 
-            const tasks = await ClickUpService.getAllTasksFromLists(listIds, date_created_gt);
+            const tasks = await ClickUpService.getAllTasksFromLists(listIds, date_created_gt, body.mode || "all");
             return res.json({ tasks });
         } catch (error: any) {
             console.error("[ClickUpController] Erro ao buscar tarefas:", error);
             return res.status(500).json({ error: error.message || "Erro ao buscar tarefas do ClickUp" });
+        }
+    }
+
+    /**
+     * POST /api/clickup/tasks-summary
+     * Retorna apenas contadores das tarefas do cliente/owner informado.
+     */
+    async getTasksSummary(req: AuthenticatedRequest, res: Response) {
+        try {
+            const body = req.body as { owner_id?: string; date_created_gt?: number };
+            const { listIds, clientData } = await this.resolveClientListIds(req, body.owner_id);
+
+            if (!listIds.length) {
+                return res.json({
+                    summary: { total: 0, completed: 0, open: 0, anunciosCriados: 0, pesquisaFeita: 0 },
+                    clientData,
+                });
+            }
+
+            const dateCreatedGt = body.date_created_gt ?? this.getCurrentCycleStart(clientData);
+            const tasks = await ClickUpService.getAllTasksFromLists(listIds, dateCreatedGt, "all");
+            const summary = ClickUpService.summarizeTasks(tasks);
+            return res.json({ summary, clientData });
+        } catch (error: any) {
+            console.error("[ClickUpController] Erro ao resumir tarefas:", error);
+            return res.status(500).json({ error: error.message || "Erro ao resumir tarefas do ClickUp" });
         }
     }
 
