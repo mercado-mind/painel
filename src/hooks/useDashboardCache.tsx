@@ -55,6 +55,11 @@ interface DashboardData {
   clientData: ClientData;
   demandaAnuncioListId: string | null;
   demandaGeraisListId: string | null;
+  pagination?: {
+    page: number;
+    limit: number;
+    hasMore: boolean;
+  };
   summary?: {
     total: number;
     completed: number;
@@ -66,12 +71,48 @@ interface DashboardData {
 
 type TaskMode = "all" | "regular" | "market_research" | "summary";
 
-export const useDashboardCache = (userId: string | null, roleData: any, enabled: boolean = true, ownerId?: string | null, taskMode: TaskMode = "all") => {
+const getCurrentCycleStart = (clientData: ClientData): number | undefined => {
+  if (!clientData?.data_inicio) return undefined;
+
+  const startDate = new Date(clientData.data_inicio);
+  const currentDate = new Date();
+
+  if (clientData.format_contrat === "contrato" && clientData.data_conclusao) {
+    return startDate.getTime();
+  }
+
+  const resetDay = startDate.getDate();
+  const currentPeriodStart = new Date(currentDate.getFullYear(), currentDate.getMonth(), resetDay);
+  if (currentDate.getDate() < resetDay) {
+    currentPeriodStart.setMonth(currentPeriodStart.getMonth() - 1);
+  }
+  currentPeriodStart.setHours(0, 0, 0, 0);
+  return currentPeriodStart.getTime();
+};
+
+const safeSetCache = (key: string, value: unknown) => {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (error) {
+    console.warn("[useDashboardCache] Nao foi possivel salvar cache local", error);
+  }
+};
+
+export const useDashboardCache = (
+  userId: string | null,
+  roleData: any,
+  enabled: boolean = true,
+  ownerId?: string | null,
+  taskMode: TaskMode = "all",
+  taskPage: number = 0,
+  taskLimit: number = 100,
+  dateCreatedGt?: number | null
+) => {
   const queryClient = useQueryClient();
   const role = roleData?.role || null;
 
   const query = useQuery<DashboardData | null>({
-    queryKey: ["dashboard", userId, role, ownerId, taskMode],
+    queryKey: ["dashboard", userId, role, ownerId, taskMode, taskPage, taskLimit, dateCreatedGt === undefined ? "cycle" : (dateCreatedGt === null ? "all" : dateCreatedGt)],
     queryFn: async (): Promise<DashboardData | null> => {
       if (!userId) return null;
 
@@ -119,7 +160,7 @@ export const useDashboardCache = (userId: string | null, roleData: any, enabled:
           summary: summaryData?.summary,
         };
 
-        localStorage.setItem(`dashboard_cache_${userId}_${taskMode}`, JSON.stringify(result));
+        safeSetCache(`dashboard_cache_${userId}_${taskMode}`, result);
         return result;
       }
 
@@ -159,9 +200,19 @@ export const useDashboardCache = (userId: string | null, roleData: any, enabled:
 
       let tasks = [];
       let summary = undefined;
+      let pagination = undefined;
       if (listIds.length > 0) {
-        const tasksData = await apiPost("/api/clickup/tasks", { listIds, owner_id: linkedOwnerId, mode: taskMode });
+        const effectiveDateCreatedGt = dateCreatedGt === undefined ? getCurrentCycleStart(clientData) : (dateCreatedGt || undefined);
+        const tasksData = await apiPost("/api/clickup/tasks", {
+          listIds,
+          owner_id: linkedOwnerId,
+          mode: taskMode,
+          page: taskPage,
+          limit: taskLimit,
+          date_created_gt: effectiveDateCreatedGt,
+        });
         tasks = tasksData?.tasks || [];
+        pagination = tasksData?.pagination;
       }
 
       const result = {
@@ -169,15 +220,14 @@ export const useDashboardCache = (userId: string | null, roleData: any, enabled:
         clientData,
         demandaAnuncioListId: demandaAnuncioList?.id || null,
         demandaGeraisListId: demandaGeraisList?.id || null,
+        pagination,
         summary,
       };
-
-      // Store in localStorage
-      localStorage.setItem(`dashboard_cache_${userId}_${taskMode}`, JSON.stringify(result));
 
       return result;
     },
     placeholderData: (previousData) => {
+      if (taskMode !== "summary") return undefined;
       if (previousData) return previousData;
       try {
         const cached = localStorage.getItem(`dashboard_cache_${userId}_${taskMode}`);

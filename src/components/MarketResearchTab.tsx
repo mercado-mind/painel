@@ -56,6 +56,9 @@ interface MarketResearch {
 interface MarketResearchTabProps {
   tasks: Task[];
   dataInicio: string | null;
+  hasMoreTasks?: boolean;
+  isLoadingMoreTasks?: boolean;
+  onLoadMoreTasks?: () => void;
 }
 
 // Calculate cutoff date based on client's data_inicio (monthly reset on the same day)
@@ -90,7 +93,7 @@ const getCutoffDate = (dataInicio: string | null): { cutoffTimestamp: number; cu
   };
 };
 
-export function MarketResearchTab({ tasks, dataInicio }: MarketResearchTabProps) {
+export function MarketResearchTab({ tasks, dataInicio, hasMoreTasks = false, isLoadingMoreTasks = false, onLoadMoreTasks }: MarketResearchTabProps) {
   const navigate = useNavigate();
   const [researches, setResearches] = useState<Record<string, MarketResearch[]>>({});
   const [loading, setLoading] = useState(true);
@@ -357,6 +360,13 @@ export function MarketResearchTab({ tasks, dataInicio }: MarketResearchTabProps)
               </Card>
             );
           })}
+          {hasMoreTasks && onLoadMoreTasks && (
+            <div className="flex justify-center pt-3">
+              <Button variant="outline" onClick={onLoadMoreTasks} disabled={isLoadingMoreTasks}>
+                {isLoadingMoreTasks ? "Carregando..." : "Carregar mais pesquisas"}
+              </Button>
+            </div>
+          )}
         </div>
       )}
 

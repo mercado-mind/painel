@@ -79,7 +79,14 @@ export class ClickUpController {
      */
     async getTasks(req: AuthenticatedRequest, res: Response) {
         try {
-            const body = req.body as { listIds?: string[]; date_created_gt?: number; mode?: "all" | "regular" | "market_research"; owner_id?: string };
+            const body = req.body as {
+                listIds?: string[];
+                date_created_gt?: number;
+                mode?: "all" | "regular" | "market_research";
+                owner_id?: string;
+                page?: number;
+                limit?: number;
+            };
             const { date_created_gt } = body;
             let listIds = body.listIds || [];
 
@@ -90,6 +97,24 @@ export class ClickUpController {
 
             if (!listIds || !Array.isArray(listIds) || listIds.length === 0) {
                 return res.status(400).json({ error: "listIds array is required" });
+            }
+
+            if (typeof body.page === "number" || typeof body.limit === "number") {
+                const paginated = await ClickUpService.getTasksPageFromLists(
+                    listIds,
+                    date_created_gt,
+                    body.mode || "all",
+                    Number(body.page || 0),
+                    Number(body.limit || 100)
+                );
+                return res.json({
+                    tasks: paginated.tasks,
+                    pagination: {
+                        page: paginated.page,
+                        limit: paginated.limit,
+                        hasMore: paginated.hasMore,
+                    },
+                });
             }
 
             const tasks = await ClickUpService.getAllTasksFromLists(listIds, date_created_gt, body.mode || "all");
