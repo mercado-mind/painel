@@ -66,6 +66,8 @@ interface Task {
   }>;
 }
 
+const TASK_PAGE_SIZE = 100;
+
 export default function Dashboard() {
   const { user, role, roleData, loading: authLoading } = useAuth();
   const navigate = useNavigate();
@@ -137,12 +139,24 @@ export default function Dashboard() {
     if (!authLoading && !user) navigate("/login");
   }, [user, authLoading, navigate]);
 
-  const { data: dashboardData, isLoading: dashboardLoading, refetchDashboard } = useDashboardCache(
+  const [dateFilter, setDateFilter] = useState({ start: "", end: "" });
+  const [showAllTasks, setShowAllTasks] = useState(false);
+  const [taskPage, setTaskPage] = useState(0);
+  const [hasMoreTasks, setHasMoreTasks] = useState(false);
+
+  const taskDateCreatedGt = dateFilter.start
+    ? new Date(dateFilter.start).getTime()
+    : (showAllTasks ? null : undefined);
+
+  const { data: dashboardData, isLoading: dashboardLoading, isFetching: dashboardFetching, refetchDashboard } = useDashboardCache(
     user?.id || null,
     roleData,
     isClickUpClient,
     undefined,
-    activeTab === "pesquisa" ? "market_research" : "regular"
+    activeTab === "pesquisa" ? "market_research" : "regular",
+    taskPage,
+    TASK_PAGE_SIZE,
+    taskDateCreatedGt
   );
   const { data: dashboardSummaryData, refetchDashboard: refetchDashboardSummary } = useDashboardCache(
     user?.id || null,
@@ -155,12 +169,10 @@ export default function Dashboard() {
   const [clients, setClients] = useState<any[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [filteredTasks, setFilteredTasks] = useState<Task[]>([]);
-  const [dateFilter, setDateFilter] = useState({ start: "", end: "" });
   const [loading, setLoading] = useState(false);
   const [clientData, setClientData] = useState<any>({ anuncios: 0, pesquisa_mercado: 0, data_inicio: null, format_contrat: null, plano: null });
   const [metrics, setMetrics] = useState({ anunciosCriados: 0, pesquisaFeita: 0 });
   const [resetInfo, setResetInfo] = useState<{ currentPeriodStart: string; nextReset: string; } | null>(null);
-  const [showAllTasks, setShowAllTasks] = useState(false);
   const [taskCounts, setTaskCounts] = useState({ total: 0, completed: 0, open: 0 });
   const [demandaAnuncioListId, setDemandaAnuncioListId] = useState<string | null>(null);
   const [demandaGeraisListId, setDemandaGeraisListId] = useState<string | null>(null);
@@ -214,8 +226,24 @@ export default function Dashboard() {
   }, [authLoading, user, clientData.market_research_extra_access, role]);
 
   useEffect(() => {
+    setTaskPage(0);
+    setHasMoreTasks(false);
+    setTasks([]);
+    setFilteredTasks([]);
+  }, [activeTab, showAllTasks, dateFilter.start, dateFilter.end]);
+
+  useEffect(() => {
     if (isCliente(role) && dashboardData) {
-      setTasks(dashboardData.tasks);
+      setHasMoreTasks(Boolean(dashboardData.pagination?.hasMore));
+      setTasks((previousTasks) => {
+        if (taskPage === 0) return dashboardData.tasks;
+        const nextTasks = [...previousTasks];
+        const taskIds = new Set(previousTasks.map((task) => task.id));
+        dashboardData.tasks.forEach((task) => {
+          if (!taskIds.has(task.id)) nextTasks.push(task);
+        });
+        return nextTasks;
+      });
       const ownerId = dashboardData.clientData?.owner_id || roleData?.linked_owner_id;
       if (ownerId) setSelectedClientId(ownerId);
       
@@ -230,7 +258,8 @@ export default function Dashboard() {
       }
       
       const summary = dashboardSummaryData?.summary;
-      const baseTasks = (summary && !showAllTasks) ? [] : (showAllTasks ? dashboardData.tasks : dashboardData.tasks.filter(t => parseInt(t.date_created) >= cutoffTimestamp));
+      const mergedTasks = taskPage === 0 ? dashboardData.tasks : [...tasks, ...dashboardData.tasks.filter(task => !tasks.some(existing => existing.id === task.id))];
+      const baseTasks = (summary && !showAllTasks) ? [] : (showAllTasks ? mergedTasks : mergedTasks.filter(t => parseInt(t.date_created) >= cutoffTimestamp));
 
       const anunciosCriados = baseTasks.filter(t => t.list?.name.toLowerCase().includes("demanda anúncio")).length * 3;
       const pesquisaFeita = baseTasks.filter(t => t.tags?.some(tag => tag.name.toLowerCase().includes("pesquisa de mercado")))
@@ -257,7 +286,7 @@ export default function Dashboard() {
       setDemandaAnuncioListId(dashboardData.demandaAnuncioListId);
       setDemandaGeraisListId(dashboardData.demandaGeraisListId);
     }
-  }, [dashboardData, dashboardSummaryData, role, showAllTasks]);
+  }, [dashboardData, dashboardSummaryData, role, showAllTasks, taskPage]);
 
   useEffect(() => {
     if (!isCliente(role) || !dashboardData) { if (isCliente(role)) setFilteredTasks([]); return; }
@@ -266,7 +295,7 @@ export default function Dashboard() {
       dashboardData.clientData?.format_contrat || 'mensal',
       dashboardData.clientData?.data_conclusao || null
     );
-    const baseTasks = dashboardData.tasks || [];
+    const baseTasks = tasks || [];
     let visible: Task[] = [];
     if (!showAllTasks && !dateFilter.start && !dateFilter.end) visible = baseTasks.filter(t => parseInt(t.date_created) >= cutoffTimestamp);
     else if (dateFilter.start || dateFilter.end) visible = baseTasks.filter(t => {
@@ -441,6 +470,14 @@ export default function Dashboard() {
   }, [tasks, dateFilter, role]);
 
   const formatDate = (t: string | null) => t ? new Date(parseInt(t)).toLocaleDateString("pt-BR") : "-";
+  const regularVisibleTasks = filteredTasks.filter(t => !t.tags?.some(tag => tag.name.toLowerCase().includes("pesquisa de mercado")));
+  const isInitialTasksLoading = loading || (isCliente(role) && dashboardLoading && taskPage === 0);
+  const isLoadingMoreTasks = isCliente(role) && dashboardFetching && taskPage > 0;
+  const loadMoreTasks = () => {
+    if (!dashboardFetching && hasMoreTasks) {
+      setTaskPage((page) => page + 1);
+    }
+  };
 
   return (
     <div className="flex-1 flex flex-col h-screen overflow-hidden">
@@ -491,7 +528,7 @@ export default function Dashboard() {
       </div>
 
       <main className="flex-1 p-6 overflow-auto bg-slate-50/50 space-y-6">
-        {isCliente(role) && dashboardLoading && (
+        {isCliente(role) && dashboardLoading && taskPage === 0 && (
           <div className="flex items-center justify-center h-[calc(100vh-10rem)]">
             <div className="text-center space-y-4">
               <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto"></div>
@@ -500,7 +537,7 @@ export default function Dashboard() {
           </div>
         )}
         
-        {(role !== "cliente" || !dashboardLoading) ? (
+        {(role !== "cliente" || !dashboardLoading || taskPage > 0) ? (
           <>
             {/* Seletor de Cliente: Apenas para Funcionários/Admin (Não para White Label nem Cliente Normal) */}
             {role !== "cliente" && role !== "cliente_white_label" && (
@@ -698,7 +735,7 @@ export default function Dashboard() {
                         </Card>
                       )}
                       
-                      {loading ? (
+                      {isInitialTasksLoading ? (
                         <div className="space-y-4">
                           {[1, 2, 3].map(i => (
                             <Card key={i}>
@@ -710,9 +747,9 @@ export default function Dashboard() {
                           ))}
                         </div>
                       ) : (
-                        filteredTasks.filter(t => !t.tags?.some(tag => tag.name.toLowerCase().includes("pesquisa de mercado"))).length > 0 ? (
+                        regularVisibleTasks.length > 0 ? (
                           <div className="grid gap-3">
-                            {filteredTasks.filter(t => !t.tags?.some(tag => tag.name.toLowerCase().includes("pesquisa de mercado"))).map(task => (
+                            {regularVisibleTasks.map(task => (
                               <Card key={task.id} className="hover:shadow-md transition-shadow">
                                 <CardContent className="p-4">
                                   <div className="flex items-start justify-between gap-4 mb-3">
@@ -738,6 +775,20 @@ export default function Dashboard() {
                                 </CardContent>
                               </Card>
                             ))}
+                            {hasMoreTasks && (
+                              <div className="flex justify-center pt-3">
+                                <Button variant="outline" onClick={loadMoreTasks} disabled={isLoadingMoreTasks}>
+                                  {isLoadingMoreTasks ? (
+                                    <>
+                                      <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
+                                      Carregando...
+                                    </>
+                                  ) : (
+                                    "Carregar mais tarefas"
+                                  )}
+                                </Button>
+                              </div>
+                            )}
                           </div>
                         ) : (
                           <Card>
@@ -749,7 +800,13 @@ export default function Dashboard() {
                       )}
                     </TabsContent>
                     <TabsContent value="pesquisa">
-                      <MarketResearchTab tasks={tasks} dataInicio={clientData.data_inicio} />
+                      <MarketResearchTab
+                        tasks={tasks}
+                        dataInicio={clientData.data_inicio}
+                        hasMoreTasks={hasMoreTasks}
+                        isLoadingMoreTasks={isLoadingMoreTasks}
+                        onLoadMoreTasks={loadMoreTasks}
+                      />
                     </TabsContent>
                   </Tabs>
                 )}

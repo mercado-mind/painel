@@ -17,6 +17,13 @@ export type ClickUpTaskMode = "all" | "regular" | "market_research";
 
 export const MARKET_RESEARCH_TAG = "pesquisa de mercado";
 
+export interface ClickUpTasksPage {
+    tasks: ClickUpTask[];
+    page: number;
+    limit: number;
+    hasMore: boolean;
+}
+
 export class ClickUpService {
     private static getHeaders() {
         const apiKey = process.env.CHAVE_CLICKUP?.replace(/['"\r\n]+/g, '').trim();
@@ -219,6 +226,70 @@ export class ClickUpService {
             }
         }
         return allTasks;
+    }
+
+    static async getTasksPageFromLists(
+        listIds: string[],
+        dateCreatedGt?: number,
+        mode: ClickUpTaskMode = "all",
+        page: number = 0,
+        limit: number = 100
+    ): Promise<ClickUpTasksPage> {
+        if (!listIds || listIds.length === 0) {
+            return { tasks: [], page, limit, hasMore: false };
+        }
+
+        const safePage = Math.max(0, page);
+        const safeLimit = Math.min(Math.max(1, limit), 100);
+        const offset = safePage * safeLimit;
+        const tasksPage: ClickUpTask[] = [];
+        const tags = mode === "market_research" ? [MARKET_RESEARCH_TAG] : undefined;
+        let skipped = 0;
+
+        for (const listId of listIds) {
+            let clickupPage = 0;
+            let hasMoreInList = true;
+
+            while (hasMoreInList) {
+                const tasks = await this.getTasksFromList(listId, clickupPage, dateCreatedGt, tags);
+                if (tasks.length === 0) {
+                    hasMoreInList = false;
+                    continue;
+                }
+
+                const filteredTasks = mode === "regular"
+                    ? tasks.filter((task) => !this.isMarketResearchTask(task))
+                    : tasks;
+
+                for (const task of filteredTasks) {
+                    if (skipped < offset) {
+                        skipped++;
+                        continue;
+                    }
+
+                    tasksPage.push(this.slimTask(task));
+
+                    if (tasksPage.length > safeLimit) {
+                        return {
+                            tasks: tasksPage.slice(0, safeLimit),
+                            page: safePage,
+                            limit: safeLimit,
+                            hasMore: true,
+                        };
+                    }
+                }
+
+                clickupPage++;
+                if (clickupPage > 50) hasMoreInList = false;
+            }
+        }
+
+        return {
+            tasks: tasksPage,
+            page: safePage,
+            limit: safeLimit,
+            hasMore: false,
+        };
     }
 
     static async getTask(taskId: string): Promise<ClickUpTask | null> {
