@@ -289,7 +289,10 @@ export default function Dashboard() {
   }, [dashboardData, dashboardSummaryData, role, showAllTasks, taskPage]);
 
   useEffect(() => {
-    if (!isCliente(role) || !dashboardData) { if (isCliente(role)) setFilteredTasks([]); return; }
+    if (!isCliente(role) || !dashboardData) {
+      if (isCliente(role) && !dashboardFetching && tasks.length === 0) setFilteredTasks([]);
+      return;
+    }
     const { cutoffTimestamp } = getCutoffDate(
       dashboardData.clientData?.data_inicio || null,
       dashboardData.clientData?.format_contrat || 'mensal',
@@ -306,7 +309,7 @@ export default function Dashboard() {
     });
     else visible = [...baseTasks];
     setFilteredTasks(visible);
-  }, [role, dashboardData, tasks, showAllTasks, dateFilter]);
+  }, [role, dashboardData, dashboardFetching, tasks, showAllTasks, dateFilter]);
 
   const loadClients = async () => {
     try {
@@ -793,7 +796,14 @@ export default function Dashboard() {
                         ) : (
                           <Card>
                             <CardContent className="p-6 text-center text-muted-foreground">
-                              {!showAllTasks ? "Nenhuma tarefa encontrada neste período." : "Nenhuma tarefa encontrada."}
+                              {dashboardFetching ? (
+                                <div className="flex items-center justify-center gap-2">
+                                  <RefreshCw className="h-4 w-4 animate-spin" />
+                                  <span>Carregando tarefas...</span>
+                                </div>
+                              ) : (
+                                !showAllTasks ? "Nenhuma tarefa encontrada neste período." : "Nenhuma tarefa encontrada."
+                              )}
                             </CardContent>
                           </Card>
                         )
