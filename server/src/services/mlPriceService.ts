@@ -10,6 +10,24 @@ interface ItemPrice {
 }
 
 export class MLPriceService {
+    private static inferShippingMode(logisticType?: string | null): string | null {
+        if (!logisticType) return null;
+
+        const modesByLogisticType: Record<string, string> = {
+            drop_off: 'me2',
+            cross_docking: 'me2',
+            xd_drop_off: 'me2',
+            self_service: 'me2',
+            turbo: 'me2',
+            fulfillment: 'me2',
+            default: 'me1',
+            custom: 'custom',
+            not_specified: 'not_specified'
+        };
+
+        return modesByLogisticType[logisticType] || null;
+    }
+
     /**
      * Busca o preço promocional (menor preço) de um único item
      */
@@ -174,31 +192,47 @@ export class MLPriceService {
 
         const isPriceSame = cached?.final_price === Number(promotionalPrice);
         const isCache24hFresh = cached?.updated_at ? (new Date().getTime() - new Date(cached.updated_at).getTime()) < 24 * 60 * 60 * 1000 : false;
-        const isCache48hFresh = cached?.updated_at ? (new Date().getTime() - new Date(cached.updated_at).getTime()) < 48 * 60 * 60 * 1000 : false;
         
         let categoryId = cached?.category_id;
         let listingTypeId = cached?.listing_type_id;
         let title = cached?.title;
         let shippingCost = (isPriceSame && isCache24hFresh && cached?.shipping_cost !== null) ? Number(cached.shipping_cost) : null;
-        let mlFeeAmount = (isPriceSame && isCache48hFresh && cached?.ml_fee !== null) ? Number(cached.ml_fee) : null;
+        // A nova comissão depende de shipping_mode/logistic_type, que não estão na chave do cache em item_pricing.
+        let mlFeeAmount: number | null = null;
 
         const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken(userId, ownerId);
 
+        const { data: listingData } = await supabase
+            .from('ml_listings')
+            .select('shipping_mode, logistic_type')
+            .eq('owner_id', ownerId)
+            .eq('item_id', itemId)
+            .maybeSingle();
+
+        let shippingMode = listingData?.shipping_mode || null;
+        let logisticType = listingData?.logistic_type || null;
+
         // 2. Buscar detalhes do item (Título/Categoria) se não estiverem no cache
-        if (!categoryId || !listingTypeId || !title) {
+        if (!categoryId || !listingTypeId || !title || !shippingMode || !logisticType) {
             console.log(`[MLPriceService] 📦 Detalhes não encontrados no cache para ${itemId}. Buscando na API do ML...`);
             try {
                 const itemResponse = await MLApiClient.get(`/items/${itemId}`, {
                     headers: { Authorization: `Bearer ${accessToken}` }
                 });
-                categoryId = itemResponse.data.category_id;
-                listingTypeId = itemResponse.data.listing_type_id;
-                title = itemResponse.data.title;
+                const itemData = itemResponse.data;
+                categoryId = categoryId || itemData.category_id;
+                listingTypeId = listingTypeId || itemData.listing_type_id;
+                title = title || itemData.title;
+                shippingMode = shippingMode || itemData.shipping?.mode || null;
+                logisticType = logisticType || itemData.shipping?.logistic_type || null;
             } catch (err: any) {
                 console.error(`[MLPriceService] ❌ Erro ao buscar detalhes do item ${itemId}:`, err.message);
                 throw new Error(`Não foi possível obter detalhes do item no ML: ${err.message}`);
             }
         }
+
+        shippingMode = shippingMode || this.inferShippingMode(logisticType) || 'not_specified';
+        logisticType = logisticType || 'not_specified';
 
         let taxRate = forcedTaxRate;
         
@@ -218,19 +252,30 @@ export class MLPriceService {
         if (mlFeeAmount === null) {
             console.log(`[MLPriceService] 💸 Taxa ML não está em cache ou o preço mudou. Buscando na API...`);
             try {
+                const listingPriceParams = new URLSearchParams({
+                    price: String(promotionalPrice),
+                    currency_id: 'BRL',
+                    category_id: String(categoryId),
+                    listing_type_id: String(listingTypeId),
+                    shipping_mode: String(shippingMode),
+                    logistic_type: String(logisticType)
+                });
+
                 const feesResponse = await MLApiClient.get(
-                    `/sites/MLB/listing_prices?price=${promotionalPrice}&category_id=${categoryId}&listing_type_id=${listingTypeId}`,
+                    `/sites/MLB/listing_prices?${listingPriceParams.toString()}`,
                     { headers: { Authorization: `Bearer ${accessToken}` } }
                 );
 
                 const feesData = feesResponse.data;
-                feeObj = Array.isArray(feesData) ? feesData[0] : feesData;
+                feeObj = Array.isArray(feesData)
+                    ? (Array.isArray(feesData[0]) ? feesData[0][0] : feesData[0])
+                    : feesData;
                 
-                const percentageFee = feeObj?.sale_fee_details?.percentage_fee ?? 0;
-                const rawGrossAmount = feeObj?.sale_fee_details?.gross_amount ?? feeObj?.sale_fee_amount ?? 0;
-
-                const calculatedFee = percentageFee > 0 ? (promotionalPrice * percentageFee) / 100 : 0;
-                mlFeeAmount = Math.max(calculatedFee, rawGrossAmount);
+                mlFeeAmount = Number(
+                    feeObj?.sale_fee_amount ??
+                    feeObj?.sale_fee_details?.gross_amount ??
+                    0
+                );
                 console.log(`[MLPriceService] Fees API Result for ${itemId}:`, JSON.stringify(feeObj?.sale_fee_details || feeObj));
             } catch (err: any) {
                 console.warn(`[MLPriceService] ⚠️ Erro ao buscar taxas no ML: ${err.message}`);
@@ -244,8 +289,16 @@ export class MLPriceService {
         if (shippingCost === null) {
             console.log(`[MLPriceService] 🚚 Frete não está em cache ou preço mudou. Buscando na API...`);
             try {
+                const shippingParams = new URLSearchParams({
+                    item_id: itemId,
+                    item_price: String(promotionalPrice),
+                    listing_type_id: String(listingTypeId),
+                    mode: String(shippingMode),
+                    logistic_type: String(logisticType)
+                });
+
                 const shippingResponse = await MLApiClient.get(
-                    `/users/${mlUserId}/shipping_options/free?item_id=${itemId}&item_price=${promotionalPrice}`,
+                    `/users/${mlUserId}/shipping_options/free?${shippingParams.toString()}`,
                     {
                         headers: { Authorization: `Bearer ${accessToken}` }
                     }
@@ -264,16 +317,6 @@ export class MLPriceService {
                 console.warn(`[MLPriceService] ⚠️ Erro ao buscar frete (usando 0): ${shippingError.message}`);
                 shippingRawData = shippingError.response?.data || { error: shippingError.message };
                 shippingCost = 0;
-            }
-        }
-
-        // Se o frete da API veio zerado e o preço é menor que 79, 
-        // verificamos se existe a taxa fixa (fixed_fee) do Mercado Livre para itens baratos
-        if (shippingCost === 0 && promotionalPrice < 79) {
-            const fixedFee = feeObj?.sale_fee_details?.fixed_fee ?? 0;
-            if (fixedFee > 0) {
-                console.log(`[MLPriceService] ℹ️ Frete 0 mas item < 79. Usando fixed_fee como custo de envio: ${fixedFee}`);
-                shippingCost = fixedFee;
             }
         }
 

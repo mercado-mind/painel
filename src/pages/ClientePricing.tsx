@@ -72,6 +72,7 @@ interface ListingItem {
   permalink?: string;
   available_quantity?: number;
   catalog_listing?: boolean;
+  shipping_mode?: string;
   logistic_type?: string;
 }
 
