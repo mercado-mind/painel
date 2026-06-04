@@ -64,10 +64,14 @@ async function runWorker() {
 
         pricingImportWorker.on("failed", async (job: any, err: any) => {
             console.error(`[WORKER] Falha no job de importacao de precificacao ${job?.id}:`, err.message);
-            if (job?.data?.importJobId) {
-                await PricingImportService.markBatchFailed(job.data.importJobId, job.data.batchIndex || 0, err.message);
+            try {
+                if (job?.data?.importJobId) {
+                    await PricingImportService.markBatchFailed(job.data.importJobId, job.data.batchIndex || 0, err.message);
+                }
+                await logSystemEvent("critical", `[PRICING_IMPORT] Falha definitiva na importacao: ${job?.data?.ownerId}`, { job_id: job?.id, import_job_id: job?.data?.importJobId }, err.message);
+            } catch (handlerError: any) {
+                console.error("[WORKER] Erro ao registrar falha do job de importacao:", handlerError?.message || handlerError);
             }
-            await logSystemEvent("critical", `[PRICING_IMPORT] Falha definitiva na importacao: ${job?.data?.ownerId}`, { job_id: job?.id, import_job_id: job?.data?.importJobId }, err.message);
         });
 
         console.log("[WORKER] Filas de PRECIFICACAO e IMPORTACAO ativas.");

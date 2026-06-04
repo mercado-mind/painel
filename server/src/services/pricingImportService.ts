@@ -92,7 +92,10 @@ export class PricingImportService {
             });
         }
 
-        await this.dispatchPricingWorker();
+        const dispatchResult = await this.dispatchPricingWorker();
+        if (!dispatchResult.success) {
+            await this.markJobFailed(job.id, dispatchResult.error || "Nao foi possivel iniciar o worker de importacao.");
+        }
 
         return {
             job_id: job.id,
@@ -117,6 +120,16 @@ export class PricingImportService {
         const { data, error } = await query.maybeSingle();
         if (error) throw error;
         if (!data) throw new Error("Importacao nao encontrada.");
+
+        if ((data.status === "queued" || data.status === "processing") && data.updated_at) {
+            const updatedAt = new Date(data.updated_at).getTime();
+            const isStale = Date.now() - updatedAt > 15 * 60 * 1000;
+            if (isStale) {
+                await this.markJobFailed(jobId, "Processamento sem atualizacao por mais de 15 minutos. Verifique o worker/GitHub Actions.");
+                return this.getImportJob(jobId, ownerId);
+            }
+        }
+
         return data;
     }
 
@@ -129,6 +142,12 @@ export class PricingImportService {
         items: PricingImportItem[];
     }) {
         const { importJobId, ownerId, userId, idType, batchIndex, items } = payload;
+
+        const currentJob = await this.getJobById(importJobId);
+        if (!currentJob || currentJob.status === "failed") {
+            console.warn(`[PricingImport] Job ${importJobId} nao encontrado ou ja falhou. Lote ${batchIndex} ignorado.`);
+            return;
+        }
 
         await supabase
             .from("pricing_import_jobs")
@@ -177,14 +196,41 @@ export class PricingImportService {
         }]);
     }
 
-    private static async mergeBatchResults(importJobId: string, batchIndex: number, batchResults: PricingImportResult[]) {
-        const { data: current, error: fetchError } = await supabase
-            .from("pricing_import_jobs")
-            .select("*")
-            .eq("id", importJobId)
-            .single();
+    static async markJobFailed(importJobId: string, errorMessage: string) {
+        const current = await this.getJobById(importJobId);
+        const previousSummary = current?.summary && typeof current.summary === "object" ? current.summary : {};
 
-        if (fetchError) throw fetchError;
+        const { error } = await supabase
+            .from("pricing_import_jobs")
+            .update({
+                status: "failed",
+                summary: {
+                    ...previousSummary,
+                    message: errorMessage,
+                    error: errorMessage,
+                },
+                updated_at: new Date().toISOString(),
+                completed_at: new Date().toISOString(),
+            })
+            .eq("id", importJobId);
+
+        if (error) {
+            console.error(`[PricingImport] Erro ao marcar job ${importJobId} como failed:`, error.message);
+        }
+    }
+
+    private static async mergeBatchResults(importJobId: string, batchIndex: number, batchResults: PricingImportResult[]) {
+        const current = await this.getJobById(importJobId);
+
+        if (!current) {
+            console.error(`[PricingImport] Job ${importJobId} nao encontrado ao salvar resultado do lote ${batchIndex}.`);
+            return;
+        }
+
+        if (current.status === "failed") {
+            console.warn(`[PricingImport] Job ${importJobId} ja esta failed. Resultado do lote ${batchIndex} ignorado.`);
+            return;
+        }
 
         const previousResults = Array.isArray(current.results) ? current.results : [];
         const nextResults = [
@@ -215,6 +261,7 @@ export class PricingImportService {
             not_found_count: notFoundCount,
             error_count: errorCount,
             filled_items_count: filledItemsCount,
+            message: isDone ? "Importacao finalizada." : "Importacao em processamento.",
         };
 
         const { error: updateError } = await supabase
@@ -237,13 +284,25 @@ export class PricingImportService {
         if (updateError) throw updateError;
     }
 
-    private static async dispatchPricingWorker() {
+    private static async getJobById(importJobId: string) {
+        const { data, error } = await supabase
+            .from("pricing_import_jobs")
+            .select("*")
+            .eq("id", importJobId)
+            .limit(1);
+
+        if (error) throw error;
+        return Array.isArray(data) && data.length > 0 ? data[0] : null;
+    }
+
+    private static async dispatchPricingWorker(): Promise<{ success: boolean; error?: string }> {
         const githubToken = process.env.GITHUB_TOKEN;
         const githubRepo = process.env.GITHUB_REPO;
 
         if (!githubToken || !githubRepo) {
-            console.warn("[PricingImport] GITHUB_TOKEN ou GITHUB_REPO nao configurados. Job ficara na fila ate o worker rodar.");
-            return;
+            const message = "GITHUB_TOKEN ou GITHUB_REPO nao configurados. Nao foi possivel iniciar o worker.";
+            console.warn(`[PricingImport] ${message}`);
+            return { success: false, error: message };
         }
 
         try {
@@ -258,8 +317,11 @@ export class PricingImportService {
                 }
             );
             console.log("[PricingImport] Worker de precificacao disparado via GitHub Action.");
+            return { success: true };
         } catch (error: any) {
+            const message = error.response?.data?.message || error.message || "Erro ao disparar GitHub Action.";
             console.error("[PricingImport] Erro ao disparar GitHub Action:", error.response?.data || error.message);
+            return { success: false, error: message };
         }
     }
 }

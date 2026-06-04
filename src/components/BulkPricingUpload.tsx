@@ -76,9 +76,13 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
 
         if (job.status === "completed" || job.status === "completed_with_errors" || job.status === "failed") {
           setPolling(false);
+          const isFailed = job.status === "failed";
           toast({
-            title: job.status === "completed" ? "Importacao concluida" : "Importacao concluida com avisos",
-            description: `${job.filled_items_count || 0} anuncio(s) preenchido(s), ${job.not_found_count || 0} nao encontrado(s), ${job.error_count || 0} erro(s).`,
+            title: isFailed ? "Importacao falhou" : job.status === "completed" ? "Importacao concluida" : "Importacao concluida com avisos",
+            description: isFailed
+              ? (job.summary?.message || "O processamento parou antes de concluir.")
+              : `${job.filled_items_count || 0} anuncio(s) preenchido(s), ${job.not_found_count || 0} nao encontrado(s), ${job.error_count || 0} erro(s).`,
+            variant: isFailed ? "destructive" : "default",
           });
         }
       } catch (error) {
@@ -308,9 +312,20 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
             {importJob && (
               <div className="rounded-lg border p-4 space-y-3">
                 <div className="flex items-center gap-2 font-semibold">
-                  {isImportFinished ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : <Loader2 className="h-4 w-4 animate-spin text-blue-600" />}
+                  {importJob.status === "failed" ? (
+                    <XCircle className="h-4 w-4 text-red-600" />
+                  ) : isImportFinished ? (
+                    <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                  ) : (
+                    <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
+                  )}
                   Status: {importJob.status}
                 </div>
+                {importJob.summary?.message && (
+                  <p className={importJob.status === "failed" ? "text-sm text-red-600" : "text-sm text-muted-foreground"}>
+                    {importJob.summary.message}
+                  </p>
+                )}
                 <div className="grid grid-cols-2 gap-3 text-sm">
                   <p>Lotes: {importJob.completed_batches || 0}/{importJob.total_batches || 0}</p>
                   <p>Linhas validas: {importJob.valid_rows || 0}</p>

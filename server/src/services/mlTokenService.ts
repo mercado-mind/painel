@@ -125,12 +125,13 @@ export class MLTokenService {
                     await new Promise(resolve => setTimeout(resolve, 2000));
                     
                     // Rekindling: buscar do banco o que foi renovado pelo outro worker
-                    const { data: freshAccount } = await supabase
+                    const { data: freshAccounts } = await supabase
                         .from('ml_tokens')
                         .select('access_token, ml_user_id')
                         .eq('id', account.id)
-                        .single();
+                        .limit(1);
 
+                    const freshAccount = Array.isArray(freshAccounts) ? freshAccounts[0] : null;
                     if (freshAccount) {
                         try {
                            return decrypt(freshAccount.access_token);
@@ -205,12 +206,13 @@ export class MLTokenService {
                 console.error("Erro ao renovar token ML:", errorDetail);
                 
                 // 5. TRATAMENTO DE FALHA E RETENTATIVAS
-                const { data: currentAccount } = await supabase
+                const { data: currentAccounts } = await supabase
                     .from('ml_tokens')
                     .select('refresh_fail_count')
                     .eq('id', account.id)
-                    .single();
+                    .limit(1);
 
+                const currentAccount = Array.isArray(currentAccounts) ? currentAccounts[0] : null;
                 const currentCount = currentAccount?.refresh_fail_count || 0;
                 const nextCount = Math.min(3, currentCount + 1);
 
