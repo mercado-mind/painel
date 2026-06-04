@@ -1,0 +1,265 @@
+import axios from "axios";
+import { supabase } from "../config/supabase";
+import { getPricingImportQueue } from "../queues/robotQueue";
+import { MLPriceService } from "./mlPriceService";
+
+type IdentifierType = "SKU" | "ITEM_ID";
+type ImportStatus = "queued" | "processing" | "completed" | "completed_with_errors" | "failed";
+
+interface PricingImportItem {
+    id: string;
+    final_price: number;
+    cost_price: number;
+    extra_cost?: number;
+    row_number?: number;
+}
+
+interface PricingImportResult {
+    id: string;
+    row_number?: number;
+    success: boolean;
+    item_ids?: string[];
+    processed_count?: number;
+    error?: string;
+    not_found?: boolean;
+}
+
+export class PricingImportService {
+    private static readonly batchSize = 10;
+
+    static async createImportJob(userId: string, ownerId: string, items: PricingImportItem[], idType: IdentifierType) {
+        const normalizedItems = items
+            .map((item, index) => ({
+                ...item,
+                id: String(item.id || "").trim(),
+                final_price: Number(item.final_price),
+                cost_price: Number(item.cost_price),
+                extra_cost: Number(item.extra_cost || 0),
+                row_number: item.row_number || index + 2,
+            }))
+            .filter(item =>
+                item.id &&
+                Number.isFinite(item.final_price) &&
+                Number.isFinite(item.cost_price) &&
+                item.final_price > 0 &&
+                item.cost_price >= 0
+            );
+
+        if (normalizedItems.length === 0) {
+            throw new Error("Nenhum item valido encontrado para importar.");
+        }
+
+        const totalBatches = Math.ceil(normalizedItems.length / this.batchSize);
+        const { data: job, error } = await supabase
+            .from("pricing_import_jobs")
+            .insert({
+                owner_id: ownerId,
+                user_id: userId,
+                id_type: idType,
+                status: "queued",
+                total_rows: items.length,
+                valid_rows: normalizedItems.length,
+                total_batches: totalBatches,
+                completed_batches: 0,
+                processed_rows: 0,
+                successful_identifiers: 0,
+                not_found_count: 0,
+                error_count: 0,
+                filled_items_count: 0,
+                results: [],
+                summary: {
+                    message: "Importacao criada e aguardando processamento.",
+                },
+            })
+            .select("*")
+            .single();
+
+        if (error) {
+            throw error;
+        }
+
+        const queue = getPricingImportQueue();
+        for (let i = 0; i < normalizedItems.length; i += this.batchSize) {
+            const batch = normalizedItems.slice(i, i + this.batchSize);
+            const batchIndex = Math.floor(i / this.batchSize) + 1;
+            await queue.add(`pricing-import-${job.id}-${batchIndex}`, {
+                importJobId: job.id,
+                ownerId,
+                userId,
+                idType,
+                batchIndex,
+                items: batch,
+            });
+        }
+
+        await this.dispatchPricingWorker();
+
+        return {
+            job_id: job.id,
+            status: job.status,
+            total_rows: items.length,
+            valid_rows: normalizedItems.length,
+            total_batches: totalBatches,
+            batch_size: this.batchSize,
+        };
+    }
+
+    static async getImportJob(jobId: string, ownerId?: string) {
+        let query = supabase
+            .from("pricing_import_jobs")
+            .select("*")
+            .eq("id", jobId);
+
+        if (ownerId) {
+            query = query.eq("owner_id", ownerId);
+        }
+
+        const { data, error } = await query.maybeSingle();
+        if (error) throw error;
+        if (!data) throw new Error("Importacao nao encontrada.");
+        return data;
+    }
+
+    static async processImportBatch(payload: {
+        importJobId: string;
+        ownerId: string;
+        userId: string;
+        idType: IdentifierType;
+        batchIndex: number;
+        items: PricingImportItem[];
+    }) {
+        const { importJobId, ownerId, userId, idType, batchIndex, items } = payload;
+
+        await supabase
+            .from("pricing_import_jobs")
+            .update({
+                status: "processing",
+                updated_at: new Date().toISOString(),
+            })
+            .eq("id", importJobId)
+            .in("status", ["queued", "processing"]);
+
+        const batchResults: PricingImportResult[] = [];
+
+        for (const item of items) {
+            try {
+                const result = await MLPriceService.processBulkPricing(userId, ownerId, [item], idType);
+                const first = result[0] || {};
+                batchResults.push({
+                    id: item.id,
+                    row_number: item.row_number,
+                    success: !!first.success,
+                    item_ids: first.item_ids || [],
+                    processed_count: Number(first.processed_count || 0),
+                    error: first.error,
+                    not_found: !!first.error?.toLowerCase?.().includes("not found"),
+                });
+            } catch (error: any) {
+                batchResults.push({
+                    id: item.id,
+                    row_number: item.row_number,
+                    success: false,
+                    processed_count: 0,
+                    error: error.message || "Erro ao processar item.",
+                });
+            }
+        }
+
+        await this.mergeBatchResults(importJobId, batchIndex, batchResults);
+    }
+
+    static async markBatchFailed(importJobId: string, batchIndex: number, errorMessage: string) {
+        await this.mergeBatchResults(importJobId, batchIndex, [{
+            id: `batch-${batchIndex}`,
+            success: false,
+            processed_count: 0,
+            error: errorMessage,
+        }]);
+    }
+
+    private static async mergeBatchResults(importJobId: string, batchIndex: number, batchResults: PricingImportResult[]) {
+        const { data: current, error: fetchError } = await supabase
+            .from("pricing_import_jobs")
+            .select("*")
+            .eq("id", importJobId)
+            .single();
+
+        if (fetchError) throw fetchError;
+
+        const previousResults = Array.isArray(current.results) ? current.results : [];
+        const nextResults = [
+            ...previousResults.filter((r: any) => r.batch_index !== batchIndex),
+            ...batchResults.map(result => ({ ...result, batch_index: batchIndex })),
+        ];
+
+        const completedBatchIndexes = new Set(nextResults.map((result: any) => result.batch_index));
+        const completedBatches = completedBatchIndexes.size;
+        const processedRows = nextResults.filter((result: any) => !String(result.id).startsWith("batch-")).length;
+        const successfulIdentifiers = nextResults.filter((result: any) => result.success).length;
+        const notFoundCount = nextResults.filter((result: any) => result.not_found).length;
+        const errorCount = nextResults.filter((result: any) => !result.success && !result.not_found).length;
+        const filledItemsCount = nextResults.reduce((sum: number, result: any) => sum + Number(result.processed_count || 0), 0);
+
+        const isDone = completedBatches >= Number(current.total_batches || 0);
+        const status: ImportStatus = isDone
+            ? (errorCount > 0 || notFoundCount > 0 ? "completed_with_errors" : "completed")
+            : "processing";
+
+        const summary = {
+            total_rows: current.total_rows,
+            valid_rows: current.valid_rows,
+            total_batches: current.total_batches,
+            completed_batches: completedBatches,
+            processed_rows: processedRows,
+            successful_identifiers: successfulIdentifiers,
+            not_found_count: notFoundCount,
+            error_count: errorCount,
+            filled_items_count: filledItemsCount,
+        };
+
+        const { error: updateError } = await supabase
+            .from("pricing_import_jobs")
+            .update({
+                status,
+                completed_batches: completedBatches,
+                processed_rows: processedRows,
+                successful_identifiers: successfulIdentifiers,
+                not_found_count: notFoundCount,
+                error_count: errorCount,
+                filled_items_count: filledItemsCount,
+                results: nextResults,
+                summary,
+                updated_at: new Date().toISOString(),
+                completed_at: isDone ? new Date().toISOString() : null,
+            })
+            .eq("id", importJobId);
+
+        if (updateError) throw updateError;
+    }
+
+    private static async dispatchPricingWorker() {
+        const githubToken = process.env.GITHUB_TOKEN;
+        const githubRepo = process.env.GITHUB_REPO;
+
+        if (!githubToken || !githubRepo) {
+            console.warn("[PricingImport] GITHUB_TOKEN ou GITHUB_REPO nao configurados. Job ficara na fila ate o worker rodar.");
+            return;
+        }
+
+        try {
+            await axios.post(
+                `https://api.github.com/repos/${githubRepo}/dispatches`,
+                { event_type: "recalculate_prices" },
+                {
+                    headers: {
+                        Authorization: `Bearer ${githubToken}`,
+                        Accept: "application/vnd.github.v3+json",
+                    },
+                }
+            );
+            console.log("[PricingImport] Worker de precificacao disparado via GitHub Action.");
+        } catch (error: any) {
+            console.error("[PricingImport] Erro ao disparar GitHub Action:", error.response?.data || error.message);
+        }
+    }
+}

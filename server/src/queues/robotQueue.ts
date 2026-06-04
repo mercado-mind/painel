@@ -47,6 +47,7 @@ export const getPerformanceBatchQueue = () => {
 };
 
 let _pricingQueue: Queue | null = null;
+let _pricingImportQueue: Queue | null = null;
 
 /**
  * Retorna a fila de recalculo de preços.
@@ -66,4 +67,25 @@ export const getPricingQueue = () => {
         });
     }
     return _pricingQueue;
+};
+
+/**
+ * Retorna a fila de importacao de precificacao via planilha.
+ * Separada do recalculo para evitar concorrencia e facilitar evolucao futura.
+ */
+export const getPricingImportQueue = () => {
+    if (!_pricingImportQueue) {
+        _pricingImportQueue = new Queue('pricing-import-queue', {
+            connection: redisConnection,
+            defaultJobOptions: {
+                attempts: 3,
+                backoff: {
+                    type: 'exponential',
+                    delay: 5000,
+                },
+                removeOnComplete: true,
+            }
+        });
+    }
+    return _pricingImportQueue;
 };
