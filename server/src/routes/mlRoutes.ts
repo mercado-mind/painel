@@ -104,6 +104,8 @@ router.get("/sku/search", (req, res) => skuController.searchBySku(req as Authent
 router.get("/price/:itemId", (req, res) => priceController.getItemPrice(req as AuthenticatedRequest, res));
 router.post("/prices/batch", syncLimiter, (req, res) => priceController.getBatchPrices(req as AuthenticatedRequest, res));
 router.post("/prices/bulk-process", syncLimiter, (req, res) => priceController.processBulkPricing(req as AuthenticatedRequest, res));
+router.post("/prices/bulk-import", (req, res) => priceController.createBulkPricingImport(req as AuthenticatedRequest, res));
+router.get("/prices/bulk-import/:jobId", (req, res) => priceController.getBulkPricingImport(req as AuthenticatedRequest, res));
 router.post("/prices/calculate", (req, res) => priceController.calculatePricing(req as AuthenticatedRequest, res));
 router.post("/prices/recalculate-all", (req, res) => priceController.recalculateAll(req as AuthenticatedRequest, res));
 

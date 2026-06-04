@@ -5,6 +5,7 @@ import { getPricingQueue } from "../queues/robotQueue";
 import { supabase } from "../config/supabase";
 import { logSystemEvent } from "../utils/logger";
 import axios from "axios";
+import { PricingImportService } from "../services/pricingImportService";
 
 export class MLPriceController {
     /**
@@ -112,6 +113,58 @@ export class MLPriceController {
     }
 
     /**
+     * POST /api/ml/prices/bulk-import
+     * Agenda precificacao em massa via planilha em fila separada.
+     * Body: { owner_id, items, id_type }
+     */
+    async createBulkPricingImport(req: AuthenticatedRequest, res: Response) {
+        try {
+            const userId = req.user!.id;
+            const { owner_id, items, id_type } = req.body;
+
+            if (!owner_id || !items || !Array.isArray(items)) {
+                return res.status(400).json({ error: 'owner_id e items sao obrigatorios' });
+            }
+
+            if (id_type !== 'SKU' && id_type !== 'ITEM_ID') {
+                return res.status(400).json({ error: 'id_type deve ser SKU ou ITEM_ID' });
+            }
+
+            const job = await PricingImportService.createImportJob(userId, owner_id, items, id_type);
+
+            return res.status(202).json({
+                success: true,
+                message: "Importacao de precificacao iniciada em segundo plano.",
+                ...job,
+            });
+        } catch (error: any) {
+            console.error("[MLPriceController] Erro ao criar importacao em massa:", error);
+            return res.status(500).json({ error: error.message || "Erro ao iniciar importacao" });
+        }
+    }
+
+    /**
+     * GET /api/ml/prices/bulk-import/:jobId
+     * Consulta progresso e resultados da importacao por planilha.
+     */
+    async getBulkPricingImport(req: AuthenticatedRequest, res: Response) {
+        try {
+            const { jobId } = req.params;
+            const { owner_id } = req.query;
+
+            const job = await PricingImportService.getImportJob(
+                jobId,
+                typeof owner_id === "string" ? owner_id : undefined
+            );
+
+            return res.json({ success: true, job });
+        } catch (error: any) {
+            console.error("[MLPriceController] Erro ao consultar importacao:", error);
+            return res.status(500).json({ error: error.message || "Erro ao consultar importacao" });
+        }
+    }
+
+    /**
      * POST /api/ml/prices/calculate
      * Calcula a precificação individual de um item
      * Body: { owner_id, item_id, promotional_price, cost_price }
@@ -208,7 +261,7 @@ export class MLPriceController {
                     await logSystemEvent('info', `GitHub Action de recalculo disparado`, { ownerId: owner_id, repo: githubRepo });
                 } else {
                     console.warn(`[MLPriceController] ⚠️ GITHUB_TOKEN ou GITHUB_REPO não configurados. O recalculo ficará na fila até o próximo ciclo.`);
-                    await logSystemEvent('warning', `GitHub Action não disparado: falta de configuração`, { ownerId: owner_id });
+                    await logSystemEvent('warn', `GitHub Action não disparado: falta de configuração`, { ownerId: owner_id });
                 }
             } catch (ghError: any) {
                 console.error(`[MLPriceController] ❌ Erro ao disparar GitHub Action:`, ghError.response?.data || ghError.message);

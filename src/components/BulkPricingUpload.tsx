@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -17,9 +17,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
-import { Loader2, Upload } from "lucide-react";
+import { CheckCircle2, Loader2, Upload, XCircle } from "lucide-react";
 import * as XLSX from "xlsx";
 
 interface BulkPricingUploadProps {
@@ -36,9 +35,7 @@ interface ColumnMapping {
   extra_cost: string;
 }
 
-interface IdType {
-  type: "SKU" | "ITEM_ID";
-}
+type IdType = "SKU" | "ITEM_ID";
 
 export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientName }: BulkPricingUploadProps) {
   const { toast } = useToast();
@@ -51,10 +48,48 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
     cost_price: "",
     extra_cost: "",
   });
-  const [idType, setIdType] = useState<IdType["type"]>("SKU");
+  const [idType, setIdType] = useState<IdType>("SKU");
   const [processing, setProcessing] = useState(false);
+  const [polling, setPolling] = useState(false);
   const [sheetData, setSheetData] = useState<any[]>([]);
-  const [skusNotFound, setSkusNotFound] = useState<string[]>([]);
+  const [importJobId, setImportJobId] = useState<string | null>(null);
+  const [importJob, setImportJob] = useState<any>(null);
+
+  const isImportFinished =
+    importJob?.status === "completed" ||
+    importJob?.status === "completed_with_errors" ||
+    importJob?.status === "failed";
+
+  useEffect(() => {
+    if (!importJobId || !polling) return;
+
+    const loadStatus = async () => {
+      try {
+        const { apiGet } = await import("@/lib/api");
+        const data = await apiGet(`/api/ml/prices/bulk-import/${importJobId}`, {
+          owner_id: clientOwnerId,
+        });
+        const job = data?.job;
+        if (!job) return;
+
+        setImportJob(job);
+
+        if (job.status === "completed" || job.status === "completed_with_errors" || job.status === "failed") {
+          setPolling(false);
+          toast({
+            title: job.status === "completed" ? "Importacao concluida" : "Importacao concluida com avisos",
+            description: `${job.filled_items_count || 0} anuncio(s) preenchido(s), ${job.not_found_count || 0} nao encontrado(s), ${job.error_count || 0} erro(s).`,
+          });
+        }
+      } catch (error) {
+        console.error("Error loading pricing import status:", error);
+      }
+    };
+
+    loadStatus();
+    const interval = window.setInterval(loadStatus, 3000);
+    return () => window.clearInterval(interval);
+  }, [importJobId, polling, clientOwnerId, toast]);
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const selectedFile = e.target.files?.[0];
@@ -67,26 +102,16 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
       try {
         const bstr = evt.target?.result;
         const wb = XLSX.read(bstr, { type: "binary", raw: true });
-        const wsname = wb.SheetNames[0];
-        const ws = wb.Sheets[wsname];
-
-        // Parse with raw values to preserve numbers
+        const ws = wb.Sheets[wb.SheetNames[0]];
         const data = XLSX.utils.sheet_to_json(ws, {
           header: 1,
-          raw: false,  // Changed to false to get string values
-          defval: ''
+          raw: false,
+          defval: "",
         });
 
         if (data.length > 0) {
-          const headers = data[0] as string[];
-          setColumns(headers);
-          setSheetData(data.slice(1)); // Store data without headers
-
-          console.log("Planilha carregada:", {
-            headers,
-            totalRows: data.length - 1,
-            firstRow: data[1]
-          });
+          setColumns(data[0] as string[]);
+          setSheetData(data.slice(1));
         }
       } catch (error: any) {
         toast({
@@ -102,25 +127,24 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
 
   const handleNext = () => {
     if (step === 1 && !file) {
+      toast({ title: "Selecione uma planilha", variant: "destructive" });
+      return;
+    }
+
+    if (step === 2 && (!mapping.id || !mapping.final_price || !mapping.cost_price)) {
       toast({
-        title: "Selecione uma planilha",
+        title: "Preencha todos os campos obrigatorios",
+        description: "Identificador, preco de venda e custo do produto sao obrigatorios.",
         variant: "destructive",
       });
       return;
     }
 
-    if (step === 2) {
-      if (!mapping.id || !mapping.final_price || !mapping.cost_price) {
-        toast({
-          title: "Preencha todos os campos obrigatórios",
-          description: "ID, Preço de venda e Preço de custo são obrigatórios",
-          variant: "destructive",
-        });
-        return;
-      }
-    }
-
     setStep(step + 1);
+  };
+
+  const parseMoney = (value: any) => {
+    return parseFloat(String(value || "").trim().replace(/\s/g, "").replace(",", "."));
   };
 
   const handleProcess = async () => {
@@ -129,89 +153,46 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
       const idIndex = columns.indexOf(mapping.id);
       const finalPriceIndex = columns.indexOf(mapping.final_price);
       const costPriceIndex = columns.indexOf(mapping.cost_price);
-      const extraCostIndex = mapping.extra_cost ? columns.indexOf(mapping.extra_cost) : -1;
+      const extraCostIndex = mapping.extra_cost && mapping.extra_cost !== "none" ? columns.indexOf(mapping.extra_cost) : -1;
 
       const items = sheetData
-        .filter((row) => {
-          const hasId = row[idIndex] != null && row[idIndex] !== '';
-          const hasFinalPrice = row[finalPriceIndex] != null && row[finalPriceIndex] !== '';
-          const hasCostPrice = row[costPriceIndex] != null && row[costPriceIndex] !== '';
-          return hasId && hasFinalPrice && hasCostPrice;
-        })
-        .map((row) => {
-          const id = String(row[idIndex]).trim();
-
-          // Clean and parse price values - handle both comma and dot as decimal separator
-          const finalPriceStr = String(row[finalPriceIndex]).trim().replace(/\s/g, '').replace(',', '.');
-          const costPriceStr = String(row[costPriceIndex]).trim().replace(/\s/g, '').replace(',', '.');
-          const extraCostStr = extraCostIndex !== -1 ? String(row[extraCostIndex] || '0').trim().replace(/\s/g, '').replace(',', '.') : '0';
-
-          const finalPrice = parseFloat(finalPriceStr);
-          const costPrice = parseFloat(costPriceStr);
-          const extraCost = parseFloat(extraCostStr) || 0;
-
-          console.log("Item processado:", {
-            id,
-            finalPriceStr,
-            costPriceStr,
-            finalPrice,
-            costPrice,
-            isValidFinalPrice: !isNaN(finalPrice),
-            isValidCostPrice: !isNaN(costPrice)
-          });
-
-          return {
-            id,
-            final_price: finalPrice,
-            cost_price: costPrice,
-            extra_cost: extraCost,
-          };
-        })
-        .filter(item => !isNaN(item.final_price) && !isNaN(item.cost_price)); // Remove items with invalid prices
+        .map((row, index) => ({
+          id: String(row[idIndex] || "").trim(),
+          final_price: parseMoney(row[finalPriceIndex]),
+          cost_price: parseMoney(row[costPriceIndex]),
+          extra_cost: extraCostIndex !== -1 ? parseMoney(row[extraCostIndex]) || 0 : 0,
+          row_number: index + 2,
+        }))
+        .filter(item => item.id && !isNaN(item.final_price) && !isNaN(item.cost_price));
 
       if (items.length === 0) {
         toast({
-          title: "Nenhum item válido encontrado",
-          description: "Verifique se a planilha contém dados válidos",
+          title: "Nenhum item valido encontrado",
+          description: "Verifique se a planilha contem dados validos.",
           variant: "destructive",
         });
         return;
       }
 
-      console.log("Total de itens a processar:", items.length);
-
       const { apiPost } = await import("@/lib/api");
-      const data = await apiPost("/api/ml/prices/bulk-process", {
+      const data = await apiPost("/api/ml/prices/bulk-import", {
         owner_id: clientOwnerId,
         items,
         id_type: idType,
       });
 
-      const successCount = data?.results?.filter((r: any) => r.success).length || 0;
-      const failCount = data?.results?.filter((r: any) => !r.success).length || 0;
-      const notFoundSkus = data?.results?.filter((r: any) => !r.success && r.error?.includes("not found")).map((r: any) => r.id) || [];
-
-      // Count total items processed across all SKUs
-      const totalItemsProcessed = data?.results?.reduce((sum: number, r: any) =>
-        sum + (r.processed_count || 0), 0) || 0;
-
-      setSkusNotFound(notFoundSkus);
-
-      console.log("Resultado do processamento:", { successCount, failCount, notFoundSkus, totalItemsProcessed });
+      setImportJobId(data.job_id);
+      setImportJob(data);
+      setPolling(true);
 
       toast({
-        title: "Processamento concluído",
-        description: `${successCount} SKUs processados (${totalItemsProcessed} itens no total)${failCount > 0 ? `, ${failCount} falharam` : ''}${notFoundSkus.length > 0 ? `. SKUs não encontrados: ${notFoundSkus.join(', ')}` : ''}`,
+        title: "Importacao iniciada",
+        description: `${data.valid_rows} linha(s) valida(s), divididas em ${data.total_batches} lote(s).`,
       });
-
-      if (successCount > 0) {
-        onOpenChange(false);
-        resetState();
-      }
     } catch (error: any) {
       console.error("Error processing bulk pricing:", error);
       toast({
-        title: "Erro ao processar precificação",
+        title: "Erro ao iniciar importacao",
         description: error.message,
         variant: "destructive",
       });
@@ -227,21 +208,28 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
     setMapping({ id: "", final_price: "", cost_price: "", extra_cost: "" });
     setIdType("SKU");
     setSheetData([]);
-    setSkusNotFound([]);
+    setImportJobId(null);
+    setImportJob(null);
+    setPolling(false);
   };
 
   const handleClose = () => {
+    if (processing || polling) return;
     onOpenChange(false);
     resetState();
   };
+
+  const errorResults = Array.isArray(importJob?.results)
+    ? importJob.results.filter((result: any) => !result.success).slice(0, 20)
+    : [];
 
   return (
     <Dialog open={open} onOpenChange={handleClose}>
       <DialogContent className="max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Upload de Planilha para Precificação</DialogTitle>
+          <DialogTitle>Upload de Planilha para Precificacao</DialogTitle>
           <DialogDescription>
-            Cliente: {clientName} - Faça upload de uma planilha com os preços dos produtos
+            Cliente: {clientName} - envie uma planilha e mapeie as colunas de custo e venda.
           </DialogDescription>
         </DialogHeader>
 
@@ -249,17 +237,8 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
           <div className="space-y-4 py-4">
             <div className="space-y-2">
               <Label htmlFor="file">Selecione a planilha (Excel ou CSV)</Label>
-              <Input
-                id="file"
-                type="file"
-                accept=".xlsx,.xls,.csv"
-                onChange={handleFileSelect}
-              />
-              {file && (
-                <p className="text-sm text-muted-foreground">
-                  Arquivo selecionado: {file.name}
-                </p>
-              )}
+              <Input id="file" type="file" accept=".xlsx,.xls,.csv" onChange={handleFileSelect} />
+              {file && <p className="text-sm text-muted-foreground">Arquivo selecionado: {file.name}</p>}
             </div>
           </div>
         )}
@@ -268,10 +247,8 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
           <div className="space-y-4 py-4">
             <div className="space-y-2">
               <Label>Tipo de Identificador</Label>
-              <Select value={idType} onValueChange={(value) => setIdType(value as IdType["type"])}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
+              <Select value={idType} onValueChange={(value) => setIdType(value as IdType)}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="SKU">SKU</SelectItem>
                   <SelectItem value="ITEM_ID">MLB (Item ID)</SelectItem>
@@ -279,131 +256,92 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
               </Select>
             </div>
 
-            <div className="space-y-2">
-              <Label>Coluna do Identificador *</Label>
-              <Select value={mapping.id} onValueChange={(value) => setMapping({ ...mapping, id: value })}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Selecione a coluna" />
-                </SelectTrigger>
-                <SelectContent>
-                  {columns.map((col) => (
-                    <SelectItem key={col} value={col}>
-                      {col}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-2">
-              <Label>Coluna do Preço de Venda *</Label>
-              <Select
-                value={mapping.final_price}
-                onValueChange={(value) => setMapping({ ...mapping, final_price: value })}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Selecione a coluna" />
-                </SelectTrigger>
-                <SelectContent>
-                  {columns.map((col) => (
-                    <SelectItem key={col} value={col}>
-                      {col}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-2">
-              <Label>Coluna do Preço de Custo *</Label>
-              <Select
-                value={mapping.cost_price}
-                onValueChange={(value) => setMapping({ ...mapping, cost_price: value })}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Selecione a coluna" />
-                </SelectTrigger>
-                <SelectContent>
-                  {columns.map((col) => (
-                    <SelectItem key={col} value={col}>
-                      {col}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            {[
+              { key: "id", label: "Coluna do Identificador *" },
+              { key: "final_price", label: "Coluna do Preco de Venda *" },
+              { key: "cost_price", label: "Coluna do Custo do Produto *" },
+            ].map(field => (
+              <div className="space-y-2" key={field.key}>
+                <Label>{field.label}</Label>
+                <Select
+                  value={(mapping as any)[field.key]}
+                  onValueChange={(value) => setMapping({ ...mapping, [field.key]: value })}
+                >
+                  <SelectTrigger><SelectValue placeholder="Selecione a coluna" /></SelectTrigger>
+                  <SelectContent>
+                    {columns.map((col) => <SelectItem key={col} value={col}>{col}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+            ))}
 
             <div className="space-y-2">
               <Label>Coluna do Custo Extra (Opcional)</Label>
-              <Select
-                value={mapping.extra_cost}
-                onValueChange={(value) => setMapping({ ...mapping, extra_cost: value })}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Selecione a coluna (opcional)" />
-                </SelectTrigger>
+              <Select value={mapping.extra_cost} onValueChange={(value) => setMapping({ ...mapping, extra_cost: value })}>
+                <SelectTrigger><SelectValue placeholder="Selecione a coluna (opcional)" /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="none">Nenhuma</SelectItem>
-                  {columns.map((col) => (
-                    <SelectItem key={col} value={col}>
-                      {col}
-                    </SelectItem>
-                  ))}
+                  {columns.map((col) => <SelectItem key={col} value={col}>{col}</SelectItem>)}
                 </SelectContent>
               </Select>
             </div>
-
-            <p className="text-sm text-muted-foreground">
-              * Campos obrigatórios
-            </p>
           </div>
         )}
 
         {step === 3 && (
           <div className="space-y-4 py-4">
             <div className="rounded-lg border p-4 space-y-2">
-              <h4 className="font-semibold">Resumo da Importação</h4>
+              <h4 className="font-semibold">Resumo da Importacao</h4>
               <div className="space-y-1 text-sm">
-                <p>
-                  <span className="font-medium">Arquivo:</span> {file?.name}
-                </p>
-                <p>
-                  <span className="font-medium">Tipo de ID:</span> {idType}
-                </p>
-                <p>
-                  <span className="font-medium">Identificador:</span> {mapping.id}
-                </p>
-                <p>
-                  <span className="font-medium">Preço de Venda:</span> {mapping.final_price}
-                </p>
-                <p>
-                  <span className="font-medium">Preço de Custo:</span> {mapping.cost_price}
-                </p>
-                {mapping.extra_cost && mapping.extra_cost !== 'none' && (
-                  <p>
-                    <span className="font-medium">Custo Extra:</span> {mapping.extra_cost}
-                  </p>
+                <p><span className="font-medium">Arquivo:</span> {file?.name}</p>
+                <p><span className="font-medium">Tipo de ID:</span> {idType}</p>
+                <p><span className="font-medium">Identificador:</span> {mapping.id}</p>
+                <p><span className="font-medium">Preco de venda:</span> {mapping.final_price}</p>
+                <p><span className="font-medium">Custo do produto:</span> {mapping.cost_price}</p>
+                {mapping.extra_cost && mapping.extra_cost !== "none" && (
+                  <p><span className="font-medium">Custo extra:</span> {mapping.extra_cost}</p>
                 )}
-                <p>
-                  <span className="font-medium">Total de linhas:</span> {sheetData.length}
-                </p>
+                <p><span className="font-medium">Total de linhas:</span> {sheetData.length}</p>
               </div>
             </div>
+
+            {importJob && (
+              <div className="rounded-lg border p-4 space-y-3">
+                <div className="flex items-center gap-2 font-semibold">
+                  {isImportFinished ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : <Loader2 className="h-4 w-4 animate-spin text-blue-600" />}
+                  Status: {importJob.status}
+                </div>
+                <div className="grid grid-cols-2 gap-3 text-sm">
+                  <p>Lotes: {importJob.completed_batches || 0}/{importJob.total_batches || 0}</p>
+                  <p>Linhas validas: {importJob.valid_rows || 0}</p>
+                  <p>Identificadores encontrados: {importJob.successful_identifiers || 0}</p>
+                  <p>Anuncios preenchidos: {importJob.filled_items_count || 0}</p>
+                  <p>Nao encontrados: {importJob.not_found_count || 0}</p>
+                  <p>Erros: {importJob.error_count || 0}</p>
+                </div>
+                {errorResults.length > 0 && (
+                  <div className="max-h-40 overflow-y-auto rounded-md bg-muted/40 p-3 text-xs space-y-2">
+                    {errorResults.map((result: any, index: number) => (
+                      <div key={`${result.id}-${index}`} className="flex gap-2">
+                        <XCircle className="h-3.5 w-3.5 shrink-0 text-red-500" />
+                        <span>Linha {result.row_number || "-"} - {result.id}: {result.not_found ? "nao encontrado" : result.error || "erro"}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
         <DialogFooter>
-          <Button variant="outline" onClick={handleClose} disabled={processing}>
-            Cancelar
+          <Button variant="outline" onClick={handleClose} disabled={processing || polling}>
+            {isImportFinished ? "Fechar" : "Cancelar"}
           </Button>
-          {step < 3 && (
-            <Button onClick={handleNext}>
-              Avançar
-            </Button>
-          )}
-          {step === 3 && (
+          {step < 3 && <Button onClick={handleNext}>Avancar</Button>}
+          {step === 3 && !importJob && (
             <Button onClick={handleProcess} disabled={processing}>
-              {processing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              {processing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Upload className="mr-2 h-4 w-4" />}
               Processar
             </Button>
           )}
