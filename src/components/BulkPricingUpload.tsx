@@ -36,6 +36,7 @@ interface ColumnMapping {
 }
 
 type IdType = "SKU" | "ITEM_ID";
+type PriceSource = "SHEET" | "ML";
 
 export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientName }: BulkPricingUploadProps) {
   const { toast } = useToast();
@@ -49,6 +50,7 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
     extra_cost: "",
   });
   const [idType, setIdType] = useState<IdType>("SKU");
+  const [priceSource, setPriceSource] = useState<PriceSource>("SHEET");
   const [processing, setProcessing] = useState(false);
   const [polling, setPolling] = useState(false);
   const [sheetData, setSheetData] = useState<any[]>([]);
@@ -135,10 +137,12 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
       return;
     }
 
-    if (step === 2 && (!mapping.id || !mapping.final_price || !mapping.cost_price)) {
+    if (step === 2 && (!mapping.id || !mapping.cost_price || (priceSource === "SHEET" && !mapping.final_price))) {
       toast({
         title: "Preencha todos os campos obrigatorios",
-        description: "Identificador, preco de venda e custo do produto sao obrigatorios.",
+        description: priceSource === "SHEET"
+          ? "Identificador, preco de venda e custo do produto sao obrigatorios."
+          : "Identificador e custo do produto sao obrigatorios.",
         variant: "destructive",
       });
       return;
@@ -162,12 +166,13 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
       const items = sheetData
         .map((row, index) => ({
           id: String(row[idIndex] || "").trim(),
-          final_price: parseMoney(row[finalPriceIndex]),
+          final_price: priceSource === "SHEET" ? parseMoney(row[finalPriceIndex]) : undefined,
           cost_price: parseMoney(row[costPriceIndex]),
           extra_cost: extraCostIndex !== -1 ? parseMoney(row[extraCostIndex]) || 0 : 0,
           row_number: index + 2,
+          price_source: priceSource,
         }))
-        .filter(item => item.id && !isNaN(item.final_price) && !isNaN(item.cost_price));
+        .filter(item => item.id && !isNaN(item.cost_price) && (priceSource === "ML" || !isNaN(Number(item.final_price))));
 
       if (items.length === 0) {
         toast({
@@ -183,15 +188,22 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
         owner_id: clientOwnerId,
         items,
         id_type: idType,
+        price_source: priceSource,
       });
 
       setImportJobId(data.job_id);
-      setImportJob(data);
-      setPolling(true);
+      setImportJob({
+        ...data,
+        summary: data.error ? { message: data.error } : data.summary,
+      });
+      setPolling(data.status !== "failed");
 
       toast({
-        title: "Importacao iniciada",
-        description: `${data.valid_rows} linha(s) valida(s), divididas em ${data.total_batches} lote(s).`,
+        title: data.status === "failed" ? "Importacao falhou" : "Importacao iniciada",
+        description: data.status === "failed"
+          ? (data.error || "Nao foi possivel iniciar o worker.")
+          : `${data.valid_rows} linha(s) valida(s), divididas em ${data.total_batches} lote(s).`,
+        variant: data.status === "failed" ? "destructive" : "default",
       });
     } catch (error: any) {
       console.error("Error processing bulk pricing:", error);
@@ -211,6 +223,7 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
     setColumns([]);
     setMapping({ id: "", final_price: "", cost_price: "", extra_cost: "" });
     setIdType("SKU");
+    setPriceSource("SHEET");
     setSheetData([]);
     setImportJobId(null);
     setImportJob(null);
@@ -262,7 +275,6 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
 
             {[
               { key: "id", label: "Coluna do Identificador *" },
-              { key: "final_price", label: "Coluna do Preco de Venda *" },
               { key: "cost_price", label: "Coluna do Custo do Produto *" },
             ].map(field => (
               <div className="space-y-2" key={field.key}>
@@ -278,6 +290,32 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
                 </Select>
               </div>
             ))}
+
+            <div className="space-y-2">
+              <Label>Origem do Preco de Venda</Label>
+              <Select value={priceSource} onValueChange={(value) => setPriceSource(value as PriceSource)}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="SHEET">Coluna da planilha</SelectItem>
+                  <SelectItem value="ML">Buscar do ML</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            {priceSource === "SHEET" && (
+              <div className="space-y-2">
+                <Label>Coluna do Preco de Venda *</Label>
+                <Select
+                  value={mapping.final_price}
+                  onValueChange={(value) => setMapping({ ...mapping, final_price: value })}
+                >
+                  <SelectTrigger><SelectValue placeholder="Selecione a coluna" /></SelectTrigger>
+                  <SelectContent>
+                    {columns.map((col) => <SelectItem key={col} value={col}>{col}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
 
             <div className="space-y-2">
               <Label>Coluna do Custo Extra (Opcional)</Label>
@@ -300,7 +338,7 @@ export function BulkPricingUpload({ open, onOpenChange, clientOwnerId, clientNam
                 <p><span className="font-medium">Arquivo:</span> {file?.name}</p>
                 <p><span className="font-medium">Tipo de ID:</span> {idType}</p>
                 <p><span className="font-medium">Identificador:</span> {mapping.id}</p>
-                <p><span className="font-medium">Preco de venda:</span> {mapping.final_price}</p>
+                <p><span className="font-medium">Preco de venda:</span> {priceSource === "ML" ? "Buscar do ML" : mapping.final_price}</p>
                 <p><span className="font-medium">Custo do produto:</span> {mapping.cost_price}</p>
                 {mapping.extra_cost && mapping.extra_cost !== "none" && (
                   <p><span className="font-medium">Custo extra:</span> {mapping.extra_cost}</p>

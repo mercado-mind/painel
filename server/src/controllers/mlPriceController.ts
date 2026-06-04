@@ -94,7 +94,7 @@ export class MLPriceController {
     async processBulkPricing(req: AuthenticatedRequest, res: Response) {
         try {
             const userId = req.user!.id;
-            const { owner_id, items, id_type } = req.body;
+            const { owner_id, items, id_type, price_source } = req.body;
 
             if (!owner_id || !items || !Array.isArray(items)) {
                 return res.status(400).json({ error: 'owner_id e items são obrigatórios' });
@@ -120,7 +120,7 @@ export class MLPriceController {
     async createBulkPricingImport(req: AuthenticatedRequest, res: Response) {
         try {
             const userId = req.user!.id;
-            const { owner_id, items, id_type } = req.body;
+            const { owner_id, items, id_type, price_source } = req.body;
 
             if (!owner_id || !items || !Array.isArray(items)) {
                 return res.status(400).json({ error: 'owner_id e items sao obrigatorios' });
@@ -130,7 +130,8 @@ export class MLPriceController {
                 return res.status(400).json({ error: 'id_type deve ser SKU ou ITEM_ID' });
             }
 
-            const job = await PricingImportService.createImportJob(userId, owner_id, items, id_type);
+            const resolvedPriceSource = price_source === "ML" ? "ML" : "SHEET";
+            const job = await PricingImportService.createImportJob(userId, owner_id, items, id_type, resolvedPriceSource);
 
             return res.status(202).json({
                 success: true,
