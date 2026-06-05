@@ -136,9 +136,9 @@ export class PricingImportService {
 
         if ((data.status === "queued" || data.status === "processing") && data.updated_at) {
             const updatedAt = new Date(data.updated_at).getTime();
-            const isStale = Date.now() - updatedAt > 15 * 60 * 1000;
+            const isStale = Date.now() - updatedAt > 90 * 60 * 1000;
             if (isStale) {
-                await this.markJobFailed(jobId, "Processamento sem atualizacao por mais de 15 minutos. Verifique o worker/GitHub Actions.");
+                await this.markJobFailed(jobId, "Processamento sem atualizacao por mais de 90 minutos. Verifique o worker/GitHub Actions.");
                 return this.getImportJob(jobId, ownerId);
             }
         }
@@ -174,7 +174,17 @@ export class PricingImportService {
 
         const batchResults: PricingImportResult[] = [];
 
-        for (const item of items) {
+        for (let idx = 0; idx < items.length; idx++) {
+            const item = items[idx];
+            await this.touchJob(importJobId, {
+                message: `Processando lote ${batchIndex}, item ${idx + 1}/${items.length}.`,
+                batch_index: batchIndex,
+                batch_item_index: idx + 1,
+                batch_item_count: items.length,
+                current_identifier: item.id,
+                price_source: item.price_source || payload.priceSource || "SHEET",
+            });
+
             try {
                 const result = await MLPriceService.processBulkPricing(userId, ownerId, [item], idType);
                 const first = result[0] || {};
@@ -234,6 +244,30 @@ export class PricingImportService {
 
         if (error) {
             console.error(`[PricingImport] Erro ao marcar job ${importJobId} como failed:`, error.message);
+        }
+    }
+
+    private static async touchJob(importJobId: string, summaryPatch: Record<string, any> = {}) {
+        const current = await this.getJobById(importJobId);
+        if (!current || current.status === "failed") return;
+
+        const previousSummary = current.summary && typeof current.summary === "object" ? current.summary : {};
+
+        const { error } = await supabase
+            .from("pricing_import_jobs")
+            .update({
+                status: "processing",
+                summary: {
+                    ...previousSummary,
+                    ...summaryPatch,
+                },
+                updated_at: new Date().toISOString(),
+            })
+            .eq("id", importJobId)
+            .in("status", ["queued", "processing"]);
+
+        if (error) {
+            console.error(`[PricingImport] Erro ao atualizar heartbeat do job ${importJobId}:`, error.message);
         }
     }
 
