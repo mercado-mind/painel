@@ -1126,13 +1126,13 @@ export class MLRobotService {
 
     static async processRobotLogic(result: RobotScanResult, listId: string | null, isGestao: boolean): Promise<void> {
         const { ownerId, mlUserId } = result;
-        const CAUA_ID = 106049124;
+        const VITOR_ID = 118082437;
 
         // 1. Catálogo
         if (result.catalog.status === 'success' && result.catalog.data?.items?.length > 0) {
             const desc = "Item elegível para catálogo. Verifique as condições para migrar e ganhar exposição.";
             const descMap = new Map<string, string>(result.catalog.data.items.map((id: string) => [id, desc]));
-            await MLRobotService.handleErrorGroup(ownerId, mlUserId, listId, 'CATALOG_ELIGIBILITY', 'Elegíveis para catálogo', result.catalog.data.items, CAUA_ID, isGestao, descMap);
+            await MLRobotService.handleErrorGroup(ownerId, mlUserId, listId, 'CATALOG_ELIGIBILITY', 'Elegíveis para catálogo', result.catalog.data.items, VITOR_ID, isGestao, descMap);
         }
 
         // 2. Moderações
@@ -1140,7 +1140,7 @@ export class MLRobotService {
             const moderatedIds = result.moderations.data.details.map((d: any) => d.itemId);
             const desc = "O anúncio sofreu uma moderação ou foi pausado. Verifique os motivos no Mercado Livre e corrija.";
             const descMap = new Map<string, string>(moderatedIds.map((id: string) => [id, desc]));
-            await MLRobotService.handleErrorGroup(ownerId, mlUserId, listId, 'MODERATION', 'Moderações/Pausados', moderatedIds, CAUA_ID, isGestao, descMap);
+            await MLRobotService.handleErrorGroup(ownerId, mlUserId, listId, 'MODERATION', 'Moderações/Pausados', moderatedIds, VITOR_ID, isGestao, descMap);
         }
 
         // 3. Competição (Preço a ganhar)
@@ -1161,7 +1161,7 @@ export class MLRobotService {
                     descMap.set(r.itemId, `O anúncio está perdendo no catálogo.\nPreço Atual: R$ ${currentPrice}\nPreço para Ganhar: R$ ${priceToWin}\nVerifique e ajuste o preço para recuperar a primeira posição.`);
                 });
 
-                await MLRobotService.handleErrorGroup(ownerId, mlUserId, listId, 'COMPETITION', 'Perdendo no catálogo', losingIds, CAUA_ID, isGestao, descMap);
+                await MLRobotService.handleErrorGroup(ownerId, mlUserId, listId, 'COMPETITION', 'Perdendo no catálogo', losingIds, VITOR_ID, isGestao, descMap);
             }
         }
 
@@ -1200,7 +1200,7 @@ export class MLRobotService {
                         `QUALITY_${key}`,
                         group.name,
                         uniqueItemIds,
-                        CAUA_ID,
+                        VITOR_ID,
                         isGestao,
                         descriptionsMap
                     );
@@ -1231,7 +1231,7 @@ export class MLRobotService {
                 'INCORRECT_CATEGORY',
                 'Categorias Divergentes',
                 itemIds,
-                CAUA_ID,
+                VITOR_ID,
                 isGestao,
                 descMap
             );
@@ -1260,7 +1260,7 @@ export class MLRobotService {
                 'FULL_INVENTORY_LOW_HEALTH',
                 'Estoque Parado no FULL',
                 itemIds,
-                CAUA_ID,
+                VITOR_ID,
                 isGestao,
                 descMap
             );
@@ -1287,7 +1287,7 @@ export class MLRobotService {
                 'PRICE_DIVERGENCE',
                 'Preço Divergente do Calculado',
                 itemIds,
-                CAUA_ID,
+                VITOR_ID,
                 isGestao,
                 descMap
             );
@@ -1316,7 +1316,7 @@ export class MLRobotService {
                 'PURCHASE_EXPERIENCE_ISSUE',
                 'Problemas de Experiência de Compra',
                 itemIds,
-                CAUA_ID,
+                VITOR_ID,
                 isGestao,
                 descMap
             );

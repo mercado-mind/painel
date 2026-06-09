@@ -74,7 +74,21 @@ export class MLListingController {
 
             if (error) throw error;
 
-            return res.json({ results: data || [] });
+            const results = data || [];
+            const margins = results
+                .map((item: any) => Number(item.profit_margin))
+                .filter((margin: number) => Number.isFinite(margin));
+
+            return res.json({
+                results,
+                summary: {
+                    pricing_count: results.length,
+                    margin_count: margins.length,
+                    average_profit_margin: margins.length > 0
+                        ? margins.reduce((total: number, margin: number) => total + margin, 0) / margins.length
+                        : null
+                }
+            });
 
         } catch (error: unknown) {
             const err = error as any;
