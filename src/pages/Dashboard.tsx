@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
-import { TrendingUp, FileText, Calendar, RefreshCw, Plus, Users, ClipboardList, ChevronRight, Pencil, Trash2, Info } from "lucide-react";
+import { TrendingUp, FileText, Calendar, RefreshCw, Plus, Users, ClipboardList, ChevronRight, Pencil, Trash2, Info, Download } from "lucide-react";
 import { 
   AlertDialog, 
   AlertDialogAction, 
@@ -27,6 +27,14 @@ import {
   AlertDialogHeader, 
   AlertDialogTitle 
 } from "@/components/ui/alert-dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { CreateTaskDialog } from "@/components/CreateTaskDialog";
 import CreateMarketResearchDialog from "@/components/CreateMarketResearchDialog";
 import CreateGeneralTaskDialog from "@/components/CreateGeneralTaskDialog";
@@ -55,6 +63,8 @@ interface Task {
     name: string;
     value: any;
   }>;
+  report_type_name?: string | null;
+  report_mlb?: string | null;
   list?: {
     id: string;
     name: string;
@@ -143,6 +153,11 @@ export default function Dashboard() {
   const [showAllTasks, setShowAllTasks] = useState(false);
   const [taskPage, setTaskPage] = useState(0);
   const [hasMoreTasks, setHasMoreTasks] = useState(false);
+  const [reportDialogOpen, setReportDialogOpen] = useState(false);
+  const [reportType, setReportType] = useState<"anuncio" | "gerais" | "todos">("todos");
+  const [reportPeriod, setReportPeriod] = useState<"7" | "15" | "30" | "custom">("7");
+  const [reportRange, setReportRange] = useState({ start: "", end: "" });
+  const [isGeneratingReport, setIsGeneratingReport] = useState(false);
 
   const taskDateCreatedGt = dateFilter.start
     ? new Date(dateFilter.start).getTime()
@@ -482,6 +497,189 @@ export default function Dashboard() {
     }
   };
 
+  const formatReportDate = (value: string | number | null | undefined) => {
+    if (!value) return "-";
+    const date = typeof value === "number" || /^\d+$/.test(String(value))
+      ? new Date(Number(value))
+      : new Date(String(value));
+    return Number.isNaN(date.getTime()) ? "-" : date.toLocaleDateString("pt-BR");
+  };
+
+  const escapeHtml = (value: unknown) =>
+    String(value ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#039;");
+
+  const getReportRange = () => {
+    const end = new Date();
+    end.setHours(23, 59, 59, 999);
+    const start = new Date(end);
+
+    if (reportPeriod === "custom") {
+      if (!reportRange.start || !reportRange.end) return null;
+      const customStart = new Date(`${reportRange.start}T00:00:00`);
+      const customEnd = new Date(`${reportRange.end}T23:59:59`);
+      return { start: customStart, end: customEnd };
+    }
+
+    start.setDate(end.getDate() - Number(reportPeriod) + 1);
+    start.setHours(0, 0, 0, 0);
+    return { start, end };
+  };
+
+  const openPrintableReport = (payload: any, range: { start: Date; end: Date }) => {
+    const tasksForReport: Task[] = payload?.tasks || [];
+    const clientName = selectedClientId === "todos"
+      ? "Todos os Clientes"
+      : clients.find((client) => client.owner_id === selectedClientId)?.client_name || payload?.clientData?.client_name || "Cliente";
+    const reportTypeLabel = {
+      anuncio: "Demandas de Anuncio",
+      gerais: "Demandas Gerais",
+      todos: "Todas as Demandas",
+    }[reportType];
+    const generatedAt = new Date().toLocaleString("pt-BR");
+    const rows = tasksForReport.map((task, index) => {
+      const typeName = task.report_type_name || task.name;
+      const mlb = task.report_mlb || "";
+      return `
+      <tr>
+        <td>${index + 1}</td>
+        <td>
+          <strong>${escapeHtml(typeName)}</strong>
+          <span>${escapeHtml(mlb || task.custom_id || task.id)}</span>
+        </td>
+        <td>${escapeHtml(task.list?.name || "-")}</td>
+        <td>${escapeHtml(task.status?.status || "Concluida")}</td>
+        <td>${formatReportDate(task.date_done)}</td>
+        <td>${escapeHtml(task.assignees?.[0]?.username || "-")}</td>
+      </tr>
+    `;
+    }).join("");
+
+    const reportWindow = window.open("", "_blank", "width=1100,height=800");
+    if (!reportWindow) {
+      toast.error("Permita pop-ups para gerar o PDF do relatorio.");
+      return;
+    }
+
+    reportWindow.document.write(`
+      <!doctype html>
+      <html lang="pt-BR">
+        <head>
+          <meta charset="utf-8" />
+          <title>Relatorio de Tarefas Concluidas</title>
+          <style>
+            @page { margin: 18mm; }
+            * { box-sizing: border-box; }
+            body { font-family: Inter, Arial, sans-serif; color: #0f172a; margin: 0; background: #f8fafc; }
+            .page { max-width: 1120px; margin: 0 auto; padding: 32px; background: #fff; min-height: 100vh; }
+            .header { display: flex; justify-content: space-between; gap: 24px; border-bottom: 3px solid #124675; padding-bottom: 22px; }
+            .brand { font-size: 12px; font-weight: 800; letter-spacing: .14em; color: #124675; text-transform: uppercase; }
+            h1 { font-size: 30px; margin: 8px 0 8px; line-height: 1.1; }
+            .subtitle { color: #475569; font-size: 14px; margin: 0; }
+            .stamp { text-align: right; color: #64748b; font-size: 12px; line-height: 1.6; }
+            .summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 24px 0; }
+            .metric { border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px; background: #f8fafc; }
+            .metric span { display: block; color: #64748b; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .08em; }
+            .metric strong { display: block; margin-top: 6px; font-size: 20px; }
+            table { width: 100%; border-collapse: collapse; font-size: 12px; }
+            th { text-align: left; background: #124675; color: white; padding: 10px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+            td { border-bottom: 1px solid #e2e8f0; padding: 11px 10px; vertical-align: top; }
+            td strong { display: block; font-size: 13px; margin-bottom: 4px; }
+            td span { color: #64748b; font-size: 10px; }
+            .empty { border: 1px dashed #cbd5e1; color: #64748b; text-align: center; padding: 42px; border-radius: 8px; }
+            .footer { margin-top: 28px; color: #94a3b8; font-size: 11px; text-align: center; }
+            @media print {
+              body { background: #fff; }
+              .page { padding: 0; }
+            }
+          </style>
+        </head>
+        <body>
+          <main class="page">
+            <section class="header">
+              <div>
+                <div class="brand">Relatorio Operacional</div>
+                <h1>Tarefas Concluidas</h1>
+                <p class="subtitle">${escapeHtml(clientName)} - ${escapeHtml(reportTypeLabel)}</p>
+              </div>
+              <div class="stamp">
+                <strong>Periodo</strong><br/>
+                ${formatReportDate(range.start.getTime())} ate ${formatReportDate(range.end.getTime())}<br/>
+                Gerado em ${escapeHtml(generatedAt)}
+              </div>
+            </section>
+            <section class="summary">
+              <div class="metric"><span>Total concluido</span><strong>${tasksForReport.length}</strong></div>
+              <div class="metric"><span>Demanda anuncio</span><strong>${payload?.summary?.anuncios || 0}</strong></div>
+              <div class="metric"><span>Demandas gerais</span><strong>${payload?.summary?.gerais || 0}</strong></div>
+              <div class="metric"><span>Cliente</span><strong>${escapeHtml(clientName)}</strong></div>
+            </section>
+            ${tasksForReport.length ? `
+              <table>
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Tarefa</th>
+                    <th>Lista</th>
+                    <th>Status</th>
+                    <th>Conclusao</th>
+                    <th>Responsavel</th>
+                  </tr>
+                </thead>
+                <tbody>${rows}</tbody>
+              </table>
+            ` : `<div class="empty">Nenhuma tarefa concluida foi encontrada para o periodo selecionado.</div>`}
+            <div class="footer">Relatorio gerado automaticamente pelo painel operacional.</div>
+          </main>
+          <script>
+            window.onload = () => {
+              window.focus();
+              window.print();
+            };
+          </script>
+        </body>
+      </html>
+    `);
+    reportWindow.document.close();
+  };
+
+  const handleGenerateReport = async () => {
+    const range = getReportRange();
+    if (!range) {
+      toast.error("Selecione o periodo personalizado completo.");
+      return;
+    }
+    if (range.start > range.end) {
+      toast.error("A data inicial nao pode ser maior que a data final.");
+      return;
+    }
+    if (!selectedClientId) {
+      toast.error("Selecione um cliente antes de gerar o relatorio.");
+      return;
+    }
+
+    setIsGeneratingReport(true);
+    try {
+      const { apiPost } = await import("@/lib/api");
+      const data = await apiPost("/api/clickup/report-tasks", {
+        owner_id: selectedClientId,
+        report_type: reportType,
+        date_done_gte: range.start.getTime(),
+        date_done_lte: range.end.getTime(),
+      });
+      openPrintableReport(data, range);
+      setReportDialogOpen(false);
+    } catch (error: any) {
+      toast.error(error.message || "Erro ao gerar relatorio.");
+    } finally {
+      setIsGeneratingReport(false);
+    }
+  };
+
   return (
     <div className="flex-1 flex flex-col h-screen overflow-hidden">
       {/* Header */}
@@ -492,6 +690,17 @@ export default function Dashboard() {
           </div>
 
             <div className="flex items-center gap-2">
+              {role === "funcionario" && selectedClientId && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setReportDialogOpen(true)}
+                  className="font-bold whitespace-nowrap"
+                >
+                  <Download className="h-4 w-4 mr-2" />
+                  Exportar relatorio
+                </Button>
+              )}
               {(selectedClientId && selectedClientId !== "todos" && (isCliente(role) || demandaAnuncioListId || role === 'cliente_white_label')) && (
                 <>
                 <Button 
@@ -872,6 +1081,94 @@ export default function Dashboard() {
       </AlertDialog>
         </>
       )}
+
+      <Dialog open={reportDialogOpen} onOpenChange={setReportDialogOpen}>
+        <DialogContent className="sm:max-w-[520px] rounded-2xl">
+          <DialogHeader>
+            <DialogTitle>Exportar relatorio de tarefas</DialogTitle>
+            <DialogDescription>
+              Gere um PDF com tarefas concluidas no periodo selecionado.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-5 py-2">
+            <div className="space-y-2">
+              <Label>Tipo de relatorio</Label>
+              <Select value={reportType} onValueChange={(value) => setReportType(value as any)}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="todos">Todos</SelectItem>
+                  <SelectItem value="anuncio">Demanda anuncio</SelectItem>
+                  <SelectItem value="gerais">Demandas gerais</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-2">
+              <Label>Periodo</Label>
+              <Select value={reportPeriod} onValueChange={(value) => setReportPeriod(value as any)}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="7">Ultimos 7 dias</SelectItem>
+                  <SelectItem value="15">Ultimos 15 dias</SelectItem>
+                  <SelectItem value="30">Ultimos 30 dias</SelectItem>
+                  <SelectItem value="custom">Personalizado</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            {reportPeriod === "custom" && (
+              <div className="grid gap-4 md:grid-cols-2">
+                <div className="space-y-2">
+                  <Label>Data inicial</Label>
+                  <Input
+                    type="date"
+                    value={reportRange.start}
+                    onChange={(event) => setReportRange((current) => ({ ...current, start: event.target.value }))}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>Data final</Label>
+                  <Input
+                    type="date"
+                    value={reportRange.end}
+                    onChange={(event) => setReportRange((current) => ({ ...current, end: event.target.value }))}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="rounded-xl border bg-slate-50 p-4 text-sm text-slate-600">
+              {selectedClientId === "todos"
+                ? "O relatorio sera gerado para todos os clientes."
+                : `Cliente: ${clients.find((client) => client.owner_id === selectedClientId)?.client_name || "selecionado"}`}
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setReportDialogOpen(false)} disabled={isGeneratingReport}>
+              Cancelar
+            </Button>
+            <Button onClick={handleGenerateReport} disabled={isGeneratingReport}>
+              {isGeneratingReport ? (
+                <>
+                  <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
+                  Gerando...
+                </>
+              ) : (
+                <>
+                  <FileText className="h-4 w-4 mr-2" />
+                  Gerar PDF
+                </>
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <TaskTypeSelector
         open={taskTypeSelectorOpen}

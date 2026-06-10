@@ -183,7 +183,14 @@ export class ClickUpService {
         };
     }
 
-    static async getTasksFromList(listId: string, page: number = 0, dateCreatedGt?: number, tags?: string[]): Promise<ClickUpTask[]> {
+    static async getTasksFromList(
+        listId: string,
+        page: number = 0,
+        dateCreatedGt?: number,
+        tags?: string[],
+        dateDoneGt?: number,
+        dateDoneLt?: number
+    ): Promise<ClickUpTask[]> {
         try {
             const params = new URLSearchParams({
                 page: String(page),
@@ -191,6 +198,8 @@ export class ClickUpService {
                 subtasks: "true",
             });
             if (dateCreatedGt) params.set("date_created_gt", String(dateCreatedGt));
+            if (dateDoneGt) params.set("date_done_gt", String(dateDoneGt));
+            if (dateDoneLt) params.set("date_done_lt", String(dateDoneLt));
             tags?.forEach((tag) => params.append("tags[]", tag));
 
             const url = `https://api.clickup.com/api/v2/list/${listId}/task?${params.toString()}`;
@@ -201,6 +210,95 @@ export class ClickUpService {
             console.error(`[ClickUpService] Error fetching tasks list:`, error.message);
             return [];
         }
+    }
+
+    private static isCompletedTask(task: any): boolean {
+        const status = task.status?.status?.toLowerCase();
+        return status === "complete" ||
+            status === "closed" ||
+            status === "concluido" ||
+            task.status?.type === "closed" ||
+            task.date_done !== null;
+    }
+
+    private static matchesReportType(task: any, reportType: "anuncio" | "gerais" | "todos"): boolean {
+        if (reportType === "todos") return true;
+        const listName = String(task.list?.name || "").toLowerCase();
+        const isAdDemand = listName.includes("demanda anÃºncio") || listName.includes("demanda anuncio");
+        const isGeneralDemand = listName.includes("gerais");
+        if (reportType === "anuncio") return isAdDemand;
+        return isGeneralDemand;
+    }
+
+    private static extractMlb(task: any): string | null {
+        const text = `${task.name || ""} ${task.description || ""}`;
+        const fullMatch = text.match(/\bMLB\d{6,}\b/i);
+        if (fullMatch) return fullMatch[0].toUpperCase();
+        const numericMatch = text.match(/\bMLB[:\s-]*(\d{6,})\b/i);
+        return numericMatch ? `MLB${numericMatch[1]}` : null;
+    }
+
+    private static normalizeReportTypeName(value: string | null | undefined): string | null {
+        if (!value) return null;
+        const cleaned = String(value)
+            .replace(/\[ROB[^\]]*\]/gi, "")
+            .replace(/^ROB[^\w\d]*/gi, "")
+            .trim();
+        return cleaned || null;
+    }
+
+    static async getCompletedReportTasksFromLists(
+        listIds: string[],
+        dateDoneGt: number,
+        dateDoneLt: number,
+        reportType: "anuncio" | "gerais" | "todos" = "todos"
+    ): Promise<ClickUpTask[]> {
+        if (!listIds || listIds.length === 0) return [];
+        const allTasks: ClickUpTask[] = [];
+
+        for (const listId of listIds) {
+            let page = 0;
+            let hasMore = true;
+            const parentNameCache = new Map<string, string | null>();
+            while (hasMore) {
+                const tasks = await this.getTasksFromList(listId, page, undefined, undefined, dateDoneGt, dateDoneLt);
+                if (tasks.length === 0) {
+                    hasMore = false;
+                } else {
+                    const filteredTasks = tasks.filter((task) => {
+                        const doneAt = Number(task.date_done || 0);
+                        return this.isCompletedTask(task) &&
+                            doneAt >= dateDoneGt &&
+                            doneAt <= dateDoneLt &&
+                            this.matchesReportType(task, reportType);
+                    });
+
+                    for (const task of filteredTasks) {
+                        const mlb = this.extractMlb(task);
+                        let parentName: string | null = null;
+                        if (task.parent) {
+                            if (parentNameCache.has(task.parent)) {
+                                parentName = parentNameCache.get(task.parent) || null;
+                            } else {
+                                const parentTask = await this.getTask(task.parent);
+                                parentName = this.normalizeReportTypeName(parentTask?.name);
+                                parentNameCache.set(task.parent, parentName);
+                            }
+                        }
+
+                        allTasks.push({
+                            ...this.slimTask(task),
+                            report_type_name: parentName || this.normalizeReportTypeName(task.name) || task.name,
+                            report_mlb: mlb,
+                        } as ClickUpTask);
+                    }
+                    page++;
+                    if (page > 50) hasMore = false;
+                }
+            }
+        }
+
+        return allTasks.sort((a: any, b: any) => Number(b.date_done || 0) - Number(a.date_done || 0));
     }
 
     static async getAllTasksFromLists(listIds: string[], dateCreatedGt?: number, mode: ClickUpTaskMode = "all"): Promise<ClickUpTask[]> {

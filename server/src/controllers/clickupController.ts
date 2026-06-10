@@ -151,6 +151,125 @@ export class ClickUpController {
         }
     }
 
+    /**
+     * POST /api/clickup/report-tasks
+     * Retorna tarefas concluÃ­das no perÃ­odo informado para gerar relatÃ³rio.
+     */
+    async getReportTasks(req: AuthenticatedRequest, res: Response) {
+        try {
+            const body = req.body as {
+                owner_id?: string;
+                date_done_gte?: number;
+                date_done_lte?: number;
+                report_type?: "anuncio" | "gerais" | "todos";
+            };
+
+            if (!body.date_done_gte || !body.date_done_lte) {
+                return res.status(400).json({ error: "PerÃ­odo do relatÃ³rio Ã© obrigatÃ³rio" });
+            }
+
+            const userRole = req.user?.role;
+            if (!["admin", "funcionario", "cliente", "cliente_saas"].includes(String(userRole))) {
+                return res.status(403).json({ error: "Sem permissÃ£o para gerar relatÃ³rios de tarefas" });
+            }
+
+            let listIds: string[] = [];
+            let clientData: any = null;
+            const reportType = body.report_type || "todos";
+
+            if ((userRole === "admin" || userRole === "funcionario") && body.owner_id === "todos") {
+                const { data: accounts, error } = await supabase
+                    .from("ml_tokens")
+                    .select("owner_id, client_name, list_id")
+                    .not("list_id", "is", null);
+
+                if (error) throw error;
+
+                const folders = await ClickUpService.getFolders();
+                const listIdSet = new Set<string>();
+                for (const account of accounts || []) {
+                    const folder = folders.find((folder: any) => folder.id === account.list_id);
+                    folder?.lists?.forEach((list: any) => {
+                        if (list.id) listIdSet.add(list.id);
+                    });
+                }
+                listIds = Array.from(listIdSet);
+                clientData = { client_name: "Todos os Clientes" };
+            } else {
+                const resolved = await this.resolveClientListIds(req, body.owner_id);
+                listIds = resolved.listIds;
+                clientData = resolved.clientData;
+            }
+
+            if (!listIds.length) {
+                return res.json({ tasks: [], clientData, summary: { total: 0, anuncios: 0, gerais: 0 } });
+            }
+
+            const tasks = await ClickUpService.getCompletedReportTasksFromLists(
+                listIds,
+                Number(body.date_done_gte),
+                Number(body.date_done_lte),
+                reportType
+            );
+
+            const taskIds = tasks.map((task: any) => task.id).filter(Boolean);
+            const taskMlbs = tasks.map((task: any) => task.report_mlb).filter(Boolean);
+            if (taskIds.length || taskMlbs.length) {
+                const robotTasksByClickupId = taskIds.length
+                    ? await supabase
+                        .from("ml_robot_tasks")
+                        .select("clickup_task_id, error_type, mlb_id, updated_at")
+                        .in("clickup_task_id", taskIds)
+                    : { data: [], error: null };
+
+                const robotTasksByMlb = taskMlbs.length
+                    ? await supabase
+                        .from("ml_robot_tasks")
+                        .select("clickup_task_id, error_type, mlb_id, updated_at")
+                        .in("mlb_id", taskMlbs)
+                    : { data: [], error: null };
+
+                if (robotTasksByClickupId.error) throw robotTasksByClickupId.error;
+                if (robotTasksByMlb.error) throw robotTasksByMlb.error;
+
+                const robotTaskMap = new Map((robotTasksByClickupId.data || []).map((task: any) => [task.clickup_task_id, task]));
+                const robotTaskByMlbMap = new Map<string, any>();
+                (robotTasksByMlb.data || [])
+                    .sort((a: any, b: any) => new Date(b.updated_at || 0).getTime() - new Date(a.updated_at || 0).getTime())
+                    .forEach((task: any) => {
+                        if (!robotTaskByMlbMap.has(task.mlb_id)) {
+                            robotTaskByMlbMap.set(task.mlb_id, task);
+                        }
+                    });
+                tasks.forEach((task: any) => {
+                    const robotTask = robotTaskMap.get(task.id) || robotTaskByMlbMap.get(task.report_mlb);
+                    if (robotTask?.error_type) {
+                        task.report_type_name = robotTask.error_type;
+                    }
+                    if (robotTask?.mlb_id) {
+                        task.report_mlb = robotTask.mlb_id.startsWith("MLB")
+                            ? robotTask.mlb_id
+                            : `MLB${robotTask.mlb_id}`;
+                    }
+                });
+            }
+
+            const summary = {
+                total: tasks.length,
+                anuncios: tasks.filter((task: any) => {
+                    const listName = String(task.list?.name || "").toLowerCase();
+                    return listName.includes("demanda anÃºncio") || listName.includes("demanda anuncio");
+                }).length,
+                gerais: tasks.filter((task: any) => String(task.list?.name || "").toLowerCase().includes("gerais")).length,
+            };
+
+            return res.json({ tasks, clientData, summary });
+        } catch (error: any) {
+            console.error("[ClickUpController] Erro ao gerar relatÃ³rio de tarefas:", error);
+            return res.status(500).json({ error: error.message || "Erro ao gerar relatÃ³rio de tarefas" });
+        }
+    }
+
     private addBusinessDays(days: number): number {
         const d = new Date();
         let added = 0;
