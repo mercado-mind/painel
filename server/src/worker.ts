@@ -86,10 +86,11 @@ async function runWorker() {
         idleTimeout = setTimeout(async () => {
             const clientJobs = clientWorker ? await getClientQueue().getWaitingCount() : 0;
             const perfJobs = performanceWorker ? await getPerformanceBatchQueue().getWaitingCount() : 0;
+            const perfDelayedJobs = performanceWorker ? await getPerformanceBatchQueue().getDelayedCount() : 0;
             const pricingJobs = pricingWorker ? await getPricingQueue().getWaitingCount() : 0;
             const pricingImportJobs = pricingImportWorker ? await getPricingImportQueue().getWaitingCount() : 0;
 
-            if (clientJobs === 0 && perfJobs === 0 && pricingJobs === 0 && pricingImportJobs === 0) {
+            if (clientJobs === 0 && perfJobs === 0 && perfDelayedJobs === 0 && pricingJobs === 0 && pricingImportJobs === 0) {
                 console.log("[WORKER] Filas vazias por 30s. Encerrando worker.");
                 process.exit(0);
             } else {

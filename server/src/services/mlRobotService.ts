@@ -444,11 +444,17 @@ export class MLRobotService {
             
             if (allItemIds.length > 0) {
                 const batchSize = 50;
+                const today = new Date().toISOString().split('T')[0];
                 for (let i = 0; i < allItemIds.length; i += batchSize) {
                     const batch = allItemIds.slice(i, i + batchSize);
                     await getPerformanceBatchQueue().add(`perf-${ownerId}-${i}`, {
                         ownerId,
                         itemIds: batch
+                    }, {
+                        jobId: `perf-${ownerId}-${today}-${i}`,
+                        attempts: 5,
+                        backoff: { type: 'fixed', delay: 30000 },
+                        delay: 30000,
                     });
                 }
                 console.log(`[CLIENT_SCAN] ${allItemIds.length} anúncios enfileirados em lotes para ${ownerId}.`);
@@ -521,13 +527,8 @@ export class MLRobotService {
         const lockAcquired = await LockService.acquire(lockKey, 300);
         
         if (!lockAcquired) {
-            console.log(`[ROBOT] ⏳ Re-enfileirando lote de ${ownerId}: Outro processo em andamento.`);
-            await getPerformanceBatchQueue().add(`retry-batch-${ownerId}-${Date.now()}`, { ownerId, itemIds }, { 
-                delay: 15000,
-                attempts: 5,
-                backoff: { type: 'fixed', delay: 30000 }
-            });
-            return;
+            console.log(`[ROBOT] Lote de performance aguardando retry para ${ownerId}: outro processo em andamento.`);
+            throw new Error(`Cliente ${ownerId} ocupado; retry via BullMQ.`);
         }
 
         try {

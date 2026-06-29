@@ -19,6 +19,10 @@ export const getClientQueue = () => {
                     delay: 5000,
                 },
                 removeOnComplete: true,
+                removeOnFail: {
+                    age: 24 * 60 * 60,
+                    count: 1000,
+                },
             }
         });
     }
@@ -40,6 +44,10 @@ export const getPerformanceBatchQueue = () => {
                     delay: 10000,
                 },
                 removeOnComplete: true,
+                removeOnFail: {
+                    age: 24 * 60 * 60,
+                    count: 1000,
+                },
             }
         });
     }
@@ -63,6 +71,10 @@ export const getPricingQueue = () => {
                     delay: 5000,
                 },
                 removeOnComplete: true,
+                removeOnFail: {
+                    age: 24 * 60 * 60,
+                    count: 1000,
+                },
             }
         });
     }
@@ -84,6 +96,10 @@ export const getPricingImportQueue = () => {
                     delay: 5000,
                 },
                 removeOnComplete: true,
+                removeOnFail: {
+                    age: 24 * 60 * 60,
+                    count: 1000,
+                },
             }
         });
     }
