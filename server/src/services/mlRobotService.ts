@@ -1552,6 +1552,7 @@ export class MLRobotService {
                         is_read: false
                     } : {
                         id: alertEntry.id,
+                        owner_id: ownerId, // <--- ADICIONADO PARA CORRIGIR O ERRO DE NOT-NULL
                         is_read: false,
                         updated_at: new Date().toISOString()
                     };
