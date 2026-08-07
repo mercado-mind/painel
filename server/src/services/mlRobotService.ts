@@ -1518,20 +1518,32 @@ export class MLRobotService {
                                 updated_at: new Date().toISOString()
                             };
 
-                            while (!success && attempts < 3) {
-                                attempts++;
-                                const { error } = !dbEntry 
-                                    ? await supabase.from('ml_robot_tasks').insert(taskData)
-                                    : await supabase.from('ml_robot_tasks').upsert(taskData);
+                           while (!success && attempts < 3) {
+    attempts++;
+    
+    let error: any;
+    if (!dbEntry) {
+        ({ error } = await supabase.from('ml_robot_tasks').insert(taskData));
+    } else {
+        ({ error } = await supabase
+            .from('ml_robot_tasks')
+            .update({
+                owner_id: ownerId,
+                clickup_task_id: subResult.task.id,
+                last_status: subResult.task.status?.status || 'to do',
+                updated_at: new Date().toISOString()
+            })
+            .eq('id', dbEntry.id));
+    }
 
-                                if (!error) {
-                                    success = true;
-                                    console.log(`[Robot] ✅ MLB ${mlbId} registrado no banco (Tentativa ${attempts}).`);
-                                } else {
-                                    console.error(`[Robot] ⚠️ Erro ao salvar MLB ${mlbId} no banco (Tentativa ${attempts}):`, error.message);
-                                    if (attempts < 3) await new Promise(r => setTimeout(r, 1000));
-                                }
-                            }
+    if (!error) {
+        success = true;
+        console.log(`[Robot] ✅ MLB ${mlbId} registrado no banco (Tentativa ${attempts}).`);
+    } else {
+        console.error(`[Robot] ⚠️ Erro ao salvar MLB ${mlbId} no banco (Tentativa ${attempts}):`, error.message);
+        if (attempts < 3) await new Promise(r => setTimeout(r, 1000));
+    }
+}
                         }
                         await new Promise(r => setTimeout(r, 400));
                     } catch (err) {
