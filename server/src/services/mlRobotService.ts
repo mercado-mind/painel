@@ -1512,6 +1512,7 @@ export class MLRobotService {
                                 last_status: subResult.task.status?.status || 'to do'
                             } : {
                                 id: dbEntry.id,
+                                owner_id: ownerId,
                                 clickup_task_id: subResult.task.id,
                                 last_status: subResult.task.status?.status || 'to do',
                                 updated_at: new Date().toISOString()
