@@ -2,6 +2,7 @@ import { Response } from "express";
 import { AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { MLTokenService } from "../services/mlTokenService";
 import { MLListingService } from "../services/mlListingService";
+import { MLSizeGridService } from "../services/mlSizeGridService";
 import { supabase } from "../config/supabase";
 import axios from "axios";
 
@@ -620,13 +621,21 @@ export class MLListingController {
             const { owner_id, data, scaling } = req.body;
             if (!owner_id || !data) return res.status(400).json({ error: "owner_id e data são obrigatórios" });
 
-            // Passamos o scaling dentro do objeto data para simplicidade no service
-            const result = await MLListingService.createItemFromZero(userId, owner_id, { ...data, scaling });
+            MLSizeGridService.validatePublicationPayload(data);
+            const publicationData = MLSizeGridService.sanitizeForPublication({ ...data, scaling });
+            const sizeGrid = publicationData.attributes?.find((attribute: any) => attribute.id === "SIZE_GRID_ID");
+            console.log(sizeGrid
+                ? `[SizeGrid] Enviando guia no payload: ${sizeGrid.value_id || sizeGrid.value_name}`
+                : "[SizeGrid] Anúncio sem Guia de Tamanhos vinculada");
+
+            const result = await MLListingService.createItemFromZero(userId, owner_id, publicationData);
             return res.json(result);
         } catch (error: any) {
             console.error("[MLListingController] Erro ao criar anúncio do zero:", error.response?.data || error.message);
-            return res.status(500).json({
-                error: (error.response?.data?.message || "Erro ao criar anúncio do zero"),
+            const message = error.response?.data?.message || error.message || "Erro ao criar anúncio do zero";
+            const isSizeGridError = message.includes("SIZE_GRID") || message.includes("Guia de Tamanhos");
+            return res.status(isSizeGridError ? 422 : error.response?.status || 500).json({
+                error: message,
                 details: error.response?.data
             });
         }
@@ -714,19 +723,29 @@ export class MLListingController {
     async importDraft(req: AuthenticatedRequest, res: Response) {
         try {
             const userId = req.user!.id;
-            const { owner_id, title, payload } = req.body;
+            const {
+                owner_id, title, payload, original_item_id, originalItemId,
+                item_id, itemId, permalink, url
+            } = req.body;
 
             if (!owner_id || !payload) {
                 return res.status(400).json({ error: "owner_id e payload são obrigatórios" });
             }
+
+            const sourceItemId = MLSizeGridService.extractItemId(
+                original_item_id, originalItemId, item_id, itemId, permalink, url, payload
+            );
+            const enrichedPayload = await MLSizeGridService.enrichImportedDraft(
+                userId, owner_id, payload, sourceItemId
+            );
 
             const { data, error } = await supabase
                 .from('ml_draft_listings')
                 .insert({
                     user_id: userId,
                     owner_id,
-                    title: title || payload['Título'] || 'Sem título',
-                    payload,
+                    title: title || enrichedPayload['Título'] || enrichedPayload.title || 'Sem título',
+                    payload: enrichedPayload,
                     status: 'pending'
                 })
                 .select()
@@ -734,10 +753,18 @@ export class MLListingController {
 
             if (error) throw error;
 
-            return res.json({ success: true, draft: data });
+            return res.json({
+                success: true,
+                draft: data,
+                size_grid: enrichedPayload._import_metadata || null
+            });
         } catch (error: any) {
-            console.error("[MLListingController] Erro ao importar rascunho:", error.message);
-            return res.status(500).json({ error: "Erro ao salvar rascunho no banco de dados" });
+            const mlError = error.response?.data;
+            console.error("[MLListingController] Erro ao importar rascunho:", mlError || error.message);
+            return res.status(error.response?.status || 500).json({
+                error: mlError?.message || error.message || "Erro ao salvar rascunho no banco de dados",
+                details: mlError || null
+            });
         }
     }
 
