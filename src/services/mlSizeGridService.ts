@@ -3,7 +3,6 @@ import { MLApiClient } from "./mlApiClient";
 
 type MLAttribute = {
     id?: string;
-    name?: string;
     value_id?: string | number | null;
     value_name?: string | null;
 };
@@ -19,24 +18,26 @@ type MLVariation = {
     [key: string]: any;
 };
 
+type SizeGridRelation = {
+    variationId?: string | number;
+    size: MLAttribute;
+    row: MLAttribute | null;
+    axisKey: string;
+    normalizedSize: string;
+};
+
 export class MLSizeGridService {
-    /**
-     * Procura um MLB dentro de IDs, URLs e objetos recebidos pela extensão.
-     */
     static extractItemId(...sources: any[]): string | null {
         for (const source of sources) {
             if (!source) continue;
 
             if (typeof source === "string") {
-                const match = source.toUpperCase().match(/MLB[\s-_]?(\d{6,})/);
-
-                if (match) {
-                    return `MLB${match[1]}`;
-                }
+                const match = source.toUpperCase().match(/MLB[\s_-]?(\d{6,})/);
+                if (match) return `MLB${match[1]}`;
             }
 
             if (typeof source === "object") {
-                const directCandidates = [
+                const direct = this.extractItemId(
                     source.original_item_id,
                     source.originalItemId,
                     source.source_item_id,
@@ -48,29 +49,19 @@ export class MLSizeGridService {
                     source.url,
                     source.source_url,
                     source["ID do anúncio"],
-                    source["Id do anúncio"],
                     source["Código MLB"],
                     source["Link"],
-                    source["URL"],
-                ];
-
-                const directResult = this.extractItemId(...directCandidates);
-
-                if (directResult) {
-                    return directResult;
-                }
+                    source["URL"]
+                );
+                if (direct) return direct;
 
                 try {
-                    const serialized = JSON.stringify(source);
-                    const serializedMatch = serialized
+                    const match = JSON.stringify(source)
                         .toUpperCase()
-                        .match(/MLB[\s-_]?(\d{6,})/);
-
-                    if (serializedMatch) {
-                        return `MLB${serializedMatch[1]}`;
-                    }
+                        .match(/MLB[\s_-]?(\d{6,})/);
+                    if (match) return `MLB${match[1]}`;
                 } catch {
-                    // Objeto não serializável.
+                    // Ignora objetos que não podem ser serializados.
                 }
             }
         }
@@ -78,572 +69,335 @@ export class MLSizeGridService {
         return null;
     }
 
-    /**
-     * Enriquece o payload importado usando os dados oficiais do anúncio.
-     */
     static async enrichImportedDraft(
         userId: string,
         ownerId: string,
         originalPayload: any,
         explicitItemId?: string | null
     ): Promise<any> {
-        const payload = this.deepClone(originalPayload || {});
-
-        const originalItemId = this.extractItemId(
-            explicitItemId,
-            payload.original_item_id,
-            payload.originalItemId,
-            payload.item_id,
-            payload.itemId,
-            payload.permalink,
-            payload.url,
-            payload
-        );
+        const payload = this.clone(originalPayload || {});
+        const originalItemId = this.extractItemId(explicitItemId, payload);
 
         if (!originalItemId) {
-            console.log(
-                "[SizeGrid] Não foi possível identificar o MLB original. " +
-                "Draft salvo sem enriquecimento da Guia de Tamanhos."
-            );
-
+            console.log("[SizeGrid] MLB original não identificado");
             payload._import_metadata = {
-                ...(payload._import_metadata || {}),
                 size_grid_enriched: false,
-                size_grid_reason: "original_item_id_not_found",
+                size_grid_reason: "original_item_id_not_found"
             };
-
             return payload;
         }
 
-        console.log(`[SizeGrid] Consultando item original: ${originalItemId}`);
-
-        const { accessToken } =
-            await MLTokenService.getValidAccessToken(userId, ownerId);
-
+        const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
         const response = await MLApiClient.get(
             `/items/${originalItemId}?include_attributes=all`,
-            {
-                headers: {
-                    Authorization: `Bearer ${accessToken}`,
-                },
-            }
+            { headers: { Authorization: `Bearer ${accessToken}` } }
         );
-
         const originalItem = response.data;
 
         if (!originalItem?.id) {
-            throw new Error(
-                `A API do Mercado Livre não retornou os dados do item ${originalItemId}.`
-            );
+            throw new Error(`Item original ${originalItemId} não encontrado`);
         }
 
-        const sizeGridAttribute = this.findAttribute(
-            originalItem.attributes,
-            "SIZE_GRID_ID"
-        );
-
         payload._import_metadata = {
-            ...(payload._import_metadata || {}),
             original_item_id: originalItemId,
-            original_category_id: originalItem.category_id || null,
-            original_domain_id: originalItem.domain_id || null,
-            imported_at: new Date().toISOString(),
             size_grid_enriched: false,
+            imported_at: new Date().toISOString()
         };
 
-        if (!sizeGridAttribute) {
-            console.log(
-                `[SizeGrid] Anúncio ${originalItemId} sem Guia de Tamanhos vinculada.`
-            );
-
-            payload._import_metadata.size_grid_reason =
-                "size_grid_id_not_found";
-
+        const grid = this.findAttribute(originalItem.attributes, "SIZE_GRID_ID");
+        if (!grid) {
+            console.log("[SizeGrid] Anúncio sem Guia de Tamanhos vinculada");
+            payload._import_metadata.size_grid_reason = "size_grid_id_not_found";
             return payload;
         }
 
         console.log(
-            `[SizeGrid] Item original possui SIZE_GRID_ID: ` +
-            `${this.getAttributeValue(sizeGridAttribute)}`
+            `[SizeGrid] Item original possui SIZE_GRID_ID: ${this.attributeValue(grid)}`
         );
+        payload.attributes = this.upsert(payload.attributes, this.copyAttribute(grid));
 
-        payload.attributes = this.upsertAttribute(
-            payload.attributes,
-            this.copyAttribute(sizeGridAttribute)
-        );
+        const originalVariations: MLVariation[] = Array.isArray(originalItem.variations)
+            ? originalItem.variations
+            : [];
 
-        const originalVariations: MLVariation[] =
-            Array.isArray(originalItem.variations)
-                ? originalItem.variations
-                : [];
+        const relations: SizeGridRelation[] = originalVariations
+            .map((variation): SizeGridRelation | null => {
+                const size =
+                    this.findAttribute(variation.attribute_combinations, "SIZE") ||
+                    this.findAttribute(variation.attributes, "SIZE");
+                if (!size) return null;
 
-        const originalRelations = originalVariations
-            .map((variation) => {
-                const sizeAttribute = this.findAttribute(
-                    variation.attribute_combinations,
-                    "SIZE"
-                ) || this.findAttribute(variation.attributes, "SIZE");
-
-                const rowAttribute = this.findAttribute(
-                    variation.attributes,
-                    "SIZE_GRID_ROW_ID"
-                ) || this.findAttribute(
-                    variation.attribute_combinations,
-                    "SIZE_GRID_ROW_ID"
-                );
+                const row =
+                    this.findAttribute(variation.attributes, "SIZE_GRID_ROW_ID") ||
+                    this.findAttribute(variation.attribute_combinations, "SIZE_GRID_ROW_ID");
 
                 return {
-                    variation,
                     variationId: variation.id,
-                    sizeAttribute,
-                    rowAttribute,
-                    axisKey: this.getVariationAxisKey(variation),
-                    sizeValue: this.normalizeValue(
-                        this.getAttributeValue(sizeAttribute)
-                    ),
+                    size,
+                    row,
+                    axisKey: this.axisKey(variation),
+                    normalizedSize: this.normalize(this.attributeValue(size))
                 };
             })
-            .filter((relation) => relation.sizeAttribute);
+            .filter((relation): relation is SizeGridRelation => relation !== null);
 
-        if (originalRelations.length === 0) {
-            console.warn(
-                `[SizeGrid] O item ${originalItemId} possui SIZE_GRID_ID, ` +
-                "mas nenhuma variação com SIZE foi encontrada."
-            );
-
-            payload._import_metadata.size_grid_reason =
-                "size_variations_not_found";
-
-            return payload;
-        }
-
-        if (
-            !Array.isArray(payload.variations) ||
-            payload.variations.length === 0
-        ) {
-            console.log(
-                "[SizeGrid] O draft não possuía variações estruturadas. " +
-                "As variações oficiais do item serão utilizadas."
-            );
-
+        if (!Array.isArray(payload.variations) || payload.variations.length === 0) {
             payload.variations = originalVariations.map((variation) =>
-                this.createDraftVariationFromOriginal(variation)
+                this.copyOriginalVariation(variation)
             );
         }
 
-        const usedOriginalVariationIds = new Set<string>();
+        const usedVariationIds = new Set<string>();
 
-        payload.variations = payload.variations.map(
+        payload.variations = (payload.variations || []).map(
             (draftVariation: MLVariation, index: number) => {
-                const matchedRelation = this.matchOriginalVariation(
+                const relation = this.matchVariation(
                     draftVariation,
-                    originalRelations,
-                    usedOriginalVariationIds
+                    relations,
+                    usedVariationIds
                 );
 
-                if (!matchedRelation) {
+                if (!relation) {
                     console.warn(
-                        `[SizeGrid] Não foi possível relacionar a variação ` +
-                        `do draft no índice ${index}.`
+                        `[SizeGrid] Variação do draft no índice ${index} não relacionada`
                     );
-
                     return draftVariation;
                 }
 
-                if (!matchedRelation.rowAttribute) {
-                    console.warn(
-                        `[SizeGrid] Variação ${matchedRelation.variationId} → ` +
-                        `SIZE ${this.getAttributeValue(
-                            matchedRelation.sizeAttribute
-                        )} sem SIZE_GRID_ROW_ID.`
-                    );
-
-                    return {
-                        ...draftVariation,
-                        original_variation_id:
-                            matchedRelation.variationId,
-                    };
-                }
-
-                usedOriginalVariationIds.add(
-                    String(matchedRelation.variationId)
-                );
-
-                const enrichedVariation: MLVariation = {
+                const enriched: MLVariation = {
                     ...draftVariation,
-                    original_variation_id:
-                        matchedRelation.variationId,
+                    original_variation_id: relation.variationId,
+                    attribute_combinations: this.upsert(
+                        draftVariation.attribute_combinations,
+                        this.copyAttribute(relation.size)
+                    )
                 };
 
-                enrichedVariation.attribute_combinations =
-                    this.upsertAttribute(
-                        enrichedVariation.attribute_combinations,
-                        this.copyAttribute(
-                            matchedRelation.sizeAttribute
-                        )
+                if (!relation.row) {
+                    console.warn(
+                        `[SizeGrid] SIZE ${this.attributeValue(relation.size)} sem SIZE_GRID_ROW_ID`
                     );
+                    return enriched;
+                }
 
-                enrichedVariation.attributes = this.upsertAttribute(
-                    enrichedVariation.attributes,
-                    this.copyAttribute(
-                        matchedRelation.rowAttribute
-                    )
+                enriched.attributes = this.upsert(
+                    draftVariation.attributes,
+                    this.copyAttribute(relation.row)
                 );
+                usedVariationIds.add(String(relation.variationId));
 
                 console.log(
-                    `[SizeGrid] Variação ${matchedRelation.variationId} → ` +
-                    `SIZE ${this.getAttributeValue(
-                        matchedRelation.sizeAttribute
-                    )} → ROW ${this.getAttributeValue(
-                        matchedRelation.rowAttribute
-                    )}`
+                    `[SizeGrid] Variação ${relation.variationId} → SIZE ${this.attributeValue(
+                        relation.size
+                    )} → ROW ${this.attributeValue(relation.row)}`
                 );
 
-                return enrichedVariation;
+                return enriched;
             }
         );
 
         payload._import_metadata.size_grid_enriched = true;
-        payload._import_metadata.size_grid_id =
-            this.getAttributeValue(sizeGridAttribute);
+        payload._import_metadata.size_grid_id = this.attributeValue(grid);
         payload._import_metadata.size_grid_reason = null;
 
-        console.log("[SizeGrid] Guia preservada no draft.");
-
+        console.log("[SizeGrid] Guia preservada no draft");
         return payload;
     }
 
-    /**
-     * Validação executada imediatamente antes da publicação.
-     */
     static validatePublicationPayload(payload: any): void {
-        if (!payload || typeof payload !== "object") {
-            throw new Error("Payload de publicação inválido.");
-        }
-
-        const sizeGridAttribute = this.findAttribute(
-            payload.attributes,
-            "SIZE_GRID_ID"
-        );
-
-        if (!sizeGridAttribute) {
-            console.log(
-                "[SizeGrid] Anúncio sem Guia de Tamanhos vinculada. " +
-                "Mantendo comportamento atual."
-            );
+        const grid = this.findAttribute(payload?.attributes, "SIZE_GRID_ID");
+        if (!grid) {
+            console.log("[SizeGrid] Anúncio sem Guia de Tamanhos vinculada");
             return;
         }
 
-        const sizeGridId =
-            this.getAttributeValue(sizeGridAttribute);
-
-        console.log(
-            `[SizeGrid] Validando guia ${sizeGridId} antes da publicação.`
-        );
-
-        const variations: MLVariation[] =
-            Array.isArray(payload.variations)
-                ? payload.variations
-                : [];
-
-        if (variations.length === 0) {
-            console.log(
-                "[SizeGrid] Item com SIZE_GRID_ID e sem array de variações. " +
-                "A guia será enviada como atributo global."
-            );
-            return;
-        }
+        const variations: MLVariation[] = Array.isArray(payload.variations)
+            ? payload.variations
+            : [];
+        if (variations.length === 0) return;
 
         const missingRows: string[] = [];
-        let variationsWithSize = 0;
+        let sizesFound = 0;
 
         variations.forEach((variation, index) => {
-            const sizeAttribute = this.findAttribute(
-                variation.attribute_combinations,
-                "SIZE"
-            ) || this.findAttribute(variation.attributes, "SIZE");
+            const size =
+                this.findAttribute(variation.attribute_combinations, "SIZE") ||
+                this.findAttribute(variation.attributes, "SIZE");
+            if (!size) return;
 
-            if (!sizeAttribute) {
-                return;
-            }
+            sizesFound += 1;
+            const row =
+                this.findAttribute(variation.attributes, "SIZE_GRID_ROW_ID") ||
+                this.findAttribute(variation.attribute_combinations, "SIZE_GRID_ROW_ID");
 
-            variationsWithSize += 1;
-
-            const rowAttribute = this.findAttribute(
-                variation.attributes,
-                "SIZE_GRID_ROW_ID"
-            ) || this.findAttribute(
-                variation.attribute_combinations,
-                "SIZE_GRID_ROW_ID"
-            );
-
-            const sizeName =
-                this.getAttributeValue(sizeAttribute) ||
-                `variação ${index + 1}`;
-
-            if (
-                !rowAttribute ||
-                !this.getAttributeValue(rowAttribute)
-            ) {
-                missingRows.push(String(sizeName));
+            if (!row || !this.attributeValue(row)) {
+                missingRows.push(
+                    String(this.attributeValue(size) || `variação ${index + 1}`)
+                );
             }
         });
 
-        if (variationsWithSize === 0) {
+        if (sizesFound === 0) {
             throw new Error(
-                `O anúncio possui a Guia de Tamanhos ${sizeGridId}, ` +
-                "mas nenhuma variação contém o atributo SIZE."
+                "O anúncio possui Guia de Tamanhos, mas nenhuma variação possui SIZE"
             );
         }
 
         if (missingRows.length > 0) {
             throw new Error(
-                "Não foi possível publicar porque algumas variações de " +
-                "tamanho não possuem SIZE_GRID_ROW_ID. " +
-                `Tamanhos incompletos: ${missingRows.join(", ")}.`
+                `SIZE_GRID_ROW_ID ausente nos tamanhos: ${missingRows.join(", ")}`
             );
         }
 
-        console.log(
-            `[SizeGrid] Guia ${sizeGridId} validada. ` +
-            `${variationsWithSize} variação(ões) relacionada(s).`
-        );
-
-        console.log(
-            "[SizeGrid] Enviando guia no payload de publicação."
-        );
+        console.log("[SizeGrid] Guia validada para publicação");
     }
 
-    /**
-     * Remove metadados internos que não podem ser enviados ao Mercado Livre.
-     */
     static sanitizeForPublication(payload: any): any {
-        const sanitized = this.deepClone(payload || {});
+        const clean = this.clone(payload || {});
+        delete clean._import_metadata;
+        delete clean.original_item_id;
+        delete clean.originalItemId;
+        delete clean.source_item_id;
+        delete clean.sourceItemId;
+        delete clean.item_id;
+        delete clean.itemId;
+        delete clean.permalink;
+        delete clean.source_url;
 
-        delete sanitized._import_metadata;
-        delete sanitized.original_item_id;
-        delete sanitized.originalItemId;
-        delete sanitized.source_item_id;
-        delete sanitized.sourceItemId;
-        delete sanitized.item_id;
-        delete sanitized.itemId;
-        delete sanitized.permalink;
-        delete sanitized.source_url;
-
-        if (Array.isArray(sanitized.variations)) {
-            sanitized.variations =
-                sanitized.variations.map((variation: MLVariation) => {
-                    const cleanVariation = { ...variation };
-
-                    delete cleanVariation.id;
-                    delete cleanVariation.original_variation_id;
-
-                    return cleanVariation;
-                });
+        if (Array.isArray(clean.variations)) {
+            clean.variations = clean.variations.map((variation: MLVariation) => {
+                const sanitized = { ...variation };
+                delete sanitized.id;
+                delete sanitized.original_variation_id;
+                return sanitized;
+            });
         }
 
-        return sanitized;
+        return clean;
     }
 
-    private static matchOriginalVariation(
-        draftVariation: MLVariation,
-        originalRelations: any[],
-        usedOriginalVariationIds: Set<string>
-    ): any | null {
-        const explicitVariationId =
-            draftVariation.original_variation_id ||
-            draftVariation.id;
-
-        if (explicitVariationId !== undefined) {
-            const byId = originalRelations.find(
-                (relation) =>
-                    String(relation.variationId) ===
-                    String(explicitVariationId)
+    private static matchVariation(
+        draft: MLVariation,
+        relations: SizeGridRelation[],
+        usedIds: Set<string>
+    ): SizeGridRelation | null {
+        const explicitId = draft.original_variation_id || draft.id;
+        if (explicitId !== undefined) {
+            const byId = relations.find(
+                (relation) => String(relation.variationId) === String(explicitId)
             );
-
             if (byId) return byId;
         }
 
-        const draftAxisKey =
-            this.getVariationAxisKey(draftVariation);
-
+        const draftAxisKey = this.axisKey(draft);
         if (draftAxisKey) {
-            const byAxis = originalRelations.find(
+            const byAxis = relations.find(
                 (relation) =>
                     relation.axisKey === draftAxisKey &&
-                    !usedOriginalVariationIds.has(
-                        String(relation.variationId)
-                    )
+                    !usedIds.has(String(relation.variationId))
             );
-
             if (byAxis) return byAxis;
         }
 
-        const draftSizeAttribute = this.findAttribute(
-            draftVariation.attribute_combinations,
-            "SIZE"
-        ) || this.findAttribute(
-            draftVariation.attributes,
-            "SIZE"
-        );
+        const size =
+            this.findAttribute(draft.attribute_combinations, "SIZE") ||
+            this.findAttribute(draft.attributes, "SIZE");
+        const normalizedSize = this.normalize(this.attributeValue(size));
+        if (!normalizedSize) return null;
 
-        const draftSize = this.normalizeValue(
-            this.getAttributeValue(draftSizeAttribute)
-        );
-
-        if (!draftSize) return null;
-
-        const candidates = originalRelations.filter(
+        const candidates = relations.filter(
             (relation) =>
-                relation.sizeValue === draftSize &&
-                !usedOriginalVariationIds.has(
-                    String(relation.variationId)
-                )
+                relation.normalizedSize === normalizedSize &&
+                !usedIds.has(String(relation.variationId))
         );
 
-        // Só relaciona exclusivamente por tamanho quando não há ambiguidade.
-        // Isso evita ligar o tamanho P da cor preta à linha da cor branca.
-        if (candidates.length === 1) {
-            return candidates[0];
-        }
-
-        return null;
+        return candidates.length === 1 ? candidates[0] : null;
     }
 
-    private static createDraftVariationFromOriginal(
-        variation: MLVariation
-    ): MLVariation {
-        const allowedSpecificAttributes = new Set([
+    private static copyOriginalVariation(variation: MLVariation): MLVariation {
+        const allowed = new Set([
             "SELLER_SKU",
             "GTIN",
             "EAN",
-            "SIZE_GRID_ROW_ID",
+            "SIZE_GRID_ROW_ID"
         ]);
 
         return {
             original_variation_id: variation.id,
             price: variation.price,
-            available_quantity:
-                variation.available_quantity ?? 0,
-            attribute_combinations: Array.isArray(
-                variation.attribute_combinations
-            )
-                ? variation.attribute_combinations.map((attribute) =>
-                    this.copyAttribute(attribute)
-                )
-                : [],
-            attributes: Array.isArray(variation.attributes)
-                ? variation.attributes
-                    .filter((attribute) =>
-                        allowedSpecificAttributes.has(
-                            String(attribute.id)
-                        )
-                    )
-                    .map((attribute) =>
-                        this.copyAttribute(attribute)
-                    )
-                : [],
+            available_quantity: variation.available_quantity ?? 0,
+            attribute_combinations: (variation.attribute_combinations || []).map(
+                (attribute) => this.copyAttribute(attribute)
+            ),
+            attributes: (variation.attributes || [])
+                .filter((attribute) => allowed.has(String(attribute.id)))
+                .map((attribute) => this.copyAttribute(attribute)),
             picture_ids: Array.isArray(variation.picture_ids)
                 ? [...variation.picture_ids]
-                : [],
+                : []
         };
     }
 
-    private static getVariationAxisKey(
-        variation: MLVariation
-    ): string {
-        const axisAttributes = Array.isArray(
-            variation.attribute_combinations
-        )
-            ? variation.attribute_combinations
-            : [];
-
-        return axisAttributes
+    private static axisKey(variation: MLVariation): string {
+        return (variation.attribute_combinations || [])
             .filter((attribute) => attribute?.id)
-            .map((attribute) => {
-                const id = String(attribute.id).toUpperCase();
-                const value = this.normalizeValue(
-                    this.getAttributeValue(attribute)
-                );
-
-                return `${id}:${value}`;
-            })
+            .map(
+                (attribute) =>
+                    `${String(attribute.id).toUpperCase()}:${this.normalize(
+                        this.attributeValue(attribute)
+                    )}`
+            )
             .sort()
             .join("|");
     }
 
     private static findAttribute(
         attributes: MLAttribute[] | undefined,
-        attributeId: string
+        id: string
     ): MLAttribute | null {
-        if (!Array.isArray(attributes)) {
-            return null;
-        }
-
+        if (!Array.isArray(attributes)) return null;
         return (
             attributes.find(
                 (attribute) =>
-                    String(attribute?.id).toUpperCase() ===
-                    attributeId.toUpperCase()
+                    String(attribute?.id).toUpperCase() === id.toUpperCase()
             ) || null
         );
     }
 
-    private static upsertAttribute(
+    private static upsert(
         attributes: MLAttribute[] | undefined,
-        newAttribute: MLAttribute
+        incoming: MLAttribute
     ): MLAttribute[] {
         const result = Array.isArray(attributes)
             ? attributes.map((attribute) => ({ ...attribute }))
             : [];
-
         const index = result.findIndex(
             (attribute) =>
                 String(attribute?.id).toUpperCase() ===
-                String(newAttribute.id).toUpperCase()
+                String(incoming.id).toUpperCase()
         );
 
-        if (index >= 0) {
-            result[index] = {
-                ...result[index],
-                ...newAttribute,
-            };
-        } else {
-            result.push({ ...newAttribute });
-        }
+        if (index >= 0) result[index] = { ...result[index], ...incoming };
+        else result.push({ ...incoming });
 
         return result;
     }
 
-    private static copyAttribute(
-        attribute: MLAttribute
-    ): MLAttribute {
-        const copied: MLAttribute = {
-            id: attribute.id,
-        };
-
-        if (
-            attribute.value_id !== undefined &&
-            attribute.value_id !== null
-        ) {
-            copied.value_id = attribute.value_id;
+    private static copyAttribute(attribute: MLAttribute): MLAttribute {
+        const result: MLAttribute = { id: attribute.id };
+        if (attribute.value_id !== undefined && attribute.value_id !== null) {
+            result.value_id = attribute.value_id;
         }
-
-        if (
-            attribute.value_name !== undefined &&
-            attribute.value_name !== null
-        ) {
-            copied.value_name = attribute.value_name;
+        if (attribute.value_name !== undefined && attribute.value_name !== null) {
+            result.value_name = attribute.value_name;
         }
-
-        return copied;
+        return result;
     }
 
-    private static getAttributeValue(
+    private static attributeValue(
         attribute?: MLAttribute | null
     ): string | number | null {
         if (!attribute) return null;
-
         if (
             attribute.value_id !== undefined &&
             attribute.value_id !== null &&
@@ -651,7 +405,6 @@ export class MLSizeGridService {
         ) {
             return attribute.value_id;
         }
-
         if (
             attribute.value_name !== undefined &&
             attribute.value_name !== null &&
@@ -659,15 +412,11 @@ export class MLSizeGridService {
         ) {
             return attribute.value_name;
         }
-
         return null;
     }
 
-    private static normalizeValue(value: any): string {
-        if (value === undefined || value === null) {
-            return "";
-        }
-
+    private static normalize(value: any): string {
+        if (value === undefined || value === null) return "";
         return String(value)
             .trim()
             .toUpperCase()
@@ -675,7 +424,7 @@ export class MLSizeGridService {
             .replace(/[\u0300-\u036f]/g, "");
     }
 
-    private static deepClone<T>(value: T): T {
+    private static clone<T>(value: T): T {
         return JSON.parse(JSON.stringify(value));
     }
 }
