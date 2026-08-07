@@ -1538,7 +1538,7 @@ export class MLRobotService {
                     }
                 }
 
-                if (shouldSaveAlert) {
+               if (shouldSaveAlert) {
                     // NÃO-GESTÃO ou Falha na Pasta Pai
                     let success = false;
                     let attempts = 0;
@@ -1553,16 +1553,28 @@ export class MLRobotService {
                     } : {
                         id: alertEntry.id,
                         owner_id: ownerId,
-                        title: `Robô: ${parentTaskName}`, // <--- ADICIONADO PARA CORRIGIR O ERRO DE NOT-NULL
+                        title: `Robô: ${parentTaskName}`,
                         is_read: false,
                         updated_at: new Date().toISOString()
                     };
 
                     while (!success && attempts < 3) {
                         attempts++;
-                        const { error } = !alertEntry
-                            ? await supabase.from('ml_robot_alerts').insert(alertData)
-                            : await supabase.from('ml_robot_alerts').upsert(alertData);
+                        
+                        let error: any;
+                        if (!alertEntry) {
+                            ({ error } = await supabase.from('ml_robot_alerts').insert(alertData));
+                        } else {
+                            // Atualização direta por ID para evitar problemas com restrições de upsert do Supabase
+                            ({ error } = await supabase
+                                .from('ml_robot_alerts')
+                                .update({
+                                    title: alertData.title,
+                                    is_read: false,
+                                    updated_at: alertData.updated_at
+                                })
+                                .eq('id', alertEntry.id));
+                        }
 
                         if (!error) {
                             success = true;
