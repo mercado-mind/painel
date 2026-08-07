@@ -497,7 +497,7 @@ export class MLRobotService {
                             );
                             const prices = priceResponse.data?.prices
                                 ?.map((pr: any) => pr.amount)
-                                .filter((amount: number) => typeof amount === 'number' && amount > 0) || [];
+                                ?.filter((amount: number) => typeof amount === 'number' && amount > 0) || [];
                             const currentBestPrice = prices.length > 0 ? Math.min(...prices) : null;
                             return { itemId: p.item_id, dbPrice: p.final_price, mlPrice: currentBestPrice };
                         } catch (e) { return null; }
@@ -1015,7 +1015,7 @@ export class MLRobotService {
                             // Pegar o menor preço ativo (incluindo promoções reais que o usuário vê)
                             const prices = priceResponse.data?.prices
                                 ?.map((pr: any) => pr.amount)
-                                .filter((amount: number) => typeof amount === 'number' && amount > 0) || [];
+                                ?.filter((amount: number) => typeof amount === 'number' && amount > 0) || [];
 
                             const currentBestPrice = prices.length > 0 ? Math.min(...prices) : null;
 
@@ -1552,7 +1552,8 @@ export class MLRobotService {
                         is_read: false
                     } : {
                         id: alertEntry.id,
-                        owner_id: ownerId, // <--- ADICIONADO PARA CORRIGIR O ERRO DE NOT-NULL
+                        owner_id: ownerId,
+                        title: `Robô: ${parentTaskName}`, // <--- ADICIONADO PARA CORRIGIR O ERRO DE NOT-NULL
                         is_read: false,
                         updated_at: new Date().toISOString()
                     };
