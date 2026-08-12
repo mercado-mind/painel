@@ -6,7 +6,6 @@ import { MLPriceController } from "../controllers/mlPriceController";
 import { MLMetricsController } from "../controllers/mlMetricsController";
 import { MLRobotController } from "../controllers/mlRobotController";
 import { MLPromotionController } from "../controllers/mlPromotionController";
-import { MLSizeGridController } from "../controllers/mlSizeGridController";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { syncLimiter, refreshLimiter } from "../middlewares/rateLimiter";
 import multer from "multer";
@@ -23,7 +22,6 @@ const priceController = new MLPriceController();
 const metricsController = new MLMetricsController();
 const robotController = new MLRobotController();
 const promotionController = new MLPromotionController();
-const sizeGridController = new MLSizeGridController();
 
 // ============================================
 // Rotas do Robô (SEM autenticação de usuário)
@@ -62,6 +60,7 @@ router.get("/metrics/ads", refreshLimiter, (req, res) => metricsController.getAd
 
 // Rotas de Listings
 router.get("/listings", (req, res) => {
+    // Se estiver sincronizando, aplica syncLimiter
     if (req.query.sync === 'true') {
         return syncLimiter(req, res, () => listingController.getListings(req as AuthenticatedRequest, res));
     }
@@ -80,9 +79,8 @@ router.get("/predict-category", (req, res) => listingController.predictCategory(
 router.post("/predict-category", (req, res) => listingController.predictCategory(req as AuthenticatedRequest, res));
 router.get("/categories", (req, res) => listingController.getRootCategories(req as AuthenticatedRequest, res));
 router.get("/categories/:id", (req, res) => listingController.getCategory(req as AuthenticatedRequest, res));
-router.get("/size-grids", (req, res) => sizeGridController.getUserSizeGrids(req as AuthenticatedRequest, res));
-router.post("/size-grids", (req, res) => sizeGridController.getUserSizeGrids(req as AuthenticatedRequest, res));
-router.get("/size-grids/:chartId", (req, res) => sizeGridController.getSizeGridDetails(req as AuthenticatedRequest, res));
+router.get("/size-grids", (req, res) => listingController.getUserSizeGrids(req as AuthenticatedRequest, res));
+router.post("/size-grids", (req, res) => listingController.getUserSizeGrids(req as AuthenticatedRequest, res));
 router.get("/listings/details/:itemId", (req, res) => listingController.getItemDetails(req as AuthenticatedRequest, res));
 router.get("/listings/performance/:itemId", (req, res) => listingController.getItemPerformance(req as AuthenticatedRequest, res));
 router.get("/listings/experience/:itemId", (req, res) => listingController.getItemExperience(req as AuthenticatedRequest, res));
