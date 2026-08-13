@@ -1,0 +1,33 @@
+name: Homologacao Size Grid Patch
+
+on:
+  push:
+    branches:
+      - homologacao
+    paths:
+      - scripts/apply-homologacao-size-grid-patch.py
+
+permissions:
+  contents: write
+
+jobs:
+  apply-patch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout homologacao
+        uses: actions/checkout@v4
+        with:
+          ref: homologacao
+          fetch-depth: 0
+
+      - name: Apply focused size-grid patch
+        run: python3 scripts/apply-homologacao-size-grid-patch.py
+
+      - name: Commit focused patch and cleanup
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/components/MLAdCreationDialog.tsx
+          git rm .github/workflows/homologacao-size-grid-patch.yml scripts/apply-homologacao-size-grid-patch.py
+          git commit -m "Homologacao: load existing size grids in step 5"
+          git push origin HEAD:homologacao
