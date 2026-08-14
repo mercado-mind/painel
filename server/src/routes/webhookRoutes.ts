@@ -1,5 +1,4 @@
 import { Router } from "express";
-import { createClient } from "@supabase/supabase-js";
 import { MarketResearchController } from "../controllers/marketResearchController";
 import { AsaasController } from "../controllers/asaasController";
 import { HotmartWebhookController } from "../controllers/hotmartWebhookController";
@@ -12,6 +11,20 @@ const marketController = new MarketResearchController();
 const asaasController = new AsaasController();
 const hotmartWebhookController = new HotmartWebhookController();
 const clickupWebhookController = new ClickUpWebhookController();
+
+function validateKiwifyInternalRequest(req: any) {
+  const expectedSecret = process.env.EMAIL_SERVICE_SECRET;
+  const receivedSecret = req.headers["x-email-service-secret"];
+  const vercelEnv = process.env.VERCEL_ENV;
+  const isLocal = process.env.NODE_ENV !== "production" && !vercelEnv;
+  const isPreview = vercelEnv === "preview";
+
+  if (expectedSecret) {
+    return typeof receivedSecret === "string" && receivedSecret === expectedSecret;
+  }
+
+  return isPreview || isLocal;
+}
 
 router.post("/callback", (req, res) =>
   marketController.receiveMarketResearch(req, res)
@@ -39,30 +52,10 @@ router.post("/clickup-callback", (req, res) =>
 
 router.post("/kiwify-email", async (req, res) => {
   try {
-    const expectedSecret = process.env.EMAIL_SERVICE_SECRET;
-    const receivedSecret = req.headers["x-email-service-secret"];
-    const vercelEnv = process.env.VERCEL_ENV;
-    const isLocal = process.env.NODE_ENV !== "production" && !vercelEnv;
-    const isPreview = vercelEnv === "preview";
-
-    if (expectedSecret) {
-      if (
-        typeof receivedSecret !== "string" ||
-        receivedSecret !== expectedSecret
-      ) {
-        return res.status(401).json({
-          success: false,
-          error: "Unauthorized"
-        });
-      }
-    } else if (!isPreview && !isLocal) {
-      console.error(
-        "[KiwifyEmail] EMAIL_SERVICE_SECRET ausente fora de Preview"
-      );
-
-      return res.status(503).json({
+    if (!validateKiwifyInternalRequest(req)) {
+      return res.status(401).json({
         success: false,
-        error: "Servico de email nao configurado"
+        error: "Unauthorized"
       });
     }
 
@@ -155,139 +148,112 @@ router.post("/kiwify-email", async (req, res) => {
 });
 
 // =====================================================
-// ONE-TIME SETUP: RESEND DELIVERY WEBHOOK
-// Preview only. Remove after configuration.
+// KIWIFY -> RESEND DELIVERY STATUS
+// Usa a mesma RESEND_APIKEY do EmailService.
+// Retorna apenas metadados de status; não expõe corpo/destinatário.
 // =====================================================
 
-router.get("/kiwify-resend-webhook-setup", async (_req, res) => {
+router.post("/kiwify-email-status", async (req, res) => {
   try {
-    if (process.env.VERCEL_ENV !== "preview") {
-      return res.status(404).json({ success: false });
+    if (!validateKiwifyInternalRequest(req)) {
+      return res.status(401).json({
+        success: false,
+        error: "Unauthorized"
+      });
     }
 
     const resendApiKey = process.env.RESEND_APIKEY;
-    const supabaseUrl = process.env.SUPABASE_URL;
-    const serviceRole = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
-    if (!resendApiKey || !supabaseUrl || !serviceRole) {
-      return res.status(500).json({
+    if (!resendApiKey) {
+      return res.status(503).json({
         success: false,
-        error: "Variaveis necessarias ausentes"
+        error: "Resend nao configurado"
       });
     }
 
-    const endpoint =
-      "https://xixiqxoxrhgmwarczrfb.supabase.co/functions/v1/resend-status-webhook";
+    const rawIds = Array.isArray(req.body?.messageIds)
+      ? req.body.messageIds
+      : req.body?.messageId
+        ? [req.body.messageId]
+        : [];
 
-    const listResponse = await fetch("https://api.resend.com/webhooks", {
-      headers: {
-        Authorization: `Bearer ${resendApiKey}`,
-      },
-    });
+    const messageIds = [
+      ...new Set(
+        rawIds
+          .filter((value: unknown) => typeof value === "string")
+          .map((value: string) => value.trim())
+          .filter(Boolean)
+      )
+    ].slice(0, 50);
 
-    const listData: any = await listResponse.json();
-
-    if (!listResponse.ok) {
-      return res.status(502).json({
+    if (messageIds.length === 0) {
+      return res.status(400).json({
         success: false,
-        error: "Falha ao listar webhooks Resend"
+        error: "messageId ou messageIds e obrigatorio"
       });
     }
 
-    const existing = Array.isArray(listData?.data)
-      ? listData.data.find((item: any) => item.endpoint === endpoint)
-      : null;
+    const statuses: Array<{
+      messageId: string;
+      ok: boolean;
+      lastEvent?: string | null;
+      createdAt?: string | null;
+      status?: number;
+    }> = [];
 
-    let webhook: any = null;
+    for (const messageId of messageIds) {
+      try {
+        const response = await fetch(
+          `https://api.resend.com/emails/${encodeURIComponent(messageId)}`,
+          {
+            headers: {
+              Authorization: `Bearer ${resendApiKey}`,
+            },
+          }
+        );
 
-    if (existing?.id) {
-      const getResponse = await fetch(
-        `https://api.resend.com/webhooks/${existing.id}`,
-        {
-          headers: {
-            Authorization: `Bearer ${resendApiKey}`,
-          },
+        const data: any = await response.json();
+
+        if (!response.ok) {
+          statuses.push({
+            messageId,
+            ok: false,
+            status: response.status,
+          });
+          continue;
         }
-      );
 
-      webhook = await getResponse.json();
+        statuses.push({
+          messageId,
+          ok: true,
+          lastEvent:
+            typeof data?.last_event === "string"
+              ? data.last_event
+              : null,
+          createdAt:
+            typeof data?.created_at === "string"
+              ? data.created_at
+              : null,
+        });
+      } catch (error) {
+        console.error(
+          `[KiwifyEmailStatus] Falha messageId=${messageId}`,
+          error
+        );
 
-      if (!getResponse.ok) {
-        return res.status(502).json({
-          success: false,
-          error: "Falha ao consultar webhook Resend"
+        statuses.push({
+          messageId,
+          ok: false,
         });
       }
-    } else {
-      const createResponse = await fetch("https://api.resend.com/webhooks", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${resendApiKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          endpoint,
-          events: [
-            "email.sent",
-            "email.delivered",
-            "email.bounced",
-            "email.complained"
-          ],
-        }),
-      });
-
-      webhook = await createResponse.json();
-
-      if (!createResponse.ok) {
-        console.error("[ResendWebhookSetup]", webhook);
-        return res.status(502).json({
-          success: false,
-          error: "Falha ao criar webhook Resend"
-        });
-      }
-    }
-
-    if (!webhook?.id || !webhook?.signing_secret) {
-      return res.status(502).json({
-        success: false,
-        error: "Resend nao retornou signing_secret"
-      });
-    }
-
-    const supabase = createClient(supabaseUrl, serviceRole, {
-      auth: {
-        persistSession: false,
-        autoRefreshToken: false,
-      },
-    });
-
-    const { error: settingsError } = await supabase
-      .from("kiwify_integration_settings")
-      .upsert([
-        {
-          key: "resend_webhook_id",
-          value: webhook.id,
-          atualizado_em: new Date().toISOString(),
-        },
-        {
-          key: "resend_webhook_secret",
-          value: webhook.signing_secret,
-          atualizado_em: new Date().toISOString(),
-        },
-      ], { onConflict: "key" });
-
-    if (settingsError) {
-      throw settingsError;
     }
 
     return res.status(200).json({
       success: true,
-      configured: true,
-      webhookId: webhook.id,
-      endpoint,
+      statuses,
     });
   } catch (error) {
-    console.error("[ResendWebhookSetup]", error);
+    console.error("[KiwifyEmailStatus] Erro inesperado:", error);
 
     return res.status(500).json({
       success: false,
