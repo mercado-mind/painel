@@ -4,13 +4,20 @@ import { AsaasController } from "../controllers/asaasController";
 import { HotmartWebhookController } from "../controllers/hotmartWebhookController";
 import { ClickUpWebhookController } from "../controllers/clickupWebhookController";
 import { EmailService } from "../services/emailService";
-import { supabase } from "../config/supabase";
 
 const router = Router();
 const marketController = new MarketResearchController();
 const asaasController = new AsaasController();
 const hotmartWebhookController = new HotmartWebhookController();
 const clickupWebhookController = new ClickUpWebhookController();
+
+const KIWIFY_SUPABASE_URL =
+  process.env.KIWIFY_SUPABASE_URL ||
+  "https://xixiqxoxrhgmwarczrfb.supabase.co";
+
+const KIWIFY_SUPABASE_PUBLISHABLE_KEY =
+  process.env.KIWIFY_SUPABASE_PUBLISHABLE_KEY ||
+  "sb_publishable_-p5oTGFBqJCEqIv7gDzVPQ_8rXQAK84";
 
 // Rotas de Callback Públicas (Sem autenticação - Uso Interno)
 router.post("/callback", (req, res) => marketController.receiveMarketResearch(req, res));
@@ -87,6 +94,7 @@ async function validateKiwifyEmailRequest(
   accessUrl: string
 ) {
   let token = "";
+
   try {
     const parsed = new URL(accessUrl);
     token = parsed.searchParams.get("token") || "";
@@ -96,39 +104,37 @@ async function validateKiwifyEmailRequest(
 
   if (!token) return false;
 
-  const { data: sale, error: saleError } = await supabase
-    .from("kiwify_sales")
-    .select("id, customer_id, product_id")
-    .eq("kiwify_order_id", orderId)
-    .maybeSingle();
+  try {
+    const response = await fetch(
+      `${KIWIFY_SUPABASE_URL}/rest/v1/rpc/validate_kiwify_email_bridge`,
+      {
+        method: "POST",
+        headers: {
+          apikey: KIWIFY_SUPABASE_PUBLISHABLE_KEY,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          p_order_id: orderId,
+          p_email: email,
+          p_access_type: type,
+          p_tracking_token: token,
+        }),
+      }
+    );
 
-  if (saleError || !sale) return false;
+    if (!response.ok) {
+      console.error(
+        `[KiwifyEmail] Falha na validação RPC: status=${response.status}`
+      );
+      return false;
+    }
 
-  const [{ data: onboarding }, { data: customer }, { data: product }] = await Promise.all([
-    supabase
-      .from("kiwify_onboarding")
-      .select("id, boas_vindas_status")
-      .eq("sale_id", sale.id)
-      .eq("access_tracking_token", token)
-      .maybeSingle(),
-    supabase
-      .from("kiwify_customers")
-      .select("email")
-      .eq("id", sale.customer_id)
-      .maybeSingle(),
-    supabase
-      .from("kiwify_products")
-      .select("access_type")
-      .eq("id", sale.product_id)
-      .maybeSingle(),
-  ]);
-
-  return Boolean(
-    onboarding &&
-    onboarding.boas_vindas_status === "enviando" &&
-    customer?.email?.trim().toLowerCase() === email.trim().toLowerCase() &&
-    product?.access_type === type
-  );
+    const valid = await response.json();
+    return valid === true;
+  } catch (error) {
+    console.error("[KiwifyEmail] Erro ao validar solicitação:", error);
+    return false;
+  }
 }
 
 // Kiwify -> EmailService em produção.
