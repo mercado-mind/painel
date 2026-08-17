@@ -1,9 +1,10 @@
 import { Router } from "express";
 import { MarketResearchController } from "../controllers/marketResearchController";
 import { AsaasController } from "../controllers/asaasController";
-
 import { HotmartWebhookController } from "../controllers/hotmartWebhookController";
 import { ClickUpWebhookController } from "../controllers/clickupWebhookController";
+import { EmailService } from "../services/emailService";
+import { supabase } from "../config/supabase";
 
 const router = Router();
 const marketController = new MarketResearchController();
@@ -17,5 +18,182 @@ router.post("/pricing-callback", (req, res) => marketController.receivePricing(r
 router.post("/asaas-checkout", (req, res) => asaasController.handleWebhook(req, res));
 router.post("/hotmart-callback", (req, res) => hotmartWebhookController.handleWebhook(req, res));
 router.post("/clickup-callback", (req, res) => clickupWebhookController.handleWebhook(req, res));
+
+function getKiwifyWelcomeTemplate(
+  name: string,
+  planName: string,
+  planShort: string,
+  accessUrl: string
+) {
+  const firstName = name?.trim()?.split(" ")[0] || "Minder";
+
+  return `
+    <!DOCTYPE html>
+    <html lang="pt-BR">
+      <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+      </head>
+      <body style="margin:0;padding:0;background:#f3f6f9;font-family:'Segoe UI',Arial,Helvetica,sans-serif;color:#263445;">
+        <div style="width:100%;padding:40px 15px;box-sizing:border-box;">
+          <div style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:18px;overflow:hidden;box-shadow:0 10px 35px rgba(15,23,42,0.08);border:1px solid #e8edf2;">
+            <div style="background:#0b1726;padding:38px 35px;text-align:center;">
+              <div style="font-size:12px;font-weight:700;letter-spacing:3px;color:#93a4b8;margin-bottom:10px;">MERCADO MIND</div>
+              <div style="font-size:27px;line-height:1.25;font-weight:800;color:#ffffff;">Seu acesso está liberado.</div>
+              <div style="margin-top:12px;font-size:15px;color:#cbd5e1;">Bem-vindo ao ${planName}</div>
+            </div>
+
+            <div style="padding:42px 38px;">
+              <p style="margin:0 0 20px;font-size:17px;line-height:1.65;color:#263445;">Olá, <strong>${firstName}</strong>!</p>
+              <p style="margin:0 0 20px;font-size:16px;line-height:1.75;color:#475569;">
+                Seu pagamento foi confirmado e sua entrada no <strong style="color:#0b1726;">${planName}</strong> está oficialmente liberada.
+              </p>
+              <p style="margin:0 0 30px;font-size:16px;line-height:1.75;color:#475569;">
+                A partir de agora, você passa a fazer parte do ecossistema Mercado Mind e poderá acompanhar conteúdos, encontros, orientações e discussões desenvolvidas para ajudar você a tomar decisões melhores dentro do Mercado Livre.
+              </p>
+
+              <div style="background:#f7f9fb;border:1px solid #e3e8ee;border-radius:14px;padding:26px;margin:0 0 30px;">
+                <div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:1.5px;color:#64748b;margin-bottom:8px;">SEU ACESSO</div>
+                <div style="font-size:21px;font-weight:800;color:#0b1726;margin-bottom:10px;">${planName}</div>
+                <p style="margin:0;color:#64748b;font-size:14px;line-height:1.6;">Entre pelo WhatsApp utilizando o botão abaixo e comece sua jornada com a Mercado Mind.</p>
+                <div style="text-align:center;margin-top:24px;">
+                  <a href="${accessUrl}" style="display:block;background:#0b1726;color:#ffffff;padding:16px 24px;border-radius:9px;text-decoration:none;font-size:15px;font-weight:700;letter-spacing:0.2px;">ENTRAR NO ${planShort.toUpperCase()}</a>
+                </div>
+              </div>
+
+              <div style="border-left:3px solid #0b1726;padding:4px 0 4px 18px;margin-bottom:30px;">
+                <div style="font-size:15px;font-weight:700;color:#0b1726;margin-bottom:5px;">O que fazer agora?</div>
+                <div style="font-size:14px;line-height:1.65;color:#64748b;">Acesse o WhatsApp pelo botão acima. A partir dali, nossa equipe orientará os próximos passos.</div>
+              </div>
+
+              <p style="margin:0;font-size:15px;line-height:1.7;color:#475569;">Nos vemos lá dentro.<br><strong style="color:#0b1726;">Equipe Mercado Mind</strong></p>
+            </div>
+
+            <div style="background:#f7f9fb;border-top:1px solid #e8edf2;padding:24px 35px;text-align:center;">
+              <div style="font-size:11px;font-weight:700;letter-spacing:2px;color:#94a3b8;margin-bottom:7px;">MERCADO MIND</div>
+              <div style="font-size:12px;color:#94a3b8;line-height:1.6;">Este e-mail contém seu acesso oficial ao ${planName}.<br>Guarde-o para consultas futuras.</div>
+            </div>
+          </div>
+        </div>
+      </body>
+    </html>
+  `;
+}
+
+async function validateKiwifyEmailRequest(
+  orderId: string,
+  email: string,
+  type: "init" | "club",
+  accessUrl: string
+) {
+  let token = "";
+  try {
+    const parsed = new URL(accessUrl);
+    token = parsed.searchParams.get("token") || "";
+  } catch {
+    return false;
+  }
+
+  if (!token) return false;
+
+  const { data: sale, error: saleError } = await supabase
+    .from("kiwify_sales")
+    .select("id, customer_id, product_id")
+    .eq("kiwify_order_id", orderId)
+    .maybeSingle();
+
+  if (saleError || !sale) return false;
+
+  const [{ data: onboarding }, { data: customer }, { data: product }] = await Promise.all([
+    supabase
+      .from("kiwify_onboarding")
+      .select("id, boas_vindas_status")
+      .eq("sale_id", sale.id)
+      .eq("access_tracking_token", token)
+      .maybeSingle(),
+    supabase
+      .from("kiwify_customers")
+      .select("email")
+      .eq("id", sale.customer_id)
+      .maybeSingle(),
+    supabase
+      .from("kiwify_products")
+      .select("access_type")
+      .eq("id", sale.product_id)
+      .maybeSingle(),
+  ]);
+
+  return Boolean(
+    onboarding &&
+    onboarding.boas_vindas_status === "enviando" &&
+    customer?.email?.trim().toLowerCase() === email.trim().toLowerCase() &&
+    product?.access_type === type
+  );
+}
+
+// Kiwify -> EmailService em produção.
+// A chamada só é aceita quando order, e-mail, produto e token de acesso
+// correspondem a um onboarding que está exatamente no estado "enviando".
+router.post("/kiwify-email", async (req, res) => {
+  try {
+    const { type, email, name, whatsappUrl, orderId } = req.body || {};
+
+    if (type !== "init" && type !== "club") {
+      return res.status(400).json({ success: false, error: "type deve ser init ou club" });
+    }
+
+    if (typeof email !== "string" || !email.trim() || !email.includes("@")) {
+      return res.status(400).json({ success: false, error: "email válido é obrigatório" });
+    }
+
+    if (typeof orderId !== "string" || !orderId.trim()) {
+      return res.status(400).json({ success: false, error: "orderId é obrigatório" });
+    }
+
+    if (typeof whatsappUrl !== "string" || !whatsappUrl.startsWith("https://")) {
+      return res.status(400).json({ success: false, error: "whatsappUrl válido é obrigatório" });
+    }
+
+    const authorized = await validateKiwifyEmailRequest(
+      orderId.trim(),
+      email.trim(),
+      type,
+      whatsappUrl.trim()
+    );
+
+    if (!authorized) {
+      return res.status(401).json({ success: false, error: "Unauthorized" });
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const customerName = typeof name === "string" && name.trim()
+      ? name.trim()
+      : normalizedEmail.split("@")[0];
+    const planName = type === "init" ? "Mercado Mind Init" : "Mercado Mind Club";
+    const planShort = type === "init" ? "Init" : "Club";
+
+    const result = await EmailService.sendEmail({
+      to: normalizedEmail,
+      subject: `Seu acesso ao ${planName} está liberado 🚀`,
+      html: getKiwifyWelcomeTemplate(customerName, planName, planShort, whatsappUrl.trim()),
+    });
+
+    if (!result.success) {
+      console.error("[KiwifyEmail] Falha no EmailService:", result.error);
+      return res.status(502).json({ success: false, sent: false, error: "Falha ao enviar e-mail", provider: "resend" });
+    }
+
+    return res.status(200).json({
+      success: true,
+      sent: true,
+      type,
+      orderId: orderId.trim(),
+      messageId: result.data?.id || null,
+    });
+  } catch (error) {
+    console.error("[KiwifyEmail] Erro inesperado:", error);
+    return res.status(500).json({ success: false, sent: false, error: "Internal Server Error" });
+  }
+});
 
 export default router;
