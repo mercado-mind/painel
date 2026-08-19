@@ -217,7 +217,7 @@ export class AuthController {
 
             const { data: roleData, error } = await (supabase
                 .from('user_roles') as any)
-                .select('role, user_name, is_active, linked_owner_id, onboarding_completed, onboarding_answers')
+                .select('role, user_name, is_active, linked_owner_id')
                 .eq('user_id', userId)
                 .maybeSingle();
 
@@ -229,6 +229,12 @@ export class AuthController {
             if (!roleData) {
                 console.warn(`[GetMe] No roleData found in user_roles for user: ${userId}`);
             }
+
+            const { data: onboardingData } = await (supabase
+                .from('user_roles') as any)
+                .select('onboarding_completed, onboarding_answers')
+                .eq('user_id', userId)
+                .maybeSingle();
 
             // Buscar tier da tabela subscriptions
             const { data: subData } = await (supabase as any)
@@ -270,8 +276,8 @@ export class AuthController {
                     user_name: roleData?.user_name || null,
                     is_active: roleData?.is_active ?? true,
                     linked_owner_id: roleData?.linked_owner_id || null,
-                    onboarding_completed: roleData?.onboarding_completed ?? true,
-                    onboarding_answers: roleData?.onboarding_answers || null,
+                    onboarding_completed: onboardingData?.onboarding_completed ?? true,
+                    onboarding_answers: onboardingData?.onboarding_answers || null,
                     tier: currentTier
                 }
             });
@@ -329,7 +335,7 @@ export class AuthController {
             logSystemEvent('info', `Cadastro concluído: ${email}`, { user_id: userId });
 
             // 3. Criar ou atualizar role de cliente_saas (usando upsert para evitar erros se já existir)
-            const { error: roleError } = await supabase
+            let { error: roleError } = await supabase
                 .from("user_roles")
                 .upsert({
                     user_id: userId,
@@ -343,6 +349,19 @@ export class AuthController {
 
             if (roleError) {
                 console.error("Register Role error:", roleError);
+                // Compatibilidade temporaria enquanto a migration de onboarding nao foi aplicada.
+                if (roleError.code === '42703' || roleError.message?.includes('onboarding_')) {
+                    const fallback = await supabase
+                        .from("user_roles")
+                        .upsert({
+                            user_id: userId,
+                            role: 'cliente_saas',
+                            user_name: name || email.split('@')[0],
+                            phone: phone,
+                            updated_at: new Date().toISOString()
+                        }, { onConflict: 'user_id' });
+                    roleError = fallback.error;
+                }
                 // Note: O erro de FK na tabela 'subscriptions' para a tabela 'users' 
                 // sugere que existe uma tabela 'users' no public schema que precisa ser povoada.
                 // Se o banco foi migrado e 'user_roles' não é a tabela de BK da 'users',
@@ -440,7 +459,7 @@ export class AuthController {
             // Check role and status
             const { data: roleData, error: roleError } = await (supabase
                 .from('user_roles') as any)
-                .select('role, is_active, user_name, linked_owner_id, onboarding_completed, onboarding_answers')
+                .select('role, is_active, user_name, linked_owner_id')
                 .eq('user_id', data.user.id)
                 .maybeSingle();
 
@@ -452,6 +471,12 @@ export class AuthController {
             if (!roleData) {
                 console.warn(`[Login] No role record found for user ${email}`);
             }
+
+            const { data: onboardingData } = await (supabase
+                .from('user_roles') as any)
+                .select('onboarding_completed, onboarding_answers')
+                .eq('user_id', data.user.id)
+                .maybeSingle();
 
             if (roleData && roleData.is_active === false && roleData.role !== 'admin' && roleData.role !== 'funcionario') {
                 console.warn(`❌ [Login] Bloqueando login de usuário inativo: ${email}`);
@@ -499,8 +524,8 @@ export class AuthController {
                     user_name: userName,
                     is_active: isActive,
                     linked_owner_id: linkedOwnerId,
-                    onboarding_completed: roleData?.onboarding_completed ?? true,
-                    onboarding_answers: roleData?.onboarding_answers || null,
+                    onboarding_completed: onboardingData?.onboarding_completed ?? true,
+                    onboarding_answers: onboardingData?.onboarding_answers || null,
                     tier: currentTier
                 }
             };

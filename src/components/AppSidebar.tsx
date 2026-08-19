@@ -3,6 +3,7 @@ import {
   Package,
   Settings,
   ScrollText,
+  Activity,
   LayoutDashboard,
   DollarSign,
   BarChart3,
