@@ -24,6 +24,7 @@ export const useMetricsCache = (linkedOwnerId: string | null, enabled: boolean =
         enabled: enabled && !!linkedOwnerId,
         staleTime: 15 * 60 * 1000, // 15 minutes
         gcTime: 30 * 60 * 1000,
+        refetchInterval: 60 * 1000,
     });
 };
 

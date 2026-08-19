@@ -217,7 +217,7 @@ export class AuthController {
 
             const { data: roleData, error } = await (supabase
                 .from('user_roles') as any)
-                .select('role, user_name, is_active, linked_owner_id')
+                .select('role, user_name, is_active, linked_owner_id, onboarding_completed, onboarding_answers')
                 .eq('user_id', userId)
                 .maybeSingle();
 
@@ -270,6 +270,8 @@ export class AuthController {
                     user_name: roleData?.user_name || null,
                     is_active: roleData?.is_active ?? true,
                     linked_owner_id: roleData?.linked_owner_id || null,
+                    onboarding_completed: roleData?.onboarding_completed ?? true,
+                    onboarding_answers: roleData?.onboarding_answers || null,
                     tier: currentTier
                 }
             });
@@ -334,7 +336,9 @@ export class AuthController {
                     role: 'cliente_saas',
                     user_name: name || email.split('@')[0], // Fallback para prefixo do email
                     phone: phone,
-                    updated_at: new Date().toISOString()
+                    updated_at: new Date().toISOString(),
+                    onboarding_completed: false,
+                    onboarding_answers: null
                 }, { onConflict: 'user_id' });
 
             if (roleError) {
@@ -385,6 +389,28 @@ export class AuthController {
         }
     }
 
+    // PUT /api/auth/onboarding
+    async saveOnboarding(req: AuthenticatedRequest, res: Response) {
+        try {
+            const answers = (req as any).body?.answers;
+            const requiredKeys = ['business', 'monthly_ads', 'goal', 'experience'];
+            if (!answers || typeof answers !== 'object' || Array.isArray(answers) || requiredKeys.some((key) => typeof answers[key] !== 'string' || !answers[key].trim())) {
+                return res.status(400).json({ error: "Todas as perguntas devem ser respondidas" });
+            }
+
+            const { error } = await supabase
+                .from('user_roles')
+                .update({ onboarding_completed: true, onboarding_answers: answers })
+                .eq('user_id', req.user?.id);
+
+            if (error) throw error;
+            return res.json({ success: true, onboarding_completed: true });
+        } catch (error: any) {
+            console.error("Onboarding Error:", error);
+            return res.status(500).json({ error: "Nao foi possivel salvar o onboarding" });
+        }
+    }
+
     // POST /api/auth/login
     async login(req: Request, res: Response) {
         try {
@@ -414,7 +440,7 @@ export class AuthController {
             // Check role and status
             const { data: roleData, error: roleError } = await (supabase
                 .from('user_roles') as any)
-                .select('role, is_active, user_name, linked_owner_id')
+                .select('role, is_active, user_name, linked_owner_id, onboarding_completed, onboarding_answers')
                 .eq('user_id', data.user.id)
                 .maybeSingle();
 
@@ -473,6 +499,8 @@ export class AuthController {
                     user_name: userName,
                     is_active: isActive,
                     linked_owner_id: linkedOwnerId,
+                    onboarding_completed: roleData?.onboarding_completed ?? true,
+                    onboarding_answers: roleData?.onboarding_answers || null,
                     tier: currentTier
                 }
             };

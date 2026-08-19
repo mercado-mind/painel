@@ -21,6 +21,7 @@ import { SidebarTrigger } from "@/components/ui/sidebar";
 import { UpgradeOverlay, UpgradeModal } from "@/components/UpgradePrompt";
 import { useAccountSelection } from "@/hooks/useAccountSelection";
 import { useMLAccounts } from "@/hooks/useMLAccounts";
+import { useSyncStatus } from "@/hooks/useSyncStatus";
 
 
 
@@ -85,6 +86,7 @@ export default function ClienteOverview() {
         pricingData?.linkedOwnerId || null,
         isConnected && (isCliente(role) || !!effectiveOwnerId)
     );
+    const { data: syncStatus } = useSyncStatus(pricingData?.linkedOwnerId || null, null, isConnected && isCliente(role));
 
     // Quality alerts — items with pending improvements (using cache)
     const { data: pendingActions = [], isLoading: qualityLoading, refetch: refetchQuality } = useQualityCache(
@@ -179,6 +181,7 @@ export default function ClienteOverview() {
     const stockThreshold = pricingData?.currentAccount?.low_stock_threshold ?? 5;
     const healthThreshold = pricingData?.currentAccount?.health_threshold ?? 60;
     const lowStockItems = listings.filter((l) => (Number(l.available_quantity) || 0) < stockThreshold && (l.status === "active" || l.status === "paused"));
+    const liveListings = listings.filter((listing) => listing.status === "active");
 
     // Task counts from dashboard
     const taskSummary = dashboardData?.summary;
@@ -240,6 +243,38 @@ export default function ClienteOverview() {
                         </div>
                     ) : (
                         <>
+                            <Card className="overflow-hidden border-none bg-[#0E2C49] text-white shadow-xl">
+                                <CardContent className="p-5 md:p-6">
+                                    <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+                                        <div>
+                                            <div className="mb-2 flex items-center gap-2">
+                                                <span className={`h-2.5 w-2.5 rounded-full ${syncStatus?.status === 'syncing' ? 'animate-pulse bg-amber-400' : 'bg-emerald-400'}`} />
+                                                <span className="text-[11px] font-bold uppercase tracking-[0.18em] text-blue-200">Anuncios ao Vivo</span>
+                                            </div>
+                                            <h2 className="text-xl font-black md:text-2xl">Operacao em tempo real</h2>
+                                            <p className="mt-1 text-sm text-blue-100/75">Acompanhe o que ja foi puxado, investido e faturado hoje.</p>
+                                        </div>
+                                        <Badge className="w-fit border-white/20 bg-white/10 text-white hover:bg-white/10">
+                                            {syncStatus?.status === 'syncing' ? 'Sincronizando agora' : 'Dados atualizados'}
+                                        </Badge>
+                                    </div>
+                                    <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                                        <div className="border-l-2 border-blue-300/60 pl-4">
+                                            <p className="text-[10px] font-bold uppercase tracking-wider text-blue-200/70">Anuncios puxados</p>
+                                            <p className="mt-1 text-2xl font-black">{liveListings.length}</p>
+                                        </div>
+                                        <div className="border-l-2 border-amber-300/60 pl-4">
+                                            <p className="text-[10px] font-bold uppercase tracking-wider text-blue-200/70">Investido hoje</p>
+                                            <p className="mt-1 text-2xl font-black">{formatCurrency(metricsData?.cost || 0)}</p>
+                                        </div>
+                                        <div className="border-l-2 border-emerald-300/60 pl-4">
+                                            <p className="text-[10px] font-bold uppercase tracking-wider text-blue-200/70">Faturado hoje</p>
+                                            <p className="mt-1 text-2xl font-black">{formatCurrency(metricsData?.revenue || 0)}</p>
+                                        </div>
+                                    </div>
+                                </CardContent>
+                            </Card>
+
                             {/* Overview Cards */}
                             <div className={`grid gap-4 ${tier === 'full' ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4' : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'}`}>
                                 {/* Today's Ad Investment */}
