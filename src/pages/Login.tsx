@@ -1,6 +1,8 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { useAuth } from "@/hooks/useAuth";
+import { useAuth, isCliente } from "@/hooks/useAuth";
+import { OnboardingQualificationModal } from "@/components/OnboardingQualificationModal";
+import { apiRequest } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
@@ -19,10 +21,28 @@ export default function Login() {
   const [gifLoaded, setGifLoaded] = useState(false);
   const [statusText, setStatusText] = useState("Autenticando...");
   const [isMobile, setIsMobile] = useState(window.innerWidth < 1024);
+  const [registeredListings, setRegisteredListings] = useState<number | null>(null);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [pendingDestination, setPendingDestination] = useState("/pricing");
+  const [deferOnboardingSave, setDeferOnboardingSave] = useState(false);
   const { login } = useAuth();
   const navigate = useNavigate();
 
   useEffect(() => {
+    const loadPublicStats = async () => {
+      try {
+        const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
+        const response = await fetch(`${apiUrl}/api/auth/public-stats`);
+        if (response.ok) {
+          const data = await response.json();
+          if (typeof data.totalListings === "number") setRegisteredListings(data.totalListings);
+        }
+      } catch (error) {
+        console.error("Erro ao carregar estatisticas publicas:", error);
+      }
+    };
+    loadPublicStats();
+
     const checkAuth = async () => {
       const sessionStr = localStorage.getItem('mm_session');
       if (!sessionStr) return;
@@ -35,9 +55,12 @@ export default function Login() {
         if (response.ok) {
           const data = await response.json();
           const roleData = data.roleData;
-          if (roleData?.role === "admin" || roleData?.role === "funcionario") {
+          if (isCliente(roleData?.role) && roleData?.onboarding_completed === false) {
+            setPendingDestination("/pricing");
+            setOnboardingOpen(true);
+          } else if (roleData?.role === "admin" || roleData?.role === "funcionario") {
             navigate("/anuncios");
-          } else if (roleData?.role === "cliente" || roleData?.role === "cliente_saas") {
+          } else if (isCliente(roleData?.role)) {
             navigate("/pricing");
           }
         }
@@ -100,8 +123,21 @@ export default function Login() {
       }
       const roleData = data.roleData;
       setStatusText("Iniciando painel...");
-      await new Promise(resolve => setTimeout(resolve, 800));
       const role = roleData?.role;
+      const destination = role === "admin" ? "/admin-dashboard" : role === "funcionario" ? "/anuncios" : "/pricing";
+      const pendingAnswers = localStorage.getItem("pending_onboarding_answers");
+      if (pendingAnswers && isCliente(role)) {
+        await apiRequest("/api/auth/onboarding", { method: "PUT", body: JSON.stringify({ answers: JSON.parse(pendingAnswers) }) });
+        localStorage.removeItem("pending_onboarding_answers");
+        roleData.onboarding_completed = true;
+      }
+      if (isCliente(role) && roleData?.onboarding_completed === false) {
+        setPendingDestination(destination);
+        setOnboardingOpen(true);
+        setLoading(false);
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 800));
       if (role === "admin") {
         navigate("/admin-dashboard", { replace: true });
       } else if (role === "funcionario") {
@@ -146,7 +182,15 @@ export default function Login() {
         throw error;
       }
       toast.success(data.message || "Cadastro realizado com sucesso!");
-      setView("login");
+      if (data.session && data.user) {
+        login({ session: data.session, user: data.user, roleData: data.roleData });
+        setPendingDestination("/pricing");
+        setOnboardingOpen(true);
+      } else {
+        setDeferOnboardingSave(true);
+        setPendingDestination("/login");
+        setOnboardingOpen(true);
+      }
     } catch (error: any) {
       if (error.status === 429) {
         toast.info("Aguarde um momento. Muitas tentativas de cadastro. Por favor, tente novamente em 1 minuto.");
@@ -159,6 +203,23 @@ export default function Login() {
   };
 
   return (
+    <>
+      <OnboardingQualificationModal
+        open={onboardingOpen}
+        onSaveAnswers={deferOnboardingSave ? async (answers) => {
+          localStorage.setItem("pending_onboarding_answers", JSON.stringify(answers));
+        } : undefined}
+        onCompleted={() => {
+          setOnboardingOpen(false);
+          setDeferOnboardingSave(false);
+          if (pendingDestination === "/login") {
+            setView("login");
+            toast.info("Confirme seu e-mail e faca login para liberar o painel.");
+          } else {
+            navigate(pendingDestination, { replace: true });
+          }
+        }}
+      />
     <div className="auth-root">
       {/* Full Page Loader Section */}
       {!gifLoaded && (
@@ -381,7 +442,7 @@ export default function Login() {
             </div>
 
             <div className="auth-social-proof">
-              <span className="auth-social-text">+2 mil anúncios já cadastrados</span>
+              <span className="auth-social-text">+{registeredListings !== null ? registeredListings.toLocaleString("pt-BR") : "2 mil"} anúncios já cadastrados</span>
             </div>
           </div>
         </div>
@@ -591,5 +652,6 @@ export default function Login() {
         .auth-back-btn:hover { color: #0c3154; }
       `}</style>
     </div>
+    </>
   );
 }

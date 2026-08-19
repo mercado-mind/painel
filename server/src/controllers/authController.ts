@@ -287,6 +287,21 @@ export class AuthController {
         }
     }
 
+    // GET /api/auth/public-stats
+    async getPublicStats(_req: Request, res: Response) {
+        try {
+            const { count, error } = await supabase
+                .from('ml_listings')
+                .select('id', { count: 'exact', head: true });
+
+            if (error) throw error;
+            return res.json({ totalListings: count ?? 2000 });
+        } catch (error: any) {
+            console.error("Public Stats Error:", error);
+            return res.json({ totalListings: 2000 });
+        }
+    }
+
     // POST /api/auth/register
     async register(req: Request, res: Response) {
         try {
@@ -317,7 +332,8 @@ export class AuthController {
                 options: {
                     data: {
                         name: name,
-                        phone: phone
+                        phone: phone,
+                        onboarding_required: true
                     }
                 }
             });
@@ -349,6 +365,18 @@ export class AuthController {
 
             if (roleError) {
                 console.error("Register Role error:", roleError);
+                if (roleError.code === '42703' || roleError.message?.includes('onboarding_')) {
+                    const fallback = await supabase
+                        .from("user_roles")
+                        .upsert({
+                            user_id: userId,
+                            role: 'cliente_saas',
+                            user_name: name || email.split('@')[0],
+                            phone: phone,
+                            updated_at: new Date().toISOString()
+                        }, { onConflict: 'user_id' });
+                    roleError = fallback.error;
+                }
                 // Compatibilidade temporaria enquanto a migration de onboarding nao foi aplicada.
                 if (roleError.code === '42703' || roleError.message?.includes('onboarding_')) {
                     const fallback = await supabase
@@ -399,7 +427,27 @@ export class AuthController {
                 success: true,
                 message: "Cadastro realizado com sucesso!",
                 important: "⚠️ VERIFIQUE SEU E-MAIL: Enviamos um link de confirmação. Você só conseguirá acessar o painel após clicar no link.",
-                user: authData.user
+                user: authData.user,
+                session: authData.session,
+                roleData: {
+                    role: 'cliente_saas',
+                    user_name: name || email.split('@')[0],
+                    is_active: true,
+                    linked_owner_id: null,
+                    onboarding_completed: false,
+                    onboarding_answers: null,
+                    tier: 'free'
+                }
+                session: authData.session,
+                roleData: {
+                    role: 'cliente_saas',
+                    user_name: name || email.split('@')[0],
+                    is_active: true,
+                    linked_owner_id: null,
+                    onboarding_completed: false,
+                    onboarding_answers: null,
+                    tier: 'free'
+                }
             });
 
         } catch (error: any) {
@@ -422,7 +470,13 @@ export class AuthController {
                 .update({ onboarding_completed: true, onboarding_answers: answers })
                 .eq('user_id', req.user?.id);
 
-            if (error) throw error;
+            if (error) {
+                if (error.code !== '42703' && !error.message?.includes('onboarding_')) throw error;
+            }
+
+            await supabase.auth.admin.updateUserById(req.user?.id || '', {
+                user_metadata: { onboarding_required: false }
+            });
             return res.json({ success: true, onboarding_completed: true });
         } catch (error: any) {
             console.error("Onboarding Error:", error);
@@ -478,6 +532,8 @@ export class AuthController {
                 .eq('user_id', data.user.id)
                 .maybeSingle();
 
+            const onboardingCompleted = onboardingData?.onboarding_completed ?? (data.user.user_metadata?.onboarding_required === true ? false : true);
+
             if (roleData && roleData.is_active === false && roleData.role !== 'admin' && roleData.role !== 'funcionario') {
                 console.warn(`❌ [Login] Bloqueando login de usuário inativo: ${email}`);
                 await supabaseAnon.auth.signOut();
@@ -524,7 +580,7 @@ export class AuthController {
                     user_name: userName,
                     is_active: isActive,
                     linked_owner_id: linkedOwnerId,
-                    onboarding_completed: onboardingData?.onboarding_completed ?? true,
+                    onboarding_completed: onboardingCompleted,
                     onboarding_answers: onboardingData?.onboarding_answers || null,
                     tier: currentTier
                 }

@@ -8,8 +8,9 @@ import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
 
 interface OnboardingQualificationModalProps {
-  open: boolean;
-  onCompleted: () => void;
+  readonly open: boolean;
+  readonly onCompleted: () => void;
+  readonly onSaveAnswers?: (answers: Record<string, string>) => Promise<void>;
 }
 
 const questions = [
@@ -19,7 +20,7 @@ const questions = [
   { id: "experience", label: "Como voce avalia sua experiencia com trafego pago?", placeholder: "Ex.: iniciante, intermediario ou avancado" },
 ];
 
-export function OnboardingQualificationModal({ open, onCompleted }: OnboardingQualificationModalProps) {
+export function OnboardingQualificationModal({ open, onCompleted, onSaveAnswers }: OnboardingQualificationModalProps) {
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
 
@@ -31,7 +32,11 @@ export function OnboardingQualificationModal({ open, onCompleted }: OnboardingQu
     }
     setSaving(true);
     try {
-      await apiRequest("/api/auth/onboarding", { method: "PUT", body: JSON.stringify({ answers }) });
+      if (onSaveAnswers) {
+        await onSaveAnswers(answers);
+      } else {
+        await apiRequest("/api/auth/onboarding", { method: "PUT", body: JSON.stringify({ answers }) });
+      }
       onCompleted();
       toast.success("Perfil qualificado com sucesso.");
     } catch (error: any) {
