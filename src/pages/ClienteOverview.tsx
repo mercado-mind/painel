@@ -22,6 +22,7 @@ import { UpgradeOverlay, UpgradeModal } from "@/components/UpgradePrompt";
 import { useAccountSelection } from "@/hooks/useAccountSelection";
 import { useMLAccounts } from "@/hooks/useMLAccounts";
 import { useSyncStatus } from "@/hooks/useSyncStatus";
+import { OnboardingQualificationModal } from "@/components/OnboardingQualificationModal";
 
 
 
@@ -35,7 +36,6 @@ const bucketLabel = (key: string) => {
         SHIPPING: "Envio",
     };
 
-    // Hide technical tags like USER_PRODUCT, OFFER or MLB IDs
     if (key === "USER_PRODUCT" || key === "OFFER" || key.startsWith("MLB")) {
         return null;
     }
@@ -44,11 +44,28 @@ const bucketLabel = (key: string) => {
 };
 
 export default function ClienteOverview() {
-    const { user, role, roleData, tier, loading: authLoading, signOut } = useAuth();
+    const { user, role, roleData, tier, loading: authLoading, signOut, refreshAuth } = useAuth();
     const [showUpgradeModal, setShowUpgradeModal] = useState(false);
     const [upgradeFeature, setUpgradeFeature] = useState<string | undefined>();
     const navigate = useNavigate();
     const { toast } = useToast();
+
+    // Estado para controlar o atraso de 5 segundos do pop-up de onboarding na Visão Geral
+    const [showOnboardingDelayed, setShowOnboardingDelayed] = useState(false);
+
+    const needsOnboarding = isCliente(role) && roleData?.onboarding_completed === false;
+
+    useEffect(() => {
+        if (needsOnboarding) {
+            const timer = setTimeout(() => {
+                setShowOnboardingDelayed(true);
+            }, 5000); // Aguarda 5 segundos de navegação livre no painel antes de travar
+
+            return () => clearTimeout(timer);
+        } else {
+            setShowOnboardingDelayed(false);
+        }
+    }, [needsOnboarding]);
 
     const { selectedOwnerId } = useAccountSelection();
 
@@ -142,7 +159,6 @@ export default function ClienteOverview() {
                 refetchRobot()
             ]);
             
-            // Check if any result had a 429 error
             const error429 = results.some(r => (r.error as any)?.status === 429);
             
             if (error429) {
@@ -209,6 +225,15 @@ export default function ClienteOverview() {
 
     return (
         <>
+            {/* Pop-up obrigatório de onboarding restrito exclusivamente à Visão Geral com 5s de delay */}
+            <OnboardingQualificationModal 
+                isOpen={needsOnboarding && showOnboardingDelayed} 
+                onComplete={async () => {
+                    await refreshAuth();
+                    setShowOnboardingDelayed(false);
+                }} 
+            />
+
             <div className="flex-1 flex flex-col">
                 {/* Header */}
                 <div className="border-b bg-white sticky top-0 z-50 shadow-sm">
@@ -414,7 +439,6 @@ export default function ClienteOverview() {
                                                         const messageLines = alert.message?.split('\n') || [];
                                                         const quickInfo = messageLines[0];
 
-                                                        // Try to find the associated product
                                                         const product = pricingData?.listings?.find((l) => l.id === alert.mlb_id);
 
                                                         return (
@@ -728,7 +752,6 @@ export default function ClienteOverview() {
                                 </DialogHeader>
 
                                 <div className="space-y-4 py-1">
-                                    {/* Product Context if available */}
                                     {product && (
                                         <div className="flex items-center gap-3 p-2 rounded-xl bg-slate-50 border border-slate-100">
                                             <div className="h-12 w-12 rounded-lg overflow-hidden bg-white border border-slate-200 flex-shrink-0">
@@ -745,7 +768,6 @@ export default function ClienteOverview() {
                                         </div>
                                     )}
 
-                                    {/* Diagnosis Section */}
                                     <div className="space-y-2">
                                         <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">Diagnóstico do Robô</h4>
                                         <div className="rounded-xl bg-blue-50/50 border border-blue-100 p-4 space-y-3">
@@ -771,7 +793,6 @@ export default function ClienteOverview() {
                                         </div>
                                     </div>
 
-                                    {/* Action Buttons */}
                                     <div className="flex flex-col gap-2 pt-1">
                                         <div className="flex gap-3">
                                             <Button
