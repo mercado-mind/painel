@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { useAuth, isCliente } from "@/hooks/useAuth";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -14,11 +14,26 @@ export function Layout({ children }: { children: React.ReactNode }) {
     const { role, roleData, loading, tier, refreshAuth } = useAuth();
     const location = useLocation();
     const navigate = useNavigate();
+    const [onboardingOpen, setOnboardingOpen] = useState(false);
 
     // Pages that don't should show the sidebar
     const noSidebarPaths = ["/", "/login", "/forgot-password", "/reset-password", "/obrigado", "/checkout", "/checkout-licenca", "/faq", "/assets"];
     const isNoSidebarPath = noSidebarPaths.some(path => location.pathname === path || location.pathname.startsWith("/assets/"));
     const requiresOnboarding = !loading && isCliente(role) && roleData?.onboarding_completed === false;
+
+    useEffect(() => {
+        if (!requiresOnboarding || isNoSidebarPath) {
+            setOnboardingOpen(false);
+            return;
+        }
+
+        // Aguarda o painel terminar de aparecer antes de abrir a qualificação.
+        const timer = window.setTimeout(() => {
+            setOnboardingOpen(true);
+        }, 5000);
+
+        return () => window.clearTimeout(timer);
+    }, [requiresOnboarding, isNoSidebarPath]);
 
     // Protection and Redirect logic
     useEffect(() => {
@@ -94,7 +109,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
     return (
         <>
-        <OnboardingQualificationModal open={requiresOnboarding} onCompleted={() => { void refreshAuth(); }} />
+        <OnboardingQualificationModal
+            open={onboardingOpen}
+            onCompleted={() => {
+                setOnboardingOpen(false);
+                void refreshAuth();
+            }}
+        />
         <SidebarProvider>
             <div className={cn(
                 "flex min-h-screen w-full bg-slate-50",
