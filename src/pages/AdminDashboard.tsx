@@ -1,24 +1,17 @@
 import { useState, useEffect } from "react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { supabase } from "@/integrations/supabase/client";
+import { Card, CardContent } from "@/components/ui/card";
 import { apiGet } from "@/lib/api";
 import {
   Users,
-  Activity,
-  AlertTriangle,
-  ShieldCheck,
+    ShieldCheck,
   Zap,
   Loader2,
   UserCheck,
-  Clock,
-  TrendingUp,
-  Package,
+    Package,
   CheckCircle2,
   LayoutDashboard
 
 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 
 export default function AdminDashboard() {
   const [stats, setStats] = useState(() => {
@@ -32,8 +25,7 @@ export default function AdminDashboard() {
         gestaoClients: 0,
         staffUsers: 0,
         totalListings: 0,
-        totalPriced: 0,
-        alerts: 0
+        totalPriced: 0
       };
       return JSON.parse(saved);
     } catch (e) {
@@ -45,8 +37,7 @@ export default function AdminDashboard() {
         gestaoClients: 0,
         staffUsers: 0,
         totalListings: 0,
-        totalPriced: 0,
-        alerts: 0
+        totalPriced: 0
       };
     }
   });
@@ -74,8 +65,7 @@ export default function AdminDashboard() {
           gestaoClients: uData.stats.gestaoClients || 0,
           staffUsers: uData.stats.staffUsers || 0,
           totalListings: uData.stats.totalListings || 0,
-          totalPriced: uData.stats.totalPriced || 0,
-          alerts: uData.stats.totalErrors || 0
+          totalPriced: uData.stats.totalPriced || 0
         };
         setStats(newStats);
         localStorage.setItem("admin_stats", JSON.stringify(newStats));
@@ -124,7 +114,6 @@ export default function AdminDashboard() {
           { label: "Funcionários", value: stats.staffUsers, icon: Users, trend: "Equipe", color: "text-amber-600", bg: "bg-amber-50" },
           { label: "Anúncios Cadastrados", value: stats.totalListings, icon: LayoutDashboard, trend: "Inventário", color: "text-slate-600", bg: "bg-slate-50" },
           { label: "Anúncios Precificados", value: stats.totalPriced, icon: CheckCircle2, trend: "Operacional", color: "text-emerald-600", bg: "bg-emerald-50" },
-          { label: "Erros Críticos", value: stats.alerts, icon: AlertTriangle, trend: "Logs", color: stats.alerts > 0 ? "text-red-600" : "text-slate-400", bg: stats.alerts > 0 ? "bg-red-50" : "bg-slate-50" },
         ].map((kpi, i) => (
           <Card key={i} className="border-slate-200/60 shadow-sm hover:shadow-md transition-shadow">
             <CardContent className="p-5">
@@ -132,7 +121,7 @@ export default function AdminDashboard() {
                 <div className={`p-2 rounded-lg ${kpi.bg}`}>
                   <kpi.icon className={`h-5 w-5 ${kpi.color}`} />
                 </div>
-                <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded uppercase ${kpi.label === 'Erros Críticos' && stats.alerts > 0 ? 'text-red-600 bg-red-100' : 'text-slate-500 bg-slate-100'}`}>
+                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded uppercase text-slate-500 bg-slate-100">
                   {kpi.trend}
                 </span>
               </div>
