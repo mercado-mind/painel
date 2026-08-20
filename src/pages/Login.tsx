@@ -1,8 +1,6 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth, isCliente } from "@/hooks/useAuth";
-import { OnboardingQualificationModal } from "@/components/OnboardingQualificationModal";
-import { apiRequest } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
@@ -22,9 +20,6 @@ export default function Login() {
   const [statusText, setStatusText] = useState("Autenticando...");
   const [isMobile, setIsMobile] = useState(window.innerWidth < 1024);
   const [registeredListings, setRegisteredListings] = useState<number | null>(null);
-  const [onboardingOpen, setOnboardingOpen] = useState(false);
-  const [pendingDestination, setPendingDestination] = useState("/pricing");
-  const [deferOnboardingSave, setDeferOnboardingSave] = useState(false);
   const { login } = useAuth();
   const navigate = useNavigate();
 
@@ -55,12 +50,10 @@ export default function Login() {
         if (response.ok) {
           const data = await response.json();
           const roleData = data.roleData;
-          if (isCliente(roleData?.role) && roleData?.onboarding_completed === false) {
-            setPendingDestination("/pricing");
-            setOnboardingOpen(true);
-          } else if (roleData?.role === "admin" || roleData?.role === "funcionario") {
+          if (roleData?.role === "admin" || roleData?.role === "funcionario") {
             navigate("/anuncios");
           } else if (isCliente(roleData?.role)) {
+            // O Layout abre o onboarding somente depois que o painel carregar.
             navigate("/pricing");
           }
         }
@@ -124,19 +117,8 @@ export default function Login() {
       const roleData = data.roleData;
       setStatusText("Iniciando painel...");
       const role = roleData?.role;
-      const destination = role === "admin" ? "/admin-dashboard" : role === "funcionario" ? "/anuncios" : "/pricing";
-      const pendingAnswers = localStorage.getItem("pending_onboarding_answers");
-      if (pendingAnswers && isCliente(role)) {
-        await apiRequest("/api/auth/onboarding", { method: "PUT", body: JSON.stringify({ answers: JSON.parse(pendingAnswers) }) });
-        localStorage.removeItem("pending_onboarding_answers");
-        roleData.onboarding_completed = true;
-      }
-      if (isCliente(role) && roleData?.onboarding_completed === false) {
-        setPendingDestination(destination);
-        setOnboardingOpen(true);
-        setLoading(false);
-        return;
-      }
+      // O popup de qualificação não pertence à tela de login.
+      // Depois da navegação, o Layout verifica onboarding_completed e o exibe sobre o painel.
       await new Promise(resolve => setTimeout(resolve, 800));
       if (role === "admin") {
         navigate("/admin-dashboard", { replace: true });
@@ -184,12 +166,10 @@ export default function Login() {
       toast.success(data.message || "Cadastro realizado com sucesso!");
       if (data.session && data.user) {
         login({ session: data.session, user: data.user, roleData: data.roleData });
-        setPendingDestination("/pricing");
-        setOnboardingOpen(true);
+        navigate("/pricing", { replace: true });
       } else {
-        setDeferOnboardingSave(true);
-        setPendingDestination("/login");
-        setOnboardingOpen(true);
+        setView("login");
+        toast.info("Confirme seu e-mail e faça login para liberar o painel.");
       }
     } catch (error: any) {
       if (error.status === 429) {
@@ -203,23 +183,6 @@ export default function Login() {
   };
 
   return (
-    <>
-      <OnboardingQualificationModal
-        open={onboardingOpen}
-        onSaveAnswers={deferOnboardingSave ? async (answers) => {
-          localStorage.setItem("pending_onboarding_answers", JSON.stringify(answers));
-        } : undefined}
-        onCompleted={() => {
-          setOnboardingOpen(false);
-          setDeferOnboardingSave(false);
-          if (pendingDestination === "/login") {
-            setView("login");
-            toast.info("Confirme seu e-mail e faca login para liberar o painel.");
-          } else {
-            navigate(pendingDestination, { replace: true });
-          }
-        }}
-      />
     <div className="auth-root">
       {/* Full Page Loader Section */}
       {!gifLoaded && (
@@ -652,6 +615,5 @@ export default function Login() {
         .auth-back-btn:hover { color: #0c3154; }
       `}</style>
     </div>
-    </>
   );
 }
