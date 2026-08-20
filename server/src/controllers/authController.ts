@@ -236,6 +236,28 @@ export class AuthController {
                 .eq('user_id', userId)
                 .maybeSingle();
 
+            // Buscar o plano operacional do cliente em ml_tokens.
+            // Contas antigas podem estar vinculadas pelo próprio user_id ou por linked_owner_id.
+            const planOwnerIds = [userId];
+            if (
+                roleData?.linked_owner_id &&
+                /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(roleData.linked_owner_id) &&
+                roleData.linked_owner_id !== userId
+            ) {
+                planOwnerIds.push(roleData.linked_owner_id);
+            }
+
+            const { data: planRows, error: planError } = await (supabase
+                .from('ml_tokens') as any)
+                .select('owner_id, plano, format_contrat')
+                .in('owner_id', planOwnerIds);
+
+            if (planError) {
+                console.error("[GetMe] Error fetching operational plan:", planError);
+            }
+
+            const planData = planRows?.find((row: any) => row.owner_id === userId) || planRows?.[0] || null;
+
             // Buscar tier da tabela subscriptions
             const { data: subData } = await (supabase as any)
                 .from("subscriptions")
@@ -278,6 +300,8 @@ export class AuthController {
                     linked_owner_id: roleData?.linked_owner_id || null,
                     onboarding_completed: onboardingData?.onboarding_completed ?? true,
                     onboarding_answers: onboardingData?.onboarding_answers || null,
+                    plano: planData?.plano || null,
+                    format_contrat: planData?.format_contrat || null,
                     tier: currentTier
                 }
             });
