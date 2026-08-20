@@ -230,6 +230,17 @@ export class AuthController {
                 console.warn(`[GetMe] No roleData found in user_roles for user: ${userId}`);
             }
 
+            const { data: onboardingData, error: onboardingError } = await (supabase
+                .from('user_roles') as any)
+                .select('onboarding_completed, onboarding_answers')
+                .eq('user_id', userId)
+                .maybeSingle();
+
+            if (onboardingError) {
+                console.error("[GetMe] Error fetching onboarding:", onboardingError);
+                return res.status(500).json({ error: "Erro ao buscar onboarding do usuário" });
+            }
+
             // Buscar tier da tabela subscriptions
             const { data: subData } = await (supabase as any)
                 .from("subscriptions")
@@ -270,6 +281,8 @@ export class AuthController {
                     user_name: roleData?.user_name || null,
                     is_active: roleData?.is_active ?? true,
                     linked_owner_id: roleData?.linked_owner_id || null,
+                    onboarding_completed: onboardingData?.onboarding_completed ?? true,
+                    onboarding_answers: onboardingData?.onboarding_answers || null,
                     tier: currentTier
                 }
             });
@@ -309,7 +322,8 @@ export class AuthController {
                 options: {
                     data: {
                         name: name,
-                        phone: phone
+                        phone: phone,
+                        onboarding_required: true
                     }
                 }
             });
@@ -334,7 +348,9 @@ export class AuthController {
                     role: 'cliente_saas',
                     user_name: name || email.split('@')[0], // Fallback para prefixo do email
                     phone: phone,
-                    updated_at: new Date().toISOString()
+                    updated_at: new Date().toISOString(),
+                    onboarding_completed: false,
+                    onboarding_answers: null
                 }, { onConflict: 'user_id' });
 
             if (roleError) {
@@ -385,6 +401,40 @@ export class AuthController {
         }
     }
 
+    // PUT /api/auth/onboarding
+    async saveOnboarding(req: AuthenticatedRequest, res: Response) {
+        try {
+            const userId = req.user?.id;
+            const answers = req.body?.answers;
+            const requiredKeys = ['business', 'monthly_ads', 'goal', 'experience'];
+
+            if (!userId) {
+                return res.status(401).json({ error: "Não autenticado" });
+            }
+
+            if (!answers || typeof answers !== 'object' || Array.isArray(answers) ||
+                requiredKeys.some((key) => typeof answers[key] !== 'string' || !answers[key].trim())) {
+                return res.status(400).json({ error: "Todas as perguntas devem ser respondidas" });
+            }
+
+            const { error } = await supabase
+                .from('user_roles')
+                .update({
+                    onboarding_completed: true,
+                    onboarding_answers: answers,
+                    updated_at: new Date().toISOString()
+                })
+                .eq('user_id', userId);
+
+            if (error) throw error;
+
+            return res.json({ success: true, onboarding_completed: true });
+        } catch (error: any) {
+            console.error("Onboarding Error:", error);
+            return res.status(500).json({ error: "Não foi possível salvar o onboarding" });
+        }
+    }
+
     // POST /api/auth/login
     async login(req: Request, res: Response) {
         try {
@@ -425,6 +475,16 @@ export class AuthController {
 
             if (!roleData) {
                 console.warn(`[Login] No role record found for user ${email}`);
+            }
+
+            const { data: onboardingData, error: onboardingError } = await (supabase
+                .from('user_roles') as any)
+                .select('onboarding_completed, onboarding_answers')
+                .eq('user_id', data.user.id)
+                .maybeSingle();
+
+            if (onboardingError) {
+                console.error("[Login] Error fetching onboarding:", onboardingError);
             }
 
             if (roleData && roleData.is_active === false && roleData.role !== 'admin' && roleData.role !== 'funcionario') {
@@ -473,6 +533,8 @@ export class AuthController {
                     user_name: userName,
                     is_active: isActive,
                     linked_owner_id: linkedOwnerId,
+                    onboarding_completed: onboardingData?.onboarding_completed ?? true,
+                    onboarding_answers: onboardingData?.onboarding_answers || null,
                     tier: currentTier
                 }
             };
