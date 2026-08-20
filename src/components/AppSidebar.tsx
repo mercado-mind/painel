@@ -45,7 +45,6 @@ const allItems = [
   // Admin Exclusive Items
   { title: "Dashboard Admin", url: "/admin-dashboard", icon: LayoutDashboard, value: "admin_dashboard", roles: ["admin"] },
   { title: "Gestão de Usuários", url: "/admin", icon: Users, value: "admin_users", roles: ["admin"] },
-  { title: "Monitor de Backend", url: "/admin-logs", icon: Activity, value: "admin_logs", roles: ["admin"] },
   { title: "Comunicados", url: "/admin-announcements", icon: Megaphone, value: "admin_announcements", roles: ["admin"] },
 
   // White Label Aluno (O Gestor)
@@ -123,7 +122,6 @@ export function AppSidebar() {
   const isActive = (value: string) => {
     if (value === "admin_dashboard") return location.pathname === "/admin-dashboard";
     if (value === "admin_users") return location.pathname === "/admin";
-    if (value === "admin_logs") return location.pathname === "/admin-logs";
     if (value === "admin_announcements") return location.pathname === "/admin-announcements";
     if (value === "log") return location.pathname === "/log";
     if (value === "overview") return location.pathname === "/overview";
