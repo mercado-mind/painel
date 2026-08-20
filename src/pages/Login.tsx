@@ -19,10 +19,28 @@ export default function Login() {
   const [gifLoaded, setGifLoaded] = useState(false);
   const [statusText, setStatusText] = useState("Autenticando...");
   const [isMobile, setIsMobile] = useState(window.innerWidth < 1024);
+  const [registeredListings, setRegisteredListings] = useState<number | null>(null);
   const { login } = useAuth();
   const navigate = useNavigate();
 
   useEffect(() => {
+    const loadPublicStats = async () => {
+      try {
+        const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
+        const response = await fetch(`${apiUrl}/api/auth/public-stats`, { cache: "no-store" });
+        if (response.ok) {
+          const data = await response.json();
+          if (typeof data.totalListings === "number") {
+            setRegisteredListings(data.totalListings);
+          }
+        }
+      } catch (error) {
+        console.error("Erro ao carregar estatísticas públicas:", error);
+      }
+    };
+
+    void loadPublicStats();
+
     const checkAuth = async () => {
       const sessionStr = localStorage.getItem('mm_session');
       if (!sessionStr) return;
@@ -381,7 +399,11 @@ export default function Login() {
             </div>
 
             <div className="auth-social-proof">
-              <span className="auth-social-text">+2 mil anúncios já cadastrados</span>
+              <span className="auth-social-text">
+                {registeredListings !== null
+                  ? `+${registeredListings.toLocaleString("pt-BR")} anúncios já cadastrados`
+                  : "Carregando anúncios cadastrados..."}
+              </span>
             </div>
           </div>
         </div>
