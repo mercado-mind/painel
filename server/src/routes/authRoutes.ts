@@ -10,6 +10,7 @@ router.get("/ml/init", authLimiter, authController.initMLAuth); // Conectar ML c
 router.get("/ml/callback", authController.handleMLCallback);
 router.post("/login", authLimiter, authController.login.bind(authController));
 router.post("/register", authLimiter, authController.register.bind(authController));
+router.get("/public-stats", authController.getPublicStats.bind(authController));
 router.post("/refresh", refreshLimiter, authController.refreshSession.bind(authController));
 router.post("/forgot-password", authLimiter, authController.forgotPassword.bind(authController));
 router.post("/reset-password", authLimiter, authController.resetPassword.bind(authController));
