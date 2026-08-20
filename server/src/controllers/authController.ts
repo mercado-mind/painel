@@ -460,7 +460,7 @@ export class AuthController {
     async saveOnboarding(req: AuthenticatedRequest, res: Response) {
         try {
             const answers = (req as any).body?.answers;
-            const requiredKeys = ['business', 'monthly_ads', 'goal', 'experience'];
+            const requiredKeys = ['business', 'monthly_revenue', 'goal', 'experience'];
             if (!answers || typeof answers !== 'object' || Array.isArray(answers) || requiredKeys.some((key) => typeof answers[key] !== 'string' || !answers[key].trim())) {
                 return res.status(400).json({ error: "Todas as perguntas devem ser respondidas" });
             }
