@@ -14,6 +14,7 @@ router.post("/refresh", refreshLimiter, authController.refreshSession.bind(authC
 router.post("/forgot-password", authLimiter, authController.forgotPassword.bind(authController));
 router.post("/reset-password", authLimiter, authController.resetPassword.bind(authController));
 router.get("/me", refreshLimiter, authenticateUser, authController.getMe.bind(authController));
+router.put("/onboarding", authenticateUser, authController.saveOnboarding.bind(authController));
 router.post("/create-employee", authenticateUser, authController.createEmployee.bind(authController));
 router.put("/update-client", authenticateUser, authController.updateClient.bind(authController));
 router.put("/update-user", authenticateUser, authController.updateUser.bind(authController));
