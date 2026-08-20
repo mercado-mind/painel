@@ -405,7 +405,7 @@ export default function Login() {
             </div>
 
             <div className="auth-social-proof">
-              <span className="auth-social-text">+{registeredListings !== null ? registeredListings.toLocaleString("pt-BR") : "2 mil"} anúncios já cadastrados</span>
+              <span className="auth-social-text">{registeredListings !== null ? `+${registeredListings.toLocaleString("pt-BR")} anúncios já cadastrados` : "Carregando anúncios cadastrados..."}</span>
             </div>
           </div>
         </div>
