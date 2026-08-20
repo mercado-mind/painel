@@ -424,7 +424,7 @@ export class AuthController {
         try {
             const userId = req.user?.id;
             const answers = req.body?.answers;
-            const requiredKeys = ['business', 'monthly_ads', 'goal', 'experience'];
+            const requiredKeys = ['business', 'monthly_revenue', 'goal', 'experience'];
 
             if (!userId) {
                 return res.status(401).json({ error: "Não autenticado" });
