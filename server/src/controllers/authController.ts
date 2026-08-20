@@ -292,6 +292,24 @@ export class AuthController {
         }
     }
 
+    // GET /api/auth/public-stats
+    async getPublicStats(_req: Request, res: Response) {
+        res.setHeader("Cache-Control", "no-store, max-age=0");
+
+        try {
+            const { count, error } = await supabase
+                .from('ml_listings')
+                .select('id', { count: 'exact', head: true });
+
+            if (error) throw error;
+
+            return res.json({ totalListings: count ?? 0 });
+        } catch (error: any) {
+            console.error("Public Stats Error:", error);
+            return res.status(503).json({ error: "Não foi possível carregar o total de anúncios" });
+        }
+    }
+
     // POST /api/auth/register
     async register(req: Request, res: Response) {
         try {
