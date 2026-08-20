@@ -20,6 +20,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
     const noSidebarPaths = ["/", "/login", "/forgot-password", "/reset-password", "/obrigado", "/checkout", "/checkout-licenca", "/faq", "/assets"];
     const isNoSidebarPath = noSidebarPaths.some(path => location.pathname === path || location.pathname.startsWith("/assets/"));
     const requiresOnboarding = !loading && isCliente(role) && roleData?.onboarding_completed === false;
+    const isMarketResearchOnly =
+        (role === "cliente" || role === "cliente_saas") &&
+        roleData?.plano?.trim().toLowerCase() === "pesquisa de mercado";
 
     useEffect(() => {
         if (!requiresOnboarding || isNoSidebarPath) {
@@ -65,6 +68,18 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
             // 3. Cliente / Cliente White Label redirection logic
             if (isCliente(role)) {
+                if (isMarketResearchOnly) {
+                    const researchAllowedPaths = ["/pricing", "/dashboard", "/settings"];
+                    const isResearchAllowed =
+                        researchAllowedPaths.includes(currentPath) ||
+                        currentPath.startsWith("/pesquisa-mercado/");
+
+                    if (!isResearchAllowed && !isNoSidebarPath) {
+                        navigate("/pricing", { replace: true });
+                    }
+                    return;
+                }
+
                 // Tier access control (Gestão = 'full')
                 const restrictedTierPaths = ["/dashboard", "/planos"];
                 const isRestrictedForTier = restrictedTierPaths.some(p => currentPath === p || currentPath.startsWith(p + "/"));
@@ -101,7 +116,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 }
             }
         }
-    }, [loading, role, tier, location.pathname, navigate, isNoSidebarPath]);
+    }, [loading, role, roleData?.plano, tier, location.pathname, navigate, isNoSidebarPath, isMarketResearchOnly]);
 
     if (isNoSidebarPath) {
         return <main>{children}</main>;
