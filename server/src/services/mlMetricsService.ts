@@ -42,10 +42,19 @@ export interface MLDailyMetric {
     total_amount: number;
 }
 
+export interface MLCommerceSummary {
+    revenue: number;
+    orders: number;
+    units: number;
+    visits: number;
+    conversion_rate: number;
+}
+
 export interface MLMetricsData {
     summary: MLAdsMetrics;
     campaigns: MLCampaign[];
     daily_data: MLDailyMetric[];
+    commerce_summary: MLCommerceSummary;
 }
 
 export class MLMetricsService {
@@ -53,24 +62,35 @@ export class MLMetricsService {
 
     static async getMetrics(accessToken: string, mlUserId: string, dateFrom: string, dateTo: string): Promise<MLMetricsData> {
         console.log(`[MLMetricsService] Fetching metrics from ${dateFrom} to ${dateTo}`);
+
+        // As métricas gerais da conta são independentes de Product Ads.
+        // Mantemos a busca em paralelo para que faturamento, conversão e visitas
+        // continuem disponíveis mesmo se a conta não tiver anunciante de Ads.
+        const commerceSummaryPromise = this.getCommerceSummary(accessToken, mlUserId, dateFrom, dateTo);
+
         try {
             // 1. Get Advertiser Info (including site_id)
             const advertiser = await this.getAdvertiserInfo(accessToken);
             if (!advertiser) {
-                throw new Error("Advertiser not found");
+                return {
+                    summary: this.getEmptyMetrics(),
+                    campaigns: [],
+                    daily_data: [],
+                    commerce_summary: await commerceSummaryPromise
+                };
             }
 
             const { advertiser_id, site_id } = advertiser;
             const siteIdLower = site_id.toLowerCase();
 
-            // 2. Get Campaigns & Summary for the period
-            // We use the search endpoint which SHOULD return metrics for the period if date_from/date_to are provided
-            const campaignsData = await this.getCampaignsData(accessToken, siteIdLower, advertiser_id, dateFrom, dateTo);
+            // 2. Get Campaigns, daily Ads data and account-wide metrics in parallel
+            const [campaignsData, dailyData, commerceSummary] = await Promise.all([
+                this.getCampaignsData(accessToken, siteIdLower, advertiser_id, dateFrom, dateTo),
+                this.getDailyData(accessToken, siteIdLower, advertiser_id, dateFrom, dateTo),
+                commerceSummaryPromise
+            ]);
 
-            // 3. Get Daily Data for Charts
-            const dailyData = await this.getDailyData(accessToken, siteIdLower, advertiser_id, dateFrom, dateTo);
-
-            // 4. Filter Active Campaigns
+            // 3. Filter Active Campaigns
             const activeCampaigns = (campaignsData.results || []).filter((c: any) => c.status === 'active');
 
             console.log(`[MLMetricsService] Found ${activeCampaigns.length} active campaigns`);
@@ -78,7 +98,8 @@ export class MLMetricsService {
             return {
                 summary: campaignsData.metrics_summary || this.getEmptyMetrics(),
                 campaigns: activeCampaigns,
-                daily_data: dailyData
+                daily_data: dailyData,
+                commerce_summary: commerceSummary
             };
 
         } catch (error: any) {
@@ -86,7 +107,8 @@ export class MLMetricsService {
             return {
                 summary: this.getEmptyMetrics(),
                 campaigns: [],
-                daily_data: []
+                daily_data: [],
+                commerce_summary: await commerceSummaryPromise
             };
         }
     }
@@ -125,7 +147,7 @@ export class MLMetricsService {
                         metrics: metrics,
                         // Removidos filtros rígidos da API pois o ML frequentemente falha ao aplicá-los ou omite dados
                         // status: 'active',
-                        // campaign_ids: campaignId 
+                        // campaign_ids: campaignId
                     }
                 });
 
@@ -159,6 +181,134 @@ export class MLMetricsService {
         } catch (error: any) {
             console.error("Error in getAdsMetrics details:", error.response?.data || error.message);
             return [];
+        }
+    }
+
+    private static async getCommerceSummary(accessToken: string, mlUserId: string, dateFrom: string, dateTo: string): Promise<MLCommerceSummary> {
+        const [ordersSummary, visits] = await Promise.all([
+            this.getOrdersSummary(accessToken, mlUserId, dateFrom, dateTo),
+            this.getVisitsSummary(accessToken, mlUserId, dateFrom, dateTo)
+        ]);
+
+        return {
+            revenue: ordersSummary.revenue,
+            orders: ordersSummary.orders,
+            units: ordersSummary.units,
+            visits,
+            conversion_rate: visits > 0 ? (ordersSummary.orders / visits) * 100 : 0
+        };
+    }
+
+    private static async getOrdersSummary(
+        accessToken: string,
+        mlUserId: string,
+        dateFrom: string,
+        dateTo: string
+    ): Promise<{ revenue: number; orders: number; units: number }> {
+        const url = `${this.BASE_URL}/orders/search`;
+        const limit = 50;
+        const maxPages = 1000;
+        const validStatuses = new Set(['paid', 'partially_refunded']);
+        const orderKeys = new Set<string>();
+        let revenue = 0;
+        let units = 0;
+
+        const processOrders = (orders: any[]) => {
+            for (const order of orders) {
+                if (!validStatuses.has(order.status)) continue;
+
+                revenue += Number(order.total_amount || 0);
+                units += (order.order_items || []).reduce(
+                    (total: number, item: any) => total + Number(item.quantity || 0),
+                    0
+                );
+
+                // Em carrinhos, o ML pode devolver mais de uma order para o mesmo pack.
+                // Para conversão, contamos a compra uma única vez.
+                orderKeys.add(String(order.pack_id || order.id));
+            }
+        };
+
+        try {
+            const commonConfig = {
+                headers: {
+                    'Authorization': `Bearer ${accessToken}`,
+                    'Accept': 'application/json'
+                },
+                params: {
+                    seller: mlUserId,
+                    'order.date_created.from': `${dateFrom}T00:00:00.000-03:00`,
+                    'order.date_created.to': `${dateTo}T23:59:59.999-03:00`,
+                    sort: 'date_asc',
+                    limit
+                }
+            };
+
+            const firstResponse = await axios.get(url, {
+                ...commonConfig,
+                params: { ...commonConfig.params, offset: 0 }
+            });
+
+            const firstResults = firstResponse.data?.results || [];
+            processOrders(firstResults);
+
+            const total = Number(firstResponse.data?.paging?.total || firstResults.length);
+            const totalPages = Math.min(Math.ceil(total / limit), maxPages);
+
+            // Busca as demais páginas em pequenos lotes para evitar timeout sem pressionar a API.
+            const offsets: number[] = [];
+            for (let page = 1; page < totalPages; page++) {
+                offsets.push(page * limit);
+            }
+
+            const concurrency = 5;
+            for (let i = 0; i < offsets.length; i += concurrency) {
+                const chunk = offsets.slice(i, i + concurrency);
+                const responses = await Promise.all(
+                    chunk.map((offset) => axios.get(url, {
+                        ...commonConfig,
+                        params: { ...commonConfig.params, offset }
+                    }))
+                );
+
+                for (const response of responses) {
+                    processOrders(response.data?.results || []);
+                }
+            }
+
+            if (Math.ceil(total / limit) > maxPages) {
+                console.warn(`[MLMetricsService] Orders summary truncated after ${maxPages * limit} orders.`);
+            }
+
+            return {
+                revenue,
+                orders: orderKeys.size,
+                units
+            };
+        } catch (error: any) {
+            console.error("Error fetching account orders summary:", error.response?.data || error.message);
+            return { revenue: 0, orders: 0, units: 0 };
+        }
+    }
+
+    private static async getVisitsSummary(accessToken: string, mlUserId: string, dateFrom: string, dateTo: string): Promise<number> {
+        try {
+            const url = `${this.BASE_URL}/users/${mlUserId}/items_visits`;
+            const response = await axios.get(url, {
+                headers: {
+                    'Authorization': `Bearer ${accessToken}`,
+                    'Accept': 'application/json'
+                },
+                params: {
+                    date_from: dateFrom,
+                    date_to: dateTo
+                }
+            });
+
+            return Number(response.data?.total_visits || 0);
+        } catch (error: any) {
+            console.error("Error fetching account visits summary:", error.response?.data || error.message);
+            return 0;
         }
     }
 
