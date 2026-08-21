@@ -592,6 +592,66 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                 )}
             </div>
 
+            {/* Account Summary Cards */}
+            <div className="grid gap-4 md:grid-cols-3">
+                {loading ? (
+                    Array.from({ length: 3 }).map((_, i) => (
+                        <Card key={i} className="bg-card shadow-sm">
+                            <CardHeader className="flex flex-row items-center justify-between pb-2">
+                                <Skeleton className="h-4 w-28" />
+                                <Skeleton className="h-4 w-4 rounded-full" />
+                            </CardHeader>
+                            <CardContent>
+                                <Skeleton className="h-8 w-36 mb-2" />
+                                <Skeleton className="h-3 w-40" />
+                            </CardContent>
+                        </Card>
+                    ))
+                ) : data && (
+                    <>
+                        <Card className="bg-gradient-to-br from-white to-sky-50/50 border-sky-100 shadow-sm hover:shadow-md transition-all">
+                            <CardHeader className="flex flex-row items-center justify-between pb-2">
+                                <CardTitle className="text-sm font-medium text-muted-foreground">Faturamento Total</CardTitle>
+                                <DollarSign className="h-4 w-4 text-sky-600" />
+                            </CardHeader>
+                            <CardContent>
+                                <div className="text-2xl font-bold text-sky-900">{formatCurrency(data.commerce_summary?.revenue ?? 0)}</div>
+                                <div className="flex items-center mt-1 text-xs text-sky-600">
+                                    <ShoppingBag className="h-3 w-3 mr-1" />
+                                    <span>{(data.commerce_summary?.orders ?? 0).toLocaleString('pt-BR')} pedidos no período</span>
+                                </div>
+                            </CardContent>
+                        </Card>
+
+                        <Card className="bg-gradient-to-br from-white to-teal-50/50 border-teal-100 shadow-sm hover:shadow-md transition-all">
+                            <CardHeader className="flex flex-row items-center justify-between pb-2">
+                                <CardTitle className="text-sm font-medium text-muted-foreground">Conversão</CardTitle>
+                                <Target className="h-4 w-4 text-teal-600" />
+                            </CardHeader>
+                            <CardContent>
+                                <div className="text-2xl font-bold text-teal-900">{Number(data.commerce_summary?.conversion_rate ?? 0).toFixed(2)}%</div>
+                                <div className="flex items-center mt-1 text-xs text-teal-600">
+                                    <span>Pedidos ÷ visitas</span>
+                                </div>
+                            </CardContent>
+                        </Card>
+
+                        <Card className="bg-gradient-to-br from-white to-cyan-50/50 border-cyan-100 shadow-sm hover:shadow-md transition-all">
+                            <CardHeader className="flex flex-row items-center justify-between pb-2">
+                                <CardTitle className="text-sm font-medium text-muted-foreground">Visitas</CardTitle>
+                                <Eye className="h-4 w-4 text-cyan-600" />
+                            </CardHeader>
+                            <CardContent>
+                                <div className="text-2xl font-bold text-cyan-900">{(data.commerce_summary?.visits ?? 0).toLocaleString('pt-BR')}</div>
+                                <div className="flex items-center mt-1 text-xs text-cyan-600">
+                                    <span>Visitas totais no período</span>
+                                </div>
+                            </CardContent>
+                        </Card>
+                    </>
+                )}
+            </div>
+
             {/* Chart Section */}
             <Card className="shadow-sm">
                 <CardHeader>
