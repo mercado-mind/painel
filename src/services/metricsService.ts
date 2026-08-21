@@ -42,10 +42,19 @@ export interface MLAd {
     };
 }
 
+export interface MLCommerceSummary {
+    revenue: number;
+    orders: number;
+    units: number;
+    visits: number;
+    conversion_rate: number;
+}
+
 export interface MLMetricsData {
     summary: MLAdsMetrics;
     campaigns: MLCampaign[];
     daily_data: MLDailyMetric[];
+    commerce_summary?: MLCommerceSummary;
 }
 
 export const getMLMetrics = async (dateFrom: string, dateTo: string, ownerId?: string): Promise<MLMetricsData> => {
