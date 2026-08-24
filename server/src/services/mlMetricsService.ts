@@ -223,9 +223,9 @@ export class MLMetricsService {
                     0
                 );
 
-                // Em carrinhos, o ML pode devolver mais de uma order para o mesmo pack.
-                // Para conversão, contamos a compra uma única vez.
-                orderKeys.add(String(order.pack_id || order.id));
+                // A tela de Métricas do ML contabiliza cada venda individual.
+                // Não agrupamos por pack_id para manter a mesma base de "Quantidade de vendas".
+                orderKeys.add(String(order.id));
             }
         };
 
@@ -354,8 +354,7 @@ export class MLMetricsService {
                 date_from: dateFrom,
                 date_to: dateTo,
                 metrics: metrics,
-                metrics_summary: true,
-                status: 'active'
+                metrics_summary: true
             }
         });
 

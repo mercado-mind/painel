@@ -69,12 +69,30 @@ interface MetricsTabProps {
     ownerId?: string;
 }
 
+const SAO_PAULO_TIME_ZONE = "America/Sao_Paulo";
+
+const formatSaoPauloDate = (date: Date) =>
+    new Intl.DateTimeFormat("en-CA", {
+        timeZone: SAO_PAULO_TIME_ZONE,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+    }).format(date);
+
+const getRollingDateRange = (days: number) => {
+    const end = new Date();
+    const start = new Date(end);
+    start.setDate(start.getDate() - Math.max(days - 1, 0));
+
+    return {
+        start: formatSaoPauloDate(start),
+        end: formatSaoPauloDate(end)
+    };
+};
+
 export function MetricsTab({ ownerId }: MetricsTabProps) {
     const [selectedPeriod, setSelectedPeriod] = useState("30");
-    const [dateRange, setDateRange] = useState({
-        start: new Date(new Date().setDate(new Date().getDate() - 30)).toISOString().split('T')[0],
-        end: new Date().toISOString().split('T')[0]
-    });
+    const [dateRange, setDateRange] = useState(() => getRollingDateRange(30));
 
     const [selectedCampaign, setSelectedCampaign] = useState<string | null>(null);
 
@@ -113,24 +131,15 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
         setSelectedPeriod(days);
         if (days !== 'custom') {
             const daysNum = parseInt(days);
-            const end = new Date(); // Hoje
-
-            const start = new Date();
-            start.setDate(end.getDate() - daysNum); // Ex: Hoje(10) - 7 = 03
-
-            const newRange = {
-                start: start.toISOString().split('T')[0],
-                end: end.toISOString().split('T')[0]
-            };
-            setDateRange(newRange);
+            setDateRange(getRollingDateRange(daysNum));
             // fetchMetrics will trigger via React Query Key change
         }
     };
 
     const getPeriodDatesLabel = (days: number) => {
         const end = new Date(); // Hoje
-        const start = new Date();
-        start.setDate(end.getDate() - days); // Hoje - days
+        const start = new Date(end);
+        start.setDate(start.getDate() - Math.max(days - 1, 0));
 
         const format = (d: Date) => d.toLocaleDateString('pt-BR', {
             day: '2-digit',

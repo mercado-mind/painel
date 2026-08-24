@@ -2,6 +2,14 @@ import { useQuery } from "@tanstack/react-query";
 import { getMLMetrics, getMLAdsMetrics } from "@/services/metricsService";
 import { apiGet } from "@/lib/api";
 
+const formatSaoPauloDate = (date: Date) =>
+    new Intl.DateTimeFormat("en-CA", {
+        timeZone: "America/Sao_Paulo",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+    }).format(date);
+
 // 1. Hook for "Today's Metrics" (Overview Cards)
 export const useMetricsCache = (linkedOwnerId: string | null, enabled: boolean = true) => {
     return useQuery({
@@ -10,7 +18,7 @@ export const useMetricsCache = (linkedOwnerId: string | null, enabled: boolean =
             if (!linkedOwnerId) return { cost: 0, revenue: 0 };
             
             try {
-                const today = new Date().toISOString().split("T")[0];
+                const today = formatSaoPauloDate(new Date());
                 const data = await getMLMetrics(today, today, linkedOwnerId);
                 return {
                     cost: data?.summary?.cost ?? 0,
@@ -22,8 +30,11 @@ export const useMetricsCache = (linkedOwnerId: string | null, enabled: boolean =
             }
         },
         enabled: enabled && !!linkedOwnerId,
-        staleTime: 15 * 60 * 1000, // 15 minutes
+        staleTime: 60 * 1000,
         gcTime: 30 * 60 * 1000,
+        refetchInterval: 5 * 60 * 1000,
+        refetchOnMount: "always",
+        refetchOnWindowFocus: true,
     });
 };
 
@@ -36,8 +47,11 @@ export const useRangeMetricsCache = (dateFrom: string, dateTo: string, ownerId: 
             return getMLMetrics(dateFrom, dateTo, ownerId);
         },
         enabled: enabled && !!ownerId && !!dateFrom && !!dateTo,
-        staleTime: 15 * 60 * 1000,
+        staleTime: 60 * 1000,
         gcTime: 30 * 60 * 1000,
+        refetchInterval: 5 * 60 * 1000,
+        refetchOnMount: "always",
+        refetchOnWindowFocus: true,
     });
 };
 
@@ -50,8 +64,11 @@ export const useAdsMetricsCache = (dateFrom: string, dateTo: string, ownerId: st
             return getMLAdsMetrics(dateFrom, dateTo, ownerId, campaignId || undefined);
         },
         enabled: enabled && !!ownerId && !!dateFrom && !!dateTo,
-        staleTime: 15 * 60 * 1000,
+        staleTime: 60 * 1000,
         gcTime: 30 * 60 * 1000,
+        refetchInterval: 5 * 60 * 1000,
+        refetchOnMount: "always",
+        refetchOnWindowFocus: true,
     });
 };
 
@@ -65,7 +82,10 @@ export const usePlanKpisCache = (ownerId: string | null, enabled: boolean = true
             return res;
         },
         enabled: enabled && !!ownerId,
-        staleTime: 15 * 60 * 1000,
+        staleTime: 60 * 1000,
         gcTime: 30 * 60 * 1000,
+        refetchInterval: 5 * 60 * 1000,
+        refetchOnMount: "always",
+        refetchOnWindowFocus: true,
     });
 };
