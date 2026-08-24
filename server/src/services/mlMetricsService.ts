@@ -391,6 +391,11 @@ export class MLMetricsService {
                 this.getPaymentFinancialDetails(
                     accessToken,
                     missingPaymentIds
+                ),
+                this.inspectOrderBillingDetails(
+                    accessToken,
+                    mlUserId,
+                    Array.from(orderKeys)
                 )
             ]);
 
@@ -465,6 +470,98 @@ export class MLMetricsService {
                 shippingCosts: 0
             };
         }
+    }
+
+    private static async inspectOrderBillingDetails(
+        accessToken: string,
+        mlUserId: string,
+        orderIds: string[]
+    ): Promise<void> {
+        if (orderIds.length === 0) return;
+
+        const endpoint =
+            `${this.BASE_URL}/billing/integration/group/ML/order/details`;
+        const batchSize = 20;
+        let successfulBatches = 0;
+        let failedBatches = 0;
+        let firstResponseLogged = false;
+
+        const describeShape = (
+            value: any,
+            depth = 0
+        ): any => {
+            if (depth > 5) return '[max-depth]';
+            if (Array.isArray(value)) {
+                return {
+                    type: 'array',
+                    length: value.length,
+                    sample: value.length > 0
+                        ? describeShape(value[0], depth + 1)
+                        : null
+                };
+            }
+            if (value && typeof value === 'object') {
+                const result: Record<string, any> = {};
+                for (const [key, child] of Object.entries(value)) {
+                    if (/buyer|email|phone|address|nickname/i.test(key)) {
+                        result[key] = '[redacted]';
+                        continue;
+                    }
+                    result[key] = describeShape(child, depth + 1);
+                }
+                return result;
+            }
+            if (typeof value === 'number') return value;
+            if (typeof value === 'boolean' || value === null) return value;
+            return typeof value;
+        };
+
+        for (let i = 0; i < orderIds.length; i += batchSize) {
+            const batch = orderIds.slice(i, i + batchSize);
+
+            try {
+                const response = await axios.get(endpoint, {
+                    headers: {
+                        'Authorization': `Bearer ${accessToken}`,
+                        'Accept': 'application/json',
+                        'x-version': '2'
+                    },
+                    params: {
+                        order_ids: batch.join(','),
+                        seller_id: mlUserId
+                    },
+                    timeout: 15000
+                });
+
+                successfulBatches += 1;
+
+                if (!firstResponseLogged) {
+                    firstResponseLogged = true;
+                    console.log(
+                        '[MLMetricsAudit] Billing response shape',
+                        JSON.stringify(describeShape(response.data))
+                    );
+                }
+            } catch (error: any) {
+                failedBatches += 1;
+                if (failedBatches === 1) {
+                    console.warn(
+                        '[MLMetricsAudit] Billing endpoint unavailable:',
+                        error.response?.status || error.message,
+                        error.response?.data
+                            ? JSON.stringify(describeShape(error.response.data))
+                            : null
+                    );
+                }
+            }
+        }
+
+        console.log('[MLMetricsAudit] Billing detail coverage', JSON.stringify({
+            requested_orders: orderIds.length,
+            successful_batches: successfulBatches,
+            failed_batches: failedBatches,
+            batch_size: batchSize
+        }));
     }
 
     private static async getPaymentFinancialDetails(
