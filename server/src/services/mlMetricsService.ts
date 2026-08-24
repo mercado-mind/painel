@@ -270,7 +270,6 @@ export class MLMetricsService {
                     cancelledOrders += 1;
                     cancelledRevenue += moneyValue(order.total_amount);
                 }
-
                 if (!validOrderStatuses.has(status)) continue;
 
                 orderRevenue += moneyValue(order.total_amount);

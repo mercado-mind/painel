@@ -84,6 +84,8 @@ export class HotmartWebhookController {
 
         const email = buyer.email.toLowerCase().trim();
         const name = buyer.name || email.split('@')[0];
+        const phone = this.getBuyerPhone(buyer);
+        const now = new Date().toISOString();
 
         try {
             // 1. Verificar se o usuário já existe
@@ -91,14 +93,25 @@ export class HotmartWebhookController {
 
             if (existingUser) {
                 console.log(`[HotmartWebhook] Usuário ${email} já existe. Renovando/Garantindo Role...`);
-                
+
                 await supabase.from("user_roles").upsert({
                     user_id: existingUser.id,
                     role: 'aluno_white_label',
                     user_name: name,
+                    phone,
+                    created_at: now,
                     is_active: true,
-                    updated_at: new Date().toISOString()
-                });
+                    last_status_change_at: now
+                }, { onConflict: 'user_id' });
+
+                await supabase.from("subscriptions").upsert({
+                    user_id: existingUser.id,
+                    tier: 'free',
+                    status: 'active',
+                    customer_name: name,
+                    customer_phone: phone,
+                    updated_at: now
+                }, { onConflict: 'user_id' });
 
                 await logSystemEvent("info", `[Hotmart] Acesso Renovado com Sucesso: ${email}`, { 
                     user_id: existingUser.id, 
@@ -112,9 +125,13 @@ export class HotmartWebhookController {
             // 2. Novo Usuário - Criar no Supabase Auth
             const password = crypto.randomBytes(6).toString("hex");
             const { data: authData, error: authError } = await supabase.auth.admin.createUser({
-                email: email,
-                password: password,
+                email,
+                password,
                 email_confirm: true,
+                user_metadata: {
+                    name,
+                    phone
+                }
             });
 
             if (authError || !authData.user) {
@@ -124,22 +141,29 @@ export class HotmartWebhookController {
 
             const userId = authData.user.id;
 
-            // 3. Inserir Role e Assinatura
-            const { error: roleError } = await supabase.from("user_roles").insert({
+            // 3. Upsert Role e Assinatura (Upsert evita erro se Trigger já criou o perfil)
+            const { error: roleError } = await supabase.from("user_roles").upsert({
                 user_id: userId,
                 role: 'aluno_white_label',
-                user_name: name
-            });
+                user_name: name,
+                phone,
+                created_at: now,
+                is_active: true,
+                last_status_change_at: now
+            }, { onConflict: 'user_id' });
 
-            const { error: subError } = await supabase.from("subscriptions").insert({
+            const { error: subError } = await supabase.from("subscriptions").upsert({
                 user_id: userId,
                 tier: 'free',
-                status: 'active'
-            });
+                status: 'active',
+                customer_name: name,
+                customer_phone: phone,
+                updated_at: now
+            }, { onConflict: 'user_id' });
 
             if (roleError || subError) {
-                await logSystemEvent("error", `[Hotmart] Erro ao criar registros no banco para: ${email}`, { roleError, subError });
-                // Não paramos o fluxo aqui pois o usuário auth já foi criado
+                await logSystemEvent("error", `[Hotmart] Erro ao salvar registros no banco para: ${email}`, { roleError, subError });
+                console.error("[HotmartWebhook] Erro DB:", { roleError, subError });
             }
 
             // 4. Enviar E-mail
@@ -215,5 +239,13 @@ export class HotmartWebhookController {
             if (users.length < perPage) return null;
             page += 1;
         }
+    }
+
+    private getBuyerPhone(buyer: any): string | null {
+        if (buyer.checkout_phone_code && buyer.checkout_phone) {
+            return `${buyer.checkout_phone_code}${buyer.checkout_phone}`;
+        }
+
+        return buyer.checkout_phone || null;
     }
 }

@@ -18,6 +18,7 @@ router.get("/folders", (req, res) => controller.getFolders(req as AuthenticatedR
 // POST /api/clickup/tasks (POST porque o payload de listIds pode ser grande)
 router.post("/tasks", (req, res) => controller.getTasks(req as AuthenticatedRequest, res));
 router.post("/tasks-summary", (req, res) => controller.getTasksSummary(req as AuthenticatedRequest, res));
+router.post("/report-tasks", (req, res) => controller.getReportTasks(req as AuthenticatedRequest, res));
 
 router.post("/create-task", upload.array("files"), (req, res) => controller.createTask(req as AuthenticatedRequest, res));
 router.post("/create-market-research", upload.array("files"), (req, res) => controller.createMarketResearchTask(req as AuthenticatedRequest, res));

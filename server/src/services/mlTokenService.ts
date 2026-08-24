@@ -98,6 +98,17 @@ export class MLTokenService {
     // Mapa para evitar múltiplas renovações simultâneas no MESMO processo
     private static refreshPromises = new Map<string, Promise<string>>();
 
+    private static isPermanentOAuthFailure(error: any): boolean {
+        const status = error?.response?.status;
+        const code = error?.response?.data?.error;
+
+        return (status === 400 || status === 401) && (
+            code === 'invalid_grant' ||
+            code === 'invalid_client' ||
+            code === 'unauthorized_client'
+        );
+    }
+
     /**
      * Renova o token junto ao Mercado Livre e atualiza no banco
      * Implementa um bloqueio local E distribuído (Redis) para evitar múltiplas renovações
@@ -125,12 +136,13 @@ export class MLTokenService {
                     await new Promise(resolve => setTimeout(resolve, 2000));
                     
                     // Rekindling: buscar do banco o que foi renovado pelo outro worker
-                    const { data: freshAccount } = await supabase
+                    const { data: freshAccounts } = await supabase
                         .from('ml_tokens')
                         .select('access_token, ml_user_id')
                         .eq('id', account.id)
-                        .single();
+                        .limit(1);
 
+                    const freshAccount = Array.isArray(freshAccounts) ? freshAccounts[0] : null;
                     if (freshAccount) {
                         try {
                            return decrypt(freshAccount.access_token);
@@ -203,14 +215,20 @@ export class MLTokenService {
                 const axiosError = error as any;
                 const errorDetail = axiosError.response?.data || axiosError.message;
                 console.error("Erro ao renovar token ML:", errorDetail);
+
+                if (!this.isPermanentOAuthFailure(axiosError)) {
+                    console.warn("[MLTokenService] Falha temporaria/infra no refresh. Nao incrementando refresh_fail_count.");
+                    throw error;
+                }
                 
                 // 5. TRATAMENTO DE FALHA E RETENTATIVAS
-                const { data: currentAccount } = await supabase
+                const { data: currentAccounts } = await supabase
                     .from('ml_tokens')
                     .select('refresh_fail_count')
                     .eq('id', account.id)
-                    .single();
+                    .limit(1);
 
+                const currentAccount = Array.isArray(currentAccounts) ? currentAccounts[0] : null;
                 const currentCount = currentAccount?.refresh_fail_count || 0;
                 const nextCount = Math.min(3, currentCount + 1);
 

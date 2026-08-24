@@ -10,6 +10,10 @@ interface ItemPrice {
 }
 
 export class MLPriceService {
+    private static sleep(ms: number) {
+        return new Promise(resolve => setTimeout(resolve, ms));
+    }
+
     private static inferShippingMode(logisticType?: string | null): string | null {
         if (!logisticType) return null;
 
@@ -364,11 +368,12 @@ export class MLPriceService {
         for (const item of items) {
             try {
                 let itemIds: string[] = [];
+                const priceSource = item.price_source === 'ML' ? 'ML' : 'SHEET';
 
                 if (idType === 'SKU') {
                     itemIds = await this.searchItemsBySKU(mlUserId, accessToken, item.id);
                     if (itemIds.length === 0) {
-                        results.push({ id: item.id, success: false, error: 'Item not found with this SKU' });
+                        results.push({ id: item.id, success: false, error: 'Item not found with this SKU', price_source: priceSource });
                         continue;
                     }
                 } else {
@@ -376,10 +381,27 @@ export class MLPriceService {
                 }
 
                 let processedCount = 0;
+                const itemErrors: any[] = [];
+                const pricesByItem: Record<string, number> = {};
                 for (const itemId of itemIds) {
                     try {
+                        let promotionalPrice = Number(item.final_price);
+
+                        if (priceSource === 'ML') {
+                            const currentPrice = await this.getItemPrice(userId, ownerId, itemId);
+                            if (!currentPrice.price || currentPrice.price <= 0) {
+                                throw new Error(`Preco atual do ML nao encontrado para ${itemId}`);
+                            }
+                            promotionalPrice = Number(currentPrice.price);
+                            pricesByItem[itemId] = promotionalPrice;
+                        }
+
+                        if (!Number.isFinite(promotionalPrice) || promotionalPrice <= 0) {
+                            throw new Error(`Preco de venda invalido para ${itemId}`);
+                        }
+
                         // 1. Calcular precificação completa (apenas cálculo)
-                        const calculated = await this.calculatePricing(userId, ownerId, itemId, item.final_price, item.cost_price, item.extra_cost || 0);
+                        const calculated = await this.calculatePricing(userId, ownerId, itemId, promotionalPrice, item.cost_price, item.extra_cost || 0);
 
                         // 2. Salvar no Banco EXPLICITAMENTE aqui no processamento em massa
                         const { error: upsertError } = await supabase
@@ -405,16 +427,34 @@ export class MLPriceService {
 
                         if (!upsertError) {
                             processedCount++;
-                            console.log(`[MLPriceService] 💾 Item ${itemId} salvo em massa com sucesso.`);
+                            console.log(`[MLPriceService] Item ${itemId} salvo em massa com sucesso.`);
                         } else {
-                            console.error(`[MLPriceService] ❌ Erro ao salvar item ${itemId}:`, upsertError.message);
+                            console.error(`[MLPriceService] Erro ao salvar item ${itemId}:`, upsertError.message);
+                            itemErrors.push({ item_id: itemId, error: upsertError.message });
                         }
-                    } catch (calcErr) {
+                    } catch (calcErr: any) {
                         console.error(`[MLPriceService] Error calculating pricing for item ${itemId}:`, calcErr);
+                        itemErrors.push({
+                            item_id: itemId,
+                            error: calcErr?.message || "Erro ao calcular precificacao"
+                        });
+                    } finally {
+                        await this.sleep(350);
                     }
                 }
 
-                results.push({ id: item.id, item_ids: itemIds, success: true, processed_count: processedCount });
+                results.push({
+                    id: item.id,
+                    item_ids: itemIds,
+                    success: processedCount > 0,
+                    processed_count: processedCount,
+                    price_source: priceSource,
+                    prices_by_item: pricesByItem,
+                    errors: itemErrors,
+                    error: processedCount === 0 && itemErrors.length > 0
+                        ? itemErrors.map(e => `${e.item_id}: ${e.error}`).join("; ")
+                        : undefined
+                });
             } catch (err: any) {
                 console.error(`[MLPriceService] Error processing item ${item.id}:`, err);
                 results.push({ id: item.id, success: false, error: err.message });

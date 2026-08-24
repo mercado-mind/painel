@@ -1,9 +1,11 @@
 import crypto from "crypto";
 
 export type ClientPlanType = "market_research" | "management" | "advertising";
+export type ClientContractType = "d0" | "monthly";
 
 export interface ClientOnboardingTokenPayload {
     planType: ClientPlanType;
+    contractType: ClientContractType;
     issuedBy: string;
     issuedAt: number;
     expiresAt: number;
@@ -28,10 +30,11 @@ function sign(encodedPayload: string) {
     return crypto.createHmac("sha256", getTokenSecret()).update(encodedPayload).digest("base64url");
 }
 
-export function createClientOnboardingToken(planType: ClientPlanType, issuedBy: string) {
+export function createClientOnboardingToken(planType: ClientPlanType, contractType: ClientContractType, issuedBy: string) {
     const issuedAt = Math.floor(Date.now() / 1000);
     const payload: ClientOnboardingTokenPayload = {
         planType,
+        contractType,
         issuedBy,
         issuedAt,
         expiresAt: issuedAt + TOKEN_LIFETIME_SECONDS,
@@ -73,6 +76,9 @@ export function verifyClientOnboardingToken(token: string): ClientOnboardingToke
     }
     if (!["market_research", "management", "advertising"].includes(payload.planType)) {
         throw new Error("Plano de cadastro inválido");
+    }
+    if (!["d0", "monthly"].includes(payload.contractType)) {
+        throw new Error("Tipo de contrato inválido");
     }
     return payload;
 }

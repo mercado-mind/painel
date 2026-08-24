@@ -30,16 +30,19 @@ export default function Login() {
     const loadPublicStats = async () => {
       try {
         const apiUrl = API_BASE_URL;
-        const response = await fetch(`${apiUrl}/api/auth/public-stats`);
+        const response = await fetch(`${apiUrl}/api/auth/public-stats`, { cache: "no-store" });
         if (response.ok) {
           const data = await response.json();
-          if (typeof data.totalListings === "number") setRegisteredListings(data.totalListings);
+          if (typeof data.totalListings === "number") {
+            setRegisteredListings(data.totalListings);
+          }
         }
       } catch (error) {
-        console.error("Erro ao carregar estatisticas publicas:", error);
+        console.error("Erro ao carregar estatísticas públicas:", error);
       }
     };
-    loadPublicStats();
+
+    void loadPublicStats();
 
     const checkAuth = async () => {
       const sessionStr = localStorage.getItem('mm_session');
@@ -408,7 +411,11 @@ export default function Login() {
             </div>
 
             <div className="auth-social-proof">
-              <span className="auth-social-text">{registeredListings !== null ? `+${registeredListings.toLocaleString("pt-BR")} anúncios já cadastrados` : "Carregando anúncios cadastrados..."}</span>
+              <span className="auth-social-text">
+                {registeredListings !== null
+                  ? `+${registeredListings.toLocaleString("pt-BR")} anúncios já cadastrados`
+                  : "Carregando anúncios cadastrados..."}
+              </span>
             </div>
           </div>
         </div>

@@ -223,12 +223,12 @@ export default function ClienteOverview() {
     return (
         <>
             {/* Pop-up obrigatório de onboarding restrito exclusivamente à Visão Geral com 5s de delay */}
-            <OnboardingQualificationModal 
-                isOpen={needsOnboarding && showOnboardingDelayed} 
+            <OnboardingQualificationModal
+                isOpen={needsOnboarding && showOnboardingDelayed}
                 onComplete={async () => {
                     await refreshAuth();
                     setShowOnboardingDelayed(false);
-                }} 
+                }}
             />
 
             <div className="flex-1 flex flex-col">

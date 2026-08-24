@@ -230,11 +230,16 @@ export class AuthController {
                 console.warn(`[GetMe] No roleData found in user_roles for user: ${userId}`);
             }
 
-            const { data: onboardingData } = await (supabase
+            const { data: onboardingData, error: onboardingError } = await (supabase
                 .from('user_roles') as any)
                 .select('onboarding_completed, onboarding_answers')
                 .eq('user_id', userId)
                 .maybeSingle();
+
+            if (onboardingError) {
+                console.error("[GetMe] Error fetching onboarding:", onboardingError);
+                return res.status(500).json({ error: "Erro ao buscar onboarding do usuário" });
+            }
 
             // Buscar o plano operacional do cliente em ml_tokens.
             // Contas antigas podem estar vinculadas pelo próprio user_id ou por linked_owner_id.
@@ -257,7 +262,6 @@ export class AuthController {
             }
 
             const planData = planRows?.find((row: any) => row.owner_id === userId) || planRows?.[0] || null;
-
             // Buscar tier da tabela subscriptions
             const { data: subData } = await (supabase as any)
                 .from("subscriptions")
@@ -313,16 +317,18 @@ export class AuthController {
 
     // GET /api/auth/public-stats
     async getPublicStats(_req: Request, res: Response) {
+        res.setHeader("Cache-Control", "no-store, max-age=0");
         try {
             const { count, error } = await supabase
                 .from('ml_listings')
                 .select('id', { count: 'exact', head: true });
 
             if (error) throw error;
-            return res.json({ totalListings: count ?? 2000 });
+
+            return res.json({ totalListings: count ?? 0 });
         } catch (error: any) {
             console.error("Public Stats Error:", error);
-            return res.json({ totalListings: 2000 });
+            return res.status(503).json({ error: "Não foi possível carregar o total de anúncios" });
         }
     }
 
@@ -473,28 +479,42 @@ export class AuthController {
     // PUT /api/auth/onboarding
     async saveOnboarding(req: AuthenticatedRequest, res: Response) {
         try {
-            const answers = (req as any).body?.answers;
+            const userId = req.user?.id;
+            const answers = req.body?.answers;
             const requiredKeys = ['business', 'monthly_revenue', 'goal', 'experience'];
-            if (!answers || typeof answers !== 'object' || Array.isArray(answers) || requiredKeys.some((key) => typeof answers[key] !== 'string' || !answers[key].trim())) {
+
+            if (!userId) {
+                return res.status(401).json({ error: "Não autenticado" });
+            }
+
+            if (!answers || typeof answers !== 'object' || Array.isArray(answers) ||
+                requiredKeys.some((key) => typeof answers[key] !== 'string' || !answers[key].trim())) {
                 return res.status(400).json({ error: "Todas as perguntas devem ser respondidas" });
             }
 
             const { error } = await supabase
                 .from('user_roles')
-                .update({ onboarding_completed: true, onboarding_answers: answers })
-                .eq('user_id', req.user?.id);
+                .update({
+                    onboarding_completed: true,
+                    onboarding_answers: answers,
+                    updated_at: new Date().toISOString()
+                })
+                .eq('user_id', userId);
 
-            if (error) {
-                if (error.code !== '42703' && !error.message?.includes('onboarding_')) throw error;
+            if (error && error.code !== '42703' && !error.message?.includes('onboarding_')) {
+                throw error;
             }
 
-            await supabase.auth.admin.updateUserById(req.user?.id || '', {
+            const { error: metadataError } = await supabase.auth.admin.updateUserById(userId, {
                 user_metadata: { onboarding_required: false }
             });
+
+            if (metadataError) throw metadataError;
+
             return res.json({ success: true, onboarding_completed: true });
         } catch (error: any) {
             console.error("Onboarding Error:", error);
-            return res.status(500).json({ error: "Nao foi possivel salvar o onboarding" });
+            return res.status(500).json({ error: "Não foi possível salvar o onboarding" });
         }
     }
 
@@ -540,11 +560,15 @@ export class AuthController {
                 console.warn(`[Login] No role record found for user ${email}`);
             }
 
-            const { data: onboardingData } = await (supabase
+            const { data: onboardingData, error: onboardingError } = await (supabase
                 .from('user_roles') as any)
                 .select('onboarding_completed, onboarding_answers')
                 .eq('user_id', data.user.id)
                 .maybeSingle();
+
+            if (onboardingError) {
+                console.error("[Login] Error fetching onboarding:", onboardingError);
+            }
 
             const onboardingCompleted = onboardingData?.onboarding_completed ?? (data.user.user_metadata?.onboarding_required === true ? false : true);
 
@@ -615,56 +639,33 @@ export class AuthController {
     // POST /api/auth/forgot-password
     async forgotPassword(req: Request, res: Response) {
         try {
-            const { email } = req.body;
+            const email = typeof req.body.email === "string"
+                ? req.body.email.trim().toLowerCase()
+                : "";
 
             if (!email) {
                 return res.status(400).json({ error: "Email é obrigatório" });
             }
 
-            console.log("🔍 Verificando se o email existe:", email);
+            const frontendUrl = (process.env.FRONTEND_URL || "https://painel.mercadomind.com.br")
+                .replace(/\/$/, "");
 
-            // Primeiro, verificar se o usuário existe
-            const { data: users, error: listError } = await supabase.auth.admin.listUsers();
-
-            if (listError) {
-                console.error("❌ Erro ao listar usuários:", listError);
-                return res.status(500).json({ error: "Erro ao verificar email" });
-            }
-
-            const userExists = (users.users as any[]).find(u => u.email === email);
-
-            if (!userExists) {
-                console.log("⚠️ Email não encontrado no banco:", email);
-                // Por segurança, não informar ao usuário que o email não existe
-                return res.json({ message: "Se o email existir, um link de recuperação será enviado" });
-            }
-
-            console.log("✅ Email encontrado, enviando link de recuperação...");
-
-            const frontendUrl = process.env.FRONTEND_URL || "http://localhost:8080";
-
-            const { data, error } = await supabaseAnon.auth.resetPasswordForEmail(email, {
+            const { error } = await supabaseAnon.auth.resetPasswordForEmail(email, {
                 redirectTo: `${frontendUrl}/reset-password`,
             });
 
             if (error) {
-                console.error("❌ Erro ao enviar email de recuperação:", error.message, error);
-                return res.status(400).json({ error: error.message });
+                console.error("[ForgotPassword] Erro ao solicitar recuperação:", error.message);
+                return res.status(400).json({ error: "Não foi possível enviar o email de recuperação" });
             }
 
-            console.log("📧 Resposta do Supabase:", data);
-            console.log("✅ Email de recuperação processado com sucesso");
-
+            // A resposta é intencionalmente genérica para não revelar quais emails estão cadastrados.
             return res.json({
-                message: "Email de recuperação enviado com sucesso",
-                debug: process.env.NODE_ENV === 'development' ? {
-                    note: "Em desenvolvimento, verifique o painel do Supabase > Authentication > Email Templates",
-                    email: email
-                } : undefined
+                message: "Se o email existir, um link de recuperação será enviado",
             });
         } catch (error: any) {
-            console.error("❌ Erro no forgot password:", error);
-            res.status(500).json({ error: "Internal Server Error" });
+            console.error("[ForgotPassword] Erro interno:", error);
+            return res.status(500).json({ error: "Erro interno ao solicitar recuperação de senha" });
         }
     }
 
@@ -674,15 +675,18 @@ export class AuthController {
             const { password } = req.body;
             const authHeader = req.headers.authorization;
 
-            if (!password) {
-                return res.status(400).json({ error: "Nova senha é obrigatória" });
+            if (typeof password !== "string" || password.length < 6) {
+                return res.status(400).json({ error: "A nova senha deve ter no mínimo 6 caracteres" });
             }
 
-            if (!authHeader) {
+            if (!authHeader?.startsWith("Bearer ")) {
                 return res.status(401).json({ error: "Token de autenticação não fornecido" });
             }
 
-            const token = authHeader.replace('Bearer ', '');
+            const token = authHeader.slice(7).trim();
+            if (!token) {
+                return res.status(401).json({ error: "Token de autenticação inválido" });
+            }
 
             console.log('🔐 Resetando senha usando token de sessão...');
 

@@ -108,7 +108,8 @@ export default function Admin() {
           phone: u.phone || u.whatsapp || "---",
           is_active: u.is_active !== false,
           created_at: u.created_at,
-          tier: u.tier || 'free'
+          tier: u.tier || 'free',
+          onboarding_answers: u.onboarding_answers || null
         }));
         setUsers(formattedUsers);
         localStorage.setItem("admin_users_list", JSON.stringify(formattedUsers));
@@ -260,12 +261,16 @@ export default function Admin() {
       <Card className="shadow-sm border-slate-200/60 overflow-hidden">
         <CardContent className="p-0 bg-white">
           <div className="overflow-x-auto text-[13px]">
-            <table className="w-full">
+            <table className="w-full min-w-[1650px]">
               <thead>
                 <tr className="border-b bg-slate-50 text-slate-500 text-[11px] uppercase tracking-wider">
                   <th className="px-6 py-4 text-left font-bold">Usuário</th>
                   <th className="px-6 py-4 text-left font-bold">Cargo</th>
                   <th className="px-6 py-4 text-left font-bold">Plano</th>
+                  <th className="px-6 py-4 text-left font-bold">Nicho</th>
+                  <th className="px-6 py-4 text-left font-bold">Faturamento</th>
+                  <th className="px-6 py-4 text-left font-bold">Objetivo</th>
+                  <th className="px-6 py-4 text-left font-bold">Tráfego Pago</th>
                   <th className="px-6 py-4 text-left font-bold">Status</th>
                   <th className="px-6 py-4 text-right font-bold w-20">Ações</th>
                 </tr>
@@ -273,7 +278,7 @@ export default function Admin() {
               <tbody className="divide-y divide-slate-100">
                 {loading ? (
                   <tr>
-                    <td colSpan={5} className="p-20 text-center">
+                    <td colSpan={9} className="p-20 text-center">
                       <div className="flex flex-col items-center gap-3 opacity-30">
                         <Loader2 className="animate-spin h-8 w-8 text-primary" />
                         <span className="text-xs font-bold uppercase">Carregando Usuários...</span>
@@ -282,7 +287,7 @@ export default function Admin() {
                   </tr>
                 ) : filteredUsers.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="p-20 text-center text-slate-400 italic">
+                    <td colSpan={9} className="p-20 text-center text-slate-400 italic">
                       Nenhum usuário encontrado na base de dados.
                     </td>
                   </tr>
@@ -304,6 +309,18 @@ export default function Admin() {
                     </td>
                     <td className="px-6 py-4">{getRoleBadge(user.role)}</td>
                     <td className="px-6 py-4">{getTierBadge(user.tier)}</td>
+                    <td className="px-6 py-4 max-w-[190px] text-xs text-slate-600 whitespace-normal break-words">
+                      {user.onboarding_answers?.business || '--'}
+                    </td>
+                    <td className="px-6 py-4 max-w-[190px] text-xs text-slate-600 whitespace-normal">
+                      {user.onboarding_answers?.monthly_revenue || user.onboarding_answers?.monthly_ads || '--'}
+                    </td>
+                    <td className="px-6 py-4 max-w-[230px] text-xs text-slate-600 whitespace-normal break-words">
+                      {user.onboarding_answers?.goal || '--'}
+                    </td>
+                    <td className="px-6 py-4 max-w-[170px] text-xs text-slate-600 whitespace-normal">
+                      {user.onboarding_answers?.experience || '--'}
+                    </td>
                     <td className="px-6 py-4">
                       <div className="flex items-center gap-2">
                         <div className={`h-2 w-2 rounded-full ${user.is_active ? 'bg-emerald-500 animate-pulse' : 'bg-red-400'}`} />

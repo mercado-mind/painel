@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -45,8 +45,13 @@ export default function ForgotPassword() {
         const handleResize = () => {
             setIsMobile(window.innerWidth < 1024);
         };
+        const loaderFallback = window.setTimeout(() => setGifLoaded(true), 8000);
+
         window.addEventListener('resize', handleResize);
-        return () => window.removeEventListener('resize', handleResize);
+        return () => {
+            window.removeEventListener('resize', handleResize);
+            window.clearTimeout(loaderFallback);
+        };
     }, []);
 
     return (
@@ -74,6 +79,8 @@ export default function ForgotPassword() {
                             muted
                             loop
                             playsInline
+                            onCanPlayThrough={() => setGifLoaded(true)}
+                            onError={() => setGifLoaded(true)}
                             className="auth-gif w-full h-full object-contain object-bottom"
                         >
                             <source src="https://mercadomind.com.br/tela-de-login/tela-login-mob.mp4" type="video/mp4" />
@@ -85,6 +92,7 @@ export default function ForgotPassword() {
                             loop
                             playsInline
                             onCanPlayThrough={() => setGifLoaded(true)}
+                            onError={() => setGifLoaded(true)}
                             className="auth-gif w-full h-full object-cover"
                         >
                             <source src="https://mercadomind.com.br/tela-de-login/tela-login.mp4" type="video/mp4" />
@@ -101,7 +109,6 @@ export default function ForgotPassword() {
                                     <CheckCircle2 className="h-12 w-12" style={{ color: '#0E2C49' }} />
                                 </div>
                                 <div className="auth-card-header" style={{ textAlign: 'center' }}>
-                                    <h1 className="auth-title">E-mail Enviado!</h1>
                                     <h1 className="auth-title">E-mail Enviado!</h1>
                                     <p className="auth-subtitle">
                                         Enviamos as instruções para:<br />

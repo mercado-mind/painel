@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -95,6 +95,7 @@ interface AnunciosPromocoesProps {
   selectedOwnerId: string;
   onRefresh: (sync?: boolean) => Promise<any>;
   pricingData: Record<string, PricingInfo>;
+  averageProfitMargin?: number | null;
   role?: string;
   onDuplicate?: (item: ListingItem) => void;
 }
@@ -104,6 +105,7 @@ export function AnunciosPromocoes({
   selectedOwnerId,
   onRefresh,
   pricingData,
+  averageProfitMargin,
   role,
   onDuplicate
 }: AnunciosPromocoesProps) {
@@ -145,6 +147,16 @@ export function AnunciosPromocoes({
   const [isSyncing, setIsSyncing] = useState(false);
   const { selectedMLUserId } = useAccountSelection();
   const { data: syncStatus } = useSyncStatus(selectedOwnerId, selectedMLUserId, true);
+  const pricingDataAverageProfitMargin = useMemo(() => {
+    const margins = Object.values(pricingData || {})
+      .map((item) => Number(item?.profit_margin))
+      .filter((margin) => Number.isFinite(margin));
+
+    return margins.length > 0
+      ? margins.reduce((total, margin) => total + margin, 0) / margins.length
+      : null;
+  }, [pricingData]);
+  const resolvedAverageProfitMargin = averageProfitMargin ?? pricingDataAverageProfitMargin;
   const isCurrentlySyncing = isSyncing || syncStatus?.status === 'syncing';
 
   const handleManualSync = async () => {
@@ -642,6 +654,21 @@ export function AnunciosPromocoes({
             )}
           </div>
         </div>
+
+        {role === "funcionario" && (
+          <div className="px-5 py-2 flex flex-col justify-center min-w-[150px] border-r border-slate-100">
+            <span className="text-[10px] uppercase font-black text-slate-400 tracking-widest mb-0.5">Margem Média</span>
+            <span className={`text-2xl font-black leading-none ${
+              resolvedAverageProfitMargin == null
+                ? "text-slate-400"
+                : resolvedAverageProfitMargin >= 0
+                  ? "text-emerald-600"
+                  : "text-red-600"
+            }`}>
+              {resolvedAverageProfitMargin == null ? "-" : `${resolvedAverageProfitMargin.toFixed(1)}%`}
+            </span>
+          </div>
+        )}
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>

@@ -3,6 +3,7 @@ CREATE TABLE IF NOT EXISTS pricing_import_jobs (
   owner_id UUID NOT NULL,
   user_id UUID,
   id_type TEXT NOT NULL CHECK (id_type IN ('SKU', 'ITEM_ID')),
+  price_source TEXT NOT NULL DEFAULT 'SHEET' CHECK (price_source IN ('SHEET', 'ML')),
   status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'processing', 'completed', 'completed_with_errors', 'failed')),
   total_rows INTEGER NOT NULL DEFAULT 0,
   valid_rows INTEGER NOT NULL DEFAULT 0,

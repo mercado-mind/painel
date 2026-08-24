@@ -62,6 +62,11 @@ export interface HealthData {
     experienceSummary: string;
 }
 
+type RobotAccountContext = {
+    account: any;
+    userRole: any;
+};
+
 export class MLRobotService {
     // Variáveis de qualidade que o usuário deseja monitorar
     private static readonly QUALITY_KEYS = [
@@ -151,14 +156,21 @@ export class MLRobotService {
             throw error;
         }
 
-        // Buscar roles e status de atividade de todos os owners
         const ownerIds = (accounts || []).map(a => a.owner_id).filter(Boolean);
-        const { data: userRoles } = await supabase
+        const { data: directRoles } = await supabase
             .from('user_roles')
             .select('user_id, role, is_active')
             .in('user_id', ownerIds);
 
-        const roleMap = new Map((userRoles || []).map((r: any) => [r.user_id, r]));
+        const { data: linkedRoles } = await supabase
+            .from('user_roles')
+            .select('linked_owner_id, role, is_active')
+            .in('linked_owner_id', ownerIds);
+
+        const roleMap = new Map((directRoles || []).map((r: any) => [r.user_id, r]));
+        (linkedRoles || []).forEach((r: any) => {
+            if (!roleMap.has(r.linked_owner_id)) roleMap.set(r.linked_owner_id, r);
+        });
 
         const results: RobotScanResult[] = [];
 
@@ -181,7 +193,7 @@ export class MLRobotService {
                 await new Promise(resolve => setTimeout(resolve, 1000));
 
                 // Determinar se é Gestão: role = 'cliente' + plano = 'Gestão'
-                const isGestao = userRole.role === 'cliente' && account.plano === 'Gestão';
+                const isGestao = MLRobotService.shouldCreateClickUpTasks(account, userRole);
 
                 const clientResult = await MLRobotService.scanSingleClient(
                     account.owner_id,
@@ -234,6 +246,12 @@ export class MLRobotService {
 
         try {
             console.log(`[ROBOT] 🛡️ Iniciando Auditoria Geral para ${ownerId}`);
+            const { account, userRole } = await this.getAccountContext(ownerId);
+            if (!this.isProcessableAccount(account, userRole)) {
+                console.log(`[ROBOT] Pulando ${ownerId}: conta sem role ativo ou robô desativado.`);
+                return;
+            }
+
             const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken("", ownerId);
             const result = this.createEmptyResult(ownerId, mlUserId);
 
@@ -407,10 +425,7 @@ export class MLRobotService {
             result.fullInventory.status = 'error';
         }
 
-        const { account, userRole } = await this.getAccountContext(ownerId);
-        if (userRole?.is_active === false) return;
-
-        const isGestao = userRole?.role === 'cliente' && account?.plano === 'Gestão';
+        const isGestao = this.shouldCreateClickUpTasks(account, userRole);
         const targetListId = isGestao ? await this.getGeraisListId(account?.list_id) : null;
 
         console.log(`[ROBOT] 👤 Contexto: ${isGestao ? 'GESTÃO' : 'SAAS'} | Lista: ${targetListId || 'N/A'}`);
@@ -429,11 +444,17 @@ export class MLRobotService {
             
             if (allItemIds.length > 0) {
                 const batchSize = 50;
+                const today = new Date().toISOString().split('T')[0];
                 for (let i = 0; i < allItemIds.length; i += batchSize) {
                     const batch = allItemIds.slice(i, i + batchSize);
                     await getPerformanceBatchQueue().add(`perf-${ownerId}-${i}`, {
                         ownerId,
                         itemIds: batch
+                    }, {
+                        jobId: `perf-${ownerId}-${today}-${i}`,
+                        attempts: 5,
+                        backoff: { type: 'fixed', delay: 30000 },
+                        delay: 30000,
                     });
                 }
                 console.log(`[CLIENT_SCAN] ${allItemIds.length} anúncios enfileirados em lotes para ${ownerId}.`);
@@ -447,6 +468,12 @@ export class MLRobotService {
     }
 
     static async checkPricingDivergence(ownerId: string): Promise<void> {
+        const { account, userRole } = await this.getAccountContext(ownerId);
+        if (!this.isProcessableAccount(account, userRole)) {
+            console.log(`[RobotPricing] Pulando ${ownerId}: conta sem role ativo ou robô desativado.`);
+            return;
+        }
+
         const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken("", ownerId);
         const result = this.createEmptyResult(ownerId, mlUserId);
 
@@ -470,7 +497,7 @@ export class MLRobotService {
                             );
                             const prices = priceResponse.data?.prices
                                 ?.map((pr: any) => pr.amount)
-                                .filter((amount: number) => typeof amount === 'number' && amount > 0) || [];
+                                ?.filter((amount: number) => typeof amount === 'number' && amount > 0) || [];
                             const currentBestPrice = prices.length > 0 ? Math.min(...prices) : null;
                             return { itemId: p.item_id, dbPrice: p.final_price, mlPrice: currentBestPrice };
                         } catch (e) { return null; }
@@ -486,9 +513,7 @@ export class MLRobotService {
                 result.pricingCheck.data = priceDivergences;
             }
 
-            const { account, userRole } = await this.getAccountContext(ownerId);
-            if (userRole?.is_active === false) return;
-            const isGestao = userRole?.role === 'cliente' && account?.plano === 'Gestão';
+            const isGestao = this.shouldCreateClickUpTasks(account, userRole);
             const targetListId = isGestao ? await this.getGeraisListId(account?.list_id) : null;
 
             await MLRobotService.processRobotLogic(result, targetListId, isGestao || false);
@@ -502,20 +527,19 @@ export class MLRobotService {
         const lockAcquired = await LockService.acquire(lockKey, 300);
         
         if (!lockAcquired) {
-            console.log(`[ROBOT] ⏳ Re-enfileirando lote de ${ownerId}: Outro processo em andamento.`);
-            await getPerformanceBatchQueue().add(`retry-batch-${ownerId}-${Date.now()}`, { ownerId, itemIds }, { 
-                delay: 15000,
-                attempts: 5,
-                backoff: { type: 'fixed', delay: 30000 }
-            });
-            return;
+            console.log(`[ROBOT] Lote de performance aguardando retry para ${ownerId}: outro processo em andamento.`);
+            throw new Error(`Cliente ${ownerId} ocupado; retry via BullMQ.`);
         }
 
         try {
+            const { account, userRole } = await this.getAccountContext(ownerId);
+            if (!this.isProcessableAccount(account, userRole)) {
+                console.log(`[RobotPerformance] Pulando ${ownerId}: conta sem role ativo ou robô desativado.`);
+                return;
+            }
+
             const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken("", ownerId);
             const result = this.createEmptyResult(ownerId, mlUserId);
-        
-            const { account, userRole } = await this.getAccountContext(ownerId);
             const thresholds = {
                 health: account?.health_threshold ?? 60,
                 experience: account?.experience_threshold ?? 100
@@ -604,8 +628,7 @@ export class MLRobotService {
             if (healthCacheItems.length > 0) await MLRobotService.updateHealthCache(ownerId, healthCacheItems);
             result.quality.data = qualityIssues;
 
-            if (userRole?.is_active === false) return;
-            const isGestao = userRole?.role === 'cliente' && account?.plano === 'Gestão';
+            const isGestao = this.shouldCreateClickUpTasks(account, userRole);
             const targetListId = isGestao ? await this.getGeraisListId(account?.list_id) : null;
 
             console.log(`[ROBOT] 📊 ${ownerId}: Lote finalizado. ${qualityIssues.length} problemas de qualidade e ${result.purchaseExperience.data.length} de experiência encontrados.`);
@@ -615,10 +638,33 @@ export class MLRobotService {
         }
     }
 
-    private static async getAccountContext(ownerId: string) {
-        const { data: account } = await supabase.from('ml_tokens').select('list_id, plano, health_threshold, experience_threshold').eq('owner_id', ownerId).single();
-        const { data: userRole } = await supabase.from('user_roles').select('role, is_active').eq('user_id', ownerId).single();
+    private static async getAccountContext(ownerId: string): Promise<RobotAccountContext> {
+        const { data: account } = await supabase
+            .from('ml_tokens')
+            .select('list_id, plano, health_threshold, experience_threshold, ml_user_id, is_robot_active')
+            .eq('owner_id', ownerId)
+            .single();
+
+        const { data: roles } = await supabase
+            .from('user_roles')
+            .select('user_id, linked_owner_id, role, is_active')
+            .or(`user_id.eq.${ownerId},linked_owner_id.eq.${ownerId}`);
+
+        const userRole = (roles || []).find((role: any) => role.user_id === ownerId)
+            || (roles || []).find((role: any) => role.linked_owner_id === ownerId)
+            || null;
+
         return { account, userRole };
+    }
+
+    private static isProcessableAccount(account: any, userRole: any): boolean {
+        return Boolean(account && account.is_robot_active !== false && userRole && userRole.is_active === true);
+    }
+
+    private static shouldCreateClickUpTasks(account: any, userRole: any): boolean {
+        return this.isProcessableAccount(account, userRole)
+            && userRole?.role === 'cliente'
+            && account?.plano === 'Gestão';
     }
 
     private static async getGeraisListId(listId: string | undefined | null): Promise<string | null> {
@@ -636,6 +682,12 @@ export class MLRobotService {
         listId?: string | null,
         thresholds: { health: number, experience: number } = { health: 60, experience: 100 }
     ): Promise<RobotScanResult> {
+        const context = await this.getAccountContext(ownerId);
+        if (!this.isProcessableAccount(context.account, context.userRole)) {
+            console.log(`[Robot] Pulando ${ownerId}: conta sem role ativo ou robô desativado.`);
+            return this.createEmptyResult(ownerId, context.account?.ml_user_id || "");
+        }
+
         const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken("", ownerId);
 
         const result: RobotScanResult = {
@@ -963,7 +1015,7 @@ export class MLRobotService {
                             // Pegar o menor preço ativo (incluindo promoções reais que o usuário vê)
                             const prices = priceResponse.data?.prices
                                 ?.map((pr: any) => pr.amount)
-                                .filter((amount: number) => typeof amount === 'number' && amount > 0) || [];
+                                ?.filter((amount: number) => typeof amount === 'number' && amount > 0) || [];
 
                             const currentBestPrice = prices.length > 0 ? Math.min(...prices) : null;
 
@@ -1003,25 +1055,15 @@ export class MLRobotService {
 
             if (resolvedIsGestao === undefined) {
                 // Buscar informações para determinar se é Gestão
-                const { data: account } = await supabase
-                    .from('ml_tokens')
-                    .select('list_id, plano')
-                    .eq('owner_id', ownerId)
-                    .single();
-
-                const { data: userRole } = await supabase
-                    .from('user_roles')
-                    .select('role, is_active')
-                    .eq('user_id', ownerId)
-                    .single();
+                const { account, userRole } = await this.getAccountContext(ownerId);
 
                 // Não processar se usuário inativo
-                if (userRole?.is_active === false) {
+                if (!this.isProcessableAccount(account, userRole)) {
                     console.log(`[Robot] Pulando processamento de ${ownerId}: Usuário inativo.`);
                     return result;
                 }
 
-                resolvedIsGestao = userRole?.role === 'cliente' && account?.plano === 'Gestão';
+                resolvedIsGestao = this.shouldCreateClickUpTasks(account, userRole);
                 resolvedListId = account?.list_id || null;
             }
 
@@ -1085,13 +1127,13 @@ export class MLRobotService {
 
     static async processRobotLogic(result: RobotScanResult, listId: string | null, isGestao: boolean): Promise<void> {
         const { ownerId, mlUserId } = result;
-        const CAUA_ID = 106049124;
+        const VITOR_ID = 118082437;
 
         // 1. Catálogo
         if (result.catalog.status === 'success' && result.catalog.data?.items?.length > 0) {
             const desc = "Item elegível para catálogo. Verifique as condições para migrar e ganhar exposição.";
             const descMap = new Map<string, string>(result.catalog.data.items.map((id: string) => [id, desc]));
-            await MLRobotService.handleErrorGroup(ownerId, mlUserId, listId, 'CATALOG_ELIGIBILITY', 'Elegíveis para catálogo', result.catalog.data.items, CAUA_ID, isGestao, descMap);
+            await MLRobotService.handleErrorGroup(ownerId, mlUserId, listId, 'CATALOG_ELIGIBILITY', 'Elegíveis para catálogo', result.catalog.data.items, VITOR_ID, isGestao, descMap);
         }
 
         // 2. Moderações
@@ -1099,7 +1141,7 @@ export class MLRobotService {
             const moderatedIds = result.moderations.data.details.map((d: any) => d.itemId);
             const desc = "O anúncio sofreu uma moderação ou foi pausado. Verifique os motivos no Mercado Livre e corrija.";
             const descMap = new Map<string, string>(moderatedIds.map((id: string) => [id, desc]));
-            await MLRobotService.handleErrorGroup(ownerId, mlUserId, listId, 'MODERATION', 'Moderações/Pausados', moderatedIds, CAUA_ID, isGestao, descMap);
+            await MLRobotService.handleErrorGroup(ownerId, mlUserId, listId, 'MODERATION', 'Moderações/Pausados', moderatedIds, VITOR_ID, isGestao, descMap);
         }
 
         // 3. Competição (Preço a ganhar)
@@ -1120,7 +1162,7 @@ export class MLRobotService {
                     descMap.set(r.itemId, `O anúncio está perdendo no catálogo.\nPreço Atual: R$ ${currentPrice}\nPreço para Ganhar: R$ ${priceToWin}\nVerifique e ajuste o preço para recuperar a primeira posição.`);
                 });
 
-                await MLRobotService.handleErrorGroup(ownerId, mlUserId, listId, 'COMPETITION', 'Perdendo no catálogo', losingIds, CAUA_ID, isGestao, descMap);
+                await MLRobotService.handleErrorGroup(ownerId, mlUserId, listId, 'COMPETITION', 'Perdendo no catálogo', losingIds, VITOR_ID, isGestao, descMap);
             }
         }
 
@@ -1159,7 +1201,7 @@ export class MLRobotService {
                         `QUALITY_${key}`,
                         group.name,
                         uniqueItemIds,
-                        CAUA_ID,
+                        VITOR_ID,
                         isGestao,
                         descriptionsMap
                     );
@@ -1190,7 +1232,7 @@ export class MLRobotService {
                 'INCORRECT_CATEGORY',
                 'Categorias Divergentes',
                 itemIds,
-                CAUA_ID,
+                VITOR_ID,
                 isGestao,
                 descMap
             );
@@ -1219,7 +1261,7 @@ export class MLRobotService {
                 'FULL_INVENTORY_LOW_HEALTH',
                 'Estoque Parado no FULL',
                 itemIds,
-                CAUA_ID,
+                VITOR_ID,
                 isGestao,
                 descMap
             );
@@ -1246,7 +1288,7 @@ export class MLRobotService {
                 'PRICE_DIVERGENCE',
                 'Preço Divergente do Calculado',
                 itemIds,
-                CAUA_ID,
+                VITOR_ID,
                 isGestao,
                 descMap
             );
@@ -1275,7 +1317,7 @@ export class MLRobotService {
                 'PURCHASE_EXPERIENCE_ISSUE',
                 'Problemas de Experiência de Compra',
                 itemIds,
-                CAUA_ID,
+                VITOR_ID,
                 isGestao,
                 descMap
             );
@@ -1391,6 +1433,16 @@ export class MLRobotService {
             for (const mlbId of itemIds) {
                 const dbEntry: any = dbTaskMap.get(mlbId);
                 const alertEntry: any = alertMap.get(`${mlbId}-${errorType}`);
+                let shouldCreateTask = isGestao && Boolean(listId) && Boolean(parentTask);
+                let shouldSaveAlert = true;
+
+                if (isGestao && alertEntry) {
+                    const lastUpdate = new Date(alertEntry.updated_at || alertEntry.created_at);
+                    if (lastUpdate > sevenDaysAgo) {
+                        console.log(`[Robot] Ignorando alerta MLB ${mlbId}: Alerta recente no painel (Soneca ativa).`);
+                        shouldSaveAlert = false;
+                    }
+                }
 
                 // ============================================
                 // 1. VERIFICAÇÃO DE DEDUPLICAÇÃO
@@ -1401,7 +1453,7 @@ export class MLRobotService {
                     // Se existe no ClickUp e está ABERTA, pula.
                     if (clickupTask && !this.isTaskConcluded(clickupTask.status?.status)) {
                         console.log(`[Robot] ⏭️ Ignorando MLB ${mlbId}: Tarefa "${clickupTask.name}" já está aberta no ClickUp.`);
-                        continue;
+                        shouldCreateTask = false;
                     }
 
                     // Se existe no Banco e está em SONECA, pula.
@@ -1409,7 +1461,7 @@ export class MLRobotService {
                         const lastUpdate = new Date(dbEntry.updated_at || dbEntry.created_at);
                         if (lastUpdate > sevenDaysAgo) {
                             console.log(`[Robot] 💤 Ignorando MLB ${mlbId}: Notificado recentemente (Soneca de 7 dias ativa).`);
-                            continue;
+                            shouldCreateTask = false;
                         }
                     }
                 } else {
@@ -1428,7 +1480,7 @@ export class MLRobotService {
                 // ============================================
                 const customDescription = descriptionsMap?.get(mlbId) || `Identificado pelo robô: ${parentTaskName}`;
 
-                if (isGestao && listId && parentTask) {
+                if (shouldCreateTask) {
                     try {
                         console.log(`[Robot] ⚡ Criando tarefa ClickUp para MLB ${mlbId}...`);
                         const subResult = await ClickUpService.createTask(listId, {
@@ -1460,31 +1512,46 @@ export class MLRobotService {
                                 last_status: subResult.task.status?.status || 'to do'
                             } : {
                                 id: dbEntry.id,
+                                owner_id: ownerId,
                                 clickup_task_id: subResult.task.id,
                                 last_status: subResult.task.status?.status || 'to do',
                                 updated_at: new Date().toISOString()
                             };
 
-                            while (!success && attempts < 3) {
-                                attempts++;
-                                const { error } = !dbEntry 
-                                    ? await supabase.from('ml_robot_tasks').insert(taskData)
-                                    : await supabase.from('ml_robot_tasks').upsert(taskData);
+                           while (!success && attempts < 3) {
+    attempts++;
+    
+    let error: any;
+    if (!dbEntry) {
+        ({ error } = await supabase.from('ml_robot_tasks').insert(taskData));
+    } else {
+        ({ error } = await supabase
+            .from('ml_robot_tasks')
+            .update({
+                owner_id: ownerId,
+                clickup_task_id: subResult.task.id,
+                last_status: subResult.task.status?.status || 'to do',
+                updated_at: new Date().toISOString()
+            })
+            .eq('id', dbEntry.id));
+    }
 
-                                if (!error) {
-                                    success = true;
-                                    console.log(`[Robot] ✅ MLB ${mlbId} registrado no banco (Tentativa ${attempts}).`);
-                                } else {
-                                    console.error(`[Robot] ⚠️ Erro ao salvar MLB ${mlbId} no banco (Tentativa ${attempts}):`, error.message);
-                                    if (attempts < 3) await new Promise(r => setTimeout(r, 1000));
-                                }
-                            }
+    if (!error) {
+        success = true;
+        console.log(`[Robot] ✅ MLB ${mlbId} registrado no banco (Tentativa ${attempts}).`);
+    } else {
+        console.error(`[Robot] ⚠️ Erro ao salvar MLB ${mlbId} no banco (Tentativa ${attempts}):`, error.message);
+        if (attempts < 3) await new Promise(r => setTimeout(r, 1000));
+    }
+}
                         }
                         await new Promise(r => setTimeout(r, 400));
                     } catch (err) {
                         console.error(`[RobotLogic] ❌ Erro fatal ao processar ClickUp para ${mlbId}:`, err);
                     }
-                } else {
+                }
+
+               if (shouldSaveAlert) {
                     // NÃO-GESTÃO ou Falha na Pasta Pai
                     let success = false;
                     let attempts = 0;
@@ -1498,15 +1565,29 @@ export class MLRobotService {
                         is_read: false
                     } : {
                         id: alertEntry.id,
+                        owner_id: ownerId,
+                        title: `Robô: ${parentTaskName}`,
                         is_read: false,
                         updated_at: new Date().toISOString()
                     };
 
                     while (!success && attempts < 3) {
                         attempts++;
-                        const { error } = !alertEntry
-                            ? await supabase.from('ml_robot_alerts').insert(alertData)
-                            : await supabase.from('ml_robot_alerts').upsert(alertData);
+                        
+                        let error: any;
+                        if (!alertEntry) {
+                            ({ error } = await supabase.from('ml_robot_alerts').insert(alertData));
+                        } else {
+                            // Atualização direta por ID para evitar problemas com restrições de upsert do Supabase
+                            ({ error } = await supabase
+                                .from('ml_robot_alerts')
+                                .update({
+                                    title: alertData.title,
+                                    is_read: false,
+                                    updated_at: alertData.updated_at
+                                })
+                                .eq('id', alertEntry.id));
+                        }
 
                         if (!error) {
                             success = true;

@@ -19,42 +19,44 @@ export default function ResetPassword() {
 
     useEffect(() => {
         if (hasProcessed.current) return;
+
         const processRecoveryToken = async () => {
             hasProcessed.current = true;
-            try {
-                const hashParams = new URLSearchParams(window.location.hash.substring(1));
-                const accessToken = hashParams.get('access_token');
-                const refreshToken = hashParams.get('refresh_token');
-                const type = hashParams.get('type');
 
-                if (type === 'recovery' && accessToken && refreshToken) {
+            try {
+                const currentUrl = new URL(window.location.href);
+                const code = currentUrl.searchParams.get("code");
+                const hashParams = new URLSearchParams(currentUrl.hash.substring(1));
+                const accessToken = hashParams.get("access_token");
+                const refreshToken = hashParams.get("refresh_token");
+                const type = hashParams.get("type");
+
+                if (code) {
+                    const { error } = await supabase.auth.exchangeCodeForSession(code);
+                    if (error) throw error;
+                } else if (type === "recovery" && accessToken && refreshToken) {
                     const { error } = await supabase.auth.setSession({
                         access_token: accessToken,
-                        refresh_token: refreshToken
+                        refresh_token: refreshToken,
                     });
-                    if (error) {
-                        toast.error("Link de recuperação inválido ou expirado");
-                        setTimeout(() => navigate("/login"), 2000);
-                        return;
-                    }
-                    setSessionReady(true);
-                    window.history.replaceState(null, '', window.location.pathname);
-                } else {
-                    const { data } = await supabase.auth.getSession();
-                    if (data.session) {
-                        setSessionReady(true);
-                    } else {
-                        toast.error("Link de recuperação inválido ou expirado");
-                        setTimeout(() => navigate("/login"), 2000);
-                    }
+                    if (error) throw error;
                 }
+
+                const { data, error: sessionError } = await supabase.auth.getSession();
+                if (sessionError || !data.session) {
+                    throw sessionError || new Error("Recovery session not found");
+                }
+
+                setSessionReady(true);
+                window.history.replaceState(null, "", currentUrl.pathname);
             } catch (error) {
-                console.error('Erro ao processar token:', error);
-                toast.error("Erro ao processar link de recuperação");
-                setTimeout(() => navigate("/login"), 2000);
+                console.error("Erro ao processar token:", error);
+                toast.error("Link de recuperação inválido ou expirado");
+                window.setTimeout(() => navigate("/forgot-password"), 2500);
             }
         };
-        processRecoveryToken();
+
+        void processRecoveryToken();
     }, [navigate]);
 
     const handleResetPassword = async (e: React.FormEvent) => {
@@ -70,12 +72,17 @@ export default function ResetPassword() {
         setLoading(true);
         try {
             const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
-            const { data } = await supabase.auth.getSession();
+            const { data, error: sessionError } = await supabase.auth.getSession();
+            const accessToken = data.session?.access_token;
+            if (sessionError || !accessToken) {
+                throw new Error("Sua sessão de recuperação expirou. Solicite um novo link.");
+            }
+
             const response = await fetch(`${apiUrl}/api/auth/reset-password`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${data.session?.access_token}`
+                    'Authorization': `Bearer ${accessToken}`
                 },
                 body: JSON.stringify({ password })
             });
@@ -83,6 +90,7 @@ export default function ResetPassword() {
             if (!response.ok) {
                 throw new Error(result.error || "Erro ao redefinir senha");
             }
+            await supabase.auth.signOut();
             toast.success("Senha redefinida com sucesso!");
             setDone(true);
             setTimeout(() => navigate("/login"), 2000);

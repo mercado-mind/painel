@@ -56,6 +56,11 @@ const fetchRealPrices = async (items: ListingItem[], ownerId: string) => {
 export interface ListingsWithPricing {
   items: ListingItem[];
   pricing: Record<string, any>;
+  pricingSummary?: {
+    average_profit_margin: number | null;
+    margin_count: number;
+    pricing_count: number;
+  };
 }
 
 export const useListingsCache = (ownerId: string | null, enabled: boolean = true) => {
@@ -98,7 +103,8 @@ export const useListingsCache = (ownerId: string | null, enabled: boolean = true
 
       return {
         items: itemsWithPrices,
-        pricing: pricingMap
+        pricing: pricingMap,
+        pricingSummary: pricingData.summary
       };
     },
     enabled: enabled && !!ownerId,

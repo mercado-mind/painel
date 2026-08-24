@@ -64,10 +64,14 @@ async function runWorker() {
 
         pricingImportWorker.on("failed", async (job: any, err: any) => {
             console.error(`[WORKER] Falha no job de importacao de precificacao ${job?.id}:`, err.message);
-            if (job?.data?.importJobId) {
-                await PricingImportService.markBatchFailed(job.data.importJobId, job.data.batchIndex || 0, err.message);
+            try {
+                if (job?.data?.importJobId) {
+                    await PricingImportService.markBatchFailed(job.data.importJobId, job.data.batchIndex || 0, err.message);
+                }
+                await logSystemEvent("critical", `[PRICING_IMPORT] Falha definitiva na importacao: ${job?.data?.ownerId}`, { job_id: job?.id, import_job_id: job?.data?.importJobId }, err.message);
+            } catch (handlerError: any) {
+                console.error("[WORKER] Erro ao registrar falha do job de importacao:", handlerError?.message || handlerError);
             }
-            await logSystemEvent("critical", `[PRICING_IMPORT] Falha definitiva na importacao: ${job?.data?.ownerId}`, { job_id: job?.id, import_job_id: job?.data?.importJobId }, err.message);
         });
 
         console.log("[WORKER] Filas de PRECIFICACAO e IMPORTACAO ativas.");
@@ -82,10 +86,11 @@ async function runWorker() {
         idleTimeout = setTimeout(async () => {
             const clientJobs = clientWorker ? await getClientQueue().getWaitingCount() : 0;
             const perfJobs = performanceWorker ? await getPerformanceBatchQueue().getWaitingCount() : 0;
+            const perfDelayedJobs = performanceWorker ? await getPerformanceBatchQueue().getDelayedCount() : 0;
             const pricingJobs = pricingWorker ? await getPricingQueue().getWaitingCount() : 0;
             const pricingImportJobs = pricingImportWorker ? await getPricingImportQueue().getWaitingCount() : 0;
 
-            if (clientJobs === 0 && perfJobs === 0 && pricingJobs === 0 && pricingImportJobs === 0) {
+            if (clientJobs === 0 && perfJobs === 0 && perfDelayedJobs === 0 && pricingJobs === 0 && pricingImportJobs === 0) {
                 console.log("[WORKER] Filas vazias por 30s. Encerrando worker.");
                 process.exit(0);
             } else {

@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useNavigate, useSearchParams, useLocation } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,7 +14,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { invokeFunction } from "@/lib/supabaseClient";
-import { apiPost, apiPut } from "@/lib/api";
+import { apiGet, apiPost, apiPut } from "@/lib/api";
 import { Loader2, ShoppingBag, CheckCircle, XCircle, AlertCircle, LogOut, Copy, Package, User, RefreshCw, Plus, FileText } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth, isCliente } from "@/hooks/useAuth";
@@ -119,6 +119,7 @@ const Announcements = () => {
   const [adCreationOpen, setAdCreationOpen] = useState(false);
   const [draftInitialData, setDraftInitialData] = useState<any>(null);
   const [pendingDraftId, setPendingDraftId] = useState<string | null>(null);
+  const [averageProfitMargin, setAverageProfitMargin] = useState<number | null>(null);
   const [missingAttributesDialog, setMissingAttributesDialog] = useState<{
     open: boolean;
     attributes: any[];
@@ -135,7 +136,7 @@ const Announcements = () => {
 
   useEffect(() => {
     if (user && !selectedOwnerId && accounts.length > 0 && setSelectedAccount) {
-      setSelectedAccount(accounts[0].owner_id);
+      setSelectedAccount(accounts[0].owner_id, accounts[0].ml_user_id);
     }
   }, [accounts, selectedOwnerId, user, setSelectedAccount]);
   const { toast } = useToast();
@@ -152,6 +153,65 @@ const Announcements = () => {
 
   const listings = (data?.items as any) || [];
   const pricingData = data?.pricing || {};
+  const pricingSummaryAverage = Number(data?.pricingSummary?.average_profit_margin);
+  const cachedAverageProfitMargin = useMemo(() => {
+    const margins = Object.values(pricingData)
+      .map((item: any) => Number(item?.profit_margin))
+      .filter((margin: number) => Number.isFinite(margin));
+
+    return margins.length > 0
+      ? margins.reduce((total: number, margin: number) => total + margin, 0) / margins.length
+      : null;
+  }, [pricingData]);
+
+  useEffect(() => {
+    if (role !== "funcionario" || !selectedOwnerId) {
+      setAverageProfitMargin(null);
+      return;
+    }
+
+    setAverageProfitMargin(null);
+    let cancelled = false;
+
+    const loadAverageProfitMargin = async () => {
+      try {
+        const response = await apiGet("/api/ml/pricing", { owner_id: selectedOwnerId });
+        if (cancelled) return;
+
+        const summaryAverage = Number(response.summary?.average_profit_margin);
+        if (Number.isFinite(summaryAverage)) {
+          setAverageProfitMargin(summaryAverage);
+          return;
+        }
+
+        const margins = (response.results || [])
+          .map((item: any) => Number(item?.profit_margin))
+          .filter((margin: number) => Number.isFinite(margin));
+
+        setAverageProfitMargin(
+          margins.length > 0
+            ? margins.reduce((total: number, margin: number) => total + margin, 0) / margins.length
+            : null
+        );
+      } catch (error) {
+        if (!cancelled) {
+          console.error("Erro ao carregar margem média:", error);
+          setAverageProfitMargin(null);
+        }
+      }
+    };
+
+    loadAverageProfitMargin();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [role, selectedOwnerId]);
+  const displayedAverageProfitMargin = role === "funcionario"
+    ? Number.isFinite(pricingSummaryAverage)
+      ? pricingSummaryAverage
+      : averageProfitMargin ?? cachedAverageProfitMargin
+    : null;
 
   // Set authStatus to success when listings are loaded successfully
   useEffect(() => {
@@ -568,6 +628,7 @@ const Announcements = () => {
                     <AnunciosPromocoes
                       listings={listings as any}
                       pricingData={pricingData}
+                      averageProfitMargin={displayedAverageProfitMargin}
                       selectedOwnerId={selectedOwnerId}
                       role={role || ""}
                       onRefresh={async (sync) => { await refetchListings(sync); }}
