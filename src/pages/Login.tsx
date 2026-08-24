@@ -8,6 +8,9 @@ import { Eye, EyeOff, Lock, Mail, Loader2, User, Phone, ArrowLeft } from "lucide
 
 type AuthView = "login" | "register";
 
+const API_BASE_URL = import.meta.env.VITE_API_URL ||
+  (import.meta.env.PROD ? "" : "http://localhost:3000");
+
 export default function Login() {
   const [view, setView] = useState<AuthView>("login");
   const [email, setEmail] = useState("");
@@ -26,7 +29,7 @@ export default function Login() {
   useEffect(() => {
     const loadPublicStats = async () => {
       try {
-        const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
+        const apiUrl = API_BASE_URL;
         const response = await fetch(`${apiUrl}/api/auth/public-stats`);
         if (response.ok) {
           const data = await response.json();
@@ -43,7 +46,7 @@ export default function Login() {
       if (!sessionStr) return;
       try {
         const session = JSON.parse(sessionStr);
-        const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
+        const apiUrl = API_BASE_URL;
         const response = await fetch(`${apiUrl}/api/auth/me`, {
           headers: { 'Authorization': `Bearer ${session.access_token}` }
         });
@@ -97,7 +100,7 @@ export default function Login() {
     setLoading(true);
     setStatusText("Autenticando...");
     try {
-      const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
+      const apiUrl = API_BASE_URL;
       const response = await fetch(`${apiUrl}/api/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -151,7 +154,7 @@ export default function Login() {
     }
     setLoading(true);
     try {
-      const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
+      const apiUrl = API_BASE_URL;
       const response = await fetch(`${apiUrl}/api/auth/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
