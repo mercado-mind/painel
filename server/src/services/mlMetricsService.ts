@@ -48,6 +48,8 @@ export interface MLCommerceSummary {
     units: number;
     visits: number;
     conversion_rate: number;
+    cancelled_orders: number;
+    cancelled_revenue: number;
 }
 
 export interface MLMetricsData {
@@ -195,7 +197,9 @@ export class MLMetricsService {
             orders: ordersSummary.orders,
             units: ordersSummary.units,
             visits,
-            conversion_rate: visits > 0 ? (ordersSummary.orders / visits) * 100 : 0
+            conversion_rate: visits > 0 ? (ordersSummary.orders / visits) * 100 : 0,
+            cancelled_orders: ordersSummary.cancelledOrders,
+            cancelled_revenue: ordersSummary.cancelledRevenue
         };
     }
 
@@ -204,7 +208,13 @@ export class MLMetricsService {
         mlUserId: string,
         dateFrom: string,
         dateTo: string
-    ): Promise<{ revenue: number; orders: number; units: number }> {
+    ): Promise<{
+        revenue: number;
+        orders: number;
+        units: number;
+        cancelledOrders: number;
+        cancelledRevenue: number;
+    }> {
         const url = `${this.BASE_URL}/orders/search`;
         const limit = 50;
         const maxPages = 1000;
@@ -214,6 +224,8 @@ export class MLMetricsService {
         let units = 0;
         let fetchedOrders = 0;
         let rawRevenue = 0;
+        let cancelledOrders = 0;
+        let cancelledRevenue = 0;
         const statusCounts: Record<string, number> = {};
 
         const processOrders = (orders: any[]) => {
@@ -222,6 +234,11 @@ export class MLMetricsService {
                 rawRevenue += Number(order.total_amount || 0);
                 const status = String(order.status || 'unknown');
                 statusCounts[status] = (statusCounts[status] || 0) + 1;
+
+                if (status === 'cancelled') {
+                    cancelledOrders += 1;
+                    cancelledRevenue += Number(order.total_amount || 0);
+                }
 
                 if (!validStatuses.has(order.status)) continue;
 
@@ -297,17 +314,27 @@ export class MLMetricsService {
                 raw_revenue: Number(rawRevenue.toFixed(2)),
                 included_sales: orderKeys.size,
                 included_revenue: Number(revenue.toFixed(2)),
-                included_units: units
+                included_units: units,
+                cancelled_orders: cancelledOrders,
+                cancelled_revenue: Number(cancelledRevenue.toFixed(2))
             }));
 
             return {
                 revenue,
                 orders: orderKeys.size,
-                units
+                units,
+                cancelledOrders,
+                cancelledRevenue
             };
         } catch (error: any) {
             console.error("Error fetching account orders summary:", error.response?.data || error.message);
-            return { revenue: 0, orders: 0, units: 0 };
+            return {
+                revenue: 0,
+                orders: 0,
+                units: 0,
+                cancelledOrders: 0,
+                cancelledRevenue: 0
+            };
         }
     }
 
