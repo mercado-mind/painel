@@ -462,16 +462,6 @@ export class AuthController {
                     onboarding_answers: null,
                     tier: 'free'
                 }
-                session: authData.session,
-                roleData: {
-                    role: 'cliente_saas',
-                    user_name: name || email.split('@')[0],
-                    is_active: true,
-                    linked_owner_id: null,
-                    onboarding_completed: false,
-                    onboarding_answers: null,
-                    tier: 'free'
-                }
             });
 
         } catch (error: any) {
