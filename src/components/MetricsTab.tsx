@@ -683,6 +683,39 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                 )}
             </div>
 
+            {/* Net Amount Highlight */}
+            {loading ? (
+                <Card className="overflow-hidden border-emerald-100 bg-gradient-to-r from-emerald-50 via-white to-teal-50 shadow-sm">
+                    <CardContent className="flex items-center justify-between gap-4 p-6">
+                        <div className="space-y-2">
+                            <Skeleton className="h-4 w-64" />
+                            <Skeleton className="h-9 w-44" />
+                            <Skeleton className="h-3 w-80 max-w-full" />
+                        </div>
+                        <Skeleton className="h-12 w-12 shrink-0 rounded-full" />
+                    </CardContent>
+                </Card>
+            ) : data && (
+                <Card className="overflow-hidden border-emerald-200 bg-gradient-to-r from-emerald-50 via-white to-teal-50 shadow-sm">
+                    <CardContent className="flex flex-col justify-between gap-4 p-6 sm:flex-row sm:items-center">
+                        <div>
+                            <p className="text-sm font-semibold text-emerald-700">
+                                Você receberá o valor líquido de:
+                            </p>
+                            <div className="mt-1 text-3xl font-black tracking-tight text-emerald-950">
+                                {formatCurrency(data.commerce_summary?.net_receivable ?? 0)}
+                            </div>
+                            <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+                                Valor estimado após {formatCurrency(data.commerce_summary?.marketplace_costs ?? 0)} em tarifas de venda, custos de envio e publicidade no período selecionado.
+                            </p>
+                        </div>
+                        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+                            <DollarSign className="h-6 w-6" />
+                        </div>
+                    </CardContent>
+                </Card>
+            )}
+
             {/* Chart Section */}
             <Card className="shadow-sm">
                 <CardHeader>
