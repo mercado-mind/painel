@@ -382,7 +382,7 @@ export class MLMetricsService {
                 (paymentId) => !reconciledPaymentIds.has(paymentId)
             );
 
-            const [shippingCostsRaw, detailedPayments] = await Promise.all([
+            const [shippingCostsRaw, detailedPayments, billingDetails] = await Promise.all([
                 this.getShippingCosts(
                     accessToken,
                     mlUserId,
@@ -416,14 +416,23 @@ export class MLMetricsService {
                 paymentIds.size > 0 &&
                 reconciledPaymentIds.size === paymentIds.size;
 
-            const revenue = roundMoney(
-                usesPaymentReconciliation ? paymentGrossSales : orderRevenue
-            );
+            const hasCompleteBilling =
+                billingDetails.coveredOrders === orderKeys.size &&
+                billingDetails.coveredOrders > 0;
+            const revenue = roundMoney(orderRevenue);
             const saleFees = roundMoney(
-                usesPaymentReconciliation
-                    ? Math.max(0, paymentGrossSales - paymentNetReceived)
-                    : orderSaleFees
+                hasCompleteBilling
+                    ? billingDetails.totalCharges
+                    : (
+                        usesPaymentReconciliation
+                            ? Math.max(0, paymentGrossSales - paymentNetReceived)
+                            : orderSaleFees
+                    )
             );
+            // Os detalhes oficiais de billing já incluem frete, comissão,
+            // custos Full, tarifas adicionais e respectivos descontos.
+            // Manter o frete separado quando billing está completo duplicaria o débito.
+            const effectiveShippingCosts = hasCompleteBilling ? 0 : shippingCosts;
 
             console.log('[MLMetricsAudit] Orders summary', JSON.stringify({
                 date_from: dateFrom,
@@ -446,7 +455,10 @@ export class MLMetricsService {
                     ? roundMoney(paymentNetReceived)
                     : null,
                 payment_deductions: saleFees,
-                shipping_costs: shippingCosts
+                shipping_costs: effectiveShippingCosts,
+                billing_covered_orders: billingDetails.coveredOrders,
+                billing_total_charges: billingDetails.totalCharges,
+                billing_charge_types: billingDetails.chargeTypes
             }));
 
             return {
@@ -456,7 +468,7 @@ export class MLMetricsService {
                 cancelledOrders,
                 cancelledRevenue: roundMoney(cancelledRevenue),
                 saleFees,
-                shippingCosts
+                shippingCosts: effectiveShippingCosts
             };
         } catch (error: any) {
             console.error("Error fetching account orders summary:", error.response?.data || error.message);
@@ -476,92 +488,133 @@ export class MLMetricsService {
         accessToken: string,
         mlUserId: string,
         orderIds: string[]
-    ): Promise<void> {
-        if (orderIds.length === 0) return;
+    ): Promise<{
+        totalCharges: number;
+        coveredOrders: number;
+        chargeTypes: Record<string, number>;
+    }> {
+        const empty = { totalCharges: 0, coveredOrders: 0, chargeTypes: {} };
+        if (orderIds.length === 0) return empty;
 
         const endpoint =
             `${this.BASE_URL}/billing/integration/group/ML/order/details`;
         const batchSize = 20;
+        const detailIds = new Set<string>();
+        const coveredOrderIds = new Set<string>();
+        const chargeTypes: Record<string, number> = {};
+        let totalCharges = 0;
         let successfulBatches = 0;
         let failedBatches = 0;
-        let firstResponseLogged = false;
 
-        const describeShape = (
-            value: any,
-            depth = 0
-        ): any => {
-            if (depth > 5) return '[max-depth]';
-            if (Array.isArray(value)) {
-                return {
-                    type: 'array',
-                    length: value.length,
-                    sample: value.length > 0
-                        ? describeShape(value[0], depth + 1)
-                        : null
-                };
-            }
-            if (value && typeof value === 'object') {
-                const result: Record<string, any> = {};
-                for (const [key, child] of Object.entries(value)) {
-                    if (/buyer|email|phone|address|nickname/i.test(key)) {
-                        result[key] = '[redacted]';
-                        continue;
-                    }
-                    result[key] = describeShape(child, depth + 1);
-                }
-                return result;
-            }
-            if (typeof value === 'number') return value;
-            if (typeof value === 'boolean' || value === null) return value;
-            return typeof value;
+        const moneyValue = (value: any): number => {
+            const parsed = Number(value?.amount ?? value?.value ?? value ?? 0);
+            return Number.isFinite(parsed) ? parsed : 0;
         };
+        const wait = (milliseconds: number) =>
+            new Promise((resolve) => setTimeout(resolve, milliseconds));
 
         for (let i = 0; i < orderIds.length; i += batchSize) {
             const batch = orderIds.slice(i, i + batchSize);
+            let response: any = null;
 
-            try {
-                const response = await axios.get(endpoint, {
-                    headers: {
-                        'Authorization': `Bearer ${accessToken}`,
-                        'Accept': 'application/json',
-                        'x-version': '2'
-                    },
-                    params: {
-                        order_ids: batch.join(','),
-                        seller_id: mlUserId
-                    },
-                    timeout: 15000
-                });
-
-                successfulBatches += 1;
-
-                if (!firstResponseLogged) {
-                    firstResponseLogged = true;
-                    console.log(
-                        '[MLMetricsAudit] Billing response shape',
-                        JSON.stringify(describeShape(response.data))
-                    );
-                }
-            } catch (error: any) {
-                failedBatches += 1;
-                if (failedBatches === 1) {
-                    console.warn(
-                        '[MLMetricsAudit] Billing endpoint unavailable:',
-                        error.response?.status || error.message,
-                        error.response?.data
-                            ? JSON.stringify(describeShape(error.response.data))
-                            : null
-                    );
+            for (let attempt = 0; attempt < 4; attempt++) {
+                try {
+                    response = await axios.get(endpoint, {
+                        headers: {
+                            'Authorization': `Bearer ${accessToken}`,
+                            'Accept': 'application/json',
+                            'x-version': '2'
+                        },
+                        params: {
+                            order_ids: batch.join(','),
+                            seller_id: mlUserId
+                        },
+                        timeout: 20000
+                    });
+                    break;
+                } catch (error: any) {
+                    const status = error.response?.status;
+                    if ((status === 429 || status >= 500) && attempt < 3) {
+                        const retryAfterSeconds = Number(
+                            error.response?.headers?.['retry-after'] || 0
+                        );
+                        await wait(
+                            retryAfterSeconds > 0
+                                ? retryAfterSeconds * 1000
+                                : 700 * Math.pow(2, attempt)
+                        );
+                        continue;
+                    }
+                    if (attempt === 3 || (status !== 429 && status < 500)) {
+                        failedBatches += 1;
+                        console.warn(
+                            '[MLMetricsAudit] Billing batch unavailable:',
+                            status || error.message
+                        );
+                    }
+                    break;
                 }
             }
+
+            if (response) {
+                successfulBatches += 1;
+                for (const orderDetail of response.data?.results || []) {
+                    coveredOrderIds.add(String(orderDetail.order_id));
+
+                    for (const detail of orderDetail.details || []) {
+                        const charge = detail?.charge_info || {};
+                        const detailId = String(
+                            charge.detail_id ||
+                            `${orderDetail.order_id}:${charge.detail_type}:${charge.detail_sub_type}:${charge.detail_amount}`
+                        );
+                        if (detailIds.has(detailId)) continue;
+                        detailIds.add(detailId);
+
+                        const amount = moneyValue(charge.detail_amount);
+                        const discount = moneyValue(
+                            detail?.discount_info?.discount_amount
+                        );
+                        const rebate = moneyValue(detail?.discount_info?.rebate);
+                        const netCharge = Math.max(0, amount - discount - rebate);
+                        const type = String(
+                            charge.detail_sub_type ||
+                            charge.detail_type ||
+                            'other'
+                        );
+
+                        totalCharges += netCharge;
+                        chargeTypes[type] =
+                            (chargeTypes[type] || 0) + netCharge;
+                    }
+                }
+            }
+
+            // O endpoint oficial limita rajadas. Espaçar os lotes evita 429.
+            if (i + batchSize < orderIds.length) await wait(350);
+        }
+
+        const roundMoney = (value: number) =>
+            Math.round((value + Number.EPSILON) * 100) / 100;
+        totalCharges = roundMoney(totalCharges);
+        for (const type of Object.keys(chargeTypes)) {
+            chargeTypes[type] = roundMoney(chargeTypes[type]);
         }
 
         console.log('[MLMetricsAudit] Billing detail coverage', JSON.stringify({
             requested_orders: orderIds.length,
+            covered_orders: coveredOrderIds.size,
             successful_batches: successfulBatches,
             failed_batches: failedBatches,
-            batch_size: batchSize
+            batch_size: batchSize,
+            total_charges: totalCharges,
+            charge_types: chargeTypes
         }));
+
+        return {
+            totalCharges,
+            coveredOrders: coveredOrderIds.size,
+            chargeTypes
+        };
     }
 
     private static async getPaymentFinancialDetails(
