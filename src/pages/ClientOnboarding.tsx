@@ -10,6 +10,7 @@ const API_BASE_URL = import.meta.env.VITE_API_URL || (import.meta.env.PROD ? "" 
 
 interface FormInfo {
   plan_label: string;
+  contract_label: string;
   expires_at: string;
 }
 
@@ -115,7 +116,7 @@ export default function ClientOnboarding() {
     <div className="mx-auto max-w-2xl px-4 py-10">
       <Card>
         <CardHeader>
-          <div className="flex items-center gap-3"><Store className="h-8 w-8 text-primary" /><div><CardTitle>Cadastro de cliente</CardTitle><CardDescription>Plano contratado: {formInfo.plan_label}</CardDescription></div></div>
+          <div className="flex items-center gap-3"><Store className="h-8 w-8 text-primary" /><div><CardTitle>Cadastro de cliente</CardTitle><CardDescription>Plano contratado: {formInfo.plan_label} · {formInfo.contract_label}</CardDescription></div></div>
         </CardHeader>
         <CardContent>
           <form onSubmit={submitForm} className="grid gap-5 sm:grid-cols-2">
