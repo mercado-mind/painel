@@ -645,23 +645,16 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                             </CardContent>
                         </Card>
 
-                        <Card className="bg-gradient-to-br from-white to-emerald-50/50 border-emerald-100 shadow-sm hover:shadow-md transition-all">
+                        <Card className="bg-gradient-to-br from-white to-cyan-50/50 border-cyan-100 shadow-sm hover:shadow-md transition-all">
                             <CardHeader className="flex flex-row items-center justify-between pb-2">
-                                <CardTitle className="text-sm font-medium text-muted-foreground">Você receberá do Mercado Livre</CardTitle>
-                                <DollarSign className="h-4 w-4 text-emerald-600" />
+                                <CardTitle className="text-sm font-medium text-muted-foreground">Visitas</CardTitle>
+                                <Eye className="h-4 w-4 text-cyan-600" />
                             </CardHeader>
                             <CardContent>
-                                <div className="text-2xl font-bold text-emerald-900">
-                                    {formatCurrency(data.commerce_summary?.net_receivable ?? 0)}
+                                <div className="text-2xl font-bold text-cyan-900">{(data.commerce_summary?.visits ?? 0).toLocaleString('pt-BR')}</div>
+                                <div className="flex items-center mt-1 text-xs text-cyan-600">
+                                    <span>Visitas totais no período</span>
                                 </div>
-                                <div className="flex items-center mt-1 text-xs text-emerald-700">
-                                    <span>
-                                        Após {formatCurrency(data.commerce_summary?.marketplace_costs ?? 0)} em tarifas e investimentos
-                                    </span>
-                                </div>
-                                <p className="mt-2 text-[10px] leading-relaxed text-muted-foreground">
-                                    Repasse estimado após tarifas de venda, custos de envio e publicidade. Não representa o lucro da operação.
-                                </p>
                             </CardContent>
                         </Card>
 
@@ -700,13 +693,13 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                     <CardContent className="flex flex-col justify-between gap-4 p-6 sm:flex-row sm:items-center">
                         <div>
                             <p className="text-sm font-semibold text-emerald-700">
-                                Você receberá o valor líquido de:
+                                Você recebeu:
                             </p>
                             <div className="mt-1 text-3xl font-black tracking-tight text-emerald-950">
                                 {formatCurrency(data.commerce_summary?.net_receivable ?? 0)}
                             </div>
                             <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-                                Valor estimado após {formatCurrency(data.commerce_summary?.marketplace_costs ?? 0)} em tarifas de venda, custos de envio e publicidade no período selecionado.
+                                Valor líquido recebido após as tarifas e os investimentos do período selecionado.
                             </p>
                         </div>
                         <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
