@@ -50,6 +50,11 @@ export interface MLCommerceSummary {
     conversion_rate: number;
     cancelled_orders: number;
     cancelled_revenue: number;
+    sale_fees: number;
+    shipping_costs: number;
+    ads_cost: number;
+    marketplace_costs: number;
+    net_receivable: number;
 }
 
 export interface MLMetricsData {
@@ -78,7 +83,7 @@ export class MLMetricsService {
                     summary: this.getEmptyMetrics(),
                     campaigns: [],
                     daily_data: [],
-                    commerce_summary: await commerceSummaryPromise
+                    commerce_summary: this.withMarketplaceCosts(await commerceSummaryPromise, 0)
                 };
             }
 
@@ -97,11 +102,13 @@ export class MLMetricsService {
 
             console.log(`[MLMetricsService] Found ${activeCampaigns.length} active campaigns`);
 
+            const summary = campaignsData.metrics_summary || this.getEmptyMetrics();
+
             return {
-                summary: campaignsData.metrics_summary || this.getEmptyMetrics(),
+                summary,
                 campaigns: activeCampaigns,
                 daily_data: dailyData,
-                commerce_summary: commerceSummary
+                commerce_summary: this.withMarketplaceCosts(commerceSummary, summary.cost)
             };
 
         } catch (error: any) {
@@ -110,7 +117,7 @@ export class MLMetricsService {
                 summary: this.getEmptyMetrics(),
                 campaigns: [],
                 daily_data: [],
-                commerce_summary: await commerceSummaryPromise
+                commerce_summary: this.withMarketplaceCosts(await commerceSummaryPromise, 0)
             };
         }
     }
@@ -199,7 +206,12 @@ export class MLMetricsService {
             visits,
             conversion_rate: visits > 0 ? (ordersSummary.orders / visits) * 100 : 0,
             cancelled_orders: ordersSummary.cancelledOrders,
-            cancelled_revenue: ordersSummary.cancelledRevenue
+            cancelled_revenue: ordersSummary.cancelledRevenue,
+            sale_fees: ordersSummary.saleFees,
+            shipping_costs: ordersSummary.shippingCosts,
+            ads_cost: 0,
+            marketplace_costs: ordersSummary.saleFees + ordersSummary.shippingCosts,
+            net_receivable: Math.max(0, ordersSummary.revenue - ordersSummary.saleFees - ordersSummary.shippingCosts)
         };
     }
 
@@ -214,6 +226,8 @@ export class MLMetricsService {
         units: number;
         cancelledOrders: number;
         cancelledRevenue: number;
+        saleFees: number;
+        shippingCosts: number;
     }> {
         const url = `${this.BASE_URL}/orders/search`;
         const limit = 50;
@@ -226,6 +240,8 @@ export class MLMetricsService {
         let rawRevenue = 0;
         let cancelledOrders = 0;
         let cancelledRevenue = 0;
+        let saleFees = 0;
+        const shipmentIds = new Set<string>();
         const statusCounts: Record<string, number> = {};
 
         const processOrders = (orders: any[]) => {
@@ -243,10 +259,18 @@ export class MLMetricsService {
                 if (!validStatuses.has(order.status)) continue;
 
                 revenue += Number(order.total_amount || 0);
+                saleFees += (order.order_items || []).reduce(
+                    (total: number, item: any) => total + Number(item.sale_fee || 0),
+                    0
+                );
                 units += (order.order_items || []).reduce(
                     (total: number, item: any) => total + Number(item.quantity || 0),
                     0
                 );
+
+                if (order.shipping?.id) {
+                    shipmentIds.add(String(order.shipping.id));
+                }
 
                 // A tela de Métricas do ML contabiliza cada venda individual.
                 // Não agrupamos por pack_id para manter a mesma base de "Quantidade de vendas".
@@ -305,6 +329,12 @@ export class MLMetricsService {
                 console.warn(`[MLMetricsService] Orders summary truncated after ${maxPages * limit} orders.`);
             }
 
+            const shippingCosts = await this.getShippingCosts(
+                accessToken,
+                mlUserId,
+                Array.from(shipmentIds)
+            );
+
             console.log('[MLMetricsAudit] Orders summary', JSON.stringify({
                 date_from: dateFrom,
                 date_to: dateTo,
@@ -316,7 +346,9 @@ export class MLMetricsService {
                 included_revenue: Number(revenue.toFixed(2)),
                 included_units: units,
                 cancelled_orders: cancelledOrders,
-                cancelled_revenue: Number(cancelledRevenue.toFixed(2))
+                cancelled_revenue: Number(cancelledRevenue.toFixed(2)),
+                sale_fees: Number(saleFees.toFixed(2)),
+                shipping_costs: Number(shippingCosts.toFixed(2))
             }));
 
             return {
@@ -324,7 +356,9 @@ export class MLMetricsService {
                 orders: orderKeys.size,
                 units,
                 cancelledOrders,
-                cancelledRevenue
+                cancelledRevenue,
+                saleFees,
+                shippingCosts
             };
         } catch (error: any) {
             console.error("Error fetching account orders summary:", error.response?.data || error.message);
@@ -333,9 +367,80 @@ export class MLMetricsService {
                 orders: 0,
                 units: 0,
                 cancelledOrders: 0,
-                cancelledRevenue: 0
+                cancelledRevenue: 0,
+                saleFees: 0,
+                shippingCosts: 0
             };
         }
+    }
+
+    private static withMarketplaceCosts(
+        commerceSummary: MLCommerceSummary,
+        adsCost: number
+    ): MLCommerceSummary {
+        const normalizedAdsCost = Number(adsCost || 0);
+        const marketplaceCosts =
+            commerceSummary.sale_fees +
+            commerceSummary.shipping_costs +
+            normalizedAdsCost;
+
+        return {
+            ...commerceSummary,
+            ads_cost: normalizedAdsCost,
+            marketplace_costs: marketplaceCosts,
+            net_receivable: Math.max(0, commerceSummary.revenue - marketplaceCosts)
+        };
+    }
+
+    private static async getShippingCosts(
+        accessToken: string,
+        mlUserId: string,
+        shipmentIds: string[]
+    ): Promise<number> {
+        let total = 0;
+        const concurrency = 8;
+
+        const moneyValue = (value: any): number => {
+            if (typeof value === 'number') return value;
+            if (typeof value === 'string') return Number(value) || 0;
+            return Number(value?.amount ?? value?.value ?? 0) || 0;
+        };
+
+        for (let i = 0; i < shipmentIds.length; i += concurrency) {
+            const chunk = shipmentIds.slice(i, i + concurrency);
+            const results = await Promise.all(
+                chunk.map(async (shipmentId) => {
+                    try {
+                        const response = await axios.get(
+                            `${this.BASE_URL}/shipments/${shipmentId}/costs`,
+                            {
+                                headers: {
+                                    'Authorization': `Bearer ${accessToken}`,
+                                    'Accept': 'application/json'
+                                }
+                            }
+                        );
+
+                        const senders = response.data?.senders || [];
+                        const sellerCost = senders.find(
+                            (sender: any) => String(sender.user_id) === String(mlUserId)
+                        );
+
+                        return moneyValue(sellerCost?.cost);
+                    } catch (error: any) {
+                        console.warn(
+                            `[MLMetricsService] Shipping cost unavailable for ${shipmentId}:`,
+                            error.response?.status || error.message
+                        );
+                        return 0;
+                    }
+                })
+            );
+
+            total += results.reduce((sum, value) => sum + value, 0);
+        }
+
+        return total;
     }
 
     private static async getVisitsSummary(accessToken: string, mlUserId: string, dateFrom: string, dateTo: string): Promise<number> {
