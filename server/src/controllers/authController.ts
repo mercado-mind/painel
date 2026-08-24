@@ -572,56 +572,33 @@ export class AuthController {
     // POST /api/auth/forgot-password
     async forgotPassword(req: Request, res: Response) {
         try {
-            const { email } = req.body;
+            const email = typeof req.body.email === "string"
+                ? req.body.email.trim().toLowerCase()
+                : "";
 
             if (!email) {
                 return res.status(400).json({ error: "Email é obrigatório" });
             }
 
-            console.log("🔍 Verificando se o email existe:", email);
+            const frontendUrl = (process.env.FRONTEND_URL || "https://painel.mercadomind.com.br")
+                .replace(/\/$/, "");
 
-            // Primeiro, verificar se o usuário existe
-            const { data: users, error: listError } = await supabase.auth.admin.listUsers();
-
-            if (listError) {
-                console.error("❌ Erro ao listar usuários:", listError);
-                return res.status(500).json({ error: "Erro ao verificar email" });
-            }
-
-            const userExists = (users.users as any[]).find(u => u.email === email);
-
-            if (!userExists) {
-                console.log("⚠️ Email não encontrado no banco:", email);
-                // Por segurança, não informar ao usuário que o email não existe
-                return res.json({ message: "Se o email existir, um link de recuperação será enviado" });
-            }
-
-            console.log("✅ Email encontrado, enviando link de recuperação...");
-
-            const frontendUrl = process.env.FRONTEND_URL || "http://localhost:8080";
-
-            const { data, error } = await supabaseAnon.auth.resetPasswordForEmail(email, {
+            const { error } = await supabaseAnon.auth.resetPasswordForEmail(email, {
                 redirectTo: `${frontendUrl}/reset-password`,
             });
 
             if (error) {
-                console.error("❌ Erro ao enviar email de recuperação:", error.message, error);
-                return res.status(400).json({ error: error.message });
+                console.error("[ForgotPassword] Erro ao solicitar recuperação:", error.message);
+                return res.status(400).json({ error: "Não foi possível enviar o email de recuperação" });
             }
 
-            console.log("📧 Resposta do Supabase:", data);
-            console.log("✅ Email de recuperação processado com sucesso");
-
+            // A resposta é intencionalmente genérica para não revelar quais emails estão cadastrados.
             return res.json({
-                message: "Email de recuperação enviado com sucesso",
-                debug: process.env.NODE_ENV === 'development' ? {
-                    note: "Em desenvolvimento, verifique o painel do Supabase > Authentication > Email Templates",
-                    email: email
-                } : undefined
+                message: "Se o email existir, um link de recuperação será enviado",
             });
         } catch (error: any) {
-            console.error("❌ Erro no forgot password:", error);
-            res.status(500).json({ error: "Internal Server Error" });
+            console.error("[ForgotPassword] Erro interno:", error);
+            return res.status(500).json({ error: "Erro interno ao solicitar recuperação de senha" });
         }
     }
 
@@ -631,15 +608,18 @@ export class AuthController {
             const { password } = req.body;
             const authHeader = req.headers.authorization;
 
-            if (!password) {
-                return res.status(400).json({ error: "Nova senha é obrigatória" });
+            if (typeof password !== "string" || password.length < 6) {
+                return res.status(400).json({ error: "A nova senha deve ter no mínimo 6 caracteres" });
             }
 
-            if (!authHeader) {
+            if (!authHeader?.startsWith("Bearer ")) {
                 return res.status(401).json({ error: "Token de autenticação não fornecido" });
             }
 
-            const token = authHeader.replace('Bearer ', '');
+            const token = authHeader.slice(7).trim();
+            if (!token) {
+                return res.status(401).json({ error: "Token de autenticação inválido" });
+            }
 
             console.log('🔐 Resetando senha usando token de sessão...');
 
