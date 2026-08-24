@@ -235,7 +235,6 @@ export class MLMetricsService {
         const validOrderStatuses = new Set(['paid', 'partially_refunded']);
         const validPaymentStatuses = new Set(['approved', 'partially_refunded']);
         const orderKeys = new Set<string>();
-        const shipmentIds = new Set<string>();
         const paymentIds = new Set<string>();
         const reconciledPaymentIds = new Set<string>();
         const statusCounts: Record<string, number> = {};
@@ -281,10 +280,6 @@ export class MLMetricsService {
                     (total: number, item: any) => total + Number(item.quantity || 0),
                     0
                 );
-
-                if (order.shipping?.id) {
-                    shipmentIds.add(String(order.shipping.id));
-                }
 
                 for (const payment of order.payments || []) {
                     const paymentId = payment?.id ? String(payment.id) : '';
@@ -378,61 +373,23 @@ export class MLMetricsService {
                 console.warn(`[MLMetricsService] Orders summary truncated after ${maxPages * limit} orders.`);
             }
 
-            const missingPaymentIds = Array.from(paymentIds).filter(
-                (paymentId) => !reconciledPaymentIds.has(paymentId)
-            );
-
-            const [shippingCostsRaw, detailedPayments, billingDetails] = await Promise.all([
-                this.getShippingCosts(
-                    accessToken,
-                    mlUserId,
-                    Array.from(shipmentIds)
-                ),
-                this.getPaymentFinancialDetails(
-                    accessToken,
-                    missingPaymentIds
-                ),
-                this.inspectOrderBillingDetails(
-                    accessToken,
-                    mlUserId,
-                    Array.from(orderKeys)
-                )
-            ]);
-
-            const shippingCosts = roundMoney(shippingCostsRaw);
-
-            for (const paymentId of missingPaymentIds) {
-                const detail = detailedPayments.get(paymentId);
-                if (!detail) continue;
-
-                paymentGrossSales += detail.grossSales;
-                paymentNetReceived += detail.netReceived;
-                reconciledPaymentIds.add(paymentId);
-            }
-
-            // Só usa a conciliação por pagamentos quando todos os pagamentos únicos
-            // possuem total pago e valor líquido. Assim não misturamos duas bases.
+            // Mantemos o carregamento principal livre de chamadas por venda.
+            // O valor líquido usa os dados financeiros já presentes em cada pagamento.
             const usesPaymentReconciliation =
                 paymentIds.size > 0 &&
                 reconciledPaymentIds.size === paymentIds.size;
 
-            const hasCompleteBilling =
-                billingDetails.coveredOrders === orderKeys.size &&
-                billingDetails.coveredOrders > 0;
             const revenue = roundMoney(orderRevenue);
             const saleFees = roundMoney(
-                hasCompleteBilling
-                    ? billingDetails.totalCharges
-                    : (
-                        usesPaymentReconciliation
-                            ? Math.max(0, paymentGrossSales - paymentNetReceived)
-                            : orderSaleFees
-                    )
+                usesPaymentReconciliation
+                    ? Math.max(0, paymentGrossSales - paymentNetReceived)
+                    : orderSaleFees
             );
-            // Os detalhes oficiais de billing já incluem frete, comissão,
-            // custos Full, tarifas adicionais e respectivos descontos.
-            // Manter o frete separado quando billing está completo duplicaria o débito.
-            const effectiveShippingCosts = hasCompleteBilling ? 0 : shippingCosts;
+
+            // Quando o pagamento está conciliado, a diferença entre bruto e líquido
+            // já reúne as deduções do Mercado Livre. Separar o frete duplicaria custos.
+            // No fallback, priorizamos resposta rápida e usamos a sale_fee das ordens.
+            const effectiveShippingCosts = 0;
 
             console.log('[MLMetricsAudit] Orders summary', JSON.stringify({
                 date_from: dateFrom,
@@ -456,9 +413,7 @@ export class MLMetricsService {
                     : null,
                 payment_deductions: saleFees,
                 shipping_costs: effectiveShippingCosts,
-                billing_covered_orders: billingDetails.coveredOrders,
-                billing_total_charges: billingDetails.totalCharges,
-                billing_charge_types: billingDetails.chargeTypes
+                financial_detail_requests: 0
             }));
 
             return {
