@@ -50,6 +50,11 @@ export interface MLCommerceSummary {
     conversion_rate: number;
     cancelled_orders: number;
     cancelled_revenue: number;
+    sale_fees: number;
+    shipping_costs: number;
+    ads_cost: number;
+    marketplace_costs: number;
+    net_receivable: number;
 }
 
 export interface MLMetricsData {
