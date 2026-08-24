@@ -212,9 +212,17 @@ export class MLMetricsService {
         const orderKeys = new Set<string>();
         let revenue = 0;
         let units = 0;
+        let fetchedOrders = 0;
+        let rawRevenue = 0;
+        const statusCounts: Record<string, number> = {};
 
         const processOrders = (orders: any[]) => {
             for (const order of orders) {
+                fetchedOrders += 1;
+                rawRevenue += Number(order.total_amount || 0);
+                const status = String(order.status || 'unknown');
+                statusCounts[status] = (statusCounts[status] || 0) + 1;
+
                 if (!validStatuses.has(order.status)) continue;
 
                 revenue += Number(order.total_amount || 0);
@@ -280,6 +288,18 @@ export class MLMetricsService {
                 console.warn(`[MLMetricsService] Orders summary truncated after ${maxPages * limit} orders.`);
             }
 
+            console.log('[MLMetricsAudit] Orders summary', JSON.stringify({
+                date_from: dateFrom,
+                date_to: dateTo,
+                api_paging_total: total,
+                fetched_orders: fetchedOrders,
+                status_counts: statusCounts,
+                raw_revenue: Number(rawRevenue.toFixed(2)),
+                included_sales: orderKeys.size,
+                included_revenue: Number(revenue.toFixed(2)),
+                included_units: units
+            }));
+
             return {
                 revenue,
                 orders: orderKeys.size,
@@ -305,7 +325,13 @@ export class MLMetricsService {
                 }
             });
 
-            return Number(response.data?.total_visits || 0);
+            const totalVisits = Number(response.data?.total_visits || 0);
+            console.log('[MLMetricsAudit] Visits summary', JSON.stringify({
+                date_from: dateFrom,
+                date_to: dateTo,
+                total_visits: totalVisits
+            }));
+            return totalVisits;
         } catch (error: any) {
             console.error("Error fetching account visits summary:", error.response?.data || error.message);
             return 0;
