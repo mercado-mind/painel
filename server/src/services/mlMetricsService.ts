@@ -378,11 +378,32 @@ export class MLMetricsService {
                 console.warn(`[MLMetricsService] Orders summary truncated after ${maxPages * limit} orders.`);
             }
 
-            const shippingCosts = roundMoney(await this.getShippingCosts(
-                accessToken,
-                mlUserId,
-                Array.from(shipmentIds)
-            ));
+            const missingPaymentIds = Array.from(paymentIds).filter(
+                (paymentId) => !reconciledPaymentIds.has(paymentId)
+            );
+
+            const [shippingCostsRaw, detailedPayments] = await Promise.all([
+                this.getShippingCosts(
+                    accessToken,
+                    mlUserId,
+                    Array.from(shipmentIds)
+                ),
+                this.getPaymentFinancialDetails(
+                    accessToken,
+                    missingPaymentIds
+                )
+            ]);
+
+            const shippingCosts = roundMoney(shippingCostsRaw);
+
+            for (const paymentId of missingPaymentIds) {
+                const detail = detailedPayments.get(paymentId);
+                if (!detail) continue;
+
+                paymentGrossSales += detail.grossSales;
+                paymentNetReceived += detail.netReceived;
+                reconciledPaymentIds.add(paymentId);
+            }
 
             // Só usa a conciliação por pagamentos quando todos os pagamentos únicos
             // possuem total pago e valor líquido. Assim não misturamos duas bases.
@@ -444,6 +465,154 @@ export class MLMetricsService {
                 shippingCosts: 0
             };
         }
+    }
+
+    private static async getPaymentFinancialDetails(
+        accessToken: string,
+        paymentIds: string[]
+    ): Promise<Map<string, { grossSales: number; netReceived: number }>> {
+        const details = new Map<string, { grossSales: number; netReceived: number }>();
+        if (paymentIds.length === 0) return details;
+
+        type PaymentProvider = {
+            name: 'mercadopago' | 'mercadolibre_collections';
+            buildUrl: (paymentId: string) => string;
+        };
+
+        const providers: PaymentProvider[] = [
+            {
+                name: 'mercadopago',
+                buildUrl: (paymentId) =>
+                    `https://api.mercadopago.com/v1/payments/${paymentId}`
+            },
+            {
+                name: 'mercadolibre_collections',
+                buildUrl: (paymentId) =>
+                    `${this.BASE_URL}/collections/${paymentId}`
+            }
+        ];
+
+        const parsePayment = (
+            payment: any
+        ): { grossSales: number; netReceived: number } | null => {
+            const moneyValue = (value: any): number => {
+                const parsed = Number(value?.amount ?? value?.value ?? value ?? 0);
+                return Number.isFinite(parsed) ? parsed : 0;
+            };
+
+            const rawNetReceived =
+                payment?.transaction_details?.net_received_amount ??
+                payment?.net_received_amount;
+            const hasNetReceived =
+                rawNetReceived !== undefined &&
+                rawNetReceived !== null &&
+                Number.isFinite(Number(rawNetReceived));
+
+            const totalPaid = moneyValue(
+                payment?.transaction_details?.total_paid_amount ??
+                payment?.total_paid_amount ??
+                (
+                    moneyValue(payment?.transaction_amount) +
+                    moneyValue(payment?.shipping_cost)
+                )
+            );
+            const refundedAmount = moneyValue(
+                payment?.transaction_amount_refunded ??
+                payment?.amount_refunded
+            );
+
+            if (!hasNetReceived || totalPaid <= 0) return null;
+
+            return {
+                grossSales: Math.max(0, totalPaid - refundedAmount),
+                netReceived: moneyValue(rawNetReceived)
+            };
+        };
+
+        const requestPayment = async (
+            paymentId: string,
+            provider: PaymentProvider
+        ) => {
+            const response = await axios.get(provider.buildUrl(paymentId), {
+                headers: {
+                    'Authorization': `Bearer ${accessToken}`,
+                    'Accept': 'application/json'
+                },
+                timeout: 10000
+            });
+
+            return parsePayment(response.data);
+        };
+
+        // Testa um pagamento antes de disparar centenas de requisições.
+        // Isso evita dobrar o volume quando um endpoint não está autorizado.
+        const probePaymentId = paymentIds[0];
+        let selectedProvider: PaymentProvider | null = null;
+        let probeDetail: { grossSales: number; netReceived: number } | null = null;
+
+        for (const provider of providers) {
+            try {
+                const parsed = await requestPayment(probePaymentId, provider);
+                if (parsed) {
+                    selectedProvider = provider;
+                    probeDetail = parsed;
+                    break;
+                }
+            } catch (error: any) {
+                console.warn(
+                    `[MLMetricsService] Payment provider ${provider.name} unavailable:`,
+                    error.response?.status || error.message
+                );
+            }
+        }
+
+        if (!selectedProvider || !probeDetail) {
+            console.warn('[MLMetricsAudit] No authorized payment detail provider.');
+            return details;
+        }
+
+        details.set(probePaymentId, probeDetail);
+
+        const remainingPaymentIds = paymentIds.slice(1);
+        const concurrency = 8;
+        let failedPayments = 0;
+
+        for (let i = 0; i < remainingPaymentIds.length; i += concurrency) {
+            const chunk = remainingPaymentIds.slice(i, i + concurrency);
+            const results = await Promise.all(
+                chunk.map(async (paymentId) => {
+                    try {
+                        const parsed = await requestPayment(
+                            paymentId,
+                            selectedProvider!
+                        );
+                        return { paymentId, parsed };
+                    } catch (error: any) {
+                        failedPayments += 1;
+                        console.warn(
+                            `[MLMetricsService] Payment detail unavailable for ${paymentId}:`,
+                            error.response?.status || error.message
+                        );
+                        return { paymentId, parsed: null };
+                    }
+                })
+            );
+
+            for (const result of results) {
+                if (result.parsed) {
+                    details.set(result.paymentId, result.parsed);
+                }
+            }
+        }
+
+        console.log('[MLMetricsAudit] Payment detail coverage', JSON.stringify({
+            provider: selectedProvider.name,
+            requested_payments: paymentIds.length,
+            reconciled_payments: details.size,
+            failed_payments: failedPayments
+        }));
+
+        return details;
     }
 
     private static withMarketplaceCosts(
