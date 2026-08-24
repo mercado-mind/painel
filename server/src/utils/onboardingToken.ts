@@ -44,6 +44,10 @@ export function createClientOnboardingToken(planType: ClientPlanType, issuedBy: 
     };
 }
 
+export function hashClientOnboardingToken(token: string) {
+    return crypto.createHash("sha256").update(token, "utf8").digest("hex");
+}
+
 export function verifyClientOnboardingToken(token: string): ClientOnboardingTokenPayload {
     const [encodedPayload, signature, extra] = token.split(".");
     if (!encodedPayload || !signature || extra) {

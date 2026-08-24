@@ -5,6 +5,7 @@ import { ClientOnboardingClickUpService } from "../services/clientOnboardingClic
 import {
     ClientPlanType,
     createClientOnboardingToken,
+    hashClientOnboardingToken,
     verifyClientOnboardingToken,
 } from "../utils/onboardingToken";
 
@@ -84,6 +85,14 @@ export class ClientOnboardingController {
             }
 
             const { token, payload } = createClientOnboardingToken(planType, user.id);
+            const { error: linkError } = await supabase.from("client_onboarding_links").insert({
+                token_hash: hashClientOnboardingToken(token),
+                plan_type: planType,
+                generated_by: user.id,
+                expires_at: new Date(payload.expiresAt * 1000).toISOString(),
+            });
+            if (linkError) throw linkError;
+
             const frontendUrl = (process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/$/, "");
             return res.status(201).json({
                 success: true,
@@ -101,6 +110,24 @@ export class ClientOnboardingController {
     async getForm(req: Request, res: Response) {
         try {
             const payload = verifyClientOnboardingToken(req.params.token);
+            const tokenHash = hashClientOnboardingToken(req.params.token);
+            const { data: link, error: linkError } = await supabase
+                .from("client_onboarding_links")
+                .select("status, expires_at")
+                .eq("token_hash", tokenHash)
+                .maybeSingle();
+            if (linkError) throw linkError;
+            if (!link) return res.status(400).json({ error: "Link de cadastro inválido" });
+            if (link.status !== "pending") {
+                return res.status(409).json({ error: "Este formulário já foi utilizado ou não está mais disponível" });
+            }
+            if (new Date(link.expires_at).getTime() <= Date.now()) {
+                await supabase.from("client_onboarding_links").update({
+                    status: "expired",
+                    updated_at: new Date().toISOString(),
+                }).eq("token_hash", tokenHash).eq("status", "pending");
+                return res.status(400).json({ error: "Este link expirou. Solicite um novo formulário à Mercado Mind." });
+            }
             return res.json({
                 valid: true,
                 plan_type: payload.planType,
@@ -114,8 +141,10 @@ export class ClientOnboardingController {
 
     async submitForm(req: Request, res: Response) {
         let createdAuthUserId: string | null = null;
+        let tokenHash: string | null = null;
         try {
             const payload = verifyClientOnboardingToken(req.params.token);
+            tokenHash = hashClientOnboardingToken(req.params.token);
             const logo = req.file;
             if (!logo) return res.status(400).json({ error: "Logo da empresa é obrigatória" });
             if (!ALLOWED_LOGO_TYPES.has(logo.mimetype)) {
@@ -156,8 +185,32 @@ export class ClientOnboardingController {
                 return res.status(409).json({ error: `Já existe um usuário com o e-mail ${email}` });
             }
 
+            const now = new Date().toISOString();
+            const { data: claimedLink, error: claimError } = await supabase
+                .from("client_onboarding_links")
+                .update({
+                    status: "processing",
+                    processing_started_at: now,
+                    updated_at: now,
+                    attempt_count: 1,
+                    last_error: null,
+                })
+                .eq("token_hash", tokenHash)
+                .eq("status", "pending")
+                .gt("expires_at", now)
+                .select("id")
+                .maybeSingle();
+            if (claimError) throw claimError;
+            if (!claimedLink) {
+                return res.status(409).json({ error: "Este formulário já foi utilizado, expirou ou está sendo processado" });
+            }
+
             const folder = await ClientOnboardingClickUpService.createFolder(storeName);
             if (!folder?.id) throw new Error("O ClickUp não retornou o ID da pasta criada");
+            await supabase.from("client_onboarding_links").update({
+                clickup_folder_id: folder.id,
+                updated_at: new Date().toISOString(),
+            }).eq("token_hash", tokenHash);
 
             const [advertisingList, generalList] = await Promise.all([
                 ClientOnboardingClickUpService.createList(folder.id, "Demanda Anúncio"),
@@ -166,6 +219,11 @@ export class ClientOnboardingController {
             if (!advertisingList?.id || !generalList?.id) {
                 throw new Error("O ClickUp não retornou os IDs das listas criadas");
             }
+            await supabase.from("client_onboarding_links").update({
+                clickup_advertising_list_id: advertisingList.id,
+                clickup_general_list_id: generalList.id,
+                updated_at: new Date().toISOString(),
+            }).eq("token_hash", tokenHash);
 
             const taskDescription = [
                 `PLANO: ${PLAN_LABELS[payload.planType]}`,
@@ -196,6 +254,10 @@ export class ClientOnboardingController {
                 },
                 logo
             );
+            await supabase.from("client_onboarding_links").update({
+                clickup_task_id: task.id,
+                updated_at: new Date().toISOString(),
+            }).eq("token_hash", tokenHash);
 
             const { data: authData, error: authError } = await supabase.auth.admin.createUser({
                 email,
@@ -204,6 +266,10 @@ export class ClientOnboardingController {
             });
             if (authError || !authData.user) throw authError || new Error("Erro ao criar usuário");
             createdAuthUserId = authData.user.id;
+            await supabase.from("client_onboarding_links").update({
+                created_user_id: createdAuthUserId,
+                updated_at: new Date().toISOString(),
+            }).eq("token_hash", tokenHash);
 
             const { error: roleInsertError } = await supabase.from("user_roles").upsert({
                 user_id: createdAuthUserId,
@@ -233,6 +299,21 @@ export class ClientOnboardingController {
             }, { onConflict: "user_id" });
             if (subscriptionError) throw subscriptionError;
 
+            const { data: completedLink, error: completedError } = await supabase
+                .from("client_onboarding_links")
+                .update({
+                    status: "completed",
+                    completed_at: new Date().toISOString(),
+                    updated_at: new Date().toISOString(),
+                    last_error: null,
+                })
+                .eq("token_hash", tokenHash)
+                .eq("status", "processing")
+                .select("id")
+                .maybeSingle();
+            if (completedError) throw completedError;
+            if (!completedLink) throw new Error("Não foi possível concluir o controle do formulário");
+
             return res.status(201).json({
                 success: true,
                 credentials: { email, password },
@@ -254,6 +335,17 @@ export class ClientOnboardingController {
                 ]);
                 const { error: cleanupError } = await supabase.auth.admin.deleteUser(createdAuthUserId);
                 if (cleanupError) console.error("[ClientOnboarding] Auth cleanup error:", cleanupError);
+            }
+            if (tokenHash) {
+                const failedAt = new Date().toISOString();
+                const { error: linkUpdateError } = await supabase.from("client_onboarding_links").update({
+                    status: "failed",
+                    failed_at: failedAt,
+                    updated_at: failedAt,
+                    last_error: errorMessage(error, "Erro ao concluir o cadastro").slice(0, 2000),
+                    created_user_id: null,
+                }).eq("token_hash", tokenHash).eq("status", "processing");
+                if (linkUpdateError) console.error("[ClientOnboarding] Link status update error:", linkUpdateError);
             }
             return res.status(500).json({
                 error: errorMessage(error, "Erro ao concluir o cadastro"),
