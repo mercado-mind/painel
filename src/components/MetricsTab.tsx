@@ -602,9 +602,9 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
             </div>
 
             {/* Account Summary Cards */}
-            <div className="grid gap-4 md:grid-cols-3">
+            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
                 {loading ? (
-                    Array.from({ length: 5 }).map((_, i) => (
+                    Array.from({ length: 4 }).map((_, i) => (
                         <Card key={i} className="bg-card shadow-sm">
                             <CardHeader className="flex flex-row items-center justify-between pb-2">
                                 <Skeleton className="h-4 w-28" />
@@ -664,22 +664,11 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                                 <AlertTriangle className="h-4 w-4 text-rose-600" />
                             </CardHeader>
                             <CardContent>
-                                <div className="text-2xl font-bold text-rose-900">{(data.commerce_summary?.cancelled_orders ?? 0).toLocaleString('pt-BR')}</div>
-                                <div className="flex items-center mt-1 text-xs text-rose-600">
-                                    <span>Quantidade no período</span>
+                                <div className="text-2xl font-bold text-rose-900">
+                                    {(data.commerce_summary?.cancelled_orders ?? 0).toLocaleString('pt-BR')}
                                 </div>
-                            </CardContent>
-                        </Card>
-
-                        <Card className="bg-gradient-to-br from-white to-red-50/50 border-red-100 shadow-sm hover:shadow-md transition-all">
-                            <CardHeader className="flex flex-row items-center justify-between pb-2">
-                                <CardTitle className="text-sm font-medium text-muted-foreground">Valor Cancelado</CardTitle>
-                                <DollarSign className="h-4 w-4 text-red-600" />
-                            </CardHeader>
-                            <CardContent>
-                                <div className="text-2xl font-bold text-red-900">{formatCurrency(data.commerce_summary?.cancelled_revenue ?? 0)}</div>
-                                <div className="flex items-center mt-1 text-xs text-red-600">
-                                    <span>Vendas canceladas no período</span>
+                                <div className="flex items-center mt-1 text-xs text-rose-600">
+                                    <span>{formatCurrency(data.commerce_summary?.cancelled_revenue ?? 0)} em vendas canceladas</span>
                                 </div>
                             </CardContent>
                         </Card>
