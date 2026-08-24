@@ -2,7 +2,9 @@ import { Request, Response } from "express";
 import { supabase } from "../config/supabase";
 import { AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { ClientOnboardingClickUpService } from "../services/clientOnboardingClickupService";
+import { ClientOnboardingGoogleSheetsService } from "../services/clientOnboardingGoogleSheetsService";
 import {
+    ClientContractType,
     ClientPlanType,
     createClientOnboardingToken,
     hashClientOnboardingToken,
@@ -13,6 +15,11 @@ const PLAN_LABELS: Record<ClientPlanType, string> = {
     market_research: "Pesquisa de mercado",
     management: "Gestão",
     advertising: "Publicidade",
+};
+
+const CONTRACT_LABELS: Record<ClientContractType, string> = {
+    d0: "D0",
+    monthly: "Mensal",
 };
 
 const ALLOWED_LOGO_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
@@ -53,11 +60,22 @@ function requiredNumber(value: unknown, label: string) {
     return parsed;
 }
 
+function toDateOnly(date: Date) {
+    return date.toISOString().slice(0, 10);
+}
+
+function addMonths(date: Date, months: number) {
+    const result = new Date(date);
+    result.setUTCMonth(result.getUTCMonth() + months);
+    return result;
+}
+
 async function findAuthUserByEmail(email: string) {
     for (let page = 1; page <= 10; page += 1) {
         const { data, error } = await supabase.auth.admin.listUsers({ page, perPage: 1000 });
         if (error) throw error;
-        const match = data.users.find((user) => user.email?.toLowerCase() === email.toLowerCase());
+        const users = data.users as Array<{ email?: string }>;
+        const match = users.find((user) => user.email?.toLowerCase() === email.toLowerCase());
         if (match) return match;
         if (data.users.length < 1000) return null;
     }
@@ -83,11 +101,16 @@ export class ClientOnboardingController {
             if (!PLAN_LABELS[planType]) {
                 return res.status(400).json({ error: "Selecione um plano válido" });
             }
+            const contractType = String(req.body?.contract_type || "") as ClientContractType;
+            if (!CONTRACT_LABELS[contractType]) {
+                return res.status(400).json({ error: "Selecione D0 ou Mensal" });
+            }
 
-            const { token, payload } = createClientOnboardingToken(planType, user.id);
+            const { token, payload } = createClientOnboardingToken(planType, contractType, user.id);
             const { error: linkError } = await supabase.from("client_onboarding_links").insert({
                 token_hash: hashClientOnboardingToken(token),
                 plan_type: planType,
+                contract_type: contractType,
                 generated_by: user.id,
                 expires_at: new Date(payload.expiresAt * 1000).toISOString(),
             });
@@ -98,6 +121,8 @@ export class ClientOnboardingController {
                 success: true,
                 plan_type: planType,
                 plan_label: PLAN_LABELS[planType],
+                contract_type: contractType,
+                contract_label: CONTRACT_LABELS[contractType],
                 expires_at: new Date(payload.expiresAt * 1000).toISOString(),
                 form_url: `${frontendUrl}/cadastro-cliente/${encodeURIComponent(token)}`,
             });
@@ -132,6 +157,8 @@ export class ClientOnboardingController {
                 valid: true,
                 plan_type: payload.planType,
                 plan_label: PLAN_LABELS[payload.planType],
+                contract_type: payload.contractType,
+                contract_label: CONTRACT_LABELS[payload.contractType],
                 expires_at: new Date(payload.expiresAt * 1000).toISOString(),
             });
         } catch (error: unknown) {
@@ -227,6 +254,7 @@ export class ClientOnboardingController {
 
             const taskDescription = [
                 `PLANO: ${PLAN_LABELS[payload.planType]}`,
+                `FORMATO: ${CONTRACT_LABELS[payload.contractType]}`,
                 "",
                 "LOJA",
                 `Nome: ${storeName}`,
@@ -278,6 +306,8 @@ export class ClientOnboardingController {
             }, { onConflict: "user_id" });
             if (roleInsertError) throw roleInsertError;
 
+            const completedAt = new Date();
+            const contractEndAt = payload.contractType === "d0" ? addMonths(completedAt, 3) : null;
             const { error: mlTokenError } = await supabase.from("ml_tokens").insert({
                 owner_id: createdAuthUserId,
                 client_name: storeName,
@@ -287,7 +317,9 @@ export class ClientOnboardingController {
                 pesquisa_mercado: marketResearchQuantity,
                 plano: PLAN_LABELS[payload.planType],
                 list_id: folder.id,
-                format_contrat: "mensal",
+                format_contrat: payload.contractType === "d0" ? "contrato" : "mensal",
+                data_inicio: toDateOnly(completedAt),
+                data_conclusao: contractEndAt ? toDateOnly(contractEndAt) : null,
             });
             if (mlTokenError) throw mlTokenError;
 
@@ -299,12 +331,22 @@ export class ClientOnboardingController {
             }, { onConflict: "user_id" });
             if (subscriptionError) throw subscriptionError;
 
+            await ClientOnboardingGoogleSheetsService.syncCompletedOnboarding({
+                responsibleName,
+                storeName,
+                storeNiche,
+                email,
+                password,
+                contractType: payload.contractType,
+                completedAt,
+            });
+
             const { data: completedLink, error: completedError } = await supabase
                 .from("client_onboarding_links")
                 .update({
                     status: "completed",
-                    completed_at: new Date().toISOString(),
-                    updated_at: new Date().toISOString(),
+                    completed_at: completedAt.toISOString(),
+                    updated_at: completedAt.toISOString(),
                     last_error: null,
                 })
                 .eq("token_hash", tokenHash)
