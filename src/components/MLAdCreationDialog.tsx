@@ -1499,7 +1499,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                 const getRowAttr = (row: any, id: string) =>
                                     row.attributes?.find((a: any) => a.id === id)?.values?.[0]?.name || '';
 
-                                const selectedGrid = sizeGrids.find((g: any) => g.id === selectedGridId);
+                                const selectedGrid = sizeGrids.find((g: any) => String(g.id) === String(selectedGridId));
                                 const rows = selectedGrid?.rows || [];
 
                                 const EXCLUDED_IDS = ['SIZE', 'FILTRABLE_SIZE'];
@@ -1534,7 +1534,7 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                             id: g.id,
                                                             name: `${g.names?.MLB || g.names?.MLA || g.id} – ${g.type === 'SPECIFIC' ? 'Personalizada' : g.type === 'BRAND' ? 'Marca' : 'Padrão'}`
                                                         }))}
-                                                        value={sizeGrids.find((g: any) => g.id === selectedGridId)?.names?.MLB || sizeGrids.find((g: any) => g.id === selectedGridId)?.names?.MLA || selectedGridId || ""}
+                                                        value={sizeGrids.find((g: any) => String(g.id) === String(selectedGridId))?.names?.MLB || sizeGrids.find((g: any) => String(g.id) === String(selectedGridId))?.names?.MLA || selectedGridId || ""}
                                                         onChange={async (val) => {
                                                             const grid = sizeGrids.find((g: any) => {
                                                                 const composite = `${g.names?.MLB || g.names?.MLA || g.id} – ${g.type === 'SPECIFIC' ? 'Personalizada' : g.type === 'BRAND' ? 'Marca' : 'Padrão'}`;

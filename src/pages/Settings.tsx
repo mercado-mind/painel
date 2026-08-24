@@ -63,10 +63,12 @@ interface MLAccount {
 }
 
 export default function Settings() {
-    const { user, tier, loading: authLoading } = useAuth();
+    const { user, roleData, tier, loading: authLoading } = useAuth();
     const { selectedOwnerId, setSelectedAccount } = useAccountSelection();
     const queryClient = useQueryClient();
     const { toast } = useToast();
+    const isMarketResearchOnly =
+        roleData?.plano?.trim().toLowerCase() === "pesquisa de mercado";
     const [accounts, setAccounts] = useState<MLAccount[]>([]);
     const [taxRates, setTaxRates] = useState<Record<string, string>>({});
     const [billingInfo, setBillingInfo] = useState<any>(null);
@@ -462,17 +464,21 @@ export default function Settings() {
                                             <ShieldCheck className="h-5 w-5 text-blue-400" />
                                             <span className="text-sm font-bold uppercase tracking-widest text-slate-400">Plano Atual</span>
                                         </div>
-                                        <h3 className="text-3xl font-black">{tier === 'free' ? 'Plano Free' : tier === 'full' ? 'Plano Gestão' : 'Plano Pro'}</h3>
+                                        <h3 className="text-3xl font-black">
+                                            {isMarketResearchOnly ? 'Plano Pesquisa de Mercado' : tier === 'free' ? 'Plano Free' : tier === 'full' ? 'Plano Gestão' : 'Plano Pro'}
+                                        </h3>
                                         <p className="text-slate-400 text-sm max-w-md">
-                                            {tier === 'free'
-                                                ? 'Você está no plano gratuito com limites de acesso a tarefas e planos de ação.'
-                                                : tier === 'full'
-                                                    ? 'Você é um cliente da nossa gestão e tem acesso total as ferramentas.'
-                                                    : 'Você tem acesso ilimitado a todas as ferramentas de gestão e automação.'}
+                                            {isMarketResearchOnly
+                                                ? 'Seu plano inclui Meus Anúncios, tarefas de Pesquisa de Mercado e Configurações.'
+                                                : tier === 'free'
+                                                    ? 'Você está no plano gratuito com limites de acesso a tarefas e planos de ação.'
+                                                    : tier === 'full'
+                                                        ? 'Você é um cliente da nossa gestão e tem acesso total as ferramentas.'
+                                                        : 'Você tem acesso ilimitado a todas as ferramentas de gestão e automação.'}
                                         </p>
                                     </div>
-                                    <Badge className={`px-4 py-2 text-sm font-black uppercase tracking-tighter shadow-lg ${tier === 'free' ? 'bg-slate-700 text-slate-100' : 'bg-emerald-500 text-white border-none'}`}>
-                                        {tier === 'free' ? 'LIMITADO' : 'ATIVO'}
+                                    <Badge className={`px-4 py-2 text-sm font-black uppercase tracking-tighter shadow-lg ${isMarketResearchOnly || tier !== 'free' ? 'bg-emerald-500 text-white border-none' : 'bg-slate-700 text-slate-100'}`}>
+                                        {isMarketResearchOnly || tier !== 'free' ? 'ATIVO' : 'LIMITADO'}
                                     </Badge>
                                 </div>
                             </CardContent>

@@ -78,7 +78,7 @@ const allItems = [
 export function AppSidebar() {
 
   const { state, toggleSidebar } = useSidebar();
-  const { role, tier, loading, signOut } = useAuth();
+  const { role, roleData, tier, loading, signOut } = useAuth();
   const location = useLocation();
   const searchParams = new URLSearchParams(location.search);
   const currentTab = searchParams.get("tab") || "operador";
@@ -107,10 +107,19 @@ export function AppSidebar() {
     }
   }, [role, loading]);
 
-  // Filter items based on user role AND tier
+  const isMarketResearchOnly =
+    (activeRole === "cliente" || activeRole === "cliente_saas") &&
+    roleData?.plano?.trim().toLowerCase() === "pesquisa de mercado";
+
+  // Filter items based on user role, operational plan AND tier
   const items = allItems.filter(item => {
     // Primeiro: verifica se o role tem acesso
     if (!activeRole || !item.roles.includes(activeRole)) return false;
+
+    // Clientes do plano Pesquisa de Mercado acessam somente estas três áreas.
+    if (isMarketResearchOnly) {
+      return ["pricing", "dashboard", "settings"].includes(item.value);
+    }
     // Segundo: se o item exige um tier específico, verifica
     // Admin, funcionário e White Label sempre passam (WL tem acesso controlado pelo seu próprio gestor)
     if (item.requiredTier && (activeRole === 'cliente' || activeRole === 'cliente_saas')) {

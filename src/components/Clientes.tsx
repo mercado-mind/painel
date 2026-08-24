@@ -37,9 +37,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
-import { Edit, Loader2, Users, Download, Upload, UserPlus, AlertCircle, Trash2, Info, RefreshCw } from "lucide-react";
+import { Edit, Loader2, Users, Download, Upload, UserPlus, AlertCircle, Trash2, Info, RefreshCw, Link2 } from "lucide-react";
 import { BulkPricingUpload } from "./BulkPricingUpload";
 import { CreateClientDialog } from "./CreateClientDialog";
+import { GenerateClientOnboardingDialog } from "./GenerateClientOnboardingDialog";
 
 interface Client {
   owner_id: string;
@@ -86,6 +87,7 @@ export function Clientes() {
   const [selectedClientOwnerId, setSelectedClientOwnerId] = useState<string | null>(null);
   const [selectedClientName, setSelectedClientName] = useState<string | null>(null);
   const [createClientDialogOpen, setCreateClientDialogOpen] = useState(false);
+  const [generateFormDialogOpen, setGenerateFormDialogOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [clientToDelete, setClientToDelete] = useState<Client | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -426,6 +428,14 @@ export function Clientes() {
               )}
             </div>
             <div className="flex gap-2">
+              <Button
+                onClick={() => setGenerateFormDialogOpen(true)}
+                className="gap-2"
+                variant="outline"
+              >
+                <Link2 className="h-4 w-4" />
+                Gerar formulário
+              </Button>
               <Button
                 onClick={() => setCreateClientDialogOpen(true)}
                 className="gap-2"
@@ -827,6 +837,11 @@ export function Clientes() {
         open={createClientDialogOpen}
         onOpenChange={setCreateClientDialogOpen}
         onSuccess={loadClients}
+      />
+
+      <GenerateClientOnboardingDialog
+        open={generateFormDialogOpen}
+        onOpenChange={setGenerateFormDialogOpen}
       />
 
       <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>

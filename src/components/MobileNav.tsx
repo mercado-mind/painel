@@ -4,11 +4,14 @@ import { useAuth, isCliente } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
 
 export function MobileNav() {
-  const { role, signOut } = useAuth();
+  const { role, roleData, signOut } = useAuth();
   const location = useLocation();
 
   const isWhiteLabelAluno = role === 'aluno_white_label';
   const isClienteRole = isCliente(role);
+  const isMarketResearchOnly =
+    (role === "cliente" || role === "cliente_saas") &&
+    roleData?.plano?.trim().toLowerCase() === "pesquisa de mercado";
 
   // Só renderiza para clientes ou aluno_white_label
   if (!isClienteRole && !isWhiteLabelAluno) return null;
@@ -21,6 +24,13 @@ export function MobileNav() {
     { title: "Sair", url: "#", icon: LogOut, onClick: signOut },
   ];
 
+  const marketResearchNavItems = [
+    { title: "Anúncios", url: "/pricing", icon: Megaphone },
+    { title: "Tarefas", url: "/dashboard", icon: ClipboardList },
+    { title: "Config.", url: "/settings", icon: Settings },
+    { title: "Sair", url: "#", icon: LogOut, onClick: signOut },
+  ];
+
   // Nav items para aluno_white_label (gestor)
   const whiteLabelNavItems = [
     { title: "Dashboard", url: "/white-label/dashboard", icon: LayoutDashboard },
@@ -30,7 +40,9 @@ export function MobileNav() {
     { title: "Sair", url: "#", icon: LogOut, onClick: signOut },
   ];
 
-  const navItems = isWhiteLabelAluno ? whiteLabelNavItems : clienteNavItems;
+  const navItems = isWhiteLabelAluno
+    ? whiteLabelNavItems
+    : (isMarketResearchOnly ? marketResearchNavItems : clienteNavItems);
 
   return (
     <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 w-[90%] md:hidden">

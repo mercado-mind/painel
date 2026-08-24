@@ -1,4 +1,4 @@
-import { Navigate } from "react-router-dom";
+import { Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { Loader2 } from "lucide-react";
 
@@ -8,7 +8,8 @@ interface ProtectedRouteProps {
 }
 
 const ProtectedRoute = ({ children, allowedRoles }: ProtectedRouteProps) => {
-  const { user, role, loading } = useAuth();
+  const { user, role, roleData, loading } = useAuth();
+  const location = useLocation();
 
   if (loading) {
     return (
@@ -24,6 +25,21 @@ const ProtectedRoute = ({ children, allowedRoles }: ProtectedRouteProps) => {
   // Se não estiver logado, redireciona para a LP
   if (!user) {
     return <Navigate to="/" replace />;
+  }
+
+  const isMarketResearchOnly =
+    (role === "cliente" || role === "cliente_saas") &&
+    roleData?.plano?.trim().toLowerCase() === "pesquisa de mercado";
+
+  if (isMarketResearchOnly) {
+    const allowedPaths = ["/pricing", "/dashboard", "/settings"];
+    const isAllowed =
+      allowedPaths.includes(location.pathname) ||
+      location.pathname.startsWith("/pesquisa-mercado/");
+
+    if (!isAllowed) {
+      return <Navigate to="/pricing" replace />;
+    }
   }
 
   // Se houver roles permitidas e o usuário não tiver uma delas

@@ -241,6 +241,27 @@ export class AuthController {
                 return res.status(500).json({ error: "Erro ao buscar onboarding do usuário" });
             }
 
+            // Buscar o plano operacional do cliente em ml_tokens.
+            // Contas antigas podem estar vinculadas pelo próprio user_id ou por linked_owner_id.
+            const planOwnerIds = [userId];
+            if (
+                roleData?.linked_owner_id &&
+                /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(roleData.linked_owner_id) &&
+                roleData.linked_owner_id !== userId
+            ) {
+                planOwnerIds.push(roleData.linked_owner_id);
+            }
+
+            const { data: planRows, error: planError } = await (supabase
+                .from('ml_tokens') as any)
+                .select('owner_id, plano, format_contrat')
+                .in('owner_id', planOwnerIds);
+
+            if (planError) {
+                console.error("[GetMe] Error fetching operational plan:", planError);
+            }
+
+            const planData = planRows?.find((row: any) => row.owner_id === userId) || planRows?.[0] || null;
             // Buscar tier da tabela subscriptions
             const { data: subData } = await (supabase as any)
                 .from("subscriptions")
@@ -283,6 +304,8 @@ export class AuthController {
                     linked_owner_id: roleData?.linked_owner_id || null,
                     onboarding_completed: onboardingData?.onboarding_completed ?? true,
                     onboarding_answers: onboardingData?.onboarding_answers || null,
+                    plano: planData?.plano || null,
+                    format_contrat: planData?.format_contrat || null,
                     tier: currentTier
                 }
             });
@@ -295,7 +318,6 @@ export class AuthController {
     // GET /api/auth/public-stats
     async getPublicStats(_req: Request, res: Response) {
         res.setHeader("Cache-Control", "no-store, max-age=0");
-
         try {
             const { count, error } = await supabase
                 .from('ml_listings')
@@ -359,7 +381,7 @@ export class AuthController {
             logSystemEvent('info', `Cadastro concluído: ${email}`, { user_id: userId });
 
             // 3. Criar ou atualizar role de cliente_saas (usando upsert para evitar erros se já existir)
-            const { error: roleError } = await supabase
+            let { error: roleError } = await supabase
                 .from("user_roles")
                 .upsert({
                     user_id: userId,
@@ -373,6 +395,31 @@ export class AuthController {
 
             if (roleError) {
                 console.error("Register Role error:", roleError);
+                if (roleError.code === '42703' || roleError.message?.includes('onboarding_')) {
+                    const fallback = await supabase
+                        .from("user_roles")
+                        .upsert({
+                            user_id: userId,
+                            role: 'cliente_saas',
+                            user_name: name || email.split('@')[0],
+                            phone: phone,
+                            updated_at: new Date().toISOString()
+                        }, { onConflict: 'user_id' });
+                    roleError = fallback.error;
+                }
+                // Compatibilidade temporaria enquanto a migration de onboarding nao foi aplicada.
+                if (roleError.code === '42703' || roleError.message?.includes('onboarding_')) {
+                    const fallback = await supabase
+                        .from("user_roles")
+                        .upsert({
+                            user_id: userId,
+                            role: 'cliente_saas',
+                            user_name: name || email.split('@')[0],
+                            phone: phone,
+                            updated_at: new Date().toISOString()
+                        }, { onConflict: 'user_id' });
+                    roleError = fallback.error;
+                }
                 // Note: O erro de FK na tabela 'subscriptions' para a tabela 'users' 
                 // sugere que existe uma tabela 'users' no public schema que precisa ser povoada.
                 // Se o banco foi migrado e 'user_roles' não é a tabela de BK da 'users',
@@ -410,7 +457,17 @@ export class AuthController {
                 success: true,
                 message: "Cadastro realizado com sucesso!",
                 important: "⚠️ VERIFIQUE SEU E-MAIL: Enviamos um link de confirmação. Você só conseguirá acessar o painel após clicar no link.",
-                user: authData.user
+                user: authData.user,
+                session: authData.session,
+                roleData: {
+                    role: 'cliente_saas',
+                    user_name: name || email.split('@')[0],
+                    is_active: true,
+                    linked_owner_id: null,
+                    onboarding_completed: false,
+                    onboarding_answers: null,
+                    tier: 'free'
+                }
             });
 
         } catch (error: any) {
@@ -444,7 +501,15 @@ export class AuthController {
                 })
                 .eq('user_id', userId);
 
-            if (error) throw error;
+            if (error && error.code !== '42703' && !error.message?.includes('onboarding_')) {
+                throw error;
+            }
+
+            const { error: metadataError } = await supabase.auth.admin.updateUserById(userId, {
+                user_metadata: { onboarding_required: false }
+            });
+
+            if (metadataError) throw metadataError;
 
             return res.json({ success: true, onboarding_completed: true });
         } catch (error: any) {
@@ -505,6 +570,8 @@ export class AuthController {
                 console.error("[Login] Error fetching onboarding:", onboardingError);
             }
 
+            const onboardingCompleted = onboardingData?.onboarding_completed ?? (data.user.user_metadata?.onboarding_required === true ? false : true);
+
             if (roleData && roleData.is_active === false && roleData.role !== 'admin' && roleData.role !== 'funcionario') {
                 console.warn(`❌ [Login] Bloqueando login de usuário inativo: ${email}`);
                 await supabaseAnon.auth.signOut();
@@ -551,7 +618,7 @@ export class AuthController {
                     user_name: userName,
                     is_active: isActive,
                     linked_owner_id: linkedOwnerId,
-                    onboarding_completed: onboardingData?.onboarding_completed ?? true,
+                    onboarding_completed: onboardingCompleted,
                     onboarding_answers: onboardingData?.onboarding_answers || null,
                     tier: currentTier
                 }

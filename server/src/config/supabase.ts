@@ -15,6 +15,15 @@ if (!supabaseAnonKey) {
     console.warn("⚠️  Aviso: SUPABASE_ANON_KEY não definido no .env");
 }
 
+// Diagnóstico seguro do ambiente: registra apenas o identificador público do projeto,
+// nunca as chaves usadas na conexão.
+try {
+    const projectRef = new URL(supabaseUrl).hostname.split(".")[0] || "desconhecido";
+    console.log(`[SupabaseConfig] Project ref: ${projectRef}`);
+} catch {
+    console.warn("[SupabaseConfig] SUPABASE_URL inválida");
+}
+
 // Cliente Admin (Service Role) - Para operações de banco sem RLS
 export const supabase = createClient(supabaseUrl, supabaseKey);
 

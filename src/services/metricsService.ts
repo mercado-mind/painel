@@ -48,6 +48,8 @@ export interface MLCommerceSummary {
     units: number;
     visits: number;
     conversion_rate: number;
+    cancelled_orders: number;
+    cancelled_revenue: number;
 }
 
 export interface MLMetricsData {
