@@ -171,17 +171,17 @@ router.post("/kiwify-email-status", async (req, res) => {
       });
     }
 
-    const rawIds = Array.isArray(req.body?.messageIds)
+    const rawIds: unknown[] = Array.isArray(req.body?.messageIds)
       ? req.body.messageIds
       : req.body?.messageId
         ? [req.body.messageId]
         : [];
 
-    const messageIds = [
+    const messageIds: string[] = [
       ...new Set(
         rawIds
-          .filter((value: unknown) => typeof value === "string")
-          .map((value: string) => value.trim())
+          .filter((value: unknown): value is string => typeof value === "string")
+          .map((value) => value.trim())
           .filter(Boolean)
       )
     ].slice(0, 50);

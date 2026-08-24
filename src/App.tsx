@@ -55,6 +55,7 @@ const GenerateIA = lazy(() => import("./pages/GenerateIA"));
 const GenerateImagePro = lazy(() => import("./pages/GenerateImagePro"));
 const AssetView = lazy(() => import("./pages/AssetView"));
 const PromotionsCenter = lazy(() => import("./pages/PromotionsCenter"));
+const ClientOnboarding = lazy(() => import("./pages/ClientOnboarding"));
 
 const queryClient = new QueryClient();
 
@@ -78,6 +79,7 @@ const App = () => (
                 <Route path="/forgot-password" element={<ForgotPassword />} />
                 <Route path="/reset-password" element={<ResetPassword />} />
                 <Route path="/obrigado" element={<Obrigado />} />
+                <Route path="/cadastro-cliente/:token" element={<ClientOnboarding />} />
                 <Route path="/mlb/callback" element={<MlbCallback />} />
                 
                 {/* Rotas de Admin - Protegidas */}
