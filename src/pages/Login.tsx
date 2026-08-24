@@ -1,12 +1,15 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { useAuth } from "@/hooks/useAuth";
+import { useAuth, isCliente } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import { Eye, EyeOff, Lock, Mail, Loader2, User, Phone, ArrowLeft } from "lucide-react";
 
 type AuthView = "login" | "register";
+
+const API_BASE_URL = import.meta.env.VITE_API_URL ||
+  (import.meta.env.PROD ? "" : "http://localhost:3000");
 
 export default function Login() {
   const [view, setView] = useState<AuthView>("login");
@@ -26,7 +29,7 @@ export default function Login() {
   useEffect(() => {
     const loadPublicStats = async () => {
       try {
-        const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
+        const apiUrl = API_BASE_URL;
         const response = await fetch(`${apiUrl}/api/auth/public-stats`, { cache: "no-store" });
         if (response.ok) {
           const data = await response.json();
@@ -46,7 +49,7 @@ export default function Login() {
       if (!sessionStr) return;
       try {
         const session = JSON.parse(sessionStr);
-        const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
+        const apiUrl = API_BASE_URL;
         const response = await fetch(`${apiUrl}/api/auth/me`, {
           headers: { 'Authorization': `Bearer ${session.access_token}` }
         });
@@ -55,7 +58,8 @@ export default function Login() {
           const roleData = data.roleData;
           if (roleData?.role === "admin" || roleData?.role === "funcionario") {
             navigate("/anuncios");
-          } else if (roleData?.role === "cliente" || roleData?.role === "cliente_saas") {
+          } else if (isCliente(roleData?.role)) {
+            // O Layout abre o onboarding somente depois que o painel carregar.
             navigate("/pricing");
           }
         }
@@ -99,7 +103,7 @@ export default function Login() {
     setLoading(true);
     setStatusText("Autenticando...");
     try {
-      const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
+      const apiUrl = API_BASE_URL;
       const response = await fetch(`${apiUrl}/api/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -118,8 +122,10 @@ export default function Login() {
       }
       const roleData = data.roleData;
       setStatusText("Iniciando painel...");
-      await new Promise(resolve => setTimeout(resolve, 800));
       const role = roleData?.role;
+      // O popup de qualificação não pertence à tela de login.
+      // Depois da navegação, o Layout verifica onboarding_completed e o exibe sobre o painel.
+      await new Promise(resolve => setTimeout(resolve, 800));
       if (role === "admin") {
         navigate("/admin-dashboard", { replace: true });
       } else if (role === "funcionario") {
@@ -151,7 +157,7 @@ export default function Login() {
     }
     setLoading(true);
     try {
-      const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
+      const apiUrl = API_BASE_URL;
       const response = await fetch(`${apiUrl}/api/auth/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -164,7 +170,13 @@ export default function Login() {
         throw error;
       }
       toast.success(data.message || "Cadastro realizado com sucesso!");
-      setView("login");
+      if (data.session && data.user) {
+        login({ session: data.session, user: data.user, roleData: data.roleData });
+        navigate("/pricing", { replace: true });
+      } else {
+        setView("login");
+        toast.info("Confirme seu e-mail e faça login para liberar o painel.");
+      }
     } catch (error: any) {
       if (error.status === 429) {
         toast.info("Aguarde um momento. Muitas tentativas de cadastro. Por favor, tente novamente em 1 minuto.");

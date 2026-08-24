@@ -83,13 +83,22 @@ export default function Dashboard() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const isClickUpClient = role === 'cliente' || role === 'cliente_saas';
+  const isMarketResearchOnly =
+    isClickUpClient &&
+    roleData?.plano?.trim().toLowerCase() === "pesquisa de mercado";
 
   // Get initial state from URL or defaults
   const initialClientId = searchParams.get("client") || "";
-  const initialTab = searchParams.get("tab") || "todas";
+  const initialTab = isMarketResearchOnly ? "pesquisa" : (searchParams.get("tab") || "todas");
 
   const [selectedClientId, setSelectedClientId] = useState<string>(initialClientId);
   const [activeTab, setActiveTab] = useState<string>(initialTab);
+
+  useEffect(() => {
+    if (isMarketResearchOnly && activeTab !== "pesquisa") {
+      setActiveTab("pesquisa");
+    }
+  }, [isMarketResearchOnly, activeTab]);
 
   // Sync URL search params with local state
   useEffect(() => {
@@ -708,6 +717,7 @@ export default function Dashboard() {
                   size="sm" 
                   onClick={() => {
                     if (role === 'cliente_white_label') setCreateWhiteLabelOpen(true);
+                    else if (isMarketResearchOnly) setMarketResearchTypeSelectorOpen(true);
                     else setTaskTypeSelectorOpen(true);
                   }} 
                   className="font-bold whitespace-nowrap"
@@ -752,7 +762,7 @@ export default function Dashboard() {
         {(role !== "cliente" || !dashboardLoading || taskPage > 0) ? (
           <>
             {/* Seletor de Cliente: Apenas para Funcionários/Admin (Não para White Label nem Cliente Normal) */}
-            {role !== "cliente" && role !== "cliente_white_label" && (
+            {role !== "cliente" && role !== "cliente_white_label" && !isMarketResearchOnly && (
               <Card className="mb-6">
                 <CardHeader className="pb-3 border-b">
                   <div className="flex items-center gap-2">
@@ -792,7 +802,8 @@ export default function Dashboard() {
                         </CardContent>
                       </Card>
                     )}
-                    <div className="grid gap-4 md:grid-cols-2 mb-6">
+                    <div className={cn("grid gap-4 mb-6", isMarketResearchOnly ? "md:grid-cols-1" : "md:grid-cols-2")}>
+                      {!isMarketResearchOnly && (
                       <Card>
                         <CardHeader className="pb-2"><CardTitle className="text-sm font-medium">Anúncios</CardTitle></CardHeader>
                         <CardContent>
@@ -811,6 +822,7 @@ export default function Dashboard() {
                           )}
                         </CardContent>
                       </Card>
+                      )}
                       <Card>
                         <CardHeader className="pb-2"><CardTitle className="text-sm font-medium">Pesquisa de Mercado</CardTitle></CardHeader>
                         <CardContent>
@@ -918,7 +930,7 @@ export default function Dashboard() {
                 ) : (
                   <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
                     <TabsList className="mb-4">
-                      <TabsTrigger value="todas">Todas as Tarefas</TabsTrigger>
+                      {!isMarketResearchOnly && <TabsTrigger value="todas">Todas as Tarefas</TabsTrigger>}
                       <TabsTrigger value="pesquisa">Pesquisa de Mercado</TabsTrigger>
                     </TabsList>
                     <TabsContent value="todas">

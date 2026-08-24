@@ -25,6 +25,7 @@ import extensionRoutes from "./routes/extensionRoutes";
 import mindxExtensionRoutes from "./routes/mindxExtensionRoutes";
 import iaRoutes from "./routes/iaRoutes";
 import canvaRoutes from "./routes/canvaRoutes";
+import clientOnboardingRoutes from "./routes/clientOnboardingRoutes";
 import { globalLimiter } from "./middlewares/rateLimiter";
 
 
@@ -85,6 +86,7 @@ mainRouter.use("/extension", extensionRoutes);
 mainRouter.use("/mindx-extension", mindxExtensionRoutes);
 mainRouter.use("/ia", iaRoutes);
 mainRouter.use("/canva", canvaRoutes);
+mainRouter.use("/client-onboarding", clientOnboardingRoutes);
 
 
 mainRouter.get("/", (req, res) => {

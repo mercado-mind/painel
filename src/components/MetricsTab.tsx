@@ -69,12 +69,30 @@ interface MetricsTabProps {
     ownerId?: string;
 }
 
+const SAO_PAULO_TIME_ZONE = "America/Sao_Paulo";
+
+const formatSaoPauloDate = (date: Date) =>
+    new Intl.DateTimeFormat("en-CA", {
+        timeZone: SAO_PAULO_TIME_ZONE,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+    }).format(date);
+
+const getRollingDateRange = (days: number) => {
+    const end = new Date();
+    const start = new Date(end);
+    start.setDate(start.getDate() - Math.max(days - 1, 0));
+
+    return {
+        start: formatSaoPauloDate(start),
+        end: formatSaoPauloDate(end)
+    };
+};
+
 export function MetricsTab({ ownerId }: MetricsTabProps) {
     const [selectedPeriod, setSelectedPeriod] = useState("30");
-    const [dateRange, setDateRange] = useState({
-        start: new Date(new Date().setDate(new Date().getDate() - 30)).toISOString().split('T')[0],
-        end: new Date().toISOString().split('T')[0]
-    });
+    const [dateRange, setDateRange] = useState(() => getRollingDateRange(30));
 
     const [selectedCampaign, setSelectedCampaign] = useState<string | null>(null);
 
@@ -113,24 +131,15 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
         setSelectedPeriod(days);
         if (days !== 'custom') {
             const daysNum = parseInt(days);
-            const end = new Date(); // Hoje
-
-            const start = new Date();
-            start.setDate(end.getDate() - daysNum); // Ex: Hoje(10) - 7 = 03
-
-            const newRange = {
-                start: start.toISOString().split('T')[0],
-                end: end.toISOString().split('T')[0]
-            };
-            setDateRange(newRange);
+            setDateRange(getRollingDateRange(daysNum));
             // fetchMetrics will trigger via React Query Key change
         }
     };
 
     const getPeriodDatesLabel = (days: number) => {
         const end = new Date(); // Hoje
-        const start = new Date();
-        start.setDate(end.getDate() - days); // Hoje - days
+        const start = new Date(end);
+        start.setDate(start.getDate() - Math.max(days - 1, 0));
 
         const format = (d: Date) => d.toLocaleDateString('pt-BR', {
             day: '2-digit',
@@ -593,9 +602,9 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
             </div>
 
             {/* Account Summary Cards */}
-            <div className="grid gap-4 md:grid-cols-3">
+            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
                 {loading ? (
-                    Array.from({ length: 3 }).map((_, i) => (
+                    Array.from({ length: 4 }).map((_, i) => (
                         <Card key={i} className="bg-card shadow-sm">
                             <CardHeader className="flex flex-row items-center justify-between pb-2">
                                 <Skeleton className="h-4 w-28" />
@@ -645,6 +654,21 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                                 <div className="text-2xl font-bold text-cyan-900">{(data.commerce_summary?.visits ?? 0).toLocaleString('pt-BR')}</div>
                                 <div className="flex items-center mt-1 text-xs text-cyan-600">
                                     <span>Visitas totais no período</span>
+                                </div>
+                            </CardContent>
+                        </Card>
+
+                        <Card className="bg-gradient-to-br from-white to-rose-50/50 border-rose-100 shadow-sm hover:shadow-md transition-all">
+                            <CardHeader className="flex flex-row items-center justify-between pb-2">
+                                <CardTitle className="text-sm font-medium text-muted-foreground">Vendas Canceladas</CardTitle>
+                                <AlertTriangle className="h-4 w-4 text-rose-600" />
+                            </CardHeader>
+                            <CardContent>
+                                <div className="text-2xl font-bold text-rose-900">
+                                    {(data.commerce_summary?.cancelled_orders ?? 0).toLocaleString('pt-BR')}
+                                </div>
+                                <div className="flex items-center mt-1 text-xs text-rose-600">
+                                    <span>{formatCurrency(data.commerce_summary?.cancelled_revenue ?? 0)} em vendas canceladas</span>
                                 </div>
                             </CardContent>
                         </Card>
