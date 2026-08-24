@@ -232,35 +232,50 @@ export class MLMetricsService {
         const url = `${this.BASE_URL}/orders/search`;
         const limit = 50;
         const maxPages = 1000;
-        const validStatuses = new Set(['paid', 'partially_refunded']);
+        const validOrderStatuses = new Set(['paid', 'partially_refunded']);
+        const validPaymentStatuses = new Set(['approved', 'partially_refunded']);
         const orderKeys = new Set<string>();
-        let revenue = 0;
+        const shipmentIds = new Set<string>();
+        const paymentIds = new Set<string>();
+        const reconciledPaymentIds = new Set<string>();
+        const statusCounts: Record<string, number> = {};
+
+        let orderRevenue = 0;
+        let orderSaleFees = 0;
+        let paymentGrossSales = 0;
+        let paymentNetReceived = 0;
         let units = 0;
         let fetchedOrders = 0;
         let rawRevenue = 0;
         let cancelledOrders = 0;
         let cancelledRevenue = 0;
-        let saleFees = 0;
-        const shipmentIds = new Set<string>();
-        const statusCounts: Record<string, number> = {};
+
+        const roundMoney = (value: number) =>
+            Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+
+        const moneyValue = (value: any): number => {
+            const parsed = Number(value?.amount ?? value?.value ?? value ?? 0);
+            return Number.isFinite(parsed) ? parsed : 0;
+        };
 
         const processOrders = (orders: any[]) => {
             for (const order of orders) {
                 fetchedOrders += 1;
-                rawRevenue += Number(order.total_amount || 0);
+                rawRevenue += moneyValue(order.total_amount);
+
                 const status = String(order.status || 'unknown');
                 statusCounts[status] = (statusCounts[status] || 0) + 1;
 
                 if (status === 'cancelled') {
                     cancelledOrders += 1;
-                    cancelledRevenue += Number(order.total_amount || 0);
+                    cancelledRevenue += moneyValue(order.total_amount);
                 }
 
-                if (!validStatuses.has(order.status)) continue;
+                if (!validOrderStatuses.has(status)) continue;
 
-                revenue += Number(order.total_amount || 0);
-                saleFees += (order.order_items || []).reduce(
-                    (total: number, item: any) => total + Number(item.sale_fee || 0),
+                orderRevenue += moneyValue(order.total_amount);
+                orderSaleFees += (order.order_items || []).reduce(
+                    (total: number, item: any) => total + moneyValue(item.sale_fee),
                     0
                 );
                 units += (order.order_items || []).reduce(
@@ -272,8 +287,44 @@ export class MLMetricsService {
                     shipmentIds.add(String(order.shipping.id));
                 }
 
+                for (const payment of order.payments || []) {
+                    const paymentId = payment?.id ? String(payment.id) : '';
+                    const paymentStatus = String(payment?.status || '');
+
+                    if (
+                        !paymentId ||
+                        !validPaymentStatuses.has(paymentStatus) ||
+                        paymentIds.has(paymentId)
+                    ) {
+                        continue;
+                    }
+
+                    paymentIds.add(paymentId);
+
+                    const totalPaid = moneyValue(
+                        payment.transaction_details?.total_paid_amount ??
+                        payment.total_paid_amount ??
+                        (
+                            moneyValue(payment.transaction_amount) +
+                            moneyValue(payment.shipping_cost)
+                        )
+                    );
+                    const rawNetReceived =
+                        payment.transaction_details?.net_received_amount;
+                    const hasNetReceived =
+                        rawNetReceived !== undefined &&
+                        rawNetReceived !== null &&
+                        Number.isFinite(Number(rawNetReceived));
+
+                    if (totalPaid > 0 && hasNetReceived) {
+                        paymentGrossSales += totalPaid;
+                        paymentNetReceived += moneyValue(rawNetReceived);
+                        reconciledPaymentIds.add(paymentId);
+                    }
+                }
+
                 // A tela de Métricas do ML contabiliza cada venda individual.
-                // Não agrupamos por pack_id para manter a mesma base de "Quantidade de vendas".
+                // Não agrupamos por pack_id, mas pagamentos e envios são deduplicados.
                 orderKeys.add(String(order.id));
             }
         };
@@ -304,7 +355,6 @@ export class MLMetricsService {
             const total = Number(firstResponse.data?.paging?.total || firstResults.length);
             const totalPages = Math.min(Math.ceil(total / limit), maxPages);
 
-            // Busca as demais páginas em pequenos lotes para evitar timeout sem pressionar a API.
             const offsets: number[] = [];
             for (let page = 1; page < totalPages; page++) {
                 offsets.push(page * limit);
@@ -329,10 +379,25 @@ export class MLMetricsService {
                 console.warn(`[MLMetricsService] Orders summary truncated after ${maxPages * limit} orders.`);
             }
 
-            const shippingCosts = await this.getShippingCosts(
+            const shippingCosts = roundMoney(await this.getShippingCosts(
                 accessToken,
                 mlUserId,
                 Array.from(shipmentIds)
+            ));
+
+            // Só usa a conciliação por pagamentos quando todos os pagamentos únicos
+            // possuem total pago e valor líquido. Assim não misturamos duas bases.
+            const usesPaymentReconciliation =
+                paymentIds.size > 0 &&
+                reconciledPaymentIds.size === paymentIds.size;
+
+            const revenue = roundMoney(
+                usesPaymentReconciliation ? paymentGrossSales : orderRevenue
+            );
+            const saleFees = roundMoney(
+                usesPaymentReconciliation
+                    ? Math.max(0, paymentGrossSales - paymentNetReceived)
+                    : orderSaleFees
             );
 
             console.log('[MLMetricsAudit] Orders summary', JSON.stringify({
@@ -341,14 +406,22 @@ export class MLMetricsService {
                 api_paging_total: total,
                 fetched_orders: fetchedOrders,
                 status_counts: statusCounts,
-                raw_revenue: Number(rawRevenue.toFixed(2)),
+                raw_revenue: roundMoney(rawRevenue),
                 included_sales: orderKeys.size,
-                included_revenue: Number(revenue.toFixed(2)),
+                included_revenue: revenue,
                 included_units: units,
                 cancelled_orders: cancelledOrders,
-                cancelled_revenue: Number(cancelledRevenue.toFixed(2)),
-                sale_fees: Number(saleFees.toFixed(2)),
-                shipping_costs: Number(shippingCosts.toFixed(2))
+                cancelled_revenue: roundMoney(cancelledRevenue),
+                unique_payments: paymentIds.size,
+                reconciled_payments: reconciledPaymentIds.size,
+                calculation_source: usesPaymentReconciliation
+                    ? 'payment_net_received'
+                    : 'order_sale_fee_fallback',
+                payment_net_received: usesPaymentReconciliation
+                    ? roundMoney(paymentNetReceived)
+                    : null,
+                payment_deductions: saleFees,
+                shipping_costs: shippingCosts
             }));
 
             return {
@@ -356,7 +429,7 @@ export class MLMetricsService {
                 orders: orderKeys.size,
                 units,
                 cancelledOrders,
-                cancelledRevenue,
+                cancelledRevenue: roundMoney(cancelledRevenue),
                 saleFees,
                 shippingCosts
             };
