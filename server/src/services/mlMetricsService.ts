@@ -483,7 +483,74 @@ export class MLMetricsService {
         }
     }
 
+    private static billingDetailsCache = new Map<string, {
+        expiresAt: number;
+        value: {
+            totalCharges: number;
+            coveredOrders: number;
+            chargeTypes: Record<string, number>;
+        };
+    }>();
+
+    private static billingDetailsInFlight = new Map<string, Promise<{
+        totalCharges: number;
+        coveredOrders: number;
+        chargeTypes: Record<string, number>;
+    }>>();
+
     private static async inspectOrderBillingDetails(
+        accessToken: string,
+        mlUserId: string,
+        orderIds: string[]
+    ): Promise<{
+        totalCharges: number;
+        coveredOrders: number;
+        chargeTypes: Record<string, number>;
+    }> {
+        const empty = { totalCharges: 0, coveredOrders: 0, chargeTypes: {} };
+        if (orderIds.length === 0) return empty;
+
+        const cacheKey = `${mlUserId}:${orderIds.join(',')}`;
+        const cached = this.billingDetailsCache.get(cacheKey);
+        if (cached && cached.expiresAt > Date.now()) {
+            console.log('[MLMetricsAudit] Billing cache hit', JSON.stringify({
+                requested_orders: orderIds.length,
+                covered_orders: cached.value.coveredOrders
+            }));
+            return cached.value;
+        }
+
+        let request = this.billingDetailsInFlight.get(cacheKey);
+        if (!request) {
+            request = this.fetchOrderBillingDetails(accessToken, mlUserId, orderIds)
+                .then((value) => {
+                    if (value.coveredOrders === orderIds.length) {
+                        this.billingDetailsCache.set(cacheKey, {
+                            expiresAt: Date.now() + 5 * 60 * 1000,
+                            value
+                        });
+                    }
+                    return value;
+                })
+                .finally(() => {
+                    this.billingDetailsInFlight.delete(cacheKey);
+                });
+            this.billingDetailsInFlight.set(cacheKey, request);
+        } else {
+            console.log('[MLMetricsAudit] Reusing billing request in progress.');
+        }
+
+        const timeout = new Promise<typeof empty>((resolve) => {
+            setTimeout(() => {
+                console.warn('[MLMetricsAudit] Billing timed out; using financial fallback.');
+                resolve(empty);
+            }, 7000);
+        });
+
+        return Promise.race([request, timeout]);
+    }
+
+    private static async fetchOrderBillingDetails(
         accessToken: string,
         mlUserId: string,
         orderIds: string[]
@@ -516,7 +583,7 @@ export class MLMetricsService {
             const batch = orderIds.slice(i, i + batchSize);
             let response: any = null;
 
-            for (let attempt = 0; attempt < 4; attempt++) {
+            for (let attempt = 0; attempt < 2; attempt++) {
                 try {
                     response = await axios.get(endpoint, {
                         headers: {
@@ -528,23 +595,28 @@ export class MLMetricsService {
                             order_ids: batch.join(','),
                             seller_id: mlUserId
                         },
-                        timeout: 20000
+                        timeout: 5000
                     });
                     break;
                 } catch (error: any) {
                     const status = error.response?.status;
-                    if ((status === 429 || status >= 500) && attempt < 3) {
+                    if (status === 429) {
+                        failedBatches += 1;
+                        console.warn('[MLMetricsAudit] Billing rate limited; stopping batch retries.');
+                        break;
+                    }
+                    if (status >= 500 && attempt < 1) {
                         const retryAfterSeconds = Number(
                             error.response?.headers?.['retry-after'] || 0
                         );
                         await wait(
                             retryAfterSeconds > 0
                                 ? retryAfterSeconds * 1000
-                                : 700 * Math.pow(2, attempt)
+                                : 400 * Math.pow(2, attempt)
                         );
                         continue;
                     }
-                    if (attempt === 3 || (status !== 429 && status < 500)) {
+                    if (attempt === 1 || status < 500) {
                         failedBatches += 1;
                         console.warn(
                             '[MLMetricsAudit] Billing batch unavailable:',
@@ -589,7 +661,7 @@ export class MLMetricsService {
             }
 
             // O endpoint oficial limita rajadas. Espaçar os lotes evita 429.
-            if (i + batchSize < orderIds.length) await wait(350);
+            if (i + batchSize < orderIds.length) await wait(180);
         }
 
         const roundMoney = (value: number) =>
