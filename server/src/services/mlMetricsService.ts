@@ -337,8 +337,9 @@ export class MLMetricsService {
                 },
                 params: {
                     seller: mlUserId,
-                    'order.date_created.from': `${dateFrom}T00:00:00.000-03:00`,
-                    'order.date_created.to': `${dateTo}T23:59:59.999-03:00`,
+                    // A tela financeira do ML agrupa vendas concluídas no período.
+                    'order.date_closed.from': `${dateFrom}T00:00:00.000-03:00`,
+                    'order.date_closed.to': `${dateTo}T23:59:59.999-03:00`,
                     sort: 'date_asc',
                     limit
                 }
@@ -401,16 +402,31 @@ export class MLMetricsService {
                 paymentNetReceived +
                 Math.max(0, fallbackRevenue - fallbackSaleFees)
             );
-            const netReceivable = usesPaymentReconciliation
-                ? roundMoney(paymentNetReceived)
-                : hybridNetReceived;
-            const saleFees = roundMoney(
-                Math.max(0, revenue - netReceivable)
-            );
 
-            // net_received_amount já contém as deduções associadas ao pagamento.
-            // No fallback usamos apenas a tarifa conhecida da ordem; Ads permanece
-            // separado e não reduz o card de valor recebido.
+            // O detalhamento oficial de billing reúne tarifas de venda, envio,
+            // custos Full, outras tarifas e descontos/bonificações por pedido.
+            // São lotes de até 20 vendas, não uma requisição para cada venda.
+            const billingDetails = await this.inspectOrderBillingDetails(
+                accessToken,
+                mlUserId,
+                Array.from(orderKeys)
+            );
+            const hasCompleteBilling =
+                billingDetails.coveredOrders === orderKeys.size &&
+                billingDetails.coveredOrders > 0;
+            const marketplaceDeductions = roundMoney(
+                hasCompleteBilling
+                    ? billingDetails.totalCharges
+                    : Math.max(0, revenue - (
+                        usesPaymentReconciliation
+                            ? paymentNetReceived
+                            : hybridNetReceived
+                    ))
+            );
+            const netReceivable = roundMoney(
+                Math.max(0, revenue - marketplaceDeductions)
+            );
+            const saleFees = marketplaceDeductions;
             const effectiveShippingCosts = 0;
 
             console.log('[MLMetricsAudit] Orders summary', JSON.stringify({
@@ -432,7 +448,14 @@ export class MLMetricsService {
                     : 'order_sale_fee_fallback',
                 payment_net_received: roundMoney(paymentNetReceived),
                 fallback_revenue: roundMoney(fallbackRevenue),
-                hybrid_net_received: netReceivable,
+                hybrid_net_received: roundMoney(hybridNetReceived),
+                billing_covered_orders: billingDetails.coveredOrders,
+                billing_total_charges: billingDetails.totalCharges,
+                billing_charge_types: billingDetails.chargeTypes,
+                calculation_source: hasCompleteBilling
+                    ? 'billing_order_details'
+                    : 'payment_hybrid_fallback',
+                net_before_ads: netReceivable,
                 payment_deductions: saleFees,
                 shipping_costs: effectiveShippingCosts,
                 financial_detail_requests: 0
@@ -758,10 +781,11 @@ export class MLMetricsService {
             ...commerceSummary,
             ads_cost: normalizedAdsCost,
             marketplace_costs: marketplaceCosts,
-            // O card "Valor recebido" representa o líquido das vendas.
-            // O investimento em Ads é exibido separadamente e não deve ser
-            // descontado novamente deste valor.
-            net_receivable: commerceSummary.net_receivable
+            // A tela "Você recebeu" do ML inclui tarifas e investimentos.
+            net_receivable: Math.max(
+                0,
+                commerceSummary.net_receivable - normalizedAdsCost
+            )
         };
     }
 
