@@ -33,6 +33,8 @@ interface GeneratedForm {
   plan_label: string;
   contract_label: string;
   expires_at: string;
+  market_research_quantity: number;
+  advertising_quantity: number;
 }
 
 interface Props {
@@ -44,6 +46,8 @@ export function GenerateClientOnboardingDialog({ open, onOpenChange }: Props) {
   const { toast } = useToast();
   const [planType, setPlanType] = useState<PlanType>("management");
   const [contractType, setContractType] = useState<ContractType>("monthly");
+  const [marketResearchQuantity, setMarketResearchQuantity] = useState("0");
+  const [advertisingQuantity, setAdvertisingQuantity] = useState("0");
   const [generating, setGenerating] = useState(false);
   const [generatedForm, setGeneratedForm] = useState<GeneratedForm | null>(null);
 
@@ -53,11 +57,31 @@ export function GenerateClientOnboardingDialog({ open, onOpenChange }: Props) {
   };
 
   const generateForm = async () => {
+    const researchQuantity = Number(marketResearchQuantity);
+    const adsQuantity = Number(advertisingQuantity);
+    if (!Number.isInteger(researchQuantity) || researchQuantity < 0 || !Number.isInteger(adsQuantity) || adsQuantity < 0) {
+      toast({ title: "Quantidades inválidas", description: "Informe números inteiros maiores ou iguais a zero.", variant: "destructive" });
+      return;
+    }
+    if (planType === "market_research" && researchQuantity <= 0) {
+      toast({ title: "Quantidade obrigatória", description: "Pesquisa de mercado exige ao menos uma pesquisa.", variant: "destructive" });
+      return;
+    }
+    if (planType === "advertising" && adsQuantity <= 0) {
+      toast({ title: "Quantidade obrigatória", description: "Publicidade exige ao menos um anúncio.", variant: "destructive" });
+      return;
+    }
+    if (planType === "management" && (researchQuantity <= 0 || adsQuantity <= 0)) {
+      toast({ title: "Quantidades obrigatórias", description: "Gestão exige pesquisas e anúncios maiores que zero.", variant: "destructive" });
+      return;
+    }
     setGenerating(true);
     try {
       const result = await apiPost("/api/client-onboarding/forms", {
         plan_type: planType,
         contract_type: contractType,
+        market_research_quantity: researchQuantity,
+        advertising_quantity: adsQuantity,
       });
       setGeneratedForm(result);
       toast({ title: "Formulário gerado", description: "O link ficará válido por 24 horas." });
@@ -92,6 +116,8 @@ export function GenerateClientOnboardingDialog({ open, onOpenChange }: Props) {
               </div>
               <p className="mt-1 text-sm text-emerald-700">Plano: {generatedForm.plan_label}</p>
               <p className="text-sm text-emerald-700">Tipo: {generatedForm.contract_label}</p>
+              <p className="text-sm text-emerald-700">Pesquisas: {generatedForm.market_research_quantity}</p>
+              <p className="text-sm text-emerald-700">Anúncios: {generatedForm.advertising_quantity}</p>
               <p className="text-xs text-emerald-700">
                 Expira em {new Date(generatedForm.expires_at).toLocaleString("pt-BR")}
               </p>
@@ -132,6 +158,16 @@ export function GenerateClientOnboardingDialog({ open, onOpenChange }: Props) {
                   <SelectItem value="monthly">Mensal</SelectItem>
                 </SelectContent>
               </Select>
+            </div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="market-research-quantity">Quantidade de pesquisas de mercado</Label>
+                <Input id="market-research-quantity" type="number" min="0" step="1" value={marketResearchQuantity} onChange={(event) => setMarketResearchQuantity(event.target.value)} />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="advertising-quantity">Quantidade de anúncios</Label>
+                <Input id="advertising-quantity" type="number" min="0" step="1" value={advertisingQuantity} onChange={(event) => setAdvertisingQuantity(event.target.value)} />
+              </div>
             </div>
           </div>
         )}

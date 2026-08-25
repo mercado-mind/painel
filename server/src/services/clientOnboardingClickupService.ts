@@ -1,12 +1,11 @@
 import axios from "axios";
 import FormData from "form-data";
 import { CLICKUP_SPACE_ID } from "./clickupService";
+import { withRetry } from "../utils/retry";
 
-interface UploadedLogo {
-    buffer: Buffer;
-    originalname: string;
-    mimetype: string;
-}
+interface UploadedLogo { buffer: Buffer; originalname: string; mimetype: string; }
+export interface ClickUpTaskPayload { name: string; description?: string; assignees?: number[]; parent?: string; }
+interface ClickUpTask { id: string; name?: string; description?: string; }
 
 export class ClientOnboardingClickUpService {
     private static getApiKey() {
@@ -20,42 +19,53 @@ export class ClientOnboardingClickUpService {
     }
 
     static async createFolder(name: string) {
-        const response = await axios.post(
-            `https://api.clickup.com/api/v2/space/${CLICKUP_SPACE_ID}/folder`,
-            { name },
-            { headers: this.jsonHeaders() }
-        );
-        return response.data;
+        return withRetry(async () => {
+            const response = await axios.post(`https://api.clickup.com/api/v2/space/${CLICKUP_SPACE_ID}/folder`, { name }, { headers: this.jsonHeaders() });
+            return response.data;
+        }, { label: "ClickUp create folder" });
     }
 
     static async createList(folderId: string, name: string) {
-        const response = await axios.post(
-            `https://api.clickup.com/api/v2/folder/${folderId}/list`,
-            { name },
-            { headers: this.jsonHeaders() }
-        );
-        return response.data;
+        return withRetry(async () => {
+            const response = await axios.post(`https://api.clickup.com/api/v2/folder/${folderId}/list`, { name }, { headers: this.jsonHeaders() });
+            return response.data;
+        }, { label: `ClickUp create list ${name}` });
     }
 
-    static async createTaskWithLogo(listId: string, taskPayload: object, logo: UploadedLogo) {
-        const taskResponse = await axios.post(
-            `https://api.clickup.com/api/v2/list/${listId}/task`,
-            taskPayload,
-            { headers: this.jsonHeaders() }
-        );
-        const task = taskResponse.data;
-        if (!task?.id) throw new Error("O ClickUp não retornou o ID da tarefa criada");
+    static async createTask(listId: string, taskPayload: ClickUpTaskPayload) {
+        return withRetry(async () => {
+            const response = await axios.post(`https://api.clickup.com/api/v2/list/${listId}/task`, taskPayload, { headers: this.jsonHeaders() });
+            if (!response.data?.id) throw new Error("O ClickUp não retornou o ID da tarefa criada");
+            return response.data as ClickUpTask;
+        }, { label: `ClickUp create task ${taskPayload.name}` });
+    }
 
-        const form = new FormData();
-        form.append("attachment", logo.buffer, {
-            filename: logo.originalname,
-            contentType: logo.mimetype,
+    static async findTaskByMarker(listId: string, marker: string) {
+        return withRetry(async () => {
+            const response = await axios.get(`https://api.clickup.com/api/v2/list/${listId}/task`, {
+                headers: this.jsonHeaders(), params: { subtasks: true, include_closed: true },
+            });
+            const tasks = (response.data?.tasks || []) as ClickUpTask[];
+            return tasks.find((task) => task.description?.includes(marker)) || null;
+        }, { label: "ClickUp find onboarding task" });
+    }
+
+    static async ensureTask(listId: string, marker: string, taskPayload: ClickUpTaskPayload) {
+        const existing = await this.findTaskByMarker(listId, marker);
+        if (existing) return existing;
+        return this.createTask(listId, {
+            ...taskPayload,
+            description: [taskPayload.description, marker].filter(Boolean).join("\n\n"),
         });
-        await axios.post(
-            `https://api.clickup.com/api/v2/task/${task.id}/attachment`,
-            form,
-            { headers: { Authorization: this.getApiKey(), ...form.getHeaders() } }
-        );
-        return task;
+    }
+
+    static async attachLogo(taskId: string, logo: UploadedLogo) {
+        return withRetry(async () => {
+            const form = new FormData();
+            form.append("attachment", logo.buffer, { filename: logo.originalname, contentType: logo.mimetype });
+            await axios.post(`https://api.clickup.com/api/v2/task/${taskId}/attachment`, form, {
+                headers: { Authorization: this.getApiKey(), ...form.getHeaders() },
+            });
+        }, { label: "ClickUp attach client logo" });
     }
 }
