@@ -443,9 +443,6 @@ export class MLMetricsService {
                 cancelled_revenue: roundMoney(cancelledRevenue),
                 unique_payments: paymentIds.size,
                 reconciled_payments: reconciledPaymentIds.size,
-                calculation_source: usesPaymentReconciliation
-                    ? 'payment_net_received'
-                    : 'order_sale_fee_fallback',
                 payment_net_received: roundMoney(paymentNetReceived),
                 fallback_revenue: roundMoney(fallbackRevenue),
                 hybrid_net_received: roundMoney(hybridNetReceived),
