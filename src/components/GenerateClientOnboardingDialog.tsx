@@ -161,11 +161,11 @@ export function GenerateClientOnboardingDialog({ open, onOpenChange }: Props) {
             </div>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="space-y-2">
-                <Label htmlFor="market-research-quantity">Quantidade de pesquisas de mercado</Label>
+                <Label htmlFor="market-research-quantity">Qntd. pesquisas de mercado</Label>
                 <Input id="market-research-quantity" type="number" min="0" step="1" value={marketResearchQuantity} onChange={(event) => setMarketResearchQuantity(event.target.value)} />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="advertising-quantity">Quantidade de anúncios</Label>
+                <Label htmlFor="advertising-quantity">Qntd. anúncios</Label>
                 <Input id="advertising-quantity" type="number" min="0" step="1" value={advertisingQuantity} onChange={(event) => setAdvertisingQuantity(event.target.value)} />
               </div>
             </div>

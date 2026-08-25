@@ -25,6 +25,11 @@ const OPERATIONS_ASSIGNEE = 118082437;
 const ALIGNMENT_ASSIGNEE = 106049124;
 
 type ProvisioningState = Record<string, string | boolean>;
+type OnboardingAuthUser = {
+    id: string;
+    email?: string;
+    app_metadata?: Record<string, unknown>;
+};
 
 function errorMessage(error: unknown, fallback: string) {
     return error instanceof Error ? error.message : fallback;
@@ -64,9 +69,10 @@ async function findAuthUserByEmail(email: string) {
         for (let page = 1; page <= 10; page += 1) {
             const { data, error } = await supabase.auth.admin.listUsers({ page, perPage: 1000 });
             if (error) throw error;
-            const match = data.users.find((user) => user.email?.toLowerCase() === email.toLowerCase());
+            const users = data.users as OnboardingAuthUser[];
+            const match = users.find((user) => user.email?.toLowerCase() === email.toLowerCase());
             if (match) return match;
-            if (data.users.length < 1000) return null;
+            if (users.length < 1000) return null;
         }
         throw new Error("Não foi possível concluir a verificação de e-mail");
     }, { label: "Supabase find auth user" });
