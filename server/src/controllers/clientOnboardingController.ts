@@ -1,8 +1,9 @@
 import { Request, Response } from "express";
 import { supabase } from "../config/supabase";
 import { AuthenticatedRequest } from "../middlewares/authMiddleware";
-import { ClientOnboardingClickUpService } from "../services/clientOnboardingClickupService";
+import { ClientOnboardingClickUpService, ClickUpTaskPayload } from "../services/clientOnboardingClickupService";
 import { ClientOnboardingGoogleSheetsService } from "../services/clientOnboardingGoogleSheetsService";
+import { isTransientError, withRetry } from "../utils/retry";
 import {
     ClientContractType,
     ClientPlanType,
@@ -16,70 +17,145 @@ const PLAN_LABELS: Record<ClientPlanType, string> = {
     management: "Gestão",
     advertising: "Publicidade",
 };
-
-const CONTRACT_LABELS: Record<ClientContractType, string> = {
-    d0: "D0",
-    monthly: "Mensal",
-};
-
+const CONTRACT_LABELS: Record<ClientContractType, string> = { d0: "D0", monthly: "Mensal" };
 const ALLOWED_LOGO_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 const MAX_LOGO_SIZE = 5 * 1024 * 1024;
+const INTERNAL_ASSIGNEE = 118123786;
+const OPERATIONS_ASSIGNEE = 118082437;
+const ALIGNMENT_ASSIGNEE = 106049124;
+
+type ProvisioningState = Record<string, string | boolean>;
+type OnboardingAuthUser = {
+    id: string;
+    email?: string;
+    app_metadata?: Record<string, unknown>;
+};
 
 function errorMessage(error: unknown, fallback: string) {
     return error instanceof Error ? error.message : fallback;
 }
-
 function normalizeStoreName(value: string) {
-    return value
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, ".")
-        .replace(/^\.+|\.+$/g, "")
-        .replace(/\.{2,}/g, ".");
+    return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+        .replace(/[^a-z0-9]+/g, ".").replace(/^\.+|\.+$/g, "").replace(/\.{2,}/g, ".");
 }
-
-function passwordStoreName(value: string) {
-    return normalizeStoreName(value).replace(/\./g, "");
-}
-
+function passwordStoreName(value: string) { return normalizeStoreName(value).replace(/\./g, ""); }
 function requiredText(value: unknown, label: string) {
     const normalized = String(value ?? "").trim();
     if (!normalized) throw new Error(`${label} é obrigatório`);
     return normalized;
 }
-
-function requiredNumber(value: unknown, label: string) {
-    if (value === undefined || value === null || value === "") {
-        throw new Error(`${label} é obrigatório`);
-    }
+function requiredInteger(value: unknown, label: string) {
+    if (value === undefined || value === null || value === "") throw new Error(`${label} é obrigatório`);
     const parsed = Number(value);
-    if (!Number.isFinite(parsed) || parsed < 0) {
-        throw new Error(`${label} deve ser um número maior ou igual a zero`);
-    }
+    if (!Number.isInteger(parsed) || parsed < 0) throw new Error(`${label} deve ser um número inteiro maior ou igual a zero`);
     return parsed;
 }
-
-function toDateOnly(date: Date) {
-    return date.toISOString().slice(0, 10);
+function requiredNumber(value: unknown, label: string) {
+    if (value === undefined || value === null || value === "") throw new Error(`${label} é obrigatório`);
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed) || parsed < 0) throw new Error(`${label} deve ser um número maior ou igual a zero`);
+    return parsed;
 }
-
-function addMonths(date: Date, months: number) {
-    const result = new Date(date);
-    result.setUTCMonth(result.getUTCMonth() + months);
-    return result;
+function validatePlanQuantities(planType: ClientPlanType, research: number, ads: number) {
+    if (planType === "market_research" && research <= 0) throw new Error("Pesquisa de mercado exige ao menos uma pesquisa");
+    if (planType === "advertising" && ads <= 0) throw new Error("Publicidade exige ao menos um anúncio");
+    if (planType === "management" && (research <= 0 || ads <= 0)) throw new Error("Gestão exige pesquisas e anúncios maiores que zero");
 }
+function toDateOnly(date: Date) { return date.toISOString().slice(0, 10); }
+function addMonths(date: Date, months: number) { const result = new Date(date); result.setUTCMonth(result.getUTCMonth() + months); return result; }
 
 async function findAuthUserByEmail(email: string) {
-    for (let page = 1; page <= 10; page += 1) {
-        const { data, error } = await supabase.auth.admin.listUsers({ page, perPage: 1000 });
-        if (error) throw error;
-        const users = data.users as Array<{ email?: string }>;
-        const match = users.find((user) => user.email?.toLowerCase() === email.toLowerCase());
-        if (match) return match;
-        if (data.users.length < 1000) return null;
+    return withRetry(async () => {
+        for (let page = 1; page <= 10; page += 1) {
+            const { data, error } = await supabase.auth.admin.listUsers({ page, perPage: 1000 });
+            if (error) throw error;
+            const users = data.users as OnboardingAuthUser[];
+            const match = users.find((user) => user.email?.toLowerCase() === email.toLowerCase());
+            if (match) return match;
+            if (users.length < 1000) return null;
+        }
+        throw new Error("Não foi possível concluir a verificação de e-mail");
+    }, { label: "Supabase find auth user" });
+}
+
+async function withSupabaseRetry<T extends { error: unknown }>(operation: () => PromiseLike<T>, label: string) {
+    return withRetry(async () => {
+        const result = await operation();
+        if (result.error) throw result.error;
+        return result;
+    }, { label });
+}
+
+async function updateLink(tokenHash: string, values: Record<string, unknown>) {
+    const { error } = await withSupabaseRetry(
+        () => supabase.from("client_onboarding_links").update({ ...values, updated_at: new Date().toISOString() }).eq("token_hash", tokenHash),
+        "Supabase update onboarding checkpoint"
+    );
+    if (error) throw error;
+}
+
+async function ensureClickUpTasks(args: {
+    listId: string; linkId: string; state: ProvisioningState; tokenHash: string;
+    storeName: string; responsibleName: string; responsiblePhone: string; storeNiche: string;
+    taxRate: number; researchQuantity: number; adsQuantity: number; planLabel: string;
+    contractLabel: string; email: string; password: string; logo: Express.Multer.File;
+}) {
+    const { listId, linkId, tokenHash } = args;
+    const state = { ...args.state };
+    const ensure = async (key: string, payload: ClickUpTaskPayload) => {
+        const marker = `[onboarding:${linkId}:${key}]`;
+        const task = await ClientOnboardingClickUpService.ensureTask(listId, marker, payload);
+        state[key] = task.id;
+        await updateLink(tokenHash, { provisioning_state: state });
+        return task;
+    };
+
+    const clientData = [
+        `PLANO: ${args.planLabel}`, `FORMATO: ${args.contractLabel}`, "", "LOJA",
+        `Nome: ${args.storeName}`, `Nicho: ${args.storeNiche}`, `Alíquota: ${args.taxRate}%`, "",
+        "RESPONSÁVEL", `Nome: ${args.responsibleName}`, `Telefone: ${args.responsiblePhone}`, "",
+        "CONTRATAÇÃO", `Pesquisas: ${args.researchQuantity}`, `Anúncios: ${args.adsQuantity}`, "",
+        "ACESSO AO PAINEL", `E-mail: ${args.email}`, `Senha: ${args.password}`,
+    ].join("\n");
+
+    const dataTask = await ensure("task_client_data", { name: "Dados do cliente", description: clientData, assignees: [INTERNAL_ASSIGNEE] });
+    if (!state.logo_attached) {
+        await ClientOnboardingClickUpService.attachLogo(dataTask.id, args.logo);
+        state.logo_attached = true;
+        await updateLink(tokenHash, { provisioning_state: state, clickup_task_id: dataTask.id });
     }
-    throw new Error("Não foi possível concluir a verificação de e-mail");
+
+    const internalTask = await ensure("task_internal_structure", { name: "Estrutura interna", assignees: [INTERNAL_ASSIGNEE] });
+    await ensure("subtask_create_email", { name: "Criar e-mail do cliente", assignees: [INTERNAL_ASSIGNEE], parent: internalTask.id });
+    await ensure("subtask_add_email_sheet", { name: "Adicionar e-mail do cliente na planilha", assignees: [INTERNAL_ASSIGNEE], parent: internalTask.id });
+
+    const communicationTask = await ensure("task_communication_access", { name: "Comunicação e acessos", assignees: [INTERNAL_ASSIGNEE] });
+    await ensure("subtask_create_group", { name: `Criar grupo do cliente com nome da empresa — ${args.storeName}`, assignees: [INTERNAL_ASSIGNEE], parent: communicationTask.id });
+    await ensure("subtask_add_client_group", { name: "Adicionar cliente no grupo", assignees: [INTERNAL_ASSIGNEE], parent: communicationTask.id });
+    await ensure("subtask_add_announcements", { name: "Adicionar cliente na comunidade de avisos", assignees: [INTERNAL_ASSIGNEE], parent: communicationTask.id });
+    await ensure("subtask_add_learning", { name: "Adicionar cliente na comunidade de aprendizado", assignees: [INTERNAL_ASSIGNEE], parent: communicationTask.id });
+
+    const validationTask = await ensure("task_operational_validation", { name: "Validação operacional", assignees: [OPERATIONS_ASSIGNEE] });
+    const welcomeMessage = `Olá, ${args.responsibleName} Tudo joia?`;
+    await ensure("subtask_welcome", { name: "Mensagem de boas-vindas", description: `Mensagem: ${welcomeMessage}`, assignees: [OPERATIONS_ASSIGNEE], parent: validationTask.id });
+    for (const [key, name] of [
+        ["subtask_confirm_panel", "Confirmar acesso ao painel"],
+        ["subtask_confirm_ml", "Confirmar conta Mercado Livre sincronizada"],
+        ["subtask_confirm_tax", "Confirmar alíquota preenchida"],
+        ["subtask_validate_access", "Validar acessos"],
+        ["subtask_enter_account", "Entrar na conta do cliente"],
+        ["subtask_request_cost_sheet", "Solicitar planilha de custos do cliente"],
+    ]) await ensure(key, { name, assignees: [OPERATIONS_ASSIGNEE], parent: validationTask.id });
+
+    const alignmentTask = await ensure("task_alignment_meeting", { name: "Reunião de alinhamento", assignees: [ALIGNMENT_ASSIGNEE] });
+    for (const [key, name] of [
+        ["subtask_first_steps", "Primeiros passos painel"],
+        ["subtask_client_start", "Preencher começo do cliente conosco"],
+        ["subtask_next_steps", "Próximos passos da conta"],
+    ]) await ensure(key, { name, assignees: [ALIGNMENT_ASSIGNEE], parent: alignmentTask.id });
+
+    await updateLink(tokenHash, { provisioning_state: state, clickup_tasks_created_at: new Date().toISOString() });
+    return state;
 }
 
 export class ClientOnboardingController {
@@ -87,46 +163,34 @@ export class ClientOnboardingController {
         try {
             const user = req.user;
             if (!user) return res.status(401).json({ error: "Unauthorized" });
-
-            const { data: roleData, error: roleError } = await supabase
-                .from("user_roles")
-                .select("role")
-                .eq("user_id", user.id)
-                .single();
+            const { data: roleData, error: roleError } = await supabase.from("user_roles").select("role").eq("user_id", user.id).single();
             if (roleError || !roleData || !["admin", "funcionario"].includes(roleData.role)) {
                 return res.status(403).json({ error: "Apenas administradores e funcionários podem gerar formulários" });
             }
-
             const planType = String(req.body?.plan_type || "") as ClientPlanType;
-            if (!PLAN_LABELS[planType]) {
-                return res.status(400).json({ error: "Selecione um plano válido" });
-            }
             const contractType = String(req.body?.contract_type || "") as ClientContractType;
-            if (!CONTRACT_LABELS[contractType]) {
-                return res.status(400).json({ error: "Selecione D0 ou Mensal" });
-            }
+            if (!PLAN_LABELS[planType]) return res.status(400).json({ error: "Selecione um plano válido" });
+            if (!CONTRACT_LABELS[contractType]) return res.status(400).json({ error: "Selecione D0 ou Mensal" });
+            const researchQuantity = requiredInteger(req.body?.market_research_quantity, "Quantidade de pesquisas");
+            const adsQuantity = requiredInteger(req.body?.advertising_quantity, "Quantidade de anúncios");
+            validatePlanQuantities(planType, researchQuantity, adsQuantity);
 
-            const { token, payload } = createClientOnboardingToken(planType, contractType, user.id);
+            const { token, payload } = createClientOnboardingToken(planType, contractType, user.id, researchQuantity, adsQuantity);
             const { error: linkError } = await supabase.from("client_onboarding_links").insert({
-                token_hash: hashClientOnboardingToken(token),
-                plan_type: planType,
-                contract_type: contractType,
-                generated_by: user.id,
-                expires_at: new Date(payload.expiresAt * 1000).toISOString(),
+                token_hash: hashClientOnboardingToken(token), plan_type: planType, contract_type: contractType,
+                market_research_quantity: researchQuantity, advertising_quantity: adsQuantity,
+                generated_by: user.id, expires_at: new Date(payload.expiresAt * 1000).toISOString(),
             });
             if (linkError) throw linkError;
-
             const frontendUrl = (process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/$/, "");
             return res.status(201).json({
-                success: true,
-                plan_type: planType,
-                plan_label: PLAN_LABELS[planType],
-                contract_type: contractType,
-                contract_label: CONTRACT_LABELS[contractType],
+                success: true, plan_type: planType, plan_label: PLAN_LABELS[planType],
+                contract_type: contractType, contract_label: CONTRACT_LABELS[contractType],
+                market_research_quantity: researchQuantity, advertising_quantity: adsQuantity,
                 expires_at: new Date(payload.expiresAt * 1000).toISOString(),
                 form_url: `${frontendUrl}/cadastro-cliente/${encodeURIComponent(token)}`,
             });
-        } catch (error: unknown) {
+        } catch (error) {
             console.error("[ClientOnboarding] Error generating form:", error);
             return res.status(500).json({ error: errorMessage(error, "Erro ao gerar formulário") });
         }
@@ -136,262 +200,185 @@ export class ClientOnboardingController {
         try {
             const payload = verifyClientOnboardingToken(req.params.token);
             const tokenHash = hashClientOnboardingToken(req.params.token);
-            const { data: link, error: linkError } = await supabase
-                .from("client_onboarding_links")
-                .select("status, expires_at")
-                .eq("token_hash", tokenHash)
-                .maybeSingle();
-            if (linkError) throw linkError;
+            const { data: link, error } = await supabase.from("client_onboarding_links")
+                .select("status, expires_at, market_research_quantity, advertising_quantity")
+                .eq("token_hash", tokenHash).maybeSingle();
+            if (error) throw error;
             if (!link) return res.status(400).json({ error: "Link de cadastro inválido" });
-            if (link.status !== "pending") {
-                return res.status(409).json({ error: "Este formulário já foi utilizado ou não está mais disponível" });
-            }
+            if (link.status === "completed" || link.status === "cancelled") return res.status(409).json({ error: "Este formulário já foi utilizado ou não está mais disponível" });
             if (new Date(link.expires_at).getTime() <= Date.now()) {
-                await supabase.from("client_onboarding_links").update({
-                    status: "expired",
-                    updated_at: new Date().toISOString(),
-                }).eq("token_hash", tokenHash).eq("status", "pending");
+                await updateLink(tokenHash, { status: "expired" });
                 return res.status(400).json({ error: "Este link expirou. Solicite um novo formulário à Mercado Mind." });
             }
             return res.json({
-                valid: true,
-                plan_type: payload.planType,
-                plan_label: PLAN_LABELS[payload.planType],
-                contract_type: payload.contractType,
-                contract_label: CONTRACT_LABELS[payload.contractType],
+                valid: true, plan_type: payload.planType, plan_label: PLAN_LABELS[payload.planType],
+                contract_type: payload.contractType, contract_label: CONTRACT_LABELS[payload.contractType],
+                market_research_quantity: link.market_research_quantity,
+                advertising_quantity: link.advertising_quantity,
                 expires_at: new Date(payload.expiresAt * 1000).toISOString(),
             });
-        } catch (error: unknown) {
+        } catch (error) {
             return res.status(400).json({ error: errorMessage(error, "Link inválido") });
         }
     }
 
     async submitForm(req: Request, res: Response) {
-        let createdAuthUserId: string | null = null;
         let tokenHash: string | null = null;
         try {
             const payload = verifyClientOnboardingToken(req.params.token);
             tokenHash = hashClientOnboardingToken(req.params.token);
             const logo = req.file;
             if (!logo) return res.status(400).json({ error: "Logo da empresa é obrigatória" });
-            if (!ALLOWED_LOGO_TYPES.has(logo.mimetype)) {
-                return res.status(400).json({ error: "A logo deve ser PNG, JPG ou WEBP" });
-            }
-            if (logo.size > MAX_LOGO_SIZE) {
-                return res.status(400).json({ error: "A logo deve ter no máximo 5 MB" });
-            }
+            if (!ALLOWED_LOGO_TYPES.has(logo.mimetype)) return res.status(400).json({ error: "A logo deve ser PNG, JPG ou WEBP" });
+            if (logo.size > MAX_LOGO_SIZE) return res.status(400).json({ error: "A logo deve ter no máximo 5 MB" });
 
             const storeName = requiredText(req.body.store_name, "Nome da loja");
             const responsibleName = requiredText(req.body.responsible_name, "Nome do responsável");
             const responsiblePhone = requiredText(req.body.responsible_phone, "Telefone do responsável");
             const storeNiche = requiredText(req.body.store_niche, "Nicho da loja");
             const taxRate = requiredNumber(req.body.tax_rate, "Alíquota de imposto");
-            const marketResearchQuantity = requiredNumber(req.body.market_research_quantity, "Quantidade de pesquisas");
-            const advertisingQuantity = requiredNumber(req.body.advertising_quantity, "Quantidade de anúncios");
-
+            const researchQuantity = payload.marketResearchQuantity;
+            const adsQuantity = payload.advertisingQuantity;
             if (taxRate > 100) return res.status(400).json({ error: "Alíquota de imposto deve estar entre 0 e 100" });
-            if (payload.planType === "market_research" && marketResearchQuantity <= 0) {
-                return res.status(400).json({ error: "O plano Pesquisa de mercado exige ao menos uma pesquisa" });
-            }
-            if (payload.planType === "advertising" && advertisingQuantity <= 0) {
-                return res.status(400).json({ error: "O plano Publicidade exige ao menos um anúncio" });
-            }
-            if (payload.planType === "management" && (marketResearchQuantity <= 0 || advertisingQuantity <= 0)) {
-                return res.status(400).json({ error: "O plano Gestão exige pesquisas e anúncios maiores que zero" });
-            }
+            validatePlanQuantities(payload.planType, researchQuantity, adsQuantity);
 
             const emailPrefix = normalizeStoreName(storeName);
             const passwordPrefix = passwordStoreName(storeName);
-            if (!emailPrefix || !passwordPrefix) {
-                return res.status(400).json({ error: "Nome da loja não gera credenciais válidas" });
-            }
+            if (!emailPrefix || !passwordPrefix) return res.status(400).json({ error: "Nome da loja não gera credenciais válidas" });
             const email = `${emailPrefix}@mercadomind.com.br`;
             const password = `${passwordPrefix}.Mind996@`;
+            const now = new Date();
 
-            if (await findAuthUserByEmail(email)) {
-                return res.status(409).json({ error: `Já existe um usuário com o e-mail ${email}` });
+            const { data: currentLink, error: currentError } = await supabase.from("client_onboarding_links").select("*").eq("token_hash", tokenHash).maybeSingle();
+            if (currentError) throw currentError;
+            if (!currentLink) return res.status(400).json({ error: "Link de cadastro inválido" });
+            if (currentLink.status === "completed") return res.status(409).json({ error: "Este formulário já foi concluído" });
+            if (new Date(currentLink.expires_at).getTime() <= Date.now()) return res.status(400).json({ error: "Este link expirou" });
+            if (currentLink.status === "processing" && new Date(currentLink.processing_started_at || 0).getTime() > Date.now() - 2 * 60 * 1000) {
+                return res.status(409).json({ error: "Este formulário está sendo processado. Aguarde alguns instantes." });
             }
+            if (currentLink.status === "processing") await updateLink(tokenHash, { status: "failed", last_error: "Processamento anterior interrompido" });
 
-            const now = new Date().toISOString();
-            const { data: claimedLink, error: claimError } = await supabase
-                .from("client_onboarding_links")
-                .update({
-                    status: "processing",
-                    processing_started_at: now,
-                    updated_at: now,
-                    attempt_count: 1,
-                    last_error: null,
-                })
-                .eq("token_hash", tokenHash)
-                .eq("status", "pending")
-                .gt("expires_at", now)
-                .select("id")
-                .maybeSingle();
+            const { data: claimedLink, error: claimError } = await supabase.from("client_onboarding_links").update({
+                status: "processing", processing_started_at: now.toISOString(), updated_at: now.toISOString(),
+                attempt_count: Number(currentLink.attempt_count || 0) + 1, last_error: null,
+            }).eq("token_hash", tokenHash).in("status", ["pending", "failed"]).gt("expires_at", now.toISOString()).select("*").maybeSingle();
             if (claimError) throw claimError;
-            if (!claimedLink) {
-                return res.status(409).json({ error: "Este formulário já foi utilizado, expirou ou está sendo processado" });
+            if (!claimedLink) return res.status(409).json({ error: "Este formulário já foi utilizado, expirou ou está sendo processado" });
+
+            let state = (claimedLink.provisioning_state || {}) as ProvisioningState;
+            let folderId = claimedLink.clickup_folder_id as string | null;
+            if (!folderId) {
+                const folder = await ClientOnboardingClickUpService.createFolder(storeName);
+                if (!folder?.id) throw new Error("O ClickUp não retornou o ID da pasta criada");
+                folderId = folder.id;
+                await updateLink(tokenHash, { clickup_folder_id: folderId });
+            }
+            let advertisingListId = claimedLink.clickup_advertising_list_id as string | null;
+            if (!advertisingListId) {
+                const list = await ClientOnboardingClickUpService.createList(folderId, "Demanda Anúncio");
+                if (!list?.id) throw new Error("O ClickUp não retornou o ID da lista de anúncios");
+                advertisingListId = list.id;
+                await updateLink(tokenHash, { clickup_advertising_list_id: advertisingListId });
+            }
+            let generalListId = claimedLink.clickup_general_list_id as string | null;
+            if (!generalListId) {
+                const list = await ClientOnboardingClickUpService.createList(folderId, "Demandas Gerais");
+                if (!list?.id) throw new Error("O ClickUp não retornou o ID da lista geral");
+                generalListId = list.id;
+                await updateLink(tokenHash, { clickup_general_list_id: generalListId });
             }
 
-            const folder = await ClientOnboardingClickUpService.createFolder(storeName);
-            if (!folder?.id) throw new Error("O ClickUp não retornou o ID da pasta criada");
-            await supabase.from("client_onboarding_links").update({
-                clickup_folder_id: folder.id,
-                updated_at: new Date().toISOString(),
-            }).eq("token_hash", tokenHash);
-
-            const [advertisingList, generalList] = await Promise.all([
-                ClientOnboardingClickUpService.createList(folder.id, "Demanda Anúncio"),
-                ClientOnboardingClickUpService.createList(folder.id, "Demanda Gerais"),
-            ]);
-            if (!advertisingList?.id || !generalList?.id) {
-                throw new Error("O ClickUp não retornou os IDs das listas criadas");
+            let authUserId = claimedLink.created_user_id as string | null;
+            if (!authUserId) {
+                const existingUser = await findAuthUserByEmail(email);
+                if (existingUser) {
+                    if (existingUser.app_metadata?.onboarding_link_id !== claimedLink.id) {
+                        throw new Error(`Já existe um usuário com o e-mail ${email}`);
+                    }
+                    authUserId = existingUser.id;
+                } else {
+                    const { data, error } = await withSupabaseRetry(() => supabase.auth.admin.createUser({
+                        email, password, email_confirm: true,
+                        app_metadata: { onboarding_link_id: claimedLink.id },
+                    }), "Supabase create panel user");
+                    if (error || !data.user) throw error || new Error("Erro ao criar usuário");
+                    authUserId = data.user.id;
+                }
+                await updateLink(tokenHash, { created_user_id: authUserId });
             }
-            await supabase.from("client_onboarding_links").update({
-                clickup_advertising_list_id: advertisingList.id,
-                clickup_general_list_id: generalList.id,
-                updated_at: new Date().toISOString(),
-            }).eq("token_hash", tokenHash);
 
-            const taskDescription = [
-                `PLANO: ${PLAN_LABELS[payload.planType]}`,
-                `FORMATO: ${CONTRACT_LABELS[payload.contractType]}`,
-                "",
-                "LOJA",
-                `Nome: ${storeName}`,
-                `Nicho: ${storeNiche}`,
-                `Alíquota: ${taxRate}%`,
-                "",
-                "RESPONSÁVEL",
-                `Nome: ${responsibleName}`,
-                `Telefone: ${responsiblePhone}`,
-                "",
-                "CONTRATAÇÃO",
-                `Pesquisas: ${marketResearchQuantity}`,
-                `Anúncios: ${advertisingQuantity}`,
-                "",
-                "ACESSO AO PAINEL",
-                `E-mail: ${email}`,
-                `Senha: ${password}`,
-            ].join("\n");
+            const { error: roleError } = await withSupabaseRetry(() => supabase.from("user_roles").upsert({
+                user_id: authUserId, role: "cliente", user_name: responsibleName,
+            }, { onConflict: "user_id" }), "Supabase upsert client role");
+            if (roleError) throw roleError;
 
-            const task = await ClientOnboardingClickUpService.createTaskWithLogo(
-                generalList.id,
-                {
-                    name: `Onboarding — ${storeName}`,
-                    description: taskDescription,
-                },
-                logo
+            const { data: existingMlToken, error: mlLookupError } = await withSupabaseRetry(
+                () => supabase.from("ml_tokens").select("id").eq("owner_id", authUserId).limit(1).maybeSingle(),
+                "Supabase find client record"
             );
-            await supabase.from("client_onboarding_links").update({
-                clickup_task_id: task.id,
-                updated_at: new Date().toISOString(),
-            }).eq("token_hash", tokenHash);
-
-            const { data: authData, error: authError } = await supabase.auth.admin.createUser({
-                email,
-                password,
-                email_confirm: true,
-            });
-            if (authError || !authData.user) throw authError || new Error("Erro ao criar usuário");
-            createdAuthUserId = authData.user.id;
-            await supabase.from("client_onboarding_links").update({
-                created_user_id: createdAuthUserId,
-                updated_at: new Date().toISOString(),
-            }).eq("token_hash", tokenHash);
-
-            const { error: roleInsertError } = await supabase.from("user_roles").upsert({
-                user_id: createdAuthUserId,
-                role: "cliente",
-                user_name: responsibleName,
-            }, { onConflict: "user_id" });
-            if (roleInsertError) throw roleInsertError;
-
-            const completedAt = new Date();
-            const contractEndAt = payload.contractType === "d0" ? addMonths(completedAt, 3) : null;
-            const { error: mlTokenError } = await supabase.from("ml_tokens").insert({
-                owner_id: createdAuthUserId,
-                client_name: storeName,
-                tax_rate: taxRate,
-                reunioes: 0,
-                anuncios: advertisingQuantity,
-                pesquisa_mercado: marketResearchQuantity,
-                plano: PLAN_LABELS[payload.planType],
-                list_id: folder.id,
-                format_contrat: payload.contractType === "d0" ? "contrato" : "mensal",
-                data_inicio: toDateOnly(completedAt),
-                data_conclusao: contractEndAt ? toDateOnly(contractEndAt) : null,
-            });
-            if (mlTokenError) throw mlTokenError;
-
-            const { error: subscriptionError } = await supabase.from("subscriptions").upsert({
-                user_id: createdAuthUserId,
-                tier: "full",
-                status: "active",
-                updated_at: new Date().toISOString(),
-            }, { onConflict: "user_id" });
+            if (mlLookupError) throw mlLookupError;
+            if (!existingMlToken) {
+                const contractEndAt = payload.contractType === "d0" ? addMonths(now, 3) : null;
+                const { error: mlError } = await withSupabaseRetry(() => supabase.from("ml_tokens").insert({
+                    owner_id: authUserId, client_name: storeName, tax_rate: taxRate, reunioes: 0,
+                    anuncios: adsQuantity, pesquisa_mercado: researchQuantity, plano: PLAN_LABELS[payload.planType],
+                    list_id: folderId, format_contrat: payload.contractType === "d0" ? "contrato" : "mensal",
+                    data_inicio: toDateOnly(now), data_conclusao: contractEndAt ? toDateOnly(contractEndAt) : null,
+                }), "Supabase create client record");
+                if (mlError) throw mlError;
+            }
+            const { error: subscriptionError } = await withSupabaseRetry(() => supabase.from("subscriptions").upsert({
+                user_id: authUserId, tier: "full", status: "active", updated_at: new Date().toISOString(),
+            }, { onConflict: "user_id" }), "Supabase upsert subscription");
             if (subscriptionError) throw subscriptionError;
+            await updateLink(tokenHash, { panel_created_at: new Date().toISOString() });
 
-            await ClientOnboardingGoogleSheetsService.syncCompletedOnboarding({
-                responsibleName,
-                storeName,
-                storeNiche,
-                email,
-                password,
-                contractType: payload.contractType,
-                completedAt,
+            state = await ensureClickUpTasks({
+                listId: generalListId, linkId: claimedLink.id, state, tokenHash, storeName, responsibleName,
+                responsiblePhone, storeNiche, taxRate, researchQuantity, adsQuantity,
+                planLabel: PLAN_LABELS[payload.planType], contractLabel: CONTRACT_LABELS[payload.contractType],
+                email, password, logo,
             });
 
-            const { data: completedLink, error: completedError } = await supabase
-                .from("client_onboarding_links")
-                .update({
-                    status: "completed",
-                    completed_at: completedAt.toISOString(),
-                    updated_at: completedAt.toISOString(),
-                    last_error: null,
-                })
-                .eq("token_hash", tokenHash)
-                .eq("status", "processing")
-                .select("id")
-                .maybeSingle();
+            if (!claimedLink.sheets_synced_at) {
+                await ClientOnboardingGoogleSheetsService.syncCompletedOnboarding({
+                    responsibleName, storeName, storeNiche, email, password,
+                    contractType: payload.contractType, completedAt: now,
+                });
+                await updateLink(tokenHash, { sheets_synced_at: new Date().toISOString() });
+            }
+
+            const completedAt = new Date().toISOString();
+            const { data: completedLink, error: completedError } = await supabase.from("client_onboarding_links").update({
+                status: "completed", completed_at: completedAt, updated_at: completedAt, last_error: null,
+                provisioning_state: state,
+            }).eq("token_hash", tokenHash).eq("status", "processing").select("id").maybeSingle();
             if (completedError) throw completedError;
             if (!completedLink) throw new Error("Não foi possível concluir o controle do formulário");
 
             return res.status(201).json({
-                success: true,
-                credentials: { email, password },
+                success: true, credentials: { email, password },
                 login_url: `${(process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/$/, "")}/login`,
-                clickup: {
-                    folder_id: folder.id,
-                    advertising_list_id: advertisingList.id,
-                    general_list_id: generalList.id,
-                    task_id: task.id,
-                },
+                clickup: { folder_id: folderId, advertising_list_id: advertisingListId, general_list_id: generalListId },
             });
-        } catch (error: unknown) {
+        } catch (error) {
             console.error("[ClientOnboarding] Provisioning error:", error);
-            if (createdAuthUserId) {
-                await Promise.all([
-                    supabase.from("subscriptions").delete().eq("user_id", createdAuthUserId),
-                    supabase.from("ml_tokens").delete().eq("owner_id", createdAuthUserId),
-                    supabase.from("user_roles").delete().eq("user_id", createdAuthUserId),
-                ]);
-                const { error: cleanupError } = await supabase.auth.admin.deleteUser(createdAuthUserId);
-                if (cleanupError) console.error("[ClientOnboarding] Auth cleanup error:", cleanupError);
-            }
             if (tokenHash) {
                 const failedAt = new Date().toISOString();
-                const { error: linkUpdateError } = await supabase.from("client_onboarding_links").update({
-                    status: "failed",
-                    failed_at: failedAt,
-                    updated_at: failedAt,
-                    last_error: errorMessage(error, "Erro ao concluir o cadastro").slice(0, 2000),
-                    created_user_id: null,
-                }).eq("token_hash", tokenHash).eq("status", "processing");
-                if (linkUpdateError) console.error("[ClientOnboarding] Link status update error:", linkUpdateError);
+                try {
+                    await updateLink(tokenHash, {
+                        status: "failed", failed_at: failedAt,
+                        last_error: errorMessage(error, "Erro ao concluir o cadastro").slice(0, 2000),
+                    });
+                } catch (checkpointError) {
+                    console.error("[ClientOnboarding] Link status update error:", checkpointError);
+                }
             }
-            return res.status(500).json({
+            return res.status(isTransientError(error) ? 503 : 500).json({
                 error: errorMessage(error, "Erro ao concluir o cadastro"),
-                note: "Se a falha ocorreu após o ClickUp, revise a pasta criada antes de tentar novamente.",
+                retryable: isTransientError(error),
+                note: "O progresso foi preservado. Tente novamente para continuar da etapa pendente.",
             });
         }
     }

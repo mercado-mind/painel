@@ -211,7 +211,7 @@ export class MLMetricsService {
             shipping_costs: ordersSummary.shippingCosts,
             ads_cost: 0,
             marketplace_costs: ordersSummary.saleFees + ordersSummary.shippingCosts,
-            net_receivable: Math.max(0, ordersSummary.revenue - ordersSummary.saleFees - ordersSummary.shippingCosts)
+            net_receivable: ordersSummary.netReceivable
         };
     }
 
@@ -228,6 +228,7 @@ export class MLMetricsService {
         cancelledRevenue: number;
         saleFees: number;
         shippingCosts: number;
+        netReceivable: number;
     }> {
         const url = `${this.BASE_URL}/orders/search`;
         const limit = 50;
@@ -235,7 +236,6 @@ export class MLMetricsService {
         const validOrderStatuses = new Set(['paid', 'partially_refunded']);
         const validPaymentStatuses = new Set(['approved', 'partially_refunded']);
         const orderKeys = new Set<string>();
-        const shipmentIds = new Set<string>();
         const paymentIds = new Set<string>();
         const reconciledPaymentIds = new Set<string>();
         const statusCounts: Record<string, number> = {};
@@ -244,6 +244,7 @@ export class MLMetricsService {
         let orderSaleFees = 0;
         let paymentGrossSales = 0;
         let paymentNetReceived = 0;
+        let totalEligiblePaymentGross = 0;
         let units = 0;
         let fetchedOrders = 0;
         let rawRevenue = 0;
@@ -282,10 +283,6 @@ export class MLMetricsService {
                     0
                 );
 
-                if (order.shipping?.id) {
-                    shipmentIds.add(String(order.shipping.id));
-                }
-
                 for (const payment of order.payments || []) {
                     const paymentId = payment?.id ? String(payment.id) : '';
                     const paymentStatus = String(payment?.status || '');
@@ -315,6 +312,10 @@ export class MLMetricsService {
                         rawNetReceived !== null &&
                         Number.isFinite(Number(rawNetReceived));
 
+                    if (totalPaid > 0) {
+                        totalEligiblePaymentGross += totalPaid;
+                    }
+
                     if (totalPaid > 0 && hasNetReceived) {
                         paymentGrossSales += totalPaid;
                         paymentNetReceived += moneyValue(rawNetReceived);
@@ -336,8 +337,9 @@ export class MLMetricsService {
                 },
                 params: {
                     seller: mlUserId,
-                    'order.date_created.from': `${dateFrom}T00:00:00.000-03:00`,
-                    'order.date_created.to': `${dateTo}T23:59:59.999-03:00`,
+                    // A tela financeira do ML agrupa vendas concluídas no período.
+                    'order.date_closed.from': `${dateFrom}T00:00:00.000-03:00`,
+                    'order.date_closed.to': `${dateTo}T23:59:59.999-03:00`,
                     sort: 'date_asc',
                     limit
                 }
@@ -378,26 +380,54 @@ export class MLMetricsService {
                 console.warn(`[MLMetricsService] Orders summary truncated after ${maxPages * limit} orders.`);
             }
 
-            const shippingCosts = roundMoney(await this.getShippingCosts(
-                accessToken,
-                mlUserId,
-                Array.from(shipmentIds)
-            ));
-
-            // Só usa a conciliação por pagamentos quando todos os pagamentos únicos
-            // possuem total pago e valor líquido. Assim não misturamos duas bases.
+            // Mantemos o carregamento principal livre de chamadas por venda.
+            // O valor líquido usa os dados financeiros já presentes em cada pagamento.
             const usesPaymentReconciliation =
                 paymentIds.size > 0 &&
                 reconciledPaymentIds.size === paymentIds.size;
 
-            const revenue = roundMoney(
-                usesPaymentReconciliation ? paymentGrossSales : orderRevenue
+            const revenue = roundMoney(orderRevenue);
+            const reconciledGrossShare = totalEligiblePaymentGross > 0
+                ? Math.min(1, paymentGrossSales / totalEligiblePaymentGross)
+                : 0;
+            const fallbackRevenue = Math.max(
+                0,
+                revenue * (1 - reconciledGrossShare)
             );
-            const saleFees = roundMoney(
-                usesPaymentReconciliation
-                    ? Math.max(0, paymentGrossSales - paymentNetReceived)
-                    : orderSaleFees
+            const fallbackSaleFees = Math.max(
+                0,
+                orderSaleFees * (1 - reconciledGrossShare)
             );
+            const hybridNetReceived = roundMoney(
+                paymentNetReceived +
+                Math.max(0, fallbackRevenue - fallbackSaleFees)
+            );
+
+            // O detalhamento oficial de billing reúne tarifas de venda, envio,
+            // custos Full, outras tarifas e descontos/bonificações por pedido.
+            // São lotes de até 20 vendas, não uma requisição para cada venda.
+            const billingDetails = await this.inspectOrderBillingDetails(
+                accessToken,
+                mlUserId,
+                Array.from(orderKeys)
+            );
+            const hasCompleteBilling =
+                billingDetails.coveredOrders === orderKeys.size &&
+                billingDetails.coveredOrders > 0;
+            const marketplaceDeductions = roundMoney(
+                hasCompleteBilling
+                    ? billingDetails.totalCharges
+                    : Math.max(0, revenue - (
+                        usesPaymentReconciliation
+                            ? paymentNetReceived
+                            : hybridNetReceived
+                    ))
+            );
+            const netReceivable = roundMoney(
+                Math.max(0, revenue - marketplaceDeductions)
+            );
+            const saleFees = marketplaceDeductions;
+            const effectiveShippingCosts = 0;
 
             console.log('[MLMetricsAudit] Orders summary', JSON.stringify({
                 date_from: dateFrom,
@@ -413,14 +443,19 @@ export class MLMetricsService {
                 cancelled_revenue: roundMoney(cancelledRevenue),
                 unique_payments: paymentIds.size,
                 reconciled_payments: reconciledPaymentIds.size,
-                calculation_source: usesPaymentReconciliation
-                    ? 'payment_net_received'
-                    : 'order_sale_fee_fallback',
-                payment_net_received: usesPaymentReconciliation
-                    ? roundMoney(paymentNetReceived)
-                    : null,
+                payment_net_received: roundMoney(paymentNetReceived),
+                fallback_revenue: roundMoney(fallbackRevenue),
+                hybrid_net_received: roundMoney(hybridNetReceived),
+                billing_covered_orders: billingDetails.coveredOrders,
+                billing_total_charges: billingDetails.totalCharges,
+                billing_charge_types: billingDetails.chargeTypes,
+                calculation_source: hasCompleteBilling
+                    ? 'billing_order_details'
+                    : 'payment_hybrid_fallback',
+                net_before_ads: netReceivable,
                 payment_deductions: saleFees,
-                shipping_costs: shippingCosts
+                shipping_costs: effectiveShippingCosts,
+                financial_detail_requests: 0
             }));
 
             return {
@@ -430,7 +465,8 @@ export class MLMetricsService {
                 cancelledOrders,
                 cancelledRevenue: roundMoney(cancelledRevenue),
                 saleFees,
-                shippingCosts
+                shippingCosts: effectiveShippingCosts,
+                netReceivable
             };
         } catch (error: any) {
             console.error("Error fetching account orders summary:", error.response?.data || error.message);
@@ -441,9 +477,363 @@ export class MLMetricsService {
                 cancelledOrders: 0,
                 cancelledRevenue: 0,
                 saleFees: 0,
-                shippingCosts: 0
+                shippingCosts: 0,
+                netReceivable: 0
             };
         }
+    }
+
+    private static billingDetailsCache = new Map<string, {
+        expiresAt: number;
+        value: {
+            totalCharges: number;
+            coveredOrders: number;
+            chargeTypes: Record<string, number>;
+        };
+    }>();
+
+    private static billingDetailsInFlight = new Map<string, Promise<{
+        totalCharges: number;
+        coveredOrders: number;
+        chargeTypes: Record<string, number>;
+    }>>();
+
+    private static async inspectOrderBillingDetails(
+        accessToken: string,
+        mlUserId: string,
+        orderIds: string[]
+    ): Promise<{
+        totalCharges: number;
+        coveredOrders: number;
+        chargeTypes: Record<string, number>;
+    }> {
+        const empty = { totalCharges: 0, coveredOrders: 0, chargeTypes: {} };
+        if (orderIds.length === 0) return empty;
+
+        const cacheKey = `${mlUserId}:${orderIds.join(',')}`;
+        const cached = this.billingDetailsCache.get(cacheKey);
+        if (cached && cached.expiresAt > Date.now()) {
+            console.log('[MLMetricsAudit] Billing cache hit', JSON.stringify({
+                requested_orders: orderIds.length,
+                covered_orders: cached.value.coveredOrders
+            }));
+            return cached.value;
+        }
+
+        let request = this.billingDetailsInFlight.get(cacheKey);
+        if (!request) {
+            request = this.fetchOrderBillingDetails(accessToken, mlUserId, orderIds)
+                .then((value) => {
+                    if (value.coveredOrders === orderIds.length) {
+                        this.billingDetailsCache.set(cacheKey, {
+                            expiresAt: Date.now() + 5 * 60 * 1000,
+                            value
+                        });
+                    }
+                    return value;
+                })
+                .finally(() => {
+                    this.billingDetailsInFlight.delete(cacheKey);
+                });
+            this.billingDetailsInFlight.set(cacheKey, request);
+        } else {
+            console.log('[MLMetricsAudit] Reusing billing request in progress.');
+        }
+
+        const timeout = new Promise<typeof empty>((resolve) => {
+            setTimeout(() => {
+                console.warn('[MLMetricsAudit] Billing timed out; using financial fallback.');
+                resolve(empty);
+            }, 7000);
+        });
+
+        return Promise.race([request, timeout]);
+    }
+
+    private static async fetchOrderBillingDetails(
+        accessToken: string,
+        mlUserId: string,
+        orderIds: string[]
+    ): Promise<{
+        totalCharges: number;
+        coveredOrders: number;
+        chargeTypes: Record<string, number>;
+    }> {
+        const empty = { totalCharges: 0, coveredOrders: 0, chargeTypes: {} };
+        if (orderIds.length === 0) return empty;
+
+        const endpoint =
+            `${this.BASE_URL}/billing/integration/group/ML/order/details`;
+        const batchSize = 20;
+        const detailIds = new Set<string>();
+        const coveredOrderIds = new Set<string>();
+        const chargeTypes: Record<string, number> = {};
+        let totalCharges = 0;
+        let successfulBatches = 0;
+        let failedBatches = 0;
+
+        const moneyValue = (value: any): number => {
+            const parsed = Number(value?.amount ?? value?.value ?? value ?? 0);
+            return Number.isFinite(parsed) ? parsed : 0;
+        };
+        const wait = (milliseconds: number) =>
+            new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+        for (let i = 0; i < orderIds.length; i += batchSize) {
+            const batch = orderIds.slice(i, i + batchSize);
+            let response: any = null;
+
+            for (let attempt = 0; attempt < 2; attempt++) {
+                try {
+                    response = await axios.get(endpoint, {
+                        headers: {
+                            'Authorization': `Bearer ${accessToken}`,
+                            'Accept': 'application/json',
+                            'x-version': '2'
+                        },
+                        params: {
+                            order_ids: batch.join(','),
+                            seller_id: mlUserId
+                        },
+                        timeout: 5000
+                    });
+                    break;
+                } catch (error: any) {
+                    const status = error.response?.status;
+                    if (status === 429) {
+                        failedBatches += 1;
+                        console.warn('[MLMetricsAudit] Billing rate limited; stopping batch retries.');
+                        break;
+                    }
+                    if (status >= 500 && attempt < 1) {
+                        const retryAfterSeconds = Number(
+                            error.response?.headers?.['retry-after'] || 0
+                        );
+                        await wait(
+                            retryAfterSeconds > 0
+                                ? retryAfterSeconds * 1000
+                                : 400 * Math.pow(2, attempt)
+                        );
+                        continue;
+                    }
+                    if (attempt === 1 || status < 500) {
+                        failedBatches += 1;
+                        console.warn(
+                            '[MLMetricsAudit] Billing batch unavailable:',
+                            status || error.message
+                        );
+                    }
+                    break;
+                }
+            }
+
+            if (response) {
+                successfulBatches += 1;
+                for (const orderDetail of response.data?.results || []) {
+                    coveredOrderIds.add(String(orderDetail.order_id));
+
+                    for (const detail of orderDetail.details || []) {
+                        const charge = detail?.charge_info || {};
+                        const detailId = String(
+                            charge.detail_id ||
+                            `${orderDetail.order_id}:${charge.detail_type}:${charge.detail_sub_type}:${charge.detail_amount}`
+                        );
+                        if (detailIds.has(detailId)) continue;
+                        detailIds.add(detailId);
+
+                        const amount = moneyValue(charge.detail_amount);
+                        const discount = moneyValue(
+                            detail?.discount_info?.discount_amount
+                        );
+                        const rebate = moneyValue(detail?.discount_info?.rebate);
+                        const netCharge = Math.max(0, amount - discount - rebate);
+                        const type = String(
+                            charge.detail_sub_type ||
+                            charge.detail_type ||
+                            'other'
+                        );
+
+                        totalCharges += netCharge;
+                        chargeTypes[type] =
+                            (chargeTypes[type] || 0) + netCharge;
+                    }
+                }
+            }
+
+            // O endpoint oficial limita rajadas. Espaçar os lotes evita 429.
+            if (i + batchSize < orderIds.length) await wait(180);
+        }
+
+        const roundMoney = (value: number) =>
+            Math.round((value + Number.EPSILON) * 100) / 100;
+        totalCharges = roundMoney(totalCharges);
+        for (const type of Object.keys(chargeTypes)) {
+            chargeTypes[type] = roundMoney(chargeTypes[type]);
+        }
+
+        console.log('[MLMetricsAudit] Billing detail coverage', JSON.stringify({
+            requested_orders: orderIds.length,
+            covered_orders: coveredOrderIds.size,
+            successful_batches: successfulBatches,
+            failed_batches: failedBatches,
+            batch_size: batchSize,
+            total_charges: totalCharges,
+            charge_types: chargeTypes
+        }));
+
+        return {
+            totalCharges,
+            coveredOrders: coveredOrderIds.size,
+            chargeTypes
+        };
+    }
+
+    private static async getPaymentFinancialDetails(
+        accessToken: string,
+        paymentIds: string[]
+    ): Promise<Map<string, { grossSales: number; netReceived: number }>> {
+        const details = new Map<string, { grossSales: number; netReceived: number }>();
+        if (paymentIds.length === 0) return details;
+
+        type PaymentProvider = {
+            name: 'mercadopago' | 'mercadolibre_collections';
+            buildUrl: (paymentId: string) => string;
+        };
+
+        const providers: PaymentProvider[] = [
+            {
+                name: 'mercadopago',
+                buildUrl: (paymentId) =>
+                    `https://api.mercadopago.com/v1/payments/${paymentId}`
+            },
+            {
+                name: 'mercadolibre_collections',
+                buildUrl: (paymentId) =>
+                    `${this.BASE_URL}/collections/${paymentId}`
+            }
+        ];
+
+        const parsePayment = (
+            payment: any
+        ): { grossSales: number; netReceived: number } | null => {
+            const moneyValue = (value: any): number => {
+                const parsed = Number(value?.amount ?? value?.value ?? value ?? 0);
+                return Number.isFinite(parsed) ? parsed : 0;
+            };
+
+            const rawNetReceived =
+                payment?.transaction_details?.net_received_amount ??
+                payment?.net_received_amount;
+            const hasNetReceived =
+                rawNetReceived !== undefined &&
+                rawNetReceived !== null &&
+                Number.isFinite(Number(rawNetReceived));
+
+            const totalPaid = moneyValue(
+                payment?.transaction_details?.total_paid_amount ??
+                payment?.total_paid_amount ??
+                (
+                    moneyValue(payment?.transaction_amount) +
+                    moneyValue(payment?.shipping_cost)
+                )
+            );
+            const refundedAmount = moneyValue(
+                payment?.transaction_amount_refunded ??
+                payment?.amount_refunded
+            );
+
+            if (!hasNetReceived || totalPaid <= 0) return null;
+
+            return {
+                grossSales: Math.max(0, totalPaid - refundedAmount),
+                netReceived: moneyValue(rawNetReceived)
+            };
+        };
+
+        const requestPayment = async (
+            paymentId: string,
+            provider: PaymentProvider
+        ) => {
+            const response = await axios.get(provider.buildUrl(paymentId), {
+                headers: {
+                    'Authorization': `Bearer ${accessToken}`,
+                    'Accept': 'application/json'
+                },
+                timeout: 10000
+            });
+
+            return parsePayment(response.data);
+        };
+
+        // Testa um pagamento antes de disparar centenas de requisições.
+        // Isso evita dobrar o volume quando um endpoint não está autorizado.
+        const probePaymentId = paymentIds[0];
+        let selectedProvider: PaymentProvider | null = null;
+        let probeDetail: { grossSales: number; netReceived: number } | null = null;
+
+        for (const provider of providers) {
+            try {
+                const parsed = await requestPayment(probePaymentId, provider);
+                if (parsed) {
+                    selectedProvider = provider;
+                    probeDetail = parsed;
+                    break;
+                }
+            } catch (error: any) {
+                console.warn(
+                    `[MLMetricsService] Payment provider ${provider.name} unavailable:`,
+                    error.response?.status || error.message
+                );
+            }
+        }
+
+        if (!selectedProvider || !probeDetail) {
+            console.warn('[MLMetricsAudit] No authorized payment detail provider.');
+            return details;
+        }
+
+        details.set(probePaymentId, probeDetail);
+
+        const remainingPaymentIds = paymentIds.slice(1);
+        const concurrency = 8;
+        let failedPayments = 0;
+
+        for (let i = 0; i < remainingPaymentIds.length; i += concurrency) {
+            const chunk = remainingPaymentIds.slice(i, i + concurrency);
+            const results = await Promise.all(
+                chunk.map(async (paymentId) => {
+                    try {
+                        const parsed = await requestPayment(
+                            paymentId,
+                            selectedProvider!
+                        );
+                        return { paymentId, parsed };
+                    } catch (error: any) {
+                        failedPayments += 1;
+                        console.warn(
+                            `[MLMetricsService] Payment detail unavailable for ${paymentId}:`,
+                            error.response?.status || error.message
+                        );
+                        return { paymentId, parsed: null };
+                    }
+                })
+            );
+
+            for (const result of results) {
+                if (result.parsed) {
+                    details.set(result.paymentId, result.parsed);
+                }
+            }
+        }
+
+        console.log('[MLMetricsAudit] Payment detail coverage', JSON.stringify({
+            provider: selectedProvider.name,
+            requested_payments: paymentIds.length,
+            reconciled_payments: details.size,
+            failed_payments: failedPayments
+        }));
+
+        return details;
     }
 
     private static withMarketplaceCosts(
@@ -460,7 +850,11 @@ export class MLMetricsService {
             ...commerceSummary,
             ads_cost: normalizedAdsCost,
             marketplace_costs: marketplaceCosts,
-            net_receivable: Math.max(0, commerceSummary.revenue - marketplaceCosts)
+            // A tela "Você recebeu" do ML inclui tarifas e investimentos.
+            net_receivable: Math.max(
+                0,
+                commerceSummary.net_receivable - normalizedAdsCost
+            )
         };
     }
 

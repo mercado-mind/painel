@@ -1,4 +1,5 @@
 import { ClientContractType } from "../utils/onboardingToken";
+import { withRetry } from "../utils/retry";
 
 interface ClientSheetRecord {
     responsibleName: string;
@@ -72,19 +73,23 @@ export class ClientOnboardingGoogleSheetsService {
     }
 
     private static async request<T>(accessToken: string, path: string, init?: RequestInit): Promise<T> {
-        const response = await fetch(`${this.apiBase}/${this.getSpreadsheetId()}${path}`, {
-            ...init,
-            headers: {
-                Authorization: `Bearer ${accessToken}`,
-                "Content-Type": "application/json",
-                ...(init?.headers || {}),
-            },
-        });
-        const data = await response.json().catch(() => ({})) as T & { error?: { message?: string } };
-        if (!response.ok) {
-            throw new Error(data.error?.message || `Google Sheets respondeu com status ${response.status}`);
-        }
-        return data;
+        return withRetry(async () => {
+            const response = await fetch(`${this.apiBase}/${this.getSpreadsheetId()}${path}`, {
+                ...init,
+                headers: {
+                    Authorization: `Bearer ${accessToken}`,
+                    "Content-Type": "application/json",
+                    ...(init?.headers || {}),
+                },
+            });
+            const data = await response.json().catch(() => ({})) as T & { error?: { message?: string } };
+            if (!response.ok) {
+                const error = new Error(data.error?.message || `Google Sheets respondeu com status ${response.status}`) as Error & { status?: number };
+                error.status = response.status;
+                throw error;
+            }
+            return data;
+        }, { attempts: 5, delaysMs: [1000, 3000, 8000, 15000], label: "Google Sheets request" });
     }
 
     private static async getValues(accessToken: string, range: string) {

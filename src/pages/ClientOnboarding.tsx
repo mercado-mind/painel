@@ -126,8 +126,6 @@ export default function ClientOnboarding() {
             <div className="space-y-2 sm:col-span-2"><Label htmlFor="store_niche">Nicho da loja *</Label><Input id="store_niche" name="store_niche" required disabled={submitting} /></div>
             <div className="space-y-2"><Label htmlFor="tax_rate">Alíquota de imposto (%) *</Label><Input id="tax_rate" name="tax_rate" type="number" min="0" max="100" step="0.01" required disabled={submitting} /></div>
             <div className="space-y-2"><Label htmlFor="logo">Logo da empresa *</Label><Input id="logo" name="logo" type="file" accept="image/png,image/jpeg,image/webp" required disabled={submitting} /></div>
-            <div className="space-y-2"><Label htmlFor="market_research_quantity">Quantidade de pesquisas *</Label><Input id="market_research_quantity" name="market_research_quantity" type="number" min="0" step="1" required disabled={submitting} /></div>
-            <div className="space-y-2"><Label htmlFor="advertising_quantity">Quantidade de anúncios *</Label><Input id="advertising_quantity" name="advertising_quantity" type="number" min="0" step="1" required disabled={submitting} /></div>
             {error ? <p role="alert" className="sm:col-span-2 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p> : null}
             <Button type="submit" className="sm:col-span-2" disabled={submitting}>
               {submitting ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Criando seu acesso...</> : "Concluir cadastro"}

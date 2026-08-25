@@ -10,6 +10,8 @@ export interface ClientOnboardingTokenPayload {
     issuedAt: number;
     expiresAt: number;
     nonce: string;
+    marketResearchQuantity: number;
+    advertisingQuantity: number;
 }
 
 const TOKEN_LIFETIME_SECONDS = 24 * 60 * 60;
@@ -30,7 +32,13 @@ function sign(encodedPayload: string) {
     return crypto.createHmac("sha256", getTokenSecret()).update(encodedPayload).digest("base64url");
 }
 
-export function createClientOnboardingToken(planType: ClientPlanType, contractType: ClientContractType, issuedBy: string) {
+export function createClientOnboardingToken(
+    planType: ClientPlanType,
+    contractType: ClientContractType,
+    issuedBy: string,
+    marketResearchQuantity: number,
+    advertisingQuantity: number
+) {
     const issuedAt = Math.floor(Date.now() / 1000);
     const payload: ClientOnboardingTokenPayload = {
         planType,
@@ -39,6 +47,8 @@ export function createClientOnboardingToken(planType: ClientPlanType, contractTy
         issuedAt,
         expiresAt: issuedAt + TOKEN_LIFETIME_SECONDS,
         nonce: crypto.randomBytes(16).toString("hex"),
+        marketResearchQuantity,
+        advertisingQuantity,
     };
     const encodedPayload = encode(JSON.stringify(payload));
     return {
@@ -79,6 +89,12 @@ export function verifyClientOnboardingToken(token: string): ClientOnboardingToke
     }
     if (!["d0", "monthly"].includes(payload.contractType)) {
         throw new Error("Tipo de contrato inválido");
+    }
+    if (!Number.isFinite(payload.marketResearchQuantity) || payload.marketResearchQuantity < 0) {
+        throw new Error("Quantidade de pesquisas inválida");
+    }
+    if (!Number.isFinite(payload.advertisingQuantity) || payload.advertisingQuantity < 0) {
+        throw new Error("Quantidade de anúncios inválida");
     }
     return payload;
 }
