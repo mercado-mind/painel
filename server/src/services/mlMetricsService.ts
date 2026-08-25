@@ -211,7 +211,7 @@ export class MLMetricsService {
             shipping_costs: ordersSummary.shippingCosts,
             ads_cost: 0,
             marketplace_costs: ordersSummary.saleFees + ordersSummary.shippingCosts,
-            net_receivable: Math.max(0, ordersSummary.revenue - ordersSummary.saleFees - ordersSummary.shippingCosts)
+            net_receivable: ordersSummary.netReceivable
         };
     }
 
@@ -228,6 +228,7 @@ export class MLMetricsService {
         cancelledRevenue: number;
         saleFees: number;
         shippingCosts: number;
+        netReceivable: number;
     }> {
         const url = `${this.BASE_URL}/orders/search`;
         const limit = 50;
@@ -243,6 +244,7 @@ export class MLMetricsService {
         let orderSaleFees = 0;
         let paymentGrossSales = 0;
         let paymentNetReceived = 0;
+        let totalEligiblePaymentGross = 0;
         let units = 0;
         let fetchedOrders = 0;
         let rawRevenue = 0;
@@ -309,6 +311,10 @@ export class MLMetricsService {
                         rawNetReceived !== undefined &&
                         rawNetReceived !== null &&
                         Number.isFinite(Number(rawNetReceived));
+
+                    if (totalPaid > 0) {
+                        totalEligiblePaymentGross += totalPaid;
+                    }
 
                     if (totalPaid > 0 && hasNetReceived) {
                         paymentGrossSales += totalPaid;
@@ -380,15 +386,31 @@ export class MLMetricsService {
                 reconciledPaymentIds.size === paymentIds.size;
 
             const revenue = roundMoney(orderRevenue);
+            const reconciledGrossShare = totalEligiblePaymentGross > 0
+                ? Math.min(1, paymentGrossSales / totalEligiblePaymentGross)
+                : 0;
+            const fallbackRevenue = Math.max(
+                0,
+                revenue * (1 - reconciledGrossShare)
+            );
+            const fallbackSaleFees = Math.max(
+                0,
+                orderSaleFees * (1 - reconciledGrossShare)
+            );
+            const hybridNetReceived = roundMoney(
+                paymentNetReceived +
+                Math.max(0, fallbackRevenue - fallbackSaleFees)
+            );
+            const netReceivable = usesPaymentReconciliation
+                ? roundMoney(paymentNetReceived)
+                : hybridNetReceived;
             const saleFees = roundMoney(
-                usesPaymentReconciliation
-                    ? Math.max(0, paymentGrossSales - paymentNetReceived)
-                    : orderSaleFees
+                Math.max(0, revenue - netReceivable)
             );
 
-            // Quando o pagamento está conciliado, a diferença entre bruto e líquido
-            // já reúne as deduções do Mercado Livre. Separar o frete duplicaria custos.
-            // No fallback, priorizamos resposta rápida e usamos a sale_fee das ordens.
+            // net_received_amount já contém as deduções associadas ao pagamento.
+            // No fallback usamos apenas a tarifa conhecida da ordem; Ads permanece
+            // separado e não reduz o card de valor recebido.
             const effectiveShippingCosts = 0;
 
             console.log('[MLMetricsAudit] Orders summary', JSON.stringify({
@@ -408,9 +430,9 @@ export class MLMetricsService {
                 calculation_source: usesPaymentReconciliation
                     ? 'payment_net_received'
                     : 'order_sale_fee_fallback',
-                payment_net_received: usesPaymentReconciliation
-                    ? roundMoney(paymentNetReceived)
-                    : null,
+                payment_net_received: roundMoney(paymentNetReceived),
+                fallback_revenue: roundMoney(fallbackRevenue),
+                hybrid_net_received: netReceivable,
                 payment_deductions: saleFees,
                 shipping_costs: effectiveShippingCosts,
                 financial_detail_requests: 0
@@ -423,7 +445,8 @@ export class MLMetricsService {
                 cancelledOrders,
                 cancelledRevenue: roundMoney(cancelledRevenue),
                 saleFees,
-                shippingCosts: effectiveShippingCosts
+                shippingCosts: effectiveShippingCosts,
+                netReceivable
             };
         } catch (error: any) {
             console.error("Error fetching account orders summary:", error.response?.data || error.message);
@@ -434,7 +457,8 @@ export class MLMetricsService {
                 cancelledOrders: 0,
                 cancelledRevenue: 0,
                 saleFees: 0,
-                shippingCosts: 0
+                shippingCosts: 0,
+                netReceivable: 0
             };
         }
     }
@@ -734,7 +758,10 @@ export class MLMetricsService {
             ...commerceSummary,
             ads_cost: normalizedAdsCost,
             marketplace_costs: marketplaceCosts,
-            net_receivable: Math.max(0, commerceSummary.revenue - marketplaceCosts)
+            // O card "Valor recebido" representa o líquido das vendas.
+            // O investimento em Ads é exibido separadamente e não deve ser
+            // descontado novamente deste valor.
+            net_receivable: commerceSummary.net_receivable
         };
     }
 
