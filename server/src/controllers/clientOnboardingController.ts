@@ -126,6 +126,23 @@ async function ensureClickUpTasks(args: {
     }
 
     const internalTask = await ensure("task_internal_structure", { name: "Estrutura interna", assignees: [INTERNAL_ASSIGNEE] });
+    const henriqueWelcomeMessage = [
+        `Olá, ${args.responsibleName}! Seja muito bem-vindo à Mercado Mind!`,
+        "A partir de agora vamos iniciar seu processo de onboarding para deixar toda a estrutura preparada e começarmos o trabalho na sua conta.",
+        "O primeiro passo é preencher este formulário:",
+        "[LINK DO FORMULÁRIO]",
+        "É muito importante preencher todas as informações solicitadas, porque é através dele que vamos configurar seu acesso ao nosso painel e reunir tudo que precisamos para iniciar a operação.",
+        "A partir de agora, vou adicionar nosso time operacional no grupo, que irá acompanhar o preenchimento, revisar os acessos e orientar você caso exista alguma pendência durante essa etapa.",
+        "Você também será adicionado à nossa comunidade e ao grupo de avisos da Mercado Mind, onde compartilhamos informações e comunicados importantes durante o período de gestão.",
+        "Assim que o formulário estiver preenchido, nosso time dará continuidade às validações por aqui.",
+        "Seja muito bem-vindo à Mercado Mind! Vamos pra cima.",
+    ].join("\n\n");
+    await ensure("subtask_henrique_welcome", {
+        name: "Mensagens de boas-vindas",
+        description: henriqueWelcomeMessage,
+        assignees: [INTERNAL_ASSIGNEE],
+        parent: internalTask.id,
+    });
     await ensure("subtask_create_email", { name: "Criar e-mail do cliente", assignees: [INTERNAL_ASSIGNEE], parent: internalTask.id });
     await ensure("subtask_add_email_sheet", { name: "Adicionar e-mail do cliente na planilha", assignees: [INTERNAL_ASSIGNEE], parent: internalTask.id });
 
@@ -136,8 +153,25 @@ async function ensureClickUpTasks(args: {
     await ensure("subtask_add_learning", { name: "Adicionar cliente na comunidade de aprendizado", assignees: [INTERNAL_ASSIGNEE], parent: communicationTask.id });
 
     const validationTask = await ensure("task_operational_validation", { name: "Validação operacional", assignees: [OPERATIONS_ASSIGNEE] });
-    const welcomeMessage = `Olá, ${args.responsibleName} Tudo joia?`;
-    await ensure("subtask_welcome", { name: "Mensagem de boas-vindas", description: `Mensagem: ${welcomeMessage}`, assignees: [OPERATIONS_ASSIGNEE], parent: validationTask.id });
+    const vitorAccessValidationMessage = [
+        `Olá, ${args.responsibleName}! Tudo bem?`,
+        "Sou o Vitor, faço parte do time operacional da Mercado Mind e vou continuar com você nesta etapa do onboarding.",
+        "Agora vou conferir se toda a estrutura necessária para começarmos a gestão está funcionando corretamente.",
+        "Vou validar:",
+        "✅ Acesso ao painel da Mercado Mind",
+        "✅ Conta do Mercado Livre sincronizada com o painel",
+        "✅ Alíquota de imposto preenchida corretamente",
+        "✅ Acesso de colaborador à conta do Mercado Livre",
+        "✅ Demais acessos necessários para conseguirmos trabalhar na operação",
+        "Caso apareça alguma pendência, vou orientando você aqui pelo grupo até deixarmos tudo certo.",
+        "Assim que eu confirmar todos esses pontos, seguimos para a próxima etapa.",
+    ].join("\n");
+    await ensure("subtask_welcome", {
+        name: "Validação dos acessos",
+        description: vitorAccessValidationMessage,
+        assignees: [OPERATIONS_ASSIGNEE],
+        parent: validationTask.id,
+    });
     for (const [key, name] of [
         ["subtask_confirm_panel", "Confirmar acesso ao painel"],
         ["subtask_confirm_ml", "Confirmar conta Mercado Livre sincronizada"],
@@ -146,6 +180,29 @@ async function ensureClickUpTasks(args: {
         ["subtask_enter_account", "Entrar na conta do cliente"],
         ["subtask_request_cost_sheet", "Solicitar planilha de custos do cliente"],
     ]) await ensure(key, { name, assignees: [OPERATIONS_ASSIGNEE], parent: validationTask.id });
+
+    const postValidationMessage = [
+        `${args.responsibleName}, acessos validados por aqui. ✅`,
+        "Agora precisamos de mais duas coisas para finalizar seu onboarding.",
+        "Primeiro, envie aqui para nós a sua planilha de custos dos produtos. Esses dados são fundamentais para conseguirmos analisar preço, margem e tomar decisões sem trabalhar somente em cima de faturamento.",
+        "Depois disso, vamos agendar sua reunião de onboarding com o Cauã.",
+        "Nessa reunião ele vai:",
+        "• apresentar o painel da Mercado Mind;",
+        "• mostrar como acompanhar o trabalho da equipe;",
+        "• explicar como solicitar pesquisas de mercado e criação de anúncios;",
+        "• mostrar a dinâmica das tarefas;",
+        "• analisar sua conta junto com você;",
+        "• definir os primeiros produtos que vamos trabalhar.",
+        "Você pode escolher o melhor horário através deste link:",
+        "https://calendar.app.google/iFz1LxaWyW2o9aLYA",
+        "Depois que agendar, avise aqui no grupo para confirmarmos.",
+    ].join("\n");
+    await ensure("subtask_post_validation", {
+        name: "Custos + agendamento",
+        description: postValidationMessage,
+        assignees: [OPERATIONS_ASSIGNEE],
+        parent: validationTask.id,
+    });
 
     const alignmentTask = await ensure("task_alignment_meeting", { name: "Reunião de alinhamento", assignees: [ALIGNMENT_ASSIGNEE] });
     for (const [key, name] of [
@@ -268,6 +325,18 @@ export class ClientOnboardingController {
 
             let state = (claimedLink.provisioning_state || {}) as ProvisioningState;
             let folderId = claimedLink.clickup_folder_id as string | null;
+            if (folderId && !await ClientOnboardingClickUpService.folderExists(folderId)) {
+                folderId = null;
+                state = {};
+                await updateLink(tokenHash, {
+                    clickup_folder_id: null,
+                    clickup_advertising_list_id: null,
+                    clickup_general_list_id: null,
+                    clickup_task_id: null,
+                    clickup_tasks_created_at: null,
+                    provisioning_state: state,
+                });
+            }
             if (!folderId) {
                 const folder = await ClientOnboardingClickUpService.createFolder(storeName);
                 if (!folder?.id) throw new Error("O ClickUp não retornou o ID da pasta criada");
@@ -275,6 +344,10 @@ export class ClientOnboardingController {
                 await updateLink(tokenHash, { clickup_folder_id: folderId });
             }
             let advertisingListId = claimedLink.clickup_advertising_list_id as string | null;
+            if (advertisingListId && !await ClientOnboardingClickUpService.listExists(advertisingListId)) {
+                advertisingListId = null;
+                await updateLink(tokenHash, { clickup_advertising_list_id: null });
+            }
             if (!advertisingListId) {
                 const list = await ClientOnboardingClickUpService.createList(folderId, "Demanda Anúncio");
                 if (!list?.id) throw new Error("O ClickUp não retornou o ID da lista de anúncios");
@@ -282,6 +355,16 @@ export class ClientOnboardingController {
                 await updateLink(tokenHash, { clickup_advertising_list_id: advertisingListId });
             }
             let generalListId = claimedLink.clickup_general_list_id as string | null;
+            if (generalListId && !await ClientOnboardingClickUpService.listExists(generalListId)) {
+                generalListId = null;
+                state = {};
+                await updateLink(tokenHash, {
+                    clickup_general_list_id: null,
+                    clickup_task_id: null,
+                    clickup_tasks_created_at: null,
+                    provisioning_state: state,
+                });
+            }
             if (!generalListId) {
                 const list = await ClientOnboardingClickUpService.createList(folderId, "Demandas Gerais");
                 if (!list?.id) throw new Error("O ClickUp não retornou o ID da lista geral");

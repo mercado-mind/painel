@@ -32,6 +32,26 @@ export class ClientOnboardingClickUpService {
         }, { label: `ClickUp create list ${name}` });
     }
 
+    static async folderExists(folderId: string) {
+        try {
+            await axios.get(`https://api.clickup.com/api/v2/folder/${folderId}`, { headers: this.jsonHeaders() });
+            return true;
+        } catch (error) {
+            if (axios.isAxiosError(error) && error.response?.status === 404) return false;
+            throw error;
+        }
+    }
+
+    static async listExists(listId: string) {
+        try {
+            await axios.get(`https://api.clickup.com/api/v2/list/${listId}`, { headers: this.jsonHeaders() });
+            return true;
+        } catch (error) {
+            if (axios.isAxiosError(error) && error.response?.status === 404) return false;
+            throw error;
+        }
+    }
+
     static async createTask(listId: string, taskPayload: ClickUpTaskPayload) {
         return withRetry(async () => {
             const response = await axios.post(`https://api.clickup.com/api/v2/list/${listId}/task`, taskPayload, { headers: this.jsonHeaders() });
