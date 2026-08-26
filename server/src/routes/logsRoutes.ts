@@ -1,11 +1,16 @@
 import { Router } from 'express';
 import { LogsController } from '../controllers/logsController';
+import { SupabaseHealthController } from '../controllers/supabaseHealthController';
 import { authenticateUser } from '../middlewares/authMiddleware';
 
 const router = Router();
 const logsController = new LogsController();
+const supabaseHealthController = new SupabaseHealthController();
 
 // All routes require authentication
+// Infrastructure health
+router.get("/infrastructure/supabase", authenticateUser, supabaseHealthController.getHealth.bind(supabaseHealthController));
+
 // System logs
 router.get("/", authenticateUser, logsController.getLogs.bind(logsController));
 router.delete("/", authenticateUser, logsController.deleteAllLogs.bind(logsController));
