@@ -186,21 +186,20 @@ export class MLPriceService {
     static async calculatePricing(userId: string, ownerId: string, itemId: string, promotionalPrice: number, costPrice: number, extraCost: number = 0, forcedTaxRate?: number) {
         console.log(`[MLPriceService] 🔍 Iniciando cálculo: Item=${itemId}, Preço=${promotionalPrice}, Custo=${costPrice}, Extra=${extraCost}, ForcedTax=${forcedTaxRate ?? 'none'}`);
 
-        // 1. Verificar cache local primeiro
+        // 1. Usar o banco apenas para metadados/cache auxiliar.
+        // O frete NÃO deve ser reutilizado do cache, pois depende da configuração atual
+        // do anúncio (free_shipping, modo/logística) e das regras vigentes do Mercado Livre.
         const { data: cached } = await supabase
             .from('item_pricing')
-            .select('category_id, listing_type_id, title, shipping_cost, updated_at, final_price, ml_fee')
+            .select('category_id, listing_type_id, title')
             .eq('owner_id', ownerId)
             .eq('item_id', itemId)
             .maybeSingle();
-
-        const isPriceSame = cached?.final_price === Number(promotionalPrice);
-        const isCache24hFresh = cached?.updated_at ? (new Date().getTime() - new Date(cached.updated_at).getTime()) < 24 * 60 * 60 * 1000 : false;
         
         let categoryId = cached?.category_id;
         let listingTypeId = cached?.listing_type_id;
         let title = cached?.title;
-        let shippingCost = (isPriceSame && isCache24hFresh && cached?.shipping_cost !== null) ? Number(cached.shipping_cost) : null;
+        let shippingCost: number | null = null;
         // A nova comissão depende de shipping_mode/logistic_type, que não estão na chave do cache em item_pricing.
         let mlFeeAmount: number | null = null;
 
@@ -215,24 +214,36 @@ export class MLPriceService {
 
         let shippingMode = listingData?.shipping_mode || null;
         let logisticType = listingData?.logistic_type || null;
+        let freeShipping = false;
+        let condition = 'new';
+        let shippingTags: string[] = [];
 
-        // 2. Buscar detalhes do item (Título/Categoria) se não estiverem no cache
-        if (!categoryId || !listingTypeId || !title || !shippingMode || !logisticType) {
-            console.log(`[MLPriceService] 📦 Detalhes não encontrados no cache para ${itemId}. Buscando na API do ML...`);
-            try {
-                const itemResponse = await MLApiClient.get(`/items/${itemId}`, {
-                    headers: { Authorization: `Bearer ${accessToken}` }
-                });
-                const itemData = itemResponse.data;
-                categoryId = categoryId || itemData.category_id;
-                listingTypeId = listingTypeId || itemData.listing_type_id;
-                title = title || itemData.title;
-                shippingMode = shippingMode || itemData.shipping?.mode || null;
-                logisticType = logisticType || itemData.shipping?.logistic_type || null;
-            } catch (err: any) {
-                console.error(`[MLPriceService] ❌ Erro ao buscar detalhes do item ${itemId}:`, err.message);
-                throw new Error(`Não foi possível obter detalhes do item no ML: ${err.message}`);
+        // 2. Buscar SEMPRE o item atual na API.
+        // Além dos metadados, precisamos da configuração atual de free_shipping para cotar
+        // corretamente quanto o vendedor paga no endpoint /shipping_options/free.
+        console.log(`[MLPriceService] 📦 Buscando configuração atual do item ${itemId} na API do ML...`);
+        try {
+            const itemResponse = await MLApiClient.get(`/items/${itemId}`, {
+                headers: { Authorization: `Bearer ${accessToken}` }
+            });
+            const itemData = itemResponse.data;
+
+            categoryId = itemData.category_id || categoryId;
+            listingTypeId = itemData.listing_type_id || listingTypeId;
+            title = itemData.title || title;
+            shippingMode = itemData.shipping?.mode || shippingMode || null;
+            logisticType = itemData.shipping?.logistic_type || logisticType || null;
+            freeShipping = Boolean(itemData.shipping?.free_shipping);
+            condition = itemData.condition || 'new';
+            shippingTags = Array.isArray(itemData.shipping?.tags) ? itemData.shipping.tags : [];
+
+            // Se o ML marcar o anúncio como frete grátis obrigatório, essa regra prevalece.
+            if (shippingTags.includes('mandatory_free_shipping')) {
+                freeShipping = true;
             }
+        } catch (err: any) {
+            console.error(`[MLPriceService] ❌ Erro ao buscar detalhes do item ${itemId}:`, err.message);
+            throw new Error(`Não foi possível obter detalhes do item no ML: ${err.message}`);
         }
 
         shippingMode = shippingMode || this.inferShippingMode(logisticType) || 'not_specified';
@@ -249,7 +260,7 @@ export class MLPriceService {
             taxRate = tokenRes.data?.tax_rate ?? accountRes.data?.tax_rate ?? 0;
         }
 
-        console.log(`[MLPriceService] 📊 Dados base: Category=${categoryId}, TaxRate=${taxRate}, Title=${title}`);
+        console.log(`[MLPriceService] 📊 Dados base: Category=${categoryId}, TaxRate=${taxRate}, Title=${title}, ShippingMode=${shippingMode}, LogisticType=${logisticType}, FreeShipping=${freeShipping}, Condition=${condition}`);
 
         // 4. Buscar taxas do Mercado Livre (Listing Prices API) se não estiver em cache
         let feeObj: any = null;
@@ -287,41 +298,50 @@ export class MLPriceService {
             }
         }
 
-        // 5. Buscar custos de frete
+        // 5. Buscar SEMPRE o custo de frete em tempo real.
+        // O valor salvo em item_pricing continua servindo como histórico/exibição,
+        // mas não é mais usado para impedir uma nova cotação.
         let shippingRawData: any = null;
-        
-        if (shippingCost === null) {
-            console.log(`[MLPriceService] 🚚 Frete não está em cache ou preço mudou. Buscando na API...`);
-            try {
-                const shippingParams = new URLSearchParams({
-                    item_id: itemId,
-                    item_price: String(promotionalPrice),
-                    listing_type_id: String(listingTypeId),
-                    mode: String(shippingMode),
-                    logistic_type: String(logisticType)
-                });
 
-                const shippingResponse = await MLApiClient.get(
-                    `/users/${mlUserId}/shipping_options/free?${shippingParams.toString()}`,
-                    {
-                        headers: { Authorization: `Bearer ${accessToken}` }
-                    }
-                );
+        console.log(`[MLPriceService] 🚚 Buscando frete ao vivo para ${itemId}. FreeShipping=${freeShipping}...`);
+        try {
+            const shippingParams = new URLSearchParams({
+                item_id: itemId,
+                item_price: String(promotionalPrice),
+                listing_type_id: String(listingTypeId),
+                mode: String(shippingMode),
+                condition: String(condition),
+                logistic_type: String(logisticType),
+                free_shipping: String(freeShipping),
+                verbose: 'true'
+            });
 
-                shippingRawData = shippingResponse.data;
-                const shippingDataArr = Array.isArray(shippingRawData) ? shippingRawData : [shippingRawData];
-                
-                if (shippingDataArr.length > 0 && shippingDataArr[0]) {
-                    const first = shippingDataArr[0];
-                    shippingCost = first?.coverage?.all_country?.list_cost ?? first?.list_cost ?? first?.cost ?? 0;
-                } else {
-                    shippingCost = 0;
+            const shippingResponse = await MLApiClient.get(
+                `/users/${mlUserId}/shipping_options/free?${shippingParams.toString()}`,
+                {
+                    headers: { Authorization: `Bearer ${accessToken}` }
                 }
-            } catch (shippingError: any) {
-                console.warn(`[MLPriceService] ⚠️ Erro ao buscar frete (usando 0): ${shippingError.message}`);
-                shippingRawData = shippingError.response?.data || { error: shippingError.message };
-                shippingCost = 0;
+            );
+
+            shippingRawData = shippingResponse.data;
+            const shippingDataArr = Array.isArray(shippingRawData) ? shippingRawData : [shippingRawData];
+
+            if (shippingDataArr.length === 0 || !shippingDataArr[0]) {
+                throw new Error('Resposta de frete vazia');
             }
+
+            const first = shippingDataArr[0];
+            const resolvedShippingCost = first?.coverage?.all_country?.list_cost ?? first?.list_cost ?? first?.cost;
+
+            if (resolvedShippingCost === undefined || resolvedShippingCost === null || !Number.isFinite(Number(resolvedShippingCost)) || Number(resolvedShippingCost) < 0) {
+                throw new Error('list_cost não retornado ou inválido');
+            }
+
+            shippingCost = Number(resolvedShippingCost);
+            console.log(`[MLPriceService] Shipping API Result for ${itemId}:`, JSON.stringify(first?.coverage?.all_country || first));
+        } catch (shippingError: any) {
+            console.error(`[MLPriceService] ❌ Erro ao buscar frete ao vivo para ${itemId}:`, shippingError.response?.data || shippingError.message);
+            throw new Error(`Não foi possível obter o custo de frete no Mercado Livre: ${shippingError.response?.data?.message || shippingError.message}`);
         }
 
         console.log(`[MLPriceService] Final Shipping Cost for ${itemId}: ${shippingCost}`);
