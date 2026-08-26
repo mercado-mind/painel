@@ -1,5 +1,4 @@
 import { createClient } from '@supabase/supabase-js';
-import { supabase } from '../config/supabase';
 
 const DATABASE_LIMIT_BYTES = 500 * 1024 * 1024;
 
@@ -7,13 +6,20 @@ const PROD_SUPABASE_URL = process.env.SUPABASE_PROD_URL || 'https://dhgvskszxuht
 const PROD_SUPABASE_PUBLISHABLE_KEY =
     process.env.SUPABASE_PROD_PUBLISHABLE_KEY || 'sb_publishable_SF3dBs6Qmpv7n_HvZXU3Uw_c0iLqL6O';
 
-const prodSupabase = createClient(PROD_SUPABASE_URL, PROD_SUPABASE_PUBLISHABLE_KEY, {
+const DEV_SUPABASE_URL = process.env.SUPABASE_DEV_URL || 'https://xixiqxoxrhgmwarczrfb.supabase.co';
+const DEV_SUPABASE_PUBLISHABLE_KEY =
+    process.env.SUPABASE_DEV_PUBLISHABLE_KEY || 'sb_publishable_-p5oTGFBqJCEqIv7gDzVPQ_8rXQAK84';
+
+const createHealthClient = (url: string, key: string) => createClient(url, key, {
     auth: {
         persistSession: false,
         autoRefreshToken: false,
         detectSessionInUrl: false
     }
 });
+
+const prodSupabase = createHealthClient(PROD_SUPABASE_URL, PROD_SUPABASE_PUBLISHABLE_KEY);
+const devSupabase = createHealthClient(DEV_SUPABASE_URL, DEV_SUPABASE_PUBLISHABLE_KEY);
 
 type HealthStatus = 'healthy' | 'warning' | 'critical' | 'unavailable';
 
@@ -105,12 +111,28 @@ const decorateSnapshot = (
     };
 };
 
+const getMonitorToken = () => {
+    const monitorToken = process.env.CRON_SECRET;
+    if (!monitorToken) {
+        throw new Error('Token interno de monitoramento não configurado');
+    }
+    return monitorToken;
+};
+
+const fetchTokenGatedSnapshot = async (client: ReturnType<typeof createHealthClient>) => {
+    const { data, error } = await client.rpc('get_database_health_snapshot_with_token', {
+        p_monitor_token: getMonitorToken()
+    });
+
+    if (error) throw error;
+    return (data || {}) as DatabaseSnapshot;
+};
+
 export class SupabaseHealthService {
     private static async getDevelopmentHealth() {
-        const { data, error } = await supabase.rpc('get_database_health_snapshot');
-        if (error) throw error;
+        const snapshot = await fetchTokenGatedSnapshot(devSupabase);
 
-        return decorateSnapshot((data || {}) as DatabaseSnapshot, {
+        return decorateSnapshot(snapshot, {
             key: 'development',
             environment: 'Desenvolvimento',
             project: 'PAINEL MIND - DEV',
@@ -120,18 +142,9 @@ export class SupabaseHealthService {
     }
 
     private static async getProductionHealth() {
-        const monitorToken = process.env.CRON_SECRET;
-        if (!monitorToken) {
-            throw new Error('CRON_SECRET não configurado para leitura segura do client-painel');
-        }
+        const snapshot = await fetchTokenGatedSnapshot(prodSupabase);
 
-        const { data, error } = await prodSupabase.rpc('get_database_health_snapshot_with_token', {
-            p_monitor_token: monitorToken
-        });
-
-        if (error) throw error;
-
-        return decorateSnapshot((data || {}) as DatabaseSnapshot, {
+        return decorateSnapshot(snapshot, {
             key: 'production',
             environment: 'Produção',
             project: 'client-painel',
