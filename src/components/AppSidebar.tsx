@@ -16,8 +16,8 @@ import {
   Megaphone,
   LifeBuoy,
   Bell,
-  AlertTriangle,
-  Sparkles
+  Sparkles,
+  Terminal
 } from "lucide-react";
 import { NavLink, useLocation } from "react-router-dom";
 import {
@@ -25,7 +25,6 @@ import {
   SidebarContent,
   SidebarGroup,
   SidebarGroupContent,
-  SidebarGroupLabel,
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
@@ -45,6 +44,7 @@ const allItems = [
   // Admin Exclusive Items
   { title: "Dashboard Admin", url: "/admin-dashboard", icon: LayoutDashboard, value: "admin_dashboard", roles: ["admin"] },
   { title: "Gestão de Usuários", url: "/admin", icon: Users, value: "admin_users", roles: ["admin"] },
+  { title: "Observabilidade", url: "/admin-logs", icon: Terminal, value: "admin_logs", roles: ["admin"] },
   { title: "Comunicados", url: "/admin-announcements", icon: Megaphone, value: "admin_announcements", roles: ["admin"] },
 
   // White Label Aluno (O Gestor)
@@ -76,7 +76,6 @@ const allItems = [
 ];
 
 export function AppSidebar() {
-
   const { state, toggleSidebar } = useSidebar();
   const { role, roleData, tier, loading, signOut } = useAuth();
   const location = useLocation();
@@ -84,7 +83,6 @@ export function AppSidebar() {
   const currentTab = searchParams.get("tab") || "operador";
   const { selectedOwnerId, setSelectedAccount } = useAccountSelection();
 
-  // State to persist role and avoid "white screen" menu during navigation
   const [activeRole, setActiveRole] = useState<UserRole>(() => {
     try {
       const p = localStorage.getItem("mm_profile");
@@ -111,17 +109,12 @@ export function AppSidebar() {
     (activeRole === "cliente" || activeRole === "cliente_saas") &&
     roleData?.plano?.trim().toLowerCase() === "pesquisa de mercado";
 
-  // Filter items based on user role, operational plan AND tier
   const items = allItems.filter(item => {
-    // Primeiro: verifica se o role tem acesso
     if (!activeRole || !item.roles.includes(activeRole)) return false;
 
-    // Clientes do plano Pesquisa de Mercado acessam somente estas três áreas.
     if (isMarketResearchOnly) {
       return ["pricing", "dashboard", "settings"].includes(item.value);
     }
-    // Segundo: se o item exige um tier específico, verifica
-    // Admin, funcionário e White Label sempre passam (WL tem acesso controlado pelo seu próprio gestor)
     if (item.requiredTier && (activeRole === 'cliente' || activeRole === 'cliente_saas')) {
       return tier === item.requiredTier;
     }
@@ -131,6 +124,7 @@ export function AppSidebar() {
   const isActive = (value: string) => {
     if (value === "admin_dashboard") return location.pathname === "/admin-dashboard";
     if (value === "admin_users") return location.pathname === "/admin";
+    if (value === "admin_logs") return location.pathname === "/admin-logs";
     if (value === "admin_announcements") return location.pathname === "/admin-announcements";
     if (value === "log") return location.pathname === "/log";
     if (value === "overview") return location.pathname === "/overview";
@@ -163,9 +157,7 @@ export function AppSidebar() {
       )}
       collapsible="icon"
     >
-      <SidebarHeader className={cn(
-        "border-none pt-6 px-4"
-      )}>
+      <SidebarHeader className={cn("border-none pt-6 px-4")}>
         <div className="flex items-center justify-between">
           <div className={cn(
             "flex items-center gap-3 transition-all duration-300 overflow-hidden",
@@ -174,9 +166,7 @@ export function AppSidebar() {
             <div className="h-8 w-8 flex-shrink-0">
               <img src="/logo.menu.png" alt="Mercado Mind" className="h-full w-full object-contain" />
             </div>
-            <span className={cn(
-              "font-black text-lg tracking-tighter whitespace-nowrap text-white"
-            )}>
+            <span className="font-black text-lg tracking-tighter whitespace-nowrap text-white">
               Mercado <span className="text-blue-500">Mind</span>
             </span>
           </div>
@@ -185,15 +175,12 @@ export function AppSidebar() {
             variant="ghost"
             size="icon"
             onClick={toggleSidebar}
-            className={cn(
-              "h-8 w-8 ml-auto text-white hover:bg-white/10"
-            )}
+            className="h-8 w-8 ml-auto text-white hover:bg-white/10"
           >
             {isCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
           </Button>
         </div>
 
-        {/* Account Switcher - Only for non-admins when not collapsed */}
         {!isCollapsed && activeRole && activeRole !== "admin" && (
           <div className="mt-6">
             <p className="text-[10px] font-bold text-blue-500 uppercase tracking-widest px-1 mb-2">Conta Ativa</p>
@@ -208,9 +195,7 @@ export function AppSidebar() {
         )}
       </SidebarHeader>
 
-      <SidebarContent className={cn(
-        "border-none pt-4"
-      )}>
+      <SidebarContent className="border-none pt-4">
         <SidebarGroup>
           <SidebarGroupContent>
             <SidebarMenu className="gap-1.5">
@@ -245,9 +230,7 @@ export function AppSidebar() {
         </SidebarGroup>
       </SidebarContent>
 
-      <SidebarFooter className={cn(
-        "border-none p-4"
-      )}>
+      <SidebarFooter className="border-none p-4">
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton
