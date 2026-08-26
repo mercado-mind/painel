@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Clock3,
   Gauge,
   RefreshCw,
   Search,
@@ -18,6 +17,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { SupabaseInfrastructurePanel } from "@/components/admin/SupabaseInfrastructurePanel";
 
 const AREA_LABELS: Record<string, string> = {
   pricing: "Precificação",
@@ -151,20 +151,29 @@ export default function AdminLogs() {
               Central de Observabilidade
             </h1>
             <p className="text-sm text-slate-500 mt-1">
-              Requisições, integrações, erros e latência por área do sistema.
+              Requisições, integrações, erros, latência e capacidade da infraestrutura.
             </p>
           </div>
           <div className="flex items-center gap-3">
             {lastSync && (
               <span className="text-xs text-slate-400">
-                Atualizado {lastSync.toLocaleTimeString('pt-BR')}
+                Logs atualizados {lastSync.toLocaleTimeString('pt-BR')}
               </span>
             )}
             <Button variant="outline" onClick={loadLogs} disabled={loading} className="bg-white">
               <RefreshCw className={`h-4 w-4 mr-2 ${loading ? 'animate-spin' : ''}`} />
-              Atualizar
+              Atualizar logs
             </Button>
           </div>
+        </div>
+
+        <SupabaseInfrastructurePanel />
+
+        <div className="pt-2">
+          <div className="text-sm font-bold text-slate-800 flex items-center gap-2">
+            <Activity className="h-4 w-4 text-[#124675]" /> Aplicação · Requests e integrações
+          </div>
+          <p className="text-xs text-slate-500 mt-1">Saúde das áreas do backend e das integrações externas.</p>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
