@@ -2,6 +2,7 @@ import { Response } from "express";
 import { AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { MLTokenService } from "../services/mlTokenService";
 import { MLListingService } from "../services/mlListingService";
+import { MLListingSyncService } from "../services/mlListingSyncService";
 import { supabase } from "../config/supabase";
 import axios from "axios";
 
@@ -31,9 +32,15 @@ export class MLListingController {
             // 2. Sincronizar apenas se for solicitado sync forçado
             // Se não houver itens, o frontend decidirá mostrar o botão de primeira sincronização
             if (forceSync) {
-                // Sincronização forçada solicitada
-                await MLListingService.syncListings(userId, targetOwnerId);
-                items = await MLListingService.getListingsFromDb(targetOwnerId);
+                const sync = await MLListingSyncService.enqueue(userId, targetOwnerId);
+                return res.status(202).json({
+                    items,
+                    sync: {
+                        job_id: sync.jobId,
+                        status: sync.status,
+                        queued: sync.queued,
+                    }
+                });
             }
 
 

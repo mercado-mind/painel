@@ -3,14 +3,26 @@ import Bottleneck from 'bottleneck';
 import axiosRetry from 'axios-retry';
 import { attachAxiosObservability } from '../utils/observability';
 
-// --- CONFIGURAÇÃO DO LIMITADOR (BOTTLENECK) ---
-// O Vercel Serverless Functions pode criar "múltiplas instâncias" temporárias,
-// mas para um MVP, a maioria das requisições vão bater no mesmo warm container durante um lote.
-// Estamos configurando para respeitar um limite seguro do ML (ex: max 3 requests/seg)
+// O mesmo Client ID é compartilhado por Vercel e workers. Quando Redis está
+// configurado, todas as instâncias usam o mesmo limitador distribuído.
+const hasDistributedLimiter = Boolean(process.env.REDIS_HOST);
 const limiter = new Bottleneck({
-    maxConcurrent: 3, // Máximo de 3 requisições simultâneas
-    minTime: 333      // Tempo mínimo entre cada requisição (1000ms / 3 = 333ms)
+    id: `meli-api-${process.env.ML_CLIENT_ID || 'default'}`,
+    datastore: hasDistributedLimiter ? 'ioredis' : 'local',
+    clearDatastore: false,
+    clientOptions: hasDistributedLimiter ? {
+        host: process.env.REDIS_HOST,
+        port: Number(process.env.REDIS_PORT) || 6379,
+        username: process.env.REDIS_USERNAME || 'default',
+        password: process.env.REDIS_PASSWORD,
+        tls: process.env.REDIS_TLS === 'true' ? {} : undefined,
+        maxRetriesPerRequest: null,
+    } : undefined,
+    maxConcurrent: 2,
+    minTime: 500,
 });
+
+console.log(`[MLApiClient] Rate limiter ${hasDistributedLimiter ? 'distribuído (Redis)' : 'local (fallback)'} ativo.`);
 
 // Tratamento de Eventos do Bottleneck para Log
 limiter.on("error", (err) => {
@@ -37,9 +49,17 @@ axiosRetry(mlClient, {
         
         return isNetworkError || isRateLimit || isServerError;
     },
-    // Backoff Exponencial: 1a tent -> 1s | 2a -> 2s | 3a -> 4s
-    retryDelay: (retryCount) => {
-        return axiosRetry.exponentialDelay(retryCount);
+    // Respeita Retry-After e adiciona jitter para evitar que todas as instâncias
+    // refaçam a chamada no mesmo milissegundo.
+    retryDelay: (retryCount, error) => {
+        const retryAfterHeader = error.response?.headers?.['retry-after'];
+        const retryAfterSeconds = Number(retryAfterHeader);
+        const serverDelay = Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0
+            ? retryAfterSeconds * 1000
+            : 0;
+        const exponentialDelay = axiosRetry.exponentialDelay(retryCount, error);
+        const jitter = Math.floor(Math.random() * 750);
+        return Math.max(serverDelay, exponentialDelay) + jitter;
     }
 });
 

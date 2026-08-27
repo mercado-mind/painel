@@ -3,6 +3,35 @@ import { redisConnection } from "../config/redis";
 
 let _clientQueue: Queue | null = null;
 let _performanceBatchQueue: Queue | null = null;
+let _listingSyncQueue: Queue | null = null;
+
+/**
+ * Fila de sincronização completa de anúncios.
+ * Mantém o processamento pesado fora da requisição da Vercel.
+ */
+export const getListingSyncQueue = () => {
+    if (!_listingSyncQueue) {
+        _listingSyncQueue = new Queue('listing-sync-queue', {
+            connection: redisConnection,
+            defaultJobOptions: {
+                attempts: 5,
+                backoff: {
+                    type: 'exponential',
+                    delay: 5000,
+                },
+                removeOnComplete: {
+                    age: 60 * 60,
+                    count: 500,
+                },
+                removeOnFail: {
+                    age: 24 * 60 * 60,
+                    count: 1000,
+                },
+            }
+        });
+    }
+    return _listingSyncQueue;
+};
 
 /**
  * Retorna a fila de auditoria de clientes.
