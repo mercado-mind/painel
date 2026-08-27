@@ -1,101 +1,145 @@
-import { supabase } from "@/integrations/supabase/client";
-
 const API_BASE_URL = import.meta.env.VITE_API_URL ||
     (import.meta.env.PROD ? "" : "http://localhost:3000");
 
-// Função auxiliar para pegar a sessão do localStorage sem chamar o Supabase
-function getLocalSession() {
+const SESSION_KEY = "mm_session";
+const PROFILE_KEY = "mm_profile";
+const AUTH_EXPIRED_EVENT = "mm:auth-expired";
+const REFRESH_TIMEOUT_MS = 15_000;
+
+type StoredSession = {
+    access_token?: string;
+    refresh_token?: string;
+    expires_at?: number;
+    [key: string]: unknown;
+};
+
+function getLocalSession(): StoredSession | null {
     try {
-        const sessionStr = localStorage.getItem('mm_session');
-        if (!sessionStr) return null;
+        const sessionStr = localStorage.getItem(SESSION_KEY);
+        if (!sessionStr || sessionStr === "undefined") return null;
         return JSON.parse(sessionStr);
-    } catch (e) {
-        console.error("Erro ao ler sessão do localStorage:", e);
+    } catch (error) {
+        console.error("Erro ao ler sessão do localStorage:", error);
         return null;
     }
 }
 
-// Retorna uma sessão garantidamente válida (no pior caso, tenta revalidar com o refresh_token via nosso backend)
-async function getValidSession() {
-    let session = getLocalSession();
-    
-    // Auto-renovação: Checa se o token está a 5 minutos de expirar (ou já expirou) e tem refresh_token
-    if (session?.expires_at && session?.refresh_token) {
-        const expiresAtMs = session.expires_at * 1000;
-        const isExpired = Date.now() >= (expiresAtMs - 5 * 60 * 1000); // 5 min margin
-        
-        if (isExpired) {
-            try {
-                // Chamamos nosso backend em vez do Supabase diretamente
-                const url = `${API_BASE_URL}/api/auth/refresh`;
-                const response = await fetch(url, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ refresh_token: session.refresh_token })
-                });
-
-                if (response.ok) {
-                    const data = await response.json();
-                    if (data?.session) {
-                        session = data.session;
-                        localStorage.setItem('mm_session', JSON.stringify(session));
-                    }
-                } else {
-                    const errorBody = await response.json().catch(() => ({}));
-                    console.error("❌ Falha ao renovar sessão via backend. Usuário precisa logar novamente.", errorBody);
-                    
-                    // Se a renovação falhou, limpamos a sessão para forçar logout
-                    localStorage.removeItem('mm_session');
-                    localStorage.removeItem('mm_profile');
-                    session = null;
-                }
-            } catch (e) {
-                console.error("❌ Erro de conexão ao tentar renovar sessão:", e);
-            }
-        }
-    }
-    return session;
+function notifyExpiredSession() {
+    localStorage.removeItem(SESSION_KEY);
+    localStorage.removeItem(PROFILE_KEY);
+    window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT));
 }
 
-// Cache para evitar requisições idênticas simultâneas ou muito próximas (Throttle de 3s para GET)
-const requestCache = new Map<string, { promise: Promise<any>, timestamp: number }>();
+let refreshPromise: Promise<StoredSession | null> | null = null;
+
+async function refreshSessionOnce(refreshToken: string): Promise<StoredSession | null> {
+    if (refreshPromise) return refreshPromise;
+
+    refreshPromise = (async () => {
+        const controller = new AbortController();
+        const timeout = window.setTimeout(() => controller.abort(), REFRESH_TIMEOUT_MS);
+
+        try {
+            const response = await fetch(`${API_BASE_URL}/api/auth/refresh`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ refresh_token: refreshToken }),
+                signal: controller.signal,
+            });
+
+            const data = await response.json().catch(() => ({}));
+
+            if (response.ok && data?.session?.access_token) {
+                localStorage.setItem(SESSION_KEY, JSON.stringify(data.session));
+                return data.session as StoredSession;
+            }
+
+            if (response.status === 400 || response.status === 401) {
+                notifyExpiredSession();
+                return null;
+            }
+
+            const error: any = new Error(data?.error || "Não foi possível renovar a sessão");
+            error.status = response.status;
+            throw error;
+        } catch (error: any) {
+            if (error?.name === "AbortError") {
+                const timeoutError: any = new Error("A renovação da sessão demorou mais que o esperado");
+                timeoutError.status = 504;
+                throw timeoutError;
+            }
+            throw error;
+        } finally {
+            window.clearTimeout(timeout);
+        }
+    })().finally(() => {
+        refreshPromise = null;
+    });
+
+    return refreshPromise;
+}
+
+async function getValidSession(forceRefresh = false): Promise<StoredSession | null> {
+    const session = getLocalSession();
+    if (!session) return null;
+
+    const expiresAtMs = session.expires_at ? session.expires_at * 1000 : 0;
+    const shouldRefresh = forceRefresh || (expiresAtMs > 0 && Date.now() >= expiresAtMs - 5 * 60 * 1000);
+
+    if (!shouldRefresh) return session;
+
+    if (!session.refresh_token) {
+        notifyExpiredSession();
+        return null;
+    }
+
+    return refreshSessionOnce(session.refresh_token);
+}
+
+const requestCache = new Map<string, { promise: Promise<any>; timestamp: number }>();
+
+async function fetchWithSession(endpoint: string, options: RequestInit, session: StoredSession | null) {
+    const headers = new Headers(options.headers);
+    if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+
+    if (session?.access_token) {
+        headers.set("Authorization", `Bearer ${session.access_token}`);
+    }
+
+    const url = `${API_BASE_URL}${endpoint.startsWith("/") ? endpoint : `/${endpoint}`}`;
+    return fetch(url, { ...options, headers });
+}
 
 export async function apiRequest(endpoint: string, options: RequestInit & { noCache?: boolean } = {}) {
-    const isGet = !options.method || options.method === 'GET';
-    const cacheKey = `${endpoint}`;
+    const isGet = !options.method || options.method === "GET";
+    const cacheKey = endpoint;
 
-    // Se for GET e estiver no cache nos últimos 3 segundos, retorna a mesma promessa/resultado
     if (isGet && !options.noCache) {
         const cached = requestCache.get(cacheKey);
-        if (cached && (Date.now() - cached.timestamp < 3000)) {
-            return cached.promise;
-        }
+        if (cached && Date.now() - cached.timestamp < 3000) return cached.promise;
     }
 
     const executeRequest = async () => {
         let session = await getValidSession();
-        let accessToken = session?.access_token;
+        let response = await fetchWithSession(endpoint, options, session);
 
-        const headers = {
-            'Content-Type': 'application/json',
-            ...options.headers,
-        } as HeadersInit;
+        if (response.status === 401 && session?.refresh_token) {
+            const latestSession = getLocalSession();
+            session = latestSession?.access_token !== session.access_token
+                ? latestSession
+                : await getValidSession(true);
 
-        if (accessToken) {
-            (headers as any)['Authorization'] = `Bearer ${accessToken}`;
+            if (session?.access_token) {
+                response = await fetchWithSession(endpoint, options, session);
+            }
         }
-
-        const url = `${API_BASE_URL}${endpoint.startsWith('/') ? endpoint : '/' + endpoint}`;
-
-        let response = await fetch(url, {
-            ...options,
-            headers,
-        });
 
         if (!response.ok) {
             const errorBody = await response.json().catch(() => ({}));
-            const message = errorBody.error || errorBody.message || 'Erro na requisição API';
-            const error: any = new Error(message);
+
+            if (response.status === 401) notifyExpiredSession();
+
+            const error: any = new Error(errorBody.error || errorBody.message || "Erro na requisição API");
             error.status = response.status;
             error.data = errorBody;
             throw error;
@@ -108,12 +152,11 @@ export async function apiRequest(endpoint: string, options: RequestInit & { noCa
 
     if (isGet) {
         requestCache.set(cacheKey, { promise, timestamp: Date.now() });
-        // Limpa o cache após o tempo de vida para não ficar com dados velhos se não for usado
-        setTimeout(() => {
-            const current = requestCache.get(cacheKey);
-            if (current && current.promise === promise) {
-                requestCache.delete(cacheKey);
-            }
+        promise.catch(() => {
+            if (requestCache.get(cacheKey)?.promise === promise) requestCache.delete(cacheKey);
+        });
+        window.setTimeout(() => {
+            if (requestCache.get(cacheKey)?.promise === promise) requestCache.delete(cacheKey);
         }, 5000);
     }
 
@@ -121,76 +164,50 @@ export async function apiRequest(endpoint: string, options: RequestInit & { noCa
 }
 
 export async function apiGet(endpoint: string, params?: Record<string, string>) {
-    let url = endpoint;
-    if (params) {
-        const queryString = new URLSearchParams(params).toString();
-        url = `${endpoint}?${queryString}`;
-    }
-    return apiRequest(url, { method: 'GET' });
+    const url = params ? `${endpoint}?${new URLSearchParams(params).toString()}` : endpoint;
+    return apiRequest(url, { method: "GET" });
 }
 
 export async function apiPost(endpoint: string, body?: any) {
-    return apiRequest(endpoint, {
-        method: 'POST',
-        body: JSON.stringify(body),
-    });
+    return apiRequest(endpoint, { method: "POST", body: JSON.stringify(body) });
 }
 
 export async function apiPut(endpoint: string, body?: any) {
-    return apiRequest(endpoint, {
-        method: 'PUT',
-        body: JSON.stringify(body),
-    });
+    return apiRequest(endpoint, { method: "PUT", body: JSON.stringify(body) });
 }
 
 export async function apiDelete(endpoint: string, body?: any) {
-    return apiRequest(endpoint, {
-        method: 'DELETE',
-        body: body ? JSON.stringify(body) : undefined,
-    });
+    return apiRequest(endpoint, { method: "DELETE", body: body ? JSON.stringify(body) : undefined });
 }
 
 export async function apiPatch(endpoint: string, body?: any) {
-    return apiRequest(endpoint, {
-        method: 'PATCH',
-        body: body ? JSON.stringify(body) : undefined,
-    });
+    return apiRequest(endpoint, { method: "PATCH", body: body ? JSON.stringify(body) : undefined });
 }
 
 export async function apiPostMultipart(endpoint: string, formData: FormData) {
     let session = await getValidSession();
-    let accessToken = session?.access_token;
+    const url = `${API_BASE_URL}${endpoint.startsWith("/") ? endpoint : `/${endpoint}`}`;
 
-    const headers: any = {};
-    if (accessToken) {
-        headers['Authorization'] = `Bearer ${accessToken}`;
+    const send = (currentSession: StoredSession | null) => fetch(url, {
+        method: "POST",
+        headers: currentSession?.access_token ? { Authorization: `Bearer ${currentSession.access_token}` } : {},
+        body: formData,
+    });
+
+    let response = await send(session);
+    if (response.status === 401 && session?.refresh_token) {
+        session = await getValidSession(true);
+        if (session) response = await send(session);
     }
 
-    const url = `${API_BASE_URL}${endpoint.startsWith('/') ? endpoint : '/' + endpoint}`;
-    console.log(`[apiPostMultipart] Iniciando requisição para: ${url}`);
-
-    try {
-        let response = await fetch(url, {
-            method: 'POST',
-            headers,
-            body: formData,
-        });
-
-        console.log(`[apiPostMultipart] Resposta recebida: ${response.status}`);
-
-        if (!response.ok) {
-            const errorBody = await response.json().catch(() => ({}));
-            console.error(`[apiPostMultipart] Erro na resposta:`, errorBody);
-            const message = errorBody.error || errorBody.message || 'Erro na requisição API';
-            const error: any = new Error(message);
-            error.status = response.status;
-            error.data = errorBody;
-            throw error;
-        }
-
-        return response.json();
-    } catch (err: any) {
-        console.error(`[apiPostMultipart] Erro na conexão:`, err.message);
-        throw err;
+    if (!response.ok) {
+        const errorBody = await response.json().catch(() => ({}));
+        if (response.status === 401) notifyExpiredSession();
+        const error: any = new Error(errorBody.error || errorBody.message || "Erro na requisição API");
+        error.status = response.status;
+        error.data = errorBody;
+        throw error;
     }
+
+    return response.json();
 }
