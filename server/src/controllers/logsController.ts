@@ -28,7 +28,7 @@ export class LogsController {
 
             const requestedLimit = Number(req.query.limit || 500);
             const limit = Number.isFinite(requestedLimit)
-                ? Math.min(Math.max(Math.floor(requestedLimit), 1), 1000)
+                ? Math.min(Math.max(Math.floor(requestedLimit), 1), 10000)
                 : 500;
 
             let query: any = supabase
@@ -42,6 +42,8 @@ export class LogsController {
             const requestId = String(req.query.request_id || '').trim();
             const statusCode = String(req.query.status_code || '').trim();
             const observability = String(req.query.observability || '').trim();
+            const since = String(req.query.since || '').trim();
+            const until = String(req.query.until || '').trim();
 
             if (level && level !== 'all') query = query.eq('level', level);
             if (area && area !== 'all') query = query.eq('context->>area', area);
@@ -50,6 +52,14 @@ export class LogsController {
             if (requestId) query = query.eq('context->>request_id', requestId);
             if (statusCode && statusCode !== 'all') query = query.eq('context->>status_code', statusCode);
             if (observability === 'true') query = query.eq('context->>observability', 'true');
+            if (since) {
+                const sinceDate = new Date(since);
+                if (!Number.isNaN(sinceDate.getTime())) query = query.gte('created_at', sinceDate.toISOString());
+            }
+            if (until) {
+                const untilDate = new Date(until);
+                if (!Number.isNaN(untilDate.getTime())) query = query.lte('created_at', untilDate.toISOString());
+            }
 
             const { data: logs, error: logsError, count } = await query
                 .order('created_at', { ascending: false })
