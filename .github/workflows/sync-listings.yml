@@ -1,6 +1,9 @@
 name: ML On-Demand Listings Sync
 
 on:
+  push:
+    branches: [homologacao]
+    paths: [.github/workflows/sync-listings.yml]
   repository_dispatch:
     types: [sync_listings]
   workflow_dispatch:
