@@ -22,9 +22,9 @@ async function runWorker() {
 
     if (workerType === "listing-sync" || workerType === "all") {
         listingSyncWorker = new Worker("listing-sync-queue", async (job: any) => {
-            const { userId, ownerId } = job.data;
+            const { userId, ownerId, syncJobId } = job.data;
             console.log(`[WORKER] Processando sincronização de anúncios para ${ownerId}`);
-            await MLListingSyncService.process(userId, ownerId, job.id);
+            await MLListingSyncService.process(userId, ownerId, job.id, syncJobId);
         }, {
             connection: redisConnection,
             concurrency: 1,
@@ -36,7 +36,7 @@ async function runWorker() {
 
         listingSyncWorker.on("failed", async (job: any, err: any) => {
             console.error(`[WORKER] Falha na sincronização ${job?.id}:`, err.message);
-            await MLListingSyncService.markFailed(job?.data?.ownerId, job?.id, err);
+            await MLListingSyncService.markFailed(job?.data?.ownerId, job?.id, err, job?.data?.syncJobId);
             await logSystemEvent("critical", `[LISTING_SYNC] Falha definitiva: ${job?.data?.ownerId}`, { job_id: job?.id }, err.message);
         });
 

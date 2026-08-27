@@ -3,6 +3,7 @@ import { MLApiClient } from "./mlApiClient";
 import { supabase } from "../config/supabase";
 import axios from "axios";
 import FormData from "form-data";
+import { MLSyncProgressService } from "./mlSyncProgressService";
 
 interface DuplicationOptions {
     owner_id: string;
@@ -659,17 +660,20 @@ export class MLListingService {
     /**
      * Sincroniza os anúncios do Mercado Livre para a tabela local ml_listings
      */
-    static async syncListings(userId: string, ownerId: string) {
+    static async syncListings(userId: string, ownerId: string, syncJobId?: string) {
         console.log(`[MLListingService] 🔄 Iniciando sincronização completa de anúncios para ${ownerId}`);
         const { logSystemEvent } = await import("../utils/logger");
         await logSystemEvent('info', `Iniciando sincronização de anúncios para conta ${ownerId}`, { ownerId });
 
         await this.updateSyncStatus(ownerId, 'syncing', 5);
+        await MLSyncProgressService.updateStage(syncJobId, 'discovery', 'running');
+        await MLSyncProgressService.update(syncJobId, { status: 'running', progress: 5 });
         const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken(userId, ownerId);
 
         const statuses = ['active', 'paused', 'closed', 'under_review', 'inactive', 'payment_required'];
         let allItemIdsSet = new Set<string>();
         let totalExpected = 0;
+        let hadPartialFailure = false;
 
         for (const status of statuses) {
             let offset = 0;
@@ -705,12 +709,16 @@ export class MLListingService {
                     }
                 } catch (err: any) {
                     console.error(`[MLListingService] Erro ao buscar IDs (${status}):`, err.response?.data || err.message);
+                    hadPartialFailure = true;
+                    await MLSyncProgressService.addError(syncJobId, 'discovery', `Status ${status}: ${err.message}`);
                     hasMore = false;
                 }
             }
         }
 
         const allItemIds = Array.from(allItemIdsSet);
+        await MLSyncProgressService.updateStage(syncJobId, 'discovery', hadPartialFailure ? 'partial' : 'completed', `${allItemIds.length} anúncios encontrados`);
+        await MLSyncProgressService.update(syncJobId, { total_items: allItemIds.length, progress: 25 });
 
         if (allItemIds.length === 0) {
             console.log(`[MLListingService] ⚠️ Nenhum anúncio encontrado para sincronizar (Esperados: ${totalExpected}).`);
@@ -723,6 +731,10 @@ export class MLListingService {
             if (clearError) console.error("[MLListingService] Erro ao limpar banco vazio:", clearError.message);
             
             await this.updateSyncStatus(ownerId, 'completed', 100);
+            for (const stage of ['details', 'prices', 'database', 'cleanup', 'health'] as const) {
+                await MLSyncProgressService.updateStage(syncJobId, stage, 'completed', 'Nenhum anúncio para processar');
+            }
+            await MLSyncProgressService.update(syncJobId, { status: hadPartialFailure ? 'partial' : 'completed', progress: 100, finished_at: new Date().toISOString() });
             setTimeout(() => this.updateSyncStatus(ownerId, 'idle', 0), 2000);
             return { count: 0 };
         }
@@ -732,6 +744,10 @@ export class MLListingService {
 
         const batchSize = 20;
         let syncedCount = 0;
+        let failedCount = 0;
+        await MLSyncProgressService.updateStage(syncJobId, 'details', 'running');
+        await MLSyncProgressService.updateStage(syncJobId, 'prices', 'running');
+        await MLSyncProgressService.updateStage(syncJobId, 'database', 'running');
 
         for (let i = 0; i < allItemIds.length; i += batchSize) {
             const batchIds = allItemIds.slice(i, i + batchSize).join(',');
@@ -750,7 +766,14 @@ export class MLListingService {
                 // Buscar preços promocionais (Menor preço das campanhas) em paralelo para o lote
                 const currentBatchIds = itemBodies.map((b: any) => b.id);
                 const { MLPriceService } = await import("./mlPriceService.js");
-                const promoPrices = await MLPriceService.getMultipleItemPrices(userId, ownerId, currentBatchIds);
+                let promoPrices: any[] = [];
+                try {
+                    promoPrices = await MLPriceService.getMultipleItemPrices(userId, ownerId, currentBatchIds);
+                } catch (priceError: any) {
+                    hadPartialFailure = true;
+                    await MLSyncProgressService.addError(syncJobId, 'prices', `Lote ${Math.floor(i / batchSize) + 1}: ${priceError.message}`);
+                    console.error(`[MLListingService] Preços promocionais indisponíveis; usando preço base:`, priceError.message);
+                }
                 const priceMap = new Map(promoPrices.filter(p => p.price !== null).map(p => [p.item_id, p.price]));
 
                 const items = itemBodies.map((item: any) => {
@@ -805,6 +828,11 @@ export class MLListingService {
                     syncedCount += items.length;
                     const progress = 30 + Math.floor((syncedCount / allItemIds.length) * 40); // 30% a 70%
                     await this.updateSyncStatus(ownerId, 'syncing', progress);
+                    await MLSyncProgressService.update(syncJobId, {
+                        progress,
+                        processed_items: syncedCount,
+                        failed_items: failedCount,
+                    });
                 }
                 const remainingCount = allItemIds.length - syncedCount;
                 const progressMsg = `Sincronizados ${syncedCount}/${allItemIds.length} anúncios para ${ownerId}. Faltam ${remainingCount} itens...`;
@@ -818,12 +846,22 @@ export class MLListingService {
                 }
             } catch (err: any) {
                 console.error(`[MLListingService] Erro ao sincronizar lote:`, err.message);
+                hadPartialFailure = true;
+                const batchCount = Math.min(batchSize, allItemIds.length - i);
+                failedCount += batchCount;
+                await MLSyncProgressService.addError(syncJobId, 'details', `Lote ${Math.floor(i / batchSize) + 1}: ${err.message}`);
+                await MLSyncProgressService.update(syncJobId, { failed_items: failedCount });
             }
         }
+
+        await MLSyncProgressService.updateStage(syncJobId, 'details', failedCount ? 'partial' : 'completed', `${syncedCount}/${allItemIds.length} processados`);
+        await MLSyncProgressService.updateStage(syncJobId, 'prices', hadPartialFailure ? 'partial' : 'completed');
+        await MLSyncProgressService.updateStage(syncJobId, 'database', failedCount ? 'partial' : 'completed', `${syncedCount} anúncios salvos`);
 
         // --- ETAPA DE FAXINA (CLEANUP) ---
         // Agora vamos remover do banco local o que não existe mais no ML
         try {
+            await MLSyncProgressService.updateStage(syncJobId, 'cleanup', 'running');
             console.log(`[MLListingService] 🧹 Iniciando faxina de anúncios órfãos para ${ownerId}...`);
             
             // 1. Busca todos os IDs que temos no banco para este owner que NÃO foram atualizados nesta sincronização
@@ -858,8 +896,12 @@ export class MLListingService {
             } else {
                 console.log(`[MLListingService] ✨ Nenhum anúncio órfão antigo encontrado.`);
             }
+            await MLSyncProgressService.updateStage(syncJobId, 'cleanup', 'completed');
         } catch (cleanupErr: any) {
             console.error(`[MLListingService] Erro durante a fase de faxina:`, cleanupErr.message);
+            hadPartialFailure = true;
+            await MLSyncProgressService.updateStage(syncJobId, 'cleanup', 'partial', cleanupErr.message);
+            await MLSyncProgressService.addError(syncJobId, 'cleanup', cleanupErr.message);
         }
 
         console.log(`[MLListingService] ✅ Camada 1 concluída para ${ownerId}. Foram ${syncedCount} itens sincronizados.`);
@@ -872,6 +914,7 @@ export class MLListingService {
         // --- ETAPA 2: CAMADA DE SAÚDE (Análise de Qualidade e Melhorias ML) ---
         // Tenta enfileirar via BullMQ se disponível, senão roda em background process (arriscado no Vercel)
         try {
+            await MLSyncProgressService.updateStage(syncJobId, 'health', 'running');
             const { getPerformanceBatchQueue } = await import("../queues/robotQueue");
             const queue = getPerformanceBatchQueue();
             if (queue && allItemIds.length > 0) {
@@ -884,6 +927,7 @@ export class MLListingService {
                     });
                 }
                 console.log(`[MLListingService] 🚀 Camada 2 (Saúde) enfileirada via BullMQ para ${ownerId}.`);
+                await MLSyncProgressService.updateStage(syncJobId, 'health', 'completed', 'Análise enfileirada em lotes');
             } else {
                 throw new Error("Fila indisponível");
             }
@@ -892,7 +936,17 @@ export class MLListingService {
             this.syncHealth(userId, ownerId).catch(errSync => {
                 console.error(`[MLListingService] Erro na esteira de saúde (background):`, errSync.message);
             });
+            hadPartialFailure = true;
+            await MLSyncProgressService.updateStage(syncJobId, 'health', 'partial', 'Fila indisponível; análise iniciada em segundo plano');
         }
+
+        await MLSyncProgressService.update(syncJobId, {
+            status: hadPartialFailure ? 'partial' : 'completed',
+            progress: 100,
+            processed_items: syncedCount,
+            failed_items: failedCount,
+            finished_at: new Date().toISOString(),
+        });
 
         // Retorna para IDLE após 5 segundos
         setTimeout(() => this.updateSyncStatus(ownerId, 'idle', 0), 5000);

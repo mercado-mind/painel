@@ -37,6 +37,7 @@ export class MLListingController {
                     items,
                     sync: {
                         job_id: sync.jobId,
+                        sync_job_id: sync.syncJobId,
                         status: sync.status,
                         queued: sync.queued,
                     }
@@ -501,9 +502,20 @@ export class MLListingController {
 
             if (error) throw error;
 
-            return res.json({
+            const { data: job, error: jobError } = await supabase
+                .from('ml_sync_jobs')
+                .select('id, status, stage, progress, total_items, processed_items, failed_items, stages, errors, started_at, finished_at, created_at, updated_at')
+                .eq('owner_id', owner_id)
+                .order('created_at', { ascending: false })
+                .limit(1)
+                .maybeSingle();
+
+            if (jobError) throw jobError;
+            return res.json(job || {
                 status: data?.sync_status || 'idle',
-                progress: data?.sync_progress || 0
+                progress: data?.sync_progress || 0,
+                stages: [],
+                errors: []
             });
         } catch (error: any) {
             console.error("[MLListingController] Erro ao buscar status de sync:", error.message);

@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth, isCliente } from "@/hooks/useAuth";
 import { usePricingCache } from "@/hooks/usePricingCache";
@@ -60,6 +60,7 @@ import {
 } from "@/components/ui/tooltip";
 import { useAccountSelection } from "@/hooks/useAccountSelection";
 import { useMLAccounts } from "@/hooks/useMLAccounts";
+import { SyncProgressDialog } from "@/components/SyncProgressDialog";
 
 interface ListingItem {
   id: string;
@@ -119,12 +120,22 @@ export default function ClientePricing() {
   );
 
   const [isSyncing, setIsSyncing] = useState(false);
+  const [syncDialogOpen, setSyncDialogOpen] = useState(false);
+  const autoOpenedSyncId = useRef<string | null>(null);
   const [isExporting, setIsExporting] = useState(false);
-  const isCurrentlySyncing = isSyncing || syncStatus?.status === 'syncing';
+  const isCurrentlySyncing = isSyncing || ['queued', 'running', 'syncing'].includes(syncStatus?.status || '');
+
+  useEffect(() => {
+    if (isCurrentlySyncing && syncStatus?.id && autoOpenedSyncId.current !== syncStatus.id) {
+      autoOpenedSyncId.current = syncStatus.id;
+      setSyncDialogOpen(true);
+    }
+  }, [isCurrentlySyncing, syncStatus?.id]);
 
 
   const handleManualSync = async () => {
     if (isCurrentlySyncing) return;
+    setSyncDialogOpen(true);
     setIsSyncing(true);
     try {
       await performSync();
@@ -792,7 +803,7 @@ export default function ClientePricing() {
   // Persistent Syncing State UI - APENAS na primeira sincronização (quando não há anúncios)
   if (isCurrentlySyncing && listings.length === 0) {
     return (
-      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 text-center">
+      <><SyncProgressDialog open={syncDialogOpen} onOpenChange={setSyncDialogOpen} sync={syncStatus} /><div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 text-center">
         <div className="relative mb-10">
           <div className="absolute inset-0 bg-blue-100 rounded-full animate-ping opacity-20" />
           <div className="relative h-28 w-28 bg-white rounded-full flex items-center justify-center shadow-2xl border-4 border-blue-50">
@@ -825,12 +836,13 @@ export default function ClientePricing() {
         </div>
 
         <p className="mt-12 text-[10px] font-black text-slate-400 uppercase tracking-[0.2em]">Você pode navegar para outras abas, a varredura continuará em segundo plano.</p>
-      </div>
+      </div></>
     );
   }
 
   return (
     <TooltipProvider delayDuration={100}>
+      <SyncProgressDialog open={syncDialogOpen} onOpenChange={setSyncDialogOpen} sync={syncStatus} />
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
 
         <div className="flex-1 flex flex-col">

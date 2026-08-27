@@ -2,6 +2,7 @@ import axios from "axios";
 import { getListingSyncQueue } from "../queues/robotQueue";
 import { supabase } from "../config/supabase";
 import { MLListingService } from "./mlListingService";
+import { INITIAL_SYNC_STAGES, MLSyncProgressService } from "./mlSyncProgressService";
 
 const jobIdFor = (ownerId: string) => `listing-sync-${ownerId}`;
 
@@ -14,7 +15,15 @@ export class MLListingSyncService {
         if (existing) {
             const state = await existing.getState();
             if (["waiting", "active", "delayed", "prioritized", "waiting-children"].includes(state)) {
-                return { jobId, status: state, queued: false };
+                const { data: activeSync } = await supabase
+                    .from("ml_sync_jobs")
+                    .select("id")
+                    .eq("owner_id", ownerId)
+                    .in("status", ["queued", "running"])
+                    .order("created_at", { ascending: false })
+                    .limit(1)
+                    .maybeSingle();
+                return { jobId, syncJobId: activeSync?.id, status: state, queued: false };
             }
             await existing.remove().catch(() => undefined);
         }
@@ -28,18 +37,38 @@ export class MLListingSyncService {
             } as any)
             .eq("owner_id", ownerId);
 
-        await queue.add("sync-listings", { userId, ownerId }, { jobId });
+        const now = new Date().toISOString();
+        const { data: syncJob, error: syncJobError } = await supabase
+            .from("ml_sync_jobs")
+            .insert({
+                owner_id: ownerId,
+                requested_by: userId,
+                bull_job_id: jobId,
+                status: "queued",
+                stage: "queue",
+                progress: 1,
+                stages: INITIAL_SYNC_STAGES.map(stage => stage.key === "queue" ? { ...stage, status: "completed" } : stage),
+                errors: [],
+                created_at: now,
+                updated_at: now,
+            } as any)
+            .select("id")
+            .single();
+        if (syncJobError) throw syncJobError;
+
+        await queue.add("sync-listings", { userId, ownerId, syncJobId: syncJob.id }, { jobId });
         await this.triggerWorker(ownerId);
 
-        return { jobId, status: "waiting", queued: true };
+        return { jobId, syncJobId: syncJob.id, status: "waiting", queued: true };
     }
 
-    static async process(userId: string, ownerId: string, jobId?: string) {
+    static async process(userId: string, ownerId: string, jobId?: string, syncJobId?: string) {
         console.log(`[MLListingSyncService] Iniciando job ${jobId || "sem-id"} para ${ownerId}`);
-        return MLListingService.syncListings(userId, ownerId);
+        await MLSyncProgressService.update(syncJobId, { status: "running", started_at: new Date().toISOString() });
+        return MLListingService.syncListings(userId, ownerId, syncJobId);
     }
 
-    static async markFailed(ownerId: string | undefined, jobId: string | undefined, error: any) {
+    static async markFailed(ownerId: string | undefined, jobId: string | undefined, error: any, syncJobId?: string) {
         if (!ownerId) return;
         await supabase
             .from("ml_tokens")
@@ -49,6 +78,12 @@ export class MLListingSyncService {
                 updated_at: new Date().toISOString(),
             } as any)
             .eq("owner_id", ownerId);
+
+        await MLSyncProgressService.addError(syncJobId, "details", error?.message || "Falha inesperada");
+        await MLSyncProgressService.update(syncJobId, {
+            status: "failed",
+            finished_at: new Date().toISOString(),
+        });
 
         console.error(`[MLListingSyncService] Job ${jobId || "sem-id"} falhou para ${ownerId}:`, error?.message || error);
     }

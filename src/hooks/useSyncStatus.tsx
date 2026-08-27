@@ -2,8 +2,22 @@ import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/api";
 
 export interface SyncStatus {
-    status: 'idle' | 'syncing' | 'completed' | 'error';
+    id?: string;
+    status: 'idle' | 'queued' | 'running' | 'syncing' | 'completed' | 'partial' | 'failed' | 'error';
     progress: number;
+    stage?: string;
+    total_items?: number;
+    processed_items?: number;
+    failed_items?: number;
+    stages?: SyncStage[];
+    errors?: Array<{ stage: string; message: string; at?: string }>;
+}
+
+export interface SyncStage {
+    key: string;
+    label: string;
+    status: 'pending' | 'running' | 'completed' | 'partial' | 'failed';
+    detail?: string;
 }
 
 export const useSyncStatus = (ownerId: string | null, mlUserId: string | null = null, enabled: boolean = true) => {
@@ -21,7 +35,7 @@ export const useSyncStatus = (ownerId: string | null, mlUserId: string | null = 
         refetchInterval: (query) => {
             // Polling only while syncing
             const status = query.state.data?.status;
-            return status === 'syncing' ? 2000 : 60000; // 2s if syncing, 60s if idle
+            return ['queued', 'running', 'syncing'].includes(status || '') ? 2000 : 60000;
         },
         staleTime: 5000,
     });

@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { useSyncStatus } from "@/hooks/useSyncStatus";
+import { SyncProgressDialog } from "@/components/SyncProgressDialog";
 import { useMLAccounts } from "@/hooks/useMLAccounts";
 import { useAuth, isCliente } from "@/hooks/useAuth";
 import { useAccountSelection } from "@/hooks/useAccountSelection";
@@ -145,6 +146,8 @@ export function AnunciosPromocoes({
   const [successDialogOpen, setSuccessDialogOpen] = useState(false);
   const [successData, setSuccessData] = useState<{ mlb: string; permalink: string } | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [syncDialogOpen, setSyncDialogOpen] = useState(false);
+  const autoOpenedSyncId = React.useRef<string | null>(null);
   const { selectedMLUserId } = useAccountSelection();
   const { data: syncStatus } = useSyncStatus(selectedOwnerId, selectedMLUserId, true);
   const pricingDataAverageProfitMargin = useMemo(() => {
@@ -157,10 +160,18 @@ export function AnunciosPromocoes({
       : null;
   }, [pricingData]);
   const resolvedAverageProfitMargin = averageProfitMargin ?? pricingDataAverageProfitMargin;
-  const isCurrentlySyncing = isSyncing || syncStatus?.status === 'syncing';
+  const isCurrentlySyncing = isSyncing || ['queued', 'running', 'syncing'].includes(syncStatus?.status || '');
+
+  useEffect(() => {
+    if (isCurrentlySyncing && syncStatus?.id && autoOpenedSyncId.current !== syncStatus.id) {
+      autoOpenedSyncId.current = syncStatus.id;
+      setSyncDialogOpen(true);
+    }
+  }, [isCurrentlySyncing, syncStatus?.id]);
 
   const handleManualSync = async () => {
     if (isCurrentlySyncing) return;
+    setSyncDialogOpen(true);
     setIsSyncing(true);
     try {
       await onRefresh(true);
@@ -579,6 +590,7 @@ export function AnunciosPromocoes({
   const handleRefresh = async () => {
     if (isCurrentlySyncing) return;
     setRefreshing(true);
+    setSyncDialogOpen(true);
     toast({
       title: "Sincronizando...",
       description: "Buscando anúncios atualizados do Mercado Livre. Isso pode levar alguns segundos.",
@@ -600,7 +612,7 @@ export function AnunciosPromocoes({
   // Persistent Syncing State UI - APENAS na primeira sincronização (quando não há anúncios)
   if (isCurrentlySyncing && (listings?.length || 0) === 0) {
     return (
-      <div className="min-h-[400px] flex flex-col items-center justify-center p-6 text-center bg-white rounded-2xl border border-dashed border-blue-200 shadow-sm">
+      <><SyncProgressDialog open={syncDialogOpen} onOpenChange={setSyncDialogOpen} sync={syncStatus} /><div className="min-h-[400px] flex flex-col items-center justify-center p-6 text-center bg-white rounded-2xl border border-dashed border-blue-200 shadow-sm">
         <div className="relative mb-8">
           <div className="absolute inset-0 bg-blue-100 rounded-full animate-ping opacity-20" />
           <div className="relative h-20 w-20 bg-white rounded-full flex items-center justify-center shadow-xl border-2 border-blue-50">
@@ -634,12 +646,13 @@ export function AnunciosPromocoes({
         </div>
 
         <p className="mt-8 text-[9px] font-bold text-slate-400 uppercase tracking-widest">A varredura continuará mesmo se você mudar de aba.</p>
-      </div>
+      </div></>
     );
   }
 
   return (
     <div className="space-y-4">
+      <SyncProgressDialog open={syncDialogOpen} onOpenChange={setSyncDialogOpen} sync={syncStatus} />
       <div className="flex gap-3 mb-6 items-center flex-wrap bg-white p-4 rounded-2xl shadow-sm border border-slate-100">
         <div className="px-5 py-2 flex flex-col justify-center min-w-[130px] border-r border-slate-100">
           <span className="text-[10px] uppercase font-black text-slate-400 tracking-widest mb-0.5">Anúncios</span>
