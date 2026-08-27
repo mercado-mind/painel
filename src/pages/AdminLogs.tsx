@@ -149,20 +149,28 @@ export default function AdminLogs() {
     setExporting(true);
     try {
       const XLSX = await import("xlsx");
+      const { apiGet } = await import("@/lib/api");
       const generatedAt = new Date();
       const cutoff = new Date(generatedAt.getTime() - 7 * 24 * 60 * 60 * 1000);
-      const weeklyLogs = normalized.filter((log) => {
-        const createdAt = new Date(log.created_at);
-        return !Number.isNaN(createdAt.getTime()) && createdAt >= cutoff && createdAt <= generatedAt;
-      });
+      const weeklyResponse = await apiGet(
+        `/api/logs?limit=10000&observability=true&since=${encodeURIComponent(cutoff.toISOString())}&until=${encodeURIComponent(generatedAt.toISOString())}`
+      );
+      const weeklyLogs = (weeklyResponse.logs || []).map((log: any) => ({
+        ...log,
+        ctx: log.context || {},
+        status: Number(log.context?.status_code) || null,
+        duration: Number(log.context?.duration_ms) || 0,
+        area: log.context?.area || "system",
+        provider: log.context?.provider || "system",
+      }));
 
-      const weeklyRequests = weeklyLogs.filter((log) =>
+      const weeklyRequests = weeklyLogs.filter((log: any) =>
         ["api_request", "backend_request"].includes(log.ctx?.event_type)
       );
-      const successfulRequests = weeklyRequests.filter((log) => log.status && log.status < 400);
-      const failedRequests = weeklyRequests.filter((log) => log.status && log.status >= 400);
+      const successfulRequests = weeklyRequests.filter((log: any) => log.status && log.status < 400);
+      const failedRequests = weeklyRequests.filter((log: any) => log.status && log.status >= 400);
       const averageDuration = weeklyRequests.length
-        ? Math.round(weeklyRequests.reduce((sum, log) => sum + (log.duration || 0), 0) / weeklyRequests.length)
+        ? Math.round(weeklyRequests.reduce((sum: number, log: any) => sum + (log.duration || 0), 0) / weeklyRequests.length)
         : 0;
 
       const summaryRows = [
@@ -171,7 +179,7 @@ export default function AdminLogs() {
         { Indicador: "Requests", Valor: weeklyRequests.length },
         { Indicador: "Requests com sucesso", Valor: successfulRequests.length },
         { Indicador: "Erros HTTP", Valor: failedRequests.length },
-        { Indicador: "Respostas HTTP 429", Valor: weeklyRequests.filter((log) => log.status === 429).length },
+        { Indicador: "Respostas HTTP 429", Valor: weeklyRequests.filter((log: any) => log.status === 429).length },
         {
           Indicador: "Taxa de sucesso",
           Valor: weeklyRequests.length ? `${((successfulRequests.length / weeklyRequests.length) * 100).toFixed(2)}%` : "100%",
@@ -203,7 +211,7 @@ export default function AdminLogs() {
             : "",
       }));
 
-      const requestRows = weeklyLogs.map((log) => ({
+      const requestRows = weeklyLogs.map((log: any) => ({
         Data: new Date(log.created_at).toLocaleString("pt-BR"),
         Área: AREA_LABELS[log.area] || log.area,
         Provider: log.provider,
@@ -218,7 +226,7 @@ export default function AdminLogs() {
       }));
 
       const areaMap = new Map<string, { total: number; errors: number; rate429: number; duration: number }>();
-      weeklyLogs.forEach((log) => {
+      weeklyLogs.forEach((log: any) => {
         const current = areaMap.get(log.area) || { total: 0, errors: 0, rate429: 0, duration: 0 };
         current.total += 1;
         if (log.status && log.status >= 400) current.errors += 1;
