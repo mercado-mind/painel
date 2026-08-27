@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Download,
   Gauge,
   RefreshCw,
   Search,
@@ -61,6 +62,9 @@ export default function AdminLogs() {
   const [statusFilter, setStatusFilter] = useState("all");
   const [expanded, setExpanded] = useState<string | null>(null);
   const [lastSync, setLastSync] = useState<Date | null>(null);
+  const [activeView, setActiveView] = useState<"supabase" | "requests">("supabase");
+  const [supabaseHealth, setSupabaseHealth] = useState<any | null>(null);
+  const [exporting, setExporting] = useState(false);
 
   const loadLogs = async () => {
     setLoading(true);
@@ -141,6 +145,121 @@ export default function AdminLogs() {
       .sort((a, b) => b.errors - a.errors || b.total - a.total);
   }, [normalized]);
 
+  const exportWeeklyData = async () => {
+    setExporting(true);
+    try {
+      const XLSX = await import("xlsx");
+      const generatedAt = new Date();
+      const cutoff = new Date(generatedAt.getTime() - 7 * 24 * 60 * 60 * 1000);
+      const weeklyLogs = normalized.filter((log) => {
+        const createdAt = new Date(log.created_at);
+        return !Number.isNaN(createdAt.getTime()) && createdAt >= cutoff && createdAt <= generatedAt;
+      });
+
+      const weeklyRequests = weeklyLogs.filter((log) =>
+        ["api_request", "backend_request"].includes(log.ctx?.event_type)
+      );
+      const successfulRequests = weeklyRequests.filter((log) => log.status && log.status < 400);
+      const failedRequests = weeklyRequests.filter((log) => log.status && log.status >= 400);
+      const averageDuration = weeklyRequests.length
+        ? Math.round(weeklyRequests.reduce((sum, log) => sum + (log.duration || 0), 0) / weeklyRequests.length)
+        : 0;
+
+      const summaryRows = [
+        { Indicador: "Período inicial", Valor: cutoff.toLocaleString("pt-BR") },
+        { Indicador: "Período final", Valor: generatedAt.toLocaleString("pt-BR") },
+        { Indicador: "Requests", Valor: weeklyRequests.length },
+        { Indicador: "Requests com sucesso", Valor: successfulRequests.length },
+        { Indicador: "Erros HTTP", Valor: failedRequests.length },
+        { Indicador: "Respostas HTTP 429", Valor: weeklyRequests.filter((log) => log.status === 429).length },
+        {
+          Indicador: "Taxa de sucesso",
+          Valor: weeklyRequests.length ? `${((successfulRequests.length / weeklyRequests.length) * 100).toFixed(2)}%` : "100%",
+        },
+        { Indicador: "Latência média (ms)", Valor: averageDuration },
+      ];
+
+      const supabaseRows = (supabaseHealth?.environments || []).map((environment: any) => ({
+        Ambiente: environment.environment,
+        Projeto: environment.project,
+        Organização: environment.organization,
+        Plano: environment.plan,
+        Status: environment.status,
+        "Uso do banco (%)": Number(environment.database_usage_pct || 0),
+        "Tamanho do banco": environment.snapshot?.db_size || "",
+        "Conexões totais": Number(environment.snapshot?.total_connections || 0),
+        "Conexões ativas": Number(environment.snapshot?.active_connections || 0),
+        "Uso de conexões (%)": Number(environment.connection_usage_pct || 0),
+        "Cache hit (%)": Number(environment.snapshot?.cache_hit_pct || 0),
+        "Queries acima de 5s": Number(environment.snapshot?.long_running_queries || 0),
+        Rollbacks: Number(environment.snapshot?.xact_rollback || 0),
+        "Logs na última hora": Number(environment.snapshot?.system_logs?.rows_last_hour || 0),
+        "Logs nas últimas 24h": Number(environment.snapshot?.system_logs?.rows_last_24h || 0),
+        "Total de logs": Number(environment.snapshot?.system_logs?.total_rows || 0),
+        "Capturado em": environment.snapshot?.captured_at
+          ? new Date(environment.snapshot.captured_at).toLocaleString("pt-BR")
+          : supabaseHealth?.generated_at
+            ? new Date(supabaseHealth.generated_at).toLocaleString("pt-BR")
+            : "",
+      }));
+
+      const requestRows = weeklyLogs.map((log) => ({
+        Data: new Date(log.created_at).toLocaleString("pt-BR"),
+        Área: AREA_LABELS[log.area] || log.area,
+        Provider: log.provider,
+        Método: log.ctx?.method || "",
+        Endpoint: log.ctx?.endpoint || "",
+        Status: log.status || log.level,
+        "Duração (ms)": log.duration || 0,
+        "Request ID": log.ctx?.request_id || "",
+        "Owner ID": log.ctx?.owner_id || "",
+        Evento: log.ctx?.event_type || "",
+        Mensagem: log.message || "",
+      }));
+
+      const areaMap = new Map<string, { total: number; errors: number; rate429: number; duration: number }>();
+      weeklyLogs.forEach((log) => {
+        const current = areaMap.get(log.area) || { total: 0, errors: 0, rate429: 0, duration: 0 };
+        current.total += 1;
+        if (log.status && log.status >= 400) current.errors += 1;
+        if (log.status === 429) current.rate429 += 1;
+        current.duration += log.duration || 0;
+        areaMap.set(log.area, current);
+      });
+      const areaRows = Array.from(areaMap.entries()).map(([area, value]) => ({
+        Área: AREA_LABELS[area] || area,
+        Eventos: value.total,
+        Erros: value.errors,
+        "HTTP 429": value.rate429,
+        "Latência média (ms)": value.total ? Math.round(value.duration / value.total) : 0,
+      }));
+
+      const workbook = XLSX.utils.book_new();
+      const sheets = [
+        ["Resumo semanal", summaryRows],
+        ["Supabase", supabaseRows.length ? supabaseRows : [{ Informação: "Dados do Supabase indisponíveis no momento da exportação" }]],
+        ["Requests e integrações", requestRows.length ? requestRows : [{ Informação: "Nenhum evento registrado nos últimos 7 dias" }]],
+        ["Saúde por área", areaRows.length ? areaRows : [{ Informação: "Nenhuma área registrada nos últimos 7 dias" }]],
+      ] as const;
+
+      sheets.forEach(([name, rows]) => {
+        const worksheet = XLSX.utils.json_to_sheet(rows as any[]);
+        const columns = rows.length ? Object.keys(rows[0]) : [];
+        worksheet["!cols"] = columns.map((column) => ({
+          wch: Math.min(60, Math.max(column.length + 2, ...rows.map((row: any) => String(row[column] ?? "").length + 2))),
+        }));
+        XLSX.utils.book_append_sheet(workbook, worksheet, name);
+      });
+
+      const dateLabel = generatedAt.toISOString().slice(0, 10);
+      XLSX.writeFile(workbook, `observabilidade-semanal-${dateLabel}.xlsx`);
+    } catch (error) {
+      console.error("Erro ao exportar observabilidade semanal:", error);
+    } finally {
+      setExporting(false);
+    }
+  };
+
   return (
     <main className="flex-1 p-6 overflow-auto bg-slate-50/60 min-h-screen">
       <div className="max-w-[1600px] mx-auto space-y-6">
@@ -160,6 +279,10 @@ export default function AdminLogs() {
                 Logs atualizados {lastSync.toLocaleTimeString('pt-BR')}
               </span>
             )}
+            <Button variant="outline" onClick={exportWeeklyData} disabled={exporting} className="bg-white">
+              <Download className={`h-4 w-4 mr-2 ${exporting ? "animate-pulse" : ""}`} />
+              {exporting ? "Gerando planilha..." : "Exportar dados semanais"}
+            </Button>
             <Button variant="outline" onClick={loadLogs} disabled={loading} className="bg-white">
               <RefreshCw className={`h-4 w-4 mr-2 ${loading ? 'animate-spin' : ''}`} />
               Atualizar logs
@@ -167,8 +290,31 @@ export default function AdminLogs() {
           </div>
         </div>
 
-        <SupabaseInfrastructurePanel />
+        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
+          <Button
+            variant={activeView === "supabase" ? "default" : "ghost"}
+            onClick={() => setActiveView("supabase")}
+            className={activeView === "supabase" ? "bg-[#124675] hover:bg-[#0d3458]" : "text-slate-600"}
+          >
+            <Server className="h-4 w-4 mr-2" />
+            Supabase
+          </Button>
+          <Button
+            variant={activeView === "requests" ? "default" : "ghost"}
+            onClick={() => setActiveView("requests")}
+            className={activeView === "requests" ? "bg-[#124675] hover:bg-[#0d3458]" : "text-slate-600"}
+          >
+            <Activity className="h-4 w-4 mr-2" />
+            Requests e integrações
+          </Button>
+        </div>
 
+        {activeView === "supabase" && (
+          <SupabaseInfrastructurePanel onDataChange={setSupabaseHealth} />
+        )}
+
+        {activeView === "requests" && (
+          <>
         <div className="pt-2">
           <div className="text-sm font-bold text-slate-800 flex items-center gap-2">
             <Activity className="h-4 w-4 text-[#124675]" /> Aplicação · Requests e integrações
@@ -328,6 +474,8 @@ export default function AdminLogs() {
           <AlertTriangle className="h-4 w-4 mt-0.5 flex-shrink-0" />
           <span>Homologação V1: a telemetria estruturada está usando <strong>system_logs</strong>. Tokens, cookies, senhas e secrets são sanitizados antes da persistência.</span>
         </div>
+          </>
+        )}
       </div>
     </main>
   );
