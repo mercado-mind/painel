@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import { supabase } from "../config/supabase";
+import { enrichObservabilityContext } from "../utils/observability";
 
 export interface AuthenticatedRequest extends Request {
     user?: {
@@ -49,6 +50,9 @@ export const authenticateUser = async (req: AuthenticatedRequest, res: Response,
             role: roleData?.role || user.role
         };
         req.token = token;
+
+        // Enriquece o contexto criado no middleware global sem persistir token/email.
+        enrichObservabilityContext({ user_id: user.id });
 
         next();
     } catch (error) {

@@ -46,7 +46,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
             // 1. Admin redirection logic
             if (role === 'admin') {
-                const adminAllowedPaths = ["/admin", "/admin-dashboard", "/admin-announcements", "/log", "/settings", "/estudio-pro"];
+                const adminAllowedPaths = ["/admin", "/admin-dashboard", "/admin-announcements", "/admin-logs", "/log", "/settings", "/estudio-pro"];
                 const isAdminAllowed = adminAllowedPaths.includes(currentPath);
 
                 if (!isAdminAllowed && !isNoSidebarPath) {
@@ -135,10 +135,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <SidebarProvider>
             <div className={cn(
                 "flex min-h-screen w-full bg-slate-50",
-                (isCliente(role) || role === 'aluno_white_label') && "pb-24 md:pb-0" // Space for mobile nav
+                (isCliente(role) || role === 'aluno_white_label') && "pb-24 md:pb-0"
             )}>
                 <Suspense fallback={null}>
-                    {/* Hide sidebar on mobile for clients and white label alunos */}
                     <div className={cn((isCliente(role) || role === 'aluno_white_label') && "hidden md:block")}>
                         <AppSidebar />
                     </div>
@@ -162,7 +161,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 </Suspense>
             </div>
 
-            {/* Global style to hide SidebarTrigger on mobile for clients */}
             {(isCliente(role) || role === 'aluno_white_label') && (
                 <style dangerouslySetInnerHTML={{ __html: `
                     @media (max-width: 768px) {

@@ -10,7 +10,7 @@ import { apiGet, apiPost, apiPut } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
-import { Loader2, LogOut, DollarSign, Package, Search, AlertTriangle, RefreshCw, MoreVertical, CheckCircle2, ShoppingBag, Layers, ExternalLink, BarChart3, Tag, Filter, Database, ChevronDown, Zap, Link, Info } from "lucide-react";
+import { Loader2, LogOut, DollarSign, Package, Search, AlertTriangle, RefreshCw, MoreVertical, CheckCircle2, ShoppingBag, Layers, ExternalLink, BarChart3, Tag, Filter, Database, ChevronDown, Zap, Link, Info, Download } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { SidebarTrigger } from "@/components/ui/sidebar";
@@ -119,6 +119,7 @@ export default function ClientePricing() {
   );
 
   const [isSyncing, setIsSyncing] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
   const isCurrentlySyncing = isSyncing || syncStatus?.status === 'syncing';
 
 
@@ -146,6 +147,94 @@ export default function ClientePricing() {
       }
     } finally {
       setIsSyncing(false);
+    }
+  };
+
+  const handleExportListings = async () => {
+    if (listings.length === 0) {
+      toast({
+        title: "Nenhum anúncio",
+        description: "Não há anúncios disponíveis para exportar nesta conta.",
+      });
+      return;
+    }
+
+    setIsExporting(true);
+    try {
+      const XLSX = await import("xlsx");
+      const statusLabels: Record<string, string> = {
+        active: "Ativo",
+        paused: "Pausado",
+        closed: "Encerrado",
+        under_review: "Em revisão",
+        inactive: "Inativo",
+      };
+
+      const rows = listings.map((item: any) => {
+        const pricing = itemPricingData[item.id] || {};
+        const totalCosts =
+          Number(pricing.cost_price || 0) +
+          Number(pricing.extra_cost || 0) +
+          Number(pricing.ml_fee || 0) +
+          Number(pricing.tax_amount || 0) +
+          Number(pricing.shipping_cost || 0);
+
+        return {
+          MLB: item.id || "",
+          Título: item.title || "",
+          SKU: item.sku || "",
+          Status: statusLabels[item.status] || item.status || "",
+          "Qualidade do anúncio": itemScores[item.id] ?? "",
+          "Preço Mercado Livre (R$)": item.price != null ? Number(item.price) : "",
+          "Preço original (R$)": item.original_price != null ? Number(item.original_price) : "",
+          "Quantidade disponível": item.available_quantity ?? 0,
+          "Anúncio de catálogo": item.catalog_listing ? "Sim" : "Não",
+          "Tipo de logística": item.logistic_type || "",
+          "Modo de envio": item.shipping_mode || "",
+          "Custo do produto (R$)": pricing.cost_price != null ? Number(pricing.cost_price) : "",
+          "Custo extra (R$)": pricing.extra_cost != null ? Number(pricing.extra_cost) : "",
+          "Taxa Mercado Livre (R$)": pricing.ml_fee != null ? Number(pricing.ml_fee) : "",
+          "Imposto (R$)": pricing.tax_amount != null ? Number(pricing.tax_amount) : "",
+          "Frete (R$)": pricing.shipping_cost != null ? Number(pricing.shipping_cost) : "",
+          "Custos totais (R$)": Object.keys(pricing).length ? totalCosts : "",
+          "Lucro (R$)": pricing.profit != null ? Number(pricing.profit) : "",
+          "Margem de contribuição (%)": pricing.profit_margin != null ? Number(pricing.profit_margin) : "",
+          "Data de criação": item.date_created ? new Date(item.date_created).toLocaleString("pt-BR") : "",
+          "Link do anúncio": item.permalink || "",
+          "Link da imagem": item.thumbnail || "",
+        };
+      });
+
+      const worksheet = XLSX.utils.json_to_sheet(rows);
+      worksheet["!cols"] = Object.keys(rows[0]).map((column) => ({
+        wch: Math.min(
+          60,
+          Math.max(column.length + 2, ...rows.map((row: any) => String(row[column] ?? "").length + 2))
+        ),
+      }));
+      if (worksheet["!ref"]) worksheet["!autofilter"] = { ref: worksheet["!ref"] };
+
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, "Meus anúncios");
+
+      const accountLabel = String(currentAccount?.ml_user_id || linkedOwnerId || "conta")
+        .replace(/[^a-zA-Z0-9_-]/g, "-");
+      const dateLabel = new Date().toISOString().slice(0, 10);
+      XLSX.writeFile(workbook, `meus-anuncios-${accountLabel}-${dateLabel}.xlsx`);
+
+      toast({
+        title: "Exportação concluída",
+        description: `${rows.length} anúncio(s) exportado(s) com sucesso.`,
+      });
+    } catch (error: any) {
+      console.error("Erro ao exportar anúncios:", error);
+      toast({
+        title: "Erro na exportação",
+        description: error?.message || "Não foi possível gerar a planilha.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsExporting(false);
     }
   };
 
@@ -760,21 +849,38 @@ export default function ClientePricing() {
                     CONECTAR CONTA
                   </Button>
                 ) : (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={handleManualSync}
-                    disabled={isCurrentlySyncing}
-                    className="font-bold h-8 md:h-9 bg-white border-slate-200 text-slate-700 hover:bg-slate-50 px-3 md:px-4 gap-2 transition-all"
-                  >
-                    {isCurrentlySyncing ? (
-                      <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
-                    ) : (
-                      <RefreshCw className="h-4 w-4" />
-                    )}
-                    <span className="hidden sm:inline">{isCurrentlySyncing ? "Sincronizando..." : "Sincronizar"}</span>
-                    {isCurrentlySyncing && <span className="sm:hidden">Sinc...</span>}
-                  </Button>
+                  <>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={handleExportListings}
+                      disabled={isExporting || pricingLoading || listings.length === 0}
+                      className="font-bold h-8 md:h-9 bg-white border-slate-200 text-slate-700 hover:bg-slate-50 px-3 md:px-4 gap-2 transition-all"
+                    >
+                      {isExporting ? (
+                        <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
+                      ) : (
+                        <Download className="h-4 w-4" />
+                      )}
+                      <span className="hidden sm:inline">{isExporting ? "Exportando..." : "Exportar anúncios"}</span>
+                      {isExporting && <span className="sm:hidden">Exportando...</span>}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={handleManualSync}
+                      disabled={isCurrentlySyncing}
+                      className="font-bold h-8 md:h-9 bg-white border-slate-200 text-slate-700 hover:bg-slate-50 px-3 md:px-4 gap-2 transition-all"
+                    >
+                      {isCurrentlySyncing ? (
+                        <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
+                      ) : (
+                        <RefreshCw className="h-4 w-4" />
+                      )}
+                      <span className="hidden sm:inline">{isCurrentlySyncing ? "Sincronizando..." : "Sincronizar"}</span>
+                      {isCurrentlySyncing && <span className="sm:hidden">Sinc...</span>}
+                    </Button>
+                  </>
                 )}
               </div>
             </div>

@@ -31,6 +31,7 @@ const ClienteOverview = lazy(() => import("./pages/ClienteOverview"));
 const Log = lazy(() => import("./pages/Log"));
 const AdminDashboard = lazy(() => import("./pages/AdminDashboard"));
 const AdminAnnouncements = lazy(() => import("./pages/AdminAnnouncements"));
+const AdminLogs = lazy(() => import("./pages/AdminLogs"));
 const Obrigado = lazy(() => import("./pages/Obrigado"));
 const MlbCallback = lazy(() => import("./pages/MlbCallback"));
 const AutorizarML = lazy(() => import("./pages/AutorizarML"));
@@ -86,6 +87,7 @@ const App = () => (
                 <Route path="/admin" element={<ProtectedRoute allowedRoles={["admin"]}><Admin /></ProtectedRoute>} />
                 <Route path="/admin-dashboard" element={<ProtectedRoute allowedRoles={["admin"]}><AdminDashboard /></ProtectedRoute>} />
                 <Route path="/admin-announcements" element={<ProtectedRoute allowedRoles={["admin"]}><AdminAnnouncements /></ProtectedRoute>} />
+                <Route path="/admin-logs" element={<ProtectedRoute allowedRoles={["admin"]}><AdminLogs /></ProtectedRoute>} />
                 <Route path="/white-label" element={<ProtectedRoute allowedRoles={["admin", "aluno_white_label"]}><WhiteLabelAdmin /></ProtectedRoute>} />
                 <Route path="/white-label/:tab" element={<ProtectedRoute allowedRoles={["admin", "aluno_white_label"]}><WhiteLabelAdmin /></ProtectedRoute>} />
 

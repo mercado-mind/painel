@@ -27,12 +27,17 @@ import iaRoutes from "./routes/iaRoutes";
 import canvaRoutes from "./routes/canvaRoutes";
 import clientOnboardingRoutes from "./routes/clientOnboardingRoutes";
 import { globalLimiter } from "./middlewares/rateLimiter";
+import { installAxiosObservability, observabilityMiddleware } from "./utils/observability";
 
 
 const mainRouter = express.Router();
 
 const app = express();
 const port = process.env.PORT || 3000;
+
+// Captura chamadas axios diretas usadas pelos serviços legados (ML, ClickUp, Asaas etc.).
+// O MLApiClient possui uma instância própria e é instrumentado separadamente.
+installAxiosObservability();
 
 // Heartbeat for route changes
 app.use((req, res, next) => {
@@ -67,6 +72,10 @@ app.use(cors({
 }));
 app.use(express.json({ limit: '4.5mb' }));
 app.use(express.urlencoded({ limit: '4.5mb', extended: true }));
+
+// Correlaciona a requisição recebida pelo painel com todas as chamadas externas
+// disparadas durante a mesma execução e persiste a telemetria em system_logs.
+app.use(observabilityMiddleware);
 
 // Registrar todas as rotas no roteador principal (SEM o prefixo /api interno)
 mainRouter.use("/auth", authRoutes);

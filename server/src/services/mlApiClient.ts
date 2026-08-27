@@ -1,6 +1,7 @@
 import axios from 'axios';
 import Bottleneck from 'bottleneck';
 import axiosRetry from 'axios-retry';
+import { attachAxiosObservability } from '../utils/observability';
 
 // --- CONFIGURAÇÃO DO LIMITADOR (BOTTLENECK) ---
 // O Vercel Serverless Functions pode criar "múltiplas instâncias" temporárias,
@@ -41,6 +42,9 @@ axiosRetry(mlClient, {
         return axiosRetry.exponentialDelay(retryCount);
     }
 });
+
+// Toda chamada que passa pelo cliente central agora gera telemetria estruturada.
+attachAxiosObservability(mlClient, 'mercadolivre');
 
 /**
  * Cliente Wrapper para chamadas ao Mercado Livre.
