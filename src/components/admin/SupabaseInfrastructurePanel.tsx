@@ -112,7 +112,7 @@ const progressTone = (pct: number) => {
   return "bg-emerald-500";
 };
 
-export function SupabaseInfrastructurePanel() {
+export function SupabaseInfrastructurePanel({ onDataChange }: { onDataChange?: (data: HealthResponse | null) => void }) {
   const [data, setData] = useState<HealthResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -134,6 +134,10 @@ export function SupabaseInfrastructurePanel() {
   useEffect(() => {
     void loadHealth();
   }, [loadHealth]);
+
+  useEffect(() => {
+    onDataChange?.(data);
+  }, [data, onDataChange]);
 
   const environments = useMemo(() => {
     const list = data?.environments || [];
