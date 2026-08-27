@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Activity,
@@ -65,12 +65,46 @@ export default function AdminLogs() {
   const [activeView, setActiveView] = useState<"supabase" | "requests">("supabase");
   const [supabaseHealth, setSupabaseHealth] = useState<any | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [periodFilter, setPeriodFilter] = useState<"7" | "15" | "30" | "custom">("7");
+  const [customStart, setCustomStart] = useState(() => {
+    const date = new Date();
+    date.setDate(date.getDate() - 7);
+    return date.toISOString().slice(0, 10);
+  });
+  const [customEnd, setCustomEnd] = useState(() => new Date().toISOString().slice(0, 10));
 
-  const loadLogs = async () => {
+  const selectedRange = useMemo(() => {
+    const until = new Date();
+    let since: Date;
+
+    if (periodFilter === "custom") {
+      since = new Date(`${customStart}T00:00:00`);
+      const customUntil = new Date(`${customEnd}T23:59:59.999`);
+      return {
+        since: Number.isNaN(since.getTime()) ? new Date(0) : since,
+        until: Number.isNaN(customUntil.getTime()) ? until : customUntil,
+        label: "Período personalizado",
+      };
+    }
+
+    const days = Number(periodFilter);
+    since = new Date(until.getTime() - days * 24 * 60 * 60 * 1000);
+    return { since, until, label: `Últimos ${days} dias` };
+  }, [periodFilter, customStart, customEnd]);
+
+  const loadLogs = useCallback(async () => {
+    if (selectedRange.since > selectedRange.until) {
+      setLogs([]);
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
     try {
       const { apiGet } = await import("@/lib/api");
-      const response = await apiGet('/api/logs?limit=1000&observability=true');
+      const response = await apiGet(
+        `/api/logs?limit=10000&observability=true&since=${encodeURIComponent(selectedRange.since.toISOString())}&until=${encodeURIComponent(selectedRange.until.toISOString())}`
+      );
       setLogs(response.logs || []);
       setLastSync(new Date());
     } catch (error) {
@@ -78,11 +112,11 @@ export default function AdminLogs() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [selectedRange]);
 
   useEffect(() => {
     void loadLogs();
-  }, []);
+  }, [loadLogs]);
 
   const normalized = useMemo(() => logs.map((log) => ({
     ...log,
@@ -145,15 +179,16 @@ export default function AdminLogs() {
       .sort((a, b) => b.errors - a.errors || b.total - a.total);
   }, [normalized]);
 
-  const exportWeeklyData = async () => {
+  const exportFilteredData = async () => {
     setExporting(true);
     try {
       const XLSX = await import("xlsx");
       const { apiGet } = await import("@/lib/api");
       const generatedAt = new Date();
-      const cutoff = new Date(generatedAt.getTime() - 7 * 24 * 60 * 60 * 1000);
+      const cutoff = selectedRange.since;
+      const periodEnd = selectedRange.until;
       const weeklyResponse = await apiGet(
-        `/api/logs?limit=10000&observability=true&since=${encodeURIComponent(cutoff.toISOString())}&until=${encodeURIComponent(generatedAt.toISOString())}`
+        `/api/logs?limit=10000&observability=true&since=${encodeURIComponent(cutoff.toISOString())}&until=${encodeURIComponent(periodEnd.toISOString())}`
       );
       const weeklyLogs = (weeklyResponse.logs || []).map((log: any) => ({
         ...log,
@@ -175,7 +210,7 @@ export default function AdminLogs() {
 
       const summaryRows = [
         { Indicador: "Período inicial", Valor: cutoff.toLocaleString("pt-BR") },
-        { Indicador: "Período final", Valor: generatedAt.toLocaleString("pt-BR") },
+        { Indicador: "Período final", Valor: periodEnd.toLocaleString("pt-BR") },
         { Indicador: "Requests", Valor: weeklyRequests.length },
         { Indicador: "Requests com sucesso", Valor: successfulRequests.length },
         { Indicador: "Erros HTTP", Valor: failedRequests.length },
@@ -244,10 +279,10 @@ export default function AdminLogs() {
 
       const workbook = XLSX.utils.book_new();
       const sheets = [
-        ["Resumo semanal", summaryRows],
+        ["Resumo do período", summaryRows],
         ["Supabase", supabaseRows.length ? supabaseRows : [{ Informação: "Dados do Supabase indisponíveis no momento da exportação" }]],
-        ["Requests e integrações", requestRows.length ? requestRows : [{ Informação: "Nenhum evento registrado nos últimos 7 dias" }]],
-        ["Saúde por área", areaRows.length ? areaRows : [{ Informação: "Nenhuma área registrada nos últimos 7 dias" }]],
+        ["Requests e integrações", requestRows.length ? requestRows : [{ Informação: "Nenhum evento registrado no período selecionado" }]],
+        ["Saúde por área", areaRows.length ? areaRows : [{ Informação: "Nenhuma área registrada no período selecionado" }]],
       ] as const;
 
       sheets.forEach(([name, rows]) => {
@@ -260,9 +295,9 @@ export default function AdminLogs() {
       });
 
       const dateLabel = generatedAt.toISOString().slice(0, 10);
-      XLSX.writeFile(workbook, `observabilidade-semanal-${dateLabel}.xlsx`);
+      XLSX.writeFile(workbook, `observabilidade-${periodFilter}-${dateLabel}.xlsx`);
     } catch (error) {
-      console.error("Erro ao exportar observabilidade semanal:", error);
+      console.error("Erro ao exportar observabilidade:", error);
     } finally {
       setExporting(false);
     }
@@ -287,9 +322,9 @@ export default function AdminLogs() {
                 Logs atualizados {lastSync.toLocaleTimeString('pt-BR')}
               </span>
             )}
-            <Button variant="outline" onClick={exportWeeklyData} disabled={exporting} className="bg-white">
+            <Button variant="outline" onClick={exportFilteredData} disabled={exporting} className="bg-white">
               <Download className={`h-4 w-4 mr-2 ${exporting ? "animate-pulse" : ""}`} />
-              {exporting ? "Gerando planilha..." : "Exportar dados semanais"}
+              {exporting ? "Gerando planilha..." : "Exportar período"}
             </Button>
             <Button variant="outline" onClick={loadLogs} disabled={loading} className="bg-white">
               <RefreshCw className={`h-4 w-4 mr-2 ${loading ? 'animate-spin' : ''}`} />
@@ -323,6 +358,62 @@ export default function AdminLogs() {
 
         {activeView === "requests" && (
           <>
+        <Card className="border-slate-200 shadow-sm">
+          <CardContent className="p-4">
+            <div className="flex flex-col lg:flex-row lg:items-end gap-3">
+              <div className="flex-1">
+                <div className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Período da observabilidade</div>
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    ["7", "7 dias"],
+                    ["15", "15 dias"],
+                    ["30", "1 mês"],
+                    ["custom", "Personalizado"],
+                  ].map(([value, label]) => (
+                    <Button
+                      key={value}
+                      size="sm"
+                      variant={periodFilter === value ? "default" : "outline"}
+                      onClick={() => setPeriodFilter(value as "7" | "15" | "30" | "custom")}
+                      className={periodFilter === value ? "bg-[#124675] hover:bg-[#0d3458]" : "bg-white"}
+                    >
+                      {label}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+              {periodFilter === "custom" && (
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <label className="text-xs font-semibold text-slate-500">
+                    De
+                    <Input
+                      type="date"
+                      value={customStart}
+                      max={customEnd}
+                      onChange={(event) => setCustomStart(event.target.value)}
+                      className="mt-1 bg-white"
+                    />
+                  </label>
+                  <label className="text-xs font-semibold text-slate-500">
+                    Até
+                    <Input
+                      type="date"
+                      value={customEnd}
+                      min={customStart}
+                      onChange={(event) => setCustomEnd(event.target.value)}
+                      className="mt-1 bg-white"
+                    />
+                  </label>
+                </div>
+              )}
+              <div className="text-xs text-slate-500 lg:text-right">
+                <div className="font-bold text-slate-700">{selectedRange.label}</div>
+                <div>{selectedRange.since.toLocaleDateString("pt-BR")} até {selectedRange.until.toLocaleDateString("pt-BR")}</div>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
         <div className="pt-2">
           <div className="text-sm font-bold text-slate-800 flex items-center gap-2">
             <Activity className="h-4 w-4 text-[#124675]" /> Aplicação · Requests e integrações
@@ -331,7 +422,7 @@ export default function AdminLogs() {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
-          <MetricCard title="Requests" value={stats.total.toLocaleString('pt-BR')} icon={Activity} subtitle="últimos registros" />
+          <MetricCard title="Requests" value={stats.total.toLocaleString('pt-BR')} icon={Activity} subtitle={selectedRange.label.toLowerCase()} />
           <MetricCard title="Taxa de sucesso" value={`${stats.successRate.toFixed(1)}%`} icon={CheckCircle2} subtitle="HTTP abaixo de 400" good={stats.successRate >= 98} />
           <MetricCard title="Erros" value={stats.errors.toLocaleString('pt-BR')} icon={XCircle} subtitle="HTTP 4xx + 5xx" danger={stats.errors > 0} />
           <MetricCard title="Rate limit" value={stats.rate429.toLocaleString('pt-BR')} icon={TriangleAlert} subtitle="respostas HTTP 429" danger={stats.rate429 > 0} />
