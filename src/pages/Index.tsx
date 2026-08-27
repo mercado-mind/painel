@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { useNavigate, useSearchParams, useLocation } from "react-router-dom";
 import { Button } from "@/components/ui/button";
-import { CheckCircle, LogOut, RefreshCw, Loader2, Plus, Zap, Search, CheckCircle2, Trash2, Copy, Trash, Download } from "lucide-react";
+import { CheckCircle, LogOut, RefreshCw, Loader2, Plus, Zap, Search, CheckCircle2, Trash2, Copy, Trash } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { AnunciosPromocoes } from "@/components/AnunciosPromocoes";
@@ -44,7 +44,6 @@ const Index = () => {
     const [createAdDialogOpen, setCreateAdDialogOpen] = useState(false);
     const [itemToDuplicateId, setItemToDuplicateId] = useState<string | null>(null);
     const [isActionLoading, setIsActionLoading] = useState(false);
-    const [isExporting, setIsExporting] = useState(false);
 
     // States for Drafts flow
     const [draftsDialogOpen, setDraftsDialogOpen] = useState(false);
@@ -186,96 +185,6 @@ const Index = () => {
         }
     };
 
-    const handleExportListings = async () => {
-        if (!selectedOwnerId) {
-            toast({ title: "Atenção", description: "Selecione uma conta no menu lateral.", variant: "destructive" });
-            return;
-        }
-
-        const accountListings = (listingsData?.items || []).filter((item: any) =>
-            !selectedMLUserId || !item.ml_user_id || item.ml_user_id === selectedMLUserId
-        );
-
-        if (accountListings.length === 0) {
-            toast({ title: "Nenhum anúncio", description: "Não há anúncios disponíveis para exportar nesta conta." });
-            return;
-        }
-
-        setIsExporting(true);
-        try {
-            const XLSX = await import("xlsx");
-            const statusLabels: Record<string, string> = {
-                active: "Ativo",
-                paused: "Pausado",
-                closed: "Encerrado",
-                under_review: "Em revisão",
-                inactive: "Inativo",
-            };
-
-            const rows = accountListings.map((item: any) => {
-                const pricing = listingsData?.pricing?.[item.id] || {};
-                const totalCosts =
-                    Number(pricing.cost_price || 0) +
-                    Number(pricing.extra_cost || 0) +
-                    Number(pricing.ml_fee || 0) +
-                    Number(pricing.tax_amount || 0) +
-                    Number(pricing.shipping_cost || 0);
-
-                return {
-                    MLB: item.id || "",
-                    Título: item.title || "",
-                    SKU: item.sku || "",
-                    Status: statusLabels[item.status] || item.status || "",
-                    "Anúncio de catálogo": item.catalog_listing ? "Sim" : "Não",
-                    "Preço atual (R$)": Number(item.price || 0),
-                    "Preço original (R$)": item.original_price != null ? Number(item.original_price) : "",
-                    "Preço final calculado (R$)": pricing.final_price != null ? Number(pricing.final_price) : "",
-                    "Custo do produto (R$)": pricing.cost_price != null ? Number(pricing.cost_price) : "",
-                    "Custo extra (R$)": pricing.extra_cost != null ? Number(pricing.extra_cost) : "",
-                    "Taxa Mercado Livre (R$)": pricing.ml_fee != null ? Number(pricing.ml_fee) : "",
-                    "Imposto (R$)": pricing.tax_amount != null ? Number(pricing.tax_amount) : "",
-                    "Frete (R$)": pricing.shipping_cost != null ? Number(pricing.shipping_cost) : "",
-                    "Custos totais (R$)": Object.keys(pricing).length ? totalCosts : "",
-                    "Lucro (R$)": pricing.profit != null ? Number(pricing.profit) : "",
-                    "Margem de contribuição (%)": pricing.profit_margin != null ? Number(pricing.profit_margin) : "",
-                    "Data de criação": item.date_created ? new Date(item.date_created).toLocaleString("pt-BR") : "",
-                    "Link do anúncio": item.permalink || "",
-                    "Link da imagem": item.thumbnail || "",
-                };
-            });
-
-            const worksheet = XLSX.utils.json_to_sheet(rows);
-            worksheet["!cols"] = Object.keys(rows[0]).map((column) => ({
-                wch: Math.min(
-                    60,
-                    Math.max(column.length + 2, ...rows.map((row: any) => String(row[column] ?? "").length + 2))
-                ),
-            }));
-            worksheet["!autofilter"] = { ref: worksheet["!ref"] || ("A1:S" + (rows.length + 1)) };
-
-            const workbook = XLSX.utils.book_new();
-            XLSX.utils.book_append_sheet(workbook, worksheet, "Meus anúncios");
-
-            const accountLabel = String(selectedMLUserId || selectedOwnerId).replace(/[^a-zA-Z0-9_-]/g, "-");
-            const dateLabel = new Date().toISOString().slice(0, 10);
-            XLSX.writeFile(workbook, `meus-anuncios-${accountLabel}-${dateLabel}.xlsx`);
-
-            toast({
-                title: "Exportação concluída",
-                description: `${rows.length} anúncio(s) exportado(s) com sucesso.`,
-            });
-        } catch (error: any) {
-            console.error("Erro ao exportar anúncios:", error);
-            toast({
-                title: "Erro na exportação",
-                description: error?.message || "Não foi possível gerar a planilha.",
-                variant: "destructive",
-            });
-        } finally {
-            setIsExporting(false);
-        }
-    };
-
     const handleOpenCreateAd = () => {
         if (!selectedOwnerId) {
             toast({ title: "Atenção", description: "Selecione uma conta no menu lateral.", variant: "destructive" });
@@ -357,17 +266,6 @@ const Index = () => {
                                 </Button>
                             )}
 
-
-                            <Button
-                                variant="outline"
-                                size="sm"
-                                className="h-9 rounded-xl font-bold bg-white border-slate-200 text-slate-600 hover:bg-slate-50 transition-all gap-2"
-                                onClick={handleExportListings}
-                                disabled={isExporting || loading || !selectedOwnerId}
-                            >
-                                {isExporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-                                {isExporting ? "Exportando..." : "Exportar anúncios"}
-                            </Button>
 
                             <Button
                                 variant="outline"
