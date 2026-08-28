@@ -10,6 +10,13 @@ type RequestContext = {
     user_id?: string | null;
     route?: string;
     method?: string;
+    operation_id?: string | null;
+    operation_type?: string | null;
+    execution_class?: string | null;
+    priority?: string | null;
+    estimated_requests?: number | null;
+    estimated_duration_ms?: number | null;
+    actual_requests?: number;
 };
 
 const requestStorage = new AsyncLocalStorage<RequestContext>();
@@ -41,6 +48,13 @@ export function enrichObservabilityContext(values: Partial<RequestContext>) {
     const store = requestStorage.getStore();
     if (!store) return;
     Object.assign(store, values);
+}
+
+export function incrementOperationRequestCount(): number | undefined {
+    const store = requestStorage.getStore();
+    if (!store?.operation_id) return undefined;
+    store.actual_requests = (store.actual_requests || 0) + 1;
+    return store.actual_requests;
 }
 
 function stripQuery(url: string): string {
@@ -166,6 +180,13 @@ async function persistOutbound(config: any, statusCode: number | null, durationM
             owner_id: current?.owner_id || null,
             user_id: current?.user_id || null,
             source_route: current?.route || null,
+            operation_id: current?.operation_id || null,
+            operation_type: current?.operation_type || null,
+            execution_class: current?.execution_class || null,
+            priority: current?.priority || null,
+            estimated_requests: current?.estimated_requests ?? null,
+            estimated_duration_ms: current?.estimated_duration_ms ?? null,
+            actual_requests: current?.actual_requests ?? null,
             error_code: error?.code || error?.response?.data?.error || error?.response?.data?.error_code || null,
             error_message: error?.response?.data?.message || error?.response?.data?.description || error?.message || null,
             response_excerpt: error ? safeErrorPayload(error) : undefined,
@@ -179,6 +200,11 @@ export function attachAxiosObservability(client: AxiosInstance | typeof axios, p
     attachedClients.add(client as object);
 
     client.interceptors.request.use((config: any) => {
+        const rawUrl = resolveUrl(config);
+        const provider = providerOverride || inferProvider(rawUrl);
+        if (provider === 'mercadolivre') {
+            incrementOperationRequestCount();
+        }
         config.__observability = {
             startedAt: Date.now(),
         };
@@ -252,6 +278,13 @@ export function observabilityMiddleware(req: Request, res: Response, next: NextF
                     request_id: requestId,
                     owner_id: context.owner_id || null,
                     user_id: context.user_id || null,
+                    operation_id: context.operation_id || null,
+                    operation_type: context.operation_type || null,
+                    execution_class: context.execution_class || null,
+                    priority: context.priority || null,
+                    estimated_requests: context.estimated_requests ?? null,
+                    estimated_duration_ms: context.estimated_duration_ms ?? null,
+                    actual_requests: context.actual_requests ?? null,
                 }
             );
         });

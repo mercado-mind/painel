@@ -1,6 +1,7 @@
 import { Response } from 'express';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
 import { supabase } from '../config/supabase';
+import { getOperationReport } from '../ml/telemetry/operationReport';
 
 export class LogsController {
     private async canViewLogs(userId: string): Promise<boolean> {
@@ -11,6 +12,62 @@ export class LogsController {
             .single();
 
         return !!data && ['admin', 'funcionario'].includes(data.role);
+    }
+
+    // GET /api/logs/operations
+    async getOperationReport(req: AuthenticatedRequest, res: Response) {
+        try {
+            const user = req.user;
+            if (!user) return res.status(401).json({ error: 'Unauthorized' });
+            if (!(await this.canViewLogs(user.id))) {
+                return res.status(403).json({ error: 'Forbidden: Admin or Funcionário role required' });
+            }
+
+            const now = new Date();
+            const defaultSince = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+            const parsedSince = new Date(String(req.query.since || defaultSince.toISOString()));
+            const parsedUntil = new Date(String(req.query.until || now.toISOString()));
+
+            if (
+                Number.isNaN(parsedSince.getTime()) ||
+                Number.isNaN(parsedUntil.getTime()) ||
+                parsedSince > parsedUntil
+            ) {
+                return res.status(400).json({ error: 'Intervalo since/until inválido.' });
+            }
+
+            const maximumRangeMs = 31 * 24 * 60 * 60 * 1000;
+            if (parsedUntil.getTime() - parsedSince.getTime() > maximumRangeMs) {
+                return res.status(400).json({ error: 'O período máximo do relatório é de 31 dias.' });
+            }
+
+            const requestedLimit = Number(req.query.limit || 200);
+            const runLimit = Number.isFinite(requestedLimit)
+                ? Math.min(Math.max(Math.floor(requestedLimit), 1), 1_000)
+                : 200;
+
+            const report = await getOperationReport({
+                since: parsedSince.toISOString(),
+                until: parsedUntil.toISOString(),
+                operationType: String(req.query.operation_type || '').trim() || undefined,
+                ownerId: String(req.query.owner_id || '').trim() || undefined,
+                runLimit,
+            });
+
+            return res.json({
+                filters: {
+                    since: parsedSince.toISOString(),
+                    until: parsedUntil.toISOString(),
+                    operation_type: String(req.query.operation_type || '').trim() || null,
+                    owner_id: String(req.query.owner_id || '').trim() || null,
+                    limit: runLimit,
+                },
+                ...report,
+            });
+        } catch (error: any) {
+            console.error('Error generating operation report:', error?.message || error);
+            return res.status(500).json({ error: error?.message || 'Erro ao gerar relatório de operações.' });
+        }
     }
 
     // GET /api/logs

@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+    getOperationDefinition,
+    operationCatalog,
+} from '../src/ml/operations/catalog';
+import { operationTypes } from '../src/ml/operations/types';
+import { getOperationEstimator } from '../src/ml/operations/estimators';
+
+test('catalog defines every declared operation exactly once', () => {
+    assert.equal(operationCatalog.size, operationTypes.length);
+    for (const operationType of operationTypes) {
+        assert.equal(getOperationDefinition(operationType).type, operationType);
+    }
+});
+
+test('DB-first reads are hard-local operations', () => {
+    for (const operationType of [
+        'LISTINGS_READ',
+        'PRICING_READ',
+        'ACCOUNTS_READ',
+        'METRICS_READ',
+        'SYNC_STATUS',
+        'HEALTH_CACHE_READ',
+    ] as const) {
+        const definition = getOperationDefinition(operationType);
+        assert.equal(definition.defaultExecutionClass, 'LOCAL');
+        assert.equal(definition.hardExecutionClass, 'LOCAL');
+    }
+});
+
+test('heavy operations cannot be executed directly', () => {
+    for (const operationType of [
+        'LISTINGS_SYNC',
+        'PRICING_BULK',
+        'PRICING_IMPORT',
+        'PRICING_RECALCULATE_ALL',
+        'ROBOT_GENERAL_SCAN',
+        'ROBOT_PERFORMANCE_SCAN',
+        'HEALTH_REFRESH',
+    ] as const) {
+        const definition = getOperationDefinition(operationType);
+        assert.equal(definition.defaultExecutionClass, 'BACKGROUND_HEAVY');
+        assert.equal(definition.hardExecutionClass, 'BACKGROUND_HEAVY');
+        assert.equal(definition.requiresImmediateResponse, false);
+    }
+});
+
+test('interactive writes retain P1 direct policy', () => {
+    for (const operationType of ['ITEM_EDIT', 'PRICE_UPDATE'] as const) {
+        const definition = getOperationDefinition(operationType);
+        assert.equal(definition.priority, 'P1');
+        assert.equal(definition.defaultExecutionClass, 'DIRECT');
+        assert.equal(definition.requiresImmediateResponse, true);
+    }
+});
+
+test('price update estimator describes the current four-request flow', () => {
+    const estimate = getOperationEstimator('PRICE_UPDATE')!({});
+    assert.equal(estimate.items, 1);
+    assert.equal(estimate.estimatedRequests.total, 4);
+    assert.deepEqual(estimate.estimatedRequests.byEndpoint, {
+        item_details: 1,
+        listing_prices: 1,
+        shipping_options: 1,
+        item_update: 1,
+    });
+});
+
+test('listings sync estimator scales details and prices by item count', () => {
+    const estimate = getOperationEstimator('LISTINGS_SYNC')!({ expectedItems: 650 });
+    assert.equal(estimate.items, 650);
+    assert.equal(estimate.estimatedRequests.byEndpoint.item_details_multiget, 33);
+    assert.equal(estimate.estimatedRequests.byEndpoint.item_prices, 650);
+    assert.equal(estimate.estimatedRequests.total, 690);
+});
+
+test('metrics estimator exposes Billing cost and its minimum duration', () => {
+    const estimate = getOperationEstimator('METRICS_REFRESH')!({
+        dateFrom: '2026-08-01',
+        dateTo: '2026-08-15',
+    });
+    assert.equal(estimate.items, 15);
+    assert.equal(estimate.estimatedRequests.byEndpoint.billing, 5);
+    assert.equal(estimate.estimatedDurationMs, 120_000);
+    assert.ok(estimate.confidence < 0.5);
+});

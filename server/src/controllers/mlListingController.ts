@@ -4,6 +4,7 @@ import { MLTokenService } from "../services/mlTokenService";
 import { MLListingService } from "../services/mlListingService";
 import { supabase } from "../config/supabase";
 import axios from "axios";
+import { runOperationShadow } from "../ml/telemetry/operationShadow";
 
 export class MLListingController {
 
@@ -32,7 +33,11 @@ export class MLListingController {
             // Se não houver itens, o frontend decidirá mostrar o botão de primeira sincronização
             if (forceSync) {
                 // Sincronização forçada solicitada
-                await MLListingService.syncListings(userId, targetOwnerId);
+                await runOperationShadow(
+                    'LISTINGS_SYNC',
+                    { expectedItems: items.length },
+                    () => MLListingService.syncListings(userId, targetOwnerId),
+                );
                 items = await MLListingService.getListingsFromDb(targetOwnerId);
             }
 
@@ -238,7 +243,11 @@ export class MLListingController {
             if (updates.price !== undefined) {
                 // Iniciando atualização de preço
                 const { MLPriceService } = await import("../services/mlPriceService.js");
-                const result = await MLPriceService.updateListingPrice(userId, owner_id, itemId, updates.price);
+                const result = await runOperationShadow(
+                    'PRICE_UPDATE',
+                    { items: 1 },
+                    () => MLPriceService.updateListingPrice(userId, owner_id, itemId, updates.price),
+                );
                 return res.json({ success: true, item: result });
             }
 

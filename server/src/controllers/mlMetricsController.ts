@@ -2,6 +2,7 @@ import { Response } from "express";
 import { AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { MLTokenService } from "../services/mlTokenService";
 import { MLMetricsService } from "../services/mlMetricsService";
+import { runOperationShadow } from "../ml/telemetry/operationShadow";
 
 export class MLMetricsController {
 
@@ -58,11 +59,15 @@ export class MLMetricsController {
             const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken(req.user!.id, targetId);
 
             // 2. Buscar Métricas
-            const metrics = await MLMetricsService.getMetrics(
-                accessToken,
-                mlUserId,
-                date_from as string,
-                date_to as string
+            const metrics = await runOperationShadow(
+                'METRICS_REFRESH',
+                { dateFrom: date_from, dateTo: date_to },
+                () => MLMetricsService.getMetrics(
+                    accessToken,
+                    mlUserId,
+                    date_from as string,
+                    date_to as string
+                ),
             );
 
             return res.json(metrics);

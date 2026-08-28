@@ -8,7 +8,8 @@
         "dev": "tsx watch src/index.ts",
         "worker": "tsx src/worker.ts",
         "dispatcher": "tsx src/dispatcher.ts",
-        "build": "tsc"
+        "build": "tsc",
+        "test:operations": "tsx --test tests/operationCatalog.test.ts tests/operationReport.test.ts"
     },
     "dependencies": {
         "@supabase/supabase-js": "^2.39.0",

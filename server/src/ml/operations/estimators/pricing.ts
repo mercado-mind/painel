@@ -1,0 +1,15 @@
+import { OperationEstimator } from '../types';
+import { createEstimate } from './common';
+
+export const estimatePriceUpdate: OperationEstimator = () => createEstimate(
+    1,
+    {
+        item_details: 1,
+        listing_prices: 1,
+        shipping_options: 1,
+        item_update: 1,
+    },
+    3_000,
+    0.85,
+);
+
