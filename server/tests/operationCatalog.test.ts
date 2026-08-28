@@ -67,6 +67,16 @@ test('price update estimator describes the current four-request flow', () => {
     });
 });
 
+test('price calculate estimator describes its three-request flow', () => {
+    const estimate = getOperationEstimator('PRICE_CALCULATE')!({ hasPromotion: true });
+    assert.equal(estimate.estimatedRequests.total, 3);
+    assert.deepEqual(estimate.estimatedRequests.byEndpoint, {
+        item_details: 1,
+        listing_prices: 1,
+        shipping_options: 1,
+    });
+});
+
 test('listings sync estimator scales details and prices by item count', () => {
     const estimate = getOperationEstimator('LISTINGS_SYNC')!({ expectedItems: 650 });
     assert.equal(estimate.items, 650);

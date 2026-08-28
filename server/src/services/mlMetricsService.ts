@@ -68,6 +68,13 @@ export interface MLMetricsData {
 export class MLMetricsService {
     private static BASE_URL = "https://api.mercadolibre.com";
 
+    private static async mlGet(url: string, config?: any): Promise<any> {
+        return MLGateway.scheduleGlobal((decision) => axios.get(url, {
+            ...config,
+            __gateway: decision,
+        }));
+    }
+
     static async getMetrics(accessToken: string, mlUserId: string, dateFrom: string, dateTo: string): Promise<MLMetricsData> {
         console.log(`[MLMetricsService] Fetching metrics from ${dateFrom} to ${dateTo}`);
 
@@ -143,7 +150,7 @@ export class MLMetricsService {
 
         try {
             while (hasMore && allAds.length < 1000) { // Segurança para não entrar em loop infinito
-                const response = await axios.get(url, {
+                const response = await this.mlGet(url, {
                     headers: {
                         'Authorization': `Bearer ${accessToken}`,
                         'api-version': '2',
@@ -346,7 +353,7 @@ export class MLMetricsService {
                 }
             };
 
-            const firstResponse = await axios.get(url, {
+            const firstResponse = await this.mlGet(url, {
                 ...commonConfig,
                 params: { ...commonConfig.params, offset: 0 }
             });
@@ -366,7 +373,7 @@ export class MLMetricsService {
             for (let i = 0; i < offsets.length; i += concurrency) {
                 const chunk = offsets.slice(i, i + concurrency);
                 const responses = await Promise.all(
-                    chunk.map((offset) => axios.get(url, {
+                    chunk.map((offset) => this.mlGet(url, {
                         ...commonConfig,
                         params: { ...commonConfig.params, offset }
                     }))
@@ -587,7 +594,7 @@ export class MLMetricsService {
 
             for (let attempt = 0; attempt < 2; attempt++) {
                 try {
-                    response = await MLGateway.scheduleBilling(() =>
+                    response = await MLGateway.scheduleBilling((decision) =>
                         axios.get(endpoint, {
                             headers: {
                                 'Authorization': `Bearer ${accessToken}`,
@@ -598,8 +605,9 @@ export class MLMetricsService {
                                 order_ids: batch.join(','),
                                 seller_id: mlUserId
                             },
-                            timeout: 5000
-                        })
+                            timeout: 5000,
+                            __gateway: decision,
+                        } as any)
                     );
                     break;
                 } catch (error: any) {
@@ -766,13 +774,17 @@ export class MLMetricsService {
             paymentId: string,
             provider: PaymentProvider
         ) => {
-            const response = await axios.get(provider.buildUrl(paymentId), {
+            const url = provider.buildUrl(paymentId);
+            const config = {
                 headers: {
                     'Authorization': `Bearer ${accessToken}`,
                     'Accept': 'application/json'
                 },
                 timeout: 10000
-            });
+            };
+            const response = provider.name === 'mercadolibre_collections'
+                ? await this.mlGet(url, config)
+                : await axios.get(url, config);
 
             return parsePayment(response.data);
         };
@@ -889,7 +901,7 @@ export class MLMetricsService {
             const results = await Promise.all(
                 chunk.map(async (shipmentId) => {
                     try {
-                        const response = await axios.get(
+                        const response = await this.mlGet(
                             `${this.BASE_URL}/shipments/${shipmentId}/costs`,
                             {
                                 headers: {
@@ -924,7 +936,7 @@ export class MLMetricsService {
     private static async getVisitsSummary(accessToken: string, mlUserId: string, dateFrom: string, dateTo: string): Promise<number> {
         try {
             const url = `${this.BASE_URL}/users/${mlUserId}/items_visits`;
-            const response = await axios.get(url, {
+            const response = await this.mlGet(url, {
                 headers: {
                     'Authorization': `Bearer ${accessToken}`,
                     'Accept': 'application/json'
@@ -951,7 +963,7 @@ export class MLMetricsService {
     private static async getAdvertiserInfo(accessToken: string): Promise<{ advertiser_id: string, site_id: string } | null> {
         try {
             const url = `${this.BASE_URL}/advertising/advertisers?product_id=PADS`;
-            const response = await axios.get(url, {
+            const response = await this.mlGet(url, {
                 headers: {
                     'Authorization': `Bearer ${accessToken}`,
                     'api-version': '2'
@@ -978,7 +990,7 @@ export class MLMetricsService {
 
         console.log(`[MLMetricsService] Requesting campaigns search: ${url} for ${dateFrom} - ${dateTo}`);
 
-        const response = await axios.get(url, {
+        const response = await this.mlGet(url, {
             headers: {
                 'Authorization': `Bearer ${accessToken}`,
                 'api-version': '2',
@@ -1001,7 +1013,7 @@ export class MLMetricsService {
         const metrics = "clicks,prints,ctr,cost,cpc,acos,organic_units_quantity,organic_units_amount,organic_items_quantity,direct_items_quantity,indirect_items_quantity,advertising_items_quantity,cvr,roas,sov,direct_units_quantity,indirect_units_quantity,units_quantity,direct_amount,indirect_amount,total_amount";
         const url = `${this.BASE_URL}/advertising/${siteId}/advertisers/${advertiserId}/product_ads/campaigns/search`;
 
-        const response = await axios.get(url, {
+        const response = await this.mlGet(url, {
             headers: {
                 'Authorization': `Bearer ${accessToken}`,
                 'api-version': '2',

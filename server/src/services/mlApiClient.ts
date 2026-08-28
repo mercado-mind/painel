@@ -10,7 +10,7 @@ import { MLGateway } from '../ml/gateway/mlGateway';
 // Estamos configurando para respeitar um limite seguro do ML (ex: max 3 requests/seg)
 const limiter = new Bottleneck({
     maxConcurrent: 3, // Máximo de 3 requisições simultâneas
-    minTime: 333      // Tempo mínimo entre cada requisição (1000ms / 3 = 333ms)
+    minTime: 0        // Espaçamento agora é coordenado globalmente pelo Gateway
 });
 
 // Tratamento de Eventos do Bottleneck para Log
@@ -59,27 +59,39 @@ export const MLApiClient = {
      * Faz um requisição GET "estrangulada" (throttled) via Bottleneck.
      */
     get: async (url: string, config?: any) => {
-        return MLGateway.scheduleGlobal(() => limiter.schedule(() => mlClient.get(url, config)));
+        return MLGateway.scheduleGlobal((decision) => limiter.schedule(() => mlClient.get(url, {
+            ...config,
+            __gateway: decision,
+        })));
     },
 
     /**
      * Faz um requisição POST "estrangulada" (throttled) via Bottleneck.
      */
     post: async (url: string, data?: any, config?: any) => {
-        return MLGateway.scheduleGlobal(() => limiter.schedule(() => mlClient.post(url, data, config)));
+        return MLGateway.scheduleGlobal((decision) => limiter.schedule(() => mlClient.post(url, data, {
+            ...config,
+            __gateway: decision,
+        })));
     },
 
     /**
      * Faz um requisição PUT "estrangulada" (throttled) via Bottleneck.
      */
     put: async (url: string, data?: any, config?: any) => {
-        return MLGateway.scheduleGlobal(() => limiter.schedule(() => mlClient.put(url, data, config)));
+        return MLGateway.scheduleGlobal((decision) => limiter.schedule(() => mlClient.put(url, data, {
+            ...config,
+            __gateway: decision,
+        })));
     },
 
     /**
      * Faz um requisição DELETE "estrangulada" (throttled) via Bottleneck.
      */
     delete: async (url: string, config?: any) => {
-        return MLGateway.scheduleGlobal(() => limiter.schedule(() => mlClient.delete(url, config)));
+        return MLGateway.scheduleGlobal((decision) => limiter.schedule(() => mlClient.delete(url, {
+            ...config,
+            __gateway: decision,
+        })));
     }
 };

@@ -1,6 +1,6 @@
 import { redis } from "../../config/redis";
 import { LockLease, LockService } from "../../utils/lock";
-import { recordGatewayDecision } from "../../utils/observability";
+import { getObservabilityContext, recordGatewayDecision } from "../../utils/observability";
 
 const wait = (milliseconds: number) =>
     new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -31,18 +31,65 @@ export class MLGatewayError extends Error {
     }
 }
 
+export type MLGatewayDecision = {
+    bucket: "global" | "billing";
+    waitMs: number;
+    cooldownApplied: boolean;
+    priority: string;
+    lane: string;
+};
+
+type GatewayLane = { priority: string; name: string; rank: number };
+
+function currentLane(): GatewayLane {
+    const context = getObservabilityContext();
+    const priority = context?.priority || "P2";
+    const executionClass = context?.execution_class || "DIRECT";
+    if (priority === "P1") return { priority, name: "p1", rank: 0 };
+    if (priority === "P2" && executionClass === "DIRECT") return { priority, name: "p2_interactive", rank: 1 };
+    if (priority === "P2") return { priority, name: "p2_background", rank: 2 };
+    if (priority === "P3") return { priority, name: "p3", rank: 3 };
+    return { priority, name: "p4", rank: 4 };
+}
+
+async function leavePendingLane(key: string, field: string): Promise<void> {
+    await redis.eval(`
+        local value = redis.call('hincrby', KEYS[1], ARGV[1], -1)
+        if value <= 0 then redis.call('hdel', KEYS[1], ARGV[1]) end
+        return value
+    `, 1, key, field);
+}
+
+async function hasHigherPriority(key: string, rank: number): Promise<boolean> {
+    const pending = await redis.hgetall(key);
+    return Object.entries(pending).some(([field, count]) =>
+        Number(count) > 0 && Number(field.split(":", 1)[0]) < rank
+    );
+}
+
 /** Gateway ML com orçamento global e política especializada de Billing. */
 export class MLGateway {
     /** Reserva global de início de request: aproximadamente 3 req/s por Client ID. */
-    static async scheduleGlobal<T>(work: () => Promise<T>): Promise<T> {
+    static async scheduleGlobal<T>(work: (decision: MLGatewayDecision) => Promise<T>): Promise<T> {
         const minIntervalMs = positiveInteger(process.env.ML_GLOBAL_MIN_INTERVAL_MS, 333);
         const maxWaitMs = positiveInteger(process.env.ML_GLOBAL_MAX_WAIT_MS, 15_000);
         const startedAt = Date.now();
         const nextKey = "ml:gateway:global:next_at";
         const cooldownKey = "ml:gateway:global:cooldown_until";
+        const pendingKey = "ml:gateway:global:pending";
+        const lane = currentLane();
+        const laneField = `${lane.rank}:${lane.name}`;
+        let pendingRegistered = false;
 
         try {
+            await redis.hincrby(pendingKey, laneField, 1);
+            await redis.expire(pendingKey, 60);
+            pendingRegistered = true;
             while (Date.now() - startedAt < maxWaitMs) {
+                if (await hasHigherPriority(pendingKey, lane.rank)) {
+                    await wait(50);
+                    continue;
+                }
                 const [nextRaw, cooldownRaw] = await redis.mget(nextKey, cooldownKey);
                 const now = Date.now();
                 const availableAt = Math.max(Number(nextRaw || 0), Number(cooldownRaw || 0));
@@ -63,6 +110,7 @@ export class MLGateway {
                 }
 
                 try {
+                    if (await hasHigherPriority(pendingKey, lane.rank)) continue;
                     const [lockedNextRaw, lockedCooldownRaw] = await redis.mget(nextKey, cooldownKey);
                     const lockedNow = Date.now();
                     const lockedAvailableAt = Math.max(Number(lockedNextRaw || 0), Number(lockedCooldownRaw || 0));
@@ -72,14 +120,24 @@ export class MLGateway {
                     await LockService.releaseLease(lease).catch(() => false);
                 }
 
-                recordGatewayDecision({ bucket: "global", waitMs: Date.now() - startedAt });
+                const decision: MLGatewayDecision = {
+                    bucket: "global",
+                    waitMs: Date.now() - startedAt,
+                    cooldownApplied: false,
+                    priority: lane.priority,
+                    lane: lane.name,
+                };
+                recordGatewayDecision(decision);
                 try {
-                    return await work();
+                    return await work(decision);
                 } catch (error: any) {
                     if (error?.response?.status === 429) {
                         const cooldown = retryAfterMs(error);
                         await redis.set(cooldownKey, String(Date.now() + cooldown), "PX", Math.max(cooldown, 1));
-                        recordGatewayDecision({ bucket: "global", waitMs: Date.now() - startedAt, cooldownApplied: true });
+                        recordGatewayDecision({
+                            bucket: "global", waitMs: Date.now() - startedAt, cooldownApplied: true,
+                            priority: lane.priority, lane: lane.name,
+                        });
                     }
                     throw error;
                 }
@@ -91,16 +149,19 @@ export class MLGateway {
                 "Gateway distribuído indisponível; chamada ao Mercado Livre bloqueada por segurança.",
                 "ML_GATEWAY_UNAVAILABLE",
             );
+        } finally {
+            if (pendingRegistered) await leavePendingLane(pendingKey, laneField).catch(() => undefined);
         }
     }
 
-    static async scheduleBilling<T>(work: () => Promise<T>): Promise<T> {
+    static async scheduleBilling<T>(work: (decision: MLGatewayDecision) => Promise<T>): Promise<T> {
         const minIntervalMs = positiveInteger(process.env.ML_BILLING_MIN_INTERVAL_MS, 15_000);
         const maxWaitMs = positiveInteger(process.env.ML_BILLING_MAX_WAIT_MS, 4_500);
         const startedAt = Date.now();
         const nextKey = "ml:gateway:billing:next_at";
         const cooldownKey = "ml:gateway:billing:cooldown_until";
         let lease: LockLease | null = null;
+        const lane = currentLane();
 
         try {
             while (Date.now() - startedAt < maxWaitMs) {
@@ -147,9 +208,16 @@ export class MLGateway {
                     Math.max(minIntervalMs * 2, 60_000),
                 );
 
-                recordGatewayDecision({ bucket: "billing", waitMs: Date.now() - startedAt });
+                const decision: MLGatewayDecision = {
+                    bucket: "billing",
+                    waitMs: Date.now() - startedAt,
+                    cooldownApplied: false,
+                    priority: lane.priority,
+                    lane: lane.name,
+                };
+                recordGatewayDecision(decision);
                 try {
-                    return await work();
+                    return await work(decision);
                 } catch (error: any) {
                     if (error?.response?.status === 429) {
                         const cooldownUntil = Date.now() + retryAfterMs(error);
@@ -163,6 +231,8 @@ export class MLGateway {
                             bucket: "billing",
                             waitMs: Date.now() - startedAt,
                             cooldownApplied: true,
+                            priority: lane.priority,
+                            lane: lane.name,
                         });
                     }
                     throw error;

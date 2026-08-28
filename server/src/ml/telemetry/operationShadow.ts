@@ -45,6 +45,7 @@ export async function runOperationShadow<T>(
         estimated_requests_by_endpoint: estimate.estimatedRequests.byEndpoint,
         estimated_duration_ms: estimate.estimatedDurationMs,
         estimate_confidence: estimate.confidence,
+        estimate_input: input,
         started_at: startedAtIso,
         shadow_mode: true,
     });
@@ -74,6 +75,7 @@ export async function runOperationShadow<T>(
                 estimated_duration_ms: estimate.estimatedDurationMs,
                 actual_duration_ms: Math.max(0, completedAt - startedAt),
                 estimate_confidence: estimate.confidence,
+                estimate_input: input,
                 started_at: startedAtIso,
                 completed_at: new Date(completedAt).toISOString(),
                 shadow_mode: true,

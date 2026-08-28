@@ -20,6 +20,8 @@ type RequestContext = {
     gateway_bucket?: string | null;
     gateway_wait_ms?: number | null;
     gateway_cooldown_applied?: boolean;
+    gateway_priority?: string | null;
+    gateway_lane?: string | null;
 };
 
 const requestStorage = new AsyncLocalStorage<RequestContext>();
@@ -64,11 +66,15 @@ export function recordGatewayDecision(values: {
     bucket: string;
     waitMs: number;
     cooldownApplied?: boolean;
+    priority?: string;
+    lane?: string;
 }) {
     enrichObservabilityContext({
         gateway_bucket: values.bucket,
         gateway_wait_ms: values.waitMs,
         gateway_cooldown_applied: values.cooldownApplied || false,
+        gateway_priority: values.priority || null,
+        gateway_lane: values.lane || null,
     });
 }
 
@@ -205,6 +211,8 @@ async function persistOutbound(config: any, statusCode: number | null, durationM
             gateway_bucket: config?.__observability?.gateway_bucket || current?.gateway_bucket || null,
             gateway_wait_ms: config?.__observability?.gateway_wait_ms ?? current?.gateway_wait_ms ?? null,
             gateway_cooldown_applied: config?.__observability?.gateway_cooldown_applied ?? current?.gateway_cooldown_applied ?? false,
+            gateway_priority: config?.__observability?.gateway_priority || current?.gateway_priority || null,
+            gateway_lane: config?.__observability?.gateway_lane || current?.gateway_lane || null,
             error_code: error?.code || error?.response?.data?.error || error?.response?.data?.error_code || null,
             error_message: error?.response?.data?.message || error?.response?.data?.description || error?.message || null,
             response_excerpt: error ? safeErrorPayload(error) : undefined,
@@ -225,9 +233,11 @@ export function attachAxiosObservability(client: AxiosInstance | typeof axios, p
         }
         config.__observability = {
             startedAt: Date.now(),
-            gateway_bucket: getObservabilityContext()?.gateway_bucket || null,
-            gateway_wait_ms: getObservabilityContext()?.gateway_wait_ms ?? null,
-            gateway_cooldown_applied: getObservabilityContext()?.gateway_cooldown_applied ?? false,
+            gateway_bucket: config?.__gateway?.bucket || getObservabilityContext()?.gateway_bucket || null,
+            gateway_wait_ms: config?.__gateway?.waitMs ?? getObservabilityContext()?.gateway_wait_ms ?? null,
+            gateway_cooldown_applied: config?.__gateway?.cooldownApplied ?? getObservabilityContext()?.gateway_cooldown_applied ?? false,
+            gateway_priority: config?.__gateway?.priority || getObservabilityContext()?.gateway_priority || null,
+            gateway_lane: config?.__gateway?.lane || getObservabilityContext()?.gateway_lane || null,
         };
         return config;
     });
