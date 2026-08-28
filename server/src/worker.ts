@@ -5,14 +5,12 @@ import { getClientQueue, getPerformanceBatchQueue, getPricingQueue, getPricingIm
 import { MLRobotService } from "./services/mlRobotService";
 import { MLPriceService } from "./services/mlPriceService";
 import { PricingImportService } from "./services/pricingImportService";
-import { RobotRunService } from "./services/robotRunService";
 import { logSystemEvent } from "./utils/logger";
 
 dotenv.config();
 
 async function runWorker() {
     const workerType = process.env.WORKER_TYPE || "all"; // "pricing", "robot", "all"
-    const isRobotDailyRun = Boolean(process.env.ROBOT_RUN_SOURCE) && (workerType === "robot" || workerType === "all");
     console.log(`[WORKER] Iniciando sistema de filas (Modo: ${workerType})...`);
 
     let clientWorker: Worker | undefined;
@@ -82,58 +80,21 @@ async function runWorker() {
     console.log("[WORKER] Workers aguardando tarefas no Redis.");
 
     let idleTimeout: NodeJS.Timeout;
-    const heartbeatInterval = isRobotDailyRun
-        ? setInterval(() => {
-            RobotRunService.heartbeat().catch((error: any) => {
-                console.error("[ROBOT-RUN] Falha ao atualizar heartbeat:", error.message);
-            });
-        }, 5 * 60 * 1000)
-        : undefined;
-
-    heartbeatInterval?.unref();
 
     const resetIdleTimeout = () => {
         if (idleTimeout) clearTimeout(idleTimeout);
-
         idleTimeout = setTimeout(async () => {
-            try {
-                const clientQueue = clientWorker ? getClientQueue() : undefined;
-                const performanceQueue = performanceWorker ? getPerformanceBatchQueue() : undefined;
-                const pricingQueue = pricingWorker ? getPricingQueue() : undefined;
-                const pricingImportQueue = pricingImportWorker ? getPricingImportQueue() : undefined;
+            const clientJobs = clientWorker ? await getClientQueue().getWaitingCount() : 0;
+            const perfJobs = performanceWorker ? await getPerformanceBatchQueue().getWaitingCount() : 0;
+            const perfDelayedJobs = performanceWorker ? await getPerformanceBatchQueue().getDelayedCount() : 0;
+            const pricingJobs = pricingWorker ? await getPricingQueue().getWaitingCount() : 0;
+            const pricingImportJobs = pricingImportWorker ? await getPricingImportQueue().getWaitingCount() : 0;
 
-                const counts = await Promise.all([
-                    clientQueue?.getWaitingCount() ?? 0,
-                    clientQueue?.getActiveCount() ?? 0,
-                    clientQueue?.getDelayedCount() ?? 0,
-                    performanceQueue?.getWaitingCount() ?? 0,
-                    performanceQueue?.getActiveCount() ?? 0,
-                    performanceQueue?.getDelayedCount() ?? 0,
-                    pricingQueue?.getWaitingCount() ?? 0,
-                    pricingQueue?.getActiveCount() ?? 0,
-                    pricingQueue?.getDelayedCount() ?? 0,
-                    pricingImportQueue?.getWaitingCount() ?? 0,
-                    pricingImportQueue?.getActiveCount() ?? 0,
-                    pricingImportQueue?.getDelayedCount() ?? 0,
-                ]);
-
-                const pendingJobs = counts.reduce((total, count) => total + count, 0);
-
-                if (pendingJobs === 0) {
-                    if (heartbeatInterval) clearInterval(heartbeatInterval);
-                    if (isRobotDailyRun) await RobotRunService.markCompleted();
-
-                    console.log("[WORKER] Filas sem jobs aguardando, atrasados ou ativos por 30s. Encerrando worker.");
-                    process.exit(0);
-                }
-
-                if (isRobotDailyRun) await RobotRunService.heartbeat();
+            if (clientJobs === 0 && perfJobs === 0 && perfDelayedJobs === 0 && pricingJobs === 0 && pricingImportJobs === 0) {
+                console.log("[WORKER] Filas vazias por 30s. Encerrando worker.");
+                process.exit(0);
+            } else {
                 resetIdleTimeout();
-            } catch (error: any) {
-                if (heartbeatInterval) clearInterval(heartbeatInterval);
-                if (isRobotDailyRun) await RobotRunService.markFailed(error);
-                console.error("[WORKER] Erro ao verificar estado das filas:", error.message);
-                process.exit(1);
             }
         }, 30000);
     };
@@ -146,8 +107,7 @@ async function runWorker() {
     resetIdleTimeout();
 }
 
-runWorker().catch(async err => {
+runWorker().catch(err => {
     console.error("[WORKER] Erro critico ao iniciar workers:", err);
-    if (process.env.ROBOT_RUN_SOURCE) await RobotRunService.markFailed(err);
     process.exit(1);
 });
