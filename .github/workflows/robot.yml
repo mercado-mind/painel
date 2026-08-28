@@ -2,21 +2,14 @@ name: ML Robot Daily Scan
 
 on:
   schedule:
-    # Horário de Brasília (UTC-3)
-    - cron: '17 6 * * *' # 03:17 - execução principal
-    - cron: '17 7 * * *' # 04:17 - contingência
+    # Roda às 03:00 am (Horário de Brasília é UTC-3)
+    # 03:00 BRT = 06:00 UTC
+    - cron: '0 6 * * *'
   workflow_dispatch: # Permite rodar manualmente pelo botão no GitHub
-
-concurrency:
-  group: ml-robot-daily-scan
-  cancel-in-progress: false
 
 jobs:
   dispatcher:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    outputs:
-      should_run: ${{ steps.run_dispatcher.outputs.should_run }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -29,7 +22,6 @@ jobs:
       - name: Install Dependencies
         run: cd server && npm install
       - name: Run Dispatcher
-        id: run_dispatcher
         run: cd server && npm run dispatcher
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -38,15 +30,11 @@ jobs:
           REDIS_PORT: ${{ secrets.REDIS_PORT }}
           REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
           REDIS_TLS: "true"
-          ROBOT_RUN_SOURCE: ${{ github.event_name == 'workflow_dispatch' && 'manual' || (github.event.schedule == '17 6 * * *' && 'scheduled_primary' || 'scheduled_fallback') }}
 
   worker:
     needs: dispatcher
-    if: needs.dispatcher.outputs.should_run == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 180
     strategy:
-      fail-fast: false
       matrix:
         worker_id: [1, 2]
     steps:
@@ -74,4 +62,3 @@ jobs:
           REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
           REDIS_TLS: "true"
           WORKER_TYPE: "robot"
-          ROBOT_RUN_SOURCE: ${{ github.event_name == 'workflow_dispatch' && 'manual' || (github.event.schedule == '17 6 * * *' && 'scheduled_primary' || 'scheduled_fallback') }}
