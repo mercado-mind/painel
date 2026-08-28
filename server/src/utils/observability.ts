@@ -17,6 +17,9 @@ type RequestContext = {
     estimated_requests?: number | null;
     estimated_duration_ms?: number | null;
     actual_requests?: number;
+    gateway_bucket?: string | null;
+    gateway_wait_ms?: number | null;
+    gateway_cooldown_applied?: boolean;
 };
 
 const requestStorage = new AsyncLocalStorage<RequestContext>();
@@ -55,6 +58,18 @@ export function incrementOperationRequestCount(): number | undefined {
     if (!store?.operation_id) return undefined;
     store.actual_requests = (store.actual_requests || 0) + 1;
     return store.actual_requests;
+}
+
+export function recordGatewayDecision(values: {
+    bucket: string;
+    waitMs: number;
+    cooldownApplied?: boolean;
+}) {
+    enrichObservabilityContext({
+        gateway_bucket: values.bucket,
+        gateway_wait_ms: values.waitMs,
+        gateway_cooldown_applied: values.cooldownApplied || false,
+    });
 }
 
 function stripQuery(url: string): string {
@@ -187,6 +202,9 @@ async function persistOutbound(config: any, statusCode: number | null, durationM
             estimated_requests: current?.estimated_requests ?? null,
             estimated_duration_ms: current?.estimated_duration_ms ?? null,
             actual_requests: current?.actual_requests ?? null,
+            gateway_bucket: config?.__observability?.gateway_bucket || current?.gateway_bucket || null,
+            gateway_wait_ms: config?.__observability?.gateway_wait_ms ?? current?.gateway_wait_ms ?? null,
+            gateway_cooldown_applied: config?.__observability?.gateway_cooldown_applied ?? current?.gateway_cooldown_applied ?? false,
             error_code: error?.code || error?.response?.data?.error || error?.response?.data?.error_code || null,
             error_message: error?.response?.data?.message || error?.response?.data?.description || error?.message || null,
             response_excerpt: error ? safeErrorPayload(error) : undefined,
@@ -207,6 +225,9 @@ export function attachAxiosObservability(client: AxiosInstance | typeof axios, p
         }
         config.__observability = {
             startedAt: Date.now(),
+            gateway_bucket: getObservabilityContext()?.gateway_bucket || null,
+            gateway_wait_ms: getObservabilityContext()?.gateway_wait_ms ?? null,
+            gateway_cooldown_applied: getObservabilityContext()?.gateway_cooldown_applied ?? false,
         };
         return config;
     });
