@@ -3,6 +3,8 @@ import { AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { MLTokenService } from "../services/mlTokenService";
 import { MLMetricsService } from "../services/mlMetricsService";
 import { runOperationShadow } from "../ml/telemetry/operationShadow";
+import { createHash } from "node:crypto";
+import { distributedSingleFlight } from "../utils/distributedSingleFlight";
 
 export class MLMetricsController {
 
@@ -59,21 +61,38 @@ export class MLMetricsController {
             const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken(req.user!.id, targetId);
 
             // 2. Buscar Métricas
-            const metrics = await runOperationShadow(
-                'METRICS_REFRESH',
-                { dateFrom: date_from, dateTo: date_to },
-                () => MLMetricsService.getMetrics(
-                    accessToken,
-                    mlUserId,
-                    date_from as string,
-                    date_to as string
+            const dateFrom = date_from as string;
+            const dateTo = date_to as string;
+            const singleFlightKey = createHash("sha256")
+                .update(`${mlUserId}:${dateFrom}:${dateTo}`)
+                .digest("hex");
+            const { value: metrics, source } = await distributedSingleFlight(
+                `metrics:${singleFlightKey}`,
+                () => runOperationShadow(
+                    'METRICS_REFRESH',
+                    { dateFrom, dateTo },
+                    () => MLMetricsService.getMetrics(
+                        accessToken,
+                        mlUserId,
+                        dateFrom,
+                        dateTo
+                    ),
                 ),
+                {
+                    lockTtlSeconds: 90,
+                    // Janela curta: absorve duplicatas sem transformar o botão
+                    // de atualização manual em uma leitura de cache prolongada.
+                    resultTtlSeconds: 30,
+                    waitTimeoutMs: 30_000,
+                },
             );
 
+            res.setHeader("x-metrics-source", source);
             return res.json(metrics);
         } catch (error: any) {
             console.error("Erro no MLMetricsController:", error.message);
-            return res.status(500).json({
+            const status = error?.code === "SINGLE_FLIGHT_TIMEOUT" ? 409 : 500;
+            return res.status(status).json({
                 error: error.message || "Falha ao buscar métricas do Mercado Livre."
             });
         }

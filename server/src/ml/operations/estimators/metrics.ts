@@ -13,10 +13,11 @@ function inclusiveDays(dateFrom: unknown, dateTo: unknown): number {
 export const estimateMetricsRefresh: OperationEstimator = (input) => {
     const days = inclusiveDays(input.dateFrom, input.dateTo);
     const orderPages = Math.max(1, Math.ceil(days / 2));
-    const billingBatches = Math.max(1, Math.ceil(days / 3));
+    // O Gateway V1 permite um lote de Billing no caminho interativo e encerra
+    // os restantes para preservar o orçamento global.
+    const billingBatches = 1;
     const advertisingRequests = 3;
     const visitsRequests = 1;
-    const minimumBillingDurationMs = Math.ceil(billingBatches / 4) * 60_000;
 
     return createEstimate(
         days,
@@ -26,8 +27,7 @@ export const estimateMetricsRefresh: OperationEstimator = (input) => {
             advertising: advertisingRequests,
             visits: visitsRequests,
         },
-        minimumBillingDurationMs,
-        0.3,
+        10_000,
+        0.6,
     );
 };
-

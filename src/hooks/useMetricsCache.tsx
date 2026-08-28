@@ -30,11 +30,12 @@ export const useMetricsCache = (linkedOwnerId: string | null, enabled: boolean =
             }
         },
         enabled: enabled && !!linkedOwnerId,
-        staleTime: 60 * 1000,
+        staleTime: 5 * 60 * 1000,
         gcTime: 30 * 60 * 1000,
         refetchInterval: 5 * 60 * 1000,
-        refetchOnMount: "always",
-        refetchOnWindowFocus: true,
+        refetchOnMount: false,
+        refetchOnWindowFocus: false,
+        retry: 1,
     });
 };
 
@@ -47,11 +48,12 @@ export const useRangeMetricsCache = (dateFrom: string, dateTo: string, ownerId: 
             return getMLMetrics(dateFrom, dateTo, ownerId);
         },
         enabled: enabled && !!ownerId && !!dateFrom && !!dateTo,
-        staleTime: 60 * 1000,
+        staleTime: 5 * 60 * 1000,
         gcTime: 30 * 60 * 1000,
         refetchInterval: 5 * 60 * 1000,
-        refetchOnMount: "always",
-        refetchOnWindowFocus: true,
+        refetchOnMount: false,
+        refetchOnWindowFocus: false,
+        retry: 1,
     });
 };
 

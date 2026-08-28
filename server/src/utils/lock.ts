@@ -1,6 +1,38 @@
 import { redis } from "../config/redis";
+import { randomUUID } from "node:crypto";
+
+const RELEASE_IF_OWNER_SCRIPT = `
+if redis.call("get", KEYS[1]) == ARGV[1] then
+    return redis.call("del", KEYS[1])
+end
+return 0
+`;
+
+export interface LockLease {
+    key: string;
+    token: string;
+}
 
 export class LockService {
+    /** Adquire um lease com token para liberação segura. */
+    static async acquireLease(key: string, ttlSeconds: number = 300): Promise<LockLease | null> {
+        const redisKey = `lock:${key}`;
+        const token = randomUUID();
+        const result = await redis.set(redisKey, token, "EX", ttlSeconds, "NX");
+        return result === "OK" ? { key: redisKey, token } : null;
+    }
+
+    /** Libera o lease somente se a execução atual ainda for sua proprietária. */
+    static async releaseLease(lease: LockLease): Promise<boolean> {
+        const released = await redis.eval(
+            RELEASE_IF_OWNER_SCRIPT,
+            1,
+            lease.key,
+            lease.token,
+        );
+        return Number(released) === 1;
+    }
+
     /**
      * Tenta adquirir um lock.
      * @param key Chave do lock

@@ -1,4 +1,5 @@
 import axios from "axios";
+import { MLGateway } from "../ml/gateway/mlGateway";
 
 export interface MLAdsMetrics {
     clicks: number;
@@ -571,6 +572,7 @@ export class MLMetricsService {
         let totalCharges = 0;
         let successfulBatches = 0;
         let failedBatches = 0;
+        let stoppedByGateway = false;
 
         const moneyValue = (value: any): number => {
             const parsed = Number(value?.amount ?? value?.value ?? value ?? 0);
@@ -585,24 +587,32 @@ export class MLMetricsService {
 
             for (let attempt = 0; attempt < 2; attempt++) {
                 try {
-                    response = await axios.get(endpoint, {
-                        headers: {
-                            'Authorization': `Bearer ${accessToken}`,
-                            'Accept': 'application/json',
-                            'x-version': '2'
-                        },
-                        params: {
-                            order_ids: batch.join(','),
-                            seller_id: mlUserId
-                        },
-                        timeout: 5000
-                    });
+                    response = await MLGateway.scheduleBilling(() =>
+                        axios.get(endpoint, {
+                            headers: {
+                                'Authorization': `Bearer ${accessToken}`,
+                                'Accept': 'application/json',
+                                'x-version': '2'
+                            },
+                            params: {
+                                order_ids: batch.join(','),
+                                seller_id: mlUserId
+                            },
+                            timeout: 5000
+                        })
+                    );
                     break;
                 } catch (error: any) {
                     const status = error.response?.status;
                     if (status === 429) {
                         failedBatches += 1;
-                        console.warn('[MLMetricsAudit] Billing rate limited; stopping batch retries.');
+                        stoppedByGateway = true;
+                        console.warn('[MLMetricsAudit] Billing rate limited; stopping remaining batches.');
+                        break;
+                    }
+                    if (error?.code === 'ML_GATEWAY_WAIT_TIMEOUT' || error?.code === 'ML_GATEWAY_UNAVAILABLE') {
+                        stoppedByGateway = true;
+                        console.warn('[MLMetricsAudit] Billing stopped by Gateway:', error.code);
                         break;
                     }
                     if (status >= 500 && attempt < 1) {
@@ -626,6 +636,8 @@ export class MLMetricsService {
                     break;
                 }
             }
+
+            if (stoppedByGateway) break;
 
             if (response) {
                 successfulBatches += 1;
@@ -661,7 +673,6 @@ export class MLMetricsService {
             }
 
             // O endpoint oficial limita rajadas. Espaçar os lotes evita 429.
-            if (i + batchSize < orderIds.length) await wait(180);
         }
 
         const roundMoney = (value: number) =>
@@ -676,6 +687,7 @@ export class MLMetricsService {
             covered_orders: coveredOrderIds.size,
             successful_batches: successfulBatches,
             failed_batches: failedBatches,
+            stopped_by_gateway: stoppedByGateway,
             batch_size: batchSize,
             total_charges: totalCharges,
             charge_types: chargeTypes

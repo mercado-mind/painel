@@ -75,13 +75,14 @@ test('listings sync estimator scales details and prices by item count', () => {
     assert.equal(estimate.estimatedRequests.total, 690);
 });
 
-test('metrics estimator exposes Billing cost and its minimum duration', () => {
+test('metrics estimator reflects the single interactive Billing batch', () => {
     const estimate = getOperationEstimator('METRICS_REFRESH')!({
         dateFrom: '2026-08-01',
         dateTo: '2026-08-15',
     });
     assert.equal(estimate.items, 15);
-    assert.equal(estimate.estimatedRequests.byEndpoint.billing, 5);
-    assert.equal(estimate.estimatedDurationMs, 120_000);
-    assert.ok(estimate.confidence < 0.5);
+    assert.equal(estimate.estimatedRequests.byEndpoint.billing, 1);
+    assert.equal(estimate.estimatedRequests.total, 13);
+    assert.equal(estimate.estimatedDurationMs, 10_000);
+    assert.ok(estimate.confidence >= 0.5);
 });
