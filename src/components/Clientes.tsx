@@ -1,15 +1,22 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { invokeFunction } from "@/lib/supabaseClient";
 import { apiPut, apiDelete, apiPost } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   Table,
   TableBody,
@@ -37,7 +44,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
-import { Edit, Loader2, Users, Download, Upload, UserPlus, AlertCircle, Trash2, Info, RefreshCw, Link2 } from "lucide-react";
+import { Edit, Loader2, Users, Download, Upload, UserPlus, AlertCircle, Trash2, Info, RefreshCw, Link2, Search } from "lucide-react";
 import { BulkPricingUpload } from "./BulkPricingUpload";
 import { CreateClientDialog } from "./CreateClientDialog";
 import { GenerateClientOnboardingDialog } from "./GenerateClientOnboardingDialog";
@@ -61,6 +68,16 @@ interface Client {
   market_research_extra_access?: boolean;
   role?: string;
 }
+
+const getClientDisplayName = (client: Client) =>
+  client.client_name || client.ml_user_data?.nickname || "Sem nome";
+
+const normalizeText = (value: string | null | undefined) =>
+  (value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLocaleLowerCase("pt-BR")
+    .trim();
 
 export function Clientes() {
   const { toast } = useToast();
@@ -95,13 +112,52 @@ export function Clientes() {
   const [isRecalculating, setIsRecalculating] = useState(false);
   const [lastUpdatedTax, setLastUpdatedTax] = useState<number | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [planFilter, setPlanFilter] = useState("all");
   const itemsPerPage = 20;
+
+  const availablePlans = useMemo(
+    () => Array.from(
+      new Set(clients.map((client) => client.plano?.trim()).filter(Boolean) as string[])
+    ).sort((firstPlan, secondPlan) => firstPlan.localeCompare(secondPlan, "pt-BR")),
+    [clients]
+  );
+
+  const filteredClients = useMemo(() => {
+    const normalizedQuery = normalizeText(searchQuery);
+
+    return clients.filter((client) => {
+      const matchesPlan = planFilter === "all" || normalizeText(client.plano) === normalizeText(planFilter);
+      const searchableValues = [
+        getClientDisplayName(client),
+        client.auth_email,
+        client.ml_user_data?.email,
+        client.ml_user_data?.nickname,
+        client.ml_user_id,
+      ];
+      const matchesSearch = !normalizedQuery || searchableValues.some((value) =>
+        normalizeText(value).includes(normalizedQuery)
+      );
+
+      return matchesPlan && matchesSearch;
+    });
+  }, [clients, planFilter, searchQuery]);
+
+  const totalPages = Math.ceil(filteredClients.length / itemsPerPage);
+  const paginatedClients = filteredClients.slice(
+    (currentPage - 1) * itemsPerPage,
+    currentPage * itemsPerPage
+  );
 
   useEffect(() => {
     if (role && !authLoading) {
       loadClients();
     }
   }, [role, authLoading]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery, planFilter]);
 
   const loadClients = async () => {
     setLoading(true);
@@ -289,7 +345,7 @@ export function Clientes() {
   };
 
   const getDisplayName = (client: Client) => {
-    return client.client_name || client.ml_user_data?.nickname || "Sem nome";
+    return getClientDisplayName(client);
   };
 
   const handleExportPricing = async (client: Client) => {
@@ -415,19 +471,13 @@ export function Clientes() {
     <div className="space-y-6">
       <Card>
         <CardHeader>
-          <div className="flex items-center justify-between">
-            <div className="flex flex-col gap-1">
-              <CardTitle className="flex items-center gap-2">
-                <Users className="h-5 w-5" />
-                Gerenciamento de Clientes
-              </CardTitle>
-              {selectedClientName && (
-                <p className="text-sm text-muted-foreground">
-                  Cliente selecionado: {selectedClientName}
-                </p>
-              )}
-            </div>
-            <div className="flex gap-2">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+            {selectedClientName && (
+              <p className="text-sm text-muted-foreground">
+                Cliente selecionado: {selectedClientName}
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2 lg:ml-auto">
               <Button
                 onClick={() => setGenerateFormDialogOpen(true)}
                 className="gap-2"
@@ -467,6 +517,31 @@ export function Clientes() {
           </div>
         </CardHeader>
         <CardContent>
+          <div className="mb-6 grid gap-3 md:grid-cols-[minmax(0,1fr)_260px]">
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+                placeholder="Pesquisar cliente por nome ou e-mail"
+                className="pl-9"
+                aria-label="Pesquisar clientes"
+              />
+            </div>
+            <Select value={planFilter} onValueChange={setPlanFilter}>
+              <SelectTrigger aria-label="Filtrar clientes por plano">
+                <SelectValue placeholder="Todos os planos" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Todos os planos</SelectItem>
+                {availablePlans.map((plan) => (
+                  <SelectItem key={plan} value={plan}>
+                    {plan}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
           {clients.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-[300px] space-y-4 border-2 border-dashed rounded-lg">
               <Users className="h-16 w-16 text-muted-foreground/50" />
@@ -474,6 +549,16 @@ export function Clientes() {
                 <p className="text-lg font-medium">Nenhum cliente encontrado</p>
                 <p className="text-sm text-muted-foreground">
                   Não há clientes cadastrados no momento
+                </p>
+              </div>
+            </div>
+          ) : filteredClients.length === 0 ? (
+            <div className="flex flex-col items-center justify-center h-[260px] space-y-4 border-2 border-dashed rounded-lg">
+              <Search className="h-12 w-12 text-muted-foreground/50" />
+              <div className="text-center space-y-2">
+                <p className="text-lg font-medium">Nenhum cliente corresponde aos filtros</p>
+                <p className="text-sm text-muted-foreground">
+                  Ajuste a pesquisa ou selecione outro plano
                 </p>
               </div>
             </div>
@@ -495,7 +580,7 @@ export function Clientes() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {clients.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage).map((client) => (
+                  {paginatedClients.map((client) => (
                     <TableRow
                       key={client.owner_id}
                       className="cursor-pointer hover:bg-muted/50"
@@ -606,7 +691,7 @@ export function Clientes() {
                   ))}
                 </TableBody>
               </Table>
-              {Math.ceil(clients.length / itemsPerPage) > 1 && (
+              {totalPages > 1 && (
                 <div className="flex items-center justify-center gap-2 mt-4 pt-4 border-t border-muted/50">
                   <Button
                     variant="outline"
@@ -617,13 +702,13 @@ export function Clientes() {
                     Anterior
                   </Button>
                   <span className="text-sm font-medium text-muted-foreground flex items-center justify-center px-4">
-                    Página {currentPage} de {Math.ceil(clients.length / itemsPerPage)}
+                    Página {currentPage} de {totalPages}
                   </span>
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => setCurrentPage(prev => Math.min(prev + 1, Math.ceil(clients.length / itemsPerPage)))}
-                    disabled={currentPage === Math.ceil(clients.length / itemsPerPage)}
+                    onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))}
+                    disabled={currentPage === totalPages}
                   >
                     Próxima
                   </Button>
