@@ -21,7 +21,7 @@ export default function ForgotPassword() {
         }
         setLoading(true);
         try {
-            const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
+            const apiUrl = import.meta.env.VITE_API_URL_HOMOLOGACAO_2 || import.meta.env.VITE_API_URL || "http://localhost:3000";
             const response = await fetch(`${apiUrl}/api/auth/forgot-password`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },

@@ -15,7 +15,7 @@ export default function AutorizarML() {
     try {
       // Usar variável de ambiente ou detectar automaticamente se é ambiente local
       const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-      const apiUrl = import.meta.env.VITE_API_URL || (isLocal ? "https://ungnawn-georgette-nondeprecating.ngrok-free.dev" : "https://painel.mercadomind.com.br");
+      const apiUrl = import.meta.env.VITE_API_URL_HOMOLOGACAO_2 || import.meta.env.VITE_API_URL || (isLocal ? "https://ungnawn-georgette-nondeprecating.ngrok-free.dev" : "https://painel.mercadomind.com.br");
 
       const url = new URL(`${apiUrl}/api/auth/ml/init`);
       if (user?.id) {

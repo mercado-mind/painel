@@ -227,7 +227,7 @@ export class EmailService {
       </div>
 
       <a
-        href="${process.env.FRONTEND_URL}/settings"
+        href="${process.env.FRONTEND_URL_HOMOLOGACAO_2 || process.env.FRONTEND_URL}/settings"
         class="button"
       >
         Acessar Meu Painel
@@ -290,7 +290,7 @@ export class EmailService {
       </p>
 
       <a
-        href="${process.env.FRONTEND_URL}"
+        href="${process.env.FRONTEND_URL_HOMOLOGACAO_2 || process.env.FRONTEND_URL}"
         class="button"
       >
         Ir para o Dashboard
@@ -364,7 +364,7 @@ export class EmailService {
       </p>
 
       <a
-        href="${process.env.FRONTEND_URL}/settings"
+        href="${process.env.FRONTEND_URL_HOMOLOGACAO_2 || process.env.FRONTEND_URL}/settings"
         class="button"
       >
         Atualizar Cartão agora
@@ -481,7 +481,7 @@ export class EmailService {
       </p>
 
       <a
-        href="${process.env.FRONTEND_URL}/checkout"
+        href="${process.env.FRONTEND_URL_HOMOLOGACAO_2 || process.env.FRONTEND_URL}/checkout"
         class="button"
       >
         Reativar Meu Plano PRO
@@ -534,7 +534,7 @@ export class EmailService {
       </p>
 
       <a
-        href="${process.env.FRONTEND_URL}"
+        href="${process.env.FRONTEND_URL_HOMOLOGACAO_2 || process.env.FRONTEND_URL}"
         class="button"
       >
         Ver Meus Anúncios
@@ -621,7 +621,7 @@ export class EmailService {
       </p>
 
       <a
-        href="${process.env.FRONTEND_URL}/login"
+        href="${process.env.FRONTEND_URL_HOMOLOGACAO_2 || process.env.FRONTEND_URL}/login"
         class="button"
       >
         Acessar Meu Painel

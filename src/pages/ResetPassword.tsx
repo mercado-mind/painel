@@ -71,7 +71,7 @@ export default function ResetPassword() {
         }
         setLoading(true);
         try {
-            const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:3000";
+            const apiUrl = import.meta.env.VITE_API_URL_HOMOLOGACAO_2 || import.meta.env.VITE_API_URL || "http://localhost:3000";
             const { data, error: sessionError } = await supabase.auth.getSession();
             const accessToken = data.session?.access_token;
             if (sessionError || !accessToken) {

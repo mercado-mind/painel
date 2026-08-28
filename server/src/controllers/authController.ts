@@ -41,7 +41,7 @@ export class AuthController {
             const state = owner_id ? String(owner_id) : crypto.randomUUID();
 
             const clientId = process.env.ML_CLIENT_ID;
-            const frontendUrl = process.env.FRONTEND_URL || "http://localhost:5173";
+            const frontendUrl = process.env.FRONTEND_URL_HOMOLOGACAO_2 || process.env.FRONTEND_URL || "http://localhost:5173";
 
             // URL de callback desta API
             const apiUrl = process.env.API_URL || 'https://painel.mercadomind.com.br';
@@ -75,7 +75,7 @@ export class AuthController {
             const { code, state, error } = req.query;
 
             // Usar estritamente o que está no .env do ambiente
-            const frontendUrl = process.env.FRONTEND_URL || "https://painel.mercadomind.com.br";
+            const frontendUrl = process.env.FRONTEND_URL_HOMOLOGACAO_2 || process.env.FRONTEND_URL || "https://painel.mercadomind.com.br";
 
             if (error) {
                 console.error("[ML OAuth] Erro do Mercado Livre:", error);
@@ -200,7 +200,7 @@ export class AuthController {
 
         } catch (error: any) {
             console.error("[ML OAuth] Erro Crítico:", error);
-            const frontendUrl = process.env.FRONTEND_URL || "https://painel.mercadomind.com.br";
+            const frontendUrl = process.env.FRONTEND_URL_HOMOLOGACAO_2 || process.env.FRONTEND_URL || "https://painel.mercadomind.com.br";
             return res.redirect(`${frontendUrl}/obrigado?auth=error`);
         }
     }
@@ -647,7 +647,7 @@ export class AuthController {
                 return res.status(400).json({ error: "Email é obrigatório" });
             }
 
-            const frontendUrl = (process.env.FRONTEND_URL || "https://painel.mercadomind.com.br")
+            const frontendUrl = (process.env.FRONTEND_URL_HOMOLOGACAO_2 || process.env.FRONTEND_URL || "https://painel.mercadomind.com.br")
                 .replace(/\/$/, "");
 
             const { error } = await supabaseAnon.auth.resetPasswordForEmail(email, {
@@ -761,7 +761,7 @@ export class AuthController {
                 return res.status(500).json({ error: error.message });
             }
 
-            const frontendUrl = process.env.FRONTEND_URL || "http://localhost:8080";
+            const frontendUrl = process.env.FRONTEND_URL_HOMOLOGACAO_2 || process.env.FRONTEND_URL || "http://localhost:8080";
 
             // Extrair o token da URL gerada
             const actionLink = data.properties.action_link;

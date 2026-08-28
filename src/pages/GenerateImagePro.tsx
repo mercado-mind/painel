@@ -10,7 +10,7 @@ import { cn, formatCardNumber, formatExpiry, formatName, formatPhone, formatCPFC
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { apiPost, apiGet } from "@/lib/api";
 
-const API_URL = import.meta.env.VITE_API_URL || "http://localhost:3000";
+const API_URL = import.meta.env.VITE_API_URL_HOMOLOGACAO_2 || import.meta.env.VITE_API_URL || "http://localhost:3000";
 
 type Mode = "edit" | "ghost" | "virtual" | "flat" | "remove_bg" | "ai_background" | "beautify" | "static_background" | "text_removal" | "converting";
 
