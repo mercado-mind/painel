@@ -39,10 +39,16 @@ jobs:
         run: cd server && npm install
       - name: Run Metrics Dispatcher
         id: run_dispatcher
-        run: cd server && npm run metrics:daily:dispatcher
+        run: |
+          : "${SUPABASE_URL:?Missing SUPABASE_DEV_URL}"
+          : "${SUPABASE_SERVICE_ROLE_KEY:?Missing SUPABASE_DEV_SERVICE_ROLE_KEY}"
+          : "${REDIS_HOST:?Missing REDIS_HOST}"
+          : "${REDIS_PORT:?Missing REDIS_PORT}"
+          : "${REDIS_PASSWORD:?Missing REDIS_PASSWORD}"
+          cd server && npm run metrics:daily:dispatcher
         env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_DEV_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_DEV_SERVICE_ROLE_KEY }}
           REDIS_HOST: ${{ secrets.REDIS_HOST }}
           REDIS_PORT: ${{ secrets.REDIS_PORT }}
           REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
@@ -71,10 +77,19 @@ jobs:
       - name: Install Dependencies
         run: cd server && npm install
       - name: Run Metrics Worker ${{ matrix.worker_id }}
-        run: cd server && npm run worker
+        run: |
+          : "${SUPABASE_URL:?Missing SUPABASE_DEV_URL}"
+          : "${SUPABASE_SERVICE_ROLE_KEY:?Missing SUPABASE_DEV_SERVICE_ROLE_KEY}"
+          : "${ML_CLIENT_ID:?Missing ML_CLIENT_ID}"
+          : "${ML_CLIENT_SECRET:?Missing ML_CLIENT_SECRET}"
+          : "${ML_TOKEN_ENCRYPTION_KEY:?Missing ML_TOKEN_ENCRYPTION_KEY}"
+          : "${REDIS_HOST:?Missing REDIS_HOST}"
+          : "${REDIS_PORT:?Missing REDIS_PORT}"
+          : "${REDIS_PASSWORD:?Missing REDIS_PASSWORD}"
+          cd server && npm run worker
         env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_DEV_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_DEV_SERVICE_ROLE_KEY }}
           ML_CLIENT_ID: ${{ secrets.ML_CLIENT_ID }}
           ML_CLIENT_SECRET: ${{ secrets.ML_CLIENT_SECRET }}
           ML_TOKEN_ENCRYPTION_KEY: ${{ secrets.ML_TOKEN_ENCRYPTION_KEY }}
