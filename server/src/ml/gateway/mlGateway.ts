@@ -1,6 +1,7 @@
 import { redis } from "../../config/redis";
 import { LockLease, LockService } from "../../utils/lock";
 import { getObservabilityContext, recordGatewayDecision } from "../../utils/observability";
+import { effectiveGatewayRank, GatewayLane, shouldYieldPromotedTurn } from "./gatewayPolicy";
 
 const wait = (milliseconds: number) =>
     new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -37,9 +38,10 @@ export type MLGatewayDecision = {
     cooldownApplied: boolean;
     priority: string;
     lane: string;
+    originalRank: number;
+    effectiveRank: number;
+    promoted: boolean;
 };
-
-type GatewayLane = { priority: string; name: string; rank: number };
 
 function currentLane(): GatewayLane {
     const context = getObservabilityContext();
@@ -67,26 +69,47 @@ async function hasHigherPriority(key: string, rank: number): Promise<boolean> {
     );
 }
 
+async function hasPendingNativeRank(key: string, rank: number): Promise<boolean> {
+    const pending = await redis.hgetall(key);
+    return Object.entries(pending).some(([field, count]) =>
+        Number(count) > 0 && Number(field.split(":", 1)[0]) === rank
+    );
+}
+
 /** Gateway ML com orçamento global e política especializada de Billing. */
 export class MLGateway {
     /** Reserva global de início de request: aproximadamente 3 req/s por Client ID. */
     static async scheduleGlobal<T>(work: (decision: MLGatewayDecision) => Promise<T>): Promise<T> {
         const minIntervalMs = positiveInteger(process.env.ML_GLOBAL_MIN_INTERVAL_MS, 333);
         const maxWaitMs = positiveInteger(process.env.ML_GLOBAL_MAX_WAIT_MS, 15_000);
+        const agingIntervalMs = positiveInteger(process.env.ML_GLOBAL_AGING_INTERVAL_MS, 4_000);
         const startedAt = Date.now();
         const nextKey = "ml:gateway:global:next_at";
         const cooldownKey = "ml:gateway:global:cooldown_until";
         const pendingKey = "ml:gateway:global:pending";
+        const promotedTurnKey = "ml:gateway:global:promoted_turn_blocked";
         const lane = currentLane();
         const laneField = `${lane.rank}:${lane.name}`;
         let pendingRegistered = false;
+        let reservedEffectiveRank = lane.rank;
 
         try {
             await redis.hincrby(pendingKey, laneField, 1);
             await redis.expire(pendingKey, 60);
             pendingRegistered = true;
             while (Date.now() - startedAt < maxWaitMs) {
-                if (await hasHigherPriority(pendingKey, lane.rank)) {
+                const waitedMs = Date.now() - startedAt;
+                const effectiveRank = effectiveGatewayRank(lane.rank, waitedMs, agingIntervalMs);
+                if (await hasHigherPriority(pendingKey, effectiveRank)) {
+                    await wait(50);
+                    continue;
+                }
+                const promoted = effectiveRank < lane.rank;
+                if (promoted && shouldYieldPromotedTurn(
+                    true,
+                    Boolean(await redis.get(promotedTurnKey)),
+                    await hasPendingNativeRank(pendingKey, effectiveRank),
+                )) {
                     await wait(50);
                     continue;
                 }
@@ -110,12 +133,26 @@ export class MLGateway {
                 }
 
                 try {
-                    if (await hasHigherPriority(pendingKey, lane.rank)) continue;
+                    const lockedWaitMs = Date.now() - startedAt;
+                    const lockedEffectiveRank = effectiveGatewayRank(lane.rank, lockedWaitMs, agingIntervalMs);
+                    if (await hasHigherPriority(pendingKey, lockedEffectiveRank)) continue;
+                    const lockedPromoted = lockedEffectiveRank < lane.rank;
+                    if (lockedPromoted && shouldYieldPromotedTurn(
+                        true,
+                        Boolean(await redis.get(promotedTurnKey)),
+                        await hasPendingNativeRank(pendingKey, lockedEffectiveRank),
+                    )) continue;
                     const [lockedNextRaw, lockedCooldownRaw] = await redis.mget(nextKey, cooldownKey);
                     const lockedNow = Date.now();
                     const lockedAvailableAt = Math.max(Number(lockedNextRaw || 0), Number(lockedCooldownRaw || 0));
                     if (lockedAvailableAt > lockedNow) continue;
                     await redis.set(nextKey, String(lockedNow + minIntervalMs), "PX", 60_000);
+                    if (lockedPromoted) {
+                        await redis.set(promotedTurnKey, "1", "PX", Math.max(maxWaitMs * 2, 30_000));
+                    } else if (lane.rank === 1) {
+                        await redis.del(promotedTurnKey);
+                    }
+                    reservedEffectiveRank = lockedEffectiveRank;
                 } finally {
                     await LockService.releaseLease(lease).catch(() => false);
                 }
@@ -126,6 +163,9 @@ export class MLGateway {
                     cooldownApplied: false,
                     priority: lane.priority,
                     lane: lane.name,
+                    originalRank: lane.rank,
+                    effectiveRank: reservedEffectiveRank,
+                    promoted: reservedEffectiveRank < lane.rank,
                 };
                 recordGatewayDecision(decision);
                 try {
@@ -137,6 +177,9 @@ export class MLGateway {
                         recordGatewayDecision({
                             bucket: "global", waitMs: Date.now() - startedAt, cooldownApplied: true,
                             priority: lane.priority, lane: lane.name,
+                            originalRank: decision.originalRank,
+                            effectiveRank: decision.effectiveRank,
+                            promoted: decision.promoted,
                         });
                     }
                     throw error;
@@ -214,6 +257,9 @@ export class MLGateway {
                     cooldownApplied: false,
                     priority: lane.priority,
                     lane: lane.name,
+                    originalRank: lane.rank,
+                    effectiveRank: lane.rank,
+                    promoted: false,
                 };
                 recordGatewayDecision(decision);
                 try {
@@ -233,6 +279,9 @@ export class MLGateway {
                             cooldownApplied: true,
                             priority: lane.priority,
                             lane: lane.name,
+                            originalRank: lane.rank,
+                            effectiveRank: lane.rank,
+                            promoted: false,
                         });
                     }
                     throw error;

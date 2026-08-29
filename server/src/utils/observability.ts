@@ -22,6 +22,9 @@ type RequestContext = {
     gateway_cooldown_applied?: boolean;
     gateway_priority?: string | null;
     gateway_lane?: string | null;
+    gateway_original_rank?: number | null;
+    gateway_effective_rank?: number | null;
+    gateway_promoted?: boolean;
 };
 
 const requestStorage = new AsyncLocalStorage<RequestContext>();
@@ -68,6 +71,9 @@ export function recordGatewayDecision(values: {
     cooldownApplied?: boolean;
     priority?: string;
     lane?: string;
+    originalRank?: number;
+    effectiveRank?: number;
+    promoted?: boolean;
 }) {
     enrichObservabilityContext({
         gateway_bucket: values.bucket,
@@ -75,6 +81,9 @@ export function recordGatewayDecision(values: {
         gateway_cooldown_applied: values.cooldownApplied || false,
         gateway_priority: values.priority || null,
         gateway_lane: values.lane || null,
+        gateway_original_rank: values.originalRank ?? null,
+        gateway_effective_rank: values.effectiveRank ?? null,
+        gateway_promoted: values.promoted || false,
     });
 }
 
@@ -213,6 +222,9 @@ async function persistOutbound(config: any, statusCode: number | null, durationM
             gateway_cooldown_applied: config?.__observability?.gateway_cooldown_applied ?? current?.gateway_cooldown_applied ?? false,
             gateway_priority: config?.__observability?.gateway_priority || current?.gateway_priority || null,
             gateway_lane: config?.__observability?.gateway_lane || current?.gateway_lane || null,
+            gateway_original_rank: config?.__observability?.gateway_original_rank ?? current?.gateway_original_rank ?? null,
+            gateway_effective_rank: config?.__observability?.gateway_effective_rank ?? current?.gateway_effective_rank ?? null,
+            gateway_promoted: config?.__observability?.gateway_promoted ?? current?.gateway_promoted ?? false,
             error_code: error?.code || error?.response?.data?.error || error?.response?.data?.error_code || null,
             error_message: error?.response?.data?.message || error?.response?.data?.description || error?.message || null,
             response_excerpt: error ? safeErrorPayload(error) : undefined,
@@ -238,6 +250,9 @@ export function attachAxiosObservability(client: AxiosInstance | typeof axios, p
             gateway_cooldown_applied: config?.__gateway?.cooldownApplied ?? getObservabilityContext()?.gateway_cooldown_applied ?? false,
             gateway_priority: config?.__gateway?.priority || getObservabilityContext()?.gateway_priority || null,
             gateway_lane: config?.__gateway?.lane || getObservabilityContext()?.gateway_lane || null,
+            gateway_original_rank: config?.__gateway?.originalRank ?? getObservabilityContext()?.gateway_original_rank ?? null,
+            gateway_effective_rank: config?.__gateway?.effectiveRank ?? getObservabilityContext()?.gateway_effective_rank ?? null,
+            gateway_promoted: config?.__gateway?.promoted ?? getObservabilityContext()?.gateway_promoted ?? false,
         };
         return config;
     });
