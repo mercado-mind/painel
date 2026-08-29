@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { NextFunction, Request, Response } from 'express';
 import { logStructuredEvent, sanitizeLogContext } from './logger';
 
-type RequestContext = {
+export type RequestContext = {
     request_id: string;
     owner_id?: string | null;
     user_id?: string | null;
@@ -56,6 +56,13 @@ export function enrichObservabilityContext(values: Partial<RequestContext>) {
     const store = requestStorage.getStore();
     if (!store) return;
     Object.assign(store, values);
+}
+
+export function runWithObservabilityContext<T>(
+    context: RequestContext,
+    work: () => Promise<T>,
+): Promise<T> {
+    return requestStorage.run(context, work);
 }
 
 export function incrementOperationRequestCount(): number | undefined {

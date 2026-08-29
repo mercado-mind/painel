@@ -18,8 +18,10 @@ export const useMetricsCache = (linkedOwnerId: string | null, enabled: boolean =
             if (!linkedOwnerId) return { cost: 0, revenue: 0 };
             
             try {
-                const today = formatSaoPauloDate(new Date());
-                const data = await getMLMetrics(today, today, linkedOwnerId);
+                const yesterday = new Date();
+                yesterday.setDate(yesterday.getDate() - 1);
+                const consolidatedDate = formatSaoPauloDate(yesterday);
+                const data = await getMLMetrics(consolidatedDate, consolidatedDate, linkedOwnerId);
                 return {
                     cost: data?.summary?.cost ?? 0,
                     revenue: data?.summary?.total_amount ?? 0

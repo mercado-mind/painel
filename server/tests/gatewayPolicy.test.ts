@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { effectiveGatewayRank, shouldYieldPromotedTurn } from '../src/ml/gateway/gatewayPolicy';
+import { mlGatewayBuckets } from '../src/ml/gateway/gatewayContract';
+
+test('Gateway V1 exposes only its supported buckets', () => {
+    assert.deepEqual(mlGatewayBuckets, ['global', 'billing']);
+});
 
 test('P1 is never changed by aging', () => {
     assert.equal(effectiveGatewayRank(0, 60_000, 4_000), 0);

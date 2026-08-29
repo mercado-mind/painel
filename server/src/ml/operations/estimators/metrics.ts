@@ -15,7 +15,7 @@ export const estimateMetricsRefresh: OperationEstimator = (input) => {
     const orderPages = Math.max(1, Math.ceil(days / 2));
     // O Gateway V1 permite um lote de Billing no caminho interativo e encerra
     // os restantes para preservar o orçamento global.
-    const billingBatches = 1;
+    const billingBatches = Math.max(1, Math.ceil(orderPages * 2.5));
     const advertisingRequests = 3;
     const visitsRequests = 1;
 
@@ -27,7 +27,7 @@ export const estimateMetricsRefresh: OperationEstimator = (input) => {
             advertising: advertisingRequests,
             visits: visitsRequests,
         },
-        10_000,
-        0.6,
+        Math.max(25_000, 10_000 + Math.max(0, billingBatches - 1) * 15_000),
+        0.5,
     );
 };

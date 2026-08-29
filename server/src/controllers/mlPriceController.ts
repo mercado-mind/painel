@@ -6,7 +6,7 @@ import { supabase } from "../config/supabase";
 import { logSystemEvent } from "../utils/logger";
 import axios from "axios";
 import { PricingImportService } from "../services/pricingImportService";
-import { runOperationShadow } from "../ml/telemetry/operationShadow";
+import { executeOperationInline } from "../ml/orchestrator/operationExecutor";
 
 export class MLPriceController {
     /**
@@ -182,13 +182,13 @@ export class MLPriceController {
 
             
 
-            const result = await runOperationShadow(
-                'PRICE_CALCULATE',
-                {
+            const result = await executeOperationInline({
+                type: 'PRICE_CALCULATE',
+                input: {
                     items: 1,
                     hasPromotion: Number(promotional_price) > 0,
                 },
-                () => MLPriceService.calculatePricing(
+                work: () => MLPriceService.calculatePricing(
                     userId,
                     owner_id,
                     item_id,
@@ -196,7 +196,7 @@ export class MLPriceController {
                     parseFloat(cost_price),
                     parseFloat(extra_cost || 0)
                 ),
-            );
+            });
 
             return res.json(result);
 

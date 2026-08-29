@@ -59,39 +59,39 @@ export const MLApiClient = {
      * Faz um requisição GET "estrangulada" (throttled) via Bottleneck.
      */
     get: async (url: string, config?: any) => {
-        return MLGateway.scheduleGlobal((decision) => limiter.schedule(() => mlClient.get(url, {
+        return MLGateway.execute({ bucket: 'global', work: (decision) => limiter.schedule(() => mlClient.get(url, {
             ...config,
             __gateway: decision,
-        })));
+        })) });
     },
 
     /**
      * Faz um requisição POST "estrangulada" (throttled) via Bottleneck.
      */
     post: async (url: string, data?: any, config?: any) => {
-        return MLGateway.scheduleGlobal((decision) => limiter.schedule(() => mlClient.post(url, data, {
+        return MLGateway.execute({ bucket: 'global', work: (decision) => limiter.schedule(() => mlClient.post(url, data, {
             ...config,
             __gateway: decision,
-        })));
+        })) });
     },
 
     /**
      * Faz um requisição PUT "estrangulada" (throttled) via Bottleneck.
      */
     put: async (url: string, data?: any, config?: any) => {
-        return MLGateway.scheduleGlobal((decision) => limiter.schedule(() => mlClient.put(url, data, {
+        return MLGateway.execute({ bucket: 'global', work: (decision) => limiter.schedule(() => mlClient.put(url, data, {
             ...config,
             __gateway: decision,
-        })));
+        })) });
     },
 
     /**
      * Faz um requisição DELETE "estrangulada" (throttled) via Bottleneck.
      */
     delete: async (url: string, config?: any) => {
-        return MLGateway.scheduleGlobal((decision) => limiter.schedule(() => mlClient.delete(url, {
+        return MLGateway.execute({ bucket: 'global', work: (decision) => limiter.schedule(() => mlClient.delete(url, {
             ...config,
             __gateway: decision,
-        })));
+        })) });
     }
 };

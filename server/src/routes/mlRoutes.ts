@@ -58,6 +58,8 @@ router.patch("/robot/alerts/:id", (req, res) => robotController.markAlertRead(re
 
 // Rota de Métricas
 router.get("/metrics", refreshLimiter, (req, res) => metricsController.getMetrics(req as AuthenticatedRequest, res));
+router.post("/metrics/refresh", refreshLimiter, (req, res) => metricsController.requestMetricsRefresh(req as AuthenticatedRequest, res));
+router.get("/metrics/jobs/:jobId", (req, res) => metricsController.getMetricsRefreshJob(req as AuthenticatedRequest, res));
 router.get("/metrics/ads", refreshLimiter, (req, res) => metricsController.getAdsMetrics(req as AuthenticatedRequest, res));
 
 // Rotas de Listings

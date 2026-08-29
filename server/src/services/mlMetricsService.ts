@@ -1,5 +1,17 @@
 import axios from "axios";
 import { MLGateway } from "../ml/gateway/mlGateway";
+import { getObservabilityContext } from "../utils/observability";
+import { MetricsBillingBatchResult, MetricsBillingBatchService } from "./metricsBillingBatchService";
+
+class MetricsBillingIncompleteError extends Error {
+    readonly code = 'ML_BILLING_INCOMPLETE';
+
+    constructor(message: string, options?: { cause?: unknown }) {
+        super(message);
+        this.name = 'MetricsBillingIncompleteError';
+        if (options?.cause !== undefined) (this as any).cause = options.cause;
+    }
+}
 
 export interface MLAdsMetrics {
     clicks: number;
@@ -43,6 +55,15 @@ export interface MLDailyMetric {
     total_amount: number;
 }
 
+export interface MLMetricsWarning {
+    code: 'BILLING_PARTIAL' | 'ORDERS_UNAVAILABLE' | 'ADS_METRICS_UNAVAILABLE';
+    scope: 'billing' | 'orders' | 'advertising';
+    message: string;
+    fallback_used: string;
+    requested_items?: number;
+    covered_items?: number;
+}
+
 export interface MLCommerceSummary {
     revenue: number;
     orders: number;
@@ -56,6 +77,7 @@ export interface MLCommerceSummary {
     ads_cost: number;
     marketplace_costs: number;
     net_receivable: number;
+    warnings?: MLMetricsWarning[];
 }
 
 export interface MLMetricsData {
@@ -63,16 +85,18 @@ export interface MLMetricsData {
     campaigns: MLCampaign[];
     daily_data: MLDailyMetric[];
     commerce_summary: MLCommerceSummary;
+    partial: boolean;
+    warnings: MLMetricsWarning[];
 }
 
 export class MLMetricsService {
     private static BASE_URL = "https://api.mercadolibre.com";
 
     private static async mlGet(url: string, config?: any): Promise<any> {
-        return MLGateway.scheduleGlobal((decision) => axios.get(url, {
+        return MLGateway.execute({ bucket: 'global', work: (decision) => axios.get(url, {
             ...config,
             __gateway: decision,
-        }));
+        }) });
     }
 
     static async getMetrics(accessToken: string, mlUserId: string, dateFrom: string, dateTo: string): Promise<MLMetricsData> {
@@ -87,11 +111,14 @@ export class MLMetricsService {
             // 1. Get Advertiser Info (including site_id)
             const advertiser = await this.getAdvertiserInfo(accessToken);
             if (!advertiser) {
+                const commerceSummary = this.withMarketplaceCosts(await commerceSummaryPromise, 0);
                 return {
                     summary: this.getEmptyMetrics(),
                     campaigns: [],
                     daily_data: [],
-                    commerce_summary: this.withMarketplaceCosts(await commerceSummaryPromise, 0)
+                    commerce_summary: commerceSummary,
+                    partial: Boolean(commerceSummary.warnings?.length),
+                    warnings: commerceSummary.warnings || []
                 };
             }
 
@@ -112,20 +139,35 @@ export class MLMetricsService {
 
             const summary = campaignsData.metrics_summary || this.getEmptyMetrics();
 
+            const normalizedCommerceSummary = this.withMarketplaceCosts(commerceSummary, summary.cost);
             return {
                 summary,
                 campaigns: activeCampaigns,
                 daily_data: dailyData,
-                commerce_summary: this.withMarketplaceCosts(commerceSummary, summary.cost)
+                commerce_summary: normalizedCommerceSummary,
+                partial: Boolean(normalizedCommerceSummary.warnings?.length),
+                warnings: normalizedCommerceSummary.warnings || []
             };
 
         } catch (error: any) {
             console.error("Error in getMetrics:", error.response?.data || error.message);
+            const commerceSummary = this.withMarketplaceCosts(await commerceSummaryPromise, 0);
+            const warnings: MLMetricsWarning[] = [
+                ...(commerceSummary.warnings || []),
+                {
+                    code: 'ADS_METRICS_UNAVAILABLE',
+                    scope: 'advertising',
+                    message: 'As métricas de publicidade estão temporariamente indisponíveis.',
+                    fallback_used: 'empty_advertising_metrics'
+                }
+            ];
             return {
                 summary: this.getEmptyMetrics(),
                 campaigns: [],
                 daily_data: [],
-                commerce_summary: this.withMarketplaceCosts(await commerceSummaryPromise, 0)
+                commerce_summary: commerceSummary,
+                partial: true,
+                warnings
             };
         }
     }
@@ -219,7 +261,8 @@ export class MLMetricsService {
             shipping_costs: ordersSummary.shippingCosts,
             ads_cost: 0,
             marketplace_costs: ordersSummary.saleFees + ordersSummary.shippingCosts,
-            net_receivable: ordersSummary.netReceivable
+            net_receivable: ordersSummary.netReceivable,
+            warnings: ordersSummary.warnings
         };
     }
 
@@ -237,6 +280,7 @@ export class MLMetricsService {
         saleFees: number;
         shippingCosts: number;
         netReceivable: number;
+        warnings: MLMetricsWarning[];
     }> {
         const url = `${this.BASE_URL}/orders/search`;
         const limit = 50;
@@ -422,6 +466,17 @@ export class MLMetricsService {
             const hasCompleteBilling =
                 billingDetails.coveredOrders === orderKeys.size &&
                 billingDetails.coveredOrders > 0;
+            const warnings: MLMetricsWarning[] = [];
+            if (orderKeys.size > 0 && !hasCompleteBilling) {
+                warnings.push({
+                    code: 'BILLING_PARTIAL',
+                    scope: 'billing',
+                    message: 'Os custos do Mercado Livre foram calculados parcialmente com os dados financeiros disponíveis.',
+                    fallback_used: 'payment_hybrid_fallback',
+                    requested_items: orderKeys.size,
+                    covered_items: billingDetails.coveredOrders
+                });
+            }
             const marketplaceDeductions = roundMoney(
                 hasCompleteBilling
                     ? billingDetails.totalCharges
@@ -474,9 +529,11 @@ export class MLMetricsService {
                 cancelledRevenue: roundMoney(cancelledRevenue),
                 saleFees,
                 shippingCosts: effectiveShippingCosts,
-                netReceivable
+                netReceivable,
+                warnings
             };
         } catch (error: any) {
+            if (error?.code === 'ML_BILLING_INCOMPLETE') throw error;
             console.error("Error fetching account orders summary:", error.response?.data || error.message);
             return {
                 revenue: 0,
@@ -486,7 +543,13 @@ export class MLMetricsService {
                 cancelledRevenue: 0,
                 saleFees: 0,
                 shippingCosts: 0,
-                netReceivable: 0
+                netReceivable: 0,
+                warnings: [{
+                    code: 'ORDERS_UNAVAILABLE',
+                    scope: 'orders',
+                    message: 'As métricas de pedidos estão temporariamente indisponíveis.',
+                    fallback_used: 'empty_orders_summary'
+                }]
             };
         }
     }
@@ -548,14 +611,7 @@ export class MLMetricsService {
             console.log('[MLMetricsAudit] Reusing billing request in progress.');
         }
 
-        const timeout = new Promise<typeof empty>((resolve) => {
-            setTimeout(() => {
-                console.warn('[MLMetricsAudit] Billing timed out; using financial fallback.');
-                resolve(empty);
-            }, 7000);
-        });
-
-        return Promise.race([request, timeout]);
+        return request;
     }
 
     private static async fetchOrderBillingDetails(
@@ -573,28 +629,49 @@ export class MLMetricsService {
         const endpoint =
             `${this.BASE_URL}/billing/integration/group/ML/order/details`;
         const batchSize = 20;
-        const detailIds = new Set<string>();
         const coveredOrderIds = new Set<string>();
         const chargeTypes: Record<string, number> = {};
         let totalCharges = 0;
         let successfulBatches = 0;
-        let failedBatches = 0;
-        let stoppedByGateway = false;
+        let resumedBatches = 0;
+        const context = getObservabilityContext();
+        const jobId = context?.route === 'worker:metrics-refresh'
+            ? context.operation_id
+            : undefined;
+        const completedBatches = jobId
+            ? await MetricsBillingBatchService.listCompleted(jobId)
+            : new Map<number, MetricsBillingBatchResult>();
 
         const moneyValue = (value: any): number => {
             const parsed = Number(value?.amount ?? value?.value ?? value ?? 0);
             return Number.isFinite(parsed) ? parsed : 0;
         };
+        const roundMoney = (value: number) =>
+            Math.round((value + Number.EPSILON) * 100) / 100;
         const wait = (milliseconds: number) =>
             new Promise((resolve) => setTimeout(resolve, milliseconds));
+        const applyBatch = (batch: MetricsBillingBatchResult) => {
+            totalCharges += batch.totalCharges;
+            for (const orderId of batch.coveredOrderIds) coveredOrderIds.add(orderId);
+            for (const [type, amount] of Object.entries(batch.chargeTypes)) {
+                chargeTypes[type] = (chargeTypes[type] || 0) + Number(amount || 0);
+            }
+        };
 
         for (let i = 0; i < orderIds.length; i += batchSize) {
             const batch = orderIds.slice(i, i + batchSize);
+            const batchIndex = Math.floor(i / batchSize);
+            const completed = completedBatches.get(batchIndex);
+            if (completed && completed.orderIds.join(',') === batch.join(',')) {
+                applyBatch(completed);
+                resumedBatches += 1;
+                continue;
+            }
             let response: any = null;
 
             for (let attempt = 0; attempt < 2; attempt++) {
                 try {
-                    response = await MLGateway.scheduleBilling((decision) =>
+                    response = await MLGateway.execute({ bucket: 'billing', work: (decision) =>
                         axios.get(endpoint, {
                             headers: {
                                 'Authorization': `Bearer ${accessToken}`,
@@ -607,22 +684,11 @@ export class MLMetricsService {
                             },
                             timeout: 5000,
                             __gateway: decision,
-                        } as any)
-                    );
+                        } as any),
+                    });
                     break;
                 } catch (error: any) {
                     const status = error.response?.status;
-                    if (status === 429) {
-                        failedBatches += 1;
-                        stoppedByGateway = true;
-                        console.warn('[MLMetricsAudit] Billing rate limited; stopping remaining batches.');
-                        break;
-                    }
-                    if (error?.code === 'ML_GATEWAY_WAIT_TIMEOUT' || error?.code === 'ML_GATEWAY_UNAVAILABLE') {
-                        stoppedByGateway = true;
-                        console.warn('[MLMetricsAudit] Billing stopped by Gateway:', error.code);
-                        break;
-                    }
                     if (status >= 500 && attempt < 1) {
                         const retryAfterSeconds = Number(
                             error.response?.headers?.['retry-after'] || 0
@@ -634,23 +700,31 @@ export class MLMetricsService {
                         );
                         continue;
                     }
-                    if (attempt === 1 || status < 500) {
-                        failedBatches += 1;
-                        console.warn(
-                            '[MLMetricsAudit] Billing batch unavailable:',
-                            status || error.message
-                        );
-                    }
-                    break;
+                    console.warn('[MLMetricsAudit] Billing batch deferred to worker retry:', JSON.stringify({
+                        batch_index: batchIndex,
+                        status: status || null,
+                        code: error?.code || null,
+                    }));
+                    throw new MetricsBillingIncompleteError(
+                        `Billing batch ${batchIndex} must be retried.`,
+                        { cause: error },
+                    );
                 }
             }
 
-            if (stoppedByGateway) break;
+            if (!response) {
+                throw new MetricsBillingIncompleteError(
+                    `Billing batch ${batchIndex} did not return a response.`,
+                );
+            }
 
             if (response) {
-                successfulBatches += 1;
+                const batchCoveredOrderIds = new Set<string>();
+                const batchChargeTypes: Record<string, number> = {};
+                const batchDetailIds = new Set<string>();
+                let batchTotalCharges = 0;
                 for (const orderDetail of response.data?.results || []) {
-                    coveredOrderIds.add(String(orderDetail.order_id));
+                    batchCoveredOrderIds.add(String(orderDetail.order_id));
 
                     for (const detail of orderDetail.details || []) {
                         const charge = detail?.charge_info || {};
@@ -658,8 +732,8 @@ export class MLMetricsService {
                             charge.detail_id ||
                             `${orderDetail.order_id}:${charge.detail_type}:${charge.detail_sub_type}:${charge.detail_amount}`
                         );
-                        if (detailIds.has(detailId)) continue;
-                        detailIds.add(detailId);
+                        if (batchDetailIds.has(detailId)) continue;
+                        batchDetailIds.add(detailId);
 
                         const amount = moneyValue(charge.detail_amount);
                         const discount = moneyValue(
@@ -673,18 +747,35 @@ export class MLMetricsService {
                             'other'
                         );
 
-                        totalCharges += netCharge;
-                        chargeTypes[type] =
-                            (chargeTypes[type] || 0) + netCharge;
+                        batchTotalCharges += netCharge;
+                        batchChargeTypes[type] =
+                            (batchChargeTypes[type] || 0) + netCharge;
                     }
                 }
+
+            if (batchCoveredOrderIds.size !== batch.length) {
+                throw new MetricsBillingIncompleteError(
+                    `Billing batch ${batchIndex} covered ${batchCoveredOrderIds.size} of ${batch.length} orders.`,
+                );
+                }
+
+                const batchResult: MetricsBillingBatchResult = {
+                    batchIndex,
+                    orderIds: batch,
+                    coveredOrderIds: Array.from(batchCoveredOrderIds),
+                    totalCharges: roundMoney(batchTotalCharges),
+                    chargeTypes: Object.fromEntries(
+                        Object.entries(batchChargeTypes).map(([type, amount]) => [type, roundMoney(amount)]),
+                    ),
+                };
+                if (jobId) await MetricsBillingBatchService.saveCompleted(jobId, batchResult);
+                applyBatch(batchResult);
+                successfulBatches += 1;
             }
 
             // O endpoint oficial limita rajadas. Espaçar os lotes evita 429.
         }
 
-        const roundMoney = (value: number) =>
-            Math.round((value + Number.EPSILON) * 100) / 100;
         totalCharges = roundMoney(totalCharges);
         for (const type of Object.keys(chargeTypes)) {
             chargeTypes[type] = roundMoney(chargeTypes[type]);
@@ -694,8 +785,7 @@ export class MLMetricsService {
             requested_orders: orderIds.length,
             covered_orders: coveredOrderIds.size,
             successful_batches: successfulBatches,
-            failed_batches: failedBatches,
-            stopped_by_gateway: stoppedByGateway,
+            resumed_batches: resumedBatches,
             batch_size: batchSize,
             total_charges: totalCharges,
             charge_types: chargeTypes

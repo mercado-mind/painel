@@ -81,6 +81,7 @@ const formatSaoPauloDate = (date: Date) =>
 
 const getRollingDateRange = (days: number) => {
     const end = new Date();
+    end.setDate(end.getDate() - 1);
     const start = new Date(end);
     start.setDate(start.getDate() - Math.max(days - 1, 0));
 
@@ -137,7 +138,8 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
     };
 
     const getPeriodDatesLabel = (days: number) => {
-        const end = new Date(); // Hoje
+        const end = new Date();
+        end.setDate(end.getDate() - 1); // Último dia consolidado (D-1)
         const start = new Date(end);
         start.setDate(start.getDate() - Math.max(days - 1, 0));
 

@@ -2,6 +2,7 @@ import { redis } from "../../config/redis";
 import { LockLease, LockService } from "../../utils/lock";
 import { getObservabilityContext, recordGatewayDecision } from "../../utils/observability";
 import { effectiveGatewayRank, GatewayLane, shouldYieldPromotedTurn } from "./gatewayPolicy";
+import { MLGatewayCommand, MLGatewayDecision } from "./gatewayContract";
 
 const wait = (milliseconds: number) =>
     new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -31,17 +32,6 @@ export class MLGatewayError extends Error {
         this.name = "MLGatewayError";
     }
 }
-
-export type MLGatewayDecision = {
-    bucket: "global" | "billing";
-    waitMs: number;
-    cooldownApplied: boolean;
-    priority: string;
-    lane: string;
-    originalRank: number;
-    effectiveRank: number;
-    promoted: boolean;
-};
 
 function currentLane(): GatewayLane {
     const context = getObservabilityContext();
@@ -78,8 +68,14 @@ async function hasPendingNativeRank(key: string, rank: number): Promise<boolean>
 
 /** Gateway ML com orçamento global e política especializada de Billing. */
 export class MLGateway {
+    static execute<T>(command: MLGatewayCommand<T>): Promise<T> {
+        return command.bucket === "billing"
+            ? this.scheduleBilling(command.work)
+            : this.scheduleGlobal(command.work);
+    }
+
     /** Reserva global de início de request: aproximadamente 3 req/s por Client ID. */
-    static async scheduleGlobal<T>(work: (decision: MLGatewayDecision) => Promise<T>): Promise<T> {
+    private static async scheduleGlobal<T>(work: (decision: MLGatewayDecision) => Promise<T>): Promise<T> {
         const minIntervalMs = positiveInteger(process.env.ML_GLOBAL_MIN_INTERVAL_MS, 333);
         const maxWaitMs = positiveInteger(process.env.ML_GLOBAL_MAX_WAIT_MS, 15_000);
         const agingIntervalMs = positiveInteger(process.env.ML_GLOBAL_AGING_INTERVAL_MS, 4_000);
@@ -197,9 +193,14 @@ export class MLGateway {
         }
     }
 
-    static async scheduleBilling<T>(work: (decision: MLGatewayDecision) => Promise<T>): Promise<T> {
+    private static async scheduleBilling<T>(work: (decision: MLGatewayDecision) => Promise<T>): Promise<T> {
         const minIntervalMs = positiveInteger(process.env.ML_BILLING_MIN_INTERVAL_MS, 15_000);
-        const maxWaitMs = positiveInteger(process.env.ML_BILLING_MAX_WAIT_MS, 4_500);
+        // Um job durável precisa aguardar o próximo lote e eventuais cooldowns,
+        // sem abandonar a cobertura financeira depois do primeiro batch.
+        const maxWaitMs = Math.max(
+            positiveInteger(process.env.ML_BILLING_MAX_WAIT_MS, 70_000),
+            minIntervalMs + 5_000,
+        );
         const startedAt = Date.now();
         const nextKey = "ml:gateway:billing:next_at";
         const cooldownKey = "ml:gateway:billing:cooldown_until";
