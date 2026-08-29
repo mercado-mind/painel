@@ -12,9 +12,23 @@ import { MetricsRefreshJobService } from "./services/metricsRefreshJobService";
 import { installAxiosObservability } from "./utils/observability";
 import { METRICS_DAILY_QUEUE, getMetricsDailyQueue } from "./queues/metricsDailyQueue";
 import { MetricsDailyJob, MetricsDailySnapshotService } from "./services/metricsDailySnapshotService";
-import { MetricsDailyRunService, previousLocalDate } from "./services/metricsDailyRunService";
+import { dateRangeEndingAt, MetricsDailyRunService, previousLocalDate } from "./services/metricsDailyRunService";
 
 dotenv.config();
+
+let metricsExecutionTail: Promise<void> = Promise.resolve();
+
+async function runMetricsExclusive<T>(work: () => Promise<T>): Promise<T> {
+    const previous = metricsExecutionTail;
+    let release!: () => void;
+    metricsExecutionTail = new Promise<void>((resolve) => { release = resolve; });
+    await previous;
+    try {
+        return await work();
+    } finally {
+        release();
+    }
+}
 
 async function runWorker() {
     const workerType = process.env.WORKER_TYPE || "all"; // "metrics", "metrics-daily", "pricing", "robot", "all"
@@ -36,7 +50,7 @@ async function runWorker() {
 
         metricsWorker = new Worker(METRICS_REFRESH_QUEUE, async (job: any) => {
             console.log(`[WORKER] Processando Metrics Refresh: ${job.data.refreshJobId}`);
-            await MetricsRefreshJobService.process(job.data);
+            await runMetricsExclusive(() => MetricsRefreshJobService.process(job.data));
         }, { connection: redisConnection, concurrency: 1 });
 
         metricsWorker.on("failed", async (job: any, err: any) => {
@@ -51,11 +65,11 @@ async function runWorker() {
         console.log("[WORKER] Fila persistente de METRICS ativa.");
     }
 
-    if (workerType === "metrics-daily") {
-        installAxiosObservability();
+    if (workerType === "metrics" || workerType === "metrics-daily") {
+        if (workerType === "metrics-daily") installAxiosObservability();
         metricsDailyWorker = new Worker(METRICS_DAILY_QUEUE, async (job: any) => {
             console.log(`[WORKER] Processando snapshot Metrics: ${job.data.ownerId} / ${job.data.metricDate}`);
-            await MetricsDailySnapshotService.process(job.data as MetricsDailyJob);
+            await runMetricsExclusive(() => MetricsDailySnapshotService.process(job.data as MetricsDailyJob));
         }, { connection: redisConnection, concurrency: 1 });
 
         metricsDailyWorker.on("failed", async (job: any, err: any) => {
@@ -66,7 +80,9 @@ async function runWorker() {
                     .catch((persistError: any) => console.error("[WORKER] Falha ao persistir erro diário:", persistError.message));
             }
         });
-        console.log("[WORKER] Fila efêmera de METRICS DIÁRIO ativa.");
+        console.log(workerType === "metrics"
+            ? "[WORKER] Fila persistente de SNAPSHOTS METRICS ativa."
+            : "[WORKER] Fila efêmera de METRICS DIÁRIO ativa.");
     }
 
     if (workerType === "robot" || workerType === "all") {
@@ -181,7 +197,9 @@ async function runWorker() {
                     if (isRobotDailyRun) await RobotRunService.markCompleted();
                     if (metricsDailyWorker) {
                         const metricDate = process.env.METRICS_DATE || previousLocalDate();
-                        const finalStatus = await MetricsDailyRunService.finalize(metricDate);
+                        const backfillDays = Math.min(90, Math.max(1, Number(process.env.METRICS_BACKFILL_DAYS) || 1));
+                        const dateFrom = dateRangeEndingAt(metricDate, backfillDays)[0];
+                        const finalStatus = await MetricsDailyRunService.finalize(dateFrom, metricDate);
                         if (finalStatus === 'pending') {
                             resetIdleTimeout();
                             return;

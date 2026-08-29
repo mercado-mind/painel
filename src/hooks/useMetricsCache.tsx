@@ -52,10 +52,11 @@ export const useRangeMetricsCache = (dateFrom: string, dateTo: string, ownerId: 
         enabled: enabled && !!ownerId && !!dateFrom && !!dateTo,
         staleTime: 5 * 60 * 1000,
         gcTime: 30 * 60 * 1000,
-        refetchInterval: 5 * 60 * 1000,
+        refetchInterval: (query) => (query.state.error as any)?.status === 409 ? 5_000 : 5 * 60 * 1000,
         refetchOnMount: false,
         refetchOnWindowFocus: false,
-        retry: 1,
+        retry: (failureCount, error: any) => error?.status === 409 && failureCount < 120,
+        retryDelay: 5_000,
     });
 };
 

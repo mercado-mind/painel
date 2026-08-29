@@ -54,6 +54,7 @@ jobs:
           REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
           REDIS_TLS: "true"
           METRICS_DATE: ${{ inputs.metric_date }}
+          METRICS_BACKFILL_DAYS: "1"
           METRICS_RUN_SOURCE: ${{ github.event_name != 'schedule' && 'manual' || (github.event.schedule == '17 4 * * *' && 'scheduled_primary' || 'scheduled_fallback') }}
 
   worker:
@@ -99,4 +100,5 @@ jobs:
           REDIS_TLS: "true"
           WORKER_TYPE: "metrics-daily"
           METRICS_DATE: ${{ inputs.metric_date }}
+          METRICS_BACKFILL_DAYS: "1"
           METRICS_RUN_SOURCE: ${{ github.event_name != 'schedule' && 'manual' || (github.event.schedule == '17 4 * * *' && 'scheduled_primary' || 'scheduled_fallback') }}

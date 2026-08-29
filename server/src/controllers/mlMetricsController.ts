@@ -120,7 +120,10 @@ export class MLMetricsController {
             console.error("Erro no MLMetricsController:", error.message);
             const status = error?.status || 500;
             return res.status(status).json({
-                error: error.message || "Falha ao buscar métricas do Mercado Livre."
+                error: error.message || "Falha ao buscar métricas do Mercado Livre.",
+                code: error?.code,
+                missing_dates: error?.missingDates,
+                last_consolidated_date: error?.lastConsolidatedDate,
             });
         }
     }

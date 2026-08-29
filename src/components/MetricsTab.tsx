@@ -92,6 +92,7 @@ const getRollingDateRange = (days: number) => {
 };
 
 export function MetricsTab({ ownerId }: MetricsTabProps) {
+    const lastConsolidatedDate = getRollingDateRange(1).end;
     const [selectedPeriod, setSelectedPeriod] = useState("30");
     const [dateRange, setDateRange] = useState(() => getRollingDateRange(30));
 
@@ -106,12 +107,13 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
     const isSaasClient = currentAccount?.role === 'cliente_saas';
 
     // Using new Cache Hooks
-    const { data, isLoading: loading, refetch: refetchMetrics } = useRangeMetricsCache(
+    const { data, isLoading, isFetching, refetch: refetchMetrics } = useRangeMetricsCache(
         dateRange.start,
         dateRange.end,
         ownerId || null,
         !!ownerId && ownerId !== "todos" && isConnected
     );
+    const loading = isLoading || (isFetching && !data);
 
     const { data: ads = [], isLoading: loadingAds } = useAdsMetricsCache(
         dateRange.start,
@@ -153,6 +155,10 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
     };
 
     const handleCustomDateChange = (type: 'start' | 'end', value: string) => {
+        if (value > lastConsolidatedDate) {
+            toast.error("Selecione no máximo o dia de ontem.");
+            return;
+        }
         const newRange = { ...dateRange, [type]: value };
 
         // Validate max 90 days
@@ -164,6 +170,10 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
 
             if (diffDays > 90) {
                 toast.error("O período máximo para filtro personalizado é de 90 dias.");
+                return;
+            }
+            if (newRange.start > newRange.end) {
+                toast.error("A data inicial deve ser anterior à data final.");
                 return;
             }
         }
@@ -413,6 +423,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                                 <Input
                                     type="date"
                                     className="w-[140px]"
+                                    max={lastConsolidatedDate}
                                     value={dateRange.start}
                                     onChange={(e) => handleCustomDateChange('start', e.target.value)}
                                 />
@@ -420,6 +431,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                                 <Input
                                     type="date"
                                     className="w-[140px]"
+                                    max={lastConsolidatedDate}
                                     value={dateRange.end}
                                     onChange={(e) => handleCustomDateChange('end', e.target.value)}
                                 />

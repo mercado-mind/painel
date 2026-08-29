@@ -29,3 +29,13 @@ export const supabase = createClient(supabaseUrl, supabaseKey);
 
 // Cliente Anon (Public) - Para login e operações públicas
 export const supabaseAnon = createClient(supabaseUrl, supabaseAnonKey);
+
+// Auth no Express deve ser stateless: um cliente novo por requisição evita
+// compartilhar sessão, refresh token e locks internos entre usuários.
+export const createSupabaseAuthClient = () => createClient(supabaseUrl, supabaseAnonKey, {
+    auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
+    },
+});

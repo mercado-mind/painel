@@ -14,13 +14,22 @@ export const previousLocalDate = (): string => {
     return new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] - 1)).toISOString().slice(0, 10);
 };
 
+export const dateRangeEndingAt = (endDate: string, days: number): string[] => {
+    const end = new Date(`${endDate}T00:00:00Z`);
+    return Array.from({ length: Math.max(1, days) }, (_, index) => {
+        const date = new Date(end);
+        date.setUTCDate(date.getUTCDate() - index);
+        return date.toISOString().slice(0, 10);
+    }).reverse();
+};
+
 const source = (): RunSource => {
     const value = process.env.METRICS_RUN_SOURCE;
     return value === 'scheduled_primary' || value === 'scheduled_fallback' ? value : 'manual';
 };
 
 export class MetricsDailyRunService {
-    static async acquire(runDate: string): Promise<boolean> {
+    static async acquire(runDate: string, allowCompleted = false): Promise<boolean> {
         const now = new Date();
         const { data: existing, error } = await supabase.from(TABLE)
             .select('status,heartbeat_at,updated_at').eq('run_date', runDate).maybeSingle();
@@ -35,7 +44,7 @@ export class MetricsDailyRunService {
             if (insertError.code === '23505') return false;
             throw insertError;
         }
-        if (existing.status === 'completed') return false;
+        if (existing.status === 'completed' && !allowCompleted) return false;
         const heartbeat = new Date(existing.heartbeat_at).getTime();
         if (existing.status === 'running' && Number.isFinite(heartbeat) && now.getTime() - heartbeat < STALE_AFTER_MS) return false;
 
@@ -54,9 +63,9 @@ export class MetricsDailyRunService {
         if (error) throw error;
     }
 
-    static async finalize(metricDate: string): Promise<'pending' | 'completed' | 'failed'> {
+    static async finalize(dateFrom: string, metricDate: string): Promise<'pending' | 'completed' | 'failed'> {
         const { data, error } = await supabase.from('ml_metrics_daily_snapshots')
-            .select('status').eq('metric_date', metricDate);
+            .select('status').gte('metric_date', dateFrom).lte('metric_date', metricDate);
         if (error) throw error;
         if ((data || []).some(row => row.status === 'queued' || row.status === 'processing')) return 'pending';
         const failed = (data || []).filter(row => row.status === 'failed').length;

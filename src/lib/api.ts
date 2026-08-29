@@ -4,7 +4,10 @@ const API_BASE_URL = import.meta.env.VITE_API_URL_HOMOLOGACAO_2 || import.meta.e
 const SESSION_KEY = "mm_session";
 const PROFILE_KEY = "mm_profile";
 const AUTH_EXPIRED_EVENT = "mm:auth-expired";
-const REFRESH_TIMEOUT_MS = 15_000;
+// O backend encerra a espera em 30s. A margem evita que o navegador aborte
+// imediatamente antes de receber a resposta controlada da API.
+const REFRESH_TIMEOUT_MS = 35_000;
+const REFRESH_FAILURE_COOLDOWN_MS = 30_000;
 
 type StoredSession = {
     access_token?: string;
@@ -31,9 +34,14 @@ function notifyExpiredSession() {
 }
 
 let refreshPromise: Promise<StoredSession | null> | null = null;
+let refreshBlockedUntil = 0;
+let lastTransientRefreshError: any = null;
 
 async function refreshSessionOnce(refreshToken: string): Promise<StoredSession | null> {
     if (refreshPromise) return refreshPromise;
+    if (Date.now() < refreshBlockedUntil && lastTransientRefreshError) {
+        throw lastTransientRefreshError;
+    }
 
     refreshPromise = (async () => {
         const controller = new AbortController();
@@ -51,6 +59,8 @@ async function refreshSessionOnce(refreshToken: string): Promise<StoredSession |
 
             if (response.ok && data?.session?.access_token) {
                 localStorage.setItem(SESSION_KEY, JSON.stringify(data.session));
+                refreshBlockedUntil = 0;
+                lastTransientRefreshError = null;
                 return data.session as StoredSession;
             }
 
@@ -66,7 +76,13 @@ async function refreshSessionOnce(refreshToken: string): Promise<StoredSession |
             if (error?.name === "AbortError") {
                 const timeoutError: any = new Error("A renovação da sessão demorou mais que o esperado");
                 timeoutError.status = 504;
+                refreshBlockedUntil = Date.now() + REFRESH_FAILURE_COOLDOWN_MS;
+                lastTransientRefreshError = timeoutError;
                 throw timeoutError;
+            }
+            if (!error?.status || error.status >= 500) {
+                refreshBlockedUntil = Date.now() + REFRESH_FAILURE_COOLDOWN_MS;
+                lastTransientRefreshError = error;
             }
             throw error;
         } finally {
