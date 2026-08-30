@@ -1,6 +1,7 @@
 import { MLTokenService } from "./mlTokenService";
 import { MLApiClient } from "./mlApiClient";
 import { supabase } from "../config/supabase";
+import { LockService } from "../utils/lock";
 import FormData from "form-data";
 
 interface DuplicationOptions {
@@ -659,6 +660,28 @@ export class MLListingService {
      * Sincroniza os anúncios do Mercado Livre para a tabela local ml_listings
      */
     static async syncListings(userId: string, ownerId: string) {
+        const lockKey = `listings-sync:${ownerId}`;
+        const lease = await LockService.acquireLease(lockKey, 30 * 60);
+
+        if (!lease) {
+            const currentItems = await this.getListingsFromDb(ownerId);
+            console.log(`[MLListingService] Sincronizacao ja ativa para ${ownerId}; reutilizando estado atual.`);
+            return { count: currentItems.length, alreadyRunning: true };
+        }
+
+        try {
+            const result = await this.performListingsSync(userId, ownerId);
+            return { ...result, alreadyRunning: false };
+        } finally {
+            try {
+                await LockService.releaseLease(lease);
+            } catch (error: any) {
+                console.error(`[MLListingService] Falha ao liberar lock de sincronizacao para ${ownerId}:`, error.message);
+            }
+        }
+    }
+
+    private static async performListingsSync(userId: string, ownerId: string) {
         console.log(`[MLListingService] 🔄 Iniciando sincronização completa de anúncios para ${ownerId}`);
         const { logSystemEvent } = await import("../utils/logger");
         await logSystemEvent('info', `Iniciando sincronização de anúncios para conta ${ownerId}`, { ownerId });

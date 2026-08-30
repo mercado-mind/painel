@@ -124,6 +124,21 @@ test('listings sync estimator scales details and prices by item count', () => {
     assert.equal(estimate.estimatedRequests.total, 690);
 });
 
+test('listings sync is exclusive per owner across application instances', () => {
+    const serviceSource = readFileSync(
+        new URL('../src/services/mlListingService.ts', import.meta.url),
+        'utf8',
+    );
+    const syncEntryPoint = serviceSource
+        .split('static async syncListings', 2)[1]
+        ?.split('private static async performListingsSync', 1)[0] || '';
+
+    assert.ok(syncEntryPoint.includes('`listings-sync:${ownerId}`'));
+    assert.ok(syncEntryPoint.includes('LockService.acquireLease(lockKey, 30 * 60)'));
+    assert.ok(syncEntryPoint.includes('alreadyRunning: true'));
+    assert.ok(syncEntryPoint.includes('LockService.releaseLease(lease)'));
+});
+
 test('metrics estimator includes all expected Billing batches', () => {
     const estimate = getOperationEstimator('METRICS_REFRESH')!({
         dateFrom: '2026-08-01',
