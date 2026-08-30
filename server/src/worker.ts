@@ -9,7 +9,7 @@ import { RobotRunService } from "./services/robotRunService";
 import { logSystemEvent } from "./utils/logger";
 import { METRICS_REFRESH_QUEUE } from "./queues/metricsQueue";
 import { MetricsRefreshJobService } from "./services/metricsRefreshJobService";
-import { installAxiosObservability } from "./utils/observability";
+import { flushObservability, installAxiosObservability } from "./utils/observability";
 import { METRICS_DAILY_QUEUE, getMetricsDailyQueue } from "./queues/metricsDailyQueue";
 import { MetricsDailyJob, MetricsDailySnapshotService } from "./services/metricsDailySnapshotService";
 import { dateRangeEndingAt, MetricsDailyRunService, previousLocalDate } from "./services/metricsDailyRunService";
@@ -17,6 +17,14 @@ import { dateRangeEndingAt, MetricsDailyRunService, previousLocalDate } from "./
 dotenv.config();
 
 let metricsExecutionTail: Promise<void> = Promise.resolve();
+
+async function exitWorker(code: number): Promise<never> {
+    await Promise.race([
+        flushObservability(),
+        new Promise((resolve) => setTimeout(resolve, 10_000)),
+    ]);
+    process.exit(code);
+}
 
 async function runMetricsExclusive<T>(work: () => Promise<T>): Promise<T> {
     const previous = metricsExecutionTail;
@@ -206,12 +214,12 @@ async function runWorker() {
                         }
                         if (finalStatus === 'failed') {
                             console.error(`[WORKER] A coleta de ${metricDate} terminou com snapshots em falha.`);
-                            process.exit(1);
+                            await exitWorker(1);
                         }
                     }
 
                     console.log("[WORKER] Filas sem jobs aguardando, atrasados ou ativos por 30s. Encerrando worker.");
-                    process.exit(0);
+                    await exitWorker(0);
                 }
 
                 if (isRobotDailyRun) await RobotRunService.heartbeat();
@@ -220,7 +228,7 @@ async function runWorker() {
                 if (heartbeatInterval) clearInterval(heartbeatInterval);
                 if (isRobotDailyRun) await RobotRunService.markFailed(error);
                 console.error("[WORKER] Erro ao verificar estado das filas:", error.message);
-                process.exit(1);
+                await exitWorker(1);
             }
         }, 30000);
     };
@@ -237,5 +245,5 @@ async function runWorker() {
 runWorker().catch(async err => {
     console.error("[WORKER] Erro critico ao iniciar workers:", err);
     if (process.env.ROBOT_RUN_SOURCE) await RobotRunService.markFailed(err);
-    process.exit(1);
+    await exitWorker(1);
 });

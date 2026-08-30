@@ -23,3 +23,10 @@ export const estimatePriceCalculate: OperationEstimator = () => createEstimate(
     4_000,
     0.9,
 );
+
+export const estimatePricingSaveLocal: OperationEstimator = () => createEstimate(
+    1,
+    {},
+    100,
+    1,
+);

@@ -3,7 +3,7 @@ import { AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { MLTokenService } from "../services/mlTokenService";
 import { MLListingService } from "../services/mlListingService";
 import { supabase } from "../config/supabase";
-import axios from "axios";
+import { MLApiClient } from "../services/mlApiClient";
 import { runOperationShadow } from "../ml/telemetry/operationShadow";
 
 export class MLListingController {
@@ -115,18 +115,29 @@ export class MLListingController {
 
             const { supabase } = await import("../config/supabase.js");
 
-            const { data, error } = await supabase
-                .from('item_pricing')
-                .upsert(pricingData, {
-                    onConflict: 'item_id,owner_id'
-                })
-                .select()
-                .single();
+            const data = await runOperationShadow(
+                'PRICING_SAVE_LOCAL',
+                { items: 1 },
+                async () => {
+                    const { data: savedPricing, error } = await supabase
+                        .from('item_pricing')
+                        .upsert({
+                            ...pricingData,
+                            updated_at: new Date().toISOString(),
+                        }, {
+                            onConflict: 'item_id,owner_id'
+                        })
+                        .select()
+                        .single();
 
-            if (error) {
-                console.error(`[MLListingController] ❌ Erro ao realizar upsert de pricing para ${pricingData.item_id}:`, error.message);
-                throw error;
-            }
+                    if (error) {
+                        console.error(`[MLListingController] ❌ Erro ao realizar upsert de pricing para ${pricingData.item_id}:`, error.message);
+                        throw error;
+                    }
+
+                    return savedPricing;
+                },
+            );
 
 
             return res.json({ result: data });
@@ -239,14 +250,19 @@ export class MLListingController {
                 return res.status(400).json({ error: "owner_id, itemId e updates são obrigatórios" });
             }
 
-            // Se for atualização de preço, usar fluxo de precificação completo
+            // `updates.price` nesta tela representa o Preço Final desejado.
+            // O preço real do anúncio permanece em ml_listings.price e só muda por sincronização com o ML.
             if (updates.price !== undefined) {
-                // Iniciando atualização de preço
+                const finalPrice = Number(updates.price);
+                if (!Number.isFinite(finalPrice) || finalPrice <= 0) {
+                    return res.status(400).json({ error: "Preço Final deve ser um valor maior que zero" });
+                }
+
                 const { MLPriceService } = await import("../services/mlPriceService.js");
                 const result = await runOperationShadow(
-                    'PRICE_UPDATE',
+                    'PRICE_CALCULATE',
                     { items: 1 },
-                    () => MLPriceService.updateListingPrice(userId, owner_id, itemId, updates.price),
+                    () => MLPriceService.updateLocalFinalPrice(userId, owner_id, itemId, finalPrice),
                 );
                 return res.json({ success: true, item: result });
             }
@@ -366,7 +382,7 @@ export class MLListingController {
 
             // 3. Fallback: API Real se não houver cache ou for elegível
             const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
-            const response = await axios.get(`https://api.mercadolibre.com/item/${itemId}/performance`, {
+            const response = await MLApiClient.get(`https://api.mercadolibre.com/item/${itemId}/performance`, {
                 headers: { Authorization: `Bearer ${accessToken}` }
             });
 
@@ -455,7 +471,7 @@ export class MLListingController {
 
             // 3. Fallback: API Real se não houver cache
             const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
-            const response = await axios.get(`https://api.mercadolibre.com/reputation/items/${itemId}/purchase_experience/integrators`, {
+            const response = await MLApiClient.get(`https://api.mercadolibre.com/reputation/items/${itemId}/purchase_experience/integrators`, {
                 headers: { Authorization: `Bearer ${accessToken}` }
             });
 

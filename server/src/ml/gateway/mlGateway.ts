@@ -1,7 +1,7 @@
 import { redis } from "../../config/redis";
 import { LockLease, LockService } from "../../utils/lock";
 import { getObservabilityContext, recordGatewayDecision } from "../../utils/observability";
-import { effectiveGatewayRank, GatewayLane, shouldYieldPromotedTurn } from "./gatewayPolicy";
+import { effectiveGatewayRank, GatewayLane } from "./gatewayPolicy";
 import { MLGatewayCommand, MLGatewayDecision } from "./gatewayContract";
 
 const wait = (milliseconds: number) =>
@@ -52,19 +52,48 @@ async function leavePendingLane(key: string, field: string): Promise<void> {
     `, 1, key, field);
 }
 
-async function hasHigherPriority(key: string, rank: number): Promise<boolean> {
-    const pending = await redis.hgetall(key);
-    return Object.entries(pending).some(([field, count]) =>
-        Number(count) > 0 && Number(field.split(":", 1)[0]) < rank
-    );
-}
+const RESERVE_GLOBAL_SCRIPT = `
+    if ARGV[8] == '1' then
+        redis.call('hincrby', KEYS[3], ARGV[1], 1)
+        redis.call('expire', KEYS[3], 60)
+    end
 
-async function hasPendingNativeRank(key: string, rank: number): Promise<boolean> {
-    const pending = await redis.hgetall(key);
-    return Object.entries(pending).some(([field, count]) =>
-        Number(count) > 0 && Number(field.split(":", 1)[0]) === rank
-    );
-}
+    local effective_rank = tonumber(ARGV[2])
+    local native_rank = tonumber(ARGV[3])
+    local pending = redis.call('hgetall', KEYS[3])
+    local higher_pending = false
+    local native_peer_pending = false
+
+    for index = 1, #pending, 2 do
+        local separator = string.find(pending[index], ':')
+        local rank = tonumber(string.sub(pending[index], 1, separator - 1))
+        local count = tonumber(pending[index + 1])
+        if count > 0 and rank < effective_rank then higher_pending = true end
+        if count > 0 and rank == effective_rank then native_peer_pending = true end
+    end
+
+    if higher_pending then return { 0, 1, 0 } end
+
+    local promoted = effective_rank < native_rank
+    if promoted and redis.call('get', KEYS[4]) and native_peer_pending then
+        return { 0, 2, 0 }
+    end
+
+    local now = tonumber(ARGV[4])
+    local next_at = tonumber(redis.call('get', KEYS[1]) or '0')
+    local cooldown_until = tonumber(redis.call('get', KEYS[2]) or '0')
+    local available_at = math.max(next_at, cooldown_until)
+    if available_at > now then return { 0, 3, available_at - now } end
+
+    redis.call('set', KEYS[1], tostring(now + tonumber(ARGV[5])), 'PX', 60000)
+    if promoted then
+        redis.call('set', KEYS[4], '1', 'PX', tonumber(ARGV[6]))
+    elseif native_rank == 1 then
+        redis.call('del', KEYS[4])
+    end
+
+    return { 1, 0, 0 }
+`;
 
 /** Gateway ML com orçamento global e política especializada de Billing. */
 export class MLGateway {
@@ -90,68 +119,38 @@ export class MLGateway {
         let reservedEffectiveRank = lane.rank;
 
         try {
-            await redis.hincrby(pendingKey, laneField, 1);
-            await redis.expire(pendingKey, 60);
-            pendingRegistered = true;
             while (Date.now() - startedAt < maxWaitMs) {
                 const waitedMs = Date.now() - startedAt;
                 const effectiveRank = effectiveGatewayRank(lane.rank, waitedMs, agingIntervalMs);
-                if (await hasHigherPriority(pendingKey, effectiveRank)) {
-                    await wait(50);
-                    continue;
-                }
-                const promoted = effectiveRank < lane.rank;
-                if (promoted && shouldYieldPromotedTurn(
-                    true,
-                    Boolean(await redis.get(promotedTurnKey)),
-                    await hasPendingNativeRank(pendingKey, effectiveRank),
-                )) {
-                    await wait(50);
-                    continue;
-                }
-                const [nextRaw, cooldownRaw] = await redis.mget(nextKey, cooldownKey);
                 const now = Date.now();
-                const availableAt = Math.max(Number(nextRaw || 0), Number(cooldownRaw || 0));
-                if (availableAt > now) {
-                    const remainingBudget = maxWaitMs - (now - startedAt);
-                    const delay = availableAt - now;
-                    if (delay >= remainingBudget) {
+                const reservation = await redis.eval(
+                    RESERVE_GLOBAL_SCRIPT,
+                    4,
+                    nextKey,
+                    cooldownKey,
+                    pendingKey,
+                    promotedTurnKey,
+                    laneField,
+                    effectiveRank,
+                    lane.rank,
+                    now,
+                    minIntervalMs,
+                    Math.max(maxWaitMs * 2, 30_000),
+                    lane.name,
+                    pendingRegistered ? "0" : "1",
+                ) as [number, number, number];
+                pendingRegistered = true;
+
+                const [reserved, reason, delay] = reservation.map(Number);
+                if (!reserved) {
+                    const remainingBudget = maxWaitMs - (Date.now() - startedAt);
+                    if (reason === 3 && delay >= remainingBudget) {
                         throw new MLGatewayError("Orçamento global do Mercado Livre indisponível.", "ML_GATEWAY_WAIT_TIMEOUT", delay);
                     }
-                    await wait(Math.min(delay, 250));
+                    await wait(reason === 3 ? Math.min(delay, 250) : 50);
                     continue;
                 }
-
-                const lease = await LockService.acquireLease("ml:gateway:global:reservation", 5);
-                if (!lease) {
-                    await wait(25);
-                    continue;
-                }
-
-                try {
-                    const lockedWaitMs = Date.now() - startedAt;
-                    const lockedEffectiveRank = effectiveGatewayRank(lane.rank, lockedWaitMs, agingIntervalMs);
-                    if (await hasHigherPriority(pendingKey, lockedEffectiveRank)) continue;
-                    const lockedPromoted = lockedEffectiveRank < lane.rank;
-                    if (lockedPromoted && shouldYieldPromotedTurn(
-                        true,
-                        Boolean(await redis.get(promotedTurnKey)),
-                        await hasPendingNativeRank(pendingKey, lockedEffectiveRank),
-                    )) continue;
-                    const [lockedNextRaw, lockedCooldownRaw] = await redis.mget(nextKey, cooldownKey);
-                    const lockedNow = Date.now();
-                    const lockedAvailableAt = Math.max(Number(lockedNextRaw || 0), Number(lockedCooldownRaw || 0));
-                    if (lockedAvailableAt > lockedNow) continue;
-                    await redis.set(nextKey, String(lockedNow + minIntervalMs), "PX", 60_000);
-                    if (lockedPromoted) {
-                        await redis.set(promotedTurnKey, "1", "PX", Math.max(maxWaitMs * 2, 30_000));
-                    } else if (lane.rank === 1) {
-                        await redis.del(promotedTurnKey);
-                    }
-                    reservedEffectiveRank = lockedEffectiveRank;
-                } finally {
-                    await LockService.releaseLease(lease).catch(() => false);
-                }
+                reservedEffectiveRank = effectiveRank;
 
                 const decision: MLGatewayDecision = {
                     bucket: "global",

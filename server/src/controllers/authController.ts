@@ -7,6 +7,7 @@ import { EmailService } from "../services/emailService";
 import { MLTokenService } from "../services/mlTokenService";
 import { logSystemEvent } from "../utils/logger";
 import { createHash } from "crypto";
+import { MLApiClient } from "../services/mlApiClient";
 
 const AUTH_PROVIDER_TIMEOUT_MS = 30_000;
 const REFRESH_RESULT_TTL_MS = 2 * 60_000;
@@ -191,10 +192,10 @@ export class AuthController {
             const tokenData = await tokenResponse.json();
 
             // 2. Buscar dados do vendedor
-            const userResponse = await fetch("https://api.mercadolibre.com/users/me", {
+            const userResponse = await MLApiClient.get("/users/me", {
                 headers: { Authorization: `Bearer ${tokenData.access_token}` },
             });
-            const userData = await userResponse.json();
+            const userData = userResponse.data;
             const mlUserId = userData.id.toString();
 
             // VERIFICAÇÃO: Checar se o ml_user_id já está vinculado a OUTRO owner_id

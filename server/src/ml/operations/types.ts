@@ -24,6 +24,7 @@ export const operationTypes = [
     'PRICE_CALCULATE',
     'PRICE_UPDATE',
     'PRICING_READ',
+    'PRICING_SAVE_LOCAL',
     'PRICING_BULK',
     'PRICING_IMPORT',
     'PRICING_IMPORT_STATUS',
@@ -74,4 +75,3 @@ export type OperationDefinition = Readonly<{
     hardExecutionClass?: ExecutionClass;
     description: string;
 }>;
-

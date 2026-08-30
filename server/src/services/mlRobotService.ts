@@ -5,7 +5,7 @@ import { logSystemEvent } from "../utils/logger";
 import { getClientQueue, getPerformanceBatchQueue } from "../queues/robotQueue";
 import { LockService } from "../utils/lock";
 import { redis } from "../config/redis";
-import axios from "axios";
+import { MLApiClient } from "./mlApiClient";
 
 export interface RobotScanResult {
     ownerId: string;
@@ -262,7 +262,7 @@ export class MLRobotService {
             let hasMore = true;
 
             while (hasMore) {
-                const response = await axios.get(
+                const response = await MLApiClient.get(
                     `https://api.mercadolibre.com/users/${mlUserId}/items/search`,
                     {
                         params: { ...params, limit, offset },
@@ -298,7 +298,7 @@ export class MLRobotService {
             for (let i = 0; i < potentialItemIds.length; i += 5) {
                 const chunk = potentialItemIds.slice(i, i + 5);
                 const res = await Promise.all(chunk.map(itemId =>
-                    axios.get(`https://api.mercadolibre.com/moderations/last_moderation/${itemId}-ITM`, {
+                    MLApiClient.get(`https://api.mercadolibre.com/moderations/last_moderation/${itemId}-ITM`, {
                         headers: { Authorization: `Bearer ${accessToken}` }
                     }).then(r => ({ itemId, moderation: r.data })).catch(() => null)
                 ));
@@ -319,7 +319,7 @@ export class MLRobotService {
             for (let i = 0; i < sampleIds.length; i += 5) {
                 const chunk = sampleIds.slice(i, i + 5);
                 const res = await Promise.all(chunk.map(itemId =>
-                    axios.get(`https://api.mercadolibre.com/items/${itemId}/price_to_win?version=v2`, {
+                    MLApiClient.get(`https://api.mercadolibre.com/items/${itemId}/price_to_win?version=v2`, {
                         headers: { Authorization: `Bearer ${accessToken}` }
                     }).then(r => ({ itemId, data: r.data })).catch(() => null)
                 ));
@@ -334,7 +334,7 @@ export class MLRobotService {
 
         // 5. Categoria Incorreta (Domain Discovery)
         try {
-            const recentResponse = await axios.get(
+            const recentResponse = await MLApiClient.get(
                 `https://api.mercadolibre.com/users/${mlUserId}/items/search`,
                 {
                     params: {
@@ -351,13 +351,13 @@ export class MLRobotService {
             const categoryDivergences = [];
 
             if (recentIds.length > 0) {
-                const itemsDetails = await axios.get(`https://api.mercadolibre.com/items?ids=${recentIds.join(',')}&attributes=id,title,category_id`, {
+                const itemsDetails = await MLApiClient.get(`https://api.mercadolibre.com/items?ids=${recentIds.join(',')}&attributes=id,title,category_id`, {
                     headers: { Authorization: `Bearer ${accessToken}` }
                 });
 
                 for (const item of itemsDetails.data) {
                     if (!item.body?.title) continue;
-                    const prediction = await axios.get(
+                    const prediction = await MLApiClient.get(
                         `https://api.mercadolibre.com/sites/MLB/domain_discovery/search?q=${encodeURIComponent(item.body.title)}`,
                         { headers: { Authorization: `Bearer ${accessToken}` } }
                     );
@@ -383,7 +383,7 @@ export class MLRobotService {
 
         // 6. Estoque Parado no FULL (Fulfillment)
         try {
-            const fullResponse = await axios.get(
+            const fullResponse = await MLApiClient.get(
                 `https://api.mercadolibre.com/users/${mlUserId}/items/search`,
                 {
                     params: {
@@ -401,7 +401,7 @@ export class MLRobotService {
             if (fullIds.length > 0) {
                 for (let i = 0; i < fullIds.length; i += 20) {
                     const chunk = fullIds.slice(i, i + 20);
-                    const itemsDetails = await axios.get(`https://api.mercadolibre.com/items?ids=${chunk.join(',')}&attributes=id,title,health,sold_quantity`, {
+                    const itemsDetails = await MLApiClient.get(`https://api.mercadolibre.com/items?ids=${chunk.join(',')}&attributes=id,title,health,sold_quantity`, {
                         headers: { Authorization: `Bearer ${accessToken}` }
                     });
 
@@ -491,7 +491,7 @@ export class MLRobotService {
                     const chunk = itemsToScan.slice(i, i + 10);
                     const mlPrices = await Promise.all(chunk.map(async (p) => {
                         try {
-                            const priceResponse = await axios.get(
+                            const priceResponse = await MLApiClient.get(
                                 `https://api.mercadolibre.com/items/${p.item_id}/prices`,
                                 { headers: { Authorization: `Bearer ${accessToken}` } }
                             );
@@ -554,7 +554,7 @@ export class MLRobotService {
             for (let i = 0; i < itemIds.length; i += 5) {
                 const chunk = itemIds.slice(i, i + 5);
                 const res = await Promise.all(chunk.map(itemId =>
-                    axios.get(`https://api.mercadolibre.com/item/${itemId}/performance`, {
+                    MLApiClient.get(`https://api.mercadolibre.com/item/${itemId}/performance`, {
                         headers: { Authorization: `Bearer ${accessToken}` }
                     }).then(r => ({ itemId, performance: r.data })).catch(err => {
                         if (err.response?.status === 400 || err.response?.status === 404) return null;
@@ -563,7 +563,7 @@ export class MLRobotService {
                 ));
 
                 const expRes = await Promise.all(chunk.map(itemId =>
-                    axios.get(`https://api.mercadolibre.com/reputation/items/${itemId}/purchase_experience/integrators`, {
+                    MLApiClient.get(`https://api.mercadolibre.com/reputation/items/${itemId}/purchase_experience/integrators`, {
                         headers: { Authorization: `Bearer ${accessToken}` }
                     }).then(r => ({ itemId, exp: r.data })).catch(err => {
                         if (err.response?.status === 400 || err.response?.status === 404) return null;
@@ -710,7 +710,7 @@ export class MLRobotService {
             let hasMore = true;
 
             while (hasMore) {
-                const response = await axios.get(
+                const response = await MLApiClient.get(
                     `https://api.mercadolibre.com/users/${mlUserId}/items/search`,
                     {
                         params: { ...params, limit, offset },
@@ -745,7 +745,7 @@ export class MLRobotService {
             for (let i = 0; i < potentialItemIds.length; i += 5) {
                 const chunk = potentialItemIds.slice(i, i + 5);
                 const res = await Promise.all(chunk.map(itemId =>
-                    axios.get(`https://api.mercadolibre.com/moderations/last_moderation/${itemId}-ITM`, {
+                    MLApiClient.get(`https://api.mercadolibre.com/moderations/last_moderation/${itemId}-ITM`, {
                         headers: { Authorization: `Bearer ${accessToken}` }
                     }).then(r => ({ itemId, moderation: r.data })).catch(() => null)
                 ));
@@ -765,7 +765,7 @@ export class MLRobotService {
             for (let i = 0; i < sampleIds.length; i += 5) {
                 const chunk = sampleIds.slice(i, i + 5);
                 const res = await Promise.all(chunk.map(itemId =>
-                    axios.get(`https://api.mercadolibre.com/items/${itemId}/price_to_win?version=v2`, {
+                    MLApiClient.get(`https://api.mercadolibre.com/items/${itemId}/price_to_win?version=v2`, {
                         headers: { Authorization: `Bearer ${accessToken}` }
                     }).then(r => ({ itemId, data: r.data })).catch(() => null)
                 ));
@@ -800,7 +800,7 @@ export class MLRobotService {
             for (let i = 0; i < sampleIds.length; i += 5) {
                 const chunk = sampleIds.slice(i, i + 5);
                 const res = await Promise.all(chunk.map(itemId =>
-                    axios.get(`https://api.mercadolibre.com/item/${itemId}/performance`, {
+                    MLApiClient.get(`https://api.mercadolibre.com/item/${itemId}/performance`, {
                         headers: { Authorization: `Bearer ${accessToken}` }
                     }).then(r => ({ itemId, performance: r.data })).catch(err => {
                         if (err.response?.status === 400 || err.response?.status === 404) return null;
@@ -810,7 +810,7 @@ export class MLRobotService {
 
                 // Novo: Consultar Experiência de Compra em paralelo para esses mesmos itens
                 const expRes = await Promise.all(chunk.map(itemId =>
-                    axios.get(`https://api.mercadolibre.com/reputation/items/${itemId}/purchase_experience/integrators`, {
+                    MLApiClient.get(`https://api.mercadolibre.com/reputation/items/${itemId}/purchase_experience/integrators`, {
                         headers: { Authorization: `Bearer ${accessToken}` }
                     }).then(r => ({ itemId, exp: r.data })).catch(err => {
                         if (err.response?.status === 400 || err.response?.status === 404) return null;
@@ -895,7 +895,7 @@ export class MLRobotService {
         // 5. Categoria Incorreta (Domain Discovery)
         try {
             // Pegar os 20 anúncios MAIS RECENTES (Ativos)
-            const recentResponse = await axios.get(
+            const recentResponse = await MLApiClient.get(
                 `https://api.mercadolibre.com/users/${mlUserId}/items/search`,
                 {
                     params: {
@@ -913,7 +913,7 @@ export class MLRobotService {
 
             if (recentIds.length > 0) {
                 // Pegar os detalhes (Título e Categoria Atual)
-                const itemsDetails = await axios.get(`https://api.mercadolibre.com/items?ids=${recentIds.join(',')}&attributes=id,title,category_id`, {
+                const itemsDetails = await MLApiClient.get(`https://api.mercadolibre.com/items?ids=${recentIds.join(',')}&attributes=id,title,category_id`, {
                     headers: { Authorization: `Bearer ${accessToken}` }
                 });
 
@@ -921,7 +921,7 @@ export class MLRobotService {
                     if (!item.body?.title) continue;
 
                     // Consultar o Preditor do Mercado Livre
-                    const prediction = await axios.get(
+                    const prediction = await MLApiClient.get(
                         `https://api.mercadolibre.com/sites/MLB/domain_discovery/search?q=${encodeURIComponent(item.body.title)}`,
                         { headers: { Authorization: `Bearer ${accessToken}` } }
                     );
@@ -947,7 +947,7 @@ export class MLRobotService {
 
         // 6. Estoque Parado no FULL (Fulfillment)
         try {
-            const fullResponse = await axios.get(
+            const fullResponse = await MLApiClient.get(
                 `https://api.mercadolibre.com/users/${mlUserId}/items/search`,
                 {
                     params: {
@@ -966,7 +966,7 @@ export class MLRobotService {
                 // Pegar os detalhes (Título e Saúde) em lotes de 20
                 for (let i = 0; i < fullIds.length; i += 20) {
                     const chunk = fullIds.slice(i, i + 20);
-                    const itemsDetails = await axios.get(`https://api.mercadolibre.com/items?ids=${chunk.join(',')}&attributes=id,title,health,sold_quantity`, {
+                    const itemsDetails = await MLApiClient.get(`https://api.mercadolibre.com/items?ids=${chunk.join(',')}&attributes=id,title,health,sold_quantity`, {
                         headers: { Authorization: `Bearer ${accessToken}` }
                     });
 
@@ -1007,7 +1007,7 @@ export class MLRobotService {
                     const chunk = itemsToScan.slice(i, i + 10);
                     const mlPrices = await Promise.all(chunk.map(async (p) => {
                         try {
-                            const priceResponse = await axios.get(
+                            const priceResponse = await MLApiClient.get(
                                 `https://api.mercadolibre.com/items/${p.item_id}/prices`,
                                 { headers: { Authorization: `Bearer ${accessToken}` } }
                             );

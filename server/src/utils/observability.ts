@@ -29,7 +29,20 @@ export type RequestContext = {
 
 const requestStorage = new AsyncLocalStorage<RequestContext>();
 const attachedClients = new WeakSet<object>();
+const pendingPersistence = new Set<Promise<void>>();
 let defaultAxiosInstalled = false;
+
+function enqueuePersistence(operation: Promise<void>) {
+    pendingPersistence.add(operation);
+    void operation.finally(() => pendingPersistence.delete(operation));
+}
+
+/** Aguarda eventos outbound ainda em gravação antes de encerrar workers efêmeros. */
+export async function flushObservability(): Promise<void> {
+    while (pendingPersistence.size > 0) {
+        await Promise.allSettled(Array.from(pendingPersistence));
+    }
+}
 
 function safeString(value: unknown): string | undefined {
     if (value === null || value === undefined) return undefined;
@@ -268,14 +281,14 @@ export function attachAxiosObservability(client: AxiosInstance | typeof axios, p
         (response: any) => {
             const startedAt = response.config?.__observability?.startedAt || Date.now();
             const durationMs = Math.max(0, Date.now() - startedAt);
-            void persistOutbound(response.config, response.status ?? null, durationMs, undefined, providerOverride);
+            enqueuePersistence(persistOutbound(response.config, response.status ?? null, durationMs, undefined, providerOverride));
             return response;
         },
         (error: any) => {
             const config = error?.config || {};
             const startedAt = config?.__observability?.startedAt || Date.now();
             const durationMs = Math.max(0, Date.now() - startedAt);
-            void persistOutbound(config, error?.response?.status ?? null, durationMs, error, providerOverride);
+            enqueuePersistence(persistOutbound(config, error?.response?.status ?? null, durationMs, error, providerOverride));
             return Promise.reject(error);
         }
     );

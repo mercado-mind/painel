@@ -74,7 +74,7 @@ async function writeSystemLog(
             sanitizedContext?.observability === true &&
             ['api_request', 'backend_request'].includes(sanitizedContext?.event_type)
         ) {
-            void persistRequestObservation({
+            await persistRequestObservation({
                 sourceEventId,
                 createdAt,
                 level: mapLevel(level),

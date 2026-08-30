@@ -1,7 +1,6 @@
 import { MLTokenService } from "./mlTokenService";
 import { MLApiClient } from "./mlApiClient";
 import { supabase } from "../config/supabase";
-import axios from "axios";
 import FormData from "form-data";
 
 interface DuplicationOptions {
@@ -1156,7 +1155,7 @@ export class MLListingService {
 
         console.log(`[MLListingService] Subindo imagem para ML: ${fileName} (${contentType})`);
 
-        const response = await axios.post('https://api.mercadolibre.com/pictures/items/upload', form, {
+        const response = await MLApiClient.post('https://api.mercadolibre.com/pictures/items/upload', form, {
             headers: {
                 ...form.getHeaders(),
                 Authorization: `Bearer ${accessToken}`
@@ -1565,7 +1564,7 @@ export class MLListingService {
                 value_name: a.value_name
             })).filter(a => a.value_id || a.value_name);
 
-            const response = await axios.post(`https://api.mercadolibre.com/domains/${prefixedDomain}/technical_specs?section=grids`, 
+            const response = await MLApiClient.post(`https://api.mercadolibre.com/domains/${prefixedDomain}/technical_specs?section=grids`,
                 { attributes: filteredAttrs },
                 { headers: { Authorization: `Bearer ${accessToken}` } }
             );

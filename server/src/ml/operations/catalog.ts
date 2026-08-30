@@ -23,6 +23,7 @@ const definitions: OperationDefinition[] = [
     defineOperation({ type: 'PRICE_CALCULATE', priority: 'P2', requiresImmediateResponse: true, defaultExecutionClass: 'DIRECT', description: 'Calcula o preço de um item; em massa deve mudar para background.' }),
     defineOperation({ type: 'PRICE_UPDATE', priority: 'P1', requiresImmediateResponse: true, defaultExecutionClass: 'DIRECT', description: 'Atualiza o preço e confirma a escrita no Mercado Livre.' }),
     defineOperation({ type: 'PRICING_READ', priority: 'P2', requiresImmediateResponse: true, defaultExecutionClass: 'LOCAL', hardExecutionClass: 'LOCAL', description: 'Lê dados persistidos de precificação.' }),
+    defineOperation({ type: 'PRICING_SAVE_LOCAL', priority: 'P1', requiresImmediateResponse: true, defaultExecutionClass: 'LOCAL', hardExecutionClass: 'LOCAL', description: 'Salva o Preço Final desejado em item_pricing sem alterar o preço real do Mercado Livre.' }),
     defineOperation({ type: 'PRICING_BULK', priority: 'P3', requiresImmediateResponse: false, defaultExecutionClass: 'BACKGROUND_HEAVY', hardExecutionClass: 'BACKGROUND_HEAVY', description: 'Executa precificação em massa.' }),
     defineOperation({ type: 'PRICING_IMPORT', priority: 'P3', requiresImmediateResponse: false, defaultExecutionClass: 'BACKGROUND_HEAVY', hardExecutionClass: 'BACKGROUND_HEAVY', description: 'Importa precificação por job durável.' }),
     defineOperation({ type: 'PRICING_IMPORT_STATUS', priority: 'P2', requiresImmediateResponse: true, defaultExecutionClass: 'LOCAL', hardExecutionClass: 'LOCAL', description: 'Consulta o progresso persistido de uma importação.' }),
@@ -61,4 +62,3 @@ export function getOperationDefinition(
     }
     return definition;
 }
-
