@@ -102,6 +102,20 @@ test('local final price flow never writes ml_listings or Mercado Livre item pric
     assert.equal(methodSource.includes('MLListingService.editItem'), false);
 });
 
+test('listing sync never runs Health as fire-and-forget inside the HTTP process', () => {
+    const serviceSource = readFileSync(
+        new URL('../src/services/mlListingService.ts', import.meta.url),
+        'utf8',
+    );
+    const syncSource = serviceSource
+        .split('static async syncListings', 2)[1]
+        ?.split('static async syncHealth', 1)[0] || '';
+
+    assert.ok(syncSource.includes(".gte('last_updated', healthCutoff)"));
+    assert.ok(syncSource.includes("jobId: `sync-health-v2-${ownerId}-${healthDate}-${i}`"));
+    assert.equal(syncSource.includes('this.syncHealth(userId, ownerId).catch'), false);
+});
+
 test('listings sync estimator scales details and prices by item count', () => {
     const estimate = getOperationEstimator('LISTINGS_SYNC')!({ expectedItems: 650 });
     assert.equal(estimate.items, 650);
@@ -120,4 +134,69 @@ test('metrics estimator includes all expected Billing batches', () => {
     assert.equal(estimate.estimatedRequests.total, 32);
     assert.equal(estimate.estimatedDurationMs, 295_000);
     assert.ok(estimate.confidence >= 0.5);
+});
+
+test('Health refresh estimates two ML reads per stale eligible item', () => {
+    const definition = getOperationDefinition('HEALTH_REFRESH');
+    const estimate = getOperationEstimator('HEALTH_REFRESH')!({ items: 24 });
+    assert.equal(definition.priority, 'P4');
+    assert.equal(definition.hardExecutionClass, 'BACKGROUND_HEAVY');
+    assert.equal(estimate.estimatedRequests.total, 48);
+    assert.deepEqual(estimate.estimatedRequests.byEndpoint, {
+        item_performance: 24,
+        purchase_experience: 24,
+    });
+});
+
+test('sync Health jobs use the cache-only executor instead of robot audit logic', () => {
+    const workerSource = readFileSync(new URL('../src/worker.ts', import.meta.url), 'utf8');
+    assert.ok(workerSource.includes('new Worker(HEALTH_REFRESH_QUEUE'));
+    assert.ok(workerSource.includes('MLHealthRefreshService.refreshBatch(ownerId, itemIds)'));
+});
+
+test('Health cache requires a complete localized response', () => {
+    const serviceSource = readFileSync(
+        new URL('../src/services/mlHealthRefreshService.ts', import.meta.url),
+        'utf8',
+    );
+
+    assert.ok(serviceSource.includes('purchase_experience/integrators?locale=pt_BR'));
+    assert.ok(serviceSource.includes('if (!performance || !experience) return null'));
+    assert.ok(serviceSource.includes('ml:item-health:v2:'));
+    assert.ok(serviceSource.includes('isLegacyPartialSnapshot'));
+    assert.equal(serviceSource.includes("status === 400 || error.response?.status === 404"), false);
+});
+
+test('interactive Health reads never call Mercado Livre on the request path', () => {
+    const controllerSource = readFileSync(
+        new URL('../src/controllers/mlListingController.ts', import.meta.url),
+        'utf8',
+    );
+    const performanceSource = controllerSource
+        .split('async getItemPerformance', 2)[1]
+        ?.split('async getItemExperience', 1)[0] || '';
+    const experienceSource = controllerSource
+        .split('async getItemExperience', 2)[1]
+        ?.split('async getSyncStatus', 1)[0] || '';
+
+    for (const methodSource of [performanceSource, experienceSource]) {
+        assert.ok(methodSource.includes(".eq('owner_id', ownerId)"));
+        assert.ok(methodSource.includes('enqueueItemHealth'));
+        assert.equal(methodSource.includes('MLApiClient.get'), false);
+        assert.equal(methodSource.includes('getValidAccessToken'), false);
+    }
+});
+
+test('persistent worker supports safe Railway shutdown', () => {
+    const workerSource = readFileSync(new URL('../src/worker.ts', import.meta.url), 'utf8');
+    const packageJson = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+
+    assert.ok(workerSource.includes("process.once('SIGTERM'"));
+    assert.ok(workerSource.includes("process.once('SIGINT'"));
+    assert.ok(workerSource.includes('worker.close()'));
+    assert.equal(workerSource.includes('worker.close(true)'), false);
+    assert.ok(workerSource.includes('WORKER_SHUTDOWN_TIMEOUT_MS'));
+    assert.ok(workerSource.includes("worker.on('error'"));
+    assert.ok(workerSource.includes('flushObservability()'));
+    assert.equal(packageJson.scripts['health:worker:prod'], 'node dist/healthWorker.js');
 });

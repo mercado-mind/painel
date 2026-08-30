@@ -869,27 +869,62 @@ export class MLListingService {
         await this.updateSyncStatus(ownerId, 'completed', 100);
 
         // --- ETAPA 2: CAMADA DE SAÚDE (Análise de Qualidade e Melhorias ML) ---
-        // Tenta enfileirar via BullMQ se disponível, senão roda em background process (arriscado no Vercel)
+        // Apenas itens elegíveis com cache ausente/vencido entram na fila durável.
         try {
-            const { getPerformanceBatchQueue } = await import("../queues/robotQueue");
-            const queue = getPerformanceBatchQueue();
-            if (queue && allItemIds.length > 0) {
+            const healthCutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+            const { data: eligibleHealthItems, error: eligibleHealthError } = await supabase
+                .from('ml_listings')
+                .select('item_id')
+                .eq('owner_id', ownerId)
+                .eq('status', 'active')
+                .eq('catalog_listing', false);
+
+            if (eligibleHealthError) throw eligibleHealthError;
+
+            const eligibleHealthIds = (eligibleHealthItems || []).map((item) => item.item_id);
+            let freshHealthIds = new Set<string>();
+            if (eligibleHealthIds.length > 0) {
+                const { data: freshHealth, error: freshHealthError } = await supabase
+                    .from('ml_item_health_cache')
+                    .select('item_id, experience_color, experience_value, experience_summary')
+                    .eq('owner_id', ownerId)
+                    .gte('last_updated', healthCutoff);
+
+                if (freshHealthError) throw freshHealthError;
+                freshHealthIds = new Set((freshHealth || [])
+                    .filter((item) => !(
+                        item.experience_color === 'gray'
+                        && Number(item.experience_value) === 0
+                        && item.experience_summary === 'Sem problemas'
+                    ))
+                    .map((item) => item.item_id));
+            }
+
+            const staleHealthIds = eligibleHealthIds.filter((itemId) => !freshHealthIds.has(itemId));
+            const { getHealthRefreshQueue } = await import("../queues/healthQueue");
+            const queue = getHealthRefreshQueue();
+            if (staleHealthIds.length > 0) {
                 const healthBatchSize = 50;
-                for (let i = 0; i < allItemIds.length; i += healthBatchSize) {
-                    const batch = allItemIds.slice(i, i + healthBatchSize);
+                const healthDate = new Date().toISOString().slice(0, 10);
+                for (let i = 0; i < staleHealthIds.length; i += healthBatchSize) {
+                    const batch = staleHealthIds.slice(i, i + healthBatchSize);
                     await queue.add(`sync-health-${ownerId}-${i}`, {
                         ownerId,
-                        itemIds: batch
+                        itemIds: batch,
+                        source: 'listing_sync',
+                    }, {
+                        jobId: `sync-health-v2-${ownerId}-${healthDate}-${i}`,
                     });
                 }
-                console.log(`[MLListingService] 🚀 Camada 2 (Saúde) enfileirada via BullMQ para ${ownerId}.`);
+                console.log(`[MLListingService] 🚀 Camada 2: ${staleHealthIds.length}/${eligibleHealthIds.length} itens vencidos enfileirados para ${ownerId}.`);
             } else {
-                throw new Error("Fila indisponível");
+                console.log(`[MLListingService] ✅ Camada 2: cache de Health atualizado para os ${eligibleHealthIds.length} itens elegíveis de ${ownerId}.`);
             }
-        } catch (err) {
-            console.log(`[MLListingService] 🚀 Iniciando Camada 2 (Saúde) em background process para ${ownerId}...`);
-            this.syncHealth(userId, ownerId).catch(errSync => {
-                console.error(`[MLListingService] Erro na esteira de saúde (background):`, errSync.message);
+        } catch (err: any) {
+            console.error(`[MLListingService] Não foi possível enfileirar a Camada 2 de Health para ${ownerId}:`, err.message);
+            await logSystemEvent('error', `Falha ao enfileirar Health para conta ${ownerId}`, {
+                ownerId,
+                error: err.message,
             });
         }
 

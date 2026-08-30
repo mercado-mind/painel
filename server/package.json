@@ -8,6 +8,8 @@
         "dev": "tsx watch src/index.ts",
         "worker": "tsx src/worker.ts",
         "metrics:worker": "tsx src/metricsWorker.ts",
+        "health:worker": "tsx src/healthWorker.ts",
+        "health:worker:prod": "node dist/healthWorker.js",
         "dispatcher": "tsx src/dispatcher.ts",
         "metrics:daily:dispatcher": "tsx src/metricsDailyDispatcher.ts",
         "build": "tsc",

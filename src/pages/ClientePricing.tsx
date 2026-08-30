@@ -1691,6 +1691,14 @@ export default function ClientePricing() {
                     <Loader2 className="h-10 w-10 animate-spin text-blue-600 mb-4" />
                     <p className="text-slate-500 font-bold uppercase text-[11px] tracking-widest">Analisando detalhes...</p>
                   </div>
+                ) : performanceData?.pending ? (
+                  <div className="flex flex-col items-center justify-center py-20 text-center px-10">
+                    <Loader2 className="h-12 w-12 animate-spin text-blue-500 mb-4" />
+                    <p className="text-slate-700 font-bold">Atualizando a qualidade deste anÃºncio</p>
+                    <p className="text-slate-500 text-sm mt-2">
+                      O processamento continua em segundo plano. Abra novamente em alguns instantes.
+                    </p>
+                  </div>
                 ) : performanceData ? (
                   <div className="space-y-8">
                     {/* Objetivos Pendentes */}
@@ -1722,7 +1730,9 @@ export default function ClientePricing() {
                             ))
                           ))
                         ))}
-                        {(!performanceData.buckets || performanceData.buckets.every((b: any) => b.status === 'COMPLETED')) && (
+                        {(!performanceData.buckets || performanceData.buckets.every((b: any) =>
+                          !b.variables?.some((v: any) => v.status === 'PENDING')
+                        )) && (
                           <div className="bg-emerald-50 border border-emerald-100 p-6 rounded-2xl flex flex-col items-center text-center">
                             <CheckCircle2 className="h-12 w-12 text-emerald-500 mb-3" />
                             <p className="text-emerald-900 font-black text-lg">Seu anúncio é impecável!</p>
