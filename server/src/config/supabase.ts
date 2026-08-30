@@ -28,8 +28,8 @@ try {
 export const supabase = createClient(supabaseUrl, supabaseKey);
 
 // Cliente Anon (Public) - Para login e operações públicas
-// Workers internos nÃ£o precisam da chave anÃ´nima. Evita que o SDK encerre o
-// processo durante o carregamento deste mÃ³dulo quando ela nÃ£o estiver presente.
+// Internal workers do not need the anonymous key. This prevents the SDK from
+// terminating during module loading when that optional key is not available.
 export const supabaseAnon = supabaseAnonKey
     ? createClient(supabaseUrl, supabaseAnonKey)
     : undefined;
@@ -38,7 +38,7 @@ export const supabaseAnon = supabaseAnonKey
 // compartilhar sessão, refresh token e locks internos entre usuários.
 export const createSupabaseAuthClient = () => {
     if (!supabaseAnonKey) {
-        throw new Error("SUPABASE_ANON_KEY nÃ£o definida para operaÃ§Ãµes de autenticaÃ§Ã£o");
+        throw new Error("SUPABASE_ANON_KEY is required for authentication operations");
     }
 
     return createClient(supabaseUrl, supabaseAnonKey, {
