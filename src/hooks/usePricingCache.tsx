@@ -165,6 +165,7 @@ export const usePricingCache = (userId: string | null, roleData: any, enabled: b
     if (!linkedOwnerId) return;
     
     await apiRequest(`/api/ml/listings?owner_id=${linkedOwnerId}&sync=true`);
+    await queryClient.invalidateQueries({ queryKey: ["syncStatus", linkedOwnerId] });
     return refetchPricing();
   };
 

@@ -17,6 +17,8 @@ import { runWithObservabilityContext } from "./utils/observability";
 import { runOperationShadow } from "./ml/telemetry/operationShadow";
 import { getHealthRefreshQueue, HEALTH_REFRESH_QUEUE } from "./queues/healthQueue";
 import { dateRangeEndingAt, MetricsDailyRunService, previousLocalDate } from "./services/metricsDailyRunService";
+import { LISTING_SYNC_QUEUE } from "./queues/listingSyncQueue";
+import { ListingSyncJobService } from "./services/listingSyncJobService";
 
 dotenv.config();
 
@@ -86,7 +88,7 @@ async function runMetricsExclusive<T>(work: () => Promise<T>): Promise<T> {
 }
 
 async function runWorker() {
-    const workerType = process.env.WORKER_TYPE || "all"; // "metrics", "metrics-daily", "health", "pricing", "robot", "all"
+    const workerType = process.env.WORKER_TYPE || "all"; // "metrics", "metrics-daily", "health", "listings", "background", "pricing", "robot", "all"
     const isRobotDailyRun = Boolean(process.env.ROBOT_RUN_SOURCE) && (workerType === "robot" || workerType === "all");
     console.log(`[WORKER] Iniciando sistema de filas (Modo: ${workerType})...`);
 
@@ -97,6 +99,7 @@ async function runWorker() {
     let metricsWorker: Worker | undefined;
     let metricsDailyWorker: Worker | undefined;
     let healthWorker: Worker | undefined;
+    let listingSyncWorker: Worker | undefined;
 
     // Worker persistente do Railway. Não altera nem consome as filas dos robôs.
     if (workerType === "metrics") {
@@ -167,8 +170,8 @@ async function runWorker() {
         console.log("[WORKER] Filas de ROBOT (Auditoria/Performance) ativas.");
     }
 
-    if (workerType === "health" || workerType === "all") {
-        installAxiosObservability();
+    if (workerType === "health" || workerType === "background" || workerType === "all") {
+        if (workerType === "health" || workerType === "background") installAxiosObservability();
         healthWorker = manageWorker(new Worker(HEALTH_REFRESH_QUEUE, async (job: any) => {
             const { ownerId, itemIds } = job.data;
             console.log(`[WORKER] Atualizando cache de Health (${itemIds.length} itens) para ${ownerId}`);
@@ -192,6 +195,24 @@ async function runWorker() {
             }, err.message);
         });
         console.log("[WORKER] Fila dedicada de HEALTH ativa.");
+    }
+
+    if (workerType === "listings" || workerType === "background" || workerType === "all") {
+        if (workerType === "listings") installAxiosObservability();
+        listingSyncWorker = manageWorker(new Worker(LISTING_SYNC_QUEUE, async (job: any) => {
+            console.log(`[WORKER] Processando LISTINGS_SYNC ${job.data.syncJobId} para ${job.data.ownerId}`);
+            await ListingSyncJobService.process(job.data);
+        }, { connection: redisConnection, concurrency: 1 }));
+
+        listingSyncWorker.on("failed", async (job: any, err: any) => {
+            console.error(`[WORKER] Falha no LISTINGS_SYNC ${job?.id}:`, err.message);
+            const attempts = Number(job?.opts?.attempts || 1);
+            if (job && job.attemptsMade >= attempts) {
+                await ListingSyncJobService.markFailed(job.data.syncJobId, job.data.ownerId, err.message)
+                    .catch((persistError: any) => console.error("[WORKER] Falha ao persistir erro de LISTINGS_SYNC:", persistError.message));
+            }
+        });
+        console.log("[WORKER] Fila persistente de LISTINGS_SYNC ativa.");
     }
 
     if (workerType === "pricing" || workerType === "all") {
@@ -231,7 +252,7 @@ async function runWorker() {
 
     // O Railway deve permanecer aguardando novos jobs; o encerramento por
     // ociosidade abaixo continua exclusivo dos workers efêmeros já existentes.
-    if (metricsWorker || workerType === 'health') return;
+    if (metricsWorker || workerType === 'health' || workerType === 'listings' || workerType === 'background') return;
 
     let idleTimeout: NodeJS.Timeout;
     const heartbeatInterval = isRobotDailyRun

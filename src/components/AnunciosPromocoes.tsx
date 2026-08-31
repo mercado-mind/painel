@@ -585,7 +585,7 @@ export function AnunciosPromocoes({
     });
     try {
       await onRefresh(true);
-      toast({ title: "Sincronização concluída", variant: "default" });
+      toast({ title: "Sincronização iniciada", variant: "default" });
     } catch (error: any) {
       toast({
         title: "Erro ao atualizar",

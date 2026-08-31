@@ -6,6 +6,7 @@ import { supabase } from "../config/supabase";
 import { MLApiClient } from "../services/mlApiClient";
 import { runOperationShadow } from "../ml/telemetry/operationShadow";
 import { getHealthRefreshQueue } from "../queues/healthQueue";
+import { ListingSyncJobService } from "../services/listingSyncJobService";
 
 const HEALTH_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -53,18 +54,17 @@ export class MLListingController {
             }
 
             // 1. Verificar se temos anúncios no banco
-            let items = await MLListingService.getListingsFromDb(targetOwnerId);
+            const items = await MLListingService.getListingsFromDb(targetOwnerId);
 
             // 2. Sincronizar apenas se for solicitado sync forçado
             // Se não houver itens, o frontend decidirá mostrar o botão de primeira sincronização
             if (forceSync) {
                 // Sincronização forçada solicitada
-                await runOperationShadow(
-                    'LISTINGS_SYNC',
-                    { expectedItems: items.length },
-                    () => MLListingService.syncListings(userId, targetOwnerId),
-                );
-                items = await MLListingService.getListingsFromDb(targetOwnerId);
+                const { job, source } = await ListingSyncJobService.enqueue(userId, targetOwnerId);
+                return res.status(202).json({
+                    items,
+                    sync_job: { id: job.id, status: job.status, source },
+                });
             }
 
 

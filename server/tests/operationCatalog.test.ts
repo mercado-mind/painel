@@ -157,6 +157,29 @@ test('listings sync has its own three requests per minute HTTP limit', () => {
     assert.ok(routesSource.includes('return listingsSyncLimiter(req, res'));
 });
 
+test('listings sync is dispatched durably and executed only by the persistent worker', () => {
+    const controllerSource = readFileSync(
+        new URL('../src/controllers/mlListingController.ts', import.meta.url),
+        'utf8',
+    );
+    const getListingsSource = controllerSource
+        .split('async getListings', 2)[1]
+        ?.split('async getPricing', 1)[0] || '';
+    const workerSource = readFileSync(new URL('../src/worker.ts', import.meta.url), 'utf8');
+    const jobServiceSource = readFileSync(
+        new URL('../src/services/listingSyncJobService.ts', import.meta.url),
+        'utf8',
+    );
+
+    assert.ok(getListingsSource.includes('ListingSyncJobService.enqueue(userId, targetOwnerId)'));
+    assert.ok(getListingsSource.includes('res.status(202)'));
+    assert.equal(getListingsSource.includes('MLListingService.syncListings('), false);
+    assert.ok(workerSource.includes('new Worker(LISTING_SYNC_QUEUE'));
+    assert.ok(workerSource.includes('ListingSyncJobService.process(job.data)'));
+    assert.ok(jobServiceSource.includes("actualExecutor: 'WORKER'"));
+    assert.ok(jobServiceSource.includes(".from('ml_listing_sync_jobs')"));
+});
+
 test('metrics estimator includes all expected Billing batches', () => {
     const estimate = getOperationEstimator('METRICS_REFRESH')!({
         dateFrom: '2026-08-01',
