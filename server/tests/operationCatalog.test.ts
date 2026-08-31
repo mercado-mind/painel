@@ -178,6 +178,11 @@ test('listings sync is dispatched durably and executed only by the persistent wo
     assert.ok(workerSource.includes('ListingSyncJobService.process(job.data)'));
     assert.ok(jobServiceSource.includes("actualExecutor: 'WORKER'"));
     assert.ok(jobServiceSource.includes(".from('ml_listing_sync_jobs')"));
+    const queueSource = readFileSync(
+        new URL('../src/queues/listingSyncQueue.ts', import.meta.url),
+        'utf8',
+    );
+    assert.ok(queueSource.includes("'listing-sync-v2-queue'"));
 });
 
 test('metrics estimator includes all expected Billing batches', () => {

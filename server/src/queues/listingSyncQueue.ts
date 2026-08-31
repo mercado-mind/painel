@@ -1,7 +1,8 @@
 import { Queue } from 'bullmq';
 import { redisConnection } from '../config/redis';
 
-export const LISTING_SYNC_QUEUE = 'listing-sync-queue';
+// V2 is intentionally isolated from legacy jobs that used a different payload.
+export const LISTING_SYNC_QUEUE = 'listing-sync-v2-queue';
 
 let queue: Queue | undefined;
 
