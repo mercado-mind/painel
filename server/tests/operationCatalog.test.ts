@@ -139,6 +139,24 @@ test('listings sync is exclusive per owner across application instances', () => 
     assert.ok(syncEntryPoint.includes('LockService.releaseLease(lease)'));
 });
 
+test('listings sync has its own three requests per minute HTTP limit', () => {
+    const limiterSource = readFileSync(
+        new URL('../src/middlewares/rateLimiter.ts', import.meta.url),
+        'utf8',
+    );
+    const routesSource = readFileSync(
+        new URL('../src/routes/mlRoutes.ts', import.meta.url),
+        'utf8',
+    );
+    const listingsLimiter = limiterSource
+        .split('export const listingsSyncLimiter', 2)[1]
+        ?.split('export const refreshLimiter', 1)[0] || '';
+
+    assert.ok(listingsLimiter.includes('windowMs: 60 * 1000'));
+    assert.ok(listingsLimiter.includes('max: 3'));
+    assert.ok(routesSource.includes('return listingsSyncLimiter(req, res'));
+});
+
 test('metrics estimator includes all expected Billing batches', () => {
     const estimate = getOperationEstimator('METRICS_REFRESH')!({
         dateFrom: '2026-08-01',

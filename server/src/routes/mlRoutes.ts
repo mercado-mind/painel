@@ -8,7 +8,7 @@ import { MLRobotController } from "../controllers/mlRobotController";
 import { MLPromotionController } from "../controllers/mlPromotionController";
 import { MLSizeGridController } from "../controllers/mlSizeGridController";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
-import { syncLimiter, refreshLimiter } from "../middlewares/rateLimiter";
+import { syncLimiter, listingsSyncLimiter, refreshLimiter } from "../middlewares/rateLimiter";
 import multer from "multer";
 
 const upload = multer({
@@ -66,7 +66,7 @@ router.get("/metrics/ads", refreshLimiter, (req, res) => metricsController.getAd
 router.get("/listings", (req, res) => {
     // Se estiver sincronizando, aplica syncLimiter
     if (req.query.sync === 'true') {
-        return syncLimiter(req, res, () => listingController.getListings(req as AuthenticatedRequest, res));
+        return listingsSyncLimiter(req, res, () => listingController.getListings(req as AuthenticatedRequest, res));
     }
     return refreshLimiter(req, res, () => listingController.getListings(req as AuthenticatedRequest, res));
 });
