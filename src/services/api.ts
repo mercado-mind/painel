@@ -3,7 +3,7 @@ import { supabase } from '@/integrations/supabase/client';
 
 // URL do Backend
 const isLocal = window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
-const API_URL = import.meta.env.VITE_API_URL || (isLocal ? "https://ungnawn-georgette-nondeprecating.ngrok-free.dev/api" : "/api");
+const API_URL = import.meta.env.VITE_API_URL_TI || import.meta.env.VITE_API_URL || (isLocal ? "https://ungnawn-georgette-nondeprecating.ngrok-free.dev/api" : "/api");
 
 const api = axios.create({
     baseURL: API_URL,
