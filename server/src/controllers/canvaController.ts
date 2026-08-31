@@ -145,7 +145,7 @@ export class CanvaController {
      * Recebe o 'code' e o 'state' do Canva.
      */
     async handleCallback(req: Request, res: Response) {
-        const frontendUrl = process.env.FRONTEND_URL || "https://painel.mercadomind.com.br";
+        const frontendUrl = process.env.FRONTEND_URL_TI || process.env.FRONTEND_URL || "https://painel.mercadomind.com.br";
         try {
             const { code, state, error } = req.query;
 
