@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { invokeFunction } from "@/lib/supabaseClient";
 import { apiPut, apiDelete, apiPost } from "@/lib/api";
@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   Table,
   TableBody,
@@ -37,7 +38,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
-import { Edit, Loader2, Users, Download, Upload, UserPlus, AlertCircle, Trash2, Info, RefreshCw, Link2 } from "lucide-react";
+import { Edit, Loader2, Users, Download, Upload, UserPlus, AlertCircle, Trash2, Info, RefreshCw, Link2, Search, CalendarClock, Clock3 } from "lucide-react";
 import { BulkPricingUpload } from "./BulkPricingUpload";
 import { CreateClientDialog } from "./CreateClientDialog";
 import { GenerateClientOnboardingDialog } from "./GenerateClientOnboardingDialog";
@@ -95,6 +96,9 @@ export function Clientes() {
   const [isRecalculating, setIsRecalculating] = useState(false);
   const [lastUpdatedTax, setLastUpdatedTax] = useState<number | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [planFilter, setPlanFilter] = useState("all");
+  const [contractFilter, setContractFilter] = useState<"all" | "active" | "next30" | "expired">("all");
   const itemsPerPage = 20;
 
   useEffect(() => {
@@ -292,6 +296,55 @@ export function Clientes() {
     return client.client_name || client.ml_user_data?.nickname || "Sem nome";
   };
 
+  const planOptions = useMemo(() => Array.from(new Set(
+    clients.map((client) => client.plano).filter((plan): plan is string => Boolean(plan))
+  )).sort((a, b) => a.localeCompare(b, 'pt-BR')), [clients]);
+
+  const filteredClients = useMemo(() => {
+    const normalizedSearch = searchTerm.trim().toLocaleLowerCase('pt-BR');
+    return clients.filter((client) => {
+      if (planFilter !== 'all' && client.plano !== planFilter) return false;
+      if (contractFilter === 'active' && client.is_active === false) return false;
+      if (contractFilter === 'next30' || contractFilter === 'expired') {
+        if (client.is_active === false || !client.data_conclusao) return false;
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const endDate = new Date(`${client.data_conclusao}T00:00:00`);
+        const daysRemaining = Math.ceil((endDate.getTime() - today.getTime()) / 86400000);
+        if (Number.isNaN(daysRemaining)) return false;
+        if (contractFilter === 'next30' && (daysRemaining < 0 || daysRemaining > 30)) return false;
+        if (contractFilter === 'expired' && daysRemaining >= 0) return false;
+      }
+      if (!normalizedSearch) return true;
+      return [getDisplayName(client), client.auth_email, client.ml_user_data?.email]
+        .some((value) => String(value || '').toLocaleLowerCase('pt-BR').includes(normalizedSearch));
+    });
+  }, [clients, contractFilter, planFilter, searchTerm]);
+
+  const contractOverview = useMemo(() => {
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const contracts = clients
+      .filter((client) => client.is_active !== false && client.data_conclusao)
+      .map((client) => {
+        const endDate = new Date(`${client.data_conclusao}T00:00:00`);
+        const daysRemaining = Math.ceil((endDate.getTime() - startOfToday.getTime()) / 86400000);
+        return { client, endDate, daysRemaining };
+      })
+      .filter(({ endDate }) => !Number.isNaN(endDate.getTime()))
+      .sort((a, b) => a.endDate.getTime() - b.endDate.getTime());
+
+    return {
+      expired: contracts.filter(({ daysRemaining }) => daysRemaining < 0),
+      next30Days: contracts.filter(({ daysRemaining }) => daysRemaining >= 0 && daysRemaining <= 30),
+      upcoming: contracts.filter(({ daysRemaining }) => daysRemaining >= 0).slice(0, 5),
+    };
+  }, [clients]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm, planFilter, contractFilter]);
+
   const handleExportPricing = async (client: Client) => {
     setExporting(true);
     try {
@@ -413,21 +466,120 @@ export function Clientes() {
 
   return (
     <div className="space-y-6">
+      <div className="grid gap-4 md:grid-cols-3">
+        <Card
+          role="button"
+          tabIndex={0}
+          aria-pressed={contractFilter === 'active'}
+          onClick={() => setContractFilter((current) => current === 'active' ? 'all' : 'active')}
+          onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') setContractFilter((current) => current === 'active' ? 'all' : 'active'); }}
+          className={cn("cursor-pointer transition-colors hover:bg-muted/50", contractFilter === 'active' && "border-primary ring-1 ring-primary")}
+        >
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">Contratos ativos</CardTitle>
+            <Users className="h-4 w-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold">{clients.filter((client) => client.is_active !== false).length}</div>
+            <p className="text-xs text-muted-foreground">clientes atualmente ativos</p>
+          </CardContent>
+        </Card>
+        <Card
+          role="button"
+          tabIndex={0}
+          aria-pressed={contractFilter === 'next30'}
+          onClick={() => setContractFilter((current) => current === 'next30' ? 'all' : 'next30')}
+          onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') setContractFilter((current) => current === 'next30' ? 'all' : 'next30'); }}
+          className={cn("cursor-pointer transition-colors hover:bg-muted/50", contractFilter === 'next30' && "border-amber-500 ring-1 ring-amber-500")}
+        >
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">Vencem em até 30 dias</CardTitle>
+            <CalendarClock className="h-4 w-4 text-amber-600" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold text-amber-600">{contractOverview.next30Days.length}</div>
+            <p className="text-xs text-muted-foreground">contratos que precisam de atenção</p>
+          </CardContent>
+        </Card>
+        <Card
+          role="button"
+          tabIndex={0}
+          aria-pressed={contractFilter === 'expired'}
+          onClick={() => setContractFilter((current) => current === 'expired' ? 'all' : 'expired')}
+          onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') setContractFilter((current) => current === 'expired' ? 'all' : 'expired'); }}
+          className={cn("cursor-pointer transition-colors hover:bg-muted/50", contractFilter === 'expired' && "border-destructive ring-1 ring-destructive")}
+        >
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">Contratos vencidos</CardTitle>
+            <AlertCircle className="h-4 w-4 text-destructive" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold text-destructive">{contractOverview.expired.length}</div>
+            <p className="text-xs text-muted-foreground">clientes ativos com data expirada</p>
+          </CardContent>
+        </Card>
+      </div>
+
+      {contractOverview.upcoming.length > 0 && (
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Clock3 className="h-4 w-4" />
+              Próximos vencimentos
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            {contractOverview.upcoming.map(({ client, endDate, daysRemaining }) => (
+              <button
+                key={client.owner_id}
+                type="button"
+                onClick={() => {
+                  setSelectedClientOwnerId(client.owner_id);
+                  setSelectedClientName(getDisplayName(client));
+                }}
+                className="rounded-lg border p-3 text-left transition-colors hover:bg-muted/50"
+              >
+                <p className="truncate text-sm font-medium">{getDisplayName(client)}</p>
+                <p className="mt-1 text-xs text-muted-foreground">{endDate.toLocaleDateString('pt-BR')}</p>
+                <Badge variant={daysRemaining <= 7 ? 'destructive' : 'outline'} className="mt-2">
+                  {daysRemaining === 0 ? 'vence hoje' : `${daysRemaining} dias`}
+                </Badge>
+              </button>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
       <Card>
         <CardHeader>
-          <div className="flex items-center justify-between">
-            <div className="flex flex-col gap-1">
-              <CardTitle className="flex items-center gap-2">
-                <Users className="h-5 w-5" />
-                Gerenciamento de Clientes
-              </CardTitle>
+          <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+            <div className="flex flex-1 flex-col gap-2 sm:flex-row">
+              <div className="relative min-w-0 flex-1 sm:max-w-md">
+                <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={searchTerm}
+                  onChange={(event) => setSearchTerm(event.target.value)}
+                  placeholder="Pesquisar cliente por nome ou e-mail"
+                  className="pl-9"
+                  aria-label="Pesquisar clientes"
+                />
+              </div>
+              <Select value={planFilter} onValueChange={setPlanFilter}>
+                <SelectTrigger className="w-full sm:w-56" aria-label="Filtrar clientes por plano">
+                  <SelectValue placeholder="Todos os planos" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Todos os planos</SelectItem>
+                  {planOptions.map((plan) => <SelectItem key={plan} value={plan}>{plan}</SelectItem>)}
+                </SelectContent>
+              </Select>
               {selectedClientName && (
-                <p className="text-sm text-muted-foreground">
+                <p className="self-center text-sm text-muted-foreground">
                   Cliente selecionado: {selectedClientName}
                 </p>
               )}
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <Button
                 onClick={() => setGenerateFormDialogOpen(true)}
                 className="gap-2"
@@ -477,6 +629,14 @@ export function Clientes() {
                 </p>
               </div>
             </div>
+          ) : filteredClients.length === 0 ? (
+            <div className="flex h-[220px] flex-col items-center justify-center space-y-3 rounded-lg border-2 border-dashed">
+              <Search className="h-10 w-10 text-muted-foreground/50" />
+              <p className="font-medium">Nenhum cliente corresponde aos filtros</p>
+              <Button variant="outline" size="sm" onClick={() => { setSearchTerm(''); setPlanFilter('all'); setContractFilter('all'); }}>
+                Limpar filtros
+              </Button>
+            </div>
           ) : (
             <div className="space-y-4">
               <Table>
@@ -495,7 +655,7 @@ export function Clientes() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {clients.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage).map((client) => (
+                  {filteredClients.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage).map((client) => (
                     <TableRow
                       key={client.owner_id}
                       className="cursor-pointer hover:bg-muted/50"
@@ -606,7 +766,7 @@ export function Clientes() {
                   ))}
                 </TableBody>
               </Table>
-              {Math.ceil(clients.length / itemsPerPage) > 1 && (
+              {Math.ceil(filteredClients.length / itemsPerPage) > 1 && (
                 <div className="flex items-center justify-center gap-2 mt-4 pt-4 border-t border-muted/50">
                   <Button
                     variant="outline"
@@ -617,13 +777,13 @@ export function Clientes() {
                     Anterior
                   </Button>
                   <span className="text-sm font-medium text-muted-foreground flex items-center justify-center px-4">
-                    Página {currentPage} de {Math.ceil(clients.length / itemsPerPage)}
+                    Página {currentPage} de {Math.ceil(filteredClients.length / itemsPerPage)}
                   </span>
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => setCurrentPage(prev => Math.min(prev + 1, Math.ceil(clients.length / itemsPerPage)))}
-                    disabled={currentPage === Math.ceil(clients.length / itemsPerPage)}
+                    onClick={() => setCurrentPage(prev => Math.min(prev + 1, Math.ceil(filteredClients.length / itemsPerPage)))}
+                    disabled={currentPage === Math.ceil(filteredClients.length / itemsPerPage)}
                   >
                     Próxima
                   </Button>

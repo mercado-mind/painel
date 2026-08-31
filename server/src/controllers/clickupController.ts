@@ -1,6 +1,8 @@
 import { Request, Response } from "express";
 import { AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { ClickUpService } from "../services/clickupService";
+import { ClickUpTaskStore } from "../services/clickupTaskStore";
+import { isValidClickUpWebhook } from "../utils/clickupWebhookSecurity";
 import { supabase } from "../config/supabase";
 
 export class ClickUpController {
@@ -99,26 +101,27 @@ export class ClickUpController {
                 return res.status(400).json({ error: "listIds array is required" });
             }
 
-            if (typeof body.page === "number" || typeof body.limit === "number") {
-                const paginated = await ClickUpService.getTasksPageFromLists(
-                    listIds,
-                    date_created_gt,
-                    body.mode || "all",
-                    Number(body.page || 0),
-                    Number(body.limit || 100)
-                );
-                return res.json({
-                    tasks: paginated.tasks,
-                    pagination: {
-                        page: paginated.page,
-                        limit: paginated.limit,
-                        hasMore: paginated.hasMore,
-                    },
-                });
-            }
+            const wasSeeded = await ClickUpTaskStore.ensureListsSeeded(listIds);
 
-            const tasks = await ClickUpService.getAllTasksFromLists(listIds, date_created_gt, body.mode || "all");
-            return res.json({ tasks });
+            const paginated = typeof body.page === "number" || typeof body.limit === "number";
+            const result = await ClickUpTaskStore.getTasks(
+                listIds,
+                date_created_gt,
+                body.mode || "all",
+                paginated ? Number(body.page || 0) : undefined,
+                paginated ? Number(body.limit || 100) : undefined,
+            );
+            return res.json({
+                tasks: result.tasks,
+                source: wasSeeded ? "database" : "clickup_initial_sync",
+                ...(paginated ? {
+                    pagination: {
+                        page: Number(body.page || 0),
+                        limit: Math.min(Math.max(1, Number(body.limit || 100)), 100),
+                        hasMore: result.hasMore,
+                    },
+                } : {}),
+            });
         } catch (error: any) {
             console.error("[ClickUpController] Erro ao buscar tarefas:", error);
             return res.status(500).json({ error: error.message || "Erro ao buscar tarefas do ClickUp" });
@@ -141,10 +144,11 @@ export class ClickUpController {
                 });
             }
 
+            const wasSeeded = await ClickUpTaskStore.ensureListsSeeded(listIds);
             const dateCreatedGt = body.date_created_gt ?? this.getCurrentCycleStart(clientData);
-            const tasks = await ClickUpService.getAllTasksFromLists(listIds, dateCreatedGt, "all");
+            const { tasks } = await ClickUpTaskStore.getTasks(listIds, dateCreatedGt, "all");
             const summary = ClickUpService.summarizeTasks(tasks);
-            return res.json({ summary, clientData });
+            return res.json({ summary, clientData, source: wasSeeded ? "database" : "clickup_initial_sync" });
         } catch (error: any) {
             console.error("[ClickUpController] Erro ao resumir tarefas:", error);
             return res.status(500).json({ error: error.message || "Erro ao resumir tarefas do ClickUp" });
@@ -205,8 +209,10 @@ export class ClickUpController {
                 return res.json({ tasks: [], clientData, summary: { total: 0, anuncios: 0, gerais: 0 } });
             }
 
-            const tasks = await ClickUpService.getCompletedReportTasksFromLists(
-                listIds,
+            const wasSeeded = await ClickUpTaskStore.ensureListsSeeded(listIds);
+            const cached = await ClickUpTaskStore.getTasks(listIds, undefined, "all");
+            const tasks = ClickUpService.buildCompletedReportTasks(
+                cached.tasks,
                 Number(body.date_done_gte),
                 Number(body.date_done_lte),
                 reportType
@@ -263,7 +269,7 @@ export class ClickUpController {
                 gerais: tasks.filter((task: any) => String(task.list?.name || "").toLowerCase().includes("gerais")).length,
             };
 
-            return res.json({ tasks, clientData, summary });
+            return res.json({ tasks, clientData, summary, source: wasSeeded ? "database" : "clickup_initial_sync" });
         } catch (error: any) {
             console.error("[ClickUpController] Erro ao gerar relatÃ³rio de tarefas:", error);
             return res.status(500).json({ error: error.message || "Erro ao gerar relatÃ³rio de tarefas" });
@@ -537,8 +543,16 @@ export class ClickUpController {
 
     async handleWebhook(req: Request, res: Response) {
         try {
+            if (!isValidClickUpWebhook(req)) return res.status(401).json({ error: "Invalid webhook signature" });
             const payload = req.body;
-            
+
+            if (payload.task_id) {
+                if (payload.event === 'taskDeleted') {
+                    await ClickUpTaskStore.markDeleted(String(payload.task_id));
+                } else {
+                    await ClickUpTaskStore.reconcileTask(String(payload.task_id));
+                }
+            }
 
             // Broadcast via Supabase Realtime
             const channel = supabase.channel('clickup-events');

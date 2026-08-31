@@ -176,6 +176,10 @@ test('listings sync is dispatched durably and executed only by the persistent wo
     assert.equal(getListingsSource.includes('MLListingService.syncListings('), false);
     assert.ok(workerSource.includes('new Worker(LISTING_SYNC_QUEUE'));
     assert.ok(workerSource.includes('ListingSyncJobService.process(job.data)'));
+    const listingWorkerSource = workerSource
+        .split('new Worker(LISTING_SYNC_QUEUE', 2)[1]
+        ?.split('listingSyncWorker.on("failed"', 1)[0] || '';
+    assert.ok(listingWorkerSource.includes('concurrency: 2'));
     assert.ok(jobServiceSource.includes("actualExecutor: 'WORKER'"));
     assert.ok(jobServiceSource.includes(".from('ml_listing_sync_jobs')"));
     const queueSource = readFileSync(
@@ -183,6 +187,27 @@ test('listings sync is dispatched durably and executed only by the persistent wo
         'utf8',
     );
     assert.ok(queueSource.includes("'listing-sync-v2-queue'"));
+});
+
+test('ClickUp task reads seed once and remain DB-first', () => {
+    const controllerSource = readFileSync(
+        new URL('../src/controllers/clickupController.ts', import.meta.url),
+        'utf8',
+    );
+    const getTasksSource = controllerSource
+        .split('async getTasks', 2)[1]
+        ?.split('async getTasksSummary', 1)[0] || '';
+    const storeSource = readFileSync(
+        new URL('../src/services/clickupTaskStore.ts', import.meta.url),
+        'utf8',
+    );
+
+    assert.ok(getTasksSource.includes('ClickUpTaskStore.ensureListsSeeded(listIds)'));
+    assert.ok(getTasksSource.includes('ClickUpTaskStore.getTasks('));
+    assert.equal(getTasksSource.includes('ClickUpService.getAllTasksFromLists('), false);
+    assert.ok(storeSource.includes('.from("clickup_task_sync_state")'));
+    assert.ok(storeSource.includes('.from("clickup_tasks")'));
+    assert.ok(storeSource.includes('LockService.acquireLease('));
 });
 
 test('metrics estimator includes all expected Billing batches', () => {

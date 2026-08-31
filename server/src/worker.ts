@@ -202,7 +202,7 @@ async function runWorker() {
         listingSyncWorker = manageWorker(new Worker(LISTING_SYNC_QUEUE, async (job: any) => {
             console.log(`[WORKER] Processando LISTINGS_SYNC ${job.data.syncJobId} para ${job.data.ownerId}`);
             await ListingSyncJobService.process(job.data);
-        }, { connection: redisConnection, concurrency: 1 }));
+        }, { connection: redisConnection, concurrency: 2 }));
 
         listingSyncWorker.on("failed", async (job: any, err: any) => {
             console.error(`[WORKER] Falha no LISTINGS_SYNC ${job?.id}:`, err.message);

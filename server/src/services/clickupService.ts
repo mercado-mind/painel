@@ -6,7 +6,7 @@ export const CLICKUP_SPACE_ID = "90137342754"; // ID fixo conforme edge function
 export interface ClickUpTask {
     id: string;
     name: string;
-    status?: { status: string; color: string };
+    status?: { status: string; color: string; type?: string };
     date_created: string;
     url?: string;
     custom_fields: any[];
@@ -119,7 +119,7 @@ export class ClickUpService {
         return task.tags?.some((tag: any) => String(tag.name || "").toLowerCase().includes(MARKET_RESEARCH_TAG));
     }
 
-    private static slimTask(task: any): ClickUpTask {
+    static normalizeTask(task: any): ClickUpTask {
         return {
             id: task.id,
             custom_id: task.custom_id ?? null,
@@ -131,7 +131,10 @@ export class ClickUpService {
             } : undefined,
             due_date: task.due_date ?? null,
             date_created: task.date_created,
+            date_updated: task.date_updated ?? null,
             date_done: task.date_done ?? null,
+            parent: task.parent ?? null,
+            url: task.url ?? null,
             assignees: (task.assignees || []).map((assignee: any) => ({
                 username: assignee.username,
                 email: assignee.email,
@@ -208,7 +211,7 @@ export class ClickUpService {
             return response.data.tasks || [];
         } catch (error: any) {
             console.error(`[ClickUpService] Error fetching tasks list:`, error.message);
-            return [];
+            throw error;
         }
     }
 
@@ -287,7 +290,7 @@ export class ClickUpService {
                         }
 
                         allTasks.push({
-                            ...this.slimTask(task),
+                            ...this.normalizeTask(task),
                             report_type_name: parentName || this.normalizeReportTypeName(task.name) || task.name,
                             report_mlb: mlb,
                         } as ClickUpTask);
@@ -299,6 +302,33 @@ export class ClickUpService {
         }
 
         return allTasks.sort((a: any, b: any) => Number(b.date_done || 0) - Number(a.date_done || 0));
+    }
+
+    static buildCompletedReportTasks(
+        tasks: ClickUpTask[],
+        dateDoneGt: number,
+        dateDoneLt: number,
+        reportType: "anuncio" | "gerais" | "todos" = "todos",
+    ): ClickUpTask[] {
+        const taskById = new Map(tasks.map((task) => [String(task.id), task]));
+        return tasks
+            .filter((task) => {
+                const doneAt = Number(task.date_done || 0);
+                return this.isCompletedTask(task) &&
+                    doneAt >= dateDoneGt &&
+                    doneAt <= dateDoneLt &&
+                    this.matchesReportType(task, reportType);
+            })
+            .map((task) => {
+                const parentTask = task.parent ? taskById.get(String(task.parent)) : undefined;
+                return {
+                    ...task,
+                    report_type_name: this.normalizeReportTypeName(parentTask?.name) ||
+                        this.normalizeReportTypeName(task.name) || task.name,
+                    report_mlb: this.extractMlb(task),
+                } as ClickUpTask;
+            })
+            .sort((a: any, b: any) => Number(b.date_done || 0) - Number(a.date_done || 0));
     }
 
     static async getAllTasksFromLists(listIds: string[], dateCreatedGt?: number, mode: ClickUpTaskMode = "all"): Promise<ClickUpTask[]> {
@@ -317,7 +347,7 @@ export class ClickUpService {
                     const filteredTasks = mode === "regular"
                         ? tasks.filter((task) => !this.isMarketResearchTask(task))
                         : tasks;
-                    allTasks.push(...filteredTasks.map((task) => this.slimTask(task)));
+                    allTasks.push(...filteredTasks.map((task) => this.normalizeTask(task)));
                     page++;
                     if (page > 50) hasMore = false;
                 }
@@ -365,7 +395,7 @@ export class ClickUpService {
                         continue;
                     }
 
-                    tasksPage.push(this.slimTask(task));
+                    tasksPage.push(this.normalizeTask(task));
 
                     if (tasksPage.length > safeLimit) {
                         return {

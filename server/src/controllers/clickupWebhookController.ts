@@ -1,16 +1,27 @@
 import { Request, Response } from "express";
 import { supabase } from "../config/supabase";
 import { logSystemEvent } from "../utils/logger";
+import { ClickUpTaskStore } from "../services/clickupTaskStore";
+import { isValidClickUpWebhook } from "../utils/clickupWebhookSecurity";
 
 export class ClickUpWebhookController {
     
     async handleWebhook(req: Request, res: Response) {
         try {
+            if (!isValidClickUpWebhook(req)) return res.status(401).json({ error: "Invalid webhook signature" });
             const payload = req.body;
             const event = payload.event;
             const taskId = payload.task_id;
 
             console.log(`[ClickUpWebhook] Evento recebido: ${event} para a tarefa ${taskId}`);
+
+            if (taskId) {
+                if (event === 'taskDeleted') {
+                    await ClickUpTaskStore.markDeleted(String(taskId));
+                } else {
+                    await ClickUpTaskStore.reconcileTask(String(taskId));
+                }
+            }
 
             if (event === 'taskStatusUpdated') {
                 const historyItems = payload.history_items || [];
