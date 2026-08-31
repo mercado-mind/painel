@@ -210,6 +210,31 @@ test('ClickUp task reads seed once and remain DB-first', () => {
     assert.ok(storeSource.includes('LockService.acquireLease('));
 });
 
+test('ClickUp folder reads seed once and webhook refreshes clients through Realtime', () => {
+    const controllerSource = readFileSync(
+        new URL('../src/controllers/clickupController.ts', import.meta.url),
+        'utf8',
+    );
+    const folderStoreSource = readFileSync(
+        new URL('../src/services/clickupFolderStore.ts', import.meta.url),
+        'utf8',
+    );
+    const webhookSource = readFileSync(
+        new URL('../src/controllers/clickupWebhookController.ts', import.meta.url),
+        'utf8',
+    );
+    const getFoldersSource = controllerSource
+        .split('async getFolders', 2)[1]
+        ?.split('async getTasks', 1)[0] || '';
+
+    assert.ok(getFoldersSource.includes('ClickUpFolderStore.getSeededFolders()'));
+    assert.equal(getFoldersSource.includes('ClickUpService.getFolders()'), false);
+    assert.ok(folderStoreSource.includes('.from("clickup_folders")'));
+    assert.ok(folderStoreSource.includes('LockService.acquireLease(INITIAL_SYNC_LOCK'));
+    assert.ok(webhookSource.includes("supabase.channel('clickup-events')"));
+    assert.ok(webhookSource.includes("event: 'clickup-update'"));
+});
+
 test('metrics estimator includes all expected Billing batches', () => {
     const estimate = getOperationEstimator('METRICS_REFRESH')!({
         dateFrom: '2026-08-01',

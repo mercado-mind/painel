@@ -15,11 +15,13 @@ export class ClickUpWebhookController {
 
             console.log(`[ClickUpWebhook] Evento recebido: ${event} para a tarefa ${taskId}`);
 
+            let listId: string | null = null;
             if (taskId) {
                 if (event === 'taskDeleted') {
-                    await ClickUpTaskStore.markDeleted(String(taskId));
+                    listId = await ClickUpTaskStore.markDeleted(String(taskId));
                 } else {
-                    await ClickUpTaskStore.reconcileTask(String(taskId));
+                    const task = await ClickUpTaskStore.reconcileTask(String(taskId));
+                    listId = task.list?.id ? String(task.list.id) : null;
                 }
             }
 
@@ -53,6 +55,31 @@ export class ClickUpWebhookController {
             }
 
             // O ClickUp espera um 200 OK rápido
+            if (taskId) {
+                const channel = supabase.channel('clickup-events');
+                try {
+                    const broadcastStatus = await channel.send({
+                        type: 'broadcast',
+                        event: 'clickup-update',
+                        payload: {
+                            event,
+                            task_id: String(taskId),
+                            list_id: listId,
+                            timestamp: new Date().toISOString(),
+                        },
+                    });
+                    if (broadcastStatus !== 'ok') {
+                        console.warn(`[ClickUpWebhook] Broadcast Realtime nao confirmado: ${broadcastStatus}`);
+                    }
+                } catch (broadcastError: any) {
+                    // A persistencia DB-first e prioritaria; o ClickUp nao deve reenviar o
+                    // webhook apenas porque a notificacao visual em tempo real falhou.
+                    console.warn('[ClickUpWebhook] Falha no broadcast Realtime:', broadcastError.message);
+                } finally {
+                    await supabase.removeChannel(channel);
+                }
+            }
+
             return res.json({ success: true });
 
         } catch (error: any) {

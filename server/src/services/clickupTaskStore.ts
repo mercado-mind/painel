@@ -139,17 +139,22 @@ export class ClickUpTaskStore {
         };
     }
 
-    static async reconcileTask(taskId: string): Promise<void> {
+    static async reconcileTask(taskId: string): Promise<ClickUpTask> {
         const task = await ClickUpService.getTask(taskId);
         if (!task) throw new Error(`Tarefa ${taskId} não encontrada no ClickUp`);
-        await this.upsertTasks([ClickUpService.normalizeTask(task)]);
+        const normalized = ClickUpService.normalizeTask(task);
+        await this.upsertTasks([normalized]);
+        return normalized;
     }
 
-    static async markDeleted(taskId: string): Promise<void> {
-        const { error } = await supabase
+    static async markDeleted(taskId: string): Promise<string | null> {
+        const { data, error } = await supabase
             .from("clickup_tasks")
             .update({ deleted_at: new Date().toISOString(), synced_at: new Date().toISOString() })
-            .eq("task_id", taskId);
+            .eq("task_id", taskId)
+            .select("list_id")
+            .maybeSingle();
         if (error) throw error;
+        return data?.list_id || null;
     }
 }

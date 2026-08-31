@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import { AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { ClickUpService } from "../services/clickupService";
 import { ClickUpTaskStore } from "../services/clickupTaskStore";
+import { ClickUpFolderStore } from "../services/clickupFolderStore";
 import { isValidClickUpWebhook } from "../utils/clickupWebhookSecurity";
 import { supabase } from "../config/supabase";
 
@@ -53,7 +54,7 @@ export class ClickUpController {
             return { listIds: [], clientData: clientData || null };
         }
 
-        const folders = await ClickUpService.getFolders();
+        const { folders } = await ClickUpFolderStore.getSeededFolders();
         const clientFolder = folders.find((folder: any) => folder.id === clientData.list_id);
         const listIds = clientFolder?.lists?.map((list: any) => list.id).filter(Boolean) || [];
 
@@ -66,8 +67,8 @@ export class ClickUpController {
      */
     async getFolders(req: AuthenticatedRequest, res: Response) {
         try {
-            const folders = await ClickUpService.getFolders();
-            return res.json({ folders });
+            const { folders, wasSeeded } = await ClickUpFolderStore.getSeededFolders();
+            return res.json({ folders, source: wasSeeded ? "database" : "clickup_initial_sync" });
         } catch (error: any) {
             console.error("[ClickUpController] Erro ao buscar pastas:", error);
             return res.status(500).json({ error: error.message || "Erro ao buscar pastas do ClickUp" });
@@ -189,7 +190,7 @@ export class ClickUpController {
 
                 if (error) throw error;
 
-                const folders = await ClickUpService.getFolders();
+                const { folders } = await ClickUpFolderStore.getSeededFolders();
                 const listIdSet = new Set<string>();
                 for (const account of accounts || []) {
                     const folder = folders.find((folder: any) => folder.id === account.list_id);

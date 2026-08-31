@@ -5,6 +5,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { useAuth, isCliente } from "@/hooks/useAuth";
 import { useDashboardCache } from "@/hooks/useDashboardCache";
+import { useClickUpEvents } from "@/hooks/useClickUpEvents";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
@@ -80,6 +81,7 @@ const TASK_PAGE_SIZE = 100;
 
 export default function Dashboard() {
   const { user, role, roleData, loading: authLoading } = useAuth();
+  const { events: clickUpEvents } = useClickUpEvents();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const isClickUpClient = role === 'cliente' || role === 'cliente_saas';
@@ -484,6 +486,33 @@ export default function Dashboard() {
       loadTasksForClient(c, next);
     }
   };
+
+  const latestClickUpEventTimestamp = clickUpEvents[0]?.timestamp;
+
+  useEffect(() => {
+    const latestEvent = clickUpEvents[0];
+    if (!latestEvent || !user) return;
+
+    // Uma acao pode gerar varios webhooks; consolida todos em uma leitura do banco.
+    const timeout = window.setTimeout(() => {
+      setTaskPage(0);
+      if (isCliente(role)) {
+        void refetchDashboard();
+        void refetchDashboardSummary();
+        return;
+      }
+      if (selectedClientId === "todos") {
+        void loadAllClientsTasksWithClients(clients);
+        return;
+      }
+      const selectedClient = clients.find((client) => client.owner_id === selectedClientId);
+      if (selectedClient) void loadTasksForClient(selectedClient, showAllTasks);
+    }, 750);
+
+    return () => window.clearTimeout(timeout);
+    // A mudança do timestamp é o gatilho; os demais valores devem ser os da renderização mais recente.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [latestClickUpEventTimestamp]);
 
   useEffect(() => {
     if (isCliente(role)) return;
