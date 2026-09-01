@@ -1,7 +1,8 @@
 import { Queue } from 'bullmq';
 import { redisConnection } from '../config/redis';
+import { scopedQueueName } from './queueNames';
 
-export const HEALTH_REFRESH_QUEUE = 'health-refresh-queue';
+export const HEALTH_REFRESH_QUEUE = scopedQueueName('health-refresh-queue');
 
 let healthQueue: Queue | undefined;
 

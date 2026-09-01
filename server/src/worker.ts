@@ -19,6 +19,13 @@ import { getHealthRefreshQueue, HEALTH_REFRESH_QUEUE } from "./queues/healthQueu
 import { dateRangeEndingAt, MetricsDailyRunService, previousLocalDate } from "./services/metricsDailyRunService";
 import { LISTING_SYNC_QUEUE } from "./queues/listingSyncQueue";
 import { ListingSyncJobService } from "./services/listingSyncJobService";
+import {
+    CLIENT_AUDIT_QUEUE,
+    PERFORMANCE_BATCH_QUEUE,
+    PRICING_BATCH_QUEUE,
+    PRICING_IMPORT_QUEUE,
+    QUEUE_NAMESPACE,
+} from "./queues/queueNames";
 
 dotenv.config();
 
@@ -91,6 +98,7 @@ async function runWorker() {
     const workerType = process.env.WORKER_TYPE || "all"; // "metrics", "metrics-daily", "health", "listings", "background", "pricing", "robot", "all"
     const isRobotDailyRun = Boolean(process.env.ROBOT_RUN_SOURCE) && (workerType === "robot" || workerType === "all");
     console.log(`[WORKER] Iniciando sistema de filas (Modo: ${workerType})...`);
+    console.log(`[WORKER] Namespace das filas: ${QUEUE_NAMESPACE}`);
 
     let clientWorker: Worker | undefined;
     let performanceWorker: Worker | undefined;
@@ -145,13 +153,13 @@ async function runWorker() {
     }
 
     if (workerType === "robot" || workerType === "all") {
-        clientWorker = manageWorker(new Worker("client-audit-queue", async (job: any) => {
+        clientWorker = manageWorker(new Worker(CLIENT_AUDIT_QUEUE, async (job: any) => {
             const { ownerId } = job.data;
             console.log(`[WORKER] Processando Auditoria Geral: ${ownerId}`);
             await MLRobotService.checkGeneralMetadata(ownerId);
         }, { connection: redisConnection, concurrency: 1 }));
 
-        performanceWorker = manageWorker(new Worker("performance-batch-queue", async (job: any) => {
+        performanceWorker = manageWorker(new Worker(PERFORMANCE_BATCH_QUEUE, async (job: any) => {
             const { ownerId, itemIds } = job.data;
             console.log(`[WORKER] Processando Lote de Performance (${itemIds.length} itens) para ${ownerId}`);
             await MLRobotService.checkPerformanceBatch(ownerId, itemIds);
@@ -216,13 +224,13 @@ async function runWorker() {
     }
 
     if (workerType === "pricing" || workerType === "all") {
-        pricingWorker = manageWorker(new Worker("pricing-batch-queue", async (job: any) => {
+        pricingWorker = manageWorker(new Worker(PRICING_BATCH_QUEUE, async (job: any) => {
             const { ownerId, items, taxRate } = job.data;
             console.log(`[WORKER] Processando Lote de Precificacao (${items.length} itens) para ${ownerId}`);
             await MLPriceService.processRecalculateBatch(ownerId, items, taxRate);
         }, { connection: redisConnection, concurrency: 1 }));
 
-        pricingImportWorker = manageWorker(new Worker("pricing-import-queue", async (job: any) => {
+        pricingImportWorker = manageWorker(new Worker(PRICING_IMPORT_QUEUE, async (job: any) => {
             const { ownerId, items, importJobId, batchIndex } = job.data;
             console.log(`[WORKER] Processando Importacao de Planilha (${items.length} linhas) para ${ownerId} | Job ${importJobId} | Lote ${batchIndex}`);
             await PricingImportService.processImportBatch(job.data);

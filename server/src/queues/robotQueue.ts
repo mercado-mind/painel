@@ -1,5 +1,11 @@
 import { Queue } from "bullmq";
 import { redisConnection } from "../config/redis";
+import {
+    CLIENT_AUDIT_QUEUE,
+    PERFORMANCE_BATCH_QUEUE,
+    PRICING_BATCH_QUEUE,
+    PRICING_IMPORT_QUEUE,
+} from "./queueNames";
 
 let _clientQueue: Queue | null = null;
 let _performanceBatchQueue: Queue | null = null;
@@ -10,7 +16,7 @@ let _performanceBatchQueue: Queue | null = null;
  */
 export const getClientQueue = () => {
     if (!_clientQueue) {
-        _clientQueue = new Queue('client-audit-queue', {
+        _clientQueue = new Queue(CLIENT_AUDIT_QUEUE, {
             connection: redisConnection,
             defaultJobOptions: {
                 attempts: 3,
@@ -35,7 +41,7 @@ export const getClientQueue = () => {
  */
 export const getPerformanceBatchQueue = () => {
     if (!_performanceBatchQueue) {
-        _performanceBatchQueue = new Queue('performance-batch-queue', {
+        _performanceBatchQueue = new Queue(PERFORMANCE_BATCH_QUEUE, {
             connection: redisConnection,
             defaultJobOptions: {
                 attempts: 2,
@@ -62,7 +68,7 @@ let _pricingImportQueue: Queue | null = null;
  */
 export const getPricingQueue = () => {
     if (!_pricingQueue) {
-        _pricingQueue = new Queue('pricing-batch-queue', {
+        _pricingQueue = new Queue(PRICING_BATCH_QUEUE, {
             connection: redisConnection,
             defaultJobOptions: {
                 attempts: 3,
@@ -87,7 +93,7 @@ export const getPricingQueue = () => {
  */
 export const getPricingImportQueue = () => {
     if (!_pricingImportQueue) {
-        _pricingImportQueue = new Queue('pricing-import-queue', {
+        _pricingImportQueue = new Queue(PRICING_IMPORT_QUEUE, {
             connection: redisConnection,
             defaultJobOptions: {
                 attempts: 3,

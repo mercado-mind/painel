@@ -1,7 +1,8 @@
 import { Queue } from 'bullmq';
 import { redisConnection } from '../config/redis';
+import { scopedQueueName } from './queueNames';
 
-export const METRICS_DAILY_QUEUE = 'metrics-daily-snapshot-queue';
+export const METRICS_DAILY_QUEUE = scopedQueueName('metrics-daily-snapshot-queue');
 
 let queue: Queue | null = null;
 

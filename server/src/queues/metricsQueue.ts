@@ -1,7 +1,8 @@
 import { Queue } from 'bullmq';
 import { redisConnection } from '../config/redis';
+import { scopedQueueName } from './queueNames';
 
-export const METRICS_REFRESH_QUEUE = 'metrics-refresh-queue';
+export const METRICS_REFRESH_QUEUE = scopedQueueName('metrics-refresh-queue');
 
 let metricsRefreshQueue: Queue | null = null;
 
