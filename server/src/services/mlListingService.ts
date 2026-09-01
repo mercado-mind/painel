@@ -692,6 +692,7 @@ export class MLListingService {
         const statuses = ['active', 'paused', 'closed', 'under_review', 'inactive', 'payment_required'];
         let allItemIdsSet = new Set<string>();
         let totalExpected = 0;
+        let discoveryComplete = true;
 
         for (const status of statuses) {
             let offset = 0;
@@ -727,12 +728,17 @@ export class MLListingService {
                     }
                 } catch (err: any) {
                     console.error(`[MLListingService] Erro ao buscar IDs (${status}):`, err.response?.data || err.message);
+                    discoveryComplete = false;
                     hasMore = false;
                 }
             }
         }
 
         const allItemIds = Array.from(allItemIdsSet);
+
+        if (!discoveryComplete) {
+            throw new Error('A descoberta de anúncios no Mercado Livre foi incompleta; o banco local foi preservado e o job será repetido.');
+        }
 
         if (allItemIds.length === 0) {
             console.log(`[MLListingService] ⚠️ Nenhum anúncio encontrado para sincronizar (Esperados: ${totalExpected}).`);
@@ -754,6 +760,7 @@ export class MLListingService {
 
         const batchSize = 20;
         let syncedCount = 0;
+        let failedBatchCount = 0;
 
         for (let i = 0; i < allItemIds.length; i += batchSize) {
             const batchIds = allItemIds.slice(i, i + batchSize).join(',');
@@ -839,46 +846,61 @@ export class MLListingService {
                     await new Promise(r => setTimeout(r, 100));
                 }
             } catch (err: any) {
+                failedBatchCount += 1;
                 console.error(`[MLListingService] Erro ao sincronizar lote:`, err.message);
             }
         }
 
+        if (failedBatchCount > 0) {
+            throw new Error(`${failedBatchCount} lote(s) de anúncios não foram persistidos; a faxina foi cancelada e o job será repetido.`);
+        }
+
         // --- ETAPA DE FAXINA (CLEANUP) ---
-        // Agora vamos remover do banco local o que não existe mais no ML
+        // Remove somente IDs que comprovadamente não foram devolvidos pelo ML.
+        // A duração da sincronização não pode definir se um anúncio é órfão.
         try {
             console.log(`[MLListingService] 🧹 Iniciando faxina de anúncios órfãos para ${ownerId}...`);
-            
-            // 1. Busca todos os IDs que temos no banco para este owner que NÃO foram atualizados nesta sincronização
-            // e que foram criados há mais de 20 minutos (margem de segurança para indexação do ML)
-            const twentyMinutesAgo = new Date(Date.now() - 20 * 60 * 1000).toISOString();
-            
-            // Usamos o início da sincronização como referência (aproximadamente 1 minuto atrás para segurança)
-            const syncThreshold = new Date(Date.now() - 2 * 60 * 1000).toISOString();
 
-            const { data: orphans, error: dbError } = await supabase
-                .from('ml_listings')
-                .select('item_id')
-                .eq('owner_id', ownerId)
-                .lt('last_synced_at', syncThreshold) // Não foram tocados nesta sync
-                .lt('date_created', twentyMinutesAgo); // Já existem há algum tempo
+            if (!discoveryComplete) {
+                console.warn(`[MLListingService] Faxina ignorada para ${ownerId}: a descoberta de IDs no ML foi incompleta.`);
+            } else {
+                const persistedIds: string[] = [];
+                const dbPageSize = 1000;
 
-            if (!dbError && orphans && orphans.length > 0) {
-                const idsToRemove = orphans.map(item => item.item_id);
-                console.log(`[MLListingService] 🗑️ Removendo ${idsToRemove.length} anúncios órfãos (antigos e não encontrados no ML).`);
-                
-                const { error: deleteError } = await supabase
-                    .from('ml_listings')
-                    .delete()
-                    .in('item_id', idsToRemove)
-                    .eq('owner_id', ownerId);
+                for (let from = 0; ; from += dbPageSize) {
+                    const { data: page, error: dbError } = await supabase
+                        .from('ml_listings')
+                        .select('item_id')
+                        .eq('owner_id', ownerId)
+                        .order('item_id', { ascending: true })
+                        .range(from, from + dbPageSize - 1);
 
-                if (deleteError) {
-                    console.error(`[MLListingService] Erro ao deletar anúncios órfãos:`, deleteError.message);
+                    if (dbError) throw dbError;
+                    persistedIds.push(...(page || []).map((item) => item.item_id));
+                    if (!page || page.length < dbPageSize) break;
+                }
+
+                const { findOrphanListingIds } = await import('./listingSyncCleanup');
+                const idsToRemove = findOrphanListingIds(persistedIds, allItemIdsSet);
+
+                if (idsToRemove.length === 0) {
+                    console.log(`[MLListingService] ✨ Nenhum anúncio órfão encontrado.`);
                 } else {
+                    console.log(`[MLListingService] 🗑️ Removendo ${idsToRemove.length} anúncios órfãos (antigos e não encontrados no ML).`);
+
+                    const deleteBatchSize = 100;
+                    for (let i = 0; i < idsToRemove.length; i += deleteBatchSize) {
+                        const { error: deleteError } = await supabase
+                            .from('ml_listings')
+                            .delete()
+                            .in('item_id', idsToRemove.slice(i, i + deleteBatchSize))
+                            .eq('owner_id', ownerId);
+
+                        if (deleteError) throw deleteError;
+                    }
+
                     await logSystemEvent('info', `Faxina concluída: ${idsToRemove.length} anúncios antigos removidos por estarem inativos no ML.`, { ownerId, removedCount: idsToRemove.length });
                 }
-            } else {
-                console.log(`[MLListingService] ✨ Nenhum anúncio órfão antigo encontrado.`);
             }
         } catch (cleanupErr: any) {
             console.error(`[MLListingService] Erro durante a fase de faxina:`, cleanupErr.message);
