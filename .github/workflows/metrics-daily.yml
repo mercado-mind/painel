@@ -1,10 +1,6 @@
 name: ML Metrics Daily Snapshots
 
 on:
-  # Temporário: permite validar o fluxo antes de levá-lo para a branch padrão.
-  push:
-    branches:
-      - homologacao-2
   schedule:
     # Horário de Brasília (UTC-3): após o fechamento do dia anterior.
     - cron: '17 4 * * *' # 01:17 - execução principal
@@ -32,7 +28,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
           cache-dependency-path: server/package-lock.json
       - name: Install Dependencies
@@ -72,7 +68,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
           cache-dependency-path: server/package-lock.json
       - name: Install Dependencies

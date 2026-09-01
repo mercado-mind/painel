@@ -1,4 +1,4 @@
-create table public.clickup_tasks (
+create table if not exists public.clickup_tasks (
     task_id text primary key,
     list_id text not null,
     list_name text,
@@ -17,17 +17,17 @@ create table public.clickup_tasks (
     deleted_at timestamptz
 );
 
-create index clickup_tasks_list_created_idx
+create index if not exists clickup_tasks_list_created_idx
     on public.clickup_tasks (list_id, date_created desc)
     where deleted_at is null;
-create index clickup_tasks_list_status_idx
+create index if not exists clickup_tasks_list_status_idx
     on public.clickup_tasks (list_id, status)
     where deleted_at is null;
-create index clickup_tasks_date_done_idx
+create index if not exists clickup_tasks_date_done_idx
     on public.clickup_tasks (date_done desc)
     where deleted_at is null and date_done is not null;
 
-create table public.clickup_task_sync_state (
+create table if not exists public.clickup_task_sync_state (
     list_id text primary key,
     initial_sync_completed_at timestamptz not null,
     last_reconciled_at timestamptz not null,

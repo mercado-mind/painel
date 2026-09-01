@@ -1,4 +1,4 @@
-create table public.ml_metrics_daily_runs (
+create table if not exists public.ml_metrics_daily_runs (
     run_date date primary key,
     source text not null check (source in ('scheduled_primary', 'scheduled_fallback', 'manual')),
     status text not null check (status in ('running', 'completed', 'failed')),
@@ -10,7 +10,7 @@ create table public.ml_metrics_daily_runs (
     updated_at timestamptz not null default now()
 );
 
-create table public.ml_metrics_daily_snapshots (
+create table if not exists public.ml_metrics_daily_snapshots (
     id bigint generated always as identity primary key,
     owner_id uuid not null,
     metric_date date not null,
@@ -31,7 +31,7 @@ create table public.ml_metrics_daily_snapshots (
     )
 );
 
-create index ml_metrics_daily_snapshots_pending_idx
+create index if not exists ml_metrics_daily_snapshots_pending_idx
     on public.ml_metrics_daily_snapshots (metric_date, created_at)
     where status in ('queued', 'processing');
 
