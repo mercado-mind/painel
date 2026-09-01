@@ -139,6 +139,22 @@ export class ClickUpTaskStore {
         };
     }
 
+    static async getTaskById(taskId: string, allowedListIds?: string[]): Promise<ClickUpTask | null> {
+        let query = supabase
+            .from("clickup_tasks")
+            .select("task_data")
+            .eq("task_id", taskId)
+            .is("deleted_at", null);
+        if (allowedListIds) {
+            if (allowedListIds.length === 0) return null;
+            query = query.in("list_id", [...new Set(allowedListIds)]);
+        }
+
+        const { data, error } = await query.maybeSingle();
+        if (error) throw error;
+        return data?.task_data as ClickUpTask || null;
+    }
+
     static async reconcileTask(taskId: string): Promise<ClickUpTask> {
         const task = await ClickUpService.getTask(taskId);
         if (!task) throw new Error(`Tarefa ${taskId} não encontrada no ClickUp`);

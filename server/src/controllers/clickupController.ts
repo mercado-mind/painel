@@ -129,6 +129,28 @@ export class ClickUpController {
         }
     }
 
+    /** Retorna uma unica tarefa do read model, sem consultar o ClickUp. */
+    async getTask(req: AuthenticatedRequest, res: Response) {
+        try {
+            const body = req.body as { task_id?: string; owner_id?: string };
+            if (!body.task_id) return res.status(400).json({ error: "task_id is required" });
+
+            const role = req.user?.role;
+            const isStaff = role === "admin" || role === "funcionario";
+            let allowedListIds: string[] | undefined;
+            if (!isStaff || (body.owner_id && body.owner_id !== "todos")) {
+                allowedListIds = (await this.resolveClientListIds(req, body.owner_id)).listIds;
+            }
+
+            const task = await ClickUpTaskStore.getTaskById(String(body.task_id), allowedListIds);
+            if (!task) return res.status(404).json({ error: "Task not found" });
+            return res.json({ task, source: "database" });
+        } catch (error: any) {
+            console.error("[ClickUpController] Erro ao buscar tarefa no banco:", error);
+            return res.status(500).json({ error: error.message || "Erro ao buscar tarefa" });
+        }
+    }
+
     /**
      * POST /api/clickup/tasks-summary
      * Retorna apenas contadores das tarefas do cliente/owner informado.

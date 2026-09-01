@@ -1,6 +1,6 @@
 import { TaskTypeSelector } from "@/components/TaskTypeSelector";
 import { MarketResearchTypeSelector } from "@/components/MarketResearchTypeSelector";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { useAuth, isCliente } from "@/hooks/useAuth";
@@ -82,6 +82,7 @@ const TASK_PAGE_SIZE = 100;
 export default function Dashboard() {
   const { user, role, roleData, loading: authLoading } = useAuth();
   const { events: clickUpEvents } = useClickUpEvents();
+  const lastAppliedClickUpEventRef = useRef<string | null>(null);
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const isClickUpClient = role === 'cliente' || role === 'cliente_saas';
@@ -493,26 +494,63 @@ export default function Dashboard() {
     const latestEvent = clickUpEvents[0];
     if (!latestEvent || !user) return;
 
-    // Uma acao pode gerar varios webhooks; consolida todos em uma leitura do banco.
-    const timeout = window.setTimeout(() => {
-      setTaskPage(0);
-      if (isCliente(role)) {
-        void refetchDashboard();
-        void refetchDashboardSummary();
-        return;
+    // Uma acao pode gerar varios webhooks. Agrupa por task_id e atualiza somente
+    // os cards afetados usando o read model do Supabase.
+    const timeout = window.setTimeout(async () => {
+      const lastApplied = lastAppliedClickUpEventRef.current;
+      const lastAppliedIndex = lastApplied
+        ? clickUpEvents.findIndex((event) => event.timestamp === lastApplied)
+        : -1;
+      const pendingEvents = lastApplied
+        ? (lastAppliedIndex >= 0 ? clickUpEvents.slice(0, lastAppliedIndex) : clickUpEvents)
+        : clickUpEvents;
+      lastAppliedClickUpEventRef.current = latestEvent.timestamp;
+      if (pendingEvents.length === 0) return;
+
+      const deletedIds = new Set(
+        pendingEvents.filter((event) => event.event === "taskDeleted").map((event) => event.task_id)
+      );
+      if (deletedIds.size > 0) {
+        setTasks((current) => current.filter((task) => !deletedIds.has(task.id)));
       }
-      if (selectedClientId === "todos") {
-        void loadAllClientsTasksWithClients(clients);
-        return;
+
+      const changedIds = [...new Set(
+        pendingEvents.filter((event) => event.event !== "taskDeleted").map((event) => event.task_id)
+      )];
+      if (changedIds.length === 0) return;
+
+      try {
+        const { apiPost } = await import("@/lib/api");
+        const ownerId = isCliente(role) ? undefined : (selectedClientId || undefined);
+        const responses = await Promise.all(
+          changedIds.map((taskId) => apiPost("/api/clickup/task", { task_id: taskId, owner_id: ownerId }))
+        );
+        const changedTasks = responses.map((response) => response?.task).filter(Boolean) as Task[];
+        if (changedTasks.length === 0) return;
+
+        setTasks((current) => {
+          const byId = new Map(current.map((task) => [task.id, task]));
+          changedTasks.forEach((task) => byId.set(task.id, task));
+          return Array.from(byId.values()).sort((a, b) => Number(b.date_created) - Number(a.date_created));
+        });
+      } catch (error) {
+        console.warn("[Dashboard] Nao foi possivel aplicar atualizacao pontual da tarefa", error);
       }
-      const selectedClient = clients.find((client) => client.owner_id === selectedClientId);
-      if (selectedClient) void loadTasksForClient(selectedClient, showAllTasks);
     }, 750);
 
     return () => window.clearTimeout(timeout);
     // A mudança do timestamp é o gatilho; os demais valores devem ser os da renderização mais recente.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [latestClickUpEventTimestamp]);
+
+  useEffect(() => {
+    const completed = tasks.filter((task) => {
+      const status = task.status?.status?.toLowerCase();
+      return status === "concluido" || status === "complete" || status === "closed" ||
+        task.status?.type === "closed" || task.date_done !== null;
+    }).length;
+    setTaskCounts({ total: tasks.length, completed, open: tasks.length - completed });
+  }, [tasks]);
 
   useEffect(() => {
     if (isCliente(role)) return;

@@ -235,6 +235,25 @@ test('ClickUp folder reads seed once and webhook refreshes clients through Realt
     assert.ok(webhookSource.includes("event: 'clickup-update'"));
 });
 
+test('ClickUp Realtime updates read only the affected cached task', () => {
+    const controllerSource = readFileSync(
+        new URL('../src/controllers/clickupController.ts', import.meta.url),
+        'utf8',
+    );
+    const getTaskSource = controllerSource
+        .split('async getTask(req:', 2)[1]
+        ?.split('async getTasksSummary', 1)[0] || '';
+    const storeSource = readFileSync(
+        new URL('../src/services/clickupTaskStore.ts', import.meta.url),
+        'utf8',
+    );
+
+    assert.ok(getTaskSource.includes('ClickUpTaskStore.getTaskById('));
+    assert.equal(getTaskSource.includes('ClickUpService.getTask('), false);
+    assert.ok(storeSource.includes('static async getTaskById('));
+    assert.ok(storeSource.includes('.eq("task_id", taskId)'));
+});
+
 test('metrics estimator includes all expected Billing batches', () => {
     const estimate = getOperationEstimator('METRICS_REFRESH')!({
         dateFrom: '2026-08-01',
