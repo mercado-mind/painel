@@ -18,6 +18,7 @@ import {
 import { getMLMetrics, MLMetricsData, MLAd, getMLAdsMetrics } from "@/services/metricsService";
 import { useRangeMetricsCache, useAdsMetricsCache, usePlanKpisCache } from "@/hooks/useMetricsCache";
 import { useMLAccounts } from "@/hooks/useMLAccounts";
+import { useAuth } from "@/hooks/useAuth";
 import { apiGet } from "@/lib/api";
 import {
     Table,
@@ -92,11 +93,17 @@ const getRollingDateRange = (days: number) => {
 };
 
 export function MetricsTab({ ownerId }: MetricsTabProps) {
+    const { role } = useAuth();
+    const canOpenCampaign = role === "funcionario";
     const lastConsolidatedDate = getRollingDateRange(1).end;
     const [selectedPeriod, setSelectedPeriod] = useState("30");
     const [dateRange, setDateRange] = useState(() => getRollingDateRange(30));
 
     const [selectedCampaign, setSelectedCampaign] = useState<string | null>(null);
+
+    useEffect(() => {
+        if (!canOpenCampaign) setSelectedCampaign(null);
+    }, [canOpenCampaign]);
 
     // Check if account is actually connected
     const { data: accountsData } = useMLAccounts();
@@ -120,7 +127,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
         dateRange.end,
         ownerId || null,
         selectedCampaign,
-        !!ownerId && !!selectedCampaign && isConnected
+        canOpenCampaign && !!ownerId && !!selectedCampaign && isConnected
     );
 
     const { data: planKpis = null } = usePlanKpisCache(
@@ -182,6 +189,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
     };
 
     const handleCampaignClick = (campaignId: string) => {
+        if (!canOpenCampaign) return;
         setSelectedCampaign(campaignId);
         // Ads will be fetched automatically by hook when campaignId changes
     };
@@ -921,10 +929,10 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                                                         {formatCurrency(ad.metrics.cost)}
                                                     </TableCell>
                                                     <TableCell className="text-right border-r px-4 text-orange-600 font-bold whitespace-nowrap">
-                                                        {Number(ad.metrics.total_amount > 0 ? (ad.metrics.cost / ad.metrics.total_amount) * 100 : 0).toFixed(2)}%
+                                                        {Number(ad.metrics.acos ?? (ad.metrics.total_amount > 0 ? (ad.metrics.cost / ad.metrics.total_amount) * 100 : 0)).toFixed(2)}%
                                                     </TableCell>
                                                     <TableCell className="text-right px-4 text-emerald-600 font-bold whitespace-nowrap">
-                                                        {calculateTACOS(ad).toFixed(2)}%
+                                                        {Number(ad.metrics.tacos ?? calculateTACOS(ad)).toFixed(2)}%
                                                     </TableCell>
                                                 </TableRow>
                                             ))}
@@ -971,7 +979,16 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                             data.campaigns.map((campaign) => (
                                 <Card
                                     key={campaign.id}
-                                    className="overflow-hidden transition-all hover:shadow-md"
+                                    role={canOpenCampaign ? "button" : undefined}
+                                    tabIndex={canOpenCampaign ? 0 : undefined}
+                                    onClick={canOpenCampaign ? () => handleCampaignClick(campaign.id) : undefined}
+                                    onKeyDown={canOpenCampaign ? (event) => {
+                                        if (event.key === 'Enter' || event.key === ' ') {
+                                            event.preventDefault();
+                                            handleCampaignClick(campaign.id);
+                                        }
+                                    } : undefined}
+                                    className={`overflow-hidden transition-all ${canOpenCampaign ? "hover:shadow-md hover:border-primary/40 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" : ""}`}
                                 >
                                     <div className="h-1 bg-gradient-to-r from-blue-500 to-purple-500" />
                                     <CardHeader className="pb-2">
@@ -1013,7 +1030,12 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
 
                                         <div className="mt-4 pt-3 border-t flex justify-between items-center text-xs text-muted-foreground">
                                             <span>{campaign.metrics.clicks} cliques</span>
-                                            <span>CTR {Number(campaign.metrics.ctr).toFixed(2)}%</span>
+                                            {canOpenCampaign && (
+                                                <span className="flex items-center gap-1 text-primary font-medium">
+                                                    Ver anúncios
+                                                    <ArrowUpRight className="h-3.5 w-3.5" />
+                                                </span>
+                                            )}
                                         </div>
                                     </CardContent>
                                 </Card>

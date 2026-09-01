@@ -36,14 +36,22 @@ export interface MLCampaign {
 }
 
 export interface MLAd {
+    id: string;
     item_id: string;
+    campaign_id: string;
     title: string;
     status: string;
     thumbnail: string;
     permalink: string;
+    domain_id?: string;
+    date_created?: string;
+    tags?: string[];
     metrics: MLAdsMetrics & {
         organic_units_amount: number;
         organic_units_quantity: number;
+        acos?: number;
+        tacos?: number;
+        sov?: number;
     };
 }
 
@@ -180,18 +188,17 @@ export class MLMetricsService {
     }
 
     static async getAdsMetrics(accessToken: string, siteId: string, advertiserId: string, dateFrom: string, dateTo: string, campaignId?: string): Promise<MLAd[]> {
-        const metrics = "clicks,prints,ctr,cost,cpc,acos,organic_units_quantity,organic_units_amount,organic_items_quantity,direct_items_quantity,indirect_items_quantity,advertising_items_quantity,cvr,roas,sov,direct_units_quantity,indirect_units_quantity,units_quantity,direct_amount,indirect_amount,total_amount";
-        const url = `${this.BASE_URL}/advertising/${siteId}/advertisers/${advertiserId}/product_ads/ads/search`;
-
-        console.log(`[MLMetricsService] Reliable fetch for ads: ${url} (Campaign ID filter will be manual)`);
-
-        let allAds: any[] = [];
-        let offset = 0;
-        const limit = 100;
-        let hasMore = true;
+        const metrics = "CLICKS,PRINTS,COST,CPC,CTR,DIRECT_AMOUNT,INDIRECT_AMOUNT,TOTAL_AMOUNT,DIRECT_UNITS_QUANTITY,INDIRECT_UNITS_QUANTITY,UNITS_QUANTITY,DIRECT_ITEMS_QUANTITY,INDIRECT_ITEMS_QUANTITY,ADVERTISING_ITEMS_QUANTITY,ORGANIC_UNITS_QUANTITY,ORGANIC_UNITS_AMOUNT,ORGANIC_ITEMS_QUANTITY,ACOS,TACOS,SOV,CVR,ROAS";
+        const normalizedSiteId = siteId.toUpperCase();
+        const url = `${this.BASE_URL}/advertising/${normalizedSiteId}/advertisers/${advertiserId}/product_ads/ad_groups/search`;
+        const limit = 800;
 
         try {
-            while (hasMore && allAds.length < 1000) { // Segurança para não entrar em loop infinito
+            const allAds: any[] = [];
+            let offset = 0;
+            let total = Number.POSITIVE_INFINITY;
+
+            while (offset < total) {
                 const response = await this.mlGet(url, {
                     headers: {
                         'Authorization': `Bearer ${accessToken}`,
@@ -199,44 +206,48 @@ export class MLMetricsService {
                         'Accept': 'application/json'
                     },
                     params: {
-                        limit: limit,
-                        offset: offset,
+                        limit,
+                        offset,
                         date_from: dateFrom,
                         date_to: dateTo,
-                        metrics: metrics,
-                        // Removidos filtros rígidos da API pois o ML frequentemente falha ao aplicá-los ou omite dados
-                        // status: 'active',
-                        // campaign_ids: campaignId
+                        metrics,
+                        metrics_summary: true,
+                        sort: 'desc',
+                        sort_by: 'clicks'
                     }
                 });
 
-                const results = response.data.results || [];
-                allAds = [...allAds, ...results];
-
-                if (results.length < limit) {
-                    hasMore = false;
-                } else {
-                    offset += limit;
-                }
+                const results = response.data?.results || [];
+                allAds.push(...results);
+                total = Number(response.data?.paging?.total ?? results.length);
+                offset += results.length;
+                if (results.length === 0 || results.length < limit) break;
             }
 
-            console.log(`[MLMetricsService] Total ads fetched from API: ${allAds.length}`);
+            const targetCampaignId = campaignId?.toString();
+            const filteredAds = allAds.filter((ad: any) =>
+                (!targetCampaignId || ad.campaign_id?.toString() === targetCampaignId) &&
+                String(ad.status || '').toUpperCase() === 'ACTIVE'
+            );
 
-            // FILTRAGEM MANUAL (CONFIÁVEL)
-            let filteredAds = allAds;
+            console.log(`[MLMetricsService] ad_groups/search returned ${filteredAds.length} active ads for campaign ${campaignId || 'all'}`);
 
-            // 1. Filtrar por Campanha se solicitado
-            if (campaignId) {
-                const targetCampaignId = campaignId.toString();
-                filteredAds = filteredAds.filter((ad: any) => ad.campaign_id?.toString() === targetCampaignId);
-            }
+            return filteredAds.map((ad: any) => {
+                const rawId = String(ad.id ?? ad.ad_group_external_id ?? '');
+                const itemId = rawId.toUpperCase().startsWith(normalizedSiteId)
+                    ? rawId
+                    : `${normalizedSiteId}${rawId}`;
 
-            // 2. Filtrar apenas pelos ATIVOS
-            filteredAds = filteredAds.filter((ad: any) => ad.status === 'active');
-
-            console.log(`[MLMetricsService] Final list: ${filteredAds.length} active ads for campaign ${campaignId}`);
-
-            return filteredAds;
+                return {
+                    ...ad,
+                    id: rawId,
+                    item_id: itemId,
+                    campaign_id: String(ad.campaign_id ?? ''),
+                    status: String(ad.status || '').toUpperCase(),
+                    permalink: ad.permalink || `https://produto.mercadolivre.com.br/${normalizedSiteId}-${rawId.replace(/^ML[A-Z]/i, '')}`,
+                    metrics: ad.metrics || this.getEmptyMetrics()
+                } as MLAd;
+            });
         } catch (error: any) {
             console.error("Error in getAdsMetrics details:", error.response?.data || error.message);
             return [];

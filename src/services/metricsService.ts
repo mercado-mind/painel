@@ -40,14 +40,22 @@ export interface MLMetricsWarning {
 }
 
 export interface MLAd {
+    id: string;
     item_id: string;
+    campaign_id: string;
     title: string;
     status: string;
     thumbnail: string;
     permalink: string;
+    domain_id?: string;
+    date_created?: string;
+    tags?: string[];
     metrics: MLAdsMetrics & {
         organic_units_amount: number;
         organic_units_quantity: number;
+        acos?: number;
+        tacos?: number;
+        sov?: number;
     };
 }
 

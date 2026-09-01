@@ -131,6 +131,10 @@ export class MLMetricsController {
     async getAdsMetrics(req: AuthenticatedRequest, res: Response) {
         
         try {
+            if (req.user?.role !== 'funcionario') {
+                return res.status(403).json({ error: 'Detalhamento de campanhas disponível somente para funcionários.' });
+            }
+
             const { date_from, date_to, owner_id, campaign_id } = req.query;
 
             if (!date_from || !date_to) {
