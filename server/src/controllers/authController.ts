@@ -1,11 +1,81 @@
 import { Request, Response } from "express";
-import { supabase, supabaseAnon } from "../config/supabase";
+import { createSupabaseAuthClient, supabase } from "../config/supabase";
 import { encrypt } from "../utils/crypto";
 import { AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { MLPriceService } from "../services/mlPriceService";
 import { EmailService } from "../services/emailService";
 import { MLTokenService } from "../services/mlTokenService";
 import { logSystemEvent } from "../utils/logger";
+import { createHash } from "crypto";
+import { MLApiClient } from "../services/mlApiClient";
+
+const AUTH_PROVIDER_TIMEOUT_MS = 30_000;
+const REFRESH_RESULT_TTL_MS = 2 * 60_000;
+
+type AuthRefreshResult = Awaited<ReturnType<ReturnType<typeof createSupabaseAuthClient>["auth"]["refreshSession"]>>;
+type RefreshOperation = {
+    promise: Promise<AuthRefreshResult>;
+    result?: AuthRefreshResult;
+    completedAt?: number;
+};
+
+// Impede que requests concorrentes (componentes, abas ou retries) rotacionem o
+// mesmo refresh token várias vezes. A chave é um hash; o token não fica no Map.
+const refreshOperations = new Map<string, RefreshOperation>();
+
+const refreshOperationKey = (refreshToken: string) =>
+    createHash("sha256").update(refreshToken).digest("hex");
+
+const getOrCreateRefreshOperation = (refreshToken: string): Promise<AuthRefreshResult> => {
+    const key = refreshOperationKey(refreshToken);
+    const existing = refreshOperations.get(key);
+
+    if (existing?.result && existing.completedAt && Date.now() - existing.completedAt < REFRESH_RESULT_TTL_MS) {
+        return Promise.resolve(existing.result);
+    }
+    if (existing) return existing.promise;
+
+    const operation: RefreshOperation = { promise: Promise.resolve(null as never) };
+    operation.promise = createSupabaseAuthClient().auth.refreshSession({ refresh_token: refreshToken })
+        .then((result) => {
+            operation.result = result;
+            operation.completedAt = Date.now();
+            setTimeout(() => {
+                if (refreshOperations.get(key) === operation) refreshOperations.delete(key);
+            }, REFRESH_RESULT_TTL_MS).unref();
+            return result;
+        })
+        .catch((error) => {
+            refreshOperations.delete(key);
+            throw error;
+        });
+
+    refreshOperations.set(key, operation);
+    return operation.promise;
+};
+
+class AuthProviderTimeoutError extends Error {
+    readonly code = "AUTH_PROVIDER_TIMEOUT";
+
+    constructor() {
+        super("O provedor de autenticação demorou mais que o esperado");
+        this.name = "AuthProviderTimeoutError";
+    }
+}
+
+const withAuthProviderTimeout = async <T>(operation: Promise<T>): Promise<T> => {
+    let timeout: NodeJS.Timeout | undefined;
+    try {
+        return await Promise.race([
+            operation,
+            new Promise<never>((_, reject) => {
+                timeout = setTimeout(() => reject(new AuthProviderTimeoutError()), AUTH_PROVIDER_TIMEOUT_MS);
+            }),
+        ]);
+    } finally {
+        if (timeout) clearTimeout(timeout);
+    }
+};
 
 export class AuthController {
 
@@ -18,7 +88,9 @@ export class AuthController {
             }
 
             console.log("[Auth] Tentando renovar sessão via backend...");
-            const { data, error } = await supabaseAnon.auth.refreshSession({ refresh_token });
+            const { data, error } = await withAuthProviderTimeout(
+                getOrCreateRefreshOperation(refresh_token)
+            );
 
             if (error) {
                 console.error("[Auth] Erro ao renovar sessão:", error.message);
@@ -28,7 +100,11 @@ export class AuthController {
             return res.json(data);
         } catch (error: any) {
             console.error("[Auth] Erro interno no refreshSession:", error);
-            res.status(500).json({ error: "Erro interno ao renovar sessão" });
+            const isTimeout = error?.code === "AUTH_PROVIDER_TIMEOUT";
+            res.status(isTimeout ? 504 : 500).json({
+                error: isTimeout ? error.message : "Erro interno ao renovar sessão",
+                code: error?.code,
+            });
         }
     }
 
@@ -41,7 +117,7 @@ export class AuthController {
             const state = owner_id ? String(owner_id) : crypto.randomUUID();
 
             const clientId = process.env.ML_CLIENT_ID;
-            const frontendUrl = process.env.FRONTEND_URL || "http://localhost:5173";
+            const frontendUrl = process.env.FRONTEND_URL_HOMOLOGACAO_2 || process.env.FRONTEND_URL || "http://localhost:5173";
 
             // URL de callback desta API
             const apiUrl = process.env.API_URL || 'https://painel.mercadomind.com.br';
@@ -75,7 +151,7 @@ export class AuthController {
             const { code, state, error } = req.query;
 
             // Usar estritamente o que está no .env do ambiente
-            const frontendUrl = process.env.FRONTEND_URL || "https://painel.mercadomind.com.br";
+            const frontendUrl = process.env.FRONTEND_URL_HOMOLOGACAO_2 || process.env.FRONTEND_URL || "https://painel.mercadomind.com.br";
 
             if (error) {
                 console.error("[ML OAuth] Erro do Mercado Livre:", error);
@@ -116,10 +192,10 @@ export class AuthController {
             const tokenData = await tokenResponse.json();
 
             // 2. Buscar dados do vendedor
-            const userResponse = await fetch("https://api.mercadolibre.com/users/me", {
+            const userResponse = await MLApiClient.get("/users/me", {
                 headers: { Authorization: `Bearer ${tokenData.access_token}` },
             });
-            const userData = await userResponse.json();
+            const userData = userResponse.data;
             const mlUserId = userData.id.toString();
 
             // VERIFICAÇÃO: Checar se o ml_user_id já está vinculado a OUTRO owner_id
@@ -200,7 +276,7 @@ export class AuthController {
 
         } catch (error: any) {
             console.error("[ML OAuth] Erro Crítico:", error);
-            const frontendUrl = process.env.FRONTEND_URL || "https://painel.mercadomind.com.br";
+            const frontendUrl = process.env.FRONTEND_URL_HOMOLOGACAO_2 || process.env.FRONTEND_URL || "https://painel.mercadomind.com.br";
             return res.redirect(`${frontendUrl}/obrigado?auth=error`);
         }
     }
@@ -356,7 +432,8 @@ export class AuthController {
             }
 
             // 2. Criar usuário no Supabase Auth
-            const { data: authData, error: authError } = await supabaseAnon.auth.signUp({
+            const authClient = createSupabaseAuthClient();
+            const { data: authData, error: authError } = await withAuthProviderTimeout(authClient.auth.signUp({
                 email,
                 password,
                 options: {
@@ -366,7 +443,7 @@ export class AuthController {
                         onboarding_required: true
                     }
                 }
-            });
+            }));
 
             if (authError) {
                 console.error("Auth Register error:", authError);
@@ -527,10 +604,11 @@ export class AuthController {
                 return res.status(400).json({ error: "Email e senha são obrigatórios" });
             }
 
-            const { data, error } = await supabaseAnon.auth.signInWithPassword({
+            const authClient = createSupabaseAuthClient();
+            const { data, error } = await withAuthProviderTimeout(authClient.auth.signInWithPassword({
                 email,
                 password
-            });
+            }));
 
             if (error) {
                 console.error("Supabase Auth Error:", error.message, error.status);
@@ -574,7 +652,7 @@ export class AuthController {
 
             if (roleData && roleData.is_active === false && roleData.role !== 'admin' && roleData.role !== 'funcionario') {
                 console.warn(`❌ [Login] Bloqueando login de usuário inativo: ${email}`);
-                await supabaseAnon.auth.signOut();
+                await authClient.auth.signOut();
                 return res.status(403).json({ error: "Sua conta está inativa. Entre em contato com o suporte." });
             }
 
@@ -631,7 +709,11 @@ export class AuthController {
         } catch (error: any) {
             console.error("[Login] Critical Error in login method:", error);
             if (!res.headersSent) {
-                return res.status(500).json({ error: "Erro interno no servidor ao processar login", details: error.message });
+                const isTimeout = error?.code === "AUTH_PROVIDER_TIMEOUT";
+                return res.status(isTimeout ? 504 : 500).json({
+                    error: isTimeout ? error.message : "Erro interno no servidor ao processar login",
+                    code: error?.code,
+                });
             }
         }
     }
@@ -647,12 +729,13 @@ export class AuthController {
                 return res.status(400).json({ error: "Email é obrigatório" });
             }
 
-            const frontendUrl = (process.env.FRONTEND_URL || "https://painel.mercadomind.com.br")
+            const frontendUrl = (process.env.FRONTEND_URL_HOMOLOGACAO_2 || process.env.FRONTEND_URL || "https://painel.mercadomind.com.br")
                 .replace(/\/$/, "");
 
-            const { error } = await supabaseAnon.auth.resetPasswordForEmail(email, {
+            const authClient = createSupabaseAuthClient();
+            const { error } = await withAuthProviderTimeout(authClient.auth.resetPasswordForEmail(email, {
                 redirectTo: `${frontendUrl}/reset-password`,
-            });
+            }));
 
             if (error) {
                 console.error("[ForgotPassword] Erro ao solicitar recuperação:", error.message);
@@ -761,7 +844,7 @@ export class AuthController {
                 return res.status(500).json({ error: error.message });
             }
 
-            const frontendUrl = process.env.FRONTEND_URL || "http://localhost:8080";
+            const frontendUrl = process.env.FRONTEND_URL_HOMOLOGACAO_2 || process.env.FRONTEND_URL || "http://localhost:8080";
 
             // Extrair o token da URL gerada
             const actionLink = data.properties.action_link;

@@ -3,7 +3,35 @@ import { AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { MLTokenService } from "../services/mlTokenService";
 import { MLListingService } from "../services/mlListingService";
 import { supabase } from "../config/supabase";
-import axios from "axios";
+import { MLApiClient } from "../services/mlApiClient";
+import { runOperationShadow } from "../ml/telemetry/operationShadow";
+import { getHealthRefreshQueue } from "../queues/healthQueue";
+import { ListingSyncJobService } from "../services/listingSyncJobService";
+
+const HEALTH_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
+function isHealthCacheStale(lastUpdated: string | null | undefined): boolean {
+    if (!lastUpdated) return true;
+    const updatedAt = new Date(lastUpdated).getTime();
+    return !Number.isFinite(updatedAt) || Date.now() - updatedAt >= HEALTH_CACHE_TTL_MS;
+}
+
+async function enqueueItemHealth(ownerId: string, itemId: string, source: string): Promise<boolean> {
+    try {
+        const window = Math.floor(Date.now() / HEALTH_CACHE_TTL_MS);
+        await getHealthRefreshQueue().add(`health-read-${itemId}`, {
+            ownerId,
+            itemIds: [itemId],
+            source,
+        }, {
+            jobId: `health-read-v2-${ownerId}-${itemId}-${window}`,
+        });
+        return true;
+    } catch (error: any) {
+        console.error(`[MLListingController] Falha ao enfileirar Health de ${itemId}:`, error.message);
+        return false;
+    }
+}
 
 export class MLListingController {
 
@@ -26,14 +54,17 @@ export class MLListingController {
             }
 
             // 1. Verificar se temos anúncios no banco
-            let items = await MLListingService.getListingsFromDb(targetOwnerId);
+            const items = await MLListingService.getListingsFromDb(targetOwnerId);
 
             // 2. Sincronizar apenas se for solicitado sync forçado
             // Se não houver itens, o frontend decidirá mostrar o botão de primeira sincronização
             if (forceSync) {
                 // Sincronização forçada solicitada
-                await MLListingService.syncListings(userId, targetOwnerId);
-                items = await MLListingService.getListingsFromDb(targetOwnerId);
+                const { job, source } = await ListingSyncJobService.enqueue(userId, targetOwnerId);
+                return res.status(202).json({
+                    items,
+                    sync_job: { id: job.id, status: job.status, source },
+                });
             }
 
 
@@ -110,18 +141,29 @@ export class MLListingController {
 
             const { supabase } = await import("../config/supabase.js");
 
-            const { data, error } = await supabase
-                .from('item_pricing')
-                .upsert(pricingData, {
-                    onConflict: 'item_id,owner_id'
-                })
-                .select()
-                .single();
+            const data = await runOperationShadow(
+                'PRICING_SAVE_LOCAL',
+                { items: 1 },
+                async () => {
+                    const { data: savedPricing, error } = await supabase
+                        .from('item_pricing')
+                        .upsert({
+                            ...pricingData,
+                            updated_at: new Date().toISOString(),
+                        }, {
+                            onConflict: 'item_id,owner_id'
+                        })
+                        .select()
+                        .single();
 
-            if (error) {
-                console.error(`[MLListingController] ❌ Erro ao realizar upsert de pricing para ${pricingData.item_id}:`, error.message);
-                throw error;
-            }
+                    if (error) {
+                        console.error(`[MLListingController] ❌ Erro ao realizar upsert de pricing para ${pricingData.item_id}:`, error.message);
+                        throw error;
+                    }
+
+                    return savedPricing;
+                },
+            );
 
 
             return res.json({ result: data });
@@ -234,11 +276,20 @@ export class MLListingController {
                 return res.status(400).json({ error: "owner_id, itemId e updates são obrigatórios" });
             }
 
-            // Se for atualização de preço, usar fluxo de precificação completo
+            // `updates.price` nesta tela representa o Preço Final desejado.
+            // O preço real do anúncio permanece em ml_listings.price e só muda por sincronização com o ML.
             if (updates.price !== undefined) {
-                // Iniciando atualização de preço
+                const finalPrice = Number(updates.price);
+                if (!Number.isFinite(finalPrice) || finalPrice <= 0) {
+                    return res.status(400).json({ error: "Preço Final deve ser um valor maior que zero" });
+                }
+
                 const { MLPriceService } = await import("../services/mlPriceService.js");
-                const result = await MLPriceService.updateListingPrice(userId, owner_id, itemId, updates.price);
+                const result = await runOperationShadow(
+                    'PRICE_CALCULATE',
+                    { items: 1 },
+                    () => MLPriceService.updateLocalFinalPrice(userId, owner_id, itemId, finalPrice),
+                );
                 return res.json({ success: true, item: result });
             }
 
@@ -275,7 +326,6 @@ export class MLListingController {
      */
     async getItemPerformance(req: AuthenticatedRequest, res: Response) {
         try {
-            const userId = req.user!.id;
             const itemId = req.params.itemId;
             const ownerId = req.query.owner_id as string;
 
@@ -293,6 +343,10 @@ export class MLListingController {
                 .single();
 
             if (cacheData) {
+                const isStale = isHealthCacheStale(cacheData.last_updated);
+                const refreshQueued = isStale
+                    ? await enqueueItemHealth(ownerId, itemId, 'performance_cache_stale')
+                    : false;
                 // Se já sabemos que não é suportado (baseado em status ou catálogo)
                 // ou se o cache é recente, retornamos ele.
                 return res.json({
@@ -300,6 +354,8 @@ export class MLListingController {
                     score: cacheData.health_score,
                     level: cacheData.health_level,
                     is_cached: true,
+                    is_stale: isStale,
+                    refresh_queued: refreshQueued,
                     last_updated: cacheData.last_updated,
                     buckets: [
                         {
@@ -343,8 +399,9 @@ export class MLListingController {
             const { data: itemInfo } = await supabase
                 .from('ml_listings')
                 .select('status, catalog_listing')
+                .eq('owner_id', ownerId)
                 .eq('item_id', itemId)
-                .single();
+                .maybeSingle();
 
             if (itemInfo) {
                 if (itemInfo.status !== 'active' || itemInfo.catalog_listing) {
@@ -356,12 +413,22 @@ export class MLListingController {
             }
 
             // 3. Fallback: API Real se não houver cache ou for elegível
-            const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
-            const response = await axios.get(`https://api.mercadolibre.com/item/${itemId}/performance`, {
-                headers: { Authorization: `Bearer ${accessToken}` }
-            });
+            if (!itemInfo) {
+                return res.status(404).json({
+                    error: "not_found",
+                    message: "AnÃºncio nÃ£o encontrado para esta conta."
+                });
+            }
 
-            return res.json(response.data);
+            const refreshQueued = await enqueueItemHealth(ownerId, itemId, 'performance_cache_miss');
+            return res.status(refreshQueued ? 202 : 503).json({
+                id: itemId,
+                pending: refreshQueued,
+                refresh_queued: refreshQueued,
+                message: refreshQueued
+                    ? "Os dados de qualidade estÃ£o sendo atualizados em segundo plano."
+                    : "NÃ£o foi possÃ­vel agendar a atualizaÃ§Ã£o de qualidade."
+            });
 
         } catch (error: any) {
             const mlError = error.response?.data;
@@ -390,7 +457,6 @@ export class MLListingController {
      */
     async getItemExperience(req: AuthenticatedRequest, res: Response) {
         try {
-            const userId = req.user!.id;
             const itemId = req.params.itemId;
             const ownerId = req.query.owner_id as string;
 
@@ -408,9 +474,15 @@ export class MLListingController {
                 .single();
 
             if (cacheData && cacheData.experience_color) {
+                const isStale = isHealthCacheStale(cacheData.last_updated);
+                const refreshQueued = isStale
+                    ? await enqueueItemHealth(ownerId, itemId, 'experience_cache_stale')
+                    : false;
                 return res.json({
                     id: itemId,
                     is_cached: true,
+                    is_stale: isStale,
+                    refresh_queued: refreshQueued,
                     last_updated: cacheData.last_updated,
                     reputation: {
                         color: cacheData.experience_color,
@@ -432,8 +504,9 @@ export class MLListingController {
             const { data: itemInfo } = await supabase
                 .from('ml_listings')
                 .select('status, catalog_listing')
+                .eq('owner_id', ownerId)
                 .eq('item_id', itemId)
-                .single();
+                .maybeSingle();
 
             if (itemInfo) {
                 if (itemInfo.status !== 'active' || itemInfo.catalog_listing) {
@@ -445,12 +518,22 @@ export class MLListingController {
             }
 
             // 3. Fallback: API Real se não houver cache
-            const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
-            const response = await axios.get(`https://api.mercadolibre.com/reputation/items/${itemId}/purchase_experience/integrators`, {
-                headers: { Authorization: `Bearer ${accessToken}` }
-            });
+            if (!itemInfo) {
+                return res.status(404).json({
+                    error: "not_found",
+                    message: "AnÃºncio nÃ£o encontrado para esta conta."
+                });
+            }
 
-            return res.json(response.data);
+            const refreshQueued = await enqueueItemHealth(ownerId, itemId, 'experience_cache_miss');
+            return res.status(refreshQueued ? 202 : 503).json({
+                id: itemId,
+                pending: refreshQueued,
+                refresh_queued: refreshQueued,
+                message: refreshQueued
+                    ? "Os dados de experiÃªncia estÃ£o sendo atualizados em segundo plano."
+                    : "NÃ£o foi possÃ­vel agendar a atualizaÃ§Ã£o de experiÃªncia."
+            });
 
         } catch (error: any) {
             const mlError = error.response?.data;

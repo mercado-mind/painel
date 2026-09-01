@@ -2,8 +2,106 @@ import { Response } from "express";
 import { AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { MLTokenService } from "../services/mlTokenService";
 import { MLMetricsService } from "../services/mlMetricsService";
+import { MetricsRefreshJobService } from "../services/metricsRefreshJobService";
+import { MetricsDailySnapshotService } from "../services/metricsDailySnapshotService";
 
 export class MLMetricsController {
+
+    private async resolveTargetId(req: AuthenticatedRequest, requestedTarget?: string): Promise<string> {
+        let targetId = requestedTarget || '';
+        const { supabase } = await import("../config/supabase.js");
+        const { data: roleData, error } = await supabase
+            .from('user_roles')
+            .select('role, linked_owner_id')
+            .eq('user_id', req.user!.id)
+            .single();
+        if (error) throw error;
+
+        const isClient = roleData?.role === 'cliente' || roleData?.role === 'cliente_saas';
+        if (isClient) {
+            if (!roleData.linked_owner_id) throw Object.assign(new Error('Você não tem nenhuma conta vinculada.'), { status: 403 });
+            if (targetId && targetId !== roleData.linked_owner_id) {
+                const { data: checkToken } = await supabase
+                    .from('ml_tokens')
+                    .select('id')
+                    .eq('owner_id', roleData.linked_owner_id)
+                    .or(`id.eq.${targetId},owner_id.eq.${targetId}`)
+                    .limit(1);
+                if (!checkToken?.length) targetId = roleData.linked_owner_id;
+            } else if (!targetId) {
+                targetId = roleData.linked_owner_id;
+            }
+        }
+
+        if (!targetId || targetId === 'todos') {
+            throw Object.assign(new Error('Selecione um cliente específico para visualizar as métricas.'), { status: 400 });
+        }
+        return targetId;
+    }
+
+    async requestMetricsRefresh(req: AuthenticatedRequest, res: Response) {
+        try {
+            const { date_from, date_to, owner_id } = req.body || {};
+            if (!date_from || !date_to) {
+                return res.status(400).json({ error: 'date_from e date_to são obrigatórios.' });
+            }
+            const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+            if (!datePattern.test(String(date_from)) || !datePattern.test(String(date_to))) {
+                return res.status(400).json({ error: 'date_from e date_to devem usar o formato YYYY-MM-DD.' });
+            }
+            const start = new Date(`${date_from}T00:00:00Z`);
+            const end = new Date(`${date_to}T00:00:00Z`);
+            const periodDays = Math.floor((end.getTime() - start.getTime()) / 86_400_000) + 1;
+            if (!Number.isFinite(periodDays) || periodDays < 1 || periodDays > 90) {
+                return res.status(400).json({ error: 'O período deve estar em ordem cronológica e ter no máximo 90 dias.' });
+            }
+
+            const targetId = await this.resolveTargetId(req, String(owner_id || ''));
+            // Valida a existência/vinculação da conta sem transportar tokens na fila.
+            await MLTokenService.getValidAccessToken(req.user!.id, targetId);
+
+            const { job, source } = await MetricsRefreshJobService.enqueue({
+                requestedByUserId: req.user!.id,
+                ownerId: targetId,
+                dateFrom: String(date_from),
+                dateTo: String(date_to),
+            });
+
+            return res.status(202).json({
+                job_id: job.id,
+                status: job.status,
+                source,
+            });
+        } catch (error: any) {
+            console.error('[MLMetricsController] Erro ao enfileirar Metrics:', error.message);
+            return res.status(error?.status || 500).json({ error: error.message || 'Falha ao enfileirar métricas.' });
+        }
+    }
+
+    async getMetricsRefreshJob(req: AuthenticatedRequest, res: Response) {
+        try {
+            const job = await MetricsRefreshJobService.get(req.params.jobId);
+            const authorizedTarget = await this.resolveTargetId(req, job.owner_id);
+            if (authorizedTarget !== job.owner_id) {
+                return res.status(403).json({ error: 'Acesso negado ao job de métricas.' });
+            }
+            return res.json({
+                job_id: job.id,
+                status: job.status,
+                result: job.status === 'completed' ? job.result : undefined,
+                error: job.status === 'failed' ? job.error_message : undefined,
+                attempts: job.attempts,
+                created_at: job.created_at,
+                started_at: job.started_at,
+                completed_at: job.completed_at,
+            });
+        } catch (error: any) {
+            const notFound = error?.code === 'PGRST116';
+            return res.status(notFound ? 404 : 500).json({
+                error: notFound ? 'Job de métricas não encontrado.' : (error.message || 'Falha ao consultar job de métricas.'),
+            });
+        }
+    }
 
     async getMetrics(req: AuthenticatedRequest, res: Response) {
         try {
@@ -13,63 +111,19 @@ export class MLMetricsController {
                 return res.status(400).json({ error: "Parâmetros date_from e date_to são obrigatórios." });
             }
 
-            // 1. Obter tokens válidos
-            let targetId = owner_id as string;
-            const { supabase } = await import("../config/supabase.js");
-            const { data: roleData } = await supabase
-                .from('user_roles')
-                .select('role, linked_owner_id')
-                .eq('user_id', req.user!.id)
-                .single();
-
-            const isStaff = roleData?.role === 'admin' || roleData?.role === 'funcionario';
-            const isAnyClient = roleData?.role === 'cliente' || roleData?.role === 'cliente_saas';
-
-            // se for cliente, ele SÓ pode ver as contas vinculadas a ele
-            if (isAnyClient) {
-                if (!roleData.linked_owner_id) {
-                    return res.status(403).json({ error: "Você não tem nenhuma conta vinculada." });
-                }
-
-                // Se o targetId foi fornecido manualmente ou veio do localStorage do admin anterior
-                if (targetId && targetId !== roleData.linked_owner_id) {
-                    // Verificar se o targetId fornecido é na verdade um ID (UUID) de uma conta que pertence ao linked_owner_id
-                    const { data: checkToken } = await supabase
-                        .from('ml_tokens')
-                        .select('id')
-                        .eq('owner_id', roleData.linked_owner_id)
-                        .or(`id.eq.${targetId},owner_id.eq.${targetId}`)
-                        .limit(1);
-
-                    if (!checkToken || checkToken.length === 0) {
-                        // Log security warning removed for production
-                        // Forçar o targetId correto para o cliente
-                        targetId = roleData.linked_owner_id;
-                    }
-                } else if (!targetId) {
-                    targetId = roleData.linked_owner_id;
-                }
-            }
-
-            if (!targetId || targetId === "todos") {
-                return res.status(400).json({ error: "Por favor, selecione um cliente específico para visualizar as métricas." });
-            }
-
-            const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken(req.user!.id, targetId);
-
-            // 2. Buscar Métricas
-            const metrics = await MLMetricsService.getMetrics(
-                accessToken,
-                mlUserId,
-                date_from as string,
-                date_to as string
-            );
-
+            const targetId = await this.resolveTargetId(req, String(owner_id || ''));
+            const metrics = await MetricsDailySnapshotService.readRange(
+                targetId, String(date_from), String(date_to));
+            res.setHeader('x-metrics-source', 'daily-snapshot');
             return res.json(metrics);
         } catch (error: any) {
             console.error("Erro no MLMetricsController:", error.message);
-            return res.status(500).json({
-                error: error.message || "Falha ao buscar métricas do Mercado Livre."
+            const status = error?.status || 500;
+            return res.status(status).json({
+                error: error.message || "Falha ao buscar métricas do Mercado Livre.",
+                code: error?.code,
+                missing_dates: error?.missingDates,
+                last_consolidated_date: error?.lastConsolidatedDate,
             });
         }
     }
@@ -77,6 +131,10 @@ export class MLMetricsController {
     async getAdsMetrics(req: AuthenticatedRequest, res: Response) {
         
         try {
+            if (req.user?.role !== 'funcionario') {
+                return res.status(403).json({ error: 'Detalhamento de campanhas disponível somente para funcionários.' });
+            }
+
             const { date_from, date_to, owner_id, campaign_id } = req.query;
 
             if (!date_from || !date_to) {

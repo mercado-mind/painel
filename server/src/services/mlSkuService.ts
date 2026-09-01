@@ -1,5 +1,5 @@
-import axios from "axios";
 import { MLTokenService } from "./mlTokenService";
+import { MLApiClient } from "./mlApiClient";
 
 export class MLSkuService {
     /**
@@ -25,7 +25,7 @@ export class MLSkuService {
 
         try {
             console.log(`Tentando busca com SKU entre aspas: ${quotedSku}`);
-            const quotedResponse = await axios.get(
+            const quotedResponse = await MLApiClient.get(
                 `https://api.mercadolibre.com/users/${mlUserId}/items/search`,
                 {
                     params: { seller_sku: quotedSku },
@@ -43,7 +43,7 @@ export class MLSkuService {
         if (itemIds.length === 0) {
             try {
                 console.log(`Tentando busca sem aspas: ${sku.trim()}`);
-                const unquotedResponse = await axios.get(
+                const unquotedResponse = await MLApiClient.get(
                     `https://api.mercadolibre.com/users/${mlUserId}/items/search`,
                     {
                         params: { seller_sku: sku.trim() },
@@ -68,7 +68,7 @@ export class MLSkuService {
         const items = [];
         for (const itemId of itemIds) {
             try {
-                const itemResponse = await axios.get(
+                const itemResponse = await MLApiClient.get(
                     `https://api.mercadolibre.com/items/${itemId}`,
                     {
                         headers: { Authorization: `Bearer ${accessToken}` }

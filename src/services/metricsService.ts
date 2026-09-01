@@ -30,15 +30,32 @@ export interface MLDailyMetric {
     total_amount: number;
 }
 
+export interface MLMetricsWarning {
+    code: 'BILLING_PARTIAL' | 'ORDERS_UNAVAILABLE' | 'ADS_METRICS_UNAVAILABLE';
+    scope: 'billing' | 'orders' | 'advertising';
+    message: string;
+    fallback_used: string;
+    requested_items?: number;
+    covered_items?: number;
+}
+
 export interface MLAd {
+    id: string;
     item_id: string;
+    campaign_id: string;
     title: string;
     status: string;
     thumbnail: string;
     permalink: string;
+    domain_id?: string;
+    date_created?: string;
+    tags?: string[];
     metrics: MLAdsMetrics & {
         organic_units_amount: number;
         organic_units_quantity: number;
+        acos?: number;
+        tacos?: number;
+        sov?: number;
     };
 }
 
@@ -62,20 +79,14 @@ export interface MLMetricsData {
     campaigns: MLCampaign[];
     daily_data: MLDailyMetric[];
     commerce_summary?: MLCommerceSummary;
+    partial?: boolean;
+    warnings?: MLMetricsWarning[];
 }
 
 export const getMLMetrics = async (dateFrom: string, dateTo: string, ownerId?: string): Promise<MLMetricsData> => {
-    const params = new URLSearchParams({
-        date_from: dateFrom,
-        date_to: dateTo
-    });
-
-    if (ownerId) {
-        params.append("owner_id", ownerId);
-    }
-
-    const response = await apiGet(`/api/ml/metrics?${params.toString()}`);
-    return response;
+    const params = new URLSearchParams({ date_from: dateFrom, date_to: dateTo });
+    if (ownerId) params.set('owner_id', ownerId);
+    return apiGet(`/api/ml/metrics?${params.toString()}`);
 };
 
 export const getMLAdsMetrics = async (dateFrom: string, dateTo: string, ownerId: string, campaignId?: string): Promise<MLAd[]> => {

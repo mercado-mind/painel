@@ -2,6 +2,7 @@ import { MLTokenService } from "./mlTokenService";
 import { supabase } from "../config/supabase";
 import { MLApiClient } from './mlApiClient';
 import { logSystemEvent } from "../utils/logger";
+import { distributedSingleFlight } from "../utils/distributedSingleFlight";
 
 interface ItemPrice {
     item_id: string;
@@ -93,43 +94,62 @@ export class MLPriceService {
             return [];
         }
 
-        console.log(`🚀 Buscando preços de ${itemIds.length} itens em paralelo...`);
+        console.log(`🚀 Buscando preços de ${itemIds.length} itens com cache curto e concorrência controlada...`);
 
         const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
+        const configuredTtl = Number(process.env.ML_PRICE_CACHE_TTL_SECONDS || 60);
+        const cacheTtlSeconds = Number.isFinite(configuredTtl)
+            ? Math.min(300, Math.max(10, Math.floor(configuredTtl)))
+            : 60;
+        const configuredConcurrency = Number(process.env.ML_PRICE_FETCH_CONCURRENCY || 5);
+        const concurrency = Number.isFinite(configuredConcurrency)
+            ? Math.min(10, Math.max(1, Math.floor(configuredConcurrency)))
+            : 5;
+        const results: ItemPrice[] = [];
+        const sources = { fresh: 0, cache: 0, shared: 0 };
 
-        // Buscar todos os preços em paralelo
-        const pricePromises = itemIds.map(async (itemId) => {
+        const fetchPrice = async (itemId: string): Promise<ItemPrice> => {
             try {
-                const priceResponse = await MLApiClient.get(
-                    `/items/${itemId}/prices`,
-                    {
-                        headers: { Authorization: `Bearer ${accessToken}` }
-                    }
-                );
+                const cached = await distributedSingleFlight<ItemPrice>(
+                    `ml:item-price:${ownerId}:${itemId}`,
+                    async () => {
+                        const priceResponse = await MLApiClient.get(
+                            `/items/${itemId}/prices`,
+                            {
+                                headers: { Authorization: `Bearer ${accessToken}` }
+                            }
+                        );
 
-                const priceData = priceResponse.data;
-                let lowestPrice = null;
-                let originalPrice = null;
+                        const priceData = priceResponse.data;
+                        let lowestPrice = null;
+                        let originalPrice = null;
 
-                if (priceData && Array.isArray(priceData.prices)) {
-                    const prices = priceData.prices
-                        .map((p: any) => p.amount)
-                        .filter((amount: number) => typeof amount === 'number' && amount > 0);
+                        if (priceData && Array.isArray(priceData.prices)) {
+                            const prices = priceData.prices
+                                .map((p: any) => p.amount)
+                                .filter((amount: number) => typeof amount === 'number' && amount > 0);
 
-                    if (prices.length > 0) {
-                        lowestPrice = Math.min(...prices);
-
-                        if (prices.length > 1) {
-                            originalPrice = Math.max(...prices);
+                            if (prices.length > 0) {
+                                lowestPrice = Math.min(...prices);
+                                if (prices.length > 1) originalPrice = Math.max(...prices);
+                            }
                         }
-                    }
-                }
 
-                return {
-                    item_id: itemId,
-                    price: lowestPrice,
-                    original_price: originalPrice
-                };
+                        return {
+                            item_id: itemId,
+                            price: lowestPrice,
+                            original_price: originalPrice
+                        };
+                    },
+                    {
+                        resultTtlSeconds: cacheTtlSeconds,
+                        lockTtlSeconds: 30,
+                        waitTimeoutMs: 20_000,
+                        pollIntervalMs: 100,
+                    },
+                );
+                sources[cached.source] += 1;
+                return cached.value;
             } catch (error: any) {
                 console.error(`Erro ao buscar preço do item ${itemId}:`, error.message);
                 return {
@@ -138,15 +158,18 @@ export class MLPriceService {
                     original_price: null
                 };
             }
-        });
+        };
 
-        const results = await Promise.all(pricePromises);
+        for (let offset = 0; offset < itemIds.length; offset += concurrency) {
+            const batch = itemIds.slice(offset, offset + concurrency);
+            results.push(...await Promise.all(batch.map(fetchPrice)));
+        }
 
         // Filtrar apenas itens com preço válido (ou manter nulos para feedback?)
         // Conforme implementação anterior, retornamos apenas válidos
         const validResults = results.filter(r => r.price !== null) as ItemPrice[];
 
-        console.log(`✅ Preços obtidos: ${validResults.length}/${itemIds.length} itens`);
+        console.log(`✅ Preços obtidos: ${validResults.length}/${itemIds.length} itens (API=${sources.fresh}, cache=${sources.cache}, compartilhado=${sources.shared})`);
 
         return validResults;
     }
@@ -491,13 +514,12 @@ export class MLPriceService {
         return results;
     }
     /**
-     * Atualiza o preço de um anúncio:
-     * 1. Recalcula métricas (taxas, lucro, etc)
-     * 2. Atualiza no Mercado Livre
-     * 3. Atualiza no banco local (item_pricing)
+     * Atualiza apenas o Preço Final desejado e suas métricas em item_pricing.
+     * Não publica preço no Mercado Livre e não altera ml_listings.price,
+     * que representa o preço real retornado pela sincronização do anúncio.
      */
-    static async updateListingPrice(userId: string, ownerId: string, itemId: string, newPrice: number) {
-        console.log(`[MLPriceService] 🚀 updateListingPrice iniciado para item ${itemId}`);
+    static async updateLocalFinalPrice(userId: string, ownerId: string, itemId: string, newPrice: number) {
+        console.log(`[MLPriceService] updateLocalFinalPrice iniciado para item ${itemId}`);
         // 1. Buscar item_pricing atual para pegar o custo e custo extra
         const { data: currentPricing } = await supabase
             .from('item_pricing')
@@ -536,30 +558,9 @@ export class MLPriceService {
 
         if (upsertError) {
             console.error(`[MLPriceService] ❌ Erro ao salvar no banco local para ${itemId}:`, upsertError.message);
+            throw upsertError;
         } else {
             console.log(`[MLPriceService] 💾 Dados salvos com sucesso no banco: Lucro R$ ${calculated.profit}, Imposto R$ ${calculated.tax_amount}`);
-        }
-
-        // 4. Tentar atualizar no Mercado Livre
-        try {
-            const { MLListingService } = await import("./mlListingService.js");
-            await MLListingService.editItem(userId, ownerId, itemId, { price: newPrice });
-
-            // Sincronizar também a tabela ml_listings para o preco refletir nos outros dashboards
-            await supabase
-                .from('ml_listings')
-                .update({ 
-                    price: newPrice,
-                    last_synced_at: new Date().toISOString()
-                })
-                .eq('item_id', itemId)
-                .eq('owner_id', ownerId);
-
-        } catch (mlError: any) {
-            console.error("[MLPriceService] Erro ao atualizar preço no ML (mas os dados foram salvos localmente):", mlError.response?.data || mlError.message);
-            // Lançamos o erro para o Controller tratar (mostrar mensagem de bloqueio), 
-            // mas o banco local já está atualizado.
-            throw mlError;
         }
 
         return calculated;

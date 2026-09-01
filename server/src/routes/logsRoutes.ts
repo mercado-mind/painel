@@ -12,6 +12,7 @@ const supabaseHealthController = new SupabaseHealthController();
 router.get("/infrastructure/supabase", authenticateUser, supabaseHealthController.getHealth.bind(supabaseHealthController));
 
 // System logs
+router.get("/operations", authenticateUser, logsController.getOperationReport.bind(logsController));
 router.get("/", authenticateUser, logsController.getLogs.bind(logsController));
 router.delete("/", authenticateUser, logsController.deleteAllLogs.bind(logsController));
 

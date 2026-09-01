@@ -1,6 +1,34 @@
 import { Request, Response, NextFunction } from "express";
 import { supabase } from "../config/supabase";
 import { enrichObservabilityContext } from "../utils/observability";
+import { createHash } from "crypto";
+
+const AUTH_USER_CACHE_TTL_MS = 30_000;
+const authUserCache = new Map<string, { user: any; expiresAt: number }>();
+const authUserValidations = new Map<string, Promise<any | null>>();
+
+const tokenCacheKey = (token: string) => createHash("sha256").update(token).digest("hex");
+
+const getAuthenticatedUser = async (token: string) => {
+    const key = tokenCacheKey(token);
+    const cached = authUserCache.get(key);
+    if (cached && cached.expiresAt > Date.now()) return cached.user;
+    if (cached) authUserCache.delete(key);
+
+    const pending = authUserValidations.get(key);
+    if (pending) return pending;
+
+    const validation = supabase.auth.getUser(token)
+        .then(({ data: { user }, error }) => {
+            if (error || !user) return null;
+            authUserCache.set(key, { user, expiresAt: Date.now() + AUTH_USER_CACHE_TTL_MS });
+            return user;
+        })
+        .finally(() => authUserValidations.delete(key));
+
+    authUserValidations.set(key, validation);
+    return validation;
+};
 
 export interface AuthenticatedRequest extends Request {
     user?: {
@@ -23,11 +51,12 @@ export const authenticateUser = async (req: AuthenticatedRequest, res: Response,
 
         const token = authHeader.replace('Bearer ', '');
 
-        // Validar token com Supabase
-        const { data: { user }, error } = await supabase.auth.getUser(token);
+        // Valida no Supabase e reaproveita por 30s apenas resultados positivos do
+        // mesmo token, reduzindo pressão no Auth sem cachear falhas.
+        const user = await getAuthenticatedUser(token);
 
-        if (error || !user) {
-            console.error("❌ Token inválido:", error?.message);
+        if (!user) {
+            console.error("❌ Token inválido ou expirado");
             return res.status(401).json({ error: "Sessão inválida ou expirada" });
         }
 

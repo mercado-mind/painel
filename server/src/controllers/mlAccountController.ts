@@ -2,7 +2,7 @@ import { Response } from "express";
 import { AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { supabase } from "../config/supabase";
 import { MLTokenService } from "../services/mlTokenService";
-import axios from "axios";
+import { MLApiClient } from "../services/mlApiClient";
 
 export class MLAccountController {
 
@@ -214,7 +214,7 @@ export class MLAccountController {
             // Para criação de anúncio, o usuário logado precisa ter acesso a este owner_id
             const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken(userId, owner_id);
 
-            const response = await axios.get(`https://api.mercadolibre.com/flex/sites/MLB/users/${mlUserId}/subscriptions/v1`, {
+            const response = await MLApiClient.get(`https://api.mercadolibre.com/flex/sites/MLB/users/${mlUserId}/subscriptions/v1`, {
                 headers: { Authorization: `Bearer ${accessToken}` }
             }).catch(err => {
                 if (err.response?.status === 404) {

@@ -239,7 +239,7 @@ export class ClientOnboardingController {
                 generated_by: user.id, expires_at: new Date(payload.expiresAt * 1000).toISOString(),
             });
             if (linkError) throw linkError;
-            const frontendUrl = (process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/$/, "");
+            const frontendUrl = (process.env.FRONTEND_URL_HOMOLOGACAO_2 || process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/$/, "");
             return res.status(201).json({
                 success: true, plan_type: planType, plan_label: PLAN_LABELS[planType],
                 contract_type: contractType, contract_label: CONTRACT_LABELS[contractType],
@@ -442,7 +442,7 @@ export class ClientOnboardingController {
 
             return res.status(201).json({
                 success: true, credentials: { email, password },
-                login_url: `${(process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/$/, "")}/login`,
+                login_url: `${(process.env.FRONTEND_URL_HOMOLOGACAO_2 || process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/$/, "")}/login`,
                 clickup: { folder_id: folderId, advertising_list_id: advertisingListId, general_list_id: generalListId },
             });
         } catch (error) {

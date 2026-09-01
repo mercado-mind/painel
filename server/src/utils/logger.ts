@@ -1,4 +1,5 @@
 import { supabase } from "../config/supabase";
+import { randomUUID } from "node:crypto";
 
 type LogLevel = 'info' | 'warn' | 'error' | 'critical';
 
@@ -51,20 +52,106 @@ async function writeSystemLog(
     stack_trace?: string
 ) {
     try {
+        const sourceEventId = randomUUID();
+        const sanitizedContext = sanitizeLogContext(context);
+        const createdAt = new Date().toISOString();
         const { error } = await supabase
             .from('system_logs')
             .insert([{
+                id: sourceEventId,
                 level: mapLevel(level),
                 message,
-                context: sanitizeLogContext(context),
-                stack_trace: stack_trace || null
+                context: sanitizedContext,
+                stack_trace: stack_trace || null,
+                created_at: createdAt,
             }]);
 
         if (error) {
             console.error("Critical error writing to system_logs:", error.message || error);
         }
+
+        if (
+            sanitizedContext?.observability === true &&
+            ['api_request', 'backend_request'].includes(sanitizedContext?.event_type)
+        ) {
+            await persistRequestObservation({
+                sourceEventId,
+                createdAt,
+                level: mapLevel(level),
+                message,
+                context: sanitizedContext,
+            });
+        }
     } catch (e: any) {
         console.error("Logger exception:", e?.message || e);
+    }
+}
+
+type RequestObservationInput = {
+    sourceEventId: string;
+    createdAt: string;
+    level: string;
+    message: string;
+    context: Record<string, any>;
+};
+
+function optionalNumber(value: unknown): number | null {
+    if (value === null || value === undefined || value === '') return null;
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+}
+
+function optionalText(value: unknown): string | null {
+    if (value === null || value === undefined) return null;
+    const text = String(value).trim();
+    return text || null;
+}
+
+async function persistRequestObservation(input: RequestObservationInput) {
+    const ctx = input.context;
+    try {
+        const { error } = await supabase
+            .from('request_observations')
+            .upsert({
+                source_event_id: input.sourceEventId,
+                occurred_at: input.createdAt,
+                level: input.level,
+                message: input.message,
+                event_type: ctx.event_type,
+                direction: ctx.direction,
+                provider: ctx.provider,
+                area: optionalText(ctx.area),
+                method: optionalText(ctx.method),
+                endpoint: optionalText(ctx.endpoint),
+                source_route: optionalText(ctx.source_route),
+                request_id: optionalText(ctx.request_id),
+                operation_id: optionalText(ctx.operation_id),
+                operation_type: optionalText(ctx.operation_type),
+                execution_class: optionalText(ctx.execution_class),
+                priority: optionalText(ctx.priority),
+                owner_id: optionalText(ctx.owner_id),
+                user_id: optionalText(ctx.user_id),
+                status_code: optionalNumber(ctx.status_code),
+                success: typeof ctx.success === 'boolean' ? ctx.success : null,
+                duration_ms: optionalNumber(ctx.duration_ms),
+                estimated_requests: optionalNumber(ctx.estimated_requests),
+                actual_requests: optionalNumber(ctx.actual_requests),
+                estimated_duration_ms: optionalNumber(ctx.estimated_duration_ms),
+                attempt: optionalNumber(ctx.attempt),
+                error_code: optionalText(ctx.error_code),
+                error_message: optionalText(ctx.error_message),
+                url: optionalText(ctx.url),
+                raw_context: ctx,
+            }, {
+                onConflict: 'source_event_id',
+                ignoreDuplicates: true,
+            });
+
+        if (error) {
+            console.error('Error writing request_observations:', error.message || error);
+        }
+    } catch (error: any) {
+        console.error('Request observation persistence exception:', error?.message || error);
     }
 }
 

@@ -30,7 +30,8 @@ router.get("/assets/*", async (req: any, res) => {
       responseType: 'stream'
     });
 
-    res.setHeader('Content-Type', response.headers['content-type'] || 'image/png');
+    const contentType = response.headers['content-type'];
+    res.setHeader('Content-Type', typeof contentType === 'string' ? contentType : 'image/png');
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     response.data.pipe(res);
   } catch (err: any) {

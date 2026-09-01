@@ -15,4 +15,14 @@ dotenv.config({ path: path.join(rootPath, ".env.local") });
 
 console.log("[ENV] Configurações carregadas.");
 console.log("[ENV] SUPABASE_URL:", process.env.SUPABASE_URL);
-console.log("[ENV] PROJETO:", process.env.SUPABASE_URL?.includes("xixiq") ? "DESENVOLVIMENTO (xixiq)" : "PRODUÇÃO (dhgvs)");
+
+const supabaseUrl = process.env.SUPABASE_URL || "";
+const projectLabel = supabaseUrl.includes("xixiqxoxrhgmwarczrfb")
+    ? "DESENVOLVIMENTO (xixiq)"
+    : supabaseUrl.includes("dhgvskszxuhtbjldbkel")
+        ? "PRODUÇÃO (dhgvs)"
+        : process.env.NODE_ENV === "test"
+            ? "TESTE (sem projeto remoto)"
+            : "DESCONHECIDO (verifique SUPABASE_URL)";
+
+console.log("[ENV] PROJETO:", projectLabel);

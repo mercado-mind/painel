@@ -1,17 +1,94 @@
 import dotenv from "dotenv";
 import { Worker } from "bullmq";
-import { redisConnection } from "./config/redis";
+import { redis, redisConnection } from "./config/redis";
 import { getClientQueue, getPerformanceBatchQueue, getPricingQueue, getPricingImportQueue } from "./queues/robotQueue";
 import { MLRobotService } from "./services/mlRobotService";
 import { MLPriceService } from "./services/mlPriceService";
 import { PricingImportService } from "./services/pricingImportService";
 import { RobotRunService } from "./services/robotRunService";
 import { logSystemEvent } from "./utils/logger";
+import { METRICS_REFRESH_QUEUE } from "./queues/metricsQueue";
+import { MetricsRefreshJobService } from "./services/metricsRefreshJobService";
+import { flushObservability, installAxiosObservability } from "./utils/observability";
+import { METRICS_DAILY_QUEUE, getMetricsDailyQueue } from "./queues/metricsDailyQueue";
+import { MetricsDailyJob, MetricsDailySnapshotService } from "./services/metricsDailySnapshotService";
+import { MLHealthRefreshService } from "./services/mlHealthRefreshService";
+import { runWithObservabilityContext } from "./utils/observability";
+import { runOperationShadow } from "./ml/telemetry/operationShadow";
+import { getHealthRefreshQueue, HEALTH_REFRESH_QUEUE } from "./queues/healthQueue";
+import { dateRangeEndingAt, MetricsDailyRunService, previousLocalDate } from "./services/metricsDailyRunService";
+import { LISTING_SYNC_QUEUE } from "./queues/listingSyncQueue";
+import { ListingSyncJobService } from "./services/listingSyncJobService";
 
 dotenv.config();
 
+let metricsExecutionTail: Promise<void> = Promise.resolve();
+const managedWorkers: Worker[] = [];
+let shuttingDown = false;
+const WORKER_SHUTDOWN_TIMEOUT_MS = Math.max(
+    5_000,
+    Number(process.env.WORKER_SHUTDOWN_TIMEOUT_MS) || 110_000,
+);
+
+function manageWorker<T extends Worker>(worker: T): T {
+    managedWorkers.push(worker);
+    worker.on('error', (error) => {
+        console.error(`[WORKER] Erro de infraestrutura na fila ${worker.name}:`, error.message);
+    });
+    return worker;
+}
+
+async function shutdownWorker(signal: NodeJS.Signals): Promise<void> {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[WORKER] ${signal} recebido. Encerrando sem aceitar novos jobs...`);
+
+    const gracefulClose = Promise.allSettled(managedWorkers.map((worker) => worker.close()));
+    const closedInTime = await Promise.race([
+        gracefulClose.then(() => true),
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), WORKER_SHUTDOWN_TIMEOUT_MS)),
+    ]);
+
+    if (!closedInTime) {
+        // BullMQ recupera o job pelo mecanismo de stalled jobs quando o processo
+        // termina antes da conclusão. Não chamamos close(true) sobre um close()
+        // já pendente, pois ambos compartilham a mesma promessa interna.
+        console.error("[WORKER] Prazo de encerramento excedido; o BullMQ recuperará jobs interrompidos.");
+    }
+
+    await Promise.race([
+        flushObservability(),
+        new Promise((resolve) => setTimeout(resolve, 5_000)),
+    ]);
+    redis.disconnect();
+    process.exit(closedInTime ? 0 : 1);
+}
+
+process.once('SIGTERM', () => { void shutdownWorker('SIGTERM'); });
+process.once('SIGINT', () => { void shutdownWorker('SIGINT'); });
+
+async function exitWorker(code: number): Promise<never> {
+    await Promise.race([
+        flushObservability(),
+        new Promise((resolve) => setTimeout(resolve, 10_000)),
+    ]);
+    process.exit(code);
+}
+
+async function runMetricsExclusive<T>(work: () => Promise<T>): Promise<T> {
+    const previous = metricsExecutionTail;
+    let release!: () => void;
+    metricsExecutionTail = new Promise<void>((resolve) => { release = resolve; });
+    await previous;
+    try {
+        return await work();
+    } finally {
+        release();
+    }
+}
+
 async function runWorker() {
-    const workerType = process.env.WORKER_TYPE || "all"; // "pricing", "robot", "all"
+    const workerType = process.env.WORKER_TYPE || "all"; // "metrics", "metrics-daily", "health", "listings", "background", "pricing", "robot", "all"
     const isRobotDailyRun = Boolean(process.env.ROBOT_RUN_SOURCE) && (workerType === "robot" || workerType === "all");
     console.log(`[WORKER] Iniciando sistema de filas (Modo: ${workerType})...`);
 
@@ -19,19 +96,66 @@ async function runWorker() {
     let performanceWorker: Worker | undefined;
     let pricingWorker: Worker | undefined;
     let pricingImportWorker: Worker | undefined;
+    let metricsWorker: Worker | undefined;
+    let metricsDailyWorker: Worker | undefined;
+    let healthWorker: Worker | undefined;
+    let listingSyncWorker: Worker | undefined;
+
+    // Worker persistente do Railway. Não altera nem consome as filas dos robôs.
+    if (workerType === "metrics") {
+        // Metrics runs in a separate process and does not use the API bootstrap.
+        // Install the interceptors here so outbound calls share the job operation_id.
+        installAxiosObservability();
+
+        metricsWorker = manageWorker(new Worker(METRICS_REFRESH_QUEUE, async (job: any) => {
+            console.log(`[WORKER] Processando Metrics Refresh: ${job.data.refreshJobId}`);
+            await runMetricsExclusive(() => MetricsRefreshJobService.process(job.data));
+        }, { connection: redisConnection, concurrency: 1 }));
+
+        metricsWorker.on("failed", async (job: any, err: any) => {
+            console.error(`[WORKER] Falha no Metrics Refresh ${job?.id}:`, err.message);
+            const attempts = Number(job?.opts?.attempts || 1);
+            if (job && job.attemptsMade >= attempts) {
+                await MetricsRefreshJobService.markFailed(job.data.refreshJobId, err.message)
+                    .catch((persistError: any) => console.error("[WORKER] Falha ao persistir erro de Metrics:", persistError.message));
+            }
+        });
+
+        console.log("[WORKER] Fila persistente de METRICS ativa.");
+    }
+
+    if (workerType === "metrics" || workerType === "metrics-daily") {
+        if (workerType === "metrics-daily") installAxiosObservability();
+        metricsDailyWorker = manageWorker(new Worker(METRICS_DAILY_QUEUE, async (job: any) => {
+            console.log(`[WORKER] Processando snapshot Metrics: ${job.data.ownerId} / ${job.data.metricDate}`);
+            await runMetricsExclusive(() => MetricsDailySnapshotService.process(job.data as MetricsDailyJob));
+        }, { connection: redisConnection, concurrency: 1 }));
+
+        metricsDailyWorker.on("failed", async (job: any, err: any) => {
+            console.error(`[WORKER] Falha no snapshot Metrics ${job?.id}:`, err.message);
+            const attempts = Number(job?.opts?.attempts || 1);
+            if (job && job.attemptsMade >= attempts) {
+                await MetricsDailySnapshotService.markFailed(job.data, err.message)
+                    .catch((persistError: any) => console.error("[WORKER] Falha ao persistir erro diário:", persistError.message));
+            }
+        });
+        console.log(workerType === "metrics"
+            ? "[WORKER] Fila persistente de SNAPSHOTS METRICS ativa."
+            : "[WORKER] Fila efêmera de METRICS DIÁRIO ativa.");
+    }
 
     if (workerType === "robot" || workerType === "all") {
-        clientWorker = new Worker("client-audit-queue", async (job: any) => {
+        clientWorker = manageWorker(new Worker("client-audit-queue", async (job: any) => {
             const { ownerId } = job.data;
             console.log(`[WORKER] Processando Auditoria Geral: ${ownerId}`);
             await MLRobotService.checkGeneralMetadata(ownerId);
-        }, { connection: redisConnection, concurrency: 1 });
+        }, { connection: redisConnection, concurrency: 1 }));
 
-        performanceWorker = new Worker("performance-batch-queue", async (job: any) => {
+        performanceWorker = manageWorker(new Worker("performance-batch-queue", async (job: any) => {
             const { ownerId, itemIds } = job.data;
             console.log(`[WORKER] Processando Lote de Performance (${itemIds.length} itens) para ${ownerId}`);
             await MLRobotService.checkPerformanceBatch(ownerId, itemIds);
-        }, { connection: redisConnection, concurrency: 1 });
+        }, { connection: redisConnection, concurrency: 1 }));
 
         clientWorker.on("failed", async (job: any, err: any) => {
             console.error(`[WORKER] Falha no job de auditoria ${job?.id}:`, err.message);
@@ -46,18 +170,63 @@ async function runWorker() {
         console.log("[WORKER] Filas de ROBOT (Auditoria/Performance) ativas.");
     }
 
+    if (workerType === "health" || workerType === "background" || workerType === "all") {
+        if (workerType === "health" || workerType === "background") installAxiosObservability();
+        healthWorker = manageWorker(new Worker(HEALTH_REFRESH_QUEUE, async (job: any) => {
+            const { ownerId, itemIds } = job.data;
+            console.log(`[WORKER] Atualizando cache de Health (${itemIds.length} itens) para ${ownerId}`);
+            return runWithObservabilityContext({
+                request_id: `health-refresh:${job.id}`,
+                owner_id: ownerId,
+                route: 'worker:health-refresh-queue',
+                method: 'JOB',
+            }, () => runOperationShadow(
+                'HEALTH_REFRESH',
+                { items: itemIds.length },
+                () => MLHealthRefreshService.refreshBatch(ownerId, itemIds),
+            ));
+        }, { connection: redisConnection, concurrency: 1 }));
+
+        healthWorker.on("failed", async (job: any, err: any) => {
+            console.error(`[WORKER] Falha no refresh de Health ${job?.id}:`, err.message);
+            await logSystemEvent("error", `[HEALTH_REFRESH] Falha definitiva: ${job?.data?.ownerId}`, {
+                job_id: job?.id,
+                ownerId: job?.data?.ownerId,
+            }, err.message);
+        });
+        console.log("[WORKER] Fila dedicada de HEALTH ativa.");
+    }
+
+    if (workerType === "listings" || workerType === "background" || workerType === "all") {
+        if (workerType === "listings") installAxiosObservability();
+        listingSyncWorker = manageWorker(new Worker(LISTING_SYNC_QUEUE, async (job: any) => {
+            console.log(`[WORKER] Processando LISTINGS_SYNC ${job.data.syncJobId} para ${job.data.ownerId}`);
+            await ListingSyncJobService.process(job.data);
+        }, { connection: redisConnection, concurrency: 2 }));
+
+        listingSyncWorker.on("failed", async (job: any, err: any) => {
+            console.error(`[WORKER] Falha no LISTINGS_SYNC ${job?.id}:`, err.message);
+            const attempts = Number(job?.opts?.attempts || 1);
+            if (job && job.attemptsMade >= attempts) {
+                await ListingSyncJobService.markFailed(job.data.syncJobId, job.data.ownerId, err.message)
+                    .catch((persistError: any) => console.error("[WORKER] Falha ao persistir erro de LISTINGS_SYNC:", persistError.message));
+            }
+        });
+        console.log("[WORKER] Fila persistente de LISTINGS_SYNC ativa.");
+    }
+
     if (workerType === "pricing" || workerType === "all") {
-        pricingWorker = new Worker("pricing-batch-queue", async (job: any) => {
+        pricingWorker = manageWorker(new Worker("pricing-batch-queue", async (job: any) => {
             const { ownerId, items, taxRate } = job.data;
             console.log(`[WORKER] Processando Lote de Precificacao (${items.length} itens) para ${ownerId}`);
             await MLPriceService.processRecalculateBatch(ownerId, items, taxRate);
-        }, { connection: redisConnection, concurrency: 1 });
+        }, { connection: redisConnection, concurrency: 1 }));
 
-        pricingImportWorker = new Worker("pricing-import-queue", async (job: any) => {
+        pricingImportWorker = manageWorker(new Worker("pricing-import-queue", async (job: any) => {
             const { ownerId, items, importJobId, batchIndex } = job.data;
             console.log(`[WORKER] Processando Importacao de Planilha (${items.length} linhas) para ${ownerId} | Job ${importJobId} | Lote ${batchIndex}`);
             await PricingImportService.processImportBatch(job.data);
-        }, { connection: redisConnection, concurrency: 1 });
+        }, { connection: redisConnection, concurrency: 1 }));
 
         pricingWorker.on("failed", async (job: any, err: any) => {
             console.error(`[WORKER] Falha no job de precificacao ${job?.id}:`, err.message);
@@ -81,6 +250,10 @@ async function runWorker() {
 
     console.log("[WORKER] Workers aguardando tarefas no Redis.");
 
+    // O Railway deve permanecer aguardando novos jobs; o encerramento por
+    // ociosidade abaixo continua exclusivo dos workers efêmeros já existentes.
+    if (metricsWorker || workerType === 'health' || workerType === 'listings' || workerType === 'background') return;
+
     let idleTimeout: NodeJS.Timeout;
     const heartbeatInterval = isRobotDailyRun
         ? setInterval(() => {
@@ -101,6 +274,8 @@ async function runWorker() {
                 const performanceQueue = performanceWorker ? getPerformanceBatchQueue() : undefined;
                 const pricingQueue = pricingWorker ? getPricingQueue() : undefined;
                 const pricingImportQueue = pricingImportWorker ? getPricingImportQueue() : undefined;
+                const metricsDailyQueue = metricsDailyWorker ? getMetricsDailyQueue() : undefined;
+                const healthQueue = healthWorker ? getHealthRefreshQueue() : undefined;
 
                 const counts = await Promise.all([
                     clientQueue?.getWaitingCount() ?? 0,
@@ -115,6 +290,12 @@ async function runWorker() {
                     pricingImportQueue?.getWaitingCount() ?? 0,
                     pricingImportQueue?.getActiveCount() ?? 0,
                     pricingImportQueue?.getDelayedCount() ?? 0,
+                    metricsDailyQueue?.getWaitingCount() ?? 0,
+                    metricsDailyQueue?.getActiveCount() ?? 0,
+                    metricsDailyQueue?.getDelayedCount() ?? 0,
+                    healthQueue?.getWaitingCount() ?? 0,
+                    healthQueue?.getActiveCount() ?? 0,
+                    healthQueue?.getDelayedCount() ?? 0,
                 ]);
 
                 const pendingJobs = counts.reduce((total, count) => total + count, 0);
@@ -122,9 +303,23 @@ async function runWorker() {
                 if (pendingJobs === 0) {
                     if (heartbeatInterval) clearInterval(heartbeatInterval);
                     if (isRobotDailyRun) await RobotRunService.markCompleted();
+                    if (metricsDailyWorker) {
+                        const metricDate = process.env.METRICS_DATE || previousLocalDate();
+                        const backfillDays = Math.min(90, Math.max(1, Number(process.env.METRICS_BACKFILL_DAYS) || 1));
+                        const dateFrom = dateRangeEndingAt(metricDate, backfillDays)[0];
+                        const finalStatus = await MetricsDailyRunService.finalize(dateFrom, metricDate);
+                        if (finalStatus === 'pending') {
+                            resetIdleTimeout();
+                            return;
+                        }
+                        if (finalStatus === 'failed') {
+                            console.error(`[WORKER] A coleta de ${metricDate} terminou com snapshots em falha.`);
+                            await exitWorker(1);
+                        }
+                    }
 
                     console.log("[WORKER] Filas sem jobs aguardando, atrasados ou ativos por 30s. Encerrando worker.");
-                    process.exit(0);
+                    await exitWorker(0);
                 }
 
                 if (isRobotDailyRun) await RobotRunService.heartbeat();
@@ -133,7 +328,7 @@ async function runWorker() {
                 if (heartbeatInterval) clearInterval(heartbeatInterval);
                 if (isRobotDailyRun) await RobotRunService.markFailed(error);
                 console.error("[WORKER] Erro ao verificar estado das filas:", error.message);
-                process.exit(1);
+                await exitWorker(1);
             }
         }, 30000);
     };
@@ -142,6 +337,8 @@ async function runWorker() {
     if (performanceWorker) performanceWorker.on("completed", () => resetIdleTimeout());
     if (pricingWorker) pricingWorker.on("completed", () => resetIdleTimeout());
     if (pricingImportWorker) pricingImportWorker.on("completed", () => resetIdleTimeout());
+    if (metricsDailyWorker) metricsDailyWorker.on("completed", () => resetIdleTimeout());
+    if (healthWorker) healthWorker.on("completed", () => resetIdleTimeout());
 
     resetIdleTimeout();
 }
@@ -149,5 +346,5 @@ async function runWorker() {
 runWorker().catch(async err => {
     console.error("[WORKER] Erro critico ao iniciar workers:", err);
     if (process.env.ROBOT_RUN_SOURCE) await RobotRunService.markFailed(err);
-    process.exit(1);
+    await exitWorker(1);
 });

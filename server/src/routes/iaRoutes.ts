@@ -655,7 +655,8 @@ router.get("/download/:id", async (req, res) => {
             responseType: 'stream'
         });
 
-        res.setHeader('Content-Type', response.headers['content-type'] || 'image/png');
+        const contentType = response.headers['content-type'];
+        res.setHeader('Content-Type', typeof contentType === 'string' ? contentType : 'image/png');
         res.setHeader('Content-Disposition', `attachment; filename="EstudioPro_${id}.png"`);
         response.data.pipe(res);
     } catch (err: any) {

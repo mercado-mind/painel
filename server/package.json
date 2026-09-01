@@ -3,34 +3,46 @@
     "version": "1.0.0",
     "description": "API Backend para o Painel Mercado Mind",
     "main": "dist/index.js",
+    "engines": {
+        "node": ">=22 <23"
+    },
     "scripts": {
         "start": "node dist/index.js",
         "dev": "tsx watch src/index.ts",
         "worker": "tsx src/worker.ts",
+        "metrics:worker": "tsx src/metricsWorker.ts",
+        "health:worker": "tsx src/healthWorker.ts",
+        "health:worker:prod": "node dist/healthWorker.js",
+        "background:worker": "tsx src/backgroundWorker.ts",
+        "background:worker:prod": "node dist/backgroundWorker.js",
         "dispatcher": "tsx src/dispatcher.ts",
-        "build": "tsc"
+        "metrics:daily:dispatcher": "tsx src/metricsDailyDispatcher.ts",
+        "build": "tsc",
+        "test:operations": "tsx --test tests/operationCatalog.test.ts tests/operationReport.test.ts tests/gatewayPolicy.test.ts tests/gatewayCoverage.test.ts tests/orchestrator.test.ts tests/metricsDailyJob.test.ts",
+        "test:gateway:integration": "tsx --test tests/gatewayIntegration.test.ts",
+        "test:gateway:live": "tsx src/gatewayLiveProbe.ts"
     },
     "dependencies": {
         "@supabase/supabase-js": "^2.39.0",
-        "axios": "^1.13.4",
+        "axios": "^1.20.0",
         "axios-retry": "^4.5.0",
         "bottleneck": "^2.19.5",
-        "bullmq": "^5.71.0",
+        "bullmq": "^5.76.2",
         "cors": "^2.8.5",
         "dotenv": "^16.3.1",
         "express": "^4.18.2",
-        "express-rate-limit": "^8.3.1",
-        "form-data": "^4.0.5",
+        "express-rate-limit": "^8.7.0",
+        "form-data": "^4.0.6",
         "ioredis": "^5.10.0",
         "multer": "^1.4.5-lts.1",
         "openai": "^4.28.0",
-        "resend": "^6.9.3"
+        "resend": "^6.25.0"
     },
     "devDependencies": {
         "@types/cors": "^2.8.17",
         "@types/express": "^4.17.21",
         "@types/multer": "^2.0.0",
-        "@types/node": "^20.10.0",
+        "@types/node": "^22.16.5",
         "tsx": "^4.6.1",
         "typescript": "^5.3.2"
     }

@@ -4,17 +4,45 @@ import { randomUUID } from 'node:crypto';
 import { NextFunction, Request, Response } from 'express';
 import { logStructuredEvent, sanitizeLogContext } from './logger';
 
-type RequestContext = {
+export type RequestContext = {
     request_id: string;
     owner_id?: string | null;
     user_id?: string | null;
     route?: string;
     method?: string;
+    operation_id?: string | null;
+    operation_type?: string | null;
+    execution_class?: string | null;
+    priority?: string | null;
+    estimated_requests?: number | null;
+    estimated_duration_ms?: number | null;
+    actual_requests?: number;
+    gateway_bucket?: string | null;
+    gateway_wait_ms?: number | null;
+    gateway_cooldown_applied?: boolean;
+    gateway_priority?: string | null;
+    gateway_lane?: string | null;
+    gateway_original_rank?: number | null;
+    gateway_effective_rank?: number | null;
+    gateway_promoted?: boolean;
 };
 
 const requestStorage = new AsyncLocalStorage<RequestContext>();
 const attachedClients = new WeakSet<object>();
+const pendingPersistence = new Set<Promise<void>>();
 let defaultAxiosInstalled = false;
+
+function enqueuePersistence(operation: Promise<void>) {
+    pendingPersistence.add(operation);
+    void operation.finally(() => pendingPersistence.delete(operation));
+}
+
+/** Aguarda eventos outbound ainda em gravação antes de encerrar workers efêmeros. */
+export async function flushObservability(): Promise<void> {
+    while (pendingPersistence.size > 0) {
+        await Promise.allSettled(Array.from(pendingPersistence));
+    }
+}
 
 function safeString(value: unknown): string | undefined {
     if (value === null || value === undefined) return undefined;
@@ -41,6 +69,42 @@ export function enrichObservabilityContext(values: Partial<RequestContext>) {
     const store = requestStorage.getStore();
     if (!store) return;
     Object.assign(store, values);
+}
+
+export function runWithObservabilityContext<T>(
+    context: RequestContext,
+    work: () => Promise<T>,
+): Promise<T> {
+    return requestStorage.run(context, work);
+}
+
+export function incrementOperationRequestCount(): number | undefined {
+    const store = requestStorage.getStore();
+    if (!store?.operation_id) return undefined;
+    store.actual_requests = (store.actual_requests || 0) + 1;
+    return store.actual_requests;
+}
+
+export function recordGatewayDecision(values: {
+    bucket: string;
+    waitMs: number;
+    cooldownApplied?: boolean;
+    priority?: string;
+    lane?: string;
+    originalRank?: number;
+    effectiveRank?: number;
+    promoted?: boolean;
+}) {
+    enrichObservabilityContext({
+        gateway_bucket: values.bucket,
+        gateway_wait_ms: values.waitMs,
+        gateway_cooldown_applied: values.cooldownApplied || false,
+        gateway_priority: values.priority || null,
+        gateway_lane: values.lane || null,
+        gateway_original_rank: values.originalRank ?? null,
+        gateway_effective_rank: values.effectiveRank ?? null,
+        gateway_promoted: values.promoted || false,
+    });
 }
 
 function stripQuery(url: string): string {
@@ -166,6 +230,21 @@ async function persistOutbound(config: any, statusCode: number | null, durationM
             owner_id: current?.owner_id || null,
             user_id: current?.user_id || null,
             source_route: current?.route || null,
+            operation_id: current?.operation_id || null,
+            operation_type: current?.operation_type || null,
+            execution_class: current?.execution_class || null,
+            priority: current?.priority || null,
+            estimated_requests: current?.estimated_requests ?? null,
+            estimated_duration_ms: current?.estimated_duration_ms ?? null,
+            actual_requests: current?.actual_requests ?? null,
+            gateway_bucket: config?.__observability?.gateway_bucket || current?.gateway_bucket || null,
+            gateway_wait_ms: config?.__observability?.gateway_wait_ms ?? current?.gateway_wait_ms ?? null,
+            gateway_cooldown_applied: config?.__observability?.gateway_cooldown_applied ?? current?.gateway_cooldown_applied ?? false,
+            gateway_priority: config?.__observability?.gateway_priority || current?.gateway_priority || null,
+            gateway_lane: config?.__observability?.gateway_lane || current?.gateway_lane || null,
+            gateway_original_rank: config?.__observability?.gateway_original_rank ?? current?.gateway_original_rank ?? null,
+            gateway_effective_rank: config?.__observability?.gateway_effective_rank ?? current?.gateway_effective_rank ?? null,
+            gateway_promoted: config?.__observability?.gateway_promoted ?? current?.gateway_promoted ?? false,
             error_code: error?.code || error?.response?.data?.error || error?.response?.data?.error_code || null,
             error_message: error?.response?.data?.message || error?.response?.data?.description || error?.message || null,
             response_excerpt: error ? safeErrorPayload(error) : undefined,
@@ -179,8 +258,21 @@ export function attachAxiosObservability(client: AxiosInstance | typeof axios, p
     attachedClients.add(client as object);
 
     client.interceptors.request.use((config: any) => {
+        const rawUrl = resolveUrl(config);
+        const provider = providerOverride || inferProvider(rawUrl);
+        if (provider === 'mercadolivre') {
+            incrementOperationRequestCount();
+        }
         config.__observability = {
             startedAt: Date.now(),
+            gateway_bucket: config?.__gateway?.bucket || getObservabilityContext()?.gateway_bucket || null,
+            gateway_wait_ms: config?.__gateway?.waitMs ?? getObservabilityContext()?.gateway_wait_ms ?? null,
+            gateway_cooldown_applied: config?.__gateway?.cooldownApplied ?? getObservabilityContext()?.gateway_cooldown_applied ?? false,
+            gateway_priority: config?.__gateway?.priority || getObservabilityContext()?.gateway_priority || null,
+            gateway_lane: config?.__gateway?.lane || getObservabilityContext()?.gateway_lane || null,
+            gateway_original_rank: config?.__gateway?.originalRank ?? getObservabilityContext()?.gateway_original_rank ?? null,
+            gateway_effective_rank: config?.__gateway?.effectiveRank ?? getObservabilityContext()?.gateway_effective_rank ?? null,
+            gateway_promoted: config?.__gateway?.promoted ?? getObservabilityContext()?.gateway_promoted ?? false,
         };
         return config;
     });
@@ -189,14 +281,14 @@ export function attachAxiosObservability(client: AxiosInstance | typeof axios, p
         (response: any) => {
             const startedAt = response.config?.__observability?.startedAt || Date.now();
             const durationMs = Math.max(0, Date.now() - startedAt);
-            void persistOutbound(response.config, response.status ?? null, durationMs, undefined, providerOverride);
+            enqueuePersistence(persistOutbound(response.config, response.status ?? null, durationMs, undefined, providerOverride));
             return response;
         },
         (error: any) => {
             const config = error?.config || {};
             const startedAt = config?.__observability?.startedAt || Date.now();
             const durationMs = Math.max(0, Date.now() - startedAt);
-            void persistOutbound(config, error?.response?.status ?? null, durationMs, error, providerOverride);
+            enqueuePersistence(persistOutbound(config, error?.response?.status ?? null, durationMs, error, providerOverride));
             return Promise.reject(error);
         }
     );
@@ -252,6 +344,13 @@ export function observabilityMiddleware(req: Request, res: Response, next: NextF
                     request_id: requestId,
                     owner_id: context.owner_id || null,
                     user_id: context.user_id || null,
+                    operation_id: context.operation_id || null,
+                    operation_type: context.operation_type || null,
+                    execution_class: context.execution_class || null,
+                    priority: context.priority || null,
+                    estimated_requests: context.estimated_requests ?? null,
+                    estimated_duration_ms: context.estimated_duration_ms ?? null,
+                    actual_requests: context.actual_requests ?? null,
                 }
             );
         });

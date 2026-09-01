@@ -70,7 +70,14 @@ app.use(cors({
     allowedHeaders: ['Content-Type', 'Authorization', 'x-client-info', 'apikey', 'DNT', 'User-Agent', 'X-Requested-With', 'If-Modified-Since', 'Cache-Control', 'Range', 'ngrok-skip-browser-warning', 'x-extension-api-key'],
     optionsSuccessStatus: 200
 }));
-app.use(express.json({ limit: '4.5mb' }));
+app.use(express.json({
+    limit: '4.5mb',
+    verify: (req, _res, buffer) => {
+        if (req.url?.includes('/clickup/webhook') || req.url?.includes('/webhooks/clickup-callback')) {
+            (req as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(buffer);
+        }
+    },
+}));
 app.use(express.urlencoded({ limit: '4.5mb', extended: true }));
 
 // Correlaciona a requisição recebida pelo painel com todas as chamadas externas

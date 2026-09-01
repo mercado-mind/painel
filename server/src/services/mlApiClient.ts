@@ -2,6 +2,7 @@ import axios from 'axios';
 import Bottleneck from 'bottleneck';
 import axiosRetry from 'axios-retry';
 import { attachAxiosObservability } from '../utils/observability';
+import { MLGateway } from '../ml/gateway/mlGateway';
 
 // --- CONFIGURAÇÃO DO LIMITADOR (BOTTLENECK) ---
 // O Vercel Serverless Functions pode criar "múltiplas instâncias" temporárias,
@@ -9,7 +10,7 @@ import { attachAxiosObservability } from '../utils/observability';
 // Estamos configurando para respeitar um limite seguro do ML (ex: max 3 requests/seg)
 const limiter = new Bottleneck({
     maxConcurrent: 3, // Máximo de 3 requisições simultâneas
-    minTime: 333      // Tempo mínimo entre cada requisição (1000ms / 3 = 333ms)
+    minTime: 0        // Espaçamento agora é coordenado globalmente pelo Gateway
 });
 
 // Tratamento de Eventos do Bottleneck para Log
@@ -33,9 +34,11 @@ axiosRetry(mlClient, {
         const isRateLimit = error.response?.status === 429;
         const isServerError = error.response?.status ? error.response.status >= 500 : false;
         
-        if (isRateLimit) console.warn("[MLApiClient] ⚠️ Rate Limit MBL (429) batido! Sistema vai pausar e tentar de novo.");
+        if (isRateLimit) console.warn("[MLApiClient] ⚠️ Rate Limit ML (429); Gateway aplicará cooldown global.");
         
-        return isNetworkError || isRateLimit || isServerError;
+        // 429 é coordenado pelo Gateway. Repeti-lo dentro do Axios furaria o
+        // cooldown compartilhado e recriaria a rajada que queremos evitar.
+        return isNetworkError || isServerError;
     },
     // Backoff Exponencial: 1a tent -> 1s | 2a -> 2s | 3a -> 4s
     retryDelay: (retryCount) => {
@@ -56,27 +59,39 @@ export const MLApiClient = {
      * Faz um requisição GET "estrangulada" (throttled) via Bottleneck.
      */
     get: async (url: string, config?: any) => {
-        return limiter.schedule(() => mlClient.get(url, config));
+        return MLGateway.execute({ bucket: 'global', work: (decision) => limiter.schedule(() => mlClient.get(url, {
+            ...config,
+            __gateway: decision,
+        })) });
     },
 
     /**
      * Faz um requisição POST "estrangulada" (throttled) via Bottleneck.
      */
     post: async (url: string, data?: any, config?: any) => {
-        return limiter.schedule(() => mlClient.post(url, data, config));
+        return MLGateway.execute({ bucket: 'global', work: (decision) => limiter.schedule(() => mlClient.post(url, data, {
+            ...config,
+            __gateway: decision,
+        })) });
     },
 
     /**
      * Faz um requisição PUT "estrangulada" (throttled) via Bottleneck.
      */
     put: async (url: string, data?: any, config?: any) => {
-        return limiter.schedule(() => mlClient.put(url, data, config));
+        return MLGateway.execute({ bucket: 'global', work: (decision) => limiter.schedule(() => mlClient.put(url, data, {
+            ...config,
+            __gateway: decision,
+        })) });
     },
 
     /**
      * Faz um requisição DELETE "estrangulada" (throttled) via Bottleneck.
      */
     delete: async (url: string, config?: any) => {
-        return limiter.schedule(() => mlClient.delete(url, config));
+        return MLGateway.execute({ bucket: 'global', work: (decision) => limiter.schedule(() => mlClient.delete(url, {
+            ...config,
+            __gateway: decision,
+        })) });
     }
 };

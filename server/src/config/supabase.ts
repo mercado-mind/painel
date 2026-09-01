@@ -28,4 +28,24 @@ try {
 export const supabase = createClient(supabaseUrl, supabaseKey);
 
 // Cliente Anon (Public) - Para login e operações públicas
-export const supabaseAnon = createClient(supabaseUrl, supabaseAnonKey);
+// Internal workers do not need the anonymous key. This prevents the SDK from
+// terminating during module loading when that optional key is not available.
+export const supabaseAnon = supabaseAnonKey
+    ? createClient(supabaseUrl, supabaseAnonKey)
+    : undefined;
+
+// Auth no Express deve ser stateless: um cliente novo por requisição evita
+// compartilhar sessão, refresh token e locks internos entre usuários.
+export const createSupabaseAuthClient = () => {
+    if (!supabaseAnonKey) {
+        throw new Error("SUPABASE_ANON_KEY is required for authentication operations");
+    }
+
+    return createClient(supabaseUrl, supabaseAnonKey, {
+        auth: {
+            persistSession: false,
+            autoRefreshToken: false,
+            detectSessionInUrl: false,
+        },
+    });
+};

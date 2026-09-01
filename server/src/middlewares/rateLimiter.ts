@@ -47,6 +47,19 @@ export const syncLimiter = rateLimit({
     validate: { default: false }
 });
 
+// Sincronizacao completa de anuncios: operacao pesada e protegida tambem por
+// lock distribuido por owner_id. Tres tentativas por minuto sao suficientes
+// para absorver duplo clique/retry sem permitir polling agressivo desta rota.
+export const listingsSyncLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 3,
+    message: { error: "Muitas solicitacoes de sincronizacao. Aguarde 1 minuto." },
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: getUserOrIp,
+    validate: { default: false }
+});
+
 // UI Refresh / Métricas: Ações de leitura frequentes do painel
 export const refreshLimiter = rateLimit({
     windowMs: 60 * 1000,

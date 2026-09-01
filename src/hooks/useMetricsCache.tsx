@@ -18,8 +18,10 @@ export const useMetricsCache = (linkedOwnerId: string | null, enabled: boolean =
             if (!linkedOwnerId) return { cost: 0, revenue: 0 };
             
             try {
-                const today = formatSaoPauloDate(new Date());
-                const data = await getMLMetrics(today, today, linkedOwnerId);
+                const yesterday = new Date();
+                yesterday.setDate(yesterday.getDate() - 1);
+                const consolidatedDate = formatSaoPauloDate(yesterday);
+                const data = await getMLMetrics(consolidatedDate, consolidatedDate, linkedOwnerId);
                 return {
                     cost: data?.summary?.cost ?? 0,
                     revenue: data?.summary?.total_amount ?? 0
@@ -30,11 +32,12 @@ export const useMetricsCache = (linkedOwnerId: string | null, enabled: boolean =
             }
         },
         enabled: enabled && !!linkedOwnerId,
-        staleTime: 60 * 1000,
+        staleTime: 5 * 60 * 1000,
         gcTime: 30 * 60 * 1000,
         refetchInterval: 5 * 60 * 1000,
-        refetchOnMount: "always",
-        refetchOnWindowFocus: true,
+        refetchOnMount: false,
+        refetchOnWindowFocus: false,
+        retry: 1,
     });
 };
 
@@ -47,11 +50,13 @@ export const useRangeMetricsCache = (dateFrom: string, dateTo: string, ownerId: 
             return getMLMetrics(dateFrom, dateTo, ownerId);
         },
         enabled: enabled && !!ownerId && !!dateFrom && !!dateTo,
-        staleTime: 60 * 1000,
+        staleTime: 5 * 60 * 1000,
         gcTime: 30 * 60 * 1000,
-        refetchInterval: 5 * 60 * 1000,
-        refetchOnMount: "always",
-        refetchOnWindowFocus: true,
+        refetchInterval: (query) => (query.state.error as any)?.status === 409 ? 5_000 : 5 * 60 * 1000,
+        refetchOnMount: false,
+        refetchOnWindowFocus: false,
+        retry: (failureCount, error: any) => error?.status === 409 && failureCount < 120,
+        retryDelay: 5_000,
     });
 };
 

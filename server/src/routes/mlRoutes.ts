@@ -8,7 +8,7 @@ import { MLRobotController } from "../controllers/mlRobotController";
 import { MLPromotionController } from "../controllers/mlPromotionController";
 import { MLSizeGridController } from "../controllers/mlSizeGridController";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
-import { syncLimiter, refreshLimiter } from "../middlewares/rateLimiter";
+import { syncLimiter, listingsSyncLimiter, refreshLimiter } from "../middlewares/rateLimiter";
 import multer from "multer";
 
 const upload = multer({
@@ -58,13 +58,15 @@ router.patch("/robot/alerts/:id", (req, res) => robotController.markAlertRead(re
 
 // Rota de Métricas
 router.get("/metrics", refreshLimiter, (req, res) => metricsController.getMetrics(req as AuthenticatedRequest, res));
+router.post("/metrics/refresh", refreshLimiter, (req, res) => metricsController.requestMetricsRefresh(req as AuthenticatedRequest, res));
+router.get("/metrics/jobs/:jobId", (req, res) => metricsController.getMetricsRefreshJob(req as AuthenticatedRequest, res));
 router.get("/metrics/ads", refreshLimiter, (req, res) => metricsController.getAdsMetrics(req as AuthenticatedRequest, res));
 
 // Rotas de Listings
 router.get("/listings", (req, res) => {
     // Se estiver sincronizando, aplica syncLimiter
     if (req.query.sync === 'true') {
-        return syncLimiter(req, res, () => listingController.getListings(req as AuthenticatedRequest, res));
+        return listingsSyncLimiter(req, res, () => listingController.getListings(req as AuthenticatedRequest, res));
     }
     return refreshLimiter(req, res, () => listingController.getListings(req as AuthenticatedRequest, res));
 });

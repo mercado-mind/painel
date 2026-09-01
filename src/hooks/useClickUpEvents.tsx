@@ -4,9 +4,7 @@ import { supabase } from '@/integrations/supabase/client';
 export interface ClickUpEvent {
   event: string;
   task_id: string;
-  history_items: any[];
-  task_data: any;
-  webhook_id: string;
+  list_id?: string | null;
   timestamp: string;
 }
 
