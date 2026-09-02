@@ -110,6 +110,13 @@ export class MetricsRefreshJobService {
             });
         });
 
+        if ((result.warnings || []).some(warning => warning.code === 'ORDERS_UNAVAILABLE')) {
+            throw Object.assign(
+                new Error('A consulta agregada de pedidos ficou indisponível e deve ser repetida.'),
+                { code: 'ML_ORDERS_INCOMPLETE' },
+            );
+        }
+
         const completedAt = new Date().toISOString();
         const { error: completeError } = await supabase
             .from('ml_metrics_refresh_jobs')

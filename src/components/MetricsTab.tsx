@@ -16,6 +16,7 @@ import {
     Area
 } from "recharts";
 import { getMLMetrics, MLMetricsData, MLAd, getMLAdsMetrics } from "@/services/metricsService";
+import type { MLCampaign } from "@/services/metricsService";
 import { useRangeMetricsCache, useAdsMetricsCache, usePlanKpisCache } from "@/hooks/useMetricsCache";
 import { useMLAccounts } from "@/hooks/useMLAccounts";
 import { useAuth } from "@/hooks/useAuth";
@@ -53,6 +54,7 @@ import {
 } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
+import { CampaignActionsDialog } from "@/components/CampaignActionsDialog";
 
 interface PlanKpis {
     has_plan: boolean;
@@ -100,6 +102,8 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
     const [dateRange, setDateRange] = useState(() => getRollingDateRange(30));
 
     const [selectedCampaign, setSelectedCampaign] = useState<string | null>(null);
+    const [managedCampaign, setManagedCampaign] = useState<MLCampaign | null>(null);
+    const [campaignDialogOpen, setCampaignDialogOpen] = useState(false);
 
     useEffect(() => {
         if (!canOpenCampaign) setSelectedCampaign(null);
@@ -453,9 +457,9 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
             </div>
 
             {/* Global Summary Cards */}
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-6">
                 {loading ? (
-                    Array.from({ length: 4 }).map((_, i) => (
+                    Array.from({ length: 6 }).map((_, i) => (
                         <Card key={i} className="bg-card shadow-sm">
                             <CardHeader className="flex flex-row items-center justify-between pb-2">
                                 <Skeleton className="h-4 w-24" />
@@ -526,7 +530,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                                 <div className="text-2xl font-bold text-orange-900">{formatCurrency(data.summary.cost)}</div>
                                 <div className="flex items-center mt-1 text-xs text-orange-600">
                                     <Target className="h-3 w-3 mr-1" />
-                                    <span>ACOS: {Number(data.summary.cost > 0 ? (data.summary.cost / data.summary.total_amount) * 100 : 0).toFixed(2)}%</span>
+                                    <span>Investimento total em Product Ads</span>
                                 </div>
                                 {scaledPlan && scaledPlan.kpis.investimento_ads !== null && (() => {
                                     const indicator = getPlanIndicator(data.summary.cost, scaledPlan.kpis.investimento_ads, 'cost');
@@ -565,6 +569,36 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                             </CardContent>
                         </Card>
 
+                        <Card className="bg-gradient-to-br from-white to-amber-50/50 border-amber-100 shadow-sm hover:shadow-md transition-all">
+                            <CardHeader className="flex flex-row items-center justify-between pb-2">
+                                <CardTitle className="text-sm font-medium text-muted-foreground">ACOS</CardTitle>
+                                <Target className="h-4 w-4 text-amber-600" />
+                            </CardHeader>
+                            <CardContent>
+                                <div className="text-2xl font-bold text-amber-900">
+                                    {Number(data.summary.total_amount > 0 ? (data.summary.cost / data.summary.total_amount) * 100 : 0).toFixed(2)}%
+                                </div>
+                                <div className="mt-1 text-xs text-amber-700">Preferível abaixo de 10%</div>
+                            </CardContent>
+                        </Card>
+
+                        <Card className="bg-gradient-to-br from-white to-emerald-50/50 border-emerald-100 shadow-sm hover:shadow-md transition-all">
+                            <CardHeader className="flex flex-row items-center justify-between pb-2">
+                                <CardTitle className="text-sm font-medium text-muted-foreground">TACOS</CardTitle>
+                                <Target className="h-4 w-4 text-emerald-600" />
+                            </CardHeader>
+                            <CardContent>
+                                <div className="text-2xl font-bold text-emerald-900">
+                                    {Number(data.summary.tacos ?? (
+                                        data.summary.total_amount + Number(data.summary.organic_units_amount || 0) > 0
+                                            ? (data.summary.cost / (data.summary.total_amount + Number(data.summary.organic_units_amount || 0))) * 100
+                                            : 0
+                                    )).toFixed(2)}%
+                                </div>
+                                <div className="mt-1 text-xs text-emerald-700">Preferível abaixo de 5%</div>
+                            </CardContent>
+                        </Card>
+
                         <Card className="bg-gradient-to-br from-white to-purple-50/50 border-purple-100 shadow-sm hover:shadow-md transition-all">
                             <CardHeader className="flex flex-row items-center justify-between pb-2">
                                 <CardTitle className="text-sm font-medium text-muted-foreground">ROAS</CardTitle>
@@ -573,7 +607,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                             <CardContent>
                                 <div className="text-2xl font-bold text-purple-900">{Number(data.summary.roas).toFixed(2)}x</div>
                                 <div className="flex items-center mt-1 text-xs text-purple-600">
-                                    <span>Retorno sobre Ads</span>
+                                    <span>Padrão da empresa: acima de 10x</span>
                                 </div>
                                 {scaledPlan && scaledPlan.kpis.roas_desejado !== null && (() => {
                                     const actualRoas = Number(data.summary.roas);
@@ -622,114 +656,6 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                     </>
                 )}
             </div>
-
-            {/* Account Summary Cards */}
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-                {loading ? (
-                    Array.from({ length: 4 }).map((_, i) => (
-                        <Card key={i} className="bg-card shadow-sm">
-                            <CardHeader className="flex flex-row items-center justify-between pb-2">
-                                <Skeleton className="h-4 w-28" />
-                                <Skeleton className="h-4 w-4 rounded-full" />
-                            </CardHeader>
-                            <CardContent>
-                                <Skeleton className="h-8 w-36 mb-2" />
-                                <Skeleton className="h-3 w-40" />
-                            </CardContent>
-                        </Card>
-                    ))
-                ) : data && (
-                    <>
-                        <Card className="bg-gradient-to-br from-white to-sky-50/50 border-sky-100 shadow-sm hover:shadow-md transition-all">
-                            <CardHeader className="flex flex-row items-center justify-between pb-2">
-                                <CardTitle className="text-sm font-medium text-muted-foreground">Faturamento Total</CardTitle>
-                                <DollarSign className="h-4 w-4 text-sky-600" />
-                            </CardHeader>
-                            <CardContent>
-                                <div className="text-2xl font-bold text-sky-900">{formatCurrency(data.commerce_summary?.revenue ?? 0)}</div>
-                                <div className="flex items-center mt-1 text-xs text-sky-600">
-                                    <ShoppingBag className="h-3 w-3 mr-1" />
-                                    <span>{(data.commerce_summary?.orders ?? 0).toLocaleString('pt-BR')} pedidos no período</span>
-                                </div>
-                            </CardContent>
-                        </Card>
-
-                        <Card className="bg-gradient-to-br from-white to-teal-50/50 border-teal-100 shadow-sm hover:shadow-md transition-all">
-                            <CardHeader className="flex flex-row items-center justify-between pb-2">
-                                <CardTitle className="text-sm font-medium text-muted-foreground">Conversão</CardTitle>
-                                <Target className="h-4 w-4 text-teal-600" />
-                            </CardHeader>
-                            <CardContent>
-                                <div className="text-2xl font-bold text-teal-900">{Number(data.commerce_summary?.conversion_rate ?? 0).toFixed(2)}%</div>
-                                <div className="flex items-center mt-1 text-xs text-teal-600">
-                                    <span>Pedidos ÷ visitas</span>
-                                </div>
-                            </CardContent>
-                        </Card>
-
-                        <Card className="bg-gradient-to-br from-white to-cyan-50/50 border-cyan-100 shadow-sm hover:shadow-md transition-all">
-                            <CardHeader className="flex flex-row items-center justify-between pb-2">
-                                <CardTitle className="text-sm font-medium text-muted-foreground">Visitas</CardTitle>
-                                <Eye className="h-4 w-4 text-cyan-600" />
-                            </CardHeader>
-                            <CardContent>
-                                <div className="text-2xl font-bold text-cyan-900">{(data.commerce_summary?.visits ?? 0).toLocaleString('pt-BR')}</div>
-                                <div className="flex items-center mt-1 text-xs text-cyan-600">
-                                    <span>Visitas totais no período</span>
-                                </div>
-                            </CardContent>
-                        </Card>
-
-                        <Card className="bg-gradient-to-br from-white to-rose-50/50 border-rose-100 shadow-sm hover:shadow-md transition-all">
-                            <CardHeader className="flex flex-row items-center justify-between pb-2">
-                                <CardTitle className="text-sm font-medium text-muted-foreground">Vendas Canceladas</CardTitle>
-                                <AlertTriangle className="h-4 w-4 text-rose-600" />
-                            </CardHeader>
-                            <CardContent>
-                                <div className="text-2xl font-bold text-rose-900">
-                                    {(data.commerce_summary?.cancelled_orders ?? 0).toLocaleString('pt-BR')}
-                                </div>
-                                <div className="flex items-center mt-1 text-xs text-rose-600">
-                                    <span>{formatCurrency(data.commerce_summary?.cancelled_revenue ?? 0)} em vendas canceladas</span>
-                                </div>
-                            </CardContent>
-                        </Card>
-                    </>
-                )}
-            </div>
-
-            {/* Net Amount Highlight */}
-            {loading ? (
-                <Card className="overflow-hidden border-emerald-100 bg-gradient-to-r from-emerald-50 via-white to-teal-50 shadow-sm">
-                    <CardContent className="flex items-center justify-between gap-4 p-6">
-                        <div className="space-y-2">
-                            <Skeleton className="h-4 w-64" />
-                            <Skeleton className="h-9 w-44" />
-                            <Skeleton className="h-3 w-80 max-w-full" />
-                        </div>
-                        <Skeleton className="h-12 w-12 shrink-0 rounded-full" />
-                    </CardContent>
-                </Card>
-            ) : data && (
-                <Card className="overflow-hidden border-emerald-200 bg-gradient-to-r from-emerald-50 via-white to-teal-50 shadow-sm">
-                    <CardContent className="flex flex-col justify-between gap-4 p-6 sm:flex-row sm:items-center">
-                        <div>
-                            <p className="text-sm font-semibold text-emerald-700">
-                                Você recebeu:
-                            </p>
-                            <div className="mt-1 text-3xl font-black tracking-tight text-emerald-950">
-                                {formatCurrency(data.commerce_summary?.net_receivable ?? 0)}
-                            </div>
-                            <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-                                Valor líquido recebido após as tarifas e os investimentos do período selecionado.
-                            </p>
-                        </div>
-                        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
-                            <DollarSign className="h-6 w-6" />
-                        </div>
-                    </CardContent>
-                </Card>
-            )}
 
             {/* Chart Section */}
             <Card className="shadow-sm">
@@ -837,7 +763,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                         ) : (
                             <>
                                 <Target className="h-5 w-5 text-primary" />
-                                Campanhas Ativas
+                                Campanhas
                             </>
                         )}
                         {!loading && !loadingAds && data && (
@@ -847,6 +773,14 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                         )}
                         {(loading || loadingAds) && <Skeleton className="h-6 w-12 ml-2 rounded-full" />}
                     </h3>
+                    {canOpenCampaign && !selectedCampaign && ownerId && ownerId !== "todos" && (
+                        <Button type="button" onClick={() => {
+                            setManagedCampaign(null);
+                            setCampaignDialogOpen(true);
+                        }}>
+                            Criar campanha
+                        </Button>
+                    )}
                 </div>
 
                 {selectedCampaign ? (
@@ -979,16 +913,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                             data.campaigns.map((campaign) => (
                                 <Card
                                     key={campaign.id}
-                                    role={canOpenCampaign ? "button" : undefined}
-                                    tabIndex={canOpenCampaign ? 0 : undefined}
-                                    onClick={canOpenCampaign ? () => handleCampaignClick(campaign.id) : undefined}
-                                    onKeyDown={canOpenCampaign ? (event) => {
-                                        if (event.key === 'Enter' || event.key === ' ') {
-                                            event.preventDefault();
-                                            handleCampaignClick(campaign.id);
-                                        }
-                                    } : undefined}
-                                    className={`overflow-hidden transition-all ${canOpenCampaign ? "hover:shadow-md hover:border-primary/40 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary" : ""}`}
+                                    className="overflow-hidden transition-all hover:shadow-md hover:border-primary/40"
                                 >
                                     <div className="h-1 bg-gradient-to-r from-blue-500 to-purple-500" />
                                     <CardHeader className="pb-2">
@@ -1031,10 +956,31 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                                         <div className="mt-4 pt-3 border-t flex justify-between items-center text-xs text-muted-foreground">
                                             <span>{campaign.metrics.clicks} cliques</span>
                                             {canOpenCampaign && (
-                                                <span className="flex items-center gap-1 text-primary font-medium">
-                                                    Ver anúncios
-                                                    <ArrowUpRight className="h-3.5 w-3.5" />
-                                                </span>
+                                                <div className="flex items-center gap-2">
+                                                    <Button
+                                                        type="button"
+                                                        variant="outline"
+                                                        size="sm"
+                                                        className="h-7"
+                                                        onClick={(event) => {
+                                                            event.stopPropagation();
+                                                            setManagedCampaign(campaign);
+                                                            setCampaignDialogOpen(true);
+                                                        }}
+                                                    >
+                                                        Gerenciar
+                                                    </Button>
+                                                    <Button
+                                                        type="button"
+                                                        variant="ghost"
+                                                        size="sm"
+                                                        className="h-7 gap-1 text-primary"
+                                                        onClick={() => handleCampaignClick(campaign.id)}
+                                                    >
+                                                        Ver anúncios
+                                                        <ArrowUpRight className="h-3.5 w-3.5" />
+                                                    </Button>
+                                                </div>
                                             )}
                                         </div>
                                     </CardContent>
@@ -1042,12 +988,21 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                             ))
                         ) : (
                             <div className="col-span-full text-center py-12 bg-muted/30 rounded-lg">
-                                <p className="text-muted-foreground">Nenhuma campanha ativa encontrada para o período selecionado.</p>
+                                <p className="text-muted-foreground">Nenhuma campanha encontrada para o período selecionado.</p>
                             </div>
                         )}
                     </div>
                 )}
             </div>
+            {canOpenCampaign && ownerId && ownerId !== "todos" && (
+                <CampaignActionsDialog
+                    ownerId={ownerId}
+                    campaign={managedCampaign}
+                    open={campaignDialogOpen}
+                    onOpenChange={setCampaignDialogOpen}
+                    onSuccess={() => void refetchMetrics()}
+                />
+            )}
         </div>
     );
 }

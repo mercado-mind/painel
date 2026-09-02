@@ -12,6 +12,8 @@ export interface MLAdsMetrics {
     units_quantity: number;
     roas: number;
     cvr: number;
+    organic_units_amount?: number;
+    tacos?: number;
 }
 
 export interface MLCampaign {
@@ -19,6 +21,8 @@ export interface MLCampaign {
     name: string;
     status: string;
     budget: number;
+    roas_target?: number;
+    strategy?: 'PROFITABILITY' | 'INCREASE' | 'VISIBILITY' | string;
     metrics: MLAdsMetrics;
 }
 

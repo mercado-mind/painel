@@ -25,6 +25,8 @@ export interface MLAdsMetrics {
     units_quantity: number;
     roas: number;
     cvr: number;
+    organic_units_amount?: number;
+    tacos?: number;
 }
 
 export interface MLCampaign {
@@ -110,23 +112,17 @@ export class MLMetricsService {
     static async getMetrics(accessToken: string, mlUserId: string, dateFrom: string, dateTo: string): Promise<MLMetricsData> {
         console.log(`[MLMetricsService] Fetching metrics from ${dateFrom} to ${dateTo}`);
 
-        // As métricas gerais da conta são independentes de Product Ads.
-        // Mantemos a busca em paralelo para que faturamento, conversão e visitas
-        // continuem disponíveis mesmo se a conta não tiver anunciante de Ads.
-        const commerceSummaryPromise = this.getCommerceSummary(accessToken, mlUserId, dateFrom, dateTo);
-
         try {
             // 1. Get Advertiser Info (including site_id)
             const advertiser = await this.getAdvertiserInfo(accessToken);
             if (!advertiser) {
-                const commerceSummary = this.withMarketplaceCosts(await commerceSummaryPromise, 0);
                 return {
                     summary: this.getEmptyMetrics(),
                     campaigns: [],
                     daily_data: [],
-                    commerce_summary: commerceSummary,
-                    partial: Boolean(commerceSummary.warnings?.length),
-                    warnings: commerceSummary.warnings || []
+                    commerce_summary: this.getEmptyCommerceSummary(),
+                    partial: false,
+                    warnings: []
                 };
             }
 
@@ -134,46 +130,40 @@ export class MLMetricsService {
             const siteIdLower = site_id.toLowerCase();
 
             // 2. Get Campaigns, daily Ads data and account-wide metrics in parallel
-            const [campaignsData, dailyData, commerceSummary] = await Promise.all([
+            const [campaignsData, dailyData] = await Promise.all([
                 this.getCampaignsData(accessToken, siteIdLower, advertiser_id, dateFrom, dateTo),
-                this.getDailyData(accessToken, siteIdLower, advertiser_id, dateFrom, dateTo),
-                commerceSummaryPromise
+                this.getDailyData(accessToken, siteIdLower, advertiser_id, dateFrom, dateTo)
             ]);
 
-            // 3. Filter Active Campaigns
-            const activeCampaigns = (campaignsData.results || []).filter((c: any) => c.status === 'active');
+            // Keep paused campaigns visible so employees can reactivate them.
+            const campaigns = campaignsData.results || [];
 
-            console.log(`[MLMetricsService] Found ${activeCampaigns.length} active campaigns`);
+            console.log(`[MLMetricsService] Found ${campaigns.length} campaigns`);
 
             const summary = campaignsData.metrics_summary || this.getEmptyMetrics();
 
-            const normalizedCommerceSummary = this.withMarketplaceCosts(commerceSummary, summary.cost);
             return {
                 summary,
-                campaigns: activeCampaigns,
+                campaigns,
                 daily_data: dailyData,
-                commerce_summary: normalizedCommerceSummary,
-                partial: Boolean(normalizedCommerceSummary.warnings?.length),
-                warnings: normalizedCommerceSummary.warnings || []
+                commerce_summary: this.getEmptyCommerceSummary(),
+                partial: false,
+                warnings: []
             };
 
         } catch (error: any) {
             console.error("Error in getMetrics:", error.response?.data || error.message);
-            const commerceSummary = this.withMarketplaceCosts(await commerceSummaryPromise, 0);
-            const warnings: MLMetricsWarning[] = [
-                ...(commerceSummary.warnings || []),
-                {
+            const warnings: MLMetricsWarning[] = [{
                     code: 'ADS_METRICS_UNAVAILABLE',
                     scope: 'advertising',
                     message: 'As métricas de publicidade estão temporariamente indisponíveis.',
                     fallback_used: 'empty_advertising_metrics'
-                }
-            ];
+                }];
             return {
                 summary: this.getEmptyMetrics(),
                 campaigns: [],
                 daily_data: [],
-                commerce_summary: commerceSummary,
+                commerce_summary: this.getEmptyCommerceSummary(),
                 partial: true,
                 warnings
             };
@@ -1086,7 +1076,7 @@ export class MLMetricsService {
     }
 
     private static async getCampaignsData(accessToken: string, siteId: string, advertiserId: string, dateFrom: string, dateTo: string) {
-        const metrics = "clicks,prints,ctr,cost,cpc,acos,organic_units_quantity,organic_units_amount,organic_items_quantity,direct_items_quantity,indirect_items_quantity,advertising_items_quantity,cvr,roas,sov,direct_units_quantity,indirect_units_quantity,units_quantity,direct_amount,indirect_amount,total_amount";
+        const metrics = "clicks,prints,ctr,cost,cpc,acos,tacos,organic_units_quantity,organic_units_amount,organic_items_quantity,direct_items_quantity,indirect_items_quantity,advertising_items_quantity,cvr,roas,sov,direct_units_quantity,indirect_units_quantity,units_quantity,direct_amount,indirect_amount,total_amount";
         const url = `${this.BASE_URL}/advertising/${siteId}/advertisers/${advertiserId}/product_ads/campaigns/search`;
 
         console.log(`[MLMetricsService] Requesting campaigns search: ${url} for ${dateFrom} - ${dateTo}`);
@@ -1111,7 +1101,7 @@ export class MLMetricsService {
     }
 
     private static async getDailyData(accessToken: string, siteId: string, advertiserId: string, dateFrom: string, dateTo: string) {
-        const metrics = "clicks,prints,ctr,cost,cpc,acos,organic_units_quantity,organic_units_amount,organic_items_quantity,direct_items_quantity,indirect_items_quantity,advertising_items_quantity,cvr,roas,sov,direct_units_quantity,indirect_units_quantity,units_quantity,direct_amount,indirect_amount,total_amount";
+        const metrics = "clicks,prints,ctr,cost,cpc,acos,tacos,organic_units_quantity,organic_units_amount,organic_items_quantity,direct_items_quantity,indirect_items_quantity,advertising_items_quantity,cvr,roas,sov,direct_units_quantity,indirect_units_quantity,units_quantity,direct_amount,indirect_amount,total_amount";
         const url = `${this.BASE_URL}/advertising/${siteId}/advertisers/${advertiserId}/product_ads/campaigns/search`;
 
         const response = await this.mlGet(url, {
@@ -1146,6 +1136,15 @@ export class MLMetricsService {
             units_quantity: 0,
             roas: 0,
             cvr: 0
+        };
+    }
+
+    private static getEmptyCommerceSummary(): MLCommerceSummary {
+        return {
+            revenue: 0, orders: 0, units: 0, visits: 0, conversion_rate: 0,
+            cancelled_orders: 0, cancelled_revenue: 0, sale_fees: 0,
+            shipping_costs: 0, ads_cost: 0, marketplace_costs: 0,
+            net_receivable: 0, warnings: [],
         };
     }
 }

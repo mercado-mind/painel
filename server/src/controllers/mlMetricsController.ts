@@ -104,6 +104,7 @@ export class MLMetricsController {
     }
 
     async getMetrics(req: AuthenticatedRequest, res: Response) {
+        let targetId = '';
         try {
             const { date_from, date_to, owner_id } = req.query;
 
@@ -111,7 +112,7 @@ export class MLMetricsController {
                 return res.status(400).json({ error: "Parâmetros date_from e date_to são obrigatórios." });
             }
 
-            const targetId = await this.resolveTargetId(req, String(owner_id || ''));
+            targetId = await this.resolveTargetId(req, String(owner_id || ''));
             const metrics = await MetricsDailySnapshotService.readRange(
                 targetId, String(date_from), String(date_to));
             res.setHeader('x-metrics-source', 'daily-snapshot');
@@ -119,11 +120,26 @@ export class MLMetricsController {
         } catch (error: any) {
             console.error("Erro no MLMetricsController:", error.message);
             const status = error?.status || 500;
+            let refreshJob: any = null;
+            if (status === 409 && error?.code === 'METRICS_HISTORY_PREPARING' && targetId) {
+                try {
+                    refreshJob = await MetricsRefreshJobService.enqueue({
+                        requestedByUserId: req.user!.id,
+                        ownerId: targetId,
+                        dateFrom: String(req.query.date_from),
+                        dateTo: String(req.query.date_to),
+                    });
+                } catch (enqueueError: any) {
+                    console.error('[MLMetricsController] Erro ao enfileirar backfill agregado:', enqueueError.message);
+                }
+            }
             return res.status(status).json({
                 error: error.message || "Falha ao buscar métricas do Mercado Livre.",
                 code: error?.code,
                 missing_dates: error?.missingDates,
                 last_consolidated_date: error?.lastConsolidatedDate,
+                job_id: refreshJob?.job?.id,
+                job_status: refreshJob?.job?.status,
             });
         }
     }

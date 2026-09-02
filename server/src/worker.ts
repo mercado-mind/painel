@@ -102,13 +102,14 @@ async function runWorker() {
     let listingSyncWorker: Worker | undefined;
 
     // Worker persistente do Railway. Não altera nem consome as filas dos robôs.
-    if (workerType === "metrics") {
+    if (workerType === "metrics" || workerType === "background") {
         // Metrics runs in a separate process and does not use the API bootstrap.
         // Install the interceptors here so outbound calls share the job operation_id.
         installAxiosObservability();
 
         metricsWorker = manageWorker(new Worker(METRICS_REFRESH_QUEUE, async (job: any) => {
             console.log(`[WORKER] Processando Metrics Refresh: ${job.data.refreshJobId}`);
+            await MetricsDailySnapshotService.waitForDailyPriority();
             await runMetricsExclusive(() => MetricsRefreshJobService.process(job.data));
         }, { connection: redisConnection, concurrency: 1 }));
 

@@ -7,6 +7,7 @@ import { MLMetricsController } from "../controllers/mlMetricsController";
 import { MLRobotController } from "../controllers/mlRobotController";
 import { MLPromotionController } from "../controllers/mlPromotionController";
 import { MLSizeGridController } from "../controllers/mlSizeGridController";
+import { MLCampaignController } from "../controllers/mlCampaignController";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { syncLimiter, listingsSyncLimiter, refreshLimiter } from "../middlewares/rateLimiter";
 import multer from "multer";
@@ -24,6 +25,7 @@ const metricsController = new MLMetricsController();
 const robotController = new MLRobotController();
 const promotionController = new MLPromotionController();
 const sizeGridController = new MLSizeGridController();
+const campaignController = new MLCampaignController();
 
 // ============================================
 // Rotas do Robô (SEM autenticação de usuário)
@@ -61,6 +63,10 @@ router.get("/metrics", refreshLimiter, (req, res) => metricsController.getMetric
 router.post("/metrics/refresh", refreshLimiter, (req, res) => metricsController.requestMetricsRefresh(req as AuthenticatedRequest, res));
 router.get("/metrics/jobs/:jobId", (req, res) => metricsController.getMetricsRefreshJob(req as AuthenticatedRequest, res));
 router.get("/metrics/ads", refreshLimiter, (req, res) => metricsController.getAdsMetrics(req as AuthenticatedRequest, res));
+router.post("/metrics/campaigns", syncLimiter, (req, res) => campaignController.create(req as AuthenticatedRequest, res));
+router.put("/metrics/campaigns/:campaignId", syncLimiter, (req, res) => campaignController.update(req as AuthenticatedRequest, res));
+router.put("/metrics/campaigns/:campaignId/ad-groups", syncLimiter, (req, res) => campaignController.addAdGroups(req as AuthenticatedRequest, res));
+router.delete("/metrics/campaigns/:campaignId/ad-groups", syncLimiter, (req, res) => campaignController.removeAdGroups(req as AuthenticatedRequest, res));
 
 // Rotas de Listings
 router.get("/listings", (req, res) => {

@@ -10,6 +10,25 @@ import { previousLocalDate } from './metricsDailyRunService';
 export type { MetricsDailyJob } from '../ml/jobs/metricsDailyJob';
 
 export class MetricsDailySnapshotService {
+    static async waitForDailyPriority(): Promise<void> {
+        const pollIntervalMs = 30_000;
+        const healthyHeartbeatMs = 15 * 60 * 1000;
+
+        for (;;) {
+            const healthySince = new Date(Date.now() - healthyHeartbeatMs).toISOString();
+            const { data, error } = await supabase.from('ml_metrics_daily_runs')
+                .select('run_date')
+                .eq('status', 'running')
+                .gte('heartbeat_at', healthySince)
+                .limit(1);
+            if (error) throw error;
+            if (!data?.length) return;
+
+            console.log(`[METRICS-BACKFILL] Aguardando a coleta diária ${data[0].run_date} liberar o orçamento ML.`);
+            await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+        }
+    }
+
     private static inclusiveDates(dateFrom: string, dateTo: string): string[] {
         const start = new Date(`${dateFrom}T00:00:00Z`);
         const end = new Date(`${dateTo}T00:00:00Z`);
@@ -49,6 +68,7 @@ export class MetricsDailySnapshotService {
         const prints = sum('prints');
         const cost = sum('cost');
         const totalAmount = sum('total_amount');
+        const organicAmount = sum('organic_units_amount');
         const units = sum('units_quantity');
         return {
             clicks, prints, cost, total_amount: totalAmount, units_quantity: units,
@@ -57,6 +77,8 @@ export class MetricsDailySnapshotService {
             ctr: prints > 0 ? (clicks / prints) * 100 : 0,
             roas: cost > 0 ? totalAmount / cost : 0,
             cvr: clicks > 0 ? (units / clicks) * 100 : 0,
+            organic_units_amount: organicAmount,
+            tacos: totalAmount + organicAmount > 0 ? (cost / (totalAmount + organicAmount)) * 100 : 0,
         };
     }
 
@@ -77,20 +99,36 @@ export class MetricsDailySnapshotService {
                 status: 400, code: 'METRICS_DATE_NOT_CONSOLIDATED', lastConsolidatedDate,
             });
         }
-        const { data, error } = await supabase.from('ml_metrics_daily_snapshots').select('metric_date,status,result')
+        const { data, error } = await supabase.from('ml_metrics_daily_snapshots').select('metric_date,status,result,warnings')
             .eq('owner_id', ownerId)
             .gte('metric_date', dateFrom).lte('metric_date', dateTo).order('metric_date');
         if (error) throw error;
-        const statusByDate = new Map((data || []).map(row => [String(row.metric_date), String(row.status)]));
         const completedDates = new Set((data || [])
-            .filter(row => row.status === 'completed')
+            .filter(row => row.status === 'completed' && !(Array.isArray(row.warnings) && row.warnings
+                .some((warning: any) => warning?.code === 'ORDERS_UNAVAILABLE')))
             .map(row => String(row.metric_date)));
         const missingDates = this.inclusiveDates(dateFrom, dateTo).filter(date => !completedDates.has(date));
         if (missingDates.length) {
-            for (const date of missingDates) {
-                const status = statusByDate.get(date);
-                if (!status || status === 'failed') await this.enqueueOwnerDate(ownerId, date);
-            }
+            // A primeira carga reutiliza a consulta agregada do intervalo. O
+            // resultado persistido evita repetir Orders/Billing para cada dia.
+            const { data: cachedRanges, error: cachedRangeError } = await supabase
+                .from('ml_metrics_refresh_jobs')
+                .select('result')
+                .eq('owner_id', ownerId)
+                .eq('date_from', dateFrom)
+                .eq('date_to', dateTo)
+                .eq('status', 'completed')
+                .not('result', 'is', null)
+                .order('completed_at', { ascending: false })
+                .limit(5);
+            if (cachedRangeError) throw cachedRangeError;
+
+            const cached = (cachedRanges || [])
+                .map(row => row.result as MLMetricsData)
+                .find(result => result && !(result.warnings || [])
+                    .some(warning => warning.code === 'ORDERS_UNAVAILABLE'));
+            if (cached) return cached;
+
             throw Object.assign(new Error('O histórico deste período está sendo preparado.'), {
                 status: 409, code: 'METRICS_HISTORY_PREPARING', missingDates,
             });
