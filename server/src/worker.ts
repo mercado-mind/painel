@@ -286,11 +286,19 @@ async function runWorker() {
     if (metricsWorker || metricsBackfillWorker || workerType === 'health' || workerType === 'listings' || workerType === 'background') return;
 
     let idleTimeout: NodeJS.Timeout;
-    const heartbeatInterval = isRobotDailyRun
+    const heartbeatInterval = isRobotDailyRun || Boolean(metricsDailyWorker)
         ? setInterval(() => {
-            RobotRunService.heartbeat().catch((error: any) => {
-                console.error("[ROBOT-RUN] Falha ao atualizar heartbeat:", error.message);
-            });
+            if (isRobotDailyRun) {
+                RobotRunService.heartbeat().catch((error: any) => {
+                    console.error("[ROBOT-RUN] Falha ao atualizar heartbeat:", error.message);
+                });
+            }
+            if (metricsDailyWorker) {
+                const metricDate = process.env.METRICS_DATE || previousLocalDate();
+                MetricsDailyRunService.heartbeat(metricDate).catch((error: any) => {
+                    console.error("[METRICS-DAILY] Falha ao atualizar heartbeat:", error.message);
+                });
+            }
         }, 5 * 60 * 1000)
         : undefined;
 

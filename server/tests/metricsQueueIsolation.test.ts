@@ -23,6 +23,16 @@ test('persistent background worker consumes only the backfill metrics queue', ()
     assert.match(workerSource, /worker:metrics-backfill/);
 });
 
+test('backfill yields its ML budget while a healthy daily run is active', () => {
+    const snapshotSource = read('src/services/metricsDailySnapshotService.ts');
+    const workerSource = read('src/worker.ts');
+
+    assert.match(snapshotSource, /waitForDailyPriority/);
+    assert.match(snapshotSource, /eq\('status', 'running'\)/);
+    assert.match(snapshotSource, /gte\('heartbeat_at', healthySince\)/);
+    assert.match(workerSource, /MetricsDailyRunService\.heartbeat\(metricDate\)/);
+});
+
 test('daily and backfill workers checkpoint completed Billing batches', () => {
     const metricsSource = read('src/services/mlMetricsService.ts');
 

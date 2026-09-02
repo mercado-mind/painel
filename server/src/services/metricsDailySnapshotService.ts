@@ -10,6 +10,25 @@ import { previousLocalDate } from './metricsDailyRunService';
 export type { MetricsDailyJob } from '../ml/jobs/metricsDailyJob';
 
 export class MetricsDailySnapshotService {
+    private static async waitForDailyPriority(): Promise<void> {
+        const pollIntervalMs = 30_000;
+        const healthyHeartbeatMs = 15 * 60 * 1000;
+
+        for (;;) {
+            const healthySince = new Date(Date.now() - healthyHeartbeatMs).toISOString();
+            const { data, error } = await supabase.from('ml_metrics_daily_runs')
+                .select('run_date')
+                .eq('status', 'running')
+                .gte('heartbeat_at', healthySince)
+                .limit(1);
+            if (error) throw error;
+            if (!data?.length) return;
+
+            console.log(`[METRICS-BACKFILL] Aguardando a coleta diária ${data[0].run_date} liberar o orçamento ML.`);
+            await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+        }
+    }
+
     private static inclusiveDates(dateFrom: string, dateTo: string): string[] {
         const start = new Date(`${dateFrom}T00:00:00Z`);
         const end = new Date(`${dateTo}T00:00:00Z`);
@@ -164,6 +183,8 @@ export class MetricsDailySnapshotService {
     }
 
     static async process(job: MetricsDailyJob, sourceRoute = 'worker:metrics-daily'): Promise<void> {
+        if (sourceRoute === 'worker:metrics-backfill') await this.waitForDailyPriority();
+
         const { data: current, error } = await supabase.from('ml_metrics_daily_snapshots')
             .select('id,status,attempts').eq('owner_id', job.ownerId).eq('metric_date', job.metricDate).single();
         if (error) throw error;
