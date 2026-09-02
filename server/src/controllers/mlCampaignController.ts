@@ -3,14 +3,27 @@ import { Response } from 'express';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
 import { MLGateway } from '../ml/gateway/mlGateway';
 import { MLTokenService } from '../services/mlTokenService';
+import { supabase } from '../config/supabase';
+import { invalidateSingleFlightPrefix } from '../utils/distributedSingleFlight';
 
 const BASE_URL = 'https://api.mercadolibre.com';
 const STRATEGIES = new Set(['profitability', 'increase', 'visibility']);
 const STATUSES = new Set(['active', 'paused']);
 
 export class MLCampaignController {
+    private async invalidateMetrics(ownerId: string) {
+        if (!ownerId) return;
+        try {
+            await Promise.all([
+                invalidateSingleFlightPrefix(`ml-metrics:campaigns:${ownerId}:`),
+                invalidateSingleFlightPrefix(`ml-metrics:ads:${ownerId}:`),
+            ]);
+        } catch (error: any) {
+            console.error('[MLCampaign] Falha ao invalidar cache:', error?.message || error);
+        }
+    }
     private assertEmployee(req: AuthenticatedRequest) {
-        if (req.user?.role !== 'funcionario') {
+        if (!['funcionario', 'admin'].includes(String(req.user?.role || ''))) {
             throw Object.assign(new Error('Ações de campanha disponíveis somente para funcionários.'), { status: 403 });
         }
     }
@@ -44,6 +57,7 @@ export class MLCampaignController {
 
     private campaignPayload(body: any, creating = false) {
         const payload: Record<string, unknown> = {};
+        if (body.automatic_budget !== undefined) payload.automatic_budget = false;
         if (body.name !== undefined) payload.name = String(body.name).trim();
         if (body.status !== undefined) {
             const status = String(body.status).toLowerCase();
@@ -69,6 +83,7 @@ export class MLCampaignController {
         }
         if (creating) {
             payload.channel = 'marketplace';
+            payload.automatic_budget = false;
             if (!payload.name || !payload.status || !payload.strategy || !payload.budget || !payload.roas_target) {
                 throw Object.assign(new Error('Nome, status, orçamento, estratégia e ROAS objetivo são obrigatórios.'), { status: 400 });
             }
@@ -81,12 +96,28 @@ export class MLCampaignController {
     async create(req: AuthenticatedRequest, res: Response) {
         try {
             const ctx = await this.context(req);
+            const itemIds = await this.validListingIds(String(req.body?.owner_id || ''), req.body?.item_ids);
+            const adGroups = await this.resolveAdGroups(ctx, itemIds);
             const payload = this.campaignPayload(req.body, true);
             const response = await MLGateway.execute({ bucket: 'global', work: decision => axios.post(
                 `${BASE_URL}/marketplace/advertising/${ctx.siteId}/advertisers/${ctx.advertiserId}/product_ads/campaigns`,
                 payload, { headers: this.headers(ctx.accessToken), __gateway: decision } as any,
             ) });
-            return res.status(201).json(response.data);
+            const campaignId = Number(response.data?.id);
+            if (!Number.isInteger(campaignId)) throw Object.assign(new Error('O Mercado Livre não retornou o ID da campanha.'), { status: 502 });
+            try {
+                await this.putAdGroups(ctx, campaignId, adGroups, 'active');
+                await this.invalidateMetrics(String(req.body?.owner_id || ''));
+                return res.status(201).json({ ...response.data, linked_ad_groups: adGroups.length });
+            } catch (linkError: any) {
+                console.error('[MLCampaign] Campanha criada, mas falhou ao vincular anúncios:', linkError.message);
+                await this.invalidateMetrics(String(req.body?.owner_id || ''));
+                return res.status(207).json({
+                    ...response.data,
+                    linked_ad_groups: 0,
+                    warning: 'A campanha foi criada, mas os anúncios não foram vinculados. Use Adicionar anúncios para tentar novamente.',
+                });
+            }
         } catch (error: any) { return this.fail(res, error); }
     }
 
@@ -98,6 +129,7 @@ export class MLCampaignController {
                 `${BASE_URL}/marketplace/advertising/${ctx.siteId}/product_ads/campaigns/${encodeURIComponent(req.params.campaignId)}`,
                 payload, { headers: this.headers(ctx.accessToken), __gateway: decision } as any,
             ) });
+            await this.invalidateMetrics(String(req.body?.owner_id || ''));
             return res.json(response.data);
         } catch (error: any) { return this.fail(res, error); }
     }
@@ -105,13 +137,15 @@ export class MLCampaignController {
     async addAdGroups(req: AuthenticatedRequest, res: Response) {
         try {
             const ctx = await this.context(req);
-            const adGroups = this.adGroups(req.body?.ad_groups);
-            const response = await MLGateway.execute({ bucket: 'global', work: decision => axios.put(
-                `${BASE_URL}/marketplace/advertising/${ctx.siteId}/advertisers/${ctx.advertiserId}/product_ads/ad_groups`,
-                { ad_groups: adGroups, status: 'active', campaign_id: Number(req.params.campaignId) },
-                { headers: this.headers(ctx.accessToken), __gateway: decision } as any,
-            ) });
-            return res.json(response.data);
+            const campaignId = this.campaignId(req.params.campaignId);
+            const status = String(req.body?.status || 'active').toLowerCase();
+            if (!STATUSES.has(status)) throw Object.assign(new Error('Status de anúncio inválido.'), { status: 400 });
+            const adGroups = Array.isArray(req.body?.item_ids)
+                ? await this.resolveAdGroups(ctx, await this.validListingIds(String(req.body?.owner_id || ''), req.body.item_ids))
+                : this.adGroups(req.body?.ad_groups);
+            const data = await this.putAdGroups(ctx, campaignId, adGroups, status as 'active' | 'paused');
+            await this.invalidateMetrics(String(req.body?.owner_id || ''));
+            return res.json(data);
         } catch (error: any) { return this.fail(res, error); }
     }
 
@@ -123,6 +157,7 @@ export class MLCampaignController {
                 `${BASE_URL}/marketplace/advertising/${ctx.siteId}/product_ads/campaigns/${encodeURIComponent(req.params.campaignId)}/ad_groups`,
                 { headers: this.headers(ctx.accessToken), data: { ad_groups: adGroups }, __gateway: decision } as any,
             ) });
+            await this.invalidateMetrics(String(req.body?.owner_id || ''));
             return res.json(response.data || {});
         } catch (error: any) { return this.fail(res, error); }
     }
@@ -133,9 +168,70 @@ export class MLCampaignController {
         return [...new Set(ids)];
     }
 
+    private campaignId(value: unknown): number {
+        const id = Number(value);
+        if (!Number.isInteger(id) || id <= 0) throw Object.assign(new Error('ID da campanha inválido.'), { status: 400 });
+        return id;
+    }
+
+    private async validListingIds(ownerId: string, value: unknown): Promise<string[]> {
+        const requested = Array.isArray(value)
+            ? [...new Set(value.map(String).map(id => id.trim()).filter(Boolean))]
+            : [];
+        if (!requested.length) throw Object.assign(new Error('Selecione ao menos um anúncio.'), { status: 400 });
+        const { data, error } = await supabase.from('ml_listings')
+            .select('item_id')
+            .eq('owner_id', ownerId)
+            .eq('status', 'active')
+            .in('item_id', requested);
+        if (error) throw error;
+        const allowed = (data || []).map(row => String(row.item_id));
+        if (allowed.length !== requested.length) {
+            throw Object.assign(new Error('Um ou mais anúncios não estão ativos ou não pertencem à conta.'), { status: 400 });
+        }
+        return allowed;
+    }
+
+    private async resolveAdGroups(ctx: Awaited<ReturnType<MLCampaignController['context']>>, itemIds: string[]): Promise<number[]> {
+        const ids: number[] = [];
+        for (let index = 0; index < itemIds.length; index += 50) {
+            const chunk = itemIds.slice(index, index + 50);
+            const response = await MLGateway.execute({ bucket: 'global', work: decision => axios.get(
+                `${BASE_URL}/marketplace/advertising/${ctx.siteId}/advertisers/${ctx.advertiserId}/product_ads/ad_groups/search`,
+                {
+                    headers: this.headers(ctx.accessToken),
+                    params: { 'filters[item_ids]': chunk.join(','), limit: 50, offset: 0 },
+                    __gateway: decision,
+                } as any,
+            ) });
+            ids.push(...(response.data?.results || []).map((row: any) => Number(row.id))
+                .filter((id: number) => Number.isInteger(id) && id > 0));
+        }
+        const unique = [...new Set(ids)];
+        if (!unique.length) throw Object.assign(new Error('Nenhum dos anúncios selecionados está elegível para Product Ads.'), { status: 422 });
+        return unique;
+    }
+
+    private async putAdGroups(
+        ctx: Awaited<ReturnType<MLCampaignController['context']>>,
+        campaignId: number,
+        adGroups: number[],
+        status: 'active' | 'paused',
+    ) {
+        const response = await MLGateway.execute({ bucket: 'global', work: decision => axios.put(
+            `${BASE_URL}/marketplace/advertising/${ctx.siteId}/advertisers/${ctx.advertiserId}/product_ads/ad_groups`,
+            { ad_groups: adGroups, status, campaign_id: campaignId },
+            { headers: this.headers(ctx.accessToken), __gateway: decision } as any,
+        ) });
+        return response.data;
+    }
+
     private fail(res: Response, error: any) {
         const status = error?.status || error?.response?.status || 500;
-        const message = error?.response?.data?.message || error?.response?.data?.error || error?.message || 'Falha na campanha.';
+        const providerMessage = error?.response?.data?.message || error?.response?.data?.error;
+        const message = (status === 401 || status === 403) && error?.response
+            ? 'A conta do Mercado Livre não autorizou a escrita em Publicidade. Confirme a permissão Publicidade de leitura e escrita no aplicativo e reconecte a conta.'
+            : providerMessage || error?.message || 'Falha na campanha.';
         console.error('[MLCampaign]', status, message);
         return res.status(status).json({ error: message });
     }

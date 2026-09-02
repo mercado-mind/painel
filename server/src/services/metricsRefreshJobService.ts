@@ -37,21 +37,33 @@ export class MetricsRefreshJobService {
                 .limit(1)
                 .single();
             if (existingError) throw existingError;
+            // The database is the durable source of truth, while Redis may be
+            // restarted or replaced independently. Re-adding with the same
+            // BullMQ job id is idempotent when the job still exists and repairs
+            // an orphaned queued row when it no longer exists in Redis.
+            await this.enqueueInRedis(existing.id, data);
             return { job: existing, source: 'existing' as const };
         }
         if (error) throw error;
 
         try {
-            await getMetricsRefreshQueue().add('METRICS_REFRESH', {
-                ...data,
-                refreshJobId: created.id,
-            } satisfies MetricsRefreshJobData, { jobId: created.id });
+            await this.enqueueInRedis(created.id, data);
         } catch (queueError: any) {
             await this.markFailed(created.id, queueError?.message || 'Falha ao enfileirar Metrics.');
             throw queueError;
         }
 
         return { job: created, source: 'created' as const };
+    }
+
+    private static async enqueueInRedis(
+        refreshJobId: string,
+        data: Omit<MetricsRefreshJobData, 'refreshJobId'>,
+    ) {
+        return getMetricsRefreshQueue().add('METRICS_REFRESH', {
+            ...data,
+            refreshJobId,
+        } satisfies MetricsRefreshJobData, { jobId: refreshJobId });
     }
 
     static async get(jobId: string) {
@@ -109,13 +121,6 @@ export class MetricsRefreshJobService {
                 ),
             });
         });
-
-        if ((result.warnings || []).some(warning => warning.code === 'ORDERS_UNAVAILABLE')) {
-            throw Object.assign(
-                new Error('A consulta agregada de pedidos ficou indisponível e deve ser repetida.'),
-                { code: 'ML_ORDERS_INCOMPLETE' },
-            );
-        }
 
         const completedAt = new Date().toISOString();
         const { error: completeError } = await supabase

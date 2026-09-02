@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { getMLMetrics, getMLAdsMetrics } from "@/services/metricsService";
+import { getMLMetrics, getMLAdsMetrics, getMLCampaigns } from "@/services/metricsService";
 import { apiGet } from "@/lib/api";
 
 const formatSaoPauloDate = (date: Date) =>
@@ -50,13 +50,24 @@ export const useRangeMetricsCache = (dateFrom: string, dateTo: string, ownerId: 
             return getMLMetrics(dateFrom, dateTo, ownerId);
         },
         enabled: enabled && !!ownerId && !!dateFrom && !!dateTo,
-        staleTime: 5 * 60 * 1000,
-        gcTime: 30 * 60 * 1000,
-        refetchInterval: (query) => (query.state.error as any)?.status === 409 ? 5_000 : 5 * 60 * 1000,
+        staleTime: 60 * 60 * 1000,
+        gcTime: 2 * 60 * 60 * 1000,
         refetchOnMount: false,
         refetchOnWindowFocus: false,
-        retry: (failureCount, error: any) => error?.status === 409 && failureCount < 120,
-        retryDelay: 5_000,
+        retry: 1,
+    });
+};
+
+export const useCampaignsCache = (dateFrom: string, dateTo: string, ownerId: string | null, enabled = false) => {
+    return useQuery({
+        queryKey: ["metrics-campaigns", dateFrom, dateTo, ownerId],
+        queryFn: () => ownerId ? getMLCampaigns(dateFrom, dateTo, ownerId) : [],
+        enabled: enabled && !!ownerId && !!dateFrom && !!dateTo,
+        staleTime: 60 * 60 * 1000,
+        gcTime: 2 * 60 * 60 * 1000,
+        refetchOnMount: false,
+        refetchOnWindowFocus: false,
+        retry: 1,
     });
 };
 
@@ -69,11 +80,10 @@ export const useAdsMetricsCache = (dateFrom: string, dateTo: string, ownerId: st
             return getMLAdsMetrics(dateFrom, dateTo, ownerId, campaignId || undefined);
         },
         enabled: enabled && !!ownerId && !!dateFrom && !!dateTo,
-        staleTime: 60 * 1000,
-        gcTime: 30 * 60 * 1000,
-        refetchInterval: 5 * 60 * 1000,
-        refetchOnMount: "always",
-        refetchOnWindowFocus: true,
+        staleTime: 60 * 60 * 1000,
+        gcTime: 2 * 60 * 60 * 1000,
+        refetchOnMount: false,
+        refetchOnWindowFocus: false,
     });
 };
 

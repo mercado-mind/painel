@@ -20,5 +20,5 @@ function decrypt(text: string): string {
     return decrypted.toString();
 }
 
-const encryptedToken = '51e3680183748939ad40684aab912fb5:05082a96ec4fad08b95a951c77635466540a8e5e068e4ae5db47423760e549cb14093fc47c9f0fcc09ee30362688491487a33bb508dfabe0dded52a0825fff2356eb9ee7b0fe613ca3f4697359be8554';
+const encryptedToken = '8b86d0c8d843927772add02f1b8cd2ff:47db0055e1e03e11d96e790e3061ea5fef31b16db19e551c69098397981c352619fb24d48dd29e5c46fb624e8adc9ff6d9b0e15a935d10c50a89b91e103f87c6e74c81485fda6ee3c00fe85959612c72';
 console.log(JSON.stringify(decrypt(encryptedToken)));

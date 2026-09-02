@@ -46,6 +46,17 @@ export async function distributedSingleFlight<T>(
     }
 }
 
+/** Remove cached results for a bounded application prefix. */
+export async function invalidateSingleFlightPrefix(prefix: string): Promise<void> {
+    let cursor = '0';
+    const pattern = `singleflight:result:${prefix}*`;
+    do {
+        const [nextCursor, keys] = await redis.scan(cursor, 'MATCH', pattern, 'COUNT', 100);
+        cursor = nextCursor;
+        if (keys.length) await redis.del(...keys);
+    } while (cursor !== '0');
+}
+
 async function runDistributedSingleFlight<T>(
     key: string,
     work: () => Promise<T>,

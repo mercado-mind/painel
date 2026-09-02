@@ -4,6 +4,7 @@ import { MLTokenService } from "../services/mlTokenService";
 import { MLMetricsService } from "../services/mlMetricsService";
 import { MetricsRefreshJobService } from "../services/metricsRefreshJobService";
 import { MetricsDailySnapshotService } from "../services/metricsDailySnapshotService";
+import { distributedSingleFlight } from "../utils/distributedSingleFlight";
 
 export class MLMetricsController {
 
@@ -113,41 +114,50 @@ export class MLMetricsController {
             }
 
             targetId = await this.resolveTargetId(req, String(owner_id || ''));
-            const metrics = await MetricsDailySnapshotService.readRange(
-                targetId, String(date_from), String(date_to));
-            res.setHeader('x-metrics-source', 'daily-snapshot');
-            return res.json(metrics);
+            const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken(req.user!.id, targetId);
+            const cached = await distributedSingleFlight(
+                `ml-metrics:overview:${targetId}:${date_from}:${date_to}`,
+                () => MLMetricsService.getMetrics(accessToken, mlUserId, String(date_from), String(date_to)),
+                { resultTtlSeconds: 3600, lockTtlSeconds: 120, waitTimeoutMs: 120_000 },
+            );
+            res.setHeader('x-metrics-source', cached.source);
+            res.setHeader('Cache-Control', 'private, max-age=3600');
+            return res.json(cached.value);
         } catch (error: any) {
             console.error("Erro no MLMetricsController:", error.message);
             const status = error?.status || 500;
-            let refreshJob: any = null;
-            if (status === 409 && error?.code === 'METRICS_HISTORY_PREPARING' && targetId) {
-                try {
-                    refreshJob = await MetricsRefreshJobService.enqueue({
-                        requestedByUserId: req.user!.id,
-                        ownerId: targetId,
-                        dateFrom: String(req.query.date_from),
-                        dateTo: String(req.query.date_to),
-                    });
-                } catch (enqueueError: any) {
-                    console.error('[MLMetricsController] Erro ao enfileirar backfill agregado:', enqueueError.message);
-                }
-            }
             return res.status(status).json({
                 error: error.message || "Falha ao buscar métricas do Mercado Livre.",
                 code: error?.code,
-                missing_dates: error?.missingDates,
-                last_consolidated_date: error?.lastConsolidatedDate,
-                job_id: refreshJob?.job?.id,
-                job_status: refreshJob?.job?.status,
             });
+        }
+    }
+
+    async getCampaigns(req: AuthenticatedRequest, res: Response) {
+        try {
+            if (!['funcionario', 'admin'].includes(String(req.user?.role || ''))) {
+                return res.status(403).json({ error: 'Campanhas disponíveis somente para funcionários.' });
+            }
+            const { date_from, date_to, owner_id } = req.query;
+            if (!date_from || !date_to) return res.status(400).json({ error: 'date_from e date_to são obrigatórios.' });
+            const targetId = await this.resolveTargetId(req, String(owner_id || ''));
+            const { accessToken } = await MLTokenService.getValidAccessToken(req.user!.id, targetId);
+            const cached = await distributedSingleFlight(
+                `ml-metrics:campaigns:${targetId}:${date_from}:${date_to}`,
+                () => MLMetricsService.getCampaigns(accessToken, String(date_from), String(date_to)),
+                { resultTtlSeconds: 3600, lockTtlSeconds: 120, waitTimeoutMs: 120_000 },
+            );
+            res.setHeader('x-metrics-source', cached.source);
+            return res.json(cached.value);
+        } catch (error: any) {
+            return res.status(error?.status || 500).json({ error: error.message || 'Falha ao buscar campanhas.' });
         }
     }
 
     async getAdsMetrics(req: AuthenticatedRequest, res: Response) {
         
         try {
-            if (req.user?.role !== 'funcionario') {
+            if (!['funcionario', 'admin'].includes(String(req.user?.role || ''))) {
                 return res.status(403).json({ error: 'Detalhamento de campanhas disponível somente para funcionários.' });
             }
 
@@ -196,15 +206,18 @@ export class MLMetricsController {
             const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken(req.user!.id, targetId);
 
             // Fetching ads for campaign
-            const ads = await MLMetricsService.getAdsMetricsExtended(
-                accessToken,
-                date_from as string,
-                date_to as string,
-                campaign_id as string
+            const cached = await distributedSingleFlight(
+                `ml-metrics:ads:${targetId}:${date_from}:${date_to}:${campaign_id || 'all'}`,
+                () => MLMetricsService.getAdsMetricsExtended(
+                    accessToken,
+                    date_from as string,
+                    date_to as string,
+                    campaign_id as string,
+                ),
+                { resultTtlSeconds: 3600, lockTtlSeconds: 120, waitTimeoutMs: 120_000 },
             );
-
-            
-            return res.json(ads);
+            res.setHeader('x-metrics-source', cached.source);
+            return res.json(cached.value);
         } catch (error: any) {
             console.error("Erro no MLMetricsController [getAdsMetrics]:", error);
             return res.status(500).json({

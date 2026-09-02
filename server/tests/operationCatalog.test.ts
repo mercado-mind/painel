@@ -278,18 +278,25 @@ test('metrics refresh no longer requests commerce KPIs', () => {
 
     assert.ok(!getMetricsBody.includes('getCommerceSummary('));
     assert.ok(!getMetricsBody.includes('commerceSummaryPromise'));
-    assert.match(getMetricsBody, /getCampaignsData/);
-    assert.match(getMetricsBody, /getDailyData/);
+    assert.match(getMetricsBody, /getOverviewData/);
+    assert.match(source, /aggregation_type: 'DAILY'/);
+    assert.match(source, /metrics_summary: true/);
+    assert.doesNotMatch(source, /const metrics = [^;]*(?:cvr|sov|direct_amount|indirect_amount)/i);
 });
 
 test('campaign writes are employee-only, rate limited and use current Ad Groups endpoints', () => {
     const controller = readFileSync('src/controllers/mlCampaignController.ts', 'utf8');
     const routes = readFileSync('src/routes/mlRoutes.ts', 'utf8');
 
-    assert.match(controller, /role !== 'funcionario'/);
+    assert.match(controller, /\['funcionario', 'admin'\]\.includes/);
     assert.match(controller, /MLGateway\.execute/g);
     assert.match(controller, /roas < 1 \|\| roas > 35/);
     assert.match(controller, /product_ads\/ad_groups/);
+    assert.match(controller, /'filters\[item_ids\]'/);
+    assert.match(controller, /from\('ml_listings'\)/);
+    assert.match(controller, /payload\.automatic_budget = false/);
+    assert.match(readFileSync('src/services/mlMetricsService.ts', 'utf8'), /ad_group_external_id/);
+    assert.doesNotMatch(readFileSync('src/services/mlMetricsService.ts', 'utf8'), /results\.length < limit/);
     assert.match(controller, /product_ads\/campaigns\/\$\{encodeURIComponent\(req\.params\.campaignId\)\}\/ad_groups/);
     assert.match(routes, /router\.post\("\/metrics\/campaigns", syncLimiter/);
     assert.match(routes, /router\.delete\("\/metrics\/campaigns\/:campaignId\/ad-groups", syncLimiter/);

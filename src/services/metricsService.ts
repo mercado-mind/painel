@@ -12,6 +12,7 @@ export interface MLAdsMetrics {
     units_quantity: number;
     roas: number;
     cvr: number;
+    acos?: number;
     organic_units_amount?: number;
     tacos?: number;
 }
@@ -23,6 +24,7 @@ export interface MLCampaign {
     budget: number;
     roas_target?: number;
     strategy?: 'PROFITABILITY' | 'INCREASE' | 'VISIBILITY' | string;
+    automatic_budget?: boolean;
     metrics: MLAdsMetrics;
 }
 
@@ -45,7 +47,9 @@ export interface MLMetricsWarning {
 
 export interface MLAd {
     id: string;
+    ad_group_id: string;
     item_id: string;
+    ad_group_external_id: string;
     campaign_id: string;
     title: string;
     status: string;
@@ -85,12 +89,18 @@ export interface MLMetricsData {
     commerce_summary?: MLCommerceSummary;
     partial?: boolean;
     warnings?: MLMetricsWarning[];
+    missing_dates?: string[];
 }
 
 export const getMLMetrics = async (dateFrom: string, dateTo: string, ownerId?: string): Promise<MLMetricsData> => {
     const params = new URLSearchParams({ date_from: dateFrom, date_to: dateTo });
     if (ownerId) params.set('owner_id', ownerId);
     return apiGet(`/api/ml/metrics?${params.toString()}`);
+};
+
+export const getMLCampaigns = async (dateFrom: string, dateTo: string, ownerId: string): Promise<MLCampaign[]> => {
+    const params = new URLSearchParams({ date_from: dateFrom, date_to: dateTo, owner_id: ownerId });
+    return apiGet(`/api/ml/metrics/campaigns?${params.toString()}`);
 };
 
 export const getMLAdsMetrics = async (dateFrom: string, dateTo: string, ownerId: string, campaignId?: string): Promise<MLAd[]> => {

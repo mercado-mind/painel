@@ -63,6 +63,7 @@ router.get("/metrics", refreshLimiter, (req, res) => metricsController.getMetric
 router.post("/metrics/refresh", refreshLimiter, (req, res) => metricsController.requestMetricsRefresh(req as AuthenticatedRequest, res));
 router.get("/metrics/jobs/:jobId", (req, res) => metricsController.getMetricsRefreshJob(req as AuthenticatedRequest, res));
 router.get("/metrics/ads", refreshLimiter, (req, res) => metricsController.getAdsMetrics(req as AuthenticatedRequest, res));
+router.get("/metrics/campaigns", refreshLimiter, (req, res) => metricsController.getCampaigns(req as AuthenticatedRequest, res));
 router.post("/metrics/campaigns", syncLimiter, (req, res) => campaignController.create(req as AuthenticatedRequest, res));
 router.put("/metrics/campaigns/:campaignId", syncLimiter, (req, res) => campaignController.update(req as AuthenticatedRequest, res));
 router.put("/metrics/campaigns/:campaignId/ad-groups", syncLimiter, (req, res) => campaignController.addAdGroups(req as AuthenticatedRequest, res));

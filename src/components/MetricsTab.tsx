@@ -17,10 +17,11 @@ import {
 } from "recharts";
 import { getMLMetrics, MLMetricsData, MLAd, getMLAdsMetrics } from "@/services/metricsService";
 import type { MLCampaign } from "@/services/metricsService";
-import { useRangeMetricsCache, useAdsMetricsCache, usePlanKpisCache } from "@/hooks/useMetricsCache";
+import { useRangeMetricsCache, useCampaignsCache, useAdsMetricsCache, usePlanKpisCache } from "@/hooks/useMetricsCache";
 import { useMLAccounts } from "@/hooks/useMLAccounts";
 import { useAuth } from "@/hooks/useAuth";
-import { apiGet } from "@/lib/api";
+import { apiDelete, apiGet, apiPut } from "@/lib/api";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
     Table,
     TableBody,
@@ -84,7 +85,6 @@ const formatSaoPauloDate = (date: Date) =>
 
 const getRollingDateRange = (days: number) => {
     const end = new Date();
-    end.setDate(end.getDate() - 1);
     const start = new Date(end);
     start.setDate(start.getDate() - Math.max(days - 1, 0));
 
@@ -96,18 +96,31 @@ const getRollingDateRange = (days: number) => {
 
 export function MetricsTab({ ownerId }: MetricsTabProps) {
     const { role } = useAuth();
-    const canOpenCampaign = role === "funcionario";
-    const lastConsolidatedDate = getRollingDateRange(1).end;
+    const canOpenCampaign = role === "funcionario" || role === "admin";
+    const currentDate = getRollingDateRange(1).end;
     const [selectedPeriod, setSelectedPeriod] = useState("30");
     const [dateRange, setDateRange] = useState(() => getRollingDateRange(30));
 
     const [selectedCampaign, setSelectedCampaign] = useState<string | null>(null);
     const [managedCampaign, setManagedCampaign] = useState<MLCampaign | null>(null);
     const [campaignDialogOpen, setCampaignDialogOpen] = useState(false);
+    const [campaignDialogMode, setCampaignDialogMode] = useState<'create' | 'edit' | 'add'>('create');
+    const [selectedAdGroups, setSelectedAdGroups] = useState<Set<string>>(new Set());
+    const [transferCampaignId, setTransferCampaignId] = useState('');
+    const [savingAds, setSavingAds] = useState(false);
+    const [campaignsOpen, setCampaignsOpen] = useState(false);
+    const [selectionMode, setSelectionMode] = useState(false);
 
     useEffect(() => {
         if (!canOpenCampaign) setSelectedCampaign(null);
     }, [canOpenCampaign]);
+
+    useEffect(() => {
+        setSelectedCampaign(null);
+        setCampaignsOpen(false);
+        setSelectedAdGroups(new Set());
+        setSelectionMode(false);
+    }, [ownerId]);
 
     // Check if account is actually connected
     const { data: accountsData } = useMLAccounts();
@@ -126,7 +139,14 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
     );
     const loading = isLoading || (isFetching && !data);
 
-    const { data: ads = [], isLoading: loadingAds } = useAdsMetricsCache(
+    const { data: campaigns = [], isLoading: loadingCampaigns, refetch: refetchCampaigns } = useCampaignsCache(
+        dateRange.start,
+        dateRange.end,
+        ownerId || null,
+        campaignsOpen && canOpenCampaign && isConnected,
+    );
+
+    const { data: ads = [], isLoading: loadingAds, refetch: refetchAds } = useAdsMetricsCache(
         dateRange.start,
         dateRange.end,
         ownerId || null,
@@ -152,7 +172,6 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
 
     const getPeriodDatesLabel = (days: number) => {
         const end = new Date();
-        end.setDate(end.getDate() - 1); // Último dia consolidado (D-1)
         const start = new Date(end);
         start.setDate(start.getDate() - Math.max(days - 1, 0));
 
@@ -166,8 +185,8 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
     };
 
     const handleCustomDateChange = (type: 'start' | 'end', value: string) => {
-        if (value > lastConsolidatedDate) {
-            toast.error("Selecione no máximo o dia de ontem.");
+        if (value > currentDate) {
+            toast.error("Selecione no máximo a data de hoje.");
             return;
         }
         const newRange = { ...dateRange, [type]: value };
@@ -196,6 +215,42 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
         if (!canOpenCampaign) return;
         setSelectedCampaign(campaignId);
         // Ads will be fetched automatically by hook when campaignId changes
+    };
+
+    useEffect(() => {
+        setSelectedAdGroups(new Set());
+        setTransferCampaignId('');
+    }, [selectedCampaign, ads]);
+
+    const toggleAdGroup = (id: string) => setSelectedAdGroups(current => {
+        const next = new Set(current);
+        if (next.has(id)) next.delete(id); else next.add(id);
+        return next;
+    });
+
+    const updateSelectedAds = async (action: 'active' | 'paused' | 'remove' | 'transfer') => {
+        if (!selectedCampaign || !selectedAdGroups.size) return;
+        const targetCampaignId = action === 'transfer' ? transferCampaignId : selectedCampaign;
+        if (!targetCampaignId) return toast.error('Selecione a campanha de destino.');
+        setSavingAds(true);
+        try {
+            const body = { owner_id: ownerId, ad_groups: [...selectedAdGroups] };
+            if (action === 'remove') {
+                await apiDelete(`/api/ml/metrics/campaigns/${selectedCampaign}/ad-groups`, body);
+            } else {
+                await apiPut(`/api/ml/metrics/campaigns/${targetCampaignId}/ad-groups`, {
+                    ...body,
+                    status: action === 'paused' ? 'paused' : 'active',
+                });
+            }
+            toast.success(action === 'remove' ? 'Anúncios removidos da campanha.' : action === 'transfer' ? 'Anúncios transferidos.' : action === 'paused' ? 'Anúncios pausados.' : 'Anúncios ativados.');
+            setSelectedAdGroups(new Set());
+            await Promise.all([refetchMetrics(), refetchCampaigns(), refetchAds()]);
+        } catch (error: any) {
+            toast.error(error?.message || 'Não foi possível atualizar os anúncios.');
+        } finally {
+            setSavingAds(false);
+        }
     };
 
     const calculateTACOS = (ad: MLAd) => {
@@ -256,6 +311,26 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
     };
 
     const scaledPlan = getScaledKpis();
+
+    const summaryAcos = data ? Number(data.summary.acos ?? (
+        data.summary.total_amount > 0 ? (data.summary.cost / data.summary.total_amount) * 100 : 0
+    )) : 0;
+    const summaryTacos = data ? Number(data.summary.tacos ?? (
+        data.summary.total_amount + Number(data.summary.organic_units_amount || 0) > 0
+            ? (data.summary.cost / (data.summary.total_amount + Number(data.summary.organic_units_amount || 0))) * 100
+            : 0
+    )) : 0;
+    const thresholdDifference = (actual: number, target: number, higherIsBetter = false) => {
+        const difference = ((actual - target) / target) * 100;
+        const favorable = higherIsBetter ? difference >= 0 : difference <= 0;
+        return {
+            favorable,
+            label: `${Math.abs(difference).toFixed(1)}% ${difference >= 0 ? 'acima' : 'abaixo'}`,
+        };
+    };
+    const acosIndicator = thresholdDifference(summaryAcos, 10);
+    const tacosIndicator = thresholdDifference(summaryTacos, 5);
+    const roasIndicator = thresholdDifference(Number(data?.summary.roas || 0), 10, true);
 
     const formatCurrency = (value: number) => {
         return new Intl.NumberFormat('pt-BR', {
@@ -435,7 +510,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                                 <Input
                                     type="date"
                                     className="w-[140px]"
-                                    max={lastConsolidatedDate}
+                                    max={currentDate}
                                     value={dateRange.start}
                                     onChange={(e) => handleCustomDateChange('start', e.target.value)}
                                 />
@@ -443,7 +518,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                                 <Input
                                     type="date"
                                     className="w-[140px]"
-                                    max={lastConsolidatedDate}
+                                    max={currentDate}
                                     value={dateRange.end}
                                     onChange={(e) => handleCustomDateChange('end', e.target.value)}
                                 />
@@ -473,18 +548,16 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                     ))
                 ) : data && (
                     <>
-                        <Card className="bg-gradient-to-br from-white to-blue-50/50 border-blue-100 shadow-sm hover:shadow-md transition-all">
-                            <CardHeader className="flex flex-row items-center justify-between pb-2">
-                                <CardTitle className="text-sm font-medium text-muted-foreground">Vendas Totais (Ads)</CardTitle>
-                                <DollarSign className="h-4 w-4 text-blue-600" />
+                        <Card className="rounded-md border border-t-[3px] border-t-violet-500 bg-white shadow-sm">
+                            <CardHeader className="pb-2">
+                                <CardTitle className="text-sm font-medium text-slate-950">Vendas Totais (Ads)</CardTitle>
                             </CardHeader>
                             <CardContent>
-                                <div className="text-2xl font-bold text-blue-900">{formatCurrency(data.summary.total_amount)}</div>
-                                <div className="flex items-center mt-1 text-xs text-blue-600">
-                                    <ShoppingBag className="h-3 w-3 mr-1" />
+                                <div className="text-2xl font-bold text-slate-950">{formatCurrency(data.summary.total_amount)}</div>
+                                <div className="mt-1 text-xs text-slate-950">
                                     <span>{data.summary.units_quantity} unidades vendidas</span>
                                 </div>
-                                {scaledPlan && scaledPlan.kpis.meta_faturamento !== null && (() => {
+                                {false && scaledPlan && scaledPlan.kpis.meta_faturamento !== null && (() => {
                                     const indicator = getPlanIndicator(data.summary.total_amount, scaledPlan.kpis.meta_faturamento, 'faturamento');
                                     if (!indicator) return null;
                                     return (
@@ -521,18 +594,13 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                             </CardContent>
                         </Card>
 
-                        <Card className="bg-gradient-to-br from-white to-orange-50/50 border-orange-100 shadow-sm hover:shadow-md transition-all">
-                            <CardHeader className="flex flex-row items-center justify-between pb-2">
-                                <CardTitle className="text-sm font-medium text-muted-foreground">Investimento</CardTitle>
-                                <TrendingUp className="h-4 w-4 text-orange-600" />
+                        <Card className="rounded-md border border-t-[3px] border-t-blue-600 bg-white shadow-sm">
+                            <CardHeader className="pb-2">
+                                <CardTitle className="text-sm font-medium text-slate-950">Investimento</CardTitle>
                             </CardHeader>
                             <CardContent>
-                                <div className="text-2xl font-bold text-orange-900">{formatCurrency(data.summary.cost)}</div>
-                                <div className="flex items-center mt-1 text-xs text-orange-600">
-                                    <Target className="h-3 w-3 mr-1" />
-                                    <span>Investimento total em Product Ads</span>
-                                </div>
-                                {scaledPlan && scaledPlan.kpis.investimento_ads !== null && (() => {
+                                <div className="text-2xl font-bold text-slate-950">{formatCurrency(data.summary.cost)}</div>
+                                {false && scaledPlan && scaledPlan.kpis.investimento_ads !== null && (() => {
                                     const indicator = getPlanIndicator(data.summary.cost, scaledPlan.kpis.investimento_ads, 'cost');
                                     if (!indicator) return null;
                                     return (
@@ -569,47 +637,46 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                             </CardContent>
                         </Card>
 
-                        <Card className="bg-gradient-to-br from-white to-amber-50/50 border-amber-100 shadow-sm hover:shadow-md transition-all">
-                            <CardHeader className="flex flex-row items-center justify-between pb-2">
-                                <CardTitle className="text-sm font-medium text-muted-foreground">ACOS</CardTitle>
-                                <Target className="h-4 w-4 text-amber-600" />
+                        <Card className="rounded-md border border-t-[3px] border-t-amber-600 bg-white shadow-sm">
+                            <CardHeader className="pb-2">
+                                <CardTitle className="text-sm font-medium text-slate-950">ACOS</CardTitle>
                             </CardHeader>
                             <CardContent>
-                                <div className="text-2xl font-bold text-amber-900">
-                                    {Number(data.summary.total_amount > 0 ? (data.summary.cost / data.summary.total_amount) * 100 : 0).toFixed(2)}%
+                                <div className="flex items-center gap-2 text-2xl font-bold text-slate-900">
+                                    {summaryAcos.toFixed(2)}%
+                                    <Badge className={acosIndicator.favorable ? "bg-emerald-100 text-slate-950 hover:bg-emerald-100" : "bg-red-100 text-slate-950 hover:bg-red-100"}>
+                                        {acosIndicator.label}
+                                    </Badge>
                                 </div>
-                                <div className="mt-1 text-xs text-amber-700">Preferível abaixo de 10%</div>
                             </CardContent>
                         </Card>
 
-                        <Card className="bg-gradient-to-br from-white to-emerald-50/50 border-emerald-100 shadow-sm hover:shadow-md transition-all">
-                            <CardHeader className="flex flex-row items-center justify-between pb-2">
-                                <CardTitle className="text-sm font-medium text-muted-foreground">TACOS</CardTitle>
-                                <Target className="h-4 w-4 text-emerald-600" />
+                        <Card className="rounded-md border border-t-[3px] border-t-emerald-600 bg-white shadow-sm">
+                            <CardHeader className="pb-2">
+                                <CardTitle className="text-sm font-medium text-slate-950">TACOS</CardTitle>
                             </CardHeader>
                             <CardContent>
-                                <div className="text-2xl font-bold text-emerald-900">
-                                    {Number(data.summary.tacos ?? (
-                                        data.summary.total_amount + Number(data.summary.organic_units_amount || 0) > 0
-                                            ? (data.summary.cost / (data.summary.total_amount + Number(data.summary.organic_units_amount || 0))) * 100
-                                            : 0
-                                    )).toFixed(2)}%
+                                <div className="flex items-center gap-2 text-2xl font-bold text-slate-900">
+                                    {summaryTacos.toFixed(2)}%
+                                    <Badge className={tacosIndicator.favorable ? "bg-emerald-100 text-slate-950 hover:bg-emerald-100" : "bg-red-100 text-slate-950 hover:bg-red-100"}>
+                                        {tacosIndicator.label}
+                                    </Badge>
                                 </div>
-                                <div className="mt-1 text-xs text-emerald-700">Preferível abaixo de 5%</div>
                             </CardContent>
                         </Card>
 
-                        <Card className="bg-gradient-to-br from-white to-purple-50/50 border-purple-100 shadow-sm hover:shadow-md transition-all">
-                            <CardHeader className="flex flex-row items-center justify-between pb-2">
-                                <CardTitle className="text-sm font-medium text-muted-foreground">ROAS</CardTitle>
-                                <BarChart3 className="h-4 w-4 text-purple-600" />
+                        <Card className="rounded-md border border-t-[3px] border-t-fuchsia-500 bg-white shadow-sm">
+                            <CardHeader className="pb-2">
+                                <CardTitle className="text-sm font-medium text-slate-950">ROAS</CardTitle>
                             </CardHeader>
                             <CardContent>
-                                <div className="text-2xl font-bold text-purple-900">{Number(data.summary.roas).toFixed(2)}x</div>
-                                <div className="flex items-center mt-1 text-xs text-purple-600">
-                                    <span>Padrão da empresa: acima de 10x</span>
+                                <div className="flex items-center gap-2 text-2xl font-bold text-slate-900">
+                                    {Number(data.summary.roas).toFixed(2)}x
+                                    <Badge className={roasIndicator.favorable ? "bg-emerald-100 text-slate-950 hover:bg-emerald-100" : "bg-red-100 text-slate-950 hover:bg-red-100"}>
+                                        {roasIndicator.label}
+                                    </Badge>
                                 </div>
-                                {scaledPlan && scaledPlan.kpis.roas_desejado !== null && (() => {
+                                {false && scaledPlan && scaledPlan.kpis.roas_desejado !== null && (() => {
                                     const actualRoas = Number(data.summary.roas);
                                     const indicator = getPlanIndicator(actualRoas, scaledPlan.kpis.roas_desejado, 'roas');
                                     if (!indicator) return null;
@@ -640,16 +707,14 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                             </CardContent>
                         </Card>
 
-                        <Card className="bg-gradient-to-br from-white to-emerald-50/50 border-emerald-100 shadow-sm hover:shadow-md transition-all">
-                            <CardHeader className="flex flex-row items-center justify-between pb-2">
-                                <CardTitle className="text-sm font-medium text-muted-foreground">Alcance & Cliques</CardTitle>
-                                <Eye className="h-4 w-4 text-emerald-600" />
+                        <Card className="rounded-md border border-t-[3px] border-t-slate-300 bg-white shadow-sm">
+                            <CardHeader className="pb-2">
+                                <CardTitle className="text-sm font-medium text-slate-950">Alcance &amp; Cliques</CardTitle>
                             </CardHeader>
                             <CardContent>
-                                <div className="text-2xl font-bold text-emerald-900">{data.summary.clicks.toLocaleString()}</div>
-                                <div className="flex items-center mt-1 text-xs text-emerald-600">
-                                    <MousePointer2 className="h-3 w-3 mr-1" />
-                                    <span>{data.summary.prints.toLocaleString()} impressões (CTR {Number(data.summary.ctr).toFixed(2)}%)</span>
+                                <div className="text-2xl font-bold text-slate-950">{data.summary.clicks.toLocaleString()}</div>
+                                <div className="mt-1 text-xs text-slate-950">
+                                    {data.summary.prints.toLocaleString()} impressões (CTR {formatPercent(data.summary.ctr)})
                                 </div>
                             </CardContent>
                         </Card>
@@ -768,14 +833,20 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                         )}
                         {!loading && !loadingAds && data && (
                             <Badge variant="secondary" className="ml-2">
-                                {selectedCampaign ? ads.length : data.campaigns.length}
+                                {selectedCampaign ? ads.length : campaigns.length}
                             </Badge>
                         )}
                         {(loading || loadingAds) && <Skeleton className="h-6 w-12 ml-2 rounded-full" />}
                     </h3>
-                    {canOpenCampaign && !selectedCampaign && ownerId && ownerId !== "todos" && (
+                    {canOpenCampaign && !selectedCampaign && !campaignsOpen && ownerId && ownerId !== "todos" && (
+                        <Button type="button" variant="outline" onClick={() => setCampaignsOpen(true)}>
+                            Ver campanhas
+                        </Button>
+                    )}
+                    {canOpenCampaign && !selectedCampaign && campaignsOpen && ownerId && ownerId !== "todos" && (
                         <Button type="button" onClick={() => {
                             setManagedCampaign(null);
+                            setCampaignDialogMode('create');
                             setCampaignDialogOpen(true);
                         }}>
                             Criar campanha
@@ -783,7 +854,12 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                     )}
                 </div>
 
-                {selectedCampaign ? (
+                {!campaignsOpen ? (
+                    <div className="rounded-lg border border-dashed bg-muted/20 py-10 text-center">
+                        <Target className="mx-auto mb-3 h-7 w-7 text-muted-foreground" />
+                        <p className="text-sm text-muted-foreground">As campanhas e seus anúncios são carregados somente quando você solicitar.</p>
+                    </div>
+                ) : selectedCampaign ? (
                     <Card className="overflow-hidden border-none shadow-none bg-transparent">
                         {loadingAds ? (
                             <div className="space-y-4">
@@ -793,11 +869,38 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                             </div>
                         ) : ads.length > 0 ? (
                             <div className="rounded-xl border bg-card shadow-sm overflow-hidden">
+                                <div className="flex flex-wrap items-center gap-2 border-b bg-slate-50/80 p-3">
+                                    <Button type="button" size="sm" variant={selectionMode ? 'secondary' : 'outline'} onClick={() => {
+                                        setSelectionMode(current => !current);
+                                        setSelectedAdGroups(new Set());
+                                    }}>{selectionMode ? 'Cancelar seleção' : 'Selecionar'}</Button>
+                                    <span className="mr-auto text-sm font-medium">{selectionMode ? `${selectedAdGroups.size} selecionado(s)` : ''}</span>
+                                    <Button type="button" size="sm" variant="outline" onClick={() => {
+                                        const campaign = campaigns.find(item => String(item.id) === selectedCampaign) || null;
+                                        setManagedCampaign(campaign);
+                                        setCampaignDialogMode('add');
+                                        setCampaignDialogOpen(true);
+                                    }}>Adicionar anúncios</Button>
+                                    {selectionMode && <>
+                                    <Button type="button" size="sm" variant="outline" disabled={!selectedAdGroups.size || savingAds} onClick={() => updateSelectedAds('paused')}>Pausar</Button>
+                                    <Button type="button" size="sm" variant="outline" disabled={!selectedAdGroups.size || savingAds} onClick={() => updateSelectedAds('active')}>Ativar</Button>
+                                    <Button type="button" size="sm" variant="destructive" disabled={!selectedAdGroups.size || savingAds} onClick={() => updateSelectedAds('remove')}>Remover</Button>
+                                    <Select value={transferCampaignId} onValueChange={setTransferCampaignId}>
+                                        <SelectTrigger className="h-9 w-[220px]"><SelectValue placeholder="Campanha de destino" /></SelectTrigger>
+                                        <SelectContent>
+                                            {campaigns.filter(campaign => campaign.status.toLowerCase() === 'active' && String(campaign.id) !== selectedCampaign).map(campaign => <SelectItem key={campaign.id} value={String(campaign.id)}>{campaign.name}</SelectItem>)}
+                                        </SelectContent>
+                                    </Select>
+                                    <Button type="button" size="sm" disabled={!selectedAdGroups.size || !transferCampaignId || savingAds} onClick={() => updateSelectedAds('transfer')}>Transferir</Button>
+                                    </>}
+                                </div>
                                 <div className="overflow-x-auto scrollbar-thin scrollbar-thumb-slate-200 scrollbar-track-transparent">
-                                    <Table className="border-collapse min-w-[1200px]">
+                                    <Table className="border-collapse min-w-[1300px]">
                                         <TableHeader className="bg-slate-50/80 border-b">
                                             <TableRow className="hover:bg-transparent">
+                                                {selectionMode && <TableHead className="w-[48px] px-4"><Checkbox aria-label="Selecionar todos os anúncios" checked={ads.length > 0 && selectedAdGroups.size === ads.length} onCheckedChange={(checked) => setSelectedAdGroups(checked ? new Set(ads.map(ad => ad.ad_group_id)) : new Set())} /></TableHead>}
                                                 <TableHead className="w-[400px] text-slate-700 font-semibold border-r px-4 py-3">Produto</TableHead>
+                                                <TableHead className="w-[100px] px-4 py-3">Status</TableHead>
                                                 <TableHead className="w-[120px] text-right text-slate-700 font-semibold border-r px-4 py-3">Impressões</TableHead>
                                                 <TableHead className="w-[100px] text-right text-slate-700 font-semibold border-r px-4 py-3">ROAS</TableHead>
                                                 <TableHead className="w-[100px] text-right text-slate-700 font-semibold border-r px-4 py-3">Cliques</TableHead>
@@ -811,7 +914,8 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                                         </TableHeader>
                                         <TableBody>
                                             {ads.map((ad) => (
-                                                <TableRow key={ad.item_id} className="hover:bg-blue-50/30 transition-colors border-b last:border-0 group h-16">
+                                                <TableRow key={ad.ad_group_id} className="hover:bg-blue-50/30 transition-colors border-b last:border-0 group h-16">
+                                                    {selectionMode && <TableCell className="px-4"><Checkbox aria-label={`Selecionar ${ad.title}`} checked={selectedAdGroups.has(ad.ad_group_id)} onCheckedChange={() => toggleAdGroup(ad.ad_group_id)} /></TableCell>}
                                                     <TableCell className="py-2 border-r px-4">
                                                         <div className="flex items-center gap-3">
                                                             {ad.thumbnail && (
@@ -824,19 +928,18 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                                                                 </div>
                                                             )}
                                                             <div className="flex flex-col min-w-0">
-                                                                <span className="text-[10px] font-bold text-slate-400 mb-0.5">#{ad.item_id}</span>
-                                                                <a
+                                                                <span className="text-[10px] font-bold text-slate-400 mb-0.5">#{ad.ad_group_external_id}</span>
+                                                                {ad.permalink ? <a
                                                                     href={ad.permalink}
                                                                     target="_blank"
                                                                     rel="noopener noreferrer"
                                                                     className="text-[13px] font-semibold text-slate-700 hover:text-blue-600 transition-colors leading-tight"
                                                                     title={ad.title}
-                                                                >
-                                                                    {ad.title}
-                                                                </a>
+                                                                >{ad.title}</a> : <span className="text-[13px] font-semibold text-slate-700 leading-tight">{ad.title}</span>}
                                                             </div>
                                                         </div>
                                                     </TableCell>
+                                                    <TableCell className="px-4"><Badge variant={ad.status.toLowerCase() === 'active' ? 'default' : 'secondary'}>{ad.status.toLowerCase() === 'active' ? 'Ativo' : 'Pausado'}</Badge></TableCell>
                                                     <TableCell className="text-right border-r px-4 text-slate-600 font-medium whitespace-nowrap">
                                                         {ad.metrics.prints.toLocaleString()}
                                                     </TableCell>
@@ -882,7 +985,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                     </Card>
                 ) : (
                     <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-                        {loading ? (
+                        {loadingCampaigns ? (
                             Array.from({ length: 6 }).map((_, i) => (
                                 <Card key={i} className="overflow-hidden">
                                     <div className="h-1 bg-muted" />
@@ -909,8 +1012,8 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                                     </CardContent>
                                 </Card>
                             ))
-                        ) : data && data.campaigns.length > 0 ? (
-                            data.campaigns.map((campaign) => (
+                        ) : campaigns.length > 0 ? (
+                            campaigns.map((campaign) => (
                                 <Card
                                     key={campaign.id}
                                     className="overflow-hidden transition-all hover:shadow-md hover:border-primary/40"
@@ -965,6 +1068,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                                                         onClick={(event) => {
                                                             event.stopPropagation();
                                                             setManagedCampaign(campaign);
+                                                            setCampaignDialogMode('edit');
                                                             setCampaignDialogOpen(true);
                                                         }}
                                                     >
@@ -998,9 +1102,10 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                 <CampaignActionsDialog
                     ownerId={ownerId}
                     campaign={managedCampaign}
+                    mode={campaignDialogMode}
                     open={campaignDialogOpen}
                     onOpenChange={setCampaignDialogOpen}
-                    onSuccess={() => void refetchMetrics()}
+                    onSuccess={() => void Promise.all([refetchMetrics(), refetchCampaigns(), refetchAds()])}
                 />
             )}
         </div>

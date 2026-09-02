@@ -103,14 +103,13 @@ export class MetricsDailySnapshotService {
             .eq('owner_id', ownerId)
             .gte('metric_date', dateFrom).lte('metric_date', dateTo).order('metric_date');
         if (error) throw error;
-        const completedDates = new Set((data || [])
-            .filter(row => row.status === 'completed' && !(Array.isArray(row.warnings) && row.warnings
-                .some((warning: any) => warning?.code === 'ORDERS_UNAVAILABLE')))
+        const completedRows = (data || []).filter(row => row.status === 'completed' && row.result);
+        const completedDates = new Set(completedRows
             .map(row => String(row.metric_date)));
         const missingDates = this.inclusiveDates(dateFrom, dateTo).filter(date => !completedDates.has(date));
         if (missingDates.length) {
-            // A primeira carga reutiliza a consulta agregada do intervalo. O
-            // resultado persistido evita repetir Orders/Billing para cada dia.
+            // Reuse a completed aggregate refresh when one already covers the
+            // exact range. Legacy Orders warnings do not invalidate Product Ads.
             const { data: cachedRanges, error: cachedRangeError } = await supabase
                 .from('ml_metrics_refresh_jobs')
                 .select('result')
@@ -125,15 +124,19 @@ export class MetricsDailySnapshotService {
 
             const cached = (cachedRanges || [])
                 .map(row => row.result as MLMetricsData)
-                .find(result => result && !(result.warnings || [])
-                    .some(warning => warning.code === 'ORDERS_UNAVAILABLE'));
+                .find(Boolean);
             if (cached) return cached;
 
-            throw Object.assign(new Error('O histórico deste período está sendo preparado.'), {
-                status: 409, code: 'METRICS_HISTORY_PREPARING', missingDates,
-            });
+            // Do not hide an otherwise useful range because one or more dates
+            // are still being consolidated. The controller schedules the exact
+            // aggregate backfill and the UI receives the available snapshots.
+            if (!completedRows.length) {
+                throw Object.assign(new Error('O histórico deste período está sendo preparado.'), {
+                    status: 409, code: 'METRICS_HISTORY_PREPARING', missingDates,
+                });
+            }
         }
-        const snapshots = (data || []).filter(row => row.status === 'completed')
+        const snapshots = completedRows
             .map(row => row.result as MLMetricsData).filter(Boolean);
         if (!snapshots.length) throw Object.assign(new Error('Ainda não há métricas consolidadas para este período.'), { status: 404 });
 
@@ -169,8 +172,9 @@ export class MetricsDailySnapshotService {
                 sale_fees: csum('sale_fees'), shipping_costs: csum('shipping_costs'), ads_cost: csum('ads_cost'),
                 marketplace_costs: csum('marketplace_costs'), net_receivable: csum('net_receivable'), warnings,
             },
-            partial: snapshots.some(item => item.partial),
+            partial: missingDates.length > 0 || snapshots.some(item => item.partial),
             warnings,
+            missing_dates: missingDates.length ? missingDates : undefined,
         };
     }
 

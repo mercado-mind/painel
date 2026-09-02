@@ -25,6 +25,7 @@ export interface MLAdsMetrics {
     units_quantity: number;
     roas: number;
     cvr: number;
+    acos?: number;
     organic_units_amount?: number;
     tacos?: number;
 }
@@ -34,12 +35,17 @@ export interface MLCampaign {
     name: string;
     status: string;
     budget: number;
+    roas_target?: number;
+    strategy?: string;
+    automatic_budget?: boolean;
     metrics: MLAdsMetrics;
 }
 
 export interface MLAd {
     id: string;
+    ad_group_id: string;
     item_id: string;
+    ad_group_external_id: string;
     campaign_id: string;
     title: string;
     status: string;
@@ -97,6 +103,7 @@ export interface MLMetricsData {
     commerce_summary: MLCommerceSummary;
     partial: boolean;
     warnings: MLMetricsWarning[];
+    missing_dates?: string[];
 }
 
 export class MLMetricsService {
@@ -129,23 +136,17 @@ export class MLMetricsService {
             const { advertiser_id, site_id } = advertiser;
             const siteIdLower = site_id.toLowerCase();
 
-            // 2. Get Campaigns, daily Ads data and account-wide metrics in parallel
-            const [campaignsData, dailyData] = await Promise.all([
-                this.getCampaignsData(accessToken, siteIdLower, advertiser_id, dateFrom, dateTo),
-                this.getDailyData(accessToken, siteIdLower, advertiser_id, dateFrom, dateTo)
-            ]);
-
-            // Keep paused campaigns visible so employees can reactivate them.
-            const campaigns = campaignsData.results || [];
-
-            console.log(`[MLMetricsService] Found ${campaigns.length} campaigns`);
-
-            const summary = campaignsData.metrics_summary || this.getEmptyMetrics();
+            // A single Product Ads response supplies the summarized cards and
+            // the DAILY series. Campaigns and ads are loaded only on demand.
+            const overview = await this.getOverviewData(
+                accessToken, siteIdLower, advertiser_id, dateFrom, dateTo,
+            );
+            const summary = this.normalizeSummary(overview.metrics_summary);
 
             return {
                 summary,
-                campaigns,
-                daily_data: dailyData,
+                campaigns: [],
+                daily_data: overview.results || [],
                 commerce_summary: this.getEmptyCommerceSummary(),
                 partial: false,
                 warnings: []
@@ -153,21 +154,24 @@ export class MLMetricsService {
 
         } catch (error: any) {
             console.error("Error in getMetrics:", error.response?.data || error.message);
-            const warnings: MLMetricsWarning[] = [{
-                    code: 'ADS_METRICS_UNAVAILABLE',
-                    scope: 'advertising',
-                    message: 'As métricas de publicidade estão temporariamente indisponíveis.',
-                    fallback_used: 'empty_advertising_metrics'
-                }];
-            return {
-                summary: this.getEmptyMetrics(),
-                campaigns: [],
-                daily_data: [],
-                commerce_summary: this.getEmptyCommerceSummary(),
-                partial: true,
-                warnings
-            };
+            throw Object.assign(new Error(
+                error?.response?.data?.message || 'As métricas de publicidade estão temporariamente indisponíveis.',
+            ), { status: error?.response?.status || 502 });
         }
+    }
+
+    private static normalizeSummary(value: Partial<MLAdsMetrics> | undefined): MLAdsMetrics {
+        const summary = { ...this.getEmptyMetrics(), ...(value || {}) } as MLAdsMetrics;
+        const clicks = Number(summary.clicks || 0);
+        const prints = Number(summary.prints || 0);
+        const cost = Number(summary.cost || 0);
+        const revenue = Number(summary.total_amount || 0);
+        summary.cpc = clicks > 0 ? cost / clicks : 0;
+        summary.ctr = prints > 0 ? (clicks / prints) * 100 : 0;
+        summary.acos = Number(summary.acos || (revenue > 0 ? (cost / revenue) * 100 : 0));
+        summary.roas = Number(summary.roas || (cost > 0 ? revenue / cost : 0));
+        summary.tacos = Number(summary.tacos || 0);
+        return summary;
     }
 
     static async getAdsMetricsExtended(accessToken: string, dateFrom: string, dateTo: string, campaignId?: string): Promise<MLAd[]> {
@@ -177,8 +181,17 @@ export class MLMetricsService {
         return this.getAdsMetrics(accessToken, siteIdLower, advertiser.advertiser_id, dateFrom, dateTo, campaignId);
     }
 
+    static async getCampaigns(accessToken: string, dateFrom: string, dateTo: string): Promise<MLCampaign[]> {
+        const advertiser = await this.getAdvertiserInfo(accessToken);
+        if (!advertiser) return [];
+        const response = await this.getCampaignsData(
+            accessToken, advertiser.site_id.toLowerCase(), advertiser.advertiser_id, dateFrom, dateTo,
+        );
+        return response.results || [];
+    }
+
     static async getAdsMetrics(accessToken: string, siteId: string, advertiserId: string, dateFrom: string, dateTo: string, campaignId?: string): Promise<MLAd[]> {
-        const metrics = "CLICKS,PRINTS,COST,CPC,CTR,DIRECT_AMOUNT,INDIRECT_AMOUNT,TOTAL_AMOUNT,DIRECT_UNITS_QUANTITY,INDIRECT_UNITS_QUANTITY,UNITS_QUANTITY,DIRECT_ITEMS_QUANTITY,INDIRECT_ITEMS_QUANTITY,ADVERTISING_ITEMS_QUANTITY,ORGANIC_UNITS_QUANTITY,ORGANIC_UNITS_AMOUNT,ORGANIC_ITEMS_QUANTITY,ACOS,TACOS,SOV,CVR,ROAS";
+        const metrics = "CLICKS,PRINTS,COST,TOTAL_AMOUNT,UNITS_QUANTITY,ACOS,TACOS,ROAS";
         const normalizedSiteId = siteId.toUpperCase();
         const url = `${this.BASE_URL}/advertising/${normalizedSiteId}/advertisers/${advertiserId}/product_ads/ad_groups/search`;
         const limit = 800;
@@ -211,30 +224,34 @@ export class MLMetricsService {
                 allAds.push(...results);
                 total = Number(response.data?.paging?.total ?? results.length);
                 offset += results.length;
-                if (results.length === 0 || results.length < limit) break;
+                if (results.length === 0) break;
             }
 
             const targetCampaignId = campaignId?.toString();
             const filteredAds = allAds.filter((ad: any) =>
                 (!targetCampaignId || ad.campaign_id?.toString() === targetCampaignId) &&
-                String(ad.status || '').toUpperCase() === 'ACTIVE'
+                (targetCampaignId
+                    ? ['ACTIVE', 'PAUSED'].includes(String(ad.status || '').toUpperCase())
+                    : String(ad.status || '').toUpperCase() === 'ACTIVE')
             );
 
             console.log(`[MLMetricsService] ad_groups/search returned ${filteredAds.length} active ads for campaign ${campaignId || 'all'}`);
 
             return filteredAds.map((ad: any) => {
-                const rawId = String(ad.id ?? ad.ad_group_external_id ?? '');
-                const itemId = rawId.toUpperCase().startsWith(normalizedSiteId)
-                    ? rawId
-                    : `${normalizedSiteId}${rawId}`;
+                const adGroupId = String(ad.id ?? '');
+                const itemId = String(ad.item_id || ad.ad_group_external_id || ad.user_product_id || adGroupId);
 
                 return {
                     ...ad,
-                    id: rawId,
+                    id: adGroupId,
+                    ad_group_id: adGroupId,
                     item_id: itemId,
+                    ad_group_external_id: String(ad.ad_group_external_id || itemId),
                     campaign_id: String(ad.campaign_id ?? ''),
                     status: String(ad.status || '').toUpperCase(),
-                    permalink: ad.permalink || `https://produto.mercadolivre.com.br/${normalizedSiteId}-${rawId.replace(/^ML[A-Z]/i, '')}`,
+                    permalink: ad.permalink || (itemId.toUpperCase().startsWith(normalizedSiteId)
+                        ? `https://produto.mercadolivre.com.br/${normalizedSiteId}-${itemId.replace(/^ML[A-Z]/i, '')}`
+                        : ''),
                     metrics: ad.metrics || this.getEmptyMetrics()
                 } as MLAd;
             });
@@ -1076,7 +1093,7 @@ export class MLMetricsService {
     }
 
     private static async getCampaignsData(accessToken: string, siteId: string, advertiserId: string, dateFrom: string, dateTo: string) {
-        const metrics = "clicks,prints,ctr,cost,cpc,acos,tacos,organic_units_quantity,organic_units_amount,organic_items_quantity,direct_items_quantity,indirect_items_quantity,advertising_items_quantity,cvr,roas,sov,direct_units_quantity,indirect_units_quantity,units_quantity,direct_amount,indirect_amount,total_amount";
+        const metrics = "clicks,prints,cost,total_amount,units_quantity,acos,tacos,roas";
         const url = `${this.BASE_URL}/advertising/${siteId}/advertisers/${advertiserId}/product_ads/campaigns/search`;
 
         console.log(`[MLMetricsService] Requesting campaigns search: ${url} for ${dateFrom} - ${dateTo}`);
@@ -1100,8 +1117,8 @@ export class MLMetricsService {
         return response.data;
     }
 
-    private static async getDailyData(accessToken: string, siteId: string, advertiserId: string, dateFrom: string, dateTo: string) {
-        const metrics = "clicks,prints,ctr,cost,cpc,acos,tacos,organic_units_quantity,organic_units_amount,organic_items_quantity,direct_items_quantity,indirect_items_quantity,advertising_items_quantity,cvr,roas,sov,direct_units_quantity,indirect_units_quantity,units_quantity,direct_amount,indirect_amount,total_amount";
+    private static async getOverviewData(accessToken: string, siteId: string, advertiserId: string, dateFrom: string, dateTo: string) {
+        const metrics = "clicks,prints,cost,total_amount,units_quantity,acos,tacos,roas";
         const url = `${this.BASE_URL}/advertising/${siteId}/advertisers/${advertiserId}/product_ads/campaigns/search`;
 
         const response = await this.mlGet(url, {
@@ -1116,11 +1133,12 @@ export class MLMetricsService {
                 date_from: dateFrom,
                 date_to: dateTo,
                 metrics: metrics,
-                aggregation_type: 'DAILY'
+                aggregation_type: 'DAILY',
+                metrics_summary: true,
             }
         });
 
-        return response.data.results || [];
+        return response.data;
     }
 
     private static getEmptyMetrics(): MLAdsMetrics {

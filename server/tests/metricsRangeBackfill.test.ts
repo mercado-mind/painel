@@ -12,8 +12,15 @@ test('missing snapshot ranges use one aggregate refresh job instead of one job p
     assert.match(controllerSource, /MetricsRefreshJobService\.enqueue/);
 });
 
-test('an aggregate result with unavailable orders is not accepted as cached history', () => {
-    assert.match(snapshotSource, /warning\.code === 'ORDERS_UNAVAILABLE'/);
-    assert.match(snapshotSource, /warning\?\.code === 'ORDERS_UNAVAILABLE'/);
-    assert.match(refreshSource, /ML_ORDERS_INCOMPLETE/);
+test('legacy order warnings do not invalidate Product Ads history', () => {
+    assert.doesNotMatch(snapshotSource, /warning\.code === 'ORDERS_UNAVAILABLE'/);
+    assert.doesNotMatch(snapshotSource, /warning\?\.code === 'ORDERS_UNAVAILABLE'/);
+    assert.doesNotMatch(refreshSource, /ML_ORDERS_INCOMPLETE/);
+});
+
+test('interactive metrics bypass snapshots and use a protected one-hour direct cache', () => {
+    assert.match(controllerSource, /distributedSingleFlight/);
+    assert.match(controllerSource, /ml-metrics:overview/);
+    assert.match(controllerSource, /resultTtlSeconds: 3600/);
+    assert.doesNotMatch(controllerSource, /MetricsDailySnapshotService\.readRange/);
 });
