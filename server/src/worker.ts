@@ -10,7 +10,11 @@ import { logSystemEvent } from "./utils/logger";
 import { METRICS_REFRESH_QUEUE } from "./queues/metricsQueue";
 import { MetricsRefreshJobService } from "./services/metricsRefreshJobService";
 import { flushObservability, installAxiosObservability } from "./utils/observability";
-import { METRICS_DAILY_QUEUE, getMetricsDailyQueue } from "./queues/metricsDailyQueue";
+import {
+    METRICS_BACKFILL_QUEUE,
+    METRICS_DAILY_QUEUE,
+    getMetricsDailyQueue,
+} from "./queues/metricsDailyQueue";
 import { MetricsDailyJob, MetricsDailySnapshotService } from "./services/metricsDailySnapshotService";
 import { MLHealthRefreshService } from "./services/mlHealthRefreshService";
 import { runWithObservabilityContext } from "./utils/observability";
@@ -95,7 +99,7 @@ async function runMetricsExclusive<T>(work: () => Promise<T>): Promise<T> {
 }
 
 async function runWorker() {
-    const workerType = process.env.WORKER_TYPE || "all"; // "metrics", "metrics-daily", "health", "listings", "background", "pricing", "robot", "all"
+    const workerType = process.env.WORKER_TYPE || "all"; // "metrics", "metrics-daily", "metrics-backfill", "health", "listings", "background", "pricing", "robot", "all"
     const isRobotDailyRun = Boolean(process.env.ROBOT_RUN_SOURCE) && (workerType === "robot" || workerType === "all");
     console.log(`[WORKER] Iniciando sistema de filas (Modo: ${workerType})...`);
     console.log(`[WORKER] Namespace das filas: ${QUEUE_NAMESPACE}`);
@@ -106,6 +110,7 @@ async function runWorker() {
     let pricingImportWorker: Worker | undefined;
     let metricsWorker: Worker | undefined;
     let metricsDailyWorker: Worker | undefined;
+    let metricsBackfillWorker: Worker | undefined;
     let healthWorker: Worker | undefined;
     let listingSyncWorker: Worker | undefined;
 
@@ -150,6 +155,24 @@ async function runWorker() {
         console.log(workerType === "metrics"
             ? "[WORKER] Fila persistente de SNAPSHOTS METRICS ativa."
             : "[WORKER] Fila efêmera de METRICS DIÁRIO ativa.");
+    }
+
+    if (workerType === "metrics" || workerType === "metrics-backfill" || workerType === "background") {
+        if (workerType === "metrics-backfill") installAxiosObservability();
+        metricsBackfillWorker = manageWorker(new Worker(METRICS_BACKFILL_QUEUE, async (job: any) => {
+            console.log(`[WORKER] Processando backfill Metrics: ${job.data.ownerId} / ${job.data.metricDate}`);
+            await runMetricsExclusive(() => MetricsDailySnapshotService.process(job.data as MetricsDailyJob, 'worker:metrics-backfill'));
+        }, { connection: redisConnection, concurrency: 1 }));
+
+        metricsBackfillWorker.on("failed", async (job: any, err: any) => {
+            console.error(`[WORKER] Falha no backfill Metrics ${job?.id}:`, err.message);
+            const attempts = Number(job?.opts?.attempts || 1);
+            if (job && job.attemptsMade >= attempts) {
+                await MetricsDailySnapshotService.markFailed(job.data, err.message)
+                    .catch((persistError: any) => console.error("[WORKER] Falha ao persistir erro de backfill:", persistError.message));
+            }
+        });
+        console.log("[WORKER] Fila persistente de BACKFILL METRICS ativa.");
     }
 
     if (workerType === "robot" || workerType === "all") {
@@ -260,7 +283,7 @@ async function runWorker() {
 
     // O Railway deve permanecer aguardando novos jobs; o encerramento por
     // ociosidade abaixo continua exclusivo dos workers efêmeros já existentes.
-    if (metricsWorker || workerType === 'health' || workerType === 'listings' || workerType === 'background') return;
+    if (metricsWorker || metricsBackfillWorker || workerType === 'health' || workerType === 'listings' || workerType === 'background') return;
 
     let idleTimeout: NodeJS.Timeout;
     const heartbeatInterval = isRobotDailyRun

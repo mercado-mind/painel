@@ -2,7 +2,7 @@ import { supabase } from '../config/supabase';
 import { executeOperation } from '../ml/orchestrator/operationExecutor';
 import { MLAdsMetrics, MLCampaign, MLMetricsData, MLMetricsService, MLMetricsWarning } from './mlMetricsService';
 import { MLTokenService } from './mlTokenService';
-import { getMetricsDailyQueue } from '../queues/metricsDailyQueue';
+import { getMetricsBackfillQueue, getMetricsDailyQueue } from '../queues/metricsDailyQueue';
 import { runWithObservabilityContext } from '../utils/observability';
 import { MetricsDailyJob, metricsDailyOperationId } from '../ml/jobs/metricsDailyJob';
 import { previousLocalDate } from './metricsDailyRunService';
@@ -20,7 +20,12 @@ export class MetricsDailySnapshotService {
         return dates;
     }
 
-    static async enqueueOwnerDate(ownerId: string, metricDate: string, priority = 10): Promise<boolean> {
+    static async enqueueOwnerDate(
+        ownerId: string,
+        metricDate: string,
+        priority = 10,
+        queueType: 'daily' | 'backfill' = 'backfill',
+    ): Promise<boolean> {
         const { data: existing, error: existingError } = await supabase.from('ml_metrics_daily_snapshots')
             .select('status').eq('owner_id', ownerId).eq('metric_date', metricDate).maybeSingle();
         if (existingError) throw existingError;
@@ -32,7 +37,7 @@ export class MetricsDailySnapshotService {
         }, { onConflict: 'owner_id,metric_date', ignoreDuplicates: true });
         if (upsertError) throw upsertError;
 
-        const queue = getMetricsDailyQueue();
+        const queue = queueType === 'daily' ? getMetricsDailyQueue() : getMetricsBackfillQueue();
         const jobId = `metrics-daily-${ownerId}-${metricDate}`;
         const previousJob = await queue.getJob(jobId);
         if (previousJob && (await previousJob.getState()) === 'failed') await previousJob.remove();
@@ -153,12 +158,12 @@ export class MetricsDailySnapshotService {
         for (const ownerId of ownerIds) {
             if (!active.has(ownerId)) continue;
             // D-1 agendado tem precedência sobre backfills solicitados pela tela.
-            if (await this.enqueueOwnerDate(ownerId, metricDate, 1)) count++;
+            if (await this.enqueueOwnerDate(ownerId, metricDate, 1, 'daily')) count++;
         }
         return count;
     }
 
-    static async process(job: MetricsDailyJob): Promise<void> {
+    static async process(job: MetricsDailyJob, sourceRoute = 'worker:metrics-daily'): Promise<void> {
         const { data: current, error } = await supabase.from('ml_metrics_daily_snapshots')
             .select('id,status,attempts').eq('owner_id', job.ownerId).eq('metric_date', job.metricDate).single();
         if (error) throw error;
@@ -172,7 +177,7 @@ export class MetricsDailySnapshotService {
 
         const result = await runWithObservabilityContext({
             request_id: `metrics-daily:${job.ownerId}:${job.metricDate}`, user_id: job.ownerId,
-            owner_id: job.ownerId, route: 'worker:metrics-daily', method: 'JOB',
+            owner_id: job.ownerId, route: sourceRoute, method: 'JOB',
         }, async () => {
             const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken(job.ownerId, job.ownerId);
             const operationId = metricsDailyOperationId(job.ownerId, job.metricDate);

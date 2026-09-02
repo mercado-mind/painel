@@ -646,7 +646,12 @@ export class MLMetricsService {
         let successfulBatches = 0;
         let resumedBatches = 0;
         const context = getObservabilityContext();
-        const jobId = context?.route === 'worker:metrics-refresh'
+        const checkpointRoutes = new Set([
+            'worker:metrics-refresh',
+            'worker:metrics-daily',
+            'worker:metrics-backfill',
+        ]);
+        const jobId = context?.operation_id && checkpointRoutes.has(String(context.route))
             ? context.operation_id
             : undefined;
         const completedBatches = jobId

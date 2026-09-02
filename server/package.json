@@ -18,7 +18,7 @@
         "dispatcher": "tsx src/dispatcher.ts",
         "metrics:daily:dispatcher": "tsx src/metricsDailyDispatcher.ts",
         "build": "tsc",
-        "test:operations": "tsx --test tests/operationCatalog.test.ts tests/operationReport.test.ts tests/gatewayPolicy.test.ts tests/gatewayCoverage.test.ts tests/orchestrator.test.ts tests/metricsDailyJob.test.ts tests/queueNames.test.ts tests/listingSyncCleanup.test.ts",
+        "test:operations": "tsx --test tests/operationCatalog.test.ts tests/operationReport.test.ts tests/gatewayPolicy.test.ts tests/gatewayCoverage.test.ts tests/orchestrator.test.ts tests/metricsDailyJob.test.ts tests/queueNames.test.ts tests/listingSyncCleanup.test.ts tests/metricsQueueIsolation.test.ts",
         "test:gateway:integration": "tsx --test tests/gatewayIntegration.test.ts",
         "test:gateway:live": "tsx src/gatewayLiveProbe.ts"
     },

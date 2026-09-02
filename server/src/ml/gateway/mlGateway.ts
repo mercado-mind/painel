@@ -193,11 +193,11 @@ export class MLGateway {
     }
 
     private static async scheduleBilling<T>(work: (decision: MLGatewayDecision) => Promise<T>): Promise<T> {
-        const minIntervalMs = positiveInteger(process.env.ML_BILLING_MIN_INTERVAL_MS, 15_000);
+        const minIntervalMs = positiveInteger(process.env.ML_BILLING_MIN_INTERVAL_MS, 20_000);
         // Um job durável precisa aguardar o próximo lote e eventuais cooldowns,
         // sem abandonar a cobertura financeira depois do primeiro batch.
         const maxWaitMs = Math.max(
-            positiveInteger(process.env.ML_BILLING_MAX_WAIT_MS, 70_000),
+            positiveInteger(process.env.ML_BILLING_MAX_WAIT_MS, 180_000),
             minIntervalMs + 5_000,
         );
         const startedAt = Date.now();
