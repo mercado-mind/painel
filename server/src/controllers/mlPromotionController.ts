@@ -69,7 +69,7 @@ export class MLPromotionController {
     async transferItems(req: AuthenticatedRequest, res: Response) {
         try {
             const userId = req.user?.id;
-            const { ownerId, sourceId, sourceType, targetId, targetType } = req.body;
+            const { ownerId, sourceId, sourceType, targetId, targetType, prices } = req.body;
             const role = req.user?.role;
 
             if (!userId || !ownerId || !sourceId || !targetId) {
@@ -87,7 +87,8 @@ export class MLPromotionController {
                 sourceId,
                 sourceType,
                 targetId,
-                targetType
+                targetType,
+                prices
             );
 
             return res.json(report);

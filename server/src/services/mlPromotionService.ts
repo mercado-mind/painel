@@ -85,7 +85,7 @@ export class MLPromotionService {
     /**
      * Transfere itens de uma campanha para outra mantendo o preço.
      */
-    static async transferPromotionItems(userId: string, ownerId: string, sourceId: string, sourceType: string, targetId: string, targetType: string) {
+    static async transferPromotionItems(userId: string, ownerId: string, sourceId: string, sourceType: string, targetId: string, targetType: string, priceOverrides: Record<string, unknown> = {}) {
         const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
 
         console.log(`[MLPromotionService] 🚚 Iniciando transferência: ${sourceId} -> ${targetId}`);
@@ -103,6 +103,7 @@ export class MLPromotionService {
 
         // 2. Processa cada item
         for (const item of itemsToTransfer) {
+            let stage = 'validar elegibilidade no destino';
             try {
                 const targetLookup = await MLApiClient.get(
                     `/seller-promotions/promotions/${targetId}/items?promotion_type=${targetType}&item_id=${item.id}&app_version=v2`,
@@ -116,7 +117,7 @@ export class MLPromotionService {
                     throw new Error('O anúncio já participa ou está programado na campanha de destino.');
                 }
                 // Preço a ser mantido
-                const priceToKeep = item.price || item.new_price;
+                const priceToKeep = Number(priceOverrides?.[String(item.id)] ?? item.price ?? item.new_price);
 
                 if (!priceToKeep) {
                     results.push({
@@ -125,6 +126,13 @@ export class MLPromotionService {
                         message: "Item sem preço promocional definido na origem."
                     });
                     continue;
+                }
+
+                if (['DEAL', 'SELLER_CAMPAIGN'].includes(targetType)) {
+                    const minimum = Number(targetCandidate.min_discounted_price || 0);
+                    const maximum = Number(targetCandidate.max_discounted_price || 0);
+                    if (minimum > 0 && priceToKeep < minimum) throw new Error(`O preço mínimo permitido no destino é ${minimum}.`);
+                    if (maximum > 0 && priceToKeep > maximum) throw new Error(`O preço máximo permitido no destino é ${maximum}.`);
                 }
 
                 console.log(`[MLPromotionService] 🚀 Processando ${item.id} (Preço: ${priceToKeep})`);
@@ -140,6 +148,7 @@ export class MLPromotionService {
                     payload.deal_price = priceToKeep;
                 }
 
+                stage = 'adicionar anúncio à campanha de destino';
                 await MLApiClient.post(
                     `/seller-promotions/items/${item.id}?app_version=v2`,
                     payload,
@@ -148,6 +157,7 @@ export class MLPromotionService {
                     }
                 );
 
+                stage = 'confirmar participação na campanha de destino';
                 let confirmed: any = null;
                 for (let attempt = 0; attempt < 3; attempt += 1) {
                     const verification = await MLApiClient.get(
@@ -170,13 +180,21 @@ export class MLPromotionService {
 
             } catch (error: any) {
                 const errorData = error.response?.data;
-                const errorMessage = errorData?.message || error.message;
+                const causes = Array.isArray(errorData?.cause)
+                    ? errorData.cause.map((cause: any) => cause?.error_message || cause?.message || cause?.error_code).filter(Boolean)
+                    : [];
+                const providerCode = errorData?.error || errorData?.code || errorData?.cause?.[0]?.error_code;
+                const providerMessage = causes.join(' | ') || errorData?.message || error.message || 'Erro não informado pelo Mercado Livre.';
+                const errorMessage = `Falha ao ${stage}: ${providerMessage}`;
 
                 console.error(`[MLPromotionService] ❌ Erro ao transferir ${item.id}:`, errorMessage);
 
                 results.push({
                     item_id: item.id,
                     success: false,
+                    stage,
+                    status: error.response?.status || null,
+                    code: providerCode || null,
                     message: errorMessage
                 });
             }

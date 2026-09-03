@@ -78,6 +78,7 @@ export default function PromotionsCenter() {
     const [isTransferring, setIsTransferring] = useState(false);
     const [transferProgress, setTransferProgress] = useState(0);
     const [transferStep, setTransferStep] = useState<'selection' | 'processing'>('selection');
+    const [transferPrices, setTransferPrices] = useState<Record<string, string>>({});
 
     // Busca de Itens para Prévia da Transferência
     const {
@@ -232,7 +233,11 @@ export default function PromotionsCenter() {
                 sourceId: source.id,
                 sourceType: source.type,
                 targetId: target.id,
-                targetType: target.type
+                targetType: target.type,
+                prices: Object.fromEntries(activePreviewItems.map((item: PromotionItem) => [
+                    item.id,
+                    Number(transferPrices[item.id] ?? item.price ?? item.new_price ?? 0),
+                ]))
             });
 
             if (response.results) {
@@ -529,6 +534,7 @@ export default function PromotionsCenter() {
                             setSourcePromoId("");
                             setTargetPromoId("");
                             setTransferLog([]);
+                            setTransferPrices({});
                         }
                     }
                 }}
@@ -553,7 +559,7 @@ export default function PromotionsCenter() {
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
                                     <div className="space-y-3">
                                         <label className="text-xs font-black uppercase text-slate-400 tracking-widest">Campanha de Origem</label>
-                                        <Select value={sourcePromoId} onValueChange={setSourcePromoId} disabled={isTransferring}>
+                                        <Select value={sourcePromoId} onValueChange={(value) => { setSourcePromoId(value); setTransferPrices({}); }} disabled={isTransferring}>
                                             <SelectTrigger className="h-12 bg-white border-slate-200">
                                                 <SelectValue placeholder="Selecione a origem..." />
                                             </SelectTrigger>
@@ -620,7 +626,7 @@ export default function PromotionsCenter() {
                                                     </TableHeader>
                                                     <TableBody>
                                                         {activePreviewItems.map((item: any) => {
-                                                            const price = item.price || item.new_price;
+                                                            const price = Number(transferPrices[item.id] ?? item.price ?? item.new_price ?? 0);
                                                             const discount = price ? ((item.original_price - price) / item.original_price) * 100 : 0;
                                                             return (
                                                                 <TableRow key={item.id} className="hover:bg-slate-50/50">
@@ -628,8 +634,17 @@ export default function PromotionsCenter() {
                                                                     <TableCell className="py-2 text-right text-slate-400 line-through text-[11px]">
                                                                         {formatCurrency(item.original_price)}
                                                                     </TableCell>
-                                                                    <TableCell className="py-2 text-right font-black text-blue-600 text-xs">
-                                                                        {formatCurrency(price)}
+                                                                    <TableCell className="py-2 text-right">
+                                                                        <Input
+                                                                            type="number"
+                                                                            min="0.01"
+                                                                            step="0.01"
+                                                                            className="ml-auto h-8 w-32 text-right text-xs font-bold"
+                                                                            value={transferPrices[item.id] ?? String(price || '')}
+                                                                            disabled={!['DEAL', 'SELLER_CAMPAIGN'].includes(String(targetPromo?.type || ''))}
+                                                                            title={['DEAL', 'SELLER_CAMPAIGN'].includes(String(targetPromo?.type || '')) ? 'Valor enviado à campanha de destino' : 'O valor desta modalidade é definido pelo Mercado Livre'}
+                                                                            onChange={event => setTransferPrices(current => ({ ...current, [item.id]: event.target.value }))}
+                                                                        />
                                                                     </TableCell>
                                                                     <TableCell className="py-2 text-center">
                                                                         <Badge className="bg-emerald-50 text-emerald-700 border-none text-[10px] font-black">
@@ -703,9 +718,12 @@ export default function PromotionsCenter() {
                                                                 )}
                                                             </TableCell>
                                                             <TableCell className="py-3 pr-6 text-right">
-                                                                <span className="text-[11px] font-bold text-slate-500 italic">
-                                                                    {log.message}
-                                                                </span>
+                                                                <div className="flex flex-col items-end gap-0.5">
+                                                                    <span className="text-[11px] font-bold text-slate-600">{log.message}</span>
+                                                                    {!log.success && (log.status || log.code) && <span className="text-[10px] text-slate-400">
+                                                                        {[log.status && `HTTP ${log.status}`, log.code].filter(Boolean).join(' • ')}
+                                                                    </span>}
+                                                                </div>
                                                             </TableCell>
                                                         </TableRow>
                                                     ))
@@ -725,6 +743,7 @@ export default function PromotionsCenter() {
                                 setIsTransferModalOpen(false);
                                 setTransferStep('selection');
                                 setTransferLog([]);
+                                setTransferPrices({});
                                 setSourcePromoId("");
                                 setTargetPromoId("");
                             }}
