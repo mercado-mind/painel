@@ -162,21 +162,10 @@ export class MLPromotionService {
                 }
                 if (!confirmed) throw new Error('O Mercado Livre recebeu a solicitação, mas não confirmou o anúncio na campanha de destino.');
 
-                const deleteParams = new URLSearchParams({
-                    promotion_type: sourceType,
-                    promotion_id: sourceId,
-                    app_version: 'v2',
-                });
-                if (item.offer_id) deleteParams.set('offer_id', String(item.offer_id));
-                await MLApiClient.delete(
-                    `/seller-promotions/items/${item.id}?${deleteParams.toString()}`,
-                    { headers: { Authorization: `Bearer ${accessToken}` } }
-                );
-
                 results.push({
                     item_id: item.id,
                     success: true,
-                    message: `Transferido com sucesso para ${targetId}`
+                    message: `Adicionado e confirmado em ${targetId}; campanha de origem preservada.`
                 });
 
             } catch (error: any) {

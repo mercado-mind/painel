@@ -241,11 +241,11 @@ export default function PromotionsCenter() {
                 const succeeded = Number(response.succeeded || 0);
                 const failed = Number(response.failed || 0);
                 if (succeeded > 0 && failed === 0) {
-                    toast.success(`${succeeded} anúncio(s) transferido(s) e confirmado(s).`);
+                    toast.success(`${succeeded} anúncio(s) adicionado(s) e confirmado(s) no destino.`);
                 } else if (succeeded > 0) {
-                    toast.warning(`${succeeded} anúncio(s) transferido(s); ${failed} falharam. Consulte o log.`);
+                    toast.warning(`${succeeded} anúncio(s) adicionado(s) ao destino; ${failed} falharam. Consulte o log.`);
                 } else {
-                    toast.error(`Nenhum anúncio foi transferido. ${failed} falha(s) identificada(s).`);
+                    toast.error(`Nenhum anúncio foi adicionado ao destino. ${failed} falha(s) identificada(s).`);
                 }
             }
         } catch (error: any) {
