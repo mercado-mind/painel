@@ -32,8 +32,9 @@ export class MLPromotionService {
     static async listPromotionItems(userId: string, ownerId: string, promotionId: string, promotionType: string) {
         const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
 
-        let allItems: any[] = [];
-        let offset = 0;
+        const allItems: any[] = [];
+        const seen = new Set<string>();
+        let searchAfter = '';
         const limit = 50;
         let total = 0;
 
@@ -41,24 +42,31 @@ export class MLPromotionService {
 
         try {
             do {
+                const searchParam = searchAfter ? `&search_after=${encodeURIComponent(searchAfter)}` : '';
                 const response = await MLApiClient.get(
-                    `/seller-promotions/promotions/${promotionId}/items?promotion_type=${promotionType}&offset=${offset}&limit=${limit}&app_version=v2`,
+                    `/seller-promotions/promotions/${promotionId}/items?promotion_type=${promotionType}&limit=${limit}&app_version=v2${searchParam}`,
                     {
                         headers: { Authorization: `Bearer ${accessToken}` }
                     }
                 );
 
                 const { results, paging } = response.data;
-                if (results && results.length > 0) {
-                    allItems = [...allItems, ...results];
+                for (const item of results || []) {
+                    const key = String(item.id || '');
+                    if (key && !seen.has(key)) {
+                        seen.add(key);
+                        allItems.push(item);
+                    }
                 }
 
-                total = paging.total;
-                offset += limit;
+                total = Number(paging?.total || allItems.length);
+                const nextSearchAfter = String(paging?.searchAfter || paging?.search_after || '');
 
                 console.log(`[MLPromotionService] 📥 Coletados ${allItems.length} de ${total} itens...`);
 
-            } while (allItems.length < total && offset < 5000);
+                if (!nextSearchAfter || nextSearchAfter === searchAfter) break;
+                searchAfter = nextSearchAfter;
+            } while (allItems.length < total);
 
             return {
                 results: allItems,
@@ -96,6 +104,17 @@ export class MLPromotionService {
         // 2. Processa cada item
         for (const item of itemsToTransfer) {
             try {
+                const targetLookup = await MLApiClient.get(
+                    `/seller-promotions/promotions/${targetId}/items?promotion_type=${targetType}&item_id=${item.id}&app_version=v2`,
+                    { headers: { Authorization: `Bearer ${accessToken}` } }
+                );
+                const targetCandidate: any = (targetLookup.data?.results || []).find((row: any) => String(row.id) === String(item.id));
+                if (!targetCandidate) {
+                    throw new Error('O anúncio não é elegível/candidato para a campanha de destino.');
+                }
+                if (['started', 'active', 'pending'].includes(String(targetCandidate.status).toLowerCase())) {
+                    throw new Error('O anúncio já participa ou está programado na campanha de destino.');
+                }
                 // Preço a ser mantido
                 const priceToKeep = item.price || item.new_price;
 
@@ -129,6 +148,31 @@ export class MLPromotionService {
                     }
                 );
 
+                let confirmed: any = null;
+                for (let attempt = 0; attempt < 3; attempt += 1) {
+                    const verification = await MLApiClient.get(
+                        `/seller-promotions/promotions/${targetId}/items?promotion_type=${targetType}&item_id=${item.id}&app_version=v2`,
+                        { headers: { Authorization: `Bearer ${accessToken}` } }
+                    );
+                    confirmed = (verification.data?.results || []).find((row: any) =>
+                        String(row.id) === String(item.id) && ['started', 'active', 'pending'].includes(String(row.status).toLowerCase())
+                    );
+                    if (confirmed) break;
+                    await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
+                }
+                if (!confirmed) throw new Error('O Mercado Livre recebeu a solicitação, mas não confirmou o anúncio na campanha de destino.');
+
+                const deleteParams = new URLSearchParams({
+                    promotion_type: sourceType,
+                    promotion_id: sourceId,
+                    app_version: 'v2',
+                });
+                if (item.offer_id) deleteParams.set('offer_id', String(item.offer_id));
+                await MLApiClient.delete(
+                    `/seller-promotions/items/${item.id}?${deleteParams.toString()}`,
+                    { headers: { Authorization: `Bearer ${accessToken}` } }
+                );
+
                 results.push({
                     item_id: item.id,
                     success: true,
@@ -151,6 +195,8 @@ export class MLPromotionService {
 
         return {
             total: itemsToTransfer.length,
+            succeeded: results.filter(item => item.success).length,
+            failed: results.filter(item => !item.success).length,
             results: results
         };
     }
