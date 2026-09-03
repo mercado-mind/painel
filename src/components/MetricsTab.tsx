@@ -147,7 +147,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
     const isSaasClient = currentAccount?.role === 'cliente_saas';
 
     useEffect(() => {
-        if (canOpenCampaign && ownerId && ownerId !== 'todos' && isConnected) {
+        if (ownerId && ownerId !== 'todos' && isConnected) {
             setCampaignsOpen(true);
             setManagementView('ads');
             setSelectedCampaign(null);
@@ -167,7 +167,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
         dateRange.start,
         dateRange.end,
         ownerId || null,
-        campaignsOpen && canOpenCampaign && isConnected,
+        campaignsOpen && isConnected,
     );
 
     const { data: ads = [], isLoading: loadingAds, refetch: refetchAds } = useAdsMetricsCache(
@@ -838,15 +838,15 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                 )}
             </div>
 
-            {canOpenCampaign && (
+            {(
                 <section className="space-y-4">
                     <div className="flex items-center justify-between">
                         <h3 className="text-lg font-semibold text-slate-950">Campanhas <Badge variant="secondary">{campaigns.length}</Badge></h3>
-                        <Button type="button" onClick={() => {
+                        {canOpenCampaign && <Button type="button" onClick={() => {
                             setManagedCampaign(null);
                             setCampaignDialogMode('create');
                             setCampaignDialogOpen(true);
-                        }}>Criar campanha</Button>
+                        }}>Criar campanha</Button>}
                     </div>
                     <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                         {loadingCampaigns ? Array.from({ length: 6 }).map((_, index) => <Skeleton key={index} className="h-48 rounded-lg" />) : campaigns.length ? campaigns.map(campaign => {
@@ -865,20 +865,20 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                                 </CardHeader>
                                 <CardContent className="space-y-4">
                                     <div className="grid grid-cols-3 gap-3 text-sm text-slate-950">
-                                        <div><p className="text-xs">ACOS</p><p className="font-semibold">{acos.toFixed(2)}%</p><p className="text-[11px]">{campaignAcosIndicator.label}</p></div>
-                                        <div><p className="text-xs">TACOS</p><p className="font-semibold">{tacos.toFixed(2)}%</p><p className="text-[11px]">{campaignTacosIndicator.label}</p></div>
-                                        <div><p className="text-xs">ROAS</p><p className="font-semibold">{roas.toFixed(2)}x</p><p className="text-[11px]">{campaignRoasIndicator.label}</p></div>
+                                        <div><p className="text-xs">ACOS</p><p className="flex items-center gap-1 font-semibold">{acos.toFixed(2)}% <span title={campaignAcosIndicator.label} className={campaignAcosIndicator.favorable ? 'text-emerald-600' : 'text-red-600'}>{acos <= 10 ? '↓' : '↑'}</span></p></div>
+                                        <div><p className="text-xs">TACOS</p><p className="flex items-center gap-1 font-semibold">{tacos.toFixed(2)}% <span title={campaignTacosIndicator.label} className={campaignTacosIndicator.favorable ? 'text-emerald-600' : 'text-red-600'}>{tacos <= 5 ? '↓' : '↑'}</span></p></div>
+                                        <div><p className="text-xs">ROAS</p><p className="flex items-center gap-1 font-semibold">{roas.toFixed(2)}x <span title={campaignRoasIndicator.label} className={campaignRoasIndicator.favorable ? 'text-emerald-600' : 'text-red-600'}>{roas >= 10 ? '↑' : '↓'}</span></p></div>
                                     </div>
                                     <div className="grid grid-cols-3 gap-3 border-t pt-3 text-xs text-slate-950">
                                         <div><p>Investimento</p><p className="font-semibold">{formatCurrency(campaign.metrics.cost)}</p></div>
                                         <div><p>Receita Ads</p><p className="font-semibold">{formatCurrency(campaign.metrics.total_amount)}</p></div>
                                         <div><p>Cliques</p><p className="font-semibold">{campaign.metrics.clicks.toLocaleString()}</p></div>
                                     </div>
-                                    <Button type="button" variant="outline" size="sm" className="w-full text-slate-950" onClick={() => {
+                                    {canOpenCampaign && <Button type="button" variant="outline" size="sm" className="w-full text-slate-950" onClick={() => {
                                         setManagedCampaign(campaign);
                                         setCampaignDialogMode('edit');
                                         setCampaignDialogOpen(true);
-                                    }}>Gerenciar campanha</Button>
+                                    }}>Gerenciar campanha</Button>}
                                 </CardContent>
                             </Card>;
                         }) : <div className="col-span-full rounded-lg border border-dashed py-10 text-center text-sm text-slate-950">Nenhuma campanha encontrada para o período.</div>}
@@ -887,7 +887,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
             )}
 
             {/* Chart Section — mantido somente para clientes */}
-            {!canOpenCampaign && <Card className="shadow-sm">
+            {false && <Card className="shadow-sm">
                 <CardHeader>
                     <CardTitle>Desempenho Diário</CardTitle>
                     <CardDescription>Comparativo de Vendas vs Investimento no período</CardDescription>
@@ -973,7 +973,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
             </Card>}
 
             {/* Campaigns or Ads List */}
-            <div>
+            {canOpenCampaign && <div>
                 <div className="flex items-center justify-between mb-4">
                     <h3 className="text-lg font-semibold flex items-center gap-2">
                         <Target className="h-5 w-5 text-slate-950" />
@@ -1234,7 +1234,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                         )}
                     </div>
                 )}
-            </div>
+            </div>}
             <Dialog open={abcOpen} onOpenChange={setAbcOpen}>
                 <DialogContent className="sm:max-w-md">
                     <DialogHeader>

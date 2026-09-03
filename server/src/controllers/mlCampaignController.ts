@@ -227,12 +227,15 @@ export class MLCampaignController {
     }
 
     private fail(res: Response, error: any) {
-        const status = error?.status || error?.response?.status || 500;
+        const providerStatus = error?.response?.status;
+        const status = error?.status || providerStatus || 500;
+        // Uma recusa do Mercado Livre não significa que a sessão do painel expirou.
+        const responseStatus = error?.response && (providerStatus === 401 || providerStatus === 403) ? 424 : status;
         const providerMessage = error?.response?.data?.message || error?.response?.data?.error;
         const message = (status === 401 || status === 403) && error?.response
             ? 'A conta do Mercado Livre não autorizou a escrita em Publicidade. Confirme a permissão Publicidade de leitura e escrita no aplicativo e reconecte a conta.'
             : providerMessage || error?.message || 'Falha na campanha.';
         console.error('[MLCampaign]', status, message);
-        return res.status(status).json({ error: message });
+        return res.status(responseStatus).json({ error: message, provider_status: providerStatus || undefined });
     }
 }

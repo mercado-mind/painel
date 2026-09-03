@@ -5,6 +5,7 @@ import { MLMetricsService } from "../services/mlMetricsService";
 import { MetricsRefreshJobService } from "../services/metricsRefreshJobService";
 import { MetricsDailySnapshotService } from "../services/metricsDailySnapshotService";
 import { distributedSingleFlight } from "../utils/distributedSingleFlight";
+import { enrichObservabilityContext } from "../utils/observability";
 
 export class MLMetricsController {
 
@@ -135,10 +136,13 @@ export class MLMetricsController {
 
     async getCampaigns(req: AuthenticatedRequest, res: Response) {
         try {
-            if (!['funcionario', 'admin'].includes(String(req.user?.role || ''))) {
+            if (!['funcionario', 'admin', 'cliente', 'cliente_saas'].includes(String(req.user?.role || ''))) {
                 return res.status(403).json({ error: 'Campanhas disponíveis somente para funcionários.' });
             }
             const { date_from, date_to, owner_id } = req.query;
+            if (['cliente', 'cliente_saas'].includes(String(req.user?.role || ''))) {
+                enrichObservabilityContext({ priority: 'P3', execution_class: 'DIRECT' });
+            }
             if (!date_from || !date_to) return res.status(400).json({ error: 'date_from e date_to são obrigatórios.' });
             const targetId = await this.resolveTargetId(req, String(owner_id || ''));
             const { accessToken } = await MLTokenService.getValidAccessToken(req.user!.id, targetId);
