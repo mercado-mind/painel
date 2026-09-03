@@ -2,6 +2,27 @@ import { MLApiClient } from "./mlApiClient";
 import { MLTokenService } from "./mlTokenService";
 
 export class MLPromotionService {
+    private static readonly supportedTransferTargetTypes = new Set([
+        'DEAL',
+        'SELLER_CAMPAIGN',
+        'SMART',
+        'PRICE_MATCHING',
+    ]);
+
+    private static assertSupportedTransferTarget(targetType: string) {
+        if (!this.supportedTransferTargetTypes.has(targetType)) {
+            throw new Error(`A modalidade ${targetType} ainda não é suportada como destino de transferência.`);
+        }
+    }
+
+    private static async findPromotionItem(accessToken: string, promotionId: string, promotionType: string, itemId: string) {
+        const response = await MLApiClient.get(
+            `/seller-promotions/promotions/${promotionId}/items?promotion_type=${promotionType}&item_id=${itemId}&app_version=v2`,
+            { headers: { Authorization: `Bearer ${accessToken}` } }
+        );
+        return (response.data?.results || []).find((row: any) => String(row.id) === String(itemId)) || null;
+    }
+
     /**
      * Lista todas as promoções de um vendedor.
      * Endpoint: GET /seller-promotions/users/{user_id}?app_version=v2
@@ -85,7 +106,8 @@ export class MLPromotionService {
     /**
      * Transfere itens de uma campanha para outra mantendo o preço.
      */
-    static async transferPromotionItems(userId: string, ownerId: string, sourceId: string, sourceType: string, targetId: string, targetType: string, priceOverrides: Record<string, unknown> = {}) {
+    static async transferPromotionItems(userId: string, ownerId: string, sourceId: string, sourceType: string, targetId: string, targetType: string, priceOverrides: Record<string, unknown> = {}, onProgress?: (processed: number, total: number) => Promise<void>) {
+        this.assertSupportedTransferTarget(targetType);
         const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
 
         console.log(`[MLPromotionService] 🚚 Iniciando transferência: ${sourceId} -> ${targetId}`);
@@ -93,8 +115,10 @@ export class MLPromotionService {
         // 1. Busca todos os itens da origem
         const sourceData = await this.listPromotionItems(userId, ownerId, sourceId, sourceType);
         // Filtra apenas os itens ativos na campanha de origem
+        const requestedIds = new Set(Object.keys(priceOverrides || {}));
         const itemsToTransfer = sourceData.results.filter((item: any) =>
-            item.status === 'started' || item.status === 'active'
+            (item.status === 'started' || item.status === 'active') &&
+            (!requestedIds.size || requestedIds.has(String(item.id)))
         );
 
         console.log(`[MLPromotionService] 📦 Encontrados ${itemsToTransfer.length} itens ATIVOS para transferir.`);
@@ -102,24 +126,31 @@ export class MLPromotionService {
         const results = [];
 
         // 2. Processa cada item
-        for (const item of itemsToTransfer) {
+        for (const [index, item] of itemsToTransfer.entries()) {
             let stage = 'validar elegibilidade no destino';
             try {
-                const targetLookup = await MLApiClient.get(
-                    `/seller-promotions/promotions/${targetId}/items?promotion_type=${targetType}&item_id=${item.id}&app_version=v2`,
-                    { headers: { Authorization: `Bearer ${accessToken}` } }
-                );
-                const targetCandidate: any = (targetLookup.data?.results || []).find((row: any) => String(row.id) === String(item.id));
+                const targetCandidate: any = await this.findPromotionItem(accessToken, targetId, targetType, item.id);
                 if (!targetCandidate) {
                     throw new Error('O anúncio não é elegível/candidato para a campanha de destino.');
                 }
                 if (['started', 'active', 'pending'].includes(String(targetCandidate.status).toLowerCase())) {
-                    throw new Error('O anúncio já participa ou está programado na campanha de destino.');
+                    results.push({
+                        item_id: item.id,
+                        success: true,
+                        idempotent: true,
+                        source_price: Number(item.price ?? item.new_price ?? 0) || null,
+                        destination_price: Number(targetCandidate.price ?? 0) || null,
+                        message: `O anúncio já está confirmado em ${targetId}; nenhuma nova inclusão foi enviada.`,
+                    });
+                    if (onProgress && ((index + 1) % 5 === 0 || index + 1 === itemsToTransfer.length)) {
+                        await onProgress(index + 1, itemsToTransfer.length);
+                    }
+                    continue;
                 }
                 // Preço a ser mantido
                 const priceToKeep = Number(priceOverrides?.[String(item.id)] ?? item.price ?? item.new_price);
 
-                if (!priceToKeep) {
+                if (!priceToKeep && ['DEAL', 'SELLER_CAMPAIGN'].includes(targetType)) {
                     results.push({
                         item_id: item.id,
                         success: false,
@@ -147,9 +178,13 @@ export class MLPromotionService {
                 if (targetType === 'DEAL' || targetType === 'SELLER_CAMPAIGN') {
                     payload.deal_price = priceToKeep;
                 }
+                if (['SMART', 'PRICE_MATCHING'].includes(targetType)) {
+                    if (!targetCandidate.offer_id) throw new Error('O Mercado Livre não retornou o offer_id do candidato no destino.');
+                    payload.offer_id = targetCandidate.offer_id;
+                }
 
                 stage = 'adicionar anúncio à campanha de destino';
-                await MLApiClient.post(
+                const inclusion = await MLApiClient.post(
                     `/seller-promotions/items/${item.id}?app_version=v2`,
                     payload,
                     {
@@ -175,6 +210,9 @@ export class MLPromotionService {
                 results.push({
                     item_id: item.id,
                     success: true,
+                    source_price: Number(item.price ?? item.new_price ?? 0) || null,
+                    requested_destination_price: ['DEAL', 'SELLER_CAMPAIGN'].includes(targetType) ? priceToKeep : null,
+                    destination_price: Number(confirmed?.price ?? inclusion.data?.price ?? priceToKeep ?? 0) || null,
                     message: `Adicionado e confirmado em ${targetId}; campanha de origem preservada.`
                 });
 
@@ -195,8 +233,13 @@ export class MLPromotionService {
                     stage,
                     status: error.response?.status || null,
                     code: providerCode || null,
+                    source_price: Number(item.price ?? item.new_price ?? 0) || null,
+                    requested_destination_price: Number(priceOverrides?.[String(item.id)] ?? 0) || null,
                     message: errorMessage
                 });
+            }
+            if (onProgress && ((index + 1) % 5 === 0 || index + 1 === itemsToTransfer.length)) {
+                await onProgress(index + 1, itemsToTransfer.length);
             }
         }
 
@@ -206,6 +249,48 @@ export class MLPromotionService {
             failed: results.filter(item => !item.success).length,
             results: results
         };
+    }
+
+    static async analyzePromotionTransfer(userId: string, ownerId: string, sourceId: string, sourceType: string, targetId: string, targetType: string, onProgress?: (processed: number, total: number) => Promise<void>) {
+        this.assertSupportedTransferTarget(targetType);
+        const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
+        const sourceData = await this.listPromotionItems(userId, ownerId, sourceId, sourceType);
+        const sourceItems = sourceData.results.filter((item: any) => item.status === 'started' || item.status === 'active');
+        const eligible: any[] = [];
+        const ineligible: any[] = [];
+
+        for (const [index, item] of sourceItems.entries()) {
+            try {
+                const candidate: any = await this.findPromotionItem(accessToken, targetId, targetType, item.id);
+                const status = String(candidate?.status || '').toLowerCase();
+                if (!candidate) {
+                    ineligible.push({ item_id: item.id, reason: 'Não é candidato para a campanha de destino.' });
+                } else if (['started', 'active', 'pending'].includes(status)) {
+                    ineligible.push({ item_id: item.id, reason: 'Já participa ou está programado no destino.' });
+                } else if (status !== 'candidate') {
+                    ineligible.push({ item_id: item.id, reason: `Status ${status || 'desconhecido'} não permite inclusão.` });
+                } else {
+                    eligible.push({
+                        ...item,
+                        destination_status: status,
+                        min_discounted_price: candidate.min_discounted_price ?? null,
+                        max_discounted_price: candidate.max_discounted_price ?? null,
+                        suggested_discounted_price: candidate.suggested_discounted_price ?? null,
+                        destination_offer_id: candidate.offer_id ?? null,
+                    });
+                }
+            } catch (error: any) {
+                ineligible.push({
+                    item_id: item.id,
+                    reason: error.response?.data?.message || error.message || 'Falha ao consultar elegibilidade.',
+                });
+            }
+            if (onProgress && ((index + 1) % 5 === 0 || index + 1 === sourceItems.length)) {
+                await onProgress(index + 1, sourceItems.length);
+            }
+        }
+
+        return { total: sourceItems.length, eligible, ineligible, eligible_count: eligible.length, ineligible_count: ineligible.length };
     }
 }
 

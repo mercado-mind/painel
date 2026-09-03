@@ -57,6 +57,18 @@ test('interactive writes retain P1 direct policy', () => {
     }
 });
 
+test('promotion transfers are background operations with phase-aware estimates', () => {
+    const definition = getOperationDefinition('PROMOTION_TRANSFER');
+    assert.equal(definition.priority, 'P3');
+    assert.equal(definition.requiresImmediateResponse, false);
+
+    const analysis = getOperationEstimator('PROMOTION_TRANSFER')!({ expectedItems: 100, phase: 'analysis' });
+    assert.equal(analysis.estimatedRequests.total, 102);
+
+    const transfer = getOperationEstimator('PROMOTION_TRANSFER')!({ expectedItems: 100, phase: 'transfer' });
+    assert.equal(transfer.estimatedRequests.total, 502);
+});
+
 test('price update estimator describes the current four-request flow', () => {
     const estimate = getOperationEstimator('PRICE_UPDATE')!({});
     assert.equal(estimate.items, 1);

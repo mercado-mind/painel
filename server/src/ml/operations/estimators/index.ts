@@ -3,6 +3,7 @@ import { estimateListingsSync } from './listings';
 import { estimateMetricsRefresh } from './metrics';
 import { estimatePriceCalculate, estimatePriceUpdate, estimatePricingSaveLocal } from './pricing';
 import { estimateHealthRefresh } from './health';
+import { estimatePromotionTransfer } from './promotions';
 
 const estimators: Readonly<Partial<Record<OperationType, OperationEstimator>>> =
     Object.freeze({
@@ -12,6 +13,7 @@ const estimators: Readonly<Partial<Record<OperationType, OperationEstimator>>> =
         LISTINGS_SYNC: estimateListingsSync,
         METRICS_REFRESH: estimateMetricsRefresh,
         HEALTH_REFRESH: estimateHealthRefresh,
+        PROMOTION_TRANSFER: estimatePromotionTransfer,
     });
 
 export function getOperationEstimator(

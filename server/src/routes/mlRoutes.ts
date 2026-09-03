@@ -130,6 +130,9 @@ router.post("/disconnect", (req, res) => accountController.disconnectAccount(req
 // Rotas de Promoções
 router.get("/promotions", (req, res) => promotionController.getPromotions(req as AuthenticatedRequest, res));
 router.get("/promotions/:id/items", (req, res) => promotionController.getPromotionItems(req as AuthenticatedRequest, res));
+router.post("/promotions/transfer/analyze", (req, res) => promotionController.analyzeTransfer(req as AuthenticatedRequest, res));
 router.post("/promotions/transfer", (req, res) => promotionController.transferItems(req as AuthenticatedRequest, res));
+router.get("/promotions/transfer/jobs/:jobId", (req, res) => promotionController.getTransferJob(req as AuthenticatedRequest, res));
+router.get("/promotions/transfer/history", (req, res) => promotionController.getTransferHistory(req as AuthenticatedRequest, res));
 
 export default router;

@@ -19,6 +19,8 @@ import { getHealthRefreshQueue, HEALTH_REFRESH_QUEUE } from "./queues/healthQueu
 import { dateRangeEndingAt, MetricsDailyRunService, previousLocalDate } from "./services/metricsDailyRunService";
 import { LISTING_SYNC_QUEUE } from "./queues/listingSyncQueue";
 import { ListingSyncJobService } from "./services/listingSyncJobService";
+import { PROMOTION_TRANSFER_QUEUE } from "./queues/promotionTransferQueue";
+import { PromotionTransferJobService } from "./services/promotionTransferJobService";
 
 dotenv.config();
 
@@ -100,6 +102,7 @@ async function runWorker() {
     let metricsDailyWorker: Worker | undefined;
     let healthWorker: Worker | undefined;
     let listingSyncWorker: Worker | undefined;
+    let promotionTransferWorker: Worker | undefined;
 
     // Worker persistente do Railway. Não altera nem consome as filas dos robôs.
     if (workerType === "metrics" || workerType === "background") {
@@ -214,6 +217,24 @@ async function runWorker() {
             }
         });
         console.log("[WORKER] Fila persistente de LISTINGS_SYNC ativa.");
+    }
+
+    if (workerType === "background" || workerType === "all") {
+        const promotionTransferConcurrency = Math.min(4, Math.max(1, Number(process.env.PROMOTION_TRANSFER_CONCURRENCY) || 2));
+        promotionTransferWorker = manageWorker(new Worker(PROMOTION_TRANSFER_QUEUE, async (job: any) => {
+            console.log(`[WORKER] Processando PROMOTION_TRANSFER ${job.data.transferJobId}`);
+            await PromotionTransferJobService.process(job.data);
+        }, { connection: redisConnection, concurrency: promotionTransferConcurrency }));
+
+        promotionTransferWorker.on("failed", async (job: any, err: any) => {
+            console.error(`[WORKER] Falha no PROMOTION_TRANSFER ${job?.id}:`, err.message);
+            const attempts = Number(job?.opts?.attempts || 1);
+            if (job && job.attemptsMade >= attempts) {
+                await PromotionTransferJobService.markFailed(job.data.transferJobId, err.message)
+                    .catch((persistError: any) => console.error("[WORKER] Falha ao persistir erro de PROMOTION_TRANSFER:", persistError.message));
+            }
+        });
+        console.log("[WORKER] Fila persistente de PROMOTION_TRANSFER ativa.");
     }
 
     if (workerType === "pricing" || workerType === "all") {
