@@ -57,6 +57,18 @@ test('interactive writes retain P1 direct policy', () => {
     }
 });
 
+test('promotion transfers are background operations with phase-aware estimates', () => {
+    const definition = getOperationDefinition('PROMOTION_TRANSFER');
+    assert.equal(definition.priority, 'P3');
+    assert.equal(definition.requiresImmediateResponse, false);
+
+    const analysis = getOperationEstimator('PROMOTION_TRANSFER')!({ expectedItems: 100, phase: 'analysis' });
+    assert.equal(analysis.estimatedRequests.total, 102);
+
+    const transfer = getOperationEstimator('PROMOTION_TRANSFER')!({ expectedItems: 100, phase: 'transfer' });
+    assert.equal(transfer.estimatedRequests.total, 502);
+});
+
 test('price update estimator describes the current four-request flow', () => {
     const estimate = getOperationEstimator('PRICE_UPDATE')!({});
     assert.equal(estimate.items, 1);
@@ -254,16 +266,52 @@ test('ClickUp Realtime updates read only the affected cached task', () => {
     assert.ok(storeSource.includes('.eq("task_id", taskId)'));
 });
 
-test('metrics estimator includes all expected Billing batches', () => {
+test('metrics estimator covers only Product Ads requests', () => {
     const estimate = getOperationEstimator('METRICS_REFRESH')!({
         dateFrom: '2026-08-01',
         dateTo: '2026-08-15',
     });
-    assert.equal(estimate.items, 15);
-    assert.equal(estimate.estimatedRequests.byEndpoint.billing, 20);
-    assert.equal(estimate.estimatedRequests.total, 32);
-    assert.equal(estimate.estimatedDurationMs, 295_000);
-    assert.ok(estimate.confidence >= 0.5);
+    assert.equal(estimate.items, 1);
+    assert.equal(estimate.estimatedRequests.byEndpoint.billing, undefined);
+    assert.equal(estimate.estimatedRequests.byEndpoint.orders, undefined);
+    assert.equal(estimate.estimatedRequests.byEndpoint.visits, undefined);
+    assert.equal(estimate.estimatedRequests.byEndpoint.advertising, 3);
+    assert.equal(estimate.estimatedRequests.total, 3);
+    assert.equal(estimate.estimatedDurationMs, 15_000);
+    assert.ok(estimate.confidence >= 0.9);
+});
+
+test('metrics refresh no longer requests commerce KPIs', () => {
+    const source = readFileSync('src/services/mlMetricsService.ts', 'utf8');
+    const getMetricsBody = source.slice(
+        source.indexOf('static async getMetrics('),
+        source.indexOf('static async getAdsMetrics('),
+    );
+
+    assert.ok(!getMetricsBody.includes('getCommerceSummary('));
+    assert.ok(!getMetricsBody.includes('commerceSummaryPromise'));
+    assert.match(getMetricsBody, /getOverviewData/);
+    assert.match(source, /aggregation_type: 'DAILY'/);
+    assert.match(source, /metrics_summary: true/);
+    assert.doesNotMatch(source, /const metrics = [^;]*(?:cvr|sov|direct_amount|indirect_amount)/i);
+});
+
+test('campaign writes are employee-only, rate limited and use current Ad Groups endpoints', () => {
+    const controller = readFileSync('src/controllers/mlCampaignController.ts', 'utf8');
+    const routes = readFileSync('src/routes/mlRoutes.ts', 'utf8');
+
+    assert.match(controller, /\['funcionario', 'admin'\]\.includes/);
+    assert.match(controller, /MLGateway\.execute/g);
+    assert.match(controller, /roas < 1 \|\| roas > 35/);
+    assert.match(controller, /product_ads\/ad_groups/);
+    assert.match(controller, /'filters\[item_ids\]'/);
+    assert.match(controller, /from\('ml_listings'\)/);
+    assert.match(controller, /payload\.automatic_budget = false/);
+    assert.match(readFileSync('src/services/mlMetricsService.ts', 'utf8'), /ad_group_external_id/);
+    assert.doesNotMatch(readFileSync('src/services/mlMetricsService.ts', 'utf8'), /results\.length < limit/);
+    assert.match(controller, /product_ads\/campaigns\/\$\{encodeURIComponent\(req\.params\.campaignId\)\}\/ad_groups/);
+    assert.match(routes, /router\.post\("\/metrics\/campaigns", syncLimiter/);
+    assert.match(routes, /router\.delete\("\/metrics\/campaigns\/:campaignId\/ad-groups", syncLimiter/);
 });
 
 test('Health refresh estimates two ML reads per stale eligible item', () => {

@@ -30,7 +30,8 @@ import {
     ArrowRight,
     CheckCircle2,
     XCircle,
-    ArrowDown
+    ArrowDown,
+    History
 } from "lucide-react";
 import {
     Select,
@@ -65,11 +66,14 @@ interface PromotionItem {
 }
 
 export default function PromotionsCenter() {
+    const supportedTransferTargetTypes = new Set(['DEAL', 'SELLER_CAMPAIGN', 'SMART', 'PRICE_MATCHING']);
     const { role } = useAuth();
     const { selectedOwnerId } = useAccountSelection();
     const [searchTerm, setSearchTerm] = useState("");
     const [selectedPromo, setSelectedPromo] = useState<Promotion | null>(null);
     const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
+    const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+    const [historyPage, setHistoryPage] = useState(1);
 
     // Estados da Transferência
     const [sourcePromoId, setSourcePromoId] = useState<string>("");
@@ -77,7 +81,23 @@ export default function PromotionsCenter() {
     const [transferLog, setTransferLog] = useState<any[]>([]);
     const [isTransferring, setIsTransferring] = useState(false);
     const [transferProgress, setTransferProgress] = useState(0);
-    const [transferStep, setTransferStep] = useState<'selection' | 'processing'>('selection');
+    const [transferStep, setTransferStep] = useState<'selection' | 'review' | 'processing'>('selection');
+    const [transferPrices, setTransferPrices] = useState<Record<string, string>>({});
+    const [eligibleItems, setEligibleItems] = useState<any[]>([]);
+    const [ineligibleCount, setIneligibleCount] = useState(0);
+    const [isAnalyzingTransfer, setIsAnalyzingTransfer] = useState(false);
+    const [analysisJobId, setAnalysisJobId] = useState<string>('');
+
+    const waitForTransferJob = async (jobId: string) => {
+        for (let attempt = 0; attempt < 900; attempt += 1) {
+            const job = await apiGet(`/api/ml/promotions/transfer/jobs/${jobId}`);
+            setTransferProgress(Number(job.progress || 0));
+            if (job.status === 'completed') return job;
+            if (job.status === 'failed') throw new Error(job.error_message || 'O processamento da fila falhou.');
+            await new Promise(resolve => window.setTimeout(resolve, 2_000));
+        }
+        throw new Error('O processamento continua em segundo plano. Consulte novamente em alguns instantes.');
+    };
 
     // Busca de Itens para Prévia da Transferência
     const {
@@ -175,6 +195,14 @@ export default function PromotionsCenter() {
         return 0;
     }, [itemsResponse]);
 
+    const { data: transferHistory, isLoading: loadingHistory } = useQuery({
+        queryKey: ['ml-promotion-transfer-history', selectedOwnerId, historyPage],
+        queryFn: () => apiGet(`/api/ml/promotions/transfer/history?ownerId=${selectedOwnerId}&page=${historyPage}&pageSize=20`),
+        enabled: isHistoryOpen && !!selectedOwnerId,
+        staleTime: 0,
+        refetchOnWindowFocus: false,
+    });
+
     // Filtragem local de campanhas
     const filteredPromotions = useMemo(() => {
         if (!Array.isArray(promotions)) return [];
@@ -211,6 +239,37 @@ export default function PromotionsCenter() {
     };
 
     // Lógica de Transferência
+    const handleAnalyzeTransfer = async () => {
+        if (!sourcePromoId || !targetPromoId || !selectedOwnerId) return;
+        const source = promotions.find((promotion: any) => promotion.id === sourcePromoId);
+        const target = promotions.find((promotion: any) => promotion.id === targetPromoId);
+        if (!source || !target) return;
+        setIsAnalyzingTransfer(true);
+        try {
+            const queued = await apiPost('/api/ml/promotions/transfer/analyze', {
+                ownerId: selectedOwnerId, sourceId: source.id, sourceName: source.name, sourceType: source.type,
+                targetId: target.id, targetName: target.name, targetType: target.type,
+            });
+            const jobId = queued.job?.id;
+            if (!jobId) throw new Error('A fila não retornou o identificador da análise.');
+            setAnalysisJobId(jobId);
+            const completed = await waitForTransferJob(jobId);
+            const analysis = completed.result || {};
+            const eligible = analysis.eligible || [];
+            setEligibleItems(eligible);
+            setIneligibleCount(Number(analysis.ineligible_count || 0));
+            setTransferPrices(Object.fromEntries(eligible.map((item: PromotionItem) => [
+                item.id, String(item.suggested_discounted_price || item.price || item.new_price || ''),
+            ])));
+            setTransferStep('review');
+            if (!eligible.length) toast.error('Nenhum anúncio elegível para a campanha de destino.');
+        } catch (error: any) {
+            toast.error(error.message || 'Não foi possível analisar a elegibilidade.');
+        } finally {
+            setIsAnalyzingTransfer(false);
+        }
+    };
+
     const handleTransfer = async () => {
         if (!sourcePromoId || !targetPromoId || !selectedOwnerId) return;
 
@@ -227,18 +286,30 @@ export default function PromotionsCenter() {
         try {
             // Chamada para o backend processar a transferência
             // O backend vai retornar um stream ou o resultado final
-            const response = await apiPost('/api/ml/promotions/transfer', {
-                ownerId: selectedOwnerId,
-                sourceId: source.id,
-                sourceType: source.type,
-                targetId: target.id,
-                targetType: target.type
+            const queued = await apiPost('/api/ml/promotions/transfer', {
+                analysisJobId,
+                prices: Object.fromEntries(eligibleItems.map((item: PromotionItem) => [
+                    item.id,
+                    Number(transferPrices[item.id] ?? item.price ?? item.new_price ?? 0),
+                ]))
             });
 
+            const jobId = queued.job?.id;
+            if (!jobId) throw new Error('A fila não retornou o identificador da transferência.');
+            const completed = await waitForTransferJob(jobId);
+            const response = completed.result || {};
             if (response.results) {
                 setTransferLog(response.results);
                 setTransferProgress(100);
-                toast.success("Transferência concluída!");
+                const succeeded = Number(response.succeeded || 0);
+                const failed = Number(response.failed || 0);
+                if (succeeded > 0 && failed === 0) {
+                    toast.success(`${succeeded} anúncio(s) adicionado(s) e confirmado(s) no destino.`);
+                } else if (succeeded > 0) {
+                    toast.warning(`${succeeded} anúncio(s) adicionado(s) ao destino; ${failed} falharam. Consulte o log.`);
+                } else {
+                    toast.error(`Nenhum anúncio foi adicionado ao destino. ${failed} falha(s) identificada(s).`);
+                }
             }
         } catch (error: any) {
             console.error("Erro na transferência:", error);
@@ -261,6 +332,14 @@ export default function PromotionsCenter() {
                     </div>
 
                     <div className="flex items-center gap-3">
+                        <Button
+                            onClick={() => { setHistoryPage(1); setIsHistoryOpen(true); }}
+                            variant="outline"
+                            className="h-10 px-3 font-bold rounded-lg"
+                            title="Histórico de transferências"
+                        >
+                            <History className="h-4 w-4" />
+                        </Button>
                         <Button
                             onClick={() => setIsTransferModalOpen(true)}
                             variant="default"
@@ -510,6 +589,54 @@ export default function PromotionsCenter() {
                     </div>
                 </DialogContent>
             </Dialog>
+
+            <Dialog open={isHistoryOpen} onOpenChange={setIsHistoryOpen}>
+                <DialogContent className="max-w-5xl max-h-[90vh] overflow-hidden flex flex-col">
+                    <DialogHeader>
+                        <DialogTitle className="flex items-center gap-2"><History className="h-5 w-5" /> Histórico de transferências</DialogTitle>
+                        <DialogDescription>Inclusões solicitadas para a conta selecionada. A campanha de origem é preservada.</DialogDescription>
+                    </DialogHeader>
+                    <div className="flex-1 overflow-y-auto space-y-3 pr-1">
+                        {loadingHistory ? <div className="py-16 flex justify-center"><Loader2 className="h-7 w-7 animate-spin" /></div> :
+                            !transferHistory?.results?.length ? <div className="py-16 text-center text-sm text-slate-500">Nenhuma transferência registrada.</div> :
+                                transferHistory.results.map((job: any) => {
+                                    const rows = job.result?.results || [];
+                                    const succeeded = rows.filter((row: any) => row.success).length;
+                                    const failed = rows.filter((row: any) => !row.success).length;
+                                    return <div key={job.id} className="rounded-xl border bg-white p-4 space-y-3">
+                                        <div className="flex flex-wrap items-start justify-between gap-3">
+                                            <div>
+                                                <div className="font-bold text-slate-900">{job.source_name || job.source_id} <ArrowRight className="inline h-4 w-4 mx-1" /> {job.target_name || job.target_id}</div>
+                                                <div className="text-xs text-slate-500">{job.source_type} · {job.source_id} → {job.target_type} · {job.target_id} · {new Date(job.created_at).toLocaleString('pt-BR')}</div>
+                                            </div>
+                                            <Badge variant="outline">{job.status === 'completed' ? `${succeeded} sucesso · ${failed} falha` : job.status}</Badge>
+                                        </div>
+                                        {job.error_message && <div className="text-sm text-red-600">{job.error_message}</div>}
+                                        {rows.length > 0 && <div className="overflow-x-auto rounded-lg border">
+                                            <Table><TableHeader><TableRow>
+                                                <TableHead>Anúncio</TableHead><TableHead>Resultado</TableHead><TableHead className="text-right">Valor na origem</TableHead><TableHead className="text-right">Valor no destino</TableHead><TableHead>Detalhe</TableHead>
+                                            </TableRow></TableHeader><TableBody>
+                                                {rows.map((row: any) => <TableRow key={row.item_id}>
+                                                    <TableCell className="font-medium">{row.item_id}</TableCell>
+                                                    <TableCell>{row.success ? 'Sucesso' : 'Falha'}</TableCell>
+                                                    <TableCell className="text-right">{row.source_price ? formatCurrency(row.source_price) : '—'}</TableCell>
+                                                    <TableCell className="text-right">{row.destination_price ? formatCurrency(row.destination_price) : row.requested_destination_price ? formatCurrency(row.requested_destination_price) : 'Definido pelo ML'}</TableCell>
+                                                    <TableCell className="max-w-[320px] text-xs text-slate-500">{row.message}</TableCell>
+                                                </TableRow>)}
+                                            </TableBody></Table>
+                                        </div>}
+                                    </div>;
+                                })}
+                    </div>
+                    <div className="flex items-center justify-between border-t pt-4">
+                        <span className="text-xs text-slate-500">{transferHistory?.paging?.total || 0} registro(s)</span>
+                        <div className="flex gap-2">
+                            <Button variant="outline" size="sm" disabled={historyPage <= 1} onClick={() => setHistoryPage(page => page - 1)}>Anterior</Button>
+                            <Button variant="outline" size="sm" disabled={historyPage * 20 >= Number(transferHistory?.paging?.total || 0)} onClick={() => setHistoryPage(page => page + 1)}>Próxima</Button>
+                        </div>
+                    </div>
+                </DialogContent>
+            </Dialog>
             {/* Modal de Transferência */}
             <Dialog
                 open={isTransferModalOpen}
@@ -521,6 +648,8 @@ export default function PromotionsCenter() {
                             setSourcePromoId("");
                             setTargetPromoId("");
                             setTransferLog([]);
+                            setTransferPrices({});
+                            setAnalysisJobId('');
                         }
                     }
                 }}
@@ -534,7 +663,7 @@ export default function PromotionsCenter() {
                             <DialogTitle className="text-xl font-bold">Transferência de Campanha</DialogTitle>
                         </div>
                         <DialogDescription className="text-slate-400">
-                            Migre anúncios ativos de uma campanha para outra mantendo os mesmos valores.
+                            Adicione anúncios à campanha de destino sem removê-los da campanha de origem.
                         </DialogDescription>
                     </DialogHeader>
 
@@ -545,7 +674,13 @@ export default function PromotionsCenter() {
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
                                     <div className="space-y-3">
                                         <label className="text-xs font-black uppercase text-slate-400 tracking-widest">Campanha de Origem</label>
-                                        <Select value={sourcePromoId} onValueChange={setSourcePromoId} disabled={isTransferring}>
+                                        <Select value={sourcePromoId} onValueChange={(value) => {
+                                            setSourcePromoId(value);
+                                            setTransferStep('selection');
+                                            setEligibleItems([]);
+                                            setTransferPrices({});
+                                            setAnalysisJobId('');
+                                        }} disabled={isTransferring}>
                                             <SelectTrigger className="h-12 bg-white border-slate-200">
                                                 <SelectValue placeholder="Selecione a origem..." />
                                             </SelectTrigger>
@@ -561,12 +696,20 @@ export default function PromotionsCenter() {
 
                                     <div className="space-y-3">
                                         <label className="text-xs font-black uppercase text-slate-400 tracking-widest">Campanha de Destino</label>
-                                        <Select value={targetPromoId} onValueChange={setTargetPromoId} disabled={isTransferring}>
+                                        <Select value={targetPromoId} onValueChange={(value) => {
+                                            setTargetPromoId(value);
+                                            setTransferStep('selection');
+                                            setEligibleItems([]);
+                                            setTransferPrices({});
+                                            setAnalysisJobId('');
+                                        }} disabled={isTransferring}>
                                             <SelectTrigger className="h-12 bg-white border-slate-200">
                                                 <SelectValue placeholder="Selecione o destino..." />
                                             </SelectTrigger>
                                             <SelectContent>
-                                                {promotions.filter((p: any) => p.id !== sourcePromoId).map((promo: any) => (
+                                                {promotions.filter((p: any) =>
+                                                    p.id !== sourcePromoId && supportedTransferTargetTypes.has(String(p.type || ''))
+                                                ).map((promo: any) => (
                                                     <SelectItem key={promo.id} value={promo.id}>
                                                         {promo.name} ({promo.type})
                                                     </SelectItem>
@@ -612,7 +755,7 @@ export default function PromotionsCenter() {
                                                     </TableHeader>
                                                     <TableBody>
                                                         {activePreviewItems.map((item: any) => {
-                                                            const price = item.price || item.new_price;
+                                                            const price = Number(item.price ?? item.new_price ?? 0);
                                                             const discount = price ? ((item.original_price - price) / item.original_price) * 100 : 0;
                                                             return (
                                                                 <TableRow key={item.id} className="hover:bg-slate-50/50">
@@ -620,9 +763,7 @@ export default function PromotionsCenter() {
                                                                     <TableCell className="py-2 text-right text-slate-400 line-through text-[11px]">
                                                                         {formatCurrency(item.original_price)}
                                                                     </TableCell>
-                                                                    <TableCell className="py-2 text-right font-black text-blue-600 text-xs">
-                                                                        {formatCurrency(price)}
-                                                                    </TableCell>
+                                                                    <TableCell className="py-2 text-right font-black text-blue-600 text-xs">{formatCurrency(price)}</TableCell>
                                                                     <TableCell className="py-2 text-center">
                                                                         <Badge className="bg-emerald-50 text-emerald-700 border-none text-[10px] font-black">
                                                                             -{discount.toFixed(0)}%
@@ -638,6 +779,33 @@ export default function PromotionsCenter() {
                                     </div>
                                 )}
                             </>
+                        ) : transferStep === 'review' ? (
+                            <div className="space-y-5">
+                                <div className="rounded-xl border bg-slate-50 p-4">
+                                    <h4 className="font-bold text-slate-900">Anúncios elegíveis para o destino</h4>
+                                    <p className="mt-1 text-sm text-slate-600">{eligibleItems.length} elegível(is). {ineligibleCount} anúncio(s) foram descartados por não estarem disponíveis no destino.</p>
+                                </div>
+                                {eligibleItems.length > 0 ? <div className="max-h-[420px] overflow-y-auto rounded-xl border bg-white">
+                                    <Table>
+                                        <TableHeader className="sticky top-0 bg-slate-50">
+                                            <TableRow><TableHead>Anúncio</TableHead><TableHead className="text-right">Preço original</TableHead><TableHead className="text-right">Preço no destino</TableHead><TableHead className="text-right">Faixa permitida</TableHead></TableRow>
+                                        </TableHeader>
+                                        <TableBody>{eligibleItems.map(item => <TableRow key={item.id}>
+                                            <TableCell className="font-medium">{item.id}</TableCell>
+                                            <TableCell className="text-right">{formatCurrency(Number(item.original_price || 0))}</TableCell>
+                                            <TableCell className="text-right"><Input
+                                                type="number" min="0.01" step="0.01"
+                                                className="ml-auto h-9 w-36 text-right"
+                                                value={transferPrices[item.id] ?? ''}
+                                                disabled={!['DEAL', 'SELLER_CAMPAIGN'].includes(String(targetPromo?.type || ''))}
+                                                title={['DEAL', 'SELLER_CAMPAIGN'].includes(String(targetPromo?.type || '')) ? 'Valor enviado ao destino' : 'Valor definido pelo Mercado Livre'}
+                                                onChange={event => setTransferPrices(current => ({ ...current, [item.id]: event.target.value }))}
+                                            /></TableCell>
+                                            <TableCell className="text-right text-xs text-slate-500">{item.min_discounted_price || item.max_discounted_price ? `${item.min_discounted_price ? formatCurrency(Number(item.min_discounted_price)) : '—'} a ${item.max_discounted_price ? formatCurrency(Number(item.max_discounted_price)) : '—'}` : 'Não informada'}</TableCell>
+                                        </TableRow>)}</TableBody>
+                                    </Table>
+                                </div> : <div className="rounded-xl border border-dashed py-12 text-center text-sm text-slate-500">Nenhum anúncio poderá ser adicionado a esta campanha.</div>}
+                            </div>
                         ) : (
                             /* Etapa de Processamento (Log) */
                             <div className="space-y-6 animate-in fade-in zoom-in-95">
@@ -695,9 +863,12 @@ export default function PromotionsCenter() {
                                                                 )}
                                                             </TableCell>
                                                             <TableCell className="py-3 pr-6 text-right">
-                                                                <span className="text-[11px] font-bold text-slate-500 italic">
-                                                                    {log.message}
-                                                                </span>
+                                                                <div className="flex flex-col items-end gap-0.5">
+                                                                    <span className="text-[11px] font-bold text-slate-600">{log.message}</span>
+                                                                    {!log.success && (log.status || log.code) && <span className="text-[10px] text-slate-400">
+                                                                        {[log.status && `HTTP ${log.status}`, log.code].filter(Boolean).join(' • ')}
+                                                                    </span>}
+                                                                </div>
                                                             </TableCell>
                                                         </TableRow>
                                                     ))
@@ -717,6 +888,8 @@ export default function PromotionsCenter() {
                                 setIsTransferModalOpen(false);
                                 setTransferStep('selection');
                                 setTransferLog([]);
+                                setTransferPrices({});
+                                setAnalysisJobId('');
                                 setSourcePromoId("");
                                 setTargetPromoId("");
                             }}
@@ -728,14 +901,14 @@ export default function PromotionsCenter() {
 
                         {transferStep === 'selection' && (
                             <Button
-                                onClick={handleTransfer}
-                                disabled={!sourcePromoId || !targetPromoId || isTransferring || activePreviewItems.length === 0}
+                                onClick={handleAnalyzeTransfer}
+                                disabled={!sourcePromoId || !targetPromoId || isAnalyzingTransfer || activePreviewItems.length === 0}
                                 className="bg-blue-600 hover:bg-blue-700 text-white font-bold px-8 h-11 rounded-xl shadow-lg shadow-blue-900/20"
                             >
-                                {isTransferring ? (
+                                {isAnalyzingTransfer ? (
                                     <>
                                         <Loader2 className="h-4 w-4 animate-spin mr-2" />
-                                        Processando...
+                                        Analisando elegibilidade...
                                     </>
                                 ) : (
                                     <>
@@ -745,6 +918,15 @@ export default function PromotionsCenter() {
                                 )}
                             </Button>
                         )}
+                        {transferStep === 'review' && <div className="flex gap-2">
+                            <Button variant="outline" onClick={() => setTransferStep('selection')}>Voltar</Button>
+                            <Button
+                                onClick={handleTransfer}
+                                disabled={!eligibleItems.length || isTransferring || eligibleItems.some(item => ['DEAL', 'SELLER_CAMPAIGN'].includes(String(targetPromo?.type || '')) && Number(transferPrices[item.id]) <= 0)}
+                            >
+                                Confirmar adição ao destino
+                            </Button>
+                        </div>}
                     </div>
                 </DialogContent>
             </Dialog>

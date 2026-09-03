@@ -2,9 +2,11 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
-type QueueEnvironment = Partial<
-    Pick<NodeJS.ProcessEnv, 'QUEUE_NAMESPACE' | 'SUPABASE_URL' | 'NODE_ENV'>
->;
+type QueueEnvironment = {
+    QUEUE_NAMESPACE?: string;
+    SUPABASE_URL?: string;
+    NODE_ENV?: string;
+};
 
 const sanitizeNamespace = (value: string): string => value
     .trim()
@@ -12,7 +14,7 @@ const sanitizeNamespace = (value: string): string => value
     .replace(/[^a-z0-9_-]+/g, '-')
     .replace(/^-+|-+$/g, '');
 
-export function resolveQueueNamespace(env: QueueEnvironment = process.env): string {
+export function resolveQueueNamespace(env: QueueEnvironment = process.env as QueueEnvironment): string {
     const explicitNamespace = sanitizeNamespace(env.QUEUE_NAMESPACE || '');
     if (explicitNamespace) return explicitNamespace;
 

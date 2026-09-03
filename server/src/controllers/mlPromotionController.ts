@@ -1,8 +1,29 @@
 import { Response } from "express";
 import { AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { MLPromotionService } from "../services/mlPromotionService";
+import { PromotionTransferJobService } from "../services/promotionTransferJobService";
 
 export class MLPromotionController {
+    async analyzeTransfer(req: AuthenticatedRequest, res: Response) {
+        try {
+            const userId = req.user?.id;
+            const { ownerId, sourceId, sourceName, sourceType, targetId, targetName, targetType } = req.body;
+            if (!userId || !ownerId || !sourceId || !sourceType || !targetId || !targetType) {
+                return res.status(400).json({ error: 'Parâmetros obrigatórios ausentes.' });
+            }
+            if (req.user?.role !== 'funcionario') return res.status(403).json({ error: 'Acesso restrito.' });
+            const queued = await PromotionTransferJobService.enqueueAnalysis(userId, {
+                ownerId, sourceId, sourceName, sourceType, targetId, targetName, targetType,
+            });
+            return res.status(202).json({ job: queued.job, source: queued.source });
+        } catch (error: any) {
+            return res.status(error.response?.status || 500).json({
+                error: error.response?.data?.message || error.message || 'Falha ao analisar elegibilidade.',
+                details: error.response?.data,
+            });
+        }
+    }
+
     /**
      * Retorna a lista de promoções para o proprietário da conta selecionada.
      */
@@ -69,10 +90,10 @@ export class MLPromotionController {
     async transferItems(req: AuthenticatedRequest, res: Response) {
         try {
             const userId = req.user?.id;
-            const { ownerId, sourceId, sourceType, targetId, targetType } = req.body;
+            const { analysisJobId, prices } = req.body;
             const role = req.user?.role;
 
-            if (!userId || !ownerId || !sourceId || !targetId) {
+            if (!userId || !analysisJobId) {
                 return res.status(400).json({ error: "Parâmetros obrigatórios ausentes no corpo da requisição" });
             }
 
@@ -81,22 +102,41 @@ export class MLPromotionController {
                 return res.status(403).json({ error: "Acesso restrito" });
             }
 
-            const report = await MLPromotionService.transferPromotionItems(
-                userId,
-                ownerId,
-                sourceId,
-                sourceType,
-                targetId,
-                targetType
-            );
-
-            return res.json(report);
+            const queued = await PromotionTransferJobService.enqueueTransfer(userId, analysisJobId, prices || {});
+            return res.status(202).json({ job: queued.job, source: queued.source });
         } catch (error: any) {
             console.error("[MLPromotionController] Error transferring items:", error.message);
             return res.status(500).json({
                 error: "Erro ao processar transferência de itens",
                 details: error.response?.data || error.message
             });
+        }
+    }
+
+    async getTransferJob(req: AuthenticatedRequest, res: Response) {
+        try {
+            const userId = req.user?.id;
+            if (!userId || req.user?.role !== 'funcionario') return res.status(403).json({ error: 'Acesso restrito.' });
+            const job = await PromotionTransferJobService.getJob(req.params.jobId, userId);
+            return res.json(job);
+        } catch (error: any) {
+            const status = error?.code === 'PGRST116' ? 404 : 500;
+            return res.status(status).json({ error: status === 404 ? 'Job não encontrado.' : 'Falha ao consultar o job.' });
+        }
+    }
+
+    async getTransferHistory(req: AuthenticatedRequest, res: Response) {
+        try {
+            const userId = req.user?.id;
+            const ownerId = String(req.query.ownerId || '');
+            if (!userId || req.user?.role !== 'funcionario') return res.status(403).json({ error: 'Acesso restrito.' });
+            if (!ownerId) return res.status(400).json({ error: 'ownerId é obrigatório.' });
+            const history = await PromotionTransferJobService.listHistory(
+                ownerId, Number(req.query.page || 1), Number(req.query.pageSize || 20),
+            );
+            return res.json(history);
+        } catch (error: any) {
+            return res.status(500).json({ error: 'Falha ao consultar o histórico de transferências.', details: error.message });
         }
     }
 }

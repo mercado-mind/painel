@@ -10,7 +10,7 @@ import { previousLocalDate } from './metricsDailyRunService';
 export type { MetricsDailyJob } from '../ml/jobs/metricsDailyJob';
 
 export class MetricsDailySnapshotService {
-    private static async waitForDailyPriority(): Promise<void> {
+    static async waitForDailyPriority(): Promise<void> {
         const pollIntervalMs = 30_000;
         const healthyHeartbeatMs = 15 * 60 * 1000;
 
@@ -73,6 +73,7 @@ export class MetricsDailySnapshotService {
         const prints = sum('prints');
         const cost = sum('cost');
         const totalAmount = sum('total_amount');
+        const organicAmount = sum('organic_units_amount');
         const units = sum('units_quantity');
         return {
             clicks, prints, cost, total_amount: totalAmount, units_quantity: units,
@@ -81,6 +82,8 @@ export class MetricsDailySnapshotService {
             ctr: prints > 0 ? (clicks / prints) * 100 : 0,
             roas: cost > 0 ? totalAmount / cost : 0,
             cvr: clicks > 0 ? (units / clicks) * 100 : 0,
+            organic_units_amount: organicAmount,
+            tacos: totalAmount + organicAmount > 0 ? (cost / (totalAmount + organicAmount)) * 100 : 0,
         };
     }
 
@@ -101,25 +104,44 @@ export class MetricsDailySnapshotService {
                 status: 400, code: 'METRICS_DATE_NOT_CONSOLIDATED', lastConsolidatedDate,
             });
         }
-        const { data, error } = await supabase.from('ml_metrics_daily_snapshots').select('metric_date,status,result')
+        const { data, error } = await supabase.from('ml_metrics_daily_snapshots').select('metric_date,status,result,warnings')
             .eq('owner_id', ownerId)
             .gte('metric_date', dateFrom).lte('metric_date', dateTo).order('metric_date');
         if (error) throw error;
-        const statusByDate = new Map((data || []).map(row => [String(row.metric_date), String(row.status)]));
-        const completedDates = new Set((data || [])
-            .filter(row => row.status === 'completed')
+        const completedRows = (data || []).filter(row => row.status === 'completed' && row.result);
+        const completedDates = new Set(completedRows
             .map(row => String(row.metric_date)));
         const missingDates = this.inclusiveDates(dateFrom, dateTo).filter(date => !completedDates.has(date));
         if (missingDates.length) {
-            for (const date of missingDates) {
-                const status = statusByDate.get(date);
-                if (!status || status === 'failed') await this.enqueueOwnerDate(ownerId, date);
+            // Reuse a completed aggregate refresh when one already covers the
+            // exact range. Legacy Orders warnings do not invalidate Product Ads.
+            const { data: cachedRanges, error: cachedRangeError } = await supabase
+                .from('ml_metrics_refresh_jobs')
+                .select('result')
+                .eq('owner_id', ownerId)
+                .eq('date_from', dateFrom)
+                .eq('date_to', dateTo)
+                .eq('status', 'completed')
+                .not('result', 'is', null)
+                .order('completed_at', { ascending: false })
+                .limit(5);
+            if (cachedRangeError) throw cachedRangeError;
+
+            const cached = (cachedRanges || [])
+                .map(row => row.result as MLMetricsData)
+                .find(Boolean);
+            if (cached) return cached;
+
+            // Do not hide an otherwise useful range because one or more dates
+            // are still being consolidated. The controller schedules the exact
+            // aggregate backfill and the UI receives the available snapshots.
+            if (!completedRows.length) {
+                throw Object.assign(new Error('O histórico deste período está sendo preparado.'), {
+                    status: 409, code: 'METRICS_HISTORY_PREPARING', missingDates,
+                });
             }
-            throw Object.assign(new Error('O histórico deste período está sendo preparado.'), {
-                status: 409, code: 'METRICS_HISTORY_PREPARING', missingDates,
-            });
         }
-        const snapshots = (data || []).filter(row => row.status === 'completed')
+        const snapshots = completedRows
             .map(row => row.result as MLMetricsData).filter(Boolean);
         if (!snapshots.length) throw Object.assign(new Error('Ainda não há métricas consolidadas para este período.'), { status: 404 });
 
@@ -155,8 +177,9 @@ export class MetricsDailySnapshotService {
                 sale_fees: csum('sale_fees'), shipping_costs: csum('shipping_costs'), ads_cost: csum('ads_cost'),
                 marketplace_costs: csum('marketplace_costs'), net_receivable: csum('net_receivable'), warnings,
             },
-            partial: snapshots.some(item => item.partial),
+            partial: missingDates.length > 0 || snapshots.some(item => item.partial),
             warnings,
+            missing_dates: missingDates.length ? missingDates : undefined,
         };
     }
 
