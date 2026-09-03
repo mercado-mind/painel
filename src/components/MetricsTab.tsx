@@ -1,5 +1,6 @@
 ﻿import { useEffect, useState, useCallback } from "react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -15,7 +16,7 @@ import {
     AreaChart,
     Area
 } from "recharts";
-import { getMLMetrics, MLMetricsData, MLAd, getMLAdsMetrics } from "@/services/metricsService";
+import { getMLMetrics, MLMetricsData, MLAd, getMLAdsMetrics, getABCReport } from "@/services/metricsService";
 import type { MLCampaign } from "@/services/metricsService";
 import { useRangeMetricsCache, useCampaignsCache, useAdsMetricsCache, usePlanKpisCache } from "@/hooks/useMetricsCache";
 import { useMLAccounts } from "@/hooks/useMLAccounts";
@@ -52,10 +53,12 @@ import {
     CheckCircle2,
     FileText,
     AlertCircle
+    , Download
 } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CampaignActionsDialog } from "@/components/CampaignActionsDialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 interface PlanKpis {
     has_plan: boolean;
@@ -94,6 +97,13 @@ const getRollingDateRange = (days: number) => {
     };
 };
 
+const getLastClosedMonth = () => {
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const end = new Date(now.getFullYear(), now.getMonth(), 0);
+    return { start: formatSaoPauloDate(start), end: formatSaoPauloDate(end) };
+};
+
 export function MetricsTab({ ownerId }: MetricsTabProps) {
     const { role } = useAuth();
     const canOpenCampaign = role === "funcionario" || role === "admin";
@@ -109,7 +119,13 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
     const [transferCampaignId, setTransferCampaignId] = useState('');
     const [savingAds, setSavingAds] = useState(false);
     const [campaignsOpen, setCampaignsOpen] = useState(false);
+    const [managementView, setManagementView] = useState<'ads' | 'campaigns'>('ads');
+    const [adsSort, setAdsSort] = useState<{ key: 'prints' | 'roas' | 'clicks' | 'cpc' | 'units' | 'revenue' | 'cost' | 'acos' | 'tacos'; direction: 'desc' | 'asc' } | null>(null);
     const [selectionMode, setSelectionMode] = useState(false);
+    const [abcOpen, setAbcOpen] = useState(false);
+    const [abcPeriod, setAbcPeriod] = useState('closed-month');
+    const [abcRange, setAbcRange] = useState(getLastClosedMonth);
+    const [exportingABC, setExportingABC] = useState(false);
 
     useEffect(() => {
         if (!canOpenCampaign) setSelectedCampaign(null);
@@ -129,6 +145,14 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
     const needsReconnect = !!(currentAccount?.ml_user_id) && (currentAccount?.refresh_fail_count || 0) >= 3;
     const neverConnected = !currentAccount?.ml_user_id;
     const isSaasClient = currentAccount?.role === 'cliente_saas';
+
+    useEffect(() => {
+        if (canOpenCampaign && ownerId && ownerId !== 'todos' && isConnected) {
+            setCampaignsOpen(true);
+            setManagementView('ads');
+            setSelectedCampaign(null);
+        }
+    }, [canOpenCampaign, ownerId, isConnected]);
 
     // Using new Cache Hooks
     const { data, isLoading, isFetching, refetch: refetchMetrics } = useRangeMetricsCache(
@@ -151,7 +175,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
         dateRange.end,
         ownerId || null,
         selectedCampaign,
-        canOpenCampaign && !!ownerId && !!selectedCampaign && isConnected
+        campaignsOpen && managementView === 'ads' && canOpenCampaign && !!ownerId && isConnected
     );
 
     const { data: planKpis = null } = usePlanKpisCache(
@@ -213,6 +237,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
 
     const handleCampaignClick = (campaignId: string) => {
         if (!canOpenCampaign) return;
+        setManagementView('ads');
         setSelectedCampaign(campaignId);
         // Ads will be fetched automatically by hook when campaignId changes
     };
@@ -229,19 +254,30 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
     });
 
     const updateSelectedAds = async (action: 'active' | 'paused' | 'remove' | 'transfer') => {
-        if (!selectedCampaign || !selectedAdGroups.size) return;
-        const targetCampaignId = action === 'transfer' ? transferCampaignId : selectedCampaign;
-        if (!targetCampaignId) return toast.error('Selecione a campanha de destino.');
+        if (!selectedAdGroups.size) return;
+        const selectedAds = ads.filter(ad => selectedAdGroups.has(ad.ad_group_id));
+        if (action === 'transfer' && !transferCampaignId) return toast.error('Selecione a campanha de destino.');
         setSavingAds(true);
         try {
-            const body = { owner_id: ownerId, ad_groups: [...selectedAdGroups] };
-            if (action === 'remove') {
-                await apiDelete(`/api/ml/metrics/campaigns/${selectedCampaign}/ad-groups`, body);
-            } else {
-                await apiPut(`/api/ml/metrics/campaigns/${targetCampaignId}/ad-groups`, {
-                    ...body,
-                    status: action === 'paused' ? 'paused' : 'active',
+            if (action === 'transfer') {
+                await apiPut(`/api/ml/metrics/campaigns/${transferCampaignId}/ad-groups`, {
+                    owner_id: ownerId,
+                    ad_groups: [...selectedAdGroups],
+                    status: 'active',
                 });
+            } else {
+                const byCampaign = new Map<string, string[]>();
+                selectedAds.forEach(ad => {
+                    const campaignId = String(ad.campaign_id || selectedCampaign || '');
+                    if (!campaignId) return;
+                    byCampaign.set(campaignId, [...(byCampaign.get(campaignId) || []), ad.ad_group_id]);
+                });
+                await Promise.all([...byCampaign.entries()].map(([campaignId, adGroups]) => {
+                    const body = { owner_id: ownerId, ad_groups: adGroups };
+                    return action === 'remove'
+                        ? apiDelete(`/api/ml/metrics/campaigns/${campaignId}/ad-groups`, body)
+                        : apiPut(`/api/ml/metrics/campaigns/${campaignId}/ad-groups`, { ...body, status: action });
+                }));
             }
             toast.success(action === 'remove' ? 'Anúncios removidos da campanha.' : action === 'transfer' ? 'Anúncios transferidos.' : action === 'paused' ? 'Anúncios pausados.' : 'Anúncios ativados.');
             setSelectedAdGroups(new Set());
@@ -262,6 +298,35 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
         if (totalRevenue <= 0) return 0;
         return (cost / totalRevenue) * 100;
     };
+
+    const toggleAdsSort = (key: NonNullable<typeof adsSort>['key']) => {
+        setAdsSort(current => {
+            if (!current || current.key !== key) return { key, direction: 'desc' };
+            if (current.direction === 'desc') return { key, direction: 'asc' };
+            return null;
+        });
+    };
+
+    const sortedAds = useMemo(() => {
+        if (!adsSort) return ads;
+        const value = (ad: MLAd) => {
+            switch (adsSort.key) {
+                case 'prints': return Number(ad.metrics.prints || 0);
+                case 'roas': return Number(ad.metrics.roas || 0);
+                case 'clicks': return Number(ad.metrics.clicks || 0);
+                case 'cpc': return Number(ad.metrics.cpc || 0);
+                case 'units': return Number(ad.metrics.units_quantity || 0);
+                case 'revenue': return Number(ad.metrics.total_amount || 0);
+                case 'cost': return Number(ad.metrics.cost || 0);
+                case 'acos': return Number(ad.metrics.acos ?? (ad.metrics.total_amount > 0 ? (ad.metrics.cost / ad.metrics.total_amount) * 100 : 0));
+                case 'tacos': return Number(ad.metrics.tacos ?? calculateTACOS(ad));
+            }
+        };
+        return [...ads].sort((a, b) => (value(a) - value(b)) * (adsSort.direction === 'asc' ? 1 : -1));
+    }, [ads, adsSort]);
+
+    const sortIndicator = (key: NonNullable<typeof adsSort>['key']) =>
+        adsSort?.key === key ? (adsSort.direction === 'desc' ? ' ↓' : ' ↑') : ' ↕';
 
 
     // Removed redundant useEffects as React Query handles the fetching logic based on inputs
@@ -327,6 +392,53 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
             favorable,
             label: `${Math.abs(difference).toFixed(1)}% ${difference >= 0 ? 'acima' : 'abaixo'}`,
         };
+    };
+
+    const changeABCPeriod = (period: string) => {
+        setAbcPeriod(period);
+        if (period === 'closed-month') setAbcRange(getLastClosedMonth());
+        else if (period === 'current-month') {
+            const now = new Date();
+            setAbcRange({ start: formatSaoPauloDate(new Date(now.getFullYear(), now.getMonth(), 1)), end: formatSaoPauloDate(now) });
+        } else if (period !== 'custom') setAbcRange(getRollingDateRange(Number(period)));
+    };
+
+    const exportABC = async () => {
+        if (!ownerId || ownerId === 'todos') return;
+        setExportingABC(true);
+        try {
+            const report = await getABCReport(abcRange.start, abcRange.end, ownerId);
+            if (!report.rows.length) throw new Error('Nenhuma venda paga encontrada neste período.');
+            const XLSX = await import('xlsx');
+            const curves = ['A', 'B', 'C'].map(curve => {
+                const rows = report.rows.filter(row => row.curve === curve);
+                const revenue = rows.reduce((sum, row) => sum + row.revenue, 0);
+                return { Curva: curve, Anúncios: rows.length, 'Faturamento (R$)': revenue, 'Participação (%)': report.total_revenue ? revenue / report.total_revenue * 100 : 0 };
+            });
+            const details = report.rows.map(row => ({
+                Curva: row.curve, Ranking: row.ranking, MLB: row.item_id, Produto: row.title,
+                'Faturamento (R$)': row.revenue, 'Participação (%)': row.revenue_share,
+                'Acumulado (%)': row.cumulative_share, Pedidos: row.orders, Unidades: row.units,
+            }));
+            const workbook = XLSX.utils.book_new();
+            const summarySheet = XLSX.utils.json_to_sheet([
+                { Curva: 'TOTAL', Anúncios: report.analyzed_items, 'Faturamento (R$)': report.total_revenue, 'Participação (%)': 100 },
+                ...curves,
+            ]);
+            const detailSheet = XLSX.utils.json_to_sheet(details);
+            summarySheet['!cols'] = [{ wch: 12 }, { wch: 12 }, { wch: 22 }, { wch: 20 }];
+            detailSheet['!cols'] = [{ wch: 8 }, { wch: 10 }, { wch: 18 }, { wch: 60 }, { wch: 20 }, { wch: 18 }, { wch: 16 }, { wch: 12 }, { wch: 12 }];
+            if (detailSheet['!ref']) detailSheet['!autofilter'] = { ref: detailSheet['!ref'] };
+            XLSX.utils.book_append_sheet(workbook, summarySheet, 'Resumo ABC');
+            XLSX.utils.book_append_sheet(workbook, detailSheet, 'Anúncios');
+            XLSX.writeFile(workbook, `curva-abc-${abcRange.start}-a-${abcRange.end}.xlsx`);
+            setAbcOpen(false);
+            toast.success(`Curva ABC exportada com ${report.analyzed_items} anúncios.`);
+        } catch (error: any) {
+            toast.error(error?.message || 'Não foi possível exportar a Curva ABC.');
+        } finally {
+            setExportingABC(false);
+        }
     };
     const acosIndicator = thresholdDifference(summaryAcos, 10);
     const tacosIndicator = thresholdDifference(summaryTacos, 5);
@@ -454,6 +566,10 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-4">
+                        <Button type="button" variant="outline" className="h-12 gap-2" onClick={() => setAbcOpen(true)} disabled={!isConnected}>
+                            <Download className="h-4 w-4" />
+                            Exportar Curva ABC
+                        </Button>
                         <Popover>
                             <PopoverTrigger asChild>
                                 <Button variant="outline" className="justify-start text-left font-normal w-[280px] h-12">
@@ -722,8 +838,56 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                 )}
             </div>
 
-            {/* Chart Section */}
-            <Card className="shadow-sm">
+            {canOpenCampaign && (
+                <section className="space-y-4">
+                    <div className="flex items-center justify-between">
+                        <h3 className="text-lg font-semibold text-slate-950">Campanhas <Badge variant="secondary">{campaigns.length}</Badge></h3>
+                        <Button type="button" onClick={() => {
+                            setManagedCampaign(null);
+                            setCampaignDialogMode('create');
+                            setCampaignDialogOpen(true);
+                        }}>Criar campanha</Button>
+                    </div>
+                    <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                        {loadingCampaigns ? Array.from({ length: 6 }).map((_, index) => <Skeleton key={index} className="h-48 rounded-lg" />) : campaigns.length ? campaigns.map(campaign => {
+                            const acos = Number(campaign.metrics.acos ?? (campaign.metrics.total_amount > 0 ? campaign.metrics.cost / campaign.metrics.total_amount * 100 : 0));
+                            const tacos = Number(campaign.metrics.tacos ?? 0);
+                            const roas = Number(campaign.metrics.roas ?? (campaign.metrics.cost > 0 ? campaign.metrics.total_amount / campaign.metrics.cost : 0));
+                            const campaignAcosIndicator = thresholdDifference(acos, 10);
+                            const campaignTacosIndicator = thresholdDifference(tacos, 5);
+                            const campaignRoasIndicator = thresholdDifference(roas, 10, true);
+                            return <Card key={campaign.id} className="overflow-hidden shadow-sm">
+                                <CardHeader className="pb-3">
+                                    <div className="flex items-start justify-between gap-3">
+                                        <div className="min-w-0"><CardTitle className="truncate text-base text-slate-950" title={campaign.name}>{campaign.name}</CardTitle><CardDescription>ID: {campaign.id}</CardDescription></div>
+                                        <Badge variant="outline" className="capitalize text-slate-950">{campaign.status}</Badge>
+                                    </div>
+                                </CardHeader>
+                                <CardContent className="space-y-4">
+                                    <div className="grid grid-cols-3 gap-3 text-sm text-slate-950">
+                                        <div><p className="text-xs">ACOS</p><p className="font-semibold">{acos.toFixed(2)}%</p><p className="text-[11px]">{campaignAcosIndicator.label}</p></div>
+                                        <div><p className="text-xs">TACOS</p><p className="font-semibold">{tacos.toFixed(2)}%</p><p className="text-[11px]">{campaignTacosIndicator.label}</p></div>
+                                        <div><p className="text-xs">ROAS</p><p className="font-semibold">{roas.toFixed(2)}x</p><p className="text-[11px]">{campaignRoasIndicator.label}</p></div>
+                                    </div>
+                                    <div className="grid grid-cols-3 gap-3 border-t pt-3 text-xs text-slate-950">
+                                        <div><p>Investimento</p><p className="font-semibold">{formatCurrency(campaign.metrics.cost)}</p></div>
+                                        <div><p>Receita Ads</p><p className="font-semibold">{formatCurrency(campaign.metrics.total_amount)}</p></div>
+                                        <div><p>Cliques</p><p className="font-semibold">{campaign.metrics.clicks.toLocaleString()}</p></div>
+                                    </div>
+                                    <Button type="button" variant="outline" size="sm" className="w-full text-slate-950" onClick={() => {
+                                        setManagedCampaign(campaign);
+                                        setCampaignDialogMode('edit');
+                                        setCampaignDialogOpen(true);
+                                    }}>Gerenciar campanha</Button>
+                                </CardContent>
+                            </Card>;
+                        }) : <div className="col-span-full rounded-lg border border-dashed py-10 text-center text-sm text-slate-950">Nenhuma campanha encontrada para o período.</div>}
+                    </div>
+                </section>
+            )}
+
+            {/* Chart Section — mantido somente para clientes */}
+            {!canOpenCampaign && <Card className="shadow-sm">
                 <CardHeader>
                     <CardTitle>Desempenho Diário</CardTitle>
                     <CardDescription>Comparativo de Vendas vs Investimento no período</CardDescription>
@@ -806,52 +970,21 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                         )}
                     </div>
                 </CardContent>
-            </Card>
+            </Card>}
 
             {/* Campaigns or Ads List */}
             <div>
                 <div className="flex items-center justify-between mb-4">
                     <h3 className="text-lg font-semibold flex items-center gap-2">
-                        {selectedCampaign ? (
-                            <>
-                                <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => setSelectedCampaign(null)}
-                                    className="mr-2"
-                                >
-                                    <ChevronLeft className="h-4 w-4 mr-1" />
-                                    Voltar
-                                </Button>
-                                Anúncios da Campanha
-                            </>
-                        ) : (
-                            <>
-                                <Target className="h-5 w-5 text-primary" />
-                                Campanhas
-                            </>
-                        )}
+                        <Target className="h-5 w-5 text-slate-950" />
+                        Anúncios das campanhas
                         {!loading && !loadingAds && data && (
                             <Badge variant="secondary" className="ml-2">
-                                {selectedCampaign ? ads.length : campaigns.length}
+                                {ads.length}
                             </Badge>
                         )}
                         {(loading || loadingAds) && <Skeleton className="h-6 w-12 ml-2 rounded-full" />}
                     </h3>
-                    {canOpenCampaign && !selectedCampaign && !campaignsOpen && ownerId && ownerId !== "todos" && (
-                        <Button type="button" variant="outline" onClick={() => setCampaignsOpen(true)}>
-                            Ver campanhas
-                        </Button>
-                    )}
-                    {canOpenCampaign && !selectedCampaign && campaignsOpen && ownerId && ownerId !== "todos" && (
-                        <Button type="button" onClick={() => {
-                            setManagedCampaign(null);
-                            setCampaignDialogMode('create');
-                            setCampaignDialogOpen(true);
-                        }}>
-                            Criar campanha
-                        </Button>
-                    )}
                 </div>
 
                 {!campaignsOpen ? (
@@ -859,7 +992,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                         <Target className="mx-auto mb-3 h-7 w-7 text-muted-foreground" />
                         <p className="text-sm text-muted-foreground">As campanhas e seus anúncios são carregados somente quando você solicitar.</p>
                     </div>
-                ) : selectedCampaign ? (
+                ) : selectedCampaign || managementView === 'ads' ? (
                     <Card className="overflow-hidden border-none shadow-none bg-transparent">
                         {loadingAds ? (
                             <div className="space-y-4">
@@ -875,12 +1008,12 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                                         setSelectedAdGroups(new Set());
                                     }}>{selectionMode ? 'Cancelar seleção' : 'Selecionar'}</Button>
                                     <span className="mr-auto text-sm font-medium">{selectionMode ? `${selectedAdGroups.size} selecionado(s)` : ''}</span>
-                                    <Button type="button" size="sm" variant="outline" onClick={() => {
+                                    {selectedCampaign && <Button type="button" size="sm" variant="outline" onClick={() => {
                                         const campaign = campaigns.find(item => String(item.id) === selectedCampaign) || null;
                                         setManagedCampaign(campaign);
                                         setCampaignDialogMode('add');
                                         setCampaignDialogOpen(true);
-                                    }}>Adicionar anúncios</Button>
+                                    }}>Adicionar anúncios</Button>}
                                     {selectionMode && <>
                                     <Button type="button" size="sm" variant="outline" disabled={!selectedAdGroups.size || savingAds} onClick={() => updateSelectedAds('paused')}>Pausar</Button>
                                     <Button type="button" size="sm" variant="outline" disabled={!selectedAdGroups.size || savingAds} onClick={() => updateSelectedAds('active')}>Ativar</Button>
@@ -900,20 +1033,21 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                                             <TableRow className="hover:bg-transparent">
                                                 {selectionMode && <TableHead className="w-[48px] px-4"><Checkbox aria-label="Selecionar todos os anúncios" checked={ads.length > 0 && selectedAdGroups.size === ads.length} onCheckedChange={(checked) => setSelectedAdGroups(checked ? new Set(ads.map(ad => ad.ad_group_id)) : new Set())} /></TableHead>}
                                                 <TableHead className="w-[400px] text-slate-700 font-semibold border-r px-4 py-3">Produto</TableHead>
+                                                <TableHead className="w-[180px] text-slate-700 font-semibold border-r px-4 py-3">Campanha</TableHead>
                                                 <TableHead className="w-[100px] px-4 py-3">Status</TableHead>
-                                                <TableHead className="w-[120px] text-right text-slate-700 font-semibold border-r px-4 py-3">Impressões</TableHead>
-                                                <TableHead className="w-[100px] text-right text-slate-700 font-semibold border-r px-4 py-3">ROAS</TableHead>
-                                                <TableHead className="w-[100px] text-right text-slate-700 font-semibold border-r px-4 py-3">Cliques</TableHead>
-                                                <TableHead className="w-[120px] text-right text-slate-700 font-semibold border-r px-4 py-3">CPC</TableHead>
-                                                <TableHead className="w-[120px] text-right text-slate-700 font-semibold border-r px-4 py-3">Vendas</TableHead>
-                                                <TableHead className="w-[150px] text-right text-slate-700 font-semibold border-r px-4 py-3">Receita Ads</TableHead>
-                                                <TableHead className="w-[150px] text-right text-slate-700 font-semibold border-r px-4 py-3">Investimento</TableHead>
-                                                <TableHead className="w-[120px] text-right text-slate-700 font-semibold border-r px-4 py-3 text-orange-600">ACOS</TableHead>
-                                                <TableHead className="w-[120px] text-right text-slate-700 font-semibold px-4 py-3 text-emerald-600">TACOS</TableHead>
+                                                <TableHead className="w-[120px] text-right border-r px-4 py-3"><button className="font-semibold" onClick={() => toggleAdsSort('prints')}>Impressões{sortIndicator('prints')}</button></TableHead>
+                                                <TableHead className="w-[100px] text-right border-r px-4 py-3"><button className="font-semibold" onClick={() => toggleAdsSort('roas')}>ROAS{sortIndicator('roas')}</button></TableHead>
+                                                <TableHead className="w-[100px] text-right border-r px-4 py-3"><button className="font-semibold" onClick={() => toggleAdsSort('clicks')}>Cliques{sortIndicator('clicks')}</button></TableHead>
+                                                <TableHead className="w-[120px] text-right border-r px-4 py-3"><button className="font-semibold" onClick={() => toggleAdsSort('cpc')}>CPC{sortIndicator('cpc')}</button></TableHead>
+                                                <TableHead className="w-[120px] text-right border-r px-4 py-3"><button className="font-semibold" onClick={() => toggleAdsSort('units')}>Vendas{sortIndicator('units')}</button></TableHead>
+                                                <TableHead className="w-[150px] text-right border-r px-4 py-3"><button className="font-semibold" onClick={() => toggleAdsSort('revenue')}>Receita Ads{sortIndicator('revenue')}</button></TableHead>
+                                                <TableHead className="w-[150px] text-right border-r px-4 py-3"><button className="font-semibold" onClick={() => toggleAdsSort('cost')}>Investimento{sortIndicator('cost')}</button></TableHead>
+                                                <TableHead className="w-[120px] text-right border-r px-4 py-3"><button className="font-semibold text-slate-950" onClick={() => toggleAdsSort('acos')}>ACOS{sortIndicator('acos')}</button></TableHead>
+                                                <TableHead className="w-[120px] text-right px-4 py-3"><button className="font-semibold text-slate-950" onClick={() => toggleAdsSort('tacos')}>TACOS{sortIndicator('tacos')}</button></TableHead>
                                             </TableRow>
                                         </TableHeader>
                                         <TableBody>
-                                            {ads.map((ad) => (
+                                            {sortedAds.map((ad) => (
                                                 <TableRow key={ad.ad_group_id} className="hover:bg-blue-50/30 transition-colors border-b last:border-0 group h-16">
                                                     {selectionMode && <TableCell className="px-4"><Checkbox aria-label={`Selecionar ${ad.title}`} checked={selectedAdGroups.has(ad.ad_group_id)} onCheckedChange={() => toggleAdGroup(ad.ad_group_id)} /></TableCell>}
                                                     <TableCell className="py-2 border-r px-4">
@@ -933,11 +1067,14 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                                                                     href={ad.permalink}
                                                                     target="_blank"
                                                                     rel="noopener noreferrer"
-                                                                    className="text-[13px] font-semibold text-slate-700 hover:text-blue-600 transition-colors leading-tight"
+                                                                    className="inline-flex items-center gap-1 text-[13px] font-semibold text-slate-700 underline-offset-2 hover:text-blue-600 hover:underline transition-colors leading-tight"
                                                                     title={ad.title}
-                                                                >{ad.title}</a> : <span className="text-[13px] font-semibold text-slate-700 leading-tight">{ad.title}</span>}
+                                                                >{ad.title}<ExternalLink className="h-3 w-3 shrink-0" /></a> : <span className="text-[13px] font-semibold text-slate-700 leading-tight">{ad.title}</span>}
                                                             </div>
                                                         </div>
+                                                    </TableCell>
+                                                    <TableCell className="border-r px-4 text-sm font-medium text-slate-700">
+                                                        {campaigns.find(campaign => String(campaign.id) === String(ad.campaign_id))?.name || `#${ad.campaign_id}`}
                                                     </TableCell>
                                                     <TableCell className="px-4"><Badge variant={ad.status.toLowerCase() === 'active' ? 'default' : 'secondary'}>{ad.status.toLowerCase() === 'active' ? 'Ativo' : 'Pausado'}</Badge></TableCell>
                                                     <TableCell className="text-right border-r px-4 text-slate-600 font-medium whitespace-nowrap">
@@ -946,7 +1083,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                                                     <TableCell className="text-right border-r px-4 font-bold text-slate-900 whitespace-nowrap">
                                                         {ad.metrics.roas > 0 ? `${Number(ad.metrics.roas).toFixed(2)}x` : "-"}
                                                     </TableCell>
-                                                    <TableCell className="text-right border-r px-4 font-medium text-blue-600 whitespace-nowrap">
+                                                    <TableCell className="text-right border-r px-4 font-medium text-slate-950 whitespace-nowrap">
                                                         {ad.metrics.clicks}
                                                     </TableCell>
                                                     <TableCell className="text-right border-r px-4 text-slate-600 font-medium whitespace-nowrap">
@@ -965,10 +1102,10 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                                                     <TableCell className="text-right border-r px-4 font-bold text-slate-900 whitespace-nowrap">
                                                         {formatCurrency(ad.metrics.cost)}
                                                     </TableCell>
-                                                    <TableCell className="text-right border-r px-4 text-orange-600 font-bold whitespace-nowrap">
+                                                    <TableCell className="text-right border-r px-4 text-slate-950 font-bold whitespace-nowrap">
                                                         {Number(ad.metrics.acos ?? (ad.metrics.total_amount > 0 ? (ad.metrics.cost / ad.metrics.total_amount) * 100 : 0)).toFixed(2)}%
                                                     </TableCell>
-                                                    <TableCell className="text-right px-4 text-emerald-600 font-bold whitespace-nowrap">
+                                                    <TableCell className="text-right px-4 text-slate-950 font-bold whitespace-nowrap">
                                                         {Number(ad.metrics.tacos ?? calculateTACOS(ad)).toFixed(2)}%
                                                     </TableCell>
                                                 </TableRow>
@@ -979,7 +1116,7 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                             </div>
                         ) : (
                             <div className="text-center py-12 bg-muted/30 rounded-lg border-2 border-dashed">
-                                <p className="text-muted-foreground font-medium">Nenhum anúncio encontrado para esta campanha.</p>
+                                <p className="text-muted-foreground font-medium">Nenhum anúncio encontrado nas campanhas deste período.</p>
                             </div>
                         )}
                     </Card>
@@ -1098,6 +1235,41 @@ export function MetricsTab({ ownerId }: MetricsTabProps) {
                     </div>
                 )}
             </div>
+            <Dialog open={abcOpen} onOpenChange={setAbcOpen}>
+                <DialogContent className="sm:max-w-md">
+                    <DialogHeader>
+                        <DialogTitle>Exportar Curva ABC</DialogTitle>
+                        <DialogDescription>Selecione o período das vendas pagas que serão classificadas.</DialogDescription>
+                    </DialogHeader>
+                    <div className="space-y-4 py-2">
+                        <div className="space-y-2">
+                            <Label>Período</Label>
+                            <Select value={abcPeriod} onValueChange={changeABCPeriod}>
+                                <SelectTrigger><SelectValue /></SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="closed-month">Último mês fechado</SelectItem>
+                                    <SelectItem value="current-month">Mês atual</SelectItem>
+                                    <SelectItem value="7">Últimos 7 dias</SelectItem>
+                                    <SelectItem value="15">Últimos 15 dias</SelectItem>
+                                    <SelectItem value="30">Últimos 30 dias</SelectItem>
+                                    <SelectItem value="custom">Personalizado</SelectItem>
+                                </SelectContent>
+                            </Select>
+                        </div>
+                        <div className="grid grid-cols-2 gap-3">
+                            <div className="space-y-2"><Label>De</Label><Input type="date" value={abcRange.start} max={currentDate} disabled={abcPeriod !== 'custom'} onChange={event => setAbcRange(current => ({ ...current, start: event.target.value }))} /></div>
+                            <div className="space-y-2"><Label>Até</Label><Input type="date" value={abcRange.end} max={currentDate} disabled={abcPeriod !== 'custom'} onChange={event => setAbcRange(current => ({ ...current, end: event.target.value }))} /></div>
+                        </div>
+                    </div>
+                    <DialogFooter>
+                        <Button type="button" variant="outline" onClick={() => setAbcOpen(false)} disabled={exportingABC}>Cancelar</Button>
+                        <Button type="button" onClick={exportABC} disabled={exportingABC || !abcRange.start || !abcRange.end || abcRange.start > abcRange.end}>
+                            {exportingABC && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                            Gerar planilha
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
             {canOpenCampaign && ownerId && ownerId !== "todos" && (
                 <CampaignActionsDialog
                     ownerId={ownerId}

@@ -92,6 +92,17 @@ export interface MLMetricsData {
     missing_dates?: string[];
 }
 
+export interface ABCReport {
+    period_start: string;
+    period_end: string;
+    total_revenue: number;
+    analyzed_items: number;
+    rows: Array<{
+        curve: 'A' | 'B' | 'C'; ranking: number; item_id: string; title: string;
+        revenue: number; revenue_share: number; cumulative_share: number; orders: number; units: number;
+    }>;
+}
+
 export const getMLMetrics = async (dateFrom: string, dateTo: string, ownerId?: string): Promise<MLMetricsData> => {
     const params = new URLSearchParams({ date_from: dateFrom, date_to: dateTo });
     if (ownerId) params.set('owner_id', ownerId);
@@ -101,6 +112,11 @@ export const getMLMetrics = async (dateFrom: string, dateTo: string, ownerId?: s
 export const getMLCampaigns = async (dateFrom: string, dateTo: string, ownerId: string): Promise<MLCampaign[]> => {
     const params = new URLSearchParams({ date_from: dateFrom, date_to: dateTo, owner_id: ownerId });
     return apiGet(`/api/ml/metrics/campaigns?${params.toString()}`);
+};
+
+export const getABCReport = async (dateFrom: string, dateTo: string, ownerId: string): Promise<ABCReport> => {
+    const params = new URLSearchParams({ date_from: dateFrom, date_to: dateTo, owner_id: ownerId });
+    return apiGet(`/api/ml/metrics/abc-export?${params.toString()}`);
 };
 
 export const getMLAdsMetrics = async (dateFrom: string, dateTo: string, ownerId: string, campaignId?: string): Promise<MLAd[]> => {

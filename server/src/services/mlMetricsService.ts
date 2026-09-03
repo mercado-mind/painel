@@ -2,6 +2,7 @@ import axios from "axios";
 import { MLGateway } from "../ml/gateway/mlGateway";
 import { getObservabilityContext } from "../utils/observability";
 import { MetricsBillingBatchResult, MetricsBillingBatchService } from "./metricsBillingBatchService";
+import { supabase } from "../config/supabase";
 
 class MetricsBillingIncompleteError extends Error {
     readonly code = 'ML_BILLING_INCOMPLETE';
@@ -106,6 +107,17 @@ export interface MLMetricsData {
     missing_dates?: string[];
 }
 
+export interface ABCRow {
+    curve: 'A' | 'B' | 'C'; ranking: number; item_id: string; title: string;
+    revenue: number; revenue_share: number; cumulative_share: number;
+    orders: number; units: number;
+}
+
+export interface ABCReport {
+    period_start: string; period_end: string; total_revenue: number;
+    analyzed_items: number; rows: ABCRow[];
+}
+
 export class MLMetricsService {
     private static BASE_URL = "https://api.mercadolibre.com";
 
@@ -174,11 +186,11 @@ export class MLMetricsService {
         return summary;
     }
 
-    static async getAdsMetricsExtended(accessToken: string, dateFrom: string, dateTo: string, campaignId?: string): Promise<MLAd[]> {
+    static async getAdsMetricsExtended(accessToken: string, ownerId: string, dateFrom: string, dateTo: string, campaignId?: string): Promise<MLAd[]> {
         const advertiser = await this.getAdvertiserInfo(accessToken);
         if (!advertiser) return [];
         const siteIdLower = advertiser.site_id.toLowerCase();
-        return this.getAdsMetrics(accessToken, siteIdLower, advertiser.advertiser_id, dateFrom, dateTo, campaignId);
+        return this.getAdsMetrics(accessToken, ownerId, siteIdLower, advertiser.advertiser_id, dateFrom, dateTo, campaignId);
     }
 
     static async getCampaigns(accessToken: string, dateFrom: string, dateTo: string): Promise<MLCampaign[]> {
@@ -190,11 +202,81 @@ export class MLMetricsService {
         return response.results || [];
     }
 
-    static async getAdsMetrics(accessToken: string, siteId: string, advertiserId: string, dateFrom: string, dateTo: string, campaignId?: string): Promise<MLAd[]> {
+    static async getABCReport(accessToken: string, sellerId: string, dateFrom: string, dateTo: string): Promise<ABCReport> {
+        const url = `${this.BASE_URL}/orders/search`;
+        const limit = 50;
+        const aggregates = new Map<string, { title: string; revenue: number; units: number; orderIds: Set<string> }>();
+        const processedOrderIds = new Set<string>();
+        let offset = 0;
+        let total = Number.POSITIVE_INFINITY;
+
+        while (offset < total) {
+            const response = await this.mlGet(url, {
+                headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' },
+                params: {
+                    seller: sellerId,
+                    'order.status': 'paid',
+                    'order.date_closed.from': `${dateFrom}T00:00:00.000-03:00`,
+                    'order.date_closed.to': `${dateTo}T23:59:59.999-03:00`,
+                    sort: 'date_asc', limit, offset,
+                },
+            });
+            const orders = response.data?.results || [];
+            total = Number(response.data?.paging?.total ?? orders.length);
+            for (const order of orders) {
+                const orderId = String(order.id || '');
+                if (!orderId || processedOrderIds.has(orderId)) continue;
+                processedOrderIds.add(orderId);
+                if (String(order.status) !== 'paid') continue;
+                const orderTotal = Number(order.total_amount || 0);
+                const refunded = (order.payments || []).reduce(
+                    (sum: number, payment: any) => sum + Number(payment.transaction_amount_refunded || 0), 0,
+                );
+                const retainedRatio = orderTotal > 0 ? Math.max(0, Math.min(1, (orderTotal - refunded) / orderTotal)) : 1;
+                for (const orderItem of order.order_items || []) {
+                    const itemId = String(orderItem.item?.id || '');
+                    if (!itemId) continue;
+                    const current = aggregates.get(itemId) || {
+                        title: String(orderItem.item?.title || ''), revenue: 0, units: 0, orderIds: new Set<string>(),
+                    };
+                    const quantity = Number(orderItem.quantity || 0);
+                    current.revenue += quantity * Number(orderItem.unit_price || 0) * retainedRatio;
+                    current.units += quantity * retainedRatio;
+                    current.orderIds.add(orderId);
+                    aggregates.set(itemId, current);
+                }
+            }
+            offset += orders.length;
+            if (!orders.length) break;
+        }
+
+        const sorted = [...aggregates.entries()]
+            .map(([item_id, value]) => ({ item_id, ...value }))
+            .filter(item => item.revenue > 0)
+            .sort((a, b) => b.revenue - a.revenue);
+        const totalRevenue = sorted.reduce((sum, item) => sum + item.revenue, 0);
+        let cumulative = 0;
+        const rows: ABCRow[] = sorted.map((item, index) => {
+            const previous = cumulative;
+            const share = totalRevenue > 0 ? item.revenue / totalRevenue * 100 : 0;
+            cumulative += share;
+            return {
+                curve: previous < 80 ? 'A' : previous < 95 ? 'B' : 'C',
+                ranking: index + 1, item_id: item.item_id, title: item.title,
+                revenue: Math.round(item.revenue * 100) / 100,
+                revenue_share: share, cumulative_share: cumulative,
+                orders: item.orderIds.size, units: Math.round(item.units * 100) / 100,
+            };
+        });
+        return { period_start: dateFrom, period_end: dateTo, total_revenue: Math.round(totalRevenue * 100) / 100, analyzed_items: rows.length, rows };
+    }
+
+    static async getAdsMetrics(accessToken: string, ownerId: string, siteId: string, advertiserId: string, dateFrom: string, dateTo: string, campaignId?: string): Promise<MLAd[]> {
         const metrics = "CLICKS,PRINTS,COST,TOTAL_AMOUNT,UNITS_QUANTITY,ACOS,TACOS,ROAS";
         const normalizedSiteId = siteId.toUpperCase();
         const url = `${this.BASE_URL}/advertising/${normalizedSiteId}/advertisers/${advertiserId}/product_ads/ad_groups/search`;
         const limit = 800;
+        const targetCampaignId = campaignId?.toString();
 
         try {
             const allAds: any[] = [];
@@ -215,6 +297,7 @@ export class MLMetricsService {
                         date_to: dateTo,
                         metrics,
                         metrics_summary: true,
+                        'filters[statuses]': targetCampaignId ? 'active,paused' : 'active',
                         sort: 'desc',
                         sort_by: 'clicks'
                     }
@@ -227,7 +310,6 @@ export class MLMetricsService {
                 if (results.length === 0) break;
             }
 
-            const targetCampaignId = campaignId?.toString();
             const filteredAds = allAds.filter((ad: any) =>
                 (!targetCampaignId || ad.campaign_id?.toString() === targetCampaignId) &&
                 (targetCampaignId
@@ -237,9 +319,22 @@ export class MLMetricsService {
 
             console.log(`[MLMetricsService] ad_groups/search returned ${filteredAds.length} active ads for campaign ${campaignId || 'all'}`);
 
+            const { data: listings, error: listingsError } = await supabase
+                .from('ml_listings')
+                .select('item_id,title,permalink,thumbnail')
+                .eq('owner_id', ownerId);
+            if (listingsError) console.error('[MLMetricsService] Falha ao enriquecer links locais:', listingsError.message);
+            const byItemId = new Map((listings || []).map(row => [String(row.item_id).toUpperCase(), row]));
+            const byTitle = new Map((listings || []).map(row => [String(row.title || '').trim().toLocaleLowerCase('pt-BR'), row]));
+
             return filteredAds.map((ad: any) => {
                 const adGroupId = String(ad.id ?? '');
                 const itemId = String(ad.item_id || ad.ad_group_external_id || ad.user_product_id || adGroupId);
+                const listing = byItemId.get(itemId.toUpperCase())
+                    || byTitle.get(String(ad.title || '').trim().toLocaleLowerCase('pt-BR'));
+                const rawMetrics = ad.metrics || {};
+                const clicks = Number(rawMetrics.clicks || 0);
+                const cost = Number(rawMetrics.cost || 0);
 
                 return {
                     ...ad,
@@ -249,10 +344,11 @@ export class MLMetricsService {
                     ad_group_external_id: String(ad.ad_group_external_id || itemId),
                     campaign_id: String(ad.campaign_id ?? ''),
                     status: String(ad.status || '').toUpperCase(),
-                    permalink: ad.permalink || (itemId.toUpperCase().startsWith(normalizedSiteId)
+                    permalink: ad.permalink || listing?.permalink || (itemId.toUpperCase().startsWith(normalizedSiteId)
                         ? `https://produto.mercadolivre.com.br/${normalizedSiteId}-${itemId.replace(/^ML[A-Z]/i, '')}`
                         : ''),
-                    metrics: ad.metrics || this.getEmptyMetrics()
+                    thumbnail: ad.thumbnail || listing?.thumbnail || '',
+                    metrics: { ...this.getEmptyMetrics(), ...rawMetrics, cpc: clicks > 0 ? cost / clicks : 0 },
                 } as MLAd;
             });
         } catch (error: any) {
@@ -1095,26 +1191,37 @@ export class MLMetricsService {
     private static async getCampaignsData(accessToken: string, siteId: string, advertiserId: string, dateFrom: string, dateTo: string) {
         const metrics = "clicks,prints,cost,total_amount,units_quantity,acos,tacos,roas";
         const url = `${this.BASE_URL}/advertising/${siteId}/advertisers/${advertiserId}/product_ads/campaigns/search`;
+        const limit = 50;
 
         console.log(`[MLMetricsService] Requesting campaigns search: ${url} for ${dateFrom} - ${dateTo}`);
-
-        const response = await this.mlGet(url, {
-            headers: {
-                'Authorization': `Bearer ${accessToken}`,
-                'api-version': '2',
-                'Accept': 'application/json'
-            },
-            params: {
-                limit: 50,
-                offset: 0,
-                date_from: dateFrom,
-                date_to: dateTo,
-                metrics: metrics,
-                metrics_summary: true
-            }
-        });
-
-        return response.data;
+        const results: any[] = [];
+        let offset = 0;
+        let total = Number.POSITIVE_INFINITY;
+        let firstPayload: any = null;
+        while (offset < total) {
+            const response = await this.mlGet(url, {
+                headers: {
+                    'Authorization': `Bearer ${accessToken}`,
+                    'api-version': '2',
+                    'Accept': 'application/json'
+                },
+                params: {
+                    limit,
+                    offset,
+                    date_from: dateFrom,
+                    date_to: dateTo,
+                    metrics,
+                    metrics_summary: true
+                }
+            });
+            firstPayload ||= response.data;
+            const page = response.data?.results || [];
+            results.push(...page);
+            total = Number(response.data?.paging?.total ?? page.length);
+            offset += page.length;
+            if (!page.length) break;
+        }
+        return { ...(firstPayload || {}), results, paging: { ...(firstPayload?.paging || {}), total } };
     }
 
     private static async getOverviewData(accessToken: string, siteId: string, advertiserId: string, dateFrom: string, dateTo: string) {

@@ -154,6 +154,28 @@ export class MLMetricsController {
         }
     }
 
+    async exportABC(req: AuthenticatedRequest, res: Response) {
+        try {
+            const { date_from, date_to, owner_id } = req.query;
+            if (!date_from || !date_to) return res.status(400).json({ error: 'date_from e date_to são obrigatórios.' });
+            const start = new Date(`${date_from}T00:00:00Z`);
+            const end = new Date(`${date_to}T00:00:00Z`);
+            const days = Math.floor((end.getTime() - start.getTime()) / 86_400_000) + 1;
+            if (!Number.isFinite(days) || days < 1 || days > 90) return res.status(400).json({ error: 'O período deve ter entre 1 e 90 dias.' });
+            const targetId = await this.resolveTargetId(req, String(owner_id || ''));
+            const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken(req.user!.id, targetId);
+            const cached = await distributedSingleFlight(
+                `ml-metrics:abc:${targetId}:${date_from}:${date_to}`,
+                () => MLMetricsService.getABCReport(accessToken, mlUserId, String(date_from), String(date_to)),
+                { resultTtlSeconds: 3600, lockTtlSeconds: 300, waitTimeoutMs: 300_000 },
+            );
+            res.setHeader('x-metrics-source', cached.source);
+            return res.json(cached.value);
+        } catch (error: any) {
+            return res.status(error?.status || 500).json({ error: error.message || 'Falha ao gerar a Curva ABC.' });
+        }
+    }
+
     async getAdsMetrics(req: AuthenticatedRequest, res: Response) {
         
         try {
@@ -207,9 +229,10 @@ export class MLMetricsController {
 
             // Fetching ads for campaign
             const cached = await distributedSingleFlight(
-                `ml-metrics:ads:${targetId}:${date_from}:${date_to}:${campaign_id || 'all'}`,
+                `ml-metrics:ads:${targetId}:v2:${date_from}:${date_to}:${campaign_id || 'all'}`,
                 () => MLMetricsService.getAdsMetricsExtended(
                     accessToken,
+                    targetId,
                     date_from as string,
                     date_to as string,
                     campaign_id as string,
