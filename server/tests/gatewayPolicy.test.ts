@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { effectiveGatewayRank, shouldYieldPromotedTurn } from '../src/ml/gateway/gatewayPolicy';
 import { mlGatewayBuckets } from '../src/ml/gateway/gatewayContract';
@@ -36,11 +35,4 @@ test('a second promoted request yields when a native peer is pending', () => {
 test('promotion keeps flowing when no native peer is waiting', () => {
     assert.equal(shouldYieldPromotedTurn(true, true, false), false);
     assert.equal(shouldYieldPromotedTurn(false, true, true), false);
-});
-
-test('durable background operations wait for capacity instead of failing with the API timeout', () => {
-    const gateway = readFileSync(new URL('../src/ml/gateway/mlGateway.ts', import.meta.url), 'utf8');
-    assert.match(gateway, /execution_class.*BACKGROUND/s);
-    assert.match(gateway, /ML_GLOBAL_DURABLE_MAX_WAIT_MS, 120_000/);
-    assert.match(gateway, /ML_GLOBAL_INTERACTIVE_MAX_WAIT_MS, 60_000/);
 });

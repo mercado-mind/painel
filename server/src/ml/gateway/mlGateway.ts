@@ -106,19 +106,9 @@ export class MLGateway {
     /** Reserva global de início de request: aproximadamente 3 req/s por Client ID. */
     private static async scheduleGlobal<T>(work: (decision: MLGatewayDecision) => Promise<T>): Promise<T> {
         const minIntervalMs = positiveInteger(process.env.ML_GLOBAL_MIN_INTERVAL_MS, 333);
+        const maxWaitMs = positiveInteger(process.env.ML_GLOBAL_MAX_WAIT_MS, 15_000);
         const agingIntervalMs = positiveInteger(process.env.ML_GLOBAL_AGING_INTERVAL_MS, 4_000);
         const lane = currentLane();
-        const context = getObservabilityContext();
-        const isDurableBackground = lane.rank >= 2
-            && String(context?.execution_class || '').startsWith('BACKGROUND');
-        const regularMaxWaitMs = positiveInteger(process.env.ML_GLOBAL_MAX_WAIT_MS, 15_000);
-        const backgroundMaxWaitMs = isDurableBackground
-            ? positiveInteger(process.env.ML_GLOBAL_DURABLE_MAX_WAIT_MS, 120_000)
-            : regularMaxWaitMs;
-        const interactiveMaxWaitMs = positiveInteger(process.env.ML_GLOBAL_INTERACTIVE_MAX_WAIT_MS, 60_000);
-        const maxWaitMs = lane.rank <= 1
-            ? Math.max(regularMaxWaitMs, interactiveMaxWaitMs)
-            : backgroundMaxWaitMs;
         const startedAt = Date.now();
         const nextKey = "ml:gateway:global:next_at";
         const cooldownKey = "ml:gateway:global:cooldown_until";
