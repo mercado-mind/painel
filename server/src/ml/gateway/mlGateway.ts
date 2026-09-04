@@ -108,12 +108,12 @@ export class MLGateway {
         const minIntervalMs = positiveInteger(process.env.ML_GLOBAL_MIN_INTERVAL_MS, 333);
         const maxWaitMs = positiveInteger(process.env.ML_GLOBAL_MAX_WAIT_MS, 15_000);
         const agingIntervalMs = positiveInteger(process.env.ML_GLOBAL_AGING_INTERVAL_MS, 4_000);
+        const lane = currentLane();
         const startedAt = Date.now();
         const nextKey = "ml:gateway:global:next_at";
         const cooldownKey = "ml:gateway:global:cooldown_until";
         const pendingKey = "ml:gateway:global:pending";
         const promotedTurnKey = "ml:gateway:global:promoted_turn_blocked";
-        const lane = currentLane();
         const laneField = `${lane.rank}:${lane.name}`;
         let pendingRegistered = false;
         let reservedEffectiveRank = lane.rank;

@@ -6,9 +6,8 @@ export function estimatePromotionTransfer(input: OperationEstimateInput): Operat
     const sourcePages = Math.max(1, Math.ceil(items / 50));
     if (input.phase === 'analysis') {
         return createEstimate(items, {
-            'GET /seller-promotions/promotions/:id/items': sourcePages,
-            'GET /seller-promotions/promotions/:id/items?item_id': items,
-        }, Math.max(1_000, sourcePages * 250 + items * 400), items > 0 ? 0.8 : 0.3);
+            'GET /seller-promotions/promotions/:id/items': sourcePages * 2,
+        }, Math.max(1_000, sourcePages * 500), items > 0 ? 0.8 : 0.3);
     }
     return createEstimate(items, {
         'GET /seller-promotions/promotions/:id/items': sourcePages,

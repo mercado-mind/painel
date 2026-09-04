@@ -1,7 +1,8 @@
 import { Queue } from 'bullmq';
 import { redisConnection } from '../config/redis';
+import { scopedQueueName } from './queueNames';
 
-export const PROMOTION_TRANSFER_QUEUE = 'promotion-transfer-v1-queue';
+export const PROMOTION_TRANSFER_QUEUE = scopedQueueName('promotion-transfer-v1-queue');
 
 let queue: Queue | undefined;
 

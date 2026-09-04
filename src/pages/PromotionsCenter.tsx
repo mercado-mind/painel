@@ -63,6 +63,11 @@ interface PromotionItem {
     new_price?: number;
     original_price: number;
     offer_id: string;
+    source_original_price?: number | null;
+    source_promotional_price?: number | null;
+    source_discount_percentage?: number | null;
+    min_discounted_price?: number | null;
+    max_discounted_price?: number | null;
 }
 
 export default function PromotionsCenter() {
@@ -156,6 +161,8 @@ export default function PromotionsCenter() {
         enabled: !!selectedOwnerId && role === 'funcionario',
         staleTime: 1000 * 60 * 15, // Cache de 15 minutos
         gcTime: 1000 * 60 * 30,    // Mantém no lixo por 30 minutos
+        retry: 1,
+        refetchOnWindowFocus: false,
     });
 
     // Busca de TODOS os Itens de uma Promoção (Backend faz a recursão)
@@ -259,7 +266,7 @@ export default function PromotionsCenter() {
             setEligibleItems(eligible);
             setIneligibleCount(Number(analysis.ineligible_count || 0));
             setTransferPrices(Object.fromEntries(eligible.map((item: PromotionItem) => [
-                item.id, String(item.suggested_discounted_price || item.price || item.new_price || ''),
+                item.id, String(item.source_promotional_price || item.price || item.new_price || ''),
             ])));
             setTransferStep('review');
             if (!eligible.length) toast.error('Nenhum anúncio elegível para a campanha de destino.');
@@ -788,11 +795,31 @@ export default function PromotionsCenter() {
                                 {eligibleItems.length > 0 ? <div className="max-h-[420px] overflow-y-auto rounded-xl border bg-white">
                                     <Table>
                                         <TableHeader className="sticky top-0 bg-slate-50">
-                                            <TableRow><TableHead>Anúncio</TableHead><TableHead className="text-right">Preço original</TableHead><TableHead className="text-right">Preço no destino</TableHead><TableHead className="text-right">Faixa permitida</TableHead></TableRow>
+                                            <TableRow>
+                                                <TableHead>Anúncio</TableHead>
+                                                <TableHead className="text-right">Preço original</TableHead>
+                                                <TableHead className="text-right">Preço na origem</TableHead>
+                                                <TableHead className="text-center">Desconto atual</TableHead>
+                                                <TableHead className="text-right">Preço no destino</TableHead>
+                                                <TableHead className="text-right">Faixa permitida</TableHead>
+                                            </TableRow>
                                         </TableHeader>
-                                        <TableBody>{eligibleItems.map(item => <TableRow key={item.id}>
+                                        <TableBody>{eligibleItems.map(item => {
+                                            const originalPrice = Number(item.source_original_price ?? item.original_price ?? 0);
+                                            const promotionalPrice = Number(item.source_promotional_price ?? item.price ?? item.new_price ?? 0);
+                                            const hasReportedDiscount = item.source_discount_percentage !== null && item.source_discount_percentage !== undefined;
+                                            const discount = hasReportedDiscount && Number.isFinite(Number(item.source_discount_percentage))
+                                                ? Number(item.source_discount_percentage)
+                                                : originalPrice > 0 && promotionalPrice > 0
+                                                    ? ((originalPrice - promotionalPrice) / originalPrice) * 100
+                                                    : 0;
+                                            return <TableRow key={item.id}>
                                             <TableCell className="font-medium">{item.id}</TableCell>
-                                            <TableCell className="text-right">{formatCurrency(Number(item.original_price || 0))}</TableCell>
+                                            <TableCell className="text-right text-slate-400 line-through">{formatCurrency(originalPrice)}</TableCell>
+                                            <TableCell className="text-right font-semibold">{formatCurrency(promotionalPrice)}</TableCell>
+                                            <TableCell className="text-center">
+                                                <Badge variant="secondary" className="font-semibold">-{Math.max(0, discount).toFixed(1)}%</Badge>
+                                            </TableCell>
                                             <TableCell className="text-right"><Input
                                                 type="number" min="0.01" step="0.01"
                                                 className="ml-auto h-9 w-36 text-right"
@@ -802,7 +829,7 @@ export default function PromotionsCenter() {
                                                 onChange={event => setTransferPrices(current => ({ ...current, [item.id]: event.target.value }))}
                                             /></TableCell>
                                             <TableCell className="text-right text-xs text-slate-500">{item.min_discounted_price || item.max_discounted_price ? `${item.min_discounted_price ? formatCurrency(Number(item.min_discounted_price)) : '—'} a ${item.max_discounted_price ? formatCurrency(Number(item.max_discounted_price)) : '—'}` : 'Não informada'}</TableCell>
-                                        </TableRow>)}</TableBody>
+                                        </TableRow>})}</TableBody>
                                     </Table>
                                 </div> : <div className="rounded-xl border border-dashed py-12 text-center text-sm text-slate-500">Nenhum anúncio poderá ser adicionado a esta campanha.</div>}
                             </div>
