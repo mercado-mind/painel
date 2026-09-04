@@ -156,7 +156,10 @@ export class ClickUpService {
     }
 
     static summarizeTasks(tasks: ClickUpTask[]) {
-        const completed = tasks.filter((task: any) => {
+        // Subtarefas continuam disponíveis na listagem, mas os indicadores do
+        // painel representam demandas principais e devem contabilizar apenas o pai.
+        const parentTasks = tasks.filter((task: any) => !task.parent);
+        const completed = parentTasks.filter((task: any) => {
             const status = task.status?.status?.toLowerCase();
             return status === "complete" ||
                 status === "closed" ||
@@ -165,12 +168,12 @@ export class ClickUpService {
                 task.date_done !== null;
         }).length;
 
-        const anunciosCriados = tasks.filter((task: any) =>
+        const anunciosCriados = parentTasks.filter((task: any) =>
             task.list?.name?.toLowerCase().includes("demanda anúncio") ||
             task.list?.name?.toLowerCase().includes("demanda anuncio")
         ).length * 3;
 
-        const pesquisaFeita = tasks
+        const pesquisaFeita = parentTasks
             .filter((task: any) => this.isMarketResearchTask(task))
             .reduce((sum: number, task: any) => {
                 const field = task.custom_fields?.find((f: any) => f.name === "Qntd de produto");
@@ -178,9 +181,9 @@ export class ClickUpService {
             }, 0);
 
         return {
-            total: tasks.length,
+            total: parentTasks.length,
             completed,
-            open: tasks.length - completed,
+            open: parentTasks.length - completed,
             anunciosCriados,
             pesquisaFeita,
         };

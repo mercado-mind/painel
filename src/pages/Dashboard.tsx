@@ -66,6 +66,7 @@ interface Task {
   }>;
   report_type_name?: string | null;
   report_mlb?: string | null;
+  parent?: string | null;
   list?: {
     id: string;
     name: string;
@@ -287,21 +288,22 @@ export default function Dashboard() {
       const summary = dashboardSummaryData?.summary;
       const mergedTasks = taskPage === 0 ? dashboardData.tasks : [...tasks, ...dashboardData.tasks.filter(task => !tasks.some(existing => existing.id === task.id))];
       const baseTasks = (summary && !showAllTasks) ? [] : (showAllTasks ? mergedTasks : mergedTasks.filter(t => parseInt(t.date_created) >= cutoffTimestamp));
+      const parentTasks = baseTasks.filter(t => !t.parent);
 
-      const anunciosCriados = baseTasks.filter(t => t.list?.name.toLowerCase().includes("demanda anúncio")).length * 3;
-      const pesquisaFeita = baseTasks.filter(t => t.tags?.some(tag => tag.name.toLowerCase().includes("pesquisa de mercado")))
+      const anunciosCriados = parentTasks.filter(t => t.list?.name.toLowerCase().includes("demanda anúncio")).length * 3;
+      const pesquisaFeita = parentTasks.filter(t => t.tags?.some(tag => tag.name.toLowerCase().includes("pesquisa de mercado")))
         .reduce((sum, task) => {
           const field = task.custom_fields?.find(f => f.name === "Qntd de produto");
           return sum + (field?.value ? parseInt(field.value) : 0);
         }, 0);
       
       setMetrics(summary && !showAllTasks ? { anunciosCriados: summary.anunciosCriados, pesquisaFeita: summary.pesquisaFeita } : { anunciosCriados, pesquisaFeita });
-      const completed = baseTasks.filter(t => {
+      const completed = parentTasks.filter(t => {
         const s = t.status?.status?.toLowerCase();
         return s === "complete" || s === "closed" || s === "concluido" || t.status?.type === "closed" || t.date_done !== null;
       }).length;
       
-      setTaskCounts(summary && !showAllTasks ? { total: summary.total, completed: summary.completed, open: summary.open } : { total: baseTasks.length, completed, open: baseTasks.length - completed });
+      setTaskCounts(summary && !showAllTasks ? { total: summary.total, completed: summary.completed, open: summary.open } : { total: parentTasks.length, completed, open: parentTasks.length - completed });
       setClientData({
         anuncios: dashboardData.clientData?.anuncios || 0,
         pesquisa_mercado: dashboardData.clientData?.pesquisa_mercado || 0,
@@ -400,14 +402,15 @@ export default function Dashboard() {
         const data = await apiPost("/api/clickup/tasks", { listIds, date_created_gt: (forceShowAll || dateFilter.start || dateFilter.end) ? undefined : cutoffTimestamp });
         const all = data.tasks || [];
         setTasks(all);
-        const completed = (all || []).filter((t: Task) => {
+        const parentTasks = (all || []).filter((t: Task) => !t.parent);
+        const completed = parentTasks.filter((t: Task) => {
           const s = t.status?.status?.toLowerCase();
           return s === "concluido" || s === "complete" || s === "closed" || t.status?.type === "closed" || t.date_done !== null;
         }).length;
-        setTaskCounts({ total: all.length, completed, open: all.length - completed });
+        setTaskCounts({ total: parentTasks.length, completed, open: parentTasks.length - completed });
         const adsList = folder.lists.find((l: any) => l.name === "Demanda Anúncio");
-        const adsCreated = (adsList ? all.filter((t: Task) => t.list?.id === adsList.id) : []).length * 3;
-        const researchDone = all.filter(t => t.tags?.some(tag => tag.name.toLowerCase().includes("pesquisa de mercado")))
+        const adsCreated = (adsList ? parentTasks.filter((t: Task) => t.list?.id === adsList.id) : []).length * 3;
+        const researchDone = parentTasks.filter(t => t.tags?.some(tag => tag.name.toLowerCase().includes("pesquisa de mercado")))
           .reduce((sum, t) => sum + (t.custom_fields?.find(f => f.name === "Qntd de produto")?.value ? parseInt(t.custom_fields.find(f => f.name === "Qntd de produto")!.value) : 0), 0);
         setMetrics({ anunciosCriados: adsCreated, pesquisaFeita: researchDone });
       }
@@ -429,11 +432,12 @@ export default function Dashboard() {
         const data = await apiPost("/api/clickup/tasks", { listIds });
         const allTasks = data.tasks || [];
         setTasks(allTasks);
-        const compl = (allTasks || []).filter((t: Task) => {
+        const parentTasks = (allTasks || []).filter((t: Task) => !t.parent);
+        const compl = parentTasks.filter((t: Task) => {
           const s = t.status?.status?.toLowerCase();
           return s === "complete" || s === "closed" || s === "concluido" || t.status?.type === "closed" || t.date_done !== null;
         }).length;
-        setTaskCounts({ total: allTasks.length, completed: compl, open: allTasks.length - compl });
+        setTaskCounts({ total: parentTasks.length, completed: compl, open: parentTasks.length - compl });
         let expectedAds = 0, expectedRes = 0, actualAds = 0;
         for (const c of valid) {
           if (c.data_inicio && c.data_conclusao) {
@@ -442,9 +446,9 @@ export default function Dashboard() {
           }
           const f = folders.folders.find((f: any) => f.id === c.list_id);
           const l = f?.lists.find((l: any) => l.name === "Demanda Anúncio");
-          if (l) actualAds += allTasks.filter((t: Task) => t.list?.id === l.id).length * 3;
+          if (l) actualAds += parentTasks.filter((t: Task) => t.list?.id === l.id).length * 3;
         }
-        const actualRes = allTasks.filter(t => t.tags?.some(tag => tag.name.toLowerCase().includes("pesquisa de mercado")))
+        const actualRes = parentTasks.filter(t => t.tags?.some(tag => tag.name.toLowerCase().includes("pesquisa de mercado")))
           .reduce((sum, t) => sum + (t.custom_fields?.find(f => f.name === "Qntd de produto")?.value ? parseInt(t.custom_fields.find(f => f.name === "Qntd de produto")!.value) : 0), 0);
         setMetrics({ anunciosCriados: actualAds, pesquisaFeita: actualRes });
         setCalculatedTotals({ anuncios: expectedAds, pesquisaMercado: expectedRes });
