@@ -1,7 +1,7 @@
 import { useState, useMemo } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { useAccountSelection } from "@/hooks/useAccountSelection";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiGet } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -71,6 +71,7 @@ interface PromotionItem {
 }
 
 export default function PromotionsCenter() {
+    const queryClient = useQueryClient();
     const supportedTransferTargetTypes = new Set(['DEAL', 'SELLER_CAMPAIGN', 'SMART', 'PRICE_MATCHING']);
     const { role } = useAuth();
     const { selectedOwnerId } = useAccountSelection();
@@ -208,7 +209,30 @@ export default function PromotionsCenter() {
         enabled: isHistoryOpen && !!selectedOwnerId,
         staleTime: 0,
         refetchOnWindowFocus: false,
+        refetchInterval: query => {
+            const jobs = (query.state.data as any)?.results || [];
+            return jobs.some((job: any) => ['queued', 'processing'].includes(job.status)) ? 5_000 : false;
+        },
     });
+
+    const transferHistoryByDate = useMemo(() => {
+        const groups = new Map<string, { label: string; jobs: any[] }>();
+        for (const job of transferHistory?.results || []) {
+            const startedAt = new Date(job.started_at || job.created_at);
+            const dateKey = [
+                startedAt.getFullYear(),
+                String(startedAt.getMonth() + 1).padStart(2, '0'),
+                String(startedAt.getDate()).padStart(2, '0'),
+            ].join('-');
+            const current = groups.get(dateKey) || {
+                label: startedAt.toLocaleDateString('pt-BR'),
+                jobs: [],
+            };
+            current.jobs.push(job);
+            groups.set(dateKey, current);
+        }
+        return Array.from(groups.entries()).map(([dateKey, group]) => ({ dateKey, ...group }));
+    }, [transferHistory?.results]);
 
     // Filtragem local de campanhas
     const filteredPromotions = useMemo(() => {
@@ -286,9 +310,7 @@ export default function PromotionsCenter() {
         if (!source || !target) return;
 
         setIsTransferring(true);
-        setTransferStep('processing');
         setTransferLog([]);
-        setTransferProgress(0);
 
         try {
             // Chamada para o backend processar a transferência
@@ -303,21 +325,15 @@ export default function PromotionsCenter() {
 
             const jobId = queued.job?.id;
             if (!jobId) throw new Error('A fila não retornou o identificador da transferência.');
-            const completed = await waitForTransferJob(jobId);
-            const response = completed.result || {};
-            if (response.results) {
-                setTransferLog(response.results);
-                setTransferProgress(100);
-                const succeeded = Number(response.succeeded || 0);
-                const failed = Number(response.failed || 0);
-                if (succeeded > 0 && failed === 0) {
-                    toast.success(`${succeeded} anúncio(s) adicionado(s) e confirmado(s) no destino.`);
-                } else if (succeeded > 0) {
-                    toast.warning(`${succeeded} anúncio(s) adicionado(s) ao destino; ${failed} falharam. Consulte o log.`);
-                } else {
-                    toast.error(`Nenhum anúncio foi adicionado ao destino. ${failed} falha(s) identificada(s).`);
-                }
-            }
+            await queryClient.invalidateQueries({ queryKey: ['ml-promotion-transfer-history', selectedOwnerId] });
+            toast.success('Transferência iniciada em segundo plano. Você pode continuar trabalhando e acompanhar o resultado no histórico.');
+            setIsTransferModalOpen(false);
+            setTransferStep('selection');
+            setTransferPrices({});
+            setEligibleItems([]);
+            setAnalysisJobId('');
+            setSourcePromoId('');
+            setTargetPromoId('');
         } catch (error: any) {
             console.error("Erro na transferência:", error);
             toast.error("Erro ao processar transferência: " + (error.response?.data?.message || error.message));
@@ -606,34 +622,53 @@ export default function PromotionsCenter() {
                     <div className="flex-1 overflow-y-auto space-y-3 pr-1">
                         {loadingHistory ? <div className="py-16 flex justify-center"><Loader2 className="h-7 w-7 animate-spin" /></div> :
                             !transferHistory?.results?.length ? <div className="py-16 text-center text-sm text-slate-500">Nenhuma transferência registrada.</div> :
-                                transferHistory.results.map((job: any) => {
-                                    const rows = job.result?.results || [];
-                                    const succeeded = rows.filter((row: any) => row.success).length;
-                                    const failed = rows.filter((row: any) => !row.success).length;
-                                    return <div key={job.id} className="rounded-xl border bg-white p-4 space-y-3">
-                                        <div className="flex flex-wrap items-start justify-between gap-3">
-                                            <div>
-                                                <div className="font-bold text-slate-900">{job.source_name || job.source_id} <ArrowRight className="inline h-4 w-4 mx-1" /> {job.target_name || job.target_id}</div>
-                                                <div className="text-xs text-slate-500">{job.source_type} · {job.source_id} → {job.target_type} · {job.target_id} · {new Date(job.created_at).toLocaleString('pt-BR')}</div>
-                                            </div>
-                                            <Badge variant="outline">{job.status === 'completed' ? `${succeeded} sucesso · ${failed} falha` : job.status}</Badge>
-                                        </div>
-                                        {job.error_message && <div className="text-sm text-red-600">{job.error_message}</div>}
-                                        {rows.length > 0 && <div className="overflow-x-auto rounded-lg border">
-                                            <Table><TableHeader><TableRow>
-                                                <TableHead>Anúncio</TableHead><TableHead>Resultado</TableHead><TableHead className="text-right">Valor na origem</TableHead><TableHead className="text-right">Valor no destino</TableHead><TableHead>Detalhe</TableHead>
-                                            </TableRow></TableHeader><TableBody>
-                                                {rows.map((row: any) => <TableRow key={row.item_id}>
-                                                    <TableCell className="font-medium">{row.item_id}</TableCell>
-                                                    <TableCell>{row.success ? 'Sucesso' : 'Falha'}</TableCell>
-                                                    <TableCell className="text-right">{row.source_price ? formatCurrency(row.source_price) : '—'}</TableCell>
-                                                    <TableCell className="text-right">{row.destination_price ? formatCurrency(row.destination_price) : row.requested_destination_price ? formatCurrency(row.requested_destination_price) : 'Definido pelo ML'}</TableCell>
-                                                    <TableCell className="max-w-[320px] text-xs text-slate-500">{row.message}</TableCell>
-                                                </TableRow>)}
-                                            </TableBody></Table>
-                                        </div>}
-                                    </div>;
-                                })}
+                                transferHistoryByDate.map(group => <section key={group.dateKey} className="space-y-2">
+                                    <div className="sticky top-0 z-10 rounded-lg bg-slate-100 px-4 py-2 text-sm font-black text-slate-800 shadow-sm">
+                                        {group.label}
+                                    </div>
+                                    <div className="ml-3 space-y-2 border-l-2 border-slate-200 pl-4">
+                                        {group.jobs.map((job: any) => {
+                                            const rows = job.result?.results || [];
+                                            const succeeded = rows.filter((row: any) => row.success === true).length;
+                                            const accepted = rows.filter((row: any) => row.outcome === 'accepted_pending_confirmation').length;
+                                            const inconclusive = rows.filter((row: any) => row.outcome === 'inconclusive_pending_reconciliation').length;
+                                            const failed = rows.filter((row: any) => row.success === false).length;
+                                            const startedAt = new Date(job.started_at || job.created_at);
+                                            return <details key={job.id} className="group rounded-xl border bg-white shadow-sm">
+                                                <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 p-4 [&::-webkit-details-marker]:hidden">
+                                                    <div className="flex min-w-0 items-center gap-3">
+                                                        <ChevronRight className="h-4 w-4 shrink-0 text-slate-400 transition-transform group-open:rotate-90" />
+                                                        <div className="min-w-0">
+                                                            <div className="font-black text-slate-900">{startedAt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</div>
+                                                            <div className="truncate text-xs text-slate-500">{job.source_name || job.source_id} → {job.target_name || job.target_id}</div>
+                                                        </div>
+                                                    </div>
+                                                    <Badge variant="outline">{job.status === 'completed' ? `${succeeded} confirmado · ${accepted} aceito/aguardando · ${inconclusive} inconclusivo · ${failed} falha` : `${job.status} · ${job.progress || 0}%`}</Badge>
+                                                </summary>
+                                                <div className="space-y-3 border-t px-4 pb-4 pt-3">
+                                                    <div>
+                                                        <div className="font-bold text-slate-900">{job.source_name || job.source_id} <ArrowRight className="inline h-4 w-4 mx-1" /> {job.target_name || job.target_id}</div>
+                                                        <div className="text-xs text-slate-500">{job.source_type} · {job.source_id} → {job.target_type} · {job.target_id}</div>
+                                                    </div>
+                                                    {job.error_message && <div className="text-sm text-red-600">{job.error_message}</div>}
+                                                    {rows.length > 0 && <div className="overflow-x-auto rounded-lg border">
+                                                        <Table><TableHeader><TableRow>
+                                                            <TableHead>Anúncio</TableHead><TableHead>Resultado</TableHead><TableHead className="text-right">Valor na origem</TableHead><TableHead className="text-right">Valor no destino</TableHead><TableHead>Detalhe</TableHead>
+                                                        </TableRow></TableHeader><TableBody>
+                                                            {rows.map((row: any) => <TableRow key={row.item_id}>
+                                                                <TableCell className="font-medium">{row.item_id}</TableCell>
+                                                                <TableCell>{row.outcome === 'accepted_pending_confirmation' ? 'Aceito / aguardando' : row.outcome === 'inconclusive_pending_reconciliation' ? 'Inconclusivo' : row.success === true ? 'Confirmado' : 'Falha'}</TableCell>
+                                                                <TableCell className="text-right">{row.source_price ? formatCurrency(row.source_price) : '—'}</TableCell>
+                                                                <TableCell className="text-right">{row.destination_price ? formatCurrency(row.destination_price) : row.requested_destination_price ? formatCurrency(row.requested_destination_price) : 'Definido pelo ML'}</TableCell>
+                                                                <TableCell className="max-w-[320px] text-xs text-slate-500">{row.message}</TableCell>
+                                                            </TableRow>)}
+                                                        </TableBody></Table>
+                                                    </div>}
+                                                </div>
+                                            </details>;
+                                        })}
+                                    </div>
+                                </section>)}
                     </div>
                     <div className="flex items-center justify-between border-t pt-4">
                         <span className="text-xs text-slate-500">{transferHistory?.paging?.total || 0} registro(s)</span>

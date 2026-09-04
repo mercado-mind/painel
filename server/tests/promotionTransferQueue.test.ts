@@ -38,3 +38,33 @@ test('transfer review defaults to the promotional price from the source campaign
     assert.match(page, /Preço na origem/);
     assert.match(page, /Desconto atual/);
 });
+
+test('transfer does not block a price outside the advertised destination range', () => {
+    const service = readFileSync(resolve(process.cwd(), 'src/services/mlPromotionService.ts'), 'utf8');
+    const transfer = service.split('static async transferPromotionItems', 2)[1]?.split('static async analyzePromotionTransfer', 2)[0] || '';
+
+    assert.doesNotMatch(transfer, /priceToKeep\s*[<>]\s*(minimum|maximum)/);
+    assert.match(transfer, /outcome: 'accepted_pending_confirmation'/);
+    assert.match(transfer, /reconciliationDelaysMs/);
+    assert.match(transfer, /isConfirmedPromotionStatus/);
+});
+
+test('promotion transfer is detached from the modal after it enters the queue', () => {
+    const page = readFileSync(resolve(process.cwd(), '../src/pages/PromotionsCenter.tsx'), 'utf8');
+    const transferHandler = page.split('const handleTransfer = async', 2)[1]?.split('const sourcePromo = useMemo', 2)[0] || '';
+
+    assert.doesNotMatch(transferHandler, /waitForTransferJob/);
+    assert.match(transferHandler, /Transferência iniciada em segundo plano/);
+    assert.match(page, /accepted_pending_confirmation/);
+});
+
+test('transfer history groups jobs by start date and expands each start time', () => {
+    const page = readFileSync(resolve(process.cwd(), '../src/pages/PromotionsCenter.tsx'), 'utf8');
+
+    assert.match(page, /transferHistoryByDate/);
+    assert.match(page, /job\.started_at \|\| job\.created_at/);
+    assert.match(page, /toLocaleDateString\('pt-BR'\)/);
+    assert.match(page, /toLocaleTimeString\('pt-BR'/);
+    assert.match(page, /<details key=\{job\.id\}/);
+    assert.match(page, /group-open:rotate-90/);
+});

@@ -3,6 +3,13 @@ import { MLTokenService } from "./mlTokenService";
 
 export class MLPromotionService {
     private static readonly progressBatchSize = 20;
+    private static readonly confirmedPromotionStatuses = new Set([
+        'pending',
+        'started',
+        'active',
+        'programmed',
+    ]);
+    private static readonly reconciliationDelaysMs = [5_000, 15_000, 30_000, 60_000, 120_000];
     private static readonly supportedTransferTargetTypes = new Set([
         'DEAL',
         'SELLER_CAMPAIGN',
@@ -22,6 +29,29 @@ export class MLPromotionService {
             { headers: { Authorization: `Bearer ${accessToken}` } }
         );
         return (response.data?.results || []).find((row: any) => String(row.id) === String(itemId)) || null;
+    }
+
+    private static isConfirmedPromotionStatus(status: unknown) {
+        return this.confirmedPromotionStatuses.has(String(status || '').toLowerCase());
+    }
+
+    private static isTransientPromotionError(error: any) {
+        const status = Number(error?.response?.status || 0);
+        const code = String(
+            error?.response?.data?.error
+            || error?.response?.data?.code
+            || error?.response?.data?.cause?.[0]?.error_code
+            || '',
+        ).toLowerCase();
+        return status === 409
+            || status === 429
+            || status >= 500
+            || !error?.response
+            || code === 'internal_capacity_conflict';
+    }
+
+    private static wait(milliseconds: number) {
+        return new Promise(resolve => setTimeout(resolve, milliseconds));
     }
 
     /**
@@ -114,8 +144,13 @@ export class MLPromotionService {
 
         console.log(`[MLPromotionService] 🚚 Iniciando transferência: ${sourceId} -> ${targetId}`);
 
-        // 1. Busca todos os itens da origem
-        const sourceData = await this.listPromotionItems(userId, ownerId, sourceId, sourceType);
+        // A elegibilidade já foi aprovada na etapa anterior. Recarregamos origem e
+        // destino uma vez para evitar uma consulta individual por anúncio e para
+        // trabalhar com o estado mais recente informado pelo Mercado Livre.
+        const [sourceData, initialTargetData] = await Promise.all([
+            this.listPromotionItems(userId, ownerId, sourceId, sourceType, accessToken),
+            this.listPromotionItems(userId, ownerId, targetId, targetType, accessToken),
+        ]);
         // Filtra apenas os itens ativos na campanha de origem
         const requestedIds = new Set(Object.keys(priceOverrides || {}));
         const itemsToTransfer = sourceData.results.filter((item: any) =>
@@ -125,21 +160,27 @@ export class MLPromotionService {
 
         console.log(`[MLPromotionService] 📦 Encontrados ${itemsToTransfer.length} itens ATIVOS para transferir.`);
 
-        const results = [];
+        const targetItemsById = new Map(
+            initialTargetData.results.map((targetItem: any) => [String(targetItem.id), targetItem] as const),
+        );
+        const results: any[] = [];
+        const acceptedById = new Map<string, any>();
 
         // 2. Processa cada item
         for (const [index, item] of itemsToTransfer.entries()) {
             let stage = 'validar elegibilidade no destino';
             try {
-                const targetCandidate: any = await this.findPromotionItem(accessToken, targetId, targetType, item.id);
+                const targetCandidate: any = targetItemsById.get(String(item.id)) || null;
                 if (!targetCandidate) {
                     throw new Error('O anúncio não é elegível/candidato para a campanha de destino.');
                 }
-                if (['started', 'active', 'pending'].includes(String(targetCandidate.status).toLowerCase())) {
+                if (this.isConfirmedPromotionStatus(targetCandidate.status)) {
                     results.push({
                         item_id: item.id,
                         success: true,
                         idempotent: true,
+                        outcome: 'already_present',
+                        provider_status: String(targetCandidate.status || '').toLowerCase(),
                         source_price: Number(item.price ?? item.new_price ?? 0) || null,
                         destination_price: Number(targetCandidate.price ?? 0) || null,
                         message: `O anúncio já está confirmado em ${targetId}; nenhuma nova inclusão foi enviada.`,
@@ -161,13 +202,6 @@ export class MLPromotionService {
                     continue;
                 }
 
-                if (['DEAL', 'SELLER_CAMPAIGN'].includes(targetType)) {
-                    const minimum = Number(targetCandidate.min_discounted_price || 0);
-                    const maximum = Number(targetCandidate.max_discounted_price || 0);
-                    if (minimum > 0 && priceToKeep < minimum) throw new Error(`O preço mínimo permitido no destino é ${minimum}.`);
-                    if (maximum > 0 && priceToKeep > maximum) throw new Error(`O preço máximo permitido no destino é ${maximum}.`);
-                }
-
                 console.log(`[MLPromotionService] 🚀 Processando ${item.id} (Preço: ${priceToKeep})`);
 
                 // 3. Tenta o Opt-in na campanha de destino
@@ -186,37 +220,50 @@ export class MLPromotionService {
                 }
 
                 stage = 'adicionar anúncio à campanha de destino';
-                const inclusion = await MLApiClient.post(
-                    `/seller-promotions/items/${item.id}?app_version=v2`,
-                    payload,
-                    {
-                        headers: { Authorization: `Bearer ${accessToken}` }
-                    }
-                );
-
-                stage = 'confirmar participação na campanha de destino';
-                let confirmed: any = null;
+                let inclusion: any;
                 for (let attempt = 0; attempt < 3; attempt += 1) {
-                    const verification = await MLApiClient.get(
-                        `/seller-promotions/promotions/${targetId}/items?promotion_type=${targetType}&item_id=${item.id}&app_version=v2`,
-                        { headers: { Authorization: `Bearer ${accessToken}` } }
-                    );
-                    confirmed = (verification.data?.results || []).find((row: any) =>
-                        String(row.id) === String(item.id) && ['started', 'active', 'pending'].includes(String(row.status).toLowerCase())
-                    );
-                    if (confirmed) break;
-                    await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
+                    try {
+                        inclusion = await MLApiClient.post(
+                            `/seller-promotions/items/${item.id}?app_version=v2`,
+                            payload,
+                            { headers: { Authorization: `Bearer ${accessToken}` } },
+                        );
+                        break;
+                    } catch (error: any) {
+                        if (!this.isTransientPromotionError(error) || attempt === 2) throw error;
+                        await this.wait(2_000 * (attempt + 1));
+                        // Em falhas transitórias a resposta pode ter se perdido depois
+                        // de o ML aceitar a escrita. Verificamos antes de repetir o POST.
+                        try {
+                            const current = await this.findPromotionItem(
+                                accessToken, targetId, targetType, item.id,
+                            );
+                            if (current && this.isConfirmedPromotionStatus(current.status)) {
+                                inclusion = { data: current };
+                                break;
+                            }
+                        } catch (verificationError: any) {
+                            if (!this.isTransientPromotionError(verificationError)) throw verificationError;
+                        }
+                    }
                 }
-                if (!confirmed) throw new Error('O Mercado Livre recebeu a solicitação, mas não confirmou o anúncio na campanha de destino.');
 
-                results.push({
+                // HTTP 200/201 significa que o ML aceitou a inclusão. A propagação
+                // para pending/started pode demorar e será reconciliada coletivamente.
+                const accepted = {
                     item_id: item.id,
-                    success: true,
+                    success: null,
+                    accepted: true,
+                    outcome: 'accepted_pending_confirmation',
+                    provider_status: 'accepted',
                     source_price: Number(item.price ?? item.new_price ?? 0) || null,
                     requested_destination_price: ['DEAL', 'SELLER_CAMPAIGN'].includes(targetType) ? priceToKeep : null,
-                    destination_price: Number(confirmed?.price ?? inclusion.data?.price ?? priceToKeep ?? 0) || null,
-                    message: `Adicionado e confirmado em ${targetId}; campanha de origem preservada.`
-                });
+                    destination_price: Number(inclusion?.data?.price ?? priceToKeep ?? 0) || null,
+                    offer_id: inclusion?.data?.offer_id || null,
+                    message: `Solicitação aceita pelo Mercado Livre; aguardando confirmação em ${targetId}.`,
+                };
+                results.push(accepted);
+                acceptedById.set(String(item.id), accepted);
 
             } catch (error: any) {
                 const errorData = error.response?.data;
@@ -226,29 +273,75 @@ export class MLPromotionService {
                 const providerCode = errorData?.error || errorData?.code || errorData?.cause?.[0]?.error_code;
                 const providerMessage = causes.join(' | ') || errorData?.message || error.message || 'Erro não informado pelo Mercado Livre.';
                 const errorMessage = `Falha ao ${stage}: ${providerMessage}`;
+                const transient = this.isTransientPromotionError(error);
 
                 console.error(`[MLPromotionService] ❌ Erro ao transferir ${item.id}:`, errorMessage);
 
-                results.push({
+                const failure = {
                     item_id: item.id,
-                    success: false,
+                    success: transient ? null : false,
+                    accepted: false,
+                    outcome: transient ? 'inconclusive_pending_reconciliation' : 'rejected',
                     stage,
                     status: error.response?.status || null,
                     code: providerCode || null,
                     source_price: Number(item.price ?? item.new_price ?? 0) || null,
                     requested_destination_price: Number(priceOverrides?.[String(item.id)] ?? 0) || null,
-                    message: errorMessage
-                });
+                    message: transient
+                        ? `Resultado inconclusivo ao ${stage}: ${providerMessage}. O item será verificado antes de ser classificado.`
+                        : errorMessage,
+                };
+                results.push(failure);
+                if (transient) acceptedById.set(String(item.id), failure);
             }
             if (onProgress && ((index + 1) % this.progressBatchSize === 0 || index + 1 === itemsToTransfer.length)) {
                 await onProgress(index + 1, itemsToTransfer.length);
             }
         }
 
+
+        // A consulta da campanha é eventualmente consistente. Em vez de consultar
+        // cada item imediatamente após o POST, reconciliamos todo o lote em poucas
+        // leituras paginadas e com intervalos progressivos.
+        for (const delayMs of this.reconciliationDelaysMs) {
+            if (!acceptedById.size) break;
+            await this.wait(delayMs);
+            try {
+                const destinationData = await this.listPromotionItems(
+                    userId, ownerId, targetId, targetType, accessToken,
+                );
+                for (const destinationItem of destinationData.results || []) {
+                    const accepted = acceptedById.get(String(destinationItem.id));
+                    if (!accepted || !this.isConfirmedPromotionStatus(destinationItem.status)) continue;
+                    accepted.success = true;
+                    accepted.accepted = true;
+                    accepted.outcome = 'confirmed';
+                    accepted.provider_status = String(destinationItem.status || '').toLowerCase();
+                    accepted.destination_price = Number(destinationItem.price ?? accepted.destination_price ?? 0) || null;
+                    accepted.offer_id = destinationItem.offer_id || accepted.offer_id || null;
+                    accepted.message = `Adicionado e confirmado em ${targetId} com status ${accepted.provider_status}; campanha de origem preservada.`;
+                    acceptedById.delete(String(destinationItem.id));
+                }
+            } catch (error: any) {
+                // Uma falha de leitura posterior nunca desfaz um POST já aceito nem
+                // transforma uma escrita de resultado desconhecido em rejeição.
+                console.warn('[MLPromotionService] Reconciliação indisponível:', error.response?.data || error.message);
+            }
+        }
+
+        for (const accepted of acceptedById.values()) {
+            accepted.message = accepted.accepted
+                ? 'Solicitação aceita pelo Mercado Livre, mas a propagação ainda não apareceu na consulta. Não é uma rejeição; consulte o histórico novamente.'
+                : 'O Mercado Livre apresentou uma falha transitória e a consulta ainda não permitiu confirmar se houve inclusão. Resultado inconclusivo; nenhuma rejeição definitiva foi registrada.';
+        }
+
         return {
             total: itemsToTransfer.length,
-            succeeded: results.filter(item => item.success).length,
-            failed: results.filter(item => !item.success).length,
+            succeeded: results.filter(item => item.success === true).length,
+            accepted: results.filter(item => item.accepted === true).length,
+            pending_confirmation: results.filter(item => item.outcome === 'accepted_pending_confirmation').length,
+            inconclusive: results.filter(item => item.outcome === 'inconclusive_pending_reconciliation').length,
+            failed: results.filter(item => item.success === false).length,
             results: results
         };
     }

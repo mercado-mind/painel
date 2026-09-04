@@ -10,9 +10,8 @@ export function estimatePromotionTransfer(input: OperationEstimateInput): Operat
         }, Math.max(1_000, sourcePages * 500), items > 0 ? 0.8 : 0.3);
     }
     return createEstimate(items, {
-        'GET /seller-promotions/promotions/:id/items': sourcePages,
-        'GET /seller-promotions/promotions/:id/items?item_id': items,
+        'GET /seller-promotions/promotions/:id/items': sourcePages * 2,
         'POST /seller-promotions/items/:id': items,
-        'GET /seller-promotions/promotions/:id/items?confirm': items * 3,
-    }, Math.max(1_000, sourcePages * 250 + items * 1_750), items > 0 ? 0.75 : 0.35);
+        'GET /seller-promotions/promotions/:id/items?reconcile': sourcePages * 5,
+    }, Math.max(1_000, 230_000 + sourcePages * 3_500 + items * 750), items > 0 ? 0.8 : 0.35);
 }
