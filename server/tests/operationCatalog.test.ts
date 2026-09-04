@@ -63,7 +63,7 @@ test('promotion transfers are background operations with phase-aware estimates',
     assert.equal(definition.requiresImmediateResponse, false);
 
     const analysis = getOperationEstimator('PROMOTION_TRANSFER')!({ expectedItems: 100, phase: 'analysis' });
-    assert.equal(analysis.estimatedRequests.total, 102);
+    assert.equal(analysis.estimatedRequests.total, 4);
 
     const transfer = getOperationEstimator('PROMOTION_TRANSFER')!({ expectedItems: 100, phase: 'transfer' });
     assert.equal(transfer.estimatedRequests.total, 502);

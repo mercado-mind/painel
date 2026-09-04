@@ -2,6 +2,7 @@ import { MLApiClient } from "./mlApiClient";
 import { MLTokenService } from "./mlTokenService";
 
 export class MLPromotionService {
+    private static readonly progressBatchSize = 20;
     private static readonly supportedTransferTargetTypes = new Set([
         'DEAL',
         'SELLER_CAMPAIGN',
@@ -50,8 +51,9 @@ export class MLPromotionService {
     /**
      * Lista TODOS os itens de uma promoção, percorrendo todas as páginas automaticamente.
      */
-    static async listPromotionItems(userId: string, ownerId: string, promotionId: string, promotionType: string) {
-        const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
+    static async listPromotionItems(userId: string, ownerId: string, promotionId: string, promotionType: string, accessTokenOverride?: string) {
+        const accessToken = accessTokenOverride
+            || (await MLTokenService.getValidAccessToken(userId, ownerId)).accessToken;
 
         const allItems: any[] = [];
         const seen = new Set<string>();
@@ -142,7 +144,7 @@ export class MLPromotionService {
                         destination_price: Number(targetCandidate.price ?? 0) || null,
                         message: `O anúncio já está confirmado em ${targetId}; nenhuma nova inclusão foi enviada.`,
                     });
-                    if (onProgress && ((index + 1) % 5 === 0 || index + 1 === itemsToTransfer.length)) {
+                    if (onProgress && ((index + 1) % this.progressBatchSize === 0 || index + 1 === itemsToTransfer.length)) {
                         await onProgress(index + 1, itemsToTransfer.length);
                     }
                     continue;
@@ -238,7 +240,7 @@ export class MLPromotionService {
                     message: errorMessage
                 });
             }
-            if (onProgress && ((index + 1) % 5 === 0 || index + 1 === itemsToTransfer.length)) {
+            if (onProgress && ((index + 1) % this.progressBatchSize === 0 || index + 1 === itemsToTransfer.length)) {
                 await onProgress(index + 1, itemsToTransfer.length);
             }
         }
@@ -254,14 +256,20 @@ export class MLPromotionService {
     static async analyzePromotionTransfer(userId: string, ownerId: string, sourceId: string, sourceType: string, targetId: string, targetType: string, onProgress?: (processed: number, total: number) => Promise<void>) {
         this.assertSupportedTransferTarget(targetType);
         const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
-        const sourceData = await this.listPromotionItems(userId, ownerId, sourceId, sourceType);
+        const [sourceData, targetData] = await Promise.all([
+            this.listPromotionItems(userId, ownerId, sourceId, sourceType, accessToken),
+            this.listPromotionItems(userId, ownerId, targetId, targetType, accessToken),
+        ]);
         const sourceItems = sourceData.results.filter((item: any) => item.status === 'started' || item.status === 'active');
+        const targetItemsById = new Map(
+            targetData.results.map((item: any) => [String(item.id), item] as const),
+        );
         const eligible: any[] = [];
         const ineligible: any[] = [];
 
         for (const [index, item] of sourceItems.entries()) {
             try {
-                const candidate: any = await this.findPromotionItem(accessToken, targetId, targetType, item.id);
+                const candidate: any = targetItemsById.get(String(item.id)) || null;
                 const status = String(candidate?.status || '').toLowerCase();
                 if (!candidate) {
                     ineligible.push({ item_id: item.id, reason: 'Não é candidato para a campanha de destino.' });
@@ -272,6 +280,11 @@ export class MLPromotionService {
                 } else {
                     eligible.push({
                         ...item,
+                        source_original_price: Number(item.original_price ?? 0) || null,
+                        source_promotional_price: Number(item.price ?? item.new_price ?? 0) || null,
+                        source_discount_percentage: Number(item.original_price) > 0 && Number(item.price ?? item.new_price) > 0
+                            ? ((Number(item.original_price) - Number(item.price ?? item.new_price)) / Number(item.original_price)) * 100
+                            : null,
                         destination_status: status,
                         min_discounted_price: candidate.min_discounted_price ?? null,
                         max_discounted_price: candidate.max_discounted_price ?? null,
@@ -285,7 +298,7 @@ export class MLPromotionService {
                     reason: error.response?.data?.message || error.message || 'Falha ao consultar elegibilidade.',
                 });
             }
-            if (onProgress && ((index + 1) % 5 === 0 || index + 1 === sourceItems.length)) {
+            if (onProgress && ((index + 1) % this.progressBatchSize === 0 || index + 1 === sourceItems.length)) {
                 await onProgress(index + 1, sourceItems.length);
             }
         }
