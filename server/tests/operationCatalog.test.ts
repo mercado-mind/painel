@@ -7,6 +7,7 @@ import {
 import { operationTypes } from '../src/ml/operations/types';
 import { getOperationEstimator } from '../src/ml/operations/estimators';
 import { readFileSync } from 'node:fs';
+import { ClickUpService } from '../src/services/clickupService';
 
 test('catalog defines every declared operation exactly once', () => {
     assert.equal(operationCatalog.size, operationTypes.length);
@@ -377,4 +378,24 @@ test('persistent worker supports safe Railway shutdown', () => {
     assert.ok(workerSource.includes("worker.on('error'"));
     assert.ok(workerSource.includes('flushObservability()'));
     assert.equal(packageJson.scripts['health:worker:prod'], 'node dist/healthWorker.js');
+});
+
+test('task dashboard counters ignore subtasks and keep parent demands', () => {
+    const parent = {
+        id: 'parent', name: 'Demanda', parent: null, date_created: '1', date_done: null,
+        status: { status: 'open', color: '', type: 'open' }, custom_fields: [],
+        list: { id: 'ads', name: 'Demanda anúncio' }, tags: [],
+    };
+    const subtask = {
+        ...parent, id: 'child', parent: 'parent', name: 'Criar imagem',
+        status: { status: 'complete', color: '', type: 'closed' }, date_done: '2',
+    };
+
+    assert.deepEqual(ClickUpService.summarizeTasks([parent, subtask]), {
+        total: 1,
+        completed: 0,
+        open: 1,
+        anunciosCriados: 3,
+        pesquisaFeita: 0,
+    });
 });
