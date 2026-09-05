@@ -216,6 +216,44 @@ async function ensureClickUpTasks(args: {
 }
 
 export class ClientOnboardingController {
+    async listForms(req: AuthenticatedRequest, res: Response) {
+        try {
+            const user = req.user;
+            if (!user) return res.status(401).json({ error: "Unauthorized" });
+            const { data: roleData, error: roleError } = await supabase
+                .from("user_roles")
+                .select("role")
+                .eq("user_id", user.id)
+                .single();
+            if (roleError || !roleData || !["admin", "funcionario"].includes(roleData.role)) {
+                return res.status(403).json({ error: "Acesso não autorizado" });
+            }
+
+            const { data, error } = await supabase
+                .from("client_onboarding_links")
+                .select("id, plan_type, contract_type, status, expires_at, processing_started_at, completed_at, failed_at, attempt_count, last_error, clickup_folder_id, created_user_id, created_at, updated_at")
+                .order("created_at", { ascending: false })
+                .limit(50);
+            if (error) throw error;
+
+            const ownerIds = (data || []).map((row: any) => row.created_user_id).filter(Boolean);
+            const { data: clients } = ownerIds.length
+                ? await supabase.from("ml_tokens").select("owner_id, client_name").in("owner_id", ownerIds)
+                : { data: [] as any[] };
+            const names = new Map((clients || []).map((client: any) => [client.owner_id, client.client_name]));
+
+            return res.json({
+                forms: (data || []).map((row: any) => ({
+                    ...row,
+                    client_name: row.created_user_id ? names.get(row.created_user_id) || null : null,
+                })),
+            });
+        } catch (error) {
+            console.error("[ClientOnboarding] Error listing forms:", error);
+            return res.status(500).json({ error: "Erro ao buscar status dos formulários" });
+        }
+    }
+
     async createForm(req: AuthenticatedRequest, res: Response) {
         try {
             const user = req.user;

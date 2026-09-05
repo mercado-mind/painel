@@ -4,6 +4,31 @@ import { supabase } from "../config/supabase";
 
 export class MarketResearchController {
 
+    /** Retorna somente as pesquisas ligadas às tarefas exibidas no painel. */
+    async lookup(req: AuthenticatedRequest, res: Response) {
+        try {
+            const taskIds = [...new Set(
+                (Array.isArray(req.body?.task_ids) ? req.body.task_ids : [])
+                    .map((value: unknown) => String(value || "").trim())
+                    .filter(Boolean)
+            )].slice(0, 250);
+
+            if (taskIds.length === 0) return res.json([]);
+
+            const { data, error } = await supabase
+                .from("market_research")
+                .select("id, clickup_task_id, query, url, timestamp, specialist_review, research_data, market_research_links")
+                .in("clickup_task_id", taskIds)
+                .order("timestamp", { ascending: false });
+
+            if (error) throw error;
+            return res.json(data || []);
+        } catch (error: any) {
+            console.error("Erro ao buscar pesquisas por tarefas:", error);
+            return res.status(500).json({ error: "Erro ao buscar pesquisas de mercado" });
+        }
+    }
+
     /**
      * GET /api/market-research
      * A tabela market_research NÃO possui coluna owner_id (schema confirmado).

@@ -1,0 +1,50 @@
+name: ClickUp Task Reconciliation
+
+on:
+  schedule:
+    # Rede de seguranca para eventos perdidos. O webhook continua sendo o fluxo principal.
+    - cron: '35 6 * * *'
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: 'Aplicar divergencias encontradas (false executa somente auditoria)'
+        required: true
+        default: false
+        type: boolean
+      list_ids:
+        description: 'IDs de listas separados por virgula; vazio verifica todos os clientes'
+        required: false
+        type: string
+
+concurrency:
+  group: clickup-task-reconciliation-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: server/package-lock.json
+
+      - name: Install Dependencies
+        working-directory: server
+        run: npm ci
+
+      - name: Reconcile ClickUp Tasks
+        working-directory: server
+        run: npm run clickup:reconcile
+        env:
+          SUPABASE_URL: ${{ github.ref_name == 'homologacao-2' && secrets.SUPABASE_DEV_URL || secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ github.ref_name == 'homologacao-2' && secrets.SUPABASE_DEV_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          CHAVE_CLICKUP: ${{ secrets.CHAVE_CLICKUP1 }}
+          CLICKUP_RECONCILE_APPLY: ${{ github.event_name == 'schedule' && 'true' || inputs.apply }}
+          CLICKUP_RECONCILE_LIST_IDS: ${{ inputs.list_ids }}

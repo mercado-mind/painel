@@ -1,75 +1,63 @@
 # Migração das tarefas do ClickUp para o banco
 
-## Diagnóstico atual
+## Arquitetura atual
 
-A tela de tarefas ainda usa o ClickUp como fonte síncrona. Ao abrir ou alternar entre as abas de tarefas, o frontend chama o backend e o backend consulta a API do ClickUp antes de responder.
+O ClickUp continua sendo o sistema de escrita e o banco é a projeção de leitura do painel.
 
-Fluxos identificados:
+- `clickup_tasks` armazena tarefas e subtarefas, deduplicadas por ID do ClickUp.
+- `clickup_task_sync_state` registra a carga inicial de cada lista.
+- Se uma pasta cadastrada em `ml_tokens` não existir no cache, o catálogo de pastas é atualizado antes de resolver suas listas.
+- As consultas, resumos e relatórios do painel leem o banco.
+- As páginas são formadas somente por tarefas-pai; as subtarefas dos pais retornados são anexadas à resposta.
+- Os ciclos de contrato exibidos no painel são mensais, limitados pelas datas inicial e final do contrato.
 
-- `GET /api/clickup/folders`: consulta `GET /space/{space_id}/folder` no ClickUp.
-- `POST /api/clickup/tasks`: consulta cada lista com `GET /list/{list_id}/task`, incluindo paginação.
-- `POST /api/clickup/tasks-summary`: resolve as listas do cliente e consulta novamente suas tarefas para calcular os totais.
-- `POST /api/clickup/report-tasks`: consulta tarefas concluídas no período e pode consultar individualmente a tarefa pai.
-- A troca entre `regular` e `market_research` muda a chave da consulta do frontend e pode iniciar uma nova leitura no ClickUp.
+## Atualização por webhook
 
-O cache do frontend reduz algumas repetições durante a mesma navegação, mas o banco ainda não é a fonte de leitura. Portanto, um cache vazio, uma invalidação, outro navegador ou outra instância do backend volta a consumir o ClickUp.
+Os endpoints `/api/webhooks/clickup-callback` e `/api/clickup/webhook` validam a assinatura e apenas colocam o evento em uma fila persistente. O processamento pesado ocorre no worker `background` do Railway.
 
-## Contrato de tarefa atualmente entregue ao frontend
+Essa separação é obrigatória porque o ClickUp considera lenta uma resposta de webhook acima de sete segundos. O worker consulta a tarefa completa, atualiza o banco e publica o evento realtime. Exclusões são marcadas sem apagar o histórico.
 
-O backend já reduz o response externo para os campos efetivamente utilizados:
+As entregas são registradas em `clickup_webhook_events`, incluindo duração, estado e erro. O processamento é idempotente: uma nova entrega do mesmo evento pode repetir o `upsert` sem duplicar a tarefa.
 
-```ts
-interface StoredClickUpTask {
-  clickup_task_id: string;
-  owner_id: string;
-  clickup_list_id: string | null;
-  clickup_parent_id: string | null;
-  name: string;
-  status: string | null;
-  status_type: string | null;
-  status_color: string | null;
-  due_at: string | null;
-  created_at_clickup: string;
-  completed_at_clickup: string | null;
-  assignees: unknown[];
-  custom_fields: unknown[];
-  tags: unknown[];
-  raw_updated_at: string | null;
-  synced_at: string;
-}
-```
+## Reconciliação periódica
 
-O response atual também contém `list.id`, `list.name`, `custom_id`, responsáveis, tags e campos personalizados. Esses dados precisam ser preservados porque são usados para distinguir demandas de anúncio, pesquisas de mercado, quantidades e relatórios.
+O comando `npm run clickup:reconcile`, executado na pasta `server`, compara todas as listas ativas com a projeção no banco.
 
-## Migração iniciada
+- O modo padrão é `dry_run` e não altera tarefas.
+- `CLICKUP_RECONCILE_APPLY=true` grava apenas tarefas ausentes ou divergentes.
+- Uma falha ao ler uma lista não produz atualização parcial dessa lista.
+- Tarefas ausentes no ClickUp são relatadas, mas não são marcadas como removidas automaticamente.
+- Cada execução e seu relatório ficam em `clickup_reconciliation_runs`.
 
-### Etapa 1 — espelho e leitura DB-first
+O workflow `clickup-reconcile.yml` executa a reconciliação diariamente e também permite execução manual. Em eventos agendados ele usa o modo de aplicação, funcionando como rede de segurança para webhooks perdidos.
 
-Foram criadas as tabelas backend-only `clickup_tasks` e `clickup_task_sync_state`. A chave da tarefa é o ID do ClickUp; o vínculo de leitura é o ID da lista, com índices por lista, status e datas.
+Antes de comparar tarefas, o reconciliador atualiza o catálogo de pastas. Isso inclui automaticamente clientes cadastrados depois da primeira carga do read model.
 
-Na primeira leitura de cada lista, o backend busca o histórico completo no ClickUp, grava por `upsert` e marca a sincronização inicial. A resposta já é lida do banco. Leituras seguintes de tarefas, resumo e relatório usam o banco sem consultar novamente as tarefas no ClickUp.
+## Diagnóstico de setembro de 2026
 
-Um lock Redis impede que duas requisições simultâneas façam a mesma carga inicial. Listas realmente vazias também recebem estado de sincronização, evitando consultas repetidas.
+A varredura mostrou que os webhooks do painel estavam suspensos no ClickUp após mais de cem falhas consecutivas. Isso explica por que tarefas existentes no ClickUp não chegavam automaticamente ao banco. Para Aerton, por exemplo, o ClickUp possuía 11 tarefas-pai na lista de anúncios e o banco possuía apenas 7.
 
-### Etapa 2 — atualização orientada a eventos
+A correção combina três mecanismos:
 
-Os webhooks existentes em `/api/webhooks/clickup-callback` e `/api/clickup/webhook` agora reconciliam a tarefa completa no banco. Eventos de exclusão marcam a tarefa como removida. Quando `CLICKUP_WEBHOOK_SECRET` estiver configurado, a assinatura `x-signature` é validada antes do processamento.
+1. resposta rápida do webhook e processamento em fila;
+2. observabilidade persistente para identificar qualquer nova falha;
+3. reconciliação diária para recuperar eventos perdidos e popular tarefas ausentes.
 
-Um job periódico de reconciliação continuará necessário para cobrir webhooks perdidos, alterações antigas e tarefas removidas.
+## Proteções
 
-### Etapa 3 — reconciliação periódica (próxima)
+- Chave ClickUp e `service_role` permanecem somente no backend e nos secrets do CI.
+- As tabelas de observabilidade têm RLS e acesso exclusivo de `service_role`.
+- A paginação é feita por tarefas-pai, evitando que subtarefas ocupem vagas da página.
+- Contadores desconsideram subtarefas, mas continuam contabilizando demandas independentemente de estarem abertas ou concluídas.
+- Datas `YYYY-MM-DD` são interpretadas no horário local para não recuarem um dia por conversão UTC.
+- A reativação de um webhook exige que `CLICKUP_WEBHOOK_SECRET` corresponda ao secret do próprio webhook.
 
-Adicionar um job periódico para comparar listas completas e cobrir webhooks perdidos. O ClickUp permanece como sistema de escrita; o banco é a projeção de leitura.
+## Checklist de implantação
 
-## Proteções necessárias
-
-- Não expor a chave do ClickUp nem `service_role` ao frontend.
-- Habilitar RLS e revogar acesso direto de `anon` e `authenticated` se a tabela for exclusivamente backend-only.
-- Deduplicar por `clickup_task_id` e serializar sincronizações concorrentes do mesmo `owner_id`.
-- Registrar `synced_at`, origem da atualização e erro da última tentativa.
-- Marcar tarefas ausentes como arquivadas somente após uma reconciliação completa; uma página vazia isolada não prova exclusão.
-- Manter paginação no banco e evitar carregar todas as tarefas para calcular resumos; os resumos devem ser agregações SQL.
-
-## Critério para iniciar a troca de leitura
-
-A leitura pode migrar quando, para contas de teste, a contagem por lista/status e os campos usados nos relatórios forem equivalentes entre ClickUp e banco em duas reconciliações completas consecutivas.
+1. Aplicar a migration `20260904160025_add_clickup_sync_observability.sql`.
+2. Publicar API, frontend e worker `background`.
+3. Configurar o secret correto do webhook no ambiente.
+4. Reativar um único webhook canônico e confirmar respostas HTTP 200.
+5. Executar primeiro a reconciliação em `dry_run` e revisar o relatório.
+6. Executar em modo `apply` e validar as contagens por cliente/lista.
+7. Confirmar que novos eventos ficam como `processed` em `clickup_webhook_events`.

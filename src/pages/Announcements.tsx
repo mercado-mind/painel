@@ -377,7 +377,7 @@ const Announcements = () => {
       setLongTail("");
       setCustomSku("");
       setMissingAttributesDialog({ open: false, attributes: [], itemId: "", newTitle: "" });
-      await refetchListings(true);
+      await refetchListings();
     } catch (error: any) {
       console.error("Error duplicating item:", error);
       toast({

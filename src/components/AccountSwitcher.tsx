@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useDeferredValue, useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -10,9 +10,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { supabase } from "@/integrations/supabase/client";
 import { invokeFunction } from "@/lib/supabaseClient";
-import { Check, ChevronDown, User, RefreshCw } from "lucide-react";
+import { Check, ChevronDown, User, RefreshCw, Search } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
+import { Input } from "@/components/ui/input";
 
 import { useAccountSelection } from "@/hooks/useAccountSelection";
 import { useMLAccounts } from "@/hooks/useMLAccounts";
@@ -34,6 +35,8 @@ interface AccountSwitcherProps {
 }
 
 export function AccountSwitcher({ onAccountChange, currentOwnerId: propOwnerId, variant = 'default' }: AccountSwitcherProps) {
+  const [searchTerm, setSearchTerm] = useState("");
+  const deferredSearchTerm = useDeferredValue(searchTerm);
   const { selectedOwnerId, selectedMLUserId, setSelectedAccount } = useAccountSelection();
   const currentOwnerId = propOwnerId || selectedOwnerId;
   const handleChange = onAccountChange || setSelectedAccount;
@@ -45,6 +48,18 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId: propOwnerId, 
   const accounts = (accountsData?.accounts || [])
     .filter(acc => acc.ml_user_id && acc.ml_user_id !== 'null')
     .filter(acc => userRole !== 'funcionario' || acc.role === 'cliente');
+
+  const visibleAccounts = useMemo(() => {
+    const query = deferredSearchTerm.trim().toLocaleLowerCase("pt-BR");
+    if (!query || userRole !== "funcionario") return accounts;
+    return accounts.filter((account) => [
+      account.client_name,
+      account.ml_user_data?.nickname,
+      account.ml_user_data?.first_name,
+      account.ml_user_data?.last_name,
+      account.ml_user_data?.email,
+    ].some((value) => String(value || "").toLocaleLowerCase("pt-BR").includes(query)));
+  }, [accounts, deferredSearchTerm, userRole]);
 
   useEffect(() => {
     // Se houver contas e nenhuma selecionada, seleciona a primeira
@@ -122,8 +137,24 @@ export function AccountSwitcher({ onAccountChange, currentOwnerId: propOwnerId, 
       </DropdownMenuTrigger>
       <DropdownMenuContent align={variant === 'sidebar' ? "start" : "end"} className="w-[220px] max-h-[300px] overflow-y-auto overflow-x-hidden">
         <DropdownMenuLabel className="text-xs font-bold uppercase tracking-widest text-slate-400">Sua Conta</DropdownMenuLabel>
+        {userRole === "funcionario" && (
+          <div className="relative px-2 pb-2" onKeyDown={(event) => event.stopPropagation()}>
+            <Search className="absolute left-5 top-1/2 h-3.5 w-3.5 -translate-y-[calc(50%+0.25rem)] text-muted-foreground" />
+            <Input
+              value={searchTerm}
+              onChange={(event) => setSearchTerm(event.target.value)}
+              onClick={(event) => event.stopPropagation()}
+              placeholder="Buscar cliente"
+              aria-label="Buscar cliente"
+              className="h-8 pl-8 text-xs"
+            />
+          </div>
+        )}
         <DropdownMenuSeparator />
-        {accounts.map((account) => (
+        {visibleAccounts.length === 0 && (
+          <p className="px-3 py-4 text-center text-xs text-muted-foreground">Nenhum cliente encontrado</p>
+        )}
+        {visibleAccounts.map((account) => (
           <DropdownMenuItem
             key={account.ml_user_id}
             onClick={() => handleChange(account.owner_id, account.ml_user_id)}

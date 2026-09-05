@@ -1,0 +1,71 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { getMonthlyContractCycle, parseLocalDate } from "../src/utils/contractCycle";
+
+test("date-only contract values remain on the local calendar day", () => {
+    const date = parseLocalDate("2026-08-20");
+    assert.ok(date);
+    assert.equal(date.getFullYear(), 2026);
+    assert.equal(date.getMonth(), 7);
+    assert.equal(date.getDate(), 20);
+});
+
+test("multi-month contracts are always split into monthly accounting cycles", () => {
+    const cycle = getMonthlyContractCycle("2026-08-20", new Date(2026, 8, 4, 12));
+    assert.ok(cycle);
+    assert.deepEqual(
+        [cycle.start.getFullYear(), cycle.start.getMonth(), cycle.start.getDate()],
+        [2026, 7, 20],
+    );
+    assert.deepEqual(
+        [cycle.end.getFullYear(), cycle.end.getMonth(), cycle.end.getDate()],
+        [2026, 8, 20],
+    );
+});
+
+test("task pagination is parent-based and returns children with their parent", () => {
+    const source = readFileSync(new URL("../src/services/clickupTaskStore.ts", import.meta.url), "utf8");
+    assert.ok(source.includes('.is("parent_id", null)'));
+    assert.ok(source.includes('.in("parent_id", parentIds)'));
+});
+
+test("webhooks enqueue reconciliation instead of calling ClickUp on the request path", () => {
+    const controller = readFileSync(new URL("../src/controllers/clickupWebhookController.ts", import.meta.url), "utf8");
+    assert.ok(controller.includes("ClickUpWebhookJobService.enqueue(payload)"));
+    assert.ok(!controller.includes("ClickUpTaskStore.reconcileTask"));
+});
+
+test("a client folder missing from cache triggers a catalog refresh", () => {
+    const store = readFileSync(new URL("../src/services/clickupFolderStore.ts", import.meta.url), "utf8");
+    const controller = readFileSync(new URL("../src/controllers/clickupController.ts", import.meta.url), "utf8");
+    assert.ok(store.includes("ensureFolderSeeded"));
+    assert.ok(store.includes("await this.refreshFolders()"));
+    assert.ok(controller.includes("ensureFolderSeeded(String(clientData.list_id))"));
+});
+
+test("task dashboard follows the sidebar account and has no second client selector", () => {
+    const dashboard = readFileSync(new URL("../../src/pages/Dashboard.tsx", import.meta.url), "utf8");
+    assert.ok(dashboard.includes("useAccountSelection"));
+    assert.ok(dashboard.includes("sidebarOwnerId"));
+    assert.ok(!dashboard.includes("Selecionar Cliente Sob Gestão"));
+    assert.ok(dashboard.includes("As listas de tarefas deste cliente ainda não foram encontradas"));
+});
+
+test("employee task reads are scoped by owner and task type in the database", () => {
+    const dashboard = readFileSync(new URL("../../src/pages/Dashboard.tsx", import.meta.url), "utf8");
+    const controller = readFileSync(new URL("../src/controllers/clickupController.ts", import.meta.url), "utf8");
+    assert.ok(dashboard.includes("owner_id: client.owner_id"));
+    assert.ok(dashboard.includes('mode: activeTab === "pesquisa" ? "market_research" : "regular"'));
+    assert.ok(controller.includes("if (body.owner_id || !listIds.length"));
+});
+
+test("creating or duplicating an ad refreshes only the persisted database listing", () => {
+    const index = readFileSync(new URL("../../src/pages/Index.tsx", import.meta.url), "utf8");
+    const creationHandler = index.slice(
+        index.indexOf("const handleCreationSuccess"),
+        index.indexOf("const handleSignOut"),
+    );
+    assert.ok(creationHandler.includes("await refetchListings()"));
+    assert.ok(!creationHandler.includes("handleManualSync"));
+});

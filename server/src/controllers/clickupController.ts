@@ -5,25 +5,12 @@ import { ClickUpTaskStore } from "../services/clickupTaskStore";
 import { ClickUpFolderStore } from "../services/clickupFolderStore";
 import { isValidClickUpWebhook } from "../utils/clickupWebhookSecurity";
 import { supabase } from "../config/supabase";
+import { getMonthlyContractCycle } from "../utils/contractCycle";
+import { ClickUpWebhookJobService } from "../services/clickupWebhookJobService";
 
 export class ClickUpController {
-    private getCurrentCycleStart(clientData: any): number | undefined {
-        if (!clientData?.data_inicio) return undefined;
-
-        const startDate = new Date(clientData.data_inicio);
-        const currentDate = new Date();
-
-        if (clientData.format_contrat === 'contrato' && clientData.data_conclusao) {
-            return startDate.getTime();
-        }
-
-        const resetDay = startDate.getDate();
-        const currentPeriodStart = new Date(currentDate.getFullYear(), currentDate.getMonth(), resetDay);
-        if (currentDate.getDate() < resetDay) {
-            currentPeriodStart.setMonth(currentPeriodStart.getMonth() - 1);
-        }
-        currentPeriodStart.setHours(0, 0, 0, 0);
-        return currentPeriodStart.getTime();
+    private getCurrentCycle(clientData: any) {
+        return getMonthlyContractCycle(clientData?.data_inicio);
     }
 
     private async resolveClientListIds(req: AuthenticatedRequest, requestedOwnerId?: string): Promise<{ listIds: string[]; clientData: any | null }> {
@@ -54,8 +41,8 @@ export class ClickUpController {
             return { listIds: [], clientData: clientData || null };
         }
 
-        const { folders } = await ClickUpFolderStore.getSeededFolders();
-        const clientFolder = folders.find((folder: any) => folder.id === clientData.list_id);
+        await ClickUpFolderStore.ensureSeeded();
+        const clientFolder = await ClickUpFolderStore.ensureFolderSeeded(String(clientData.list_id));
         const listIds = clientFolder?.lists?.map((list: any) => list.id).filter(Boolean) || [];
 
         return { listIds, clientData };
@@ -67,6 +54,13 @@ export class ClickUpController {
      */
     async getFolders(req: AuthenticatedRequest, res: Response) {
         try {
+            const requestedOwnerId = typeof req.query.owner_id === 'string' ? req.query.owner_id : undefined;
+            if (requestedOwnerId) {
+                const { clientData } = await this.resolveClientListIds(req, requestedOwnerId);
+                if (!clientData?.list_id) return res.json({ folders: [], source: "database" });
+                const folder = await ClickUpFolderStore.ensureFolderSeeded(String(clientData.list_id));
+                return res.json({ folders: folder ? [folder] : [], source: "database" });
+            }
             const { folders, wasSeeded } = await ClickUpFolderStore.getSeededFolders();
             return res.json({ folders, source: wasSeeded ? "database" : "clickup_initial_sync" });
         } catch (error: any) {
@@ -85,15 +79,18 @@ export class ClickUpController {
             const body = req.body as {
                 listIds?: string[];
                 date_created_gt?: number;
+                date_created_lt?: number;
                 mode?: "all" | "regular" | "market_research";
                 owner_id?: string;
                 page?: number;
                 limit?: number;
             };
-            const { date_created_gt } = body;
+            const { date_created_gt, date_created_lt } = body;
             let listIds = body.listIds || [];
 
-            if (!listIds.length || req.user?.role === 'cliente' || req.user?.role === 'cliente_saas' || req.user?.role === 'cliente_white_label') {
+            // Com owner_id, o backend sempre resolve as listas autorizadas daquele
+            // cliente. Nunca confia em uma coleção ampla enviada pelo navegador.
+            if (body.owner_id || !listIds.length || req.user?.role === 'cliente' || req.user?.role === 'cliente_saas' || req.user?.role === 'cliente_white_label') {
                 const resolved = await this.resolveClientListIds(req, body.owner_id);
                 listIds = resolved.listIds;
             }
@@ -108,6 +105,7 @@ export class ClickUpController {
             const result = await ClickUpTaskStore.getTasks(
                 listIds,
                 date_created_gt,
+                date_created_lt,
                 body.mode || "all",
                 paginated ? Number(body.page || 0) : undefined,
                 paginated ? Number(body.limit || 100) : undefined,
@@ -168,8 +166,9 @@ export class ClickUpController {
             }
 
             const wasSeeded = await ClickUpTaskStore.ensureListsSeeded(listIds);
-            const dateCreatedGt = body.date_created_gt ?? this.getCurrentCycleStart(clientData);
-            const { tasks } = await ClickUpTaskStore.getTasks(listIds, dateCreatedGt, "all");
+            const cycle = this.getCurrentCycle(clientData);
+            const dateCreatedGt = body.date_created_gt ?? cycle?.startTimestamp;
+            const { tasks } = await ClickUpTaskStore.getTasks(listIds, dateCreatedGt, cycle?.endTimestamp, "all");
             const summary = ClickUpService.summarizeTasks(tasks);
             return res.json({ summary, clientData, source: wasSeeded ? "database" : "clickup_initial_sync" });
         } catch (error: any) {
@@ -233,7 +232,7 @@ export class ClickUpController {
             }
 
             const wasSeeded = await ClickUpTaskStore.ensureListsSeeded(listIds);
-            const cached = await ClickUpTaskStore.getTasks(listIds, undefined, "all");
+            const cached = await ClickUpTaskStore.getTasks(listIds, undefined, undefined, "all");
             const tasks = ClickUpService.buildCompletedReportTasks(
                 cached.tasks,
                 Number(body.date_done_gte),
@@ -568,32 +567,8 @@ export class ClickUpController {
         try {
             if (!isValidClickUpWebhook(req)) return res.status(401).json({ error: "Invalid webhook signature" });
             const payload = req.body;
-
-            if (payload.task_id) {
-                if (payload.event === 'taskDeleted') {
-                    await ClickUpTaskStore.markDeleted(String(payload.task_id));
-                } else {
-                    await ClickUpTaskStore.reconcileTask(String(payload.task_id));
-                }
-            }
-
-            // Broadcast via Supabase Realtime
-            const channel = supabase.channel('clickup-events');
-
-            await channel.send({
-                type: 'broadcast',
-                event: 'clickup-update',
-                payload: {
-                    event: payload.event,
-                    task_id: payload.task_id,
-                    history_items: payload.history_items || [],
-                    task_data: payload.task || {},
-                    webhook_id: payload.webhook_id,
-                    timestamp: new Date().toISOString()
-                }
-            });
-
-            return res.json({ success: true, message: 'Webhook received and broadcasted' });
+            await ClickUpWebhookJobService.enqueue(payload);
+            return res.json({ success: true, queued: true });
         } catch (error: any) {
             console.error("[ClickUpController] Erro no webhook:", error);
             return res.status(500).json({ error: error.message || "Erro ao processar webhook" });

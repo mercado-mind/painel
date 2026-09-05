@@ -40,9 +40,10 @@ interface GeneratedForm {
 interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onGenerated?: () => void;
 }
 
-export function GenerateClientOnboardingDialog({ open, onOpenChange }: Props) {
+export function GenerateClientOnboardingDialog({ open, onOpenChange, onGenerated }: Props) {
   const { toast } = useToast();
   const [planType, setPlanType] = useState<PlanType>("management");
   const [contractType, setContractType] = useState<ContractType>("monthly");
@@ -84,6 +85,7 @@ export function GenerateClientOnboardingDialog({ open, onOpenChange }: Props) {
         advertising_quantity: adsQuantity,
       });
       setGeneratedForm(result);
+      onGenerated?.();
       toast({ title: "Formulário gerado", description: "O link ficará válido por 24 horas." });
     } catch (error: unknown) {
       toast({ title: "Erro ao gerar formulário", description: errorMessage(error), variant: "destructive" });

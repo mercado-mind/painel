@@ -29,6 +29,48 @@ export class ClickUpFolderStore {
         if (error) throw error;
     }
 
+    static async refreshFolders(): Promise<any[]> {
+        const folders = await ClickUpService.getFolders();
+        await this.upsertFolders(folders);
+        return folders;
+    }
+
+    /**
+     * A carga inicial antiga considerava o cache pronto quando havia qualquer
+     * pasta. Clientes criados depois disso nunca entravam no read model.
+     * Quando uma pasta conhecida pelo cadastro estiver ausente, atualiza o
+     * catálogo completo uma única vez sob lock e confirma sua existência.
+     */
+    static async ensureFolderSeeded(folderId: string): Promise<any> {
+        const findFolder = async () => (await this.getFolders())
+            .find((folder: any) => String(folder.id) === String(folderId));
+        const cached = await findFolder();
+        if (cached) return cached;
+
+        const lease = await LockService.acquireLease(`${INITIAL_SYNC_LOCK}:${folderId}`, 120);
+        if (lease) {
+            try {
+                const afterLock = await findFolder();
+                if (afterLock) return afterLock;
+                await this.refreshFolders();
+            } finally {
+                await LockService.releaseLease(lease);
+            }
+        } else {
+            for (let attempt = 0; attempt < 30; attempt++) {
+                await new Promise((resolve) => setTimeout(resolve, 1000));
+                const folder = await findFolder();
+                if (folder) return folder;
+            }
+        }
+
+        const refreshed = await findFolder();
+        if (!refreshed) {
+            throw new Error(`A pasta ClickUp ${folderId} vinculada ao cliente nao foi encontrada`);
+        }
+        return refreshed;
+    }
+
     /** Retorna true quando os dados ja estavam no banco. */
     static async ensureSeeded(): Promise<boolean> {
         if ((await this.getFolders()).length > 0) return true;
@@ -36,7 +78,7 @@ export class ClickUpFolderStore {
         if (lease) {
             try {
                 if ((await this.getFolders()).length === 0) {
-                    await this.upsertFolders(await ClickUpService.getFolders());
+                    await this.refreshFolders();
                 }
                 return false;
             } finally {
