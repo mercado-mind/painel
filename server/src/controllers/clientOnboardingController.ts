@@ -229,11 +229,18 @@ export class ClientOnboardingController {
                 return res.status(403).json({ error: "Acesso não autorizado" });
             }
 
-            const { data, error } = await supabase
+            const requestedPage = Number.parseInt(String(req.query.page || "1"), 10);
+            const requestedPageSize = Number.parseInt(String(req.query.page_size || "5"), 10);
+            const page = Number.isFinite(requestedPage) ? Math.max(1, requestedPage) : 1;
+            const pageSize = Number.isFinite(requestedPageSize) ? Math.min(20, Math.max(1, requestedPageSize)) : 5;
+            const from = (page - 1) * pageSize;
+            const to = from + pageSize - 1;
+
+            const { data, error, count } = await supabase
                 .from("client_onboarding_links")
-                .select("id, plan_type, contract_type, status, expires_at, processing_started_at, completed_at, failed_at, attempt_count, last_error, clickup_folder_id, created_user_id, created_at, updated_at")
+                .select("id, plan_type, contract_type, status, expires_at, processing_started_at, completed_at, failed_at, attempt_count, last_error, clickup_folder_id, created_user_id, created_at, updated_at", { count: "exact" })
                 .order("created_at", { ascending: false })
-                .limit(50);
+                .range(from, to);
             if (error) throw error;
 
             const ownerIds = (data || []).map((row: any) => row.created_user_id).filter(Boolean);
@@ -247,10 +254,44 @@ export class ClientOnboardingController {
                     ...row,
                     client_name: row.created_user_id ? names.get(row.created_user_id) || null : null,
                 })),
+                pagination: {
+                    page,
+                    page_size: pageSize,
+                    total: count || 0,
+                    total_pages: Math.max(1, Math.ceil((count || 0) / pageSize)),
+                },
             });
         } catch (error) {
             console.error("[ClientOnboarding] Error listing forms:", error);
             return res.status(500).json({ error: "Erro ao buscar status dos formulários" });
+        }
+    }
+
+    async deleteForm(req: AuthenticatedRequest, res: Response) {
+        try {
+            const user = req.user;
+            if (!user) return res.status(401).json({ error: "Unauthorized" });
+            const { data: roleData, error: roleError } = await supabase
+                .from("user_roles")
+                .select("role")
+                .eq("user_id", user.id)
+                .single();
+            if (roleError || !roleData || !["admin", "funcionario"].includes(roleData.role)) {
+                return res.status(403).json({ error: "Acesso não autorizado" });
+            }
+
+            const { data, error } = await supabase
+                .from("client_onboarding_links")
+                .delete()
+                .eq("id", req.params.id)
+                .select("id")
+                .maybeSingle();
+            if (error) throw error;
+            if (!data) return res.status(404).json({ error: "Link não encontrado" });
+            return res.status(204).send();
+        } catch (error) {
+            console.error("[ClientOnboarding] Error deleting form:", error);
+            return res.status(500).json({ error: "Erro ao excluir link de formulário" });
         }
     }
 

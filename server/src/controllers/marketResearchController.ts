@@ -17,7 +17,7 @@ export class MarketResearchController {
 
             const { data, error } = await supabase
                 .from("market_research")
-                .select("id, clickup_task_id, query, url, timestamp, specialist_review, research_data, market_research_links")
+                .select("id, clickup_task_id, query, url, timestamp, specialist_review, research_data")
                 .in("clickup_task_id", taskIds)
                 .order("timestamp", { ascending: false });
 

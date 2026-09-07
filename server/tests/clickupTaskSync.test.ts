@@ -69,3 +69,32 @@ test("creating or duplicating an ad refreshes only the persisted database listin
     assert.ok(creationHandler.includes("await refetchListings()"));
     assert.ok(!creationHandler.includes("handleManualSync"));
 });
+
+test("manual ClickUp reconciliation always repairs every configured client without prompts", () => {
+    const workflow = readFileSync(new URL("../../.github/workflows/clickup-reconcile.yml", import.meta.url), "utf8");
+    const service = readFileSync(new URL("../src/services/clickupReconciliationService.ts", import.meta.url), "utf8");
+    assert.ok(workflow.includes("workflow_dispatch: {}"));
+    assert.ok(workflow.includes('CLICKUP_RECONCILE_APPLY: "true"'));
+    assert.ok(!workflow.includes("inputs.apply"));
+    assert.ok(!workflow.includes("CLICKUP_RECONCILE_LIST_IDS"));
+    assert.ok(service.includes('.from("ml_tokens")'));
+    assert.ok(service.includes('.from("clickup_folders")'));
+    assert.ok(!service.includes("refreshFolders"));
+});
+
+test("market research lookup requests only columns available in production", () => {
+    const controller = readFileSync(new URL("../src/controllers/marketResearchController.ts", import.meta.url), "utf8");
+    const lookup = controller.slice(controller.indexOf("async lookup"), controller.indexOf("async getAll"));
+    assert.ok(lookup.includes('research_data'));
+    assert.ok(!lookup.includes('market_research_links'));
+});
+
+test("onboarding link history is server-paginated and supports authenticated deletion", () => {
+    const controller = readFileSync(new URL("../src/controllers/clientOnboardingController.ts", import.meta.url), "utf8");
+    const routes = readFileSync(new URL("../src/routes/clientOnboardingRoutes.ts", import.meta.url), "utf8");
+    const clients = readFileSync(new URL("../../src/components/Clientes.tsx", import.meta.url), "utf8");
+    assert.ok(controller.includes('.range(from, to)'));
+    assert.ok(controller.includes('async deleteForm'));
+    assert.ok(routes.includes('router.delete("/forms/:id", authenticateUser'));
+    assert.ok(clients.includes('onboardingPageSize = 5'));
+});
