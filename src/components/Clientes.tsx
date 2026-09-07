@@ -38,7 +38,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
-import { Edit, Loader2, Users, Download, Upload, UserPlus, AlertCircle, Trash2, Info, RefreshCw, Link2, Search, CalendarClock, Clock3 } from "lucide-react";
+import { Edit, Loader2, Users, Download, Upload, UserPlus, AlertCircle, Trash2, Info, RefreshCw, Link2, Search, CalendarClock, Clock3, ChevronLeft, ChevronRight } from "lucide-react";
 import { BulkPricingUpload } from "./BulkPricingUpload";
 import { CreateClientDialog } from "./CreateClientDialog";
 import { GenerateClientOnboardingDialog } from "./GenerateClientOnboardingDialog";
@@ -114,6 +114,10 @@ export function Clientes() {
   const [contractFilter, setContractFilter] = useState<"all" | "active" | "next30" | "expired">("all");
   const [onboardingLinks, setOnboardingLinks] = useState<OnboardingLinkStatus[]>([]);
   const [loadingOnboardingLinks, setLoadingOnboardingLinks] = useState(false);
+  const [onboardingPage, setOnboardingPage] = useState(1);
+  const [onboardingTotalPages, setOnboardingTotalPages] = useState(1);
+  const [deletingOnboardingLinkId, setDeletingOnboardingLinkId] = useState<string | null>(null);
+  const onboardingPageSize = 5;
   const itemsPerPage = 20;
 
   useEffect(() => {
@@ -123,16 +127,33 @@ export function Clientes() {
     }
   }, [role, authLoading]);
 
-  const loadOnboardingLinks = async () => {
+  const loadOnboardingLinks = async (page = onboardingPage) => {
     if (!role || !["admin", "funcionario"].includes(role)) return;
     setLoadingOnboardingLinks(true);
     try {
-      const result = await apiGet("/api/client-onboarding/forms", undefined);
+      const result = await apiGet(`/api/client-onboarding/forms?page=${page}&page_size=${onboardingPageSize}`, undefined);
       setOnboardingLinks(Array.isArray(result?.forms) ? result.forms : []);
+      setOnboardingPage(Number(result?.pagination?.page || page));
+      setOnboardingTotalPages(Number(result?.pagination?.total_pages || 1));
     } catch (error) {
       console.error("Error loading onboarding form statuses:", error);
     } finally {
       setLoadingOnboardingLinks(false);
+    }
+  };
+
+  const deleteOnboardingLink = async (link: OnboardingLinkStatus) => {
+    if (!window.confirm("Excluir este link e seu histórico? O formulário deixará de funcionar.")) return;
+    setDeletingOnboardingLinkId(link.id);
+    try {
+      await apiDelete(`/api/client-onboarding/forms/${link.id}`);
+      const targetPage = onboardingLinks.length === 1 && onboardingPage > 1 ? onboardingPage - 1 : onboardingPage;
+      await loadOnboardingLinks(targetPage);
+      toast({ title: "Link excluído", description: "O formulário não poderá mais ser utilizado." });
+    } catch (error: any) {
+      toast({ title: "Erro ao excluir link", description: error?.message || "Tente novamente.", variant: "destructive" });
+    } finally {
+      setDeletingOnboardingLinkId(null);
     }
   };
 
@@ -153,7 +174,7 @@ export function Clientes() {
       .subscribe();
 
     return () => { void supabase.removeChannel(channel); };
-  }, [role]);
+  }, [role, onboardingPage]);
 
   const loadClients = async () => {
     setLoading(true);
@@ -625,10 +646,11 @@ export function Clientes() {
                     <TableHead>Expira em</TableHead>
                     <TableHead>Status</TableHead>
                     <TableHead>Detalhe</TableHead>
+                    <TableHead className="w-12"><span className="sr-only">Ações</span></TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {onboardingLinks.slice(0, 10).map((link) => {
+                  {onboardingLinks.map((link) => {
                     const statusLabels: Record<OnboardingLinkStatus["status"], string> = {
                       pending: "Aguardando preenchimento",
                       processing: "Criando cliente",
@@ -646,11 +668,34 @@ export function Clientes() {
                         <TableCell className="whitespace-nowrap">{new Date(link.expires_at).toLocaleString("pt-BR")}</TableCell>
                         <TableCell><Badge variant={statusVariant}>{statusLabels[link.status]}</Badge></TableCell>
                         <TableCell className="max-w-xs truncate" title={link.last_error || undefined}>{link.last_error || "-"}</TableCell>
+                        <TableCell>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => void deleteOnboardingLink(link)}
+                            disabled={deletingOnboardingLinkId === link.id}
+                            aria-label="Excluir link de onboarding"
+                          >
+                            {deletingOnboardingLinkId === link.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+                          </Button>
+                        </TableCell>
                       </TableRow>
                     );
                   })}
                 </TableBody>
               </Table>
+              <div className="flex items-center justify-between border-t px-2 pt-3">
+                <p className="text-xs text-muted-foreground">Página {onboardingPage} de {onboardingTotalPages}</p>
+                <div className="flex gap-2">
+                  <Button type="button" variant="outline" size="sm" onClick={() => void loadOnboardingLinks(onboardingPage - 1)} disabled={loadingOnboardingLinks || onboardingPage <= 1}>
+                    <ChevronLeft className="mr-1 h-4 w-4" /> Anterior
+                  </Button>
+                  <Button type="button" variant="outline" size="sm" onClick={() => void loadOnboardingLinks(onboardingPage + 1)} disabled={loadingOnboardingLinks || onboardingPage >= onboardingTotalPages}>
+                    Próxima <ChevronRight className="ml-1 h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
             </div>
           )}
         </CardContent>

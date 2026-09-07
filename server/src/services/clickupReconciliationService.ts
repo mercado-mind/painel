@@ -1,7 +1,6 @@
 import { supabase } from "../config/supabase";
 import { ClickUpService, ClickUpTask } from "./clickupService";
 import { ClickUpTaskStore } from "./clickupTaskStore";
-import { ClickUpFolderStore } from "./clickupFolderStore";
 
 interface ReconciliationOptions {
     dryRun?: boolean;
@@ -74,9 +73,8 @@ export class ClickUpReconciliationService {
 
     static async run(options: ReconciliationOptions = {}) {
         const dryRun = options.dryRun !== false;
-        // Atualiza primeiro o catálogo de pastas. Sem isso, clientes criados
-        // depois da primeira carga ficariam invisíveis para a reconciliação.
-        await ClickUpFolderStore.refreshFolders();
+        // Usa somente a interseção já conhecida entre ml_tokens.list_id e
+        // clickup_folders. Clientes sem pasta válida não geram requests ao ClickUp.
         const targets = await this.targets(options.listIds);
         const { data: run, error: runError } = await supabase
             .from("clickup_reconciliation_runs")
