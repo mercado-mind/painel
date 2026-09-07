@@ -244,7 +244,7 @@ export default function WhiteLabelAdmin() {
       setLongTail("");
       setCustomSku("");
       setMissingAttributesDialog({ open: false, attributes: [], itemId: "", newTitle: "" });
-      await refetchListings(true);
+      await refetchListings();
     } catch (error: any) {
       console.error("Error duplicating item:", error);
       toast({
@@ -1383,7 +1383,7 @@ export default function WhiteLabelAdmin() {
         open={createAdDialogOpen}
         onOpenChange={setCreateAdDialogOpen}
         selectedOwnerId={selectedOwnerId}
-        onSuccess={() => refetchListings(true)}
+        onSuccess={() => refetchListings()}
         itemToDuplicateId={itemToDuplicateId}
       />
 

@@ -137,7 +137,9 @@ const Index = () => {
             setLongTail("");
             setCustomSku("");
             setMissingAttributesDialog({ open: false, attributes: [], itemId: "", newTitle: "" });
-            await refetchListings(true);
+            // O backend já persiste somente o anúncio recém-criado em ml_listings.
+            // Releia o banco sem disparar a varredura completa da conta.
+            await refetchListings();
         } catch (error: any) {
             console.error("Error duplicating item:", error);
             toast({
@@ -208,7 +210,7 @@ const Index = () => {
             await apiDelete(`/api/ml/drafts/${pendingDraftId}`);
             setPendingDraftId(null);
         }
-        handleManualSync();
+        await refetchListings();
     };
 
 

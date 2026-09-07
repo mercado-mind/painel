@@ -108,6 +108,7 @@ export class ClickUpTaskStore {
     static async getTasks(
         listIds: string[],
         dateCreatedGt?: number,
+        dateCreatedLt?: number,
         mode: ClickUpTaskMode = "all",
         page?: number,
         limit?: number,
@@ -116,16 +117,25 @@ export class ClickUpTaskStore {
         const safePage = Math.max(0, Number(page || 0));
         const safeLimit = Math.min(Math.max(1, Number(limit || 100)), 100);
 
+        const applyFilters = (query: any, includeMode = true) => {
+            if (dateCreatedGt) query = query.gte("date_created", dateCreatedGt);
+            if (dateCreatedLt) query = query.lt("date_created", dateCreatedLt);
+            if (includeMode && mode === "regular") query = query.eq("is_market_research", false);
+            if (includeMode && mode === "market_research") query = query.eq("is_market_research", true);
+            return query;
+        };
+
         let query = supabase
             .from("clickup_tasks")
             .select("task_data")
             .in("list_id", [...new Set(listIds)])
             .is("deleted_at", null)
             .order("date_created", { ascending: false });
-        if (dateCreatedGt) query = query.gte("date_created", dateCreatedGt);
-        if (mode === "regular") query = query.eq("is_market_research", false);
-        if (mode === "market_research") query = query.eq("is_market_research", true);
+        query = applyFilters(query);
         if (paginated) {
+            // Pagina por demandas-pai. Depois carrega todas as subtarefas dos pais
+            // retornados, evitando cortar uma hierarquia entre duas paginas.
+            query = query.is("parent_id", null);
             const start = safePage * safeLimit;
             query = query.range(start, start + safeLimit);
         }
@@ -133,8 +143,25 @@ export class ClickUpTaskStore {
         const { data, error } = await query;
         if (error) throw error;
         const rows = data || [];
+        const parentRows = rows.slice(0, paginated ? safeLimit : rows.length);
+        if (paginated && parentRows.length > 0) {
+            const parentIds = parentRows.map((row: any) => String(row.task_data?.id || "")).filter(Boolean);
+            let childrenQuery = supabase
+                .from("clickup_tasks")
+                .select("task_data")
+                .in("list_id", [...new Set(listIds)])
+                .in("parent_id", parentIds)
+                .is("deleted_at", null)
+                .order("date_created", { ascending: true });
+            const { data: children, error: childrenError } = await childrenQuery;
+            if (childrenError) throw childrenError;
+            return {
+                tasks: [...parentRows, ...(children || [])].map((row: any) => row.task_data as ClickUpTask),
+                hasMore: rows.length > safeLimit,
+            };
+        }
         return {
-            tasks: rows.slice(0, paginated ? safeLimit : rows.length).map((row: any) => row.task_data as ClickUpTask),
+            tasks: parentRows.map((row: any) => row.task_data as ClickUpTask),
             hasMore: paginated && rows.length > safeLimit,
         };
     }

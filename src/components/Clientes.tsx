@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { invokeFunction } from "@/lib/supabaseClient";
-import { apiPut, apiDelete, apiPost } from "@/lib/api";
+import { apiPut, apiDelete, apiPost, apiGet } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -63,6 +63,19 @@ interface Client {
   role?: string;
 }
 
+interface OnboardingLinkStatus {
+  id: string;
+  plan_type: string;
+  contract_type: string;
+  status: "pending" | "processing" | "completed" | "failed" | "expired" | "cancelled";
+  expires_at: string;
+  created_at: string;
+  updated_at: string;
+  completed_at?: string | null;
+  last_error?: string | null;
+  client_name?: string | null;
+}
+
 export function Clientes() {
   const { toast } = useToast();
   const { hasAccess, role, loading: authLoading } = useAuth();
@@ -99,13 +112,48 @@ export function Clientes() {
   const [searchTerm, setSearchTerm] = useState("");
   const [planFilter, setPlanFilter] = useState("all");
   const [contractFilter, setContractFilter] = useState<"all" | "active" | "next30" | "expired">("all");
+  const [onboardingLinks, setOnboardingLinks] = useState<OnboardingLinkStatus[]>([]);
+  const [loadingOnboardingLinks, setLoadingOnboardingLinks] = useState(false);
   const itemsPerPage = 20;
 
   useEffect(() => {
     if (role && !authLoading) {
       loadClients();
+      loadOnboardingLinks();
     }
   }, [role, authLoading]);
+
+  const loadOnboardingLinks = async () => {
+    if (!role || !["admin", "funcionario"].includes(role)) return;
+    setLoadingOnboardingLinks(true);
+    try {
+      const result = await apiGet("/api/client-onboarding/forms", undefined);
+      setOnboardingLinks(Array.isArray(result?.forms) ? result.forms : []);
+    } catch (error) {
+      console.error("Error loading onboarding form statuses:", error);
+    } finally {
+      setLoadingOnboardingLinks(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!role || !["admin", "funcionario"].includes(role)) return;
+    try {
+      const storedSession = JSON.parse(localStorage.getItem("mm_session") || "null");
+      if (storedSession?.access_token) void supabase.realtime.setAuth(storedSession.access_token);
+    } catch (error) {
+      console.warn("Não foi possível autenticar o canal de onboarding", error);
+    }
+
+    const channel = supabase
+      .channel("client-onboarding-link-statuses")
+      .on("postgres_changes", { event: "*", schema: "public", table: "client_onboarding_links" }, () => {
+        void loadOnboardingLinks();
+      })
+      .subscribe();
+
+    return () => { void supabase.removeChannel(channel); };
+  }, [role]);
 
   const loadClients = async () => {
     setLoading(true);
@@ -549,6 +597,64 @@ export function Clientes() {
           </CardContent>
         </Card>
       )}
+
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
+          <div>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Link2 className="h-4 w-4" />
+              Formulários de onboarding
+            </CardTitle>
+            <p className="mt-1 text-xs text-muted-foreground">Status dos links gerados e do provisionamento do cliente.</p>
+          </div>
+          <Button type="button" variant="ghost" size="icon" onClick={() => void loadOnboardingLinks()} disabled={loadingOnboardingLinks} aria-label="Atualizar status dos formulários">
+            <RefreshCw className={cn("h-4 w-4", loadingOnboardingLinks && "animate-spin")} />
+          </Button>
+        </CardHeader>
+        <CardContent>
+          {onboardingLinks.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Nenhum formulário gerado neste ambiente.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Gerado em</TableHead>
+                    <TableHead>Cliente</TableHead>
+                    <TableHead>Plano</TableHead>
+                    <TableHead>Expira em</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead>Detalhe</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {onboardingLinks.slice(0, 10).map((link) => {
+                    const statusLabels: Record<OnboardingLinkStatus["status"], string> = {
+                      pending: "Aguardando preenchimento",
+                      processing: "Criando cliente",
+                      completed: "Concluído",
+                      failed: "Falhou",
+                      expired: "Expirado",
+                      cancelled: "Cancelado",
+                    };
+                    const statusVariant = link.status === "completed" ? "default" : link.status === "failed" || link.status === "expired" ? "destructive" : "secondary";
+                    return (
+                      <TableRow key={link.id}>
+                        <TableCell className="whitespace-nowrap">{new Date(link.created_at).toLocaleString("pt-BR")}</TableCell>
+                        <TableCell>{link.client_name || (link.status === "pending" ? "Ainda não identificado" : "-")}</TableCell>
+                        <TableCell>{link.plan_type === "management" ? "Gestão" : link.plan_type === "advertising" ? "Publicidade" : "Pesquisa de mercado"}</TableCell>
+                        <TableCell className="whitespace-nowrap">{new Date(link.expires_at).toLocaleString("pt-BR")}</TableCell>
+                        <TableCell><Badge variant={statusVariant}>{statusLabels[link.status]}</Badge></TableCell>
+                        <TableCell className="max-w-xs truncate" title={link.last_error || undefined}>{link.last_error || "-"}</TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>
@@ -1002,6 +1108,7 @@ export function Clientes() {
       <GenerateClientOnboardingDialog
         open={generateFormDialogOpen}
         onOpenChange={setGenerateFormDialogOpen}
+        onGenerated={loadOnboardingLinks}
       />
 
       <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>

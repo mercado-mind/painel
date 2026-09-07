@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { FileSearch, Package } from "lucide-react";
 import { toast } from "sonner";
+import { getMonthlyContractCycle } from "@/lib/contractCycle";
 
 interface Task {
   id: string;
@@ -56,50 +57,19 @@ interface MarketResearch {
 interface MarketResearchTabProps {
   tasks: Task[];
   dataInicio: string | null;
+  showAllTasks?: boolean;
+  onToggleShowAllTasks?: () => void;
   hasMoreTasks?: boolean;
   isLoadingMoreTasks?: boolean;
   onLoadMoreTasks?: () => void;
 }
 
-// Calculate cutoff date based on client's data_inicio (monthly reset on the same day)
-const getCutoffDate = (dataInicio: string | null): { cutoffTimestamp: number; currentPeriodStart: Date; nextReset: Date } => {
-  if (!dataInicio) return { cutoffTimestamp: 0, currentPeriodStart: new Date(0), nextReset: new Date(0) };
-
-  const startDate = new Date(dataInicio);
-  const currentDate = new Date();
-
-  // Get the day of month from start date (reset day)
-  const resetDay = startDate.getDate();
-
-  // Calculate current period start (last reset date)
-  const currentPeriodStart = new Date(currentDate.getFullYear(), currentDate.getMonth(), resetDay);
-
-  // If today's day is before the reset day, the current period started last month
-  if (currentDate.getDate() < resetDay) {
-    currentPeriodStart.setMonth(currentPeriodStart.getMonth() - 1);
-  }
-
-  // Calculate next reset date (always one month after current period start)
-  const nextReset = new Date(currentPeriodStart);
-  nextReset.setMonth(nextReset.getMonth() + 1);
-
-  // Set time to start of day for accurate comparison
-  currentPeriodStart.setHours(0, 0, 0, 0);
-
-  return {
-    cutoffTimestamp: currentPeriodStart.getTime(),
-    currentPeriodStart: currentPeriodStart,
-    nextReset: nextReset
-  };
-};
-
-export function MarketResearchTab({ tasks, dataInicio, hasMoreTasks = false, isLoadingMoreTasks = false, onLoadMoreTasks }: MarketResearchTabProps) {
+export function MarketResearchTab({ tasks, dataInicio, showAllTasks = false, onToggleShowAllTasks, hasMoreTasks = false, isLoadingMoreTasks = false, onLoadMoreTasks }: MarketResearchTabProps) {
   const navigate = useNavigate();
   const [researches, setResearches] = useState<Record<string, MarketResearch[]>>({});
   const [loading, setLoading] = useState(true);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [listDialogOpen, setListDialogOpen] = useState(false);
-  const [showAllResearches, setShowAllResearches] = useState(false);
   const [dateFilter, setDateFilter] = useState({ start: "", end: "" });
 
   // Filter tasks with "pesquisa de mercado" tag
@@ -109,7 +79,7 @@ export function MarketResearchTab({ tasks, dataInicio, hasMoreTasks = false, isL
 
   // Apply period filter to taskss
   const getFilteredTasks = () => {
-    if (showAllResearches) {
+    if (showAllTasks) {
       // Apply date filter if set
       if (!dateFilter.start && !dateFilter.end) {
         return allMarketResearchTasks;
@@ -129,10 +99,11 @@ export function MarketResearchTab({ tasks, dataInicio, hasMoreTasks = false, isL
     // Default: filter by current period
     if (!dataInicio) return allMarketResearchTasks;
 
-    const { cutoffTimestamp } = getCutoffDate(dataInicio);
+    const cycle = getMonthlyContractCycle(dataInicio);
+    if (!cycle) return allMarketResearchTasks;
     return allMarketResearchTasks.filter((task) => {
       const taskCreatedTimestamp = parseInt(task.date_created);
-      return taskCreatedTimestamp >= cutoffTimestamp;
+      return taskCreatedTimestamp >= cycle.startTimestamp && taskCreatedTimestamp < cycle.endTimestamp;
     });
   };
 
@@ -151,15 +122,20 @@ export function MarketResearchTab({ tasks, dataInicio, hasMoreTasks = false, isL
     return [];
   };
 
-  useEffect(() => {
-    loadResearches();
-  }, []);
+  const researchTaskIds = Array.from(new Set(allMarketResearchTasks.flatMap((task) =>
+    [task.id, task.custom_id].filter((value): value is string => Boolean(value))
+  ))).sort();
+  const researchTaskIdsKey = researchTaskIds.join("|");
 
-  const loadResearches = async () => {
+  useEffect(() => {
+    loadResearches(researchTaskIds);
+  }, [researchTaskIdsKey]);
+
+  const loadResearches = async (taskIds: string[]) => {
     try {
       setLoading(true);
-      const { apiGet } = await import("@/lib/api");
-      const data = await apiGet("/api/market-research");
+      const { apiPost } = await import("@/lib/api");
+      const data = await apiPost("/api/market-research/lookup", { task_ids: taskIds });
 
       // Create a map of task_id -> array of research
       const researchMap: Record<string, MarketResearch[]> = {};
@@ -189,8 +165,8 @@ export function MarketResearchTab({ tasks, dataInicio, hasMoreTasks = false, isL
   };
 
   const toggleShowAllResearches = () => {
-    setShowAllResearches(!showAllResearches);
-    if (showAllResearches) {
+    onToggleShowAllTasks?.();
+    if (showAllTasks) {
       // Resetting to period view, clear date filters
       setDateFilter({ start: "", end: "" });
     }
@@ -220,17 +196,17 @@ export function MarketResearchTab({ tasks, dataInicio, hasMoreTasks = false, isL
       <Card className="mb-6">
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle className="text-base">
-            {showAllResearches ? "Filtrar por Período" : "Todas as Pesquisas"}
+            {showAllTasks ? "Filtrar por Período" : "Todas as Pesquisas"}
           </CardTitle>
           <Button
-            variant={showAllResearches ? "default" : "outline"}
+            variant={showAllTasks ? "default" : "outline"}
             size="sm"
             onClick={toggleShowAllResearches}
           >
-            {showAllResearches ? "Voltar" : "Ver Todas as Pesquisas"}
+            {showAllTasks ? "Voltar" : "Ver Todas as Pesquisas"}
           </Button>
         </CardHeader>
-        {showAllResearches && (
+        {showAllTasks && (
           <CardContent>
             <div className="grid gap-4 md:grid-cols-2">
               <div className="space-y-2">

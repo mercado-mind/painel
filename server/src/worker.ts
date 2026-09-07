@@ -32,6 +32,8 @@ import {
 } from "./queues/queueNames";
 import { PROMOTION_TRANSFER_QUEUE } from "./queues/promotionTransferQueue";
 import { PromotionTransferJobService } from "./services/promotionTransferJobService";
+import { CLICKUP_WEBHOOK_QUEUE } from "./queues/clickupWebhookQueue";
+import { ClickUpWebhookJob, ClickUpWebhookJobService } from "./services/clickupWebhookJobService";
 
 dotenv.config();
 
@@ -116,6 +118,7 @@ async function runWorker() {
     let healthWorker: Worker | undefined;
     let listingSyncWorker: Worker | undefined;
     let promotionTransferWorker: Worker | undefined;
+    let clickupWebhookWorker: Worker | undefined;
 
     // Worker persistente do Railway. Não altera nem consome as filas dos robôs.
     if (workerType === "metrics" || workerType === "background") {
@@ -251,6 +254,12 @@ async function runWorker() {
     }
 
     if (workerType === "background" || workerType === "all") {
+        clickupWebhookWorker = manageWorker(new Worker(CLICKUP_WEBHOOK_QUEUE, async (job: any) => {
+            console.log(`[WORKER] Processando CLICKUP_WEBHOOK ${job.data.event} / ${job.data.taskId}`);
+            await ClickUpWebhookJobService.process(job.data as ClickUpWebhookJob);
+        }, { connection: redisConnection, concurrency: 4 }));
+        console.log("[WORKER] Fila persistente de CLICKUP_WEBHOOK ativa.");
+
         const promotionTransferConcurrency = Math.min(4, Math.max(1, Number(process.env.PROMOTION_TRANSFER_CONCURRENCY) || 2));
         promotionTransferWorker = manageWorker(new Worker(PROMOTION_TRANSFER_QUEUE, async (job: any) => {
             console.log(`[WORKER] Processando PROMOTION_TRANSFER ${job.data.transferJobId}`);

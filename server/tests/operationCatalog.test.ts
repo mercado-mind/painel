@@ -236,6 +236,10 @@ test('ClickUp folder reads seed once and webhook refreshes clients through Realt
         new URL('../src/controllers/clickupWebhookController.ts', import.meta.url),
         'utf8',
     );
+    const webhookJobSource = readFileSync(
+        new URL('../src/services/clickupWebhookJobService.ts', import.meta.url),
+        'utf8',
+    );
     const getFoldersSource = controllerSource
         .split('async getFolders', 2)[1]
         ?.split('async getTasks', 1)[0] || '';
@@ -244,8 +248,9 @@ test('ClickUp folder reads seed once and webhook refreshes clients through Realt
     assert.equal(getFoldersSource.includes('ClickUpService.getFolders()'), false);
     assert.ok(folderStoreSource.includes('.from("clickup_folders")'));
     assert.ok(folderStoreSource.includes('LockService.acquireLease(INITIAL_SYNC_LOCK'));
-    assert.ok(webhookSource.includes("supabase.channel('clickup-events')"));
-    assert.ok(webhookSource.includes("event: 'clickup-update'"));
+    assert.ok(webhookSource.includes('ClickUpWebhookJobService.enqueue(payload)'));
+    assert.ok(webhookJobSource.includes('supabase.channel("clickup-events")'));
+    assert.ok(webhookJobSource.includes('event: "clickup-update"'));
 });
 
 test('ClickUp Realtime updates read only the affected cached task', () => {

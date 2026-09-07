@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
-import { TrendingUp, FileText, Calendar, RefreshCw, Plus, Users, ClipboardList, ChevronRight, Pencil, Trash2, Info, Download } from "lucide-react";
+import { TrendingUp, FileText, Calendar, RefreshCw, Plus, ClipboardList, ChevronRight, Pencil, Trash2, Info, Download } from "lucide-react";
 import { 
   AlertDialog, 
   AlertDialogAction, 
@@ -43,6 +43,9 @@ import { MarketResearchTab } from "@/components/MarketResearchTab";
 import { useWhiteLabelTasks } from "@/hooks/useWhiteLabelTasks";
 import { CreateWhiteLabelTaskDialog } from "@/components/CreateWhiteLabelTaskDialog";
 import { WhiteLabelTaskDetailsDialog } from "@/components/WhiteLabelTaskDetailsDialog";
+import { formatLocalDate, getMonthlyContractCycle } from "@/lib/contractCycle";
+import { TaskHierarchyList } from "@/components/TaskHierarchyList";
+import { useAccountSelection } from "@/hooks/useAccountSelection";
 
 interface Task {
   id: string;
@@ -86,16 +89,15 @@ export default function Dashboard() {
   const lastAppliedClickUpEventRef = useRef<string | null>(null);
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const { selectedOwnerId: sidebarOwnerId } = useAccountSelection();
   const isClickUpClient = role === 'cliente' || role === 'cliente_saas';
   const isMarketResearchOnly =
     isClickUpClient &&
     roleData?.plano?.trim().toLowerCase() === "pesquisa de mercado";
 
-  // Get initial state from URL or defaults
-  const initialClientId = searchParams.get("client") || "";
   const initialTab = isMarketResearchOnly ? "pesquisa" : (searchParams.get("tab") || "todas");
 
-  const [selectedClientId, setSelectedClientId] = useState<string>(initialClientId);
+  const [selectedClientId, setSelectedClientId] = useState<string>(sidebarOwnerId || "");
   const [activeTab, setActiveTab] = useState<string>(initialTab);
 
   useEffect(() => {
@@ -107,54 +109,28 @@ export default function Dashboard() {
   // Sync URL search params with local state
   useEffect(() => {
     const params: Record<string, string> = {};
-    if (selectedClientId) params.client = selectedClientId;
     if (activeTab) params.tab = activeTab;
 
-    // Only update if params actually changed to avoid infinite loops
-    const currentClient = searchParams.get("client") || "";
     const currentTab = searchParams.get("tab") || "todas";
 
-    if (currentClient !== selectedClientId || currentTab !== activeTab) {
+    if (searchParams.has("client") || currentTab !== activeTab) {
       setSearchParams(params, { replace: true });
     }
-  }, [selectedClientId, activeTab, setSearchParams, searchParams]);
+  }, [activeTab, setSearchParams, searchParams]);
 
   // Calculate cutoff date based on client's data_inicio
   const getCutoffDate = (
     dataInicio: string | null,
     formatContrat: string | null = 'mensal',
     dataConclusao: string | null = null
-  ): { cutoffTimestamp: number; currentPeriodStart: Date; nextReset: Date } => {
-    if (!dataInicio) return { cutoffTimestamp: 0, currentPeriodStart: new Date(0), nextReset: new Date(0) };
-
-    const startDate = new Date(dataInicio);
-    const currentDate = new Date();
-
-    if (formatContrat === 'contrato' && dataConclusao) {
-      const endDate = new Date(dataConclusao);
-      return {
-        cutoffTimestamp: startDate.getTime(),
-        currentPeriodStart: startDate,
-        nextReset: endDate
-      };
-    }
-
-    // Default: Monthly reset on the same day
-    const resetDay = startDate.getDate();
-    const currentPeriodStart = new Date(currentDate.getFullYear(), currentDate.getMonth(), resetDay);
-
-    if (currentDate.getDate() < resetDay) {
-      currentPeriodStart.setMonth(currentPeriodStart.getMonth() - 1);
-    }
-
-    const nextReset = new Date(currentPeriodStart);
-    nextReset.setMonth(nextReset.getMonth() + 1);
-    currentPeriodStart.setHours(0, 0, 0, 0);
-
+  ): { cutoffTimestamp: number; periodEndTimestamp?: number; currentPeriodStart: Date; nextReset: Date } => {
+    const cycle = getMonthlyContractCycle(dataInicio);
+    if (!cycle) return { cutoffTimestamp: 0, periodEndTimestamp: undefined, currentPeriodStart: new Date(0), nextReset: new Date(0) };
     return {
-      cutoffTimestamp: currentPeriodStart.getTime(),
-      currentPeriodStart: currentPeriodStart,
-      nextReset: nextReset
+      cutoffTimestamp: cycle.startTimestamp,
+      periodEndTimestamp: cycle.endTimestamp,
+      currentPeriodStart: cycle.start,
+      nextReset: cycle.end,
     };
   };
 
@@ -258,7 +234,18 @@ export default function Dashboard() {
     setHasMoreTasks(false);
     setTasks([]);
     setFilteredTasks([]);
-  }, [activeTab, showAllTasks, dateFilter.start, dateFilter.end]);
+  }, [showAllTasks, dateFilter.start, dateFilter.end]);
+
+  useEffect(() => {
+    setTaskPage(0);
+    setHasMoreTasks(false);
+    // Funcionarios ja carregam todas as tarefas do cliente selecionado. Limpar
+    // aqui fazia a aba de pesquisas ficar vazia sem uma nova requisicao.
+    if (isCliente(role)) {
+      setTasks([]);
+      setFilteredTasks([]);
+    }
+  }, [activeTab, role]);
 
   useEffect(() => {
     if (isCliente(role) && dashboardData) {
@@ -282,7 +269,7 @@ export default function Dashboard() {
       );
 
       if (dashboardData.clientData.data_inicio) {
-        setResetInfo({ currentPeriodStart: currentPeriodStart.toLocaleDateString('pt-BR'), nextReset: nextReset.toLocaleDateString('pt-BR') });
+        setResetInfo({ currentPeriodStart: formatLocalDate(currentPeriodStart), nextReset: formatLocalDate(nextReset) });
       }
       
       const summary = dashboardSummaryData?.summary;
@@ -322,14 +309,17 @@ export default function Dashboard() {
       if (isCliente(role) && !dashboardFetching && tasks.length === 0) setFilteredTasks([]);
       return;
     }
-    const { cutoffTimestamp } = getCutoffDate(
+      const { cutoffTimestamp, periodEndTimestamp } = getCutoffDate(
       dashboardData.clientData?.data_inicio || null,
       dashboardData.clientData?.format_contrat || 'mensal',
       dashboardData.clientData?.data_conclusao || null
     );
     const baseTasks = tasks || [];
     let visible: Task[] = [];
-    if (!showAllTasks && !dateFilter.start && !dateFilter.end) visible = baseTasks.filter(t => parseInt(t.date_created) >= cutoffTimestamp);
+    if (!showAllTasks && !dateFilter.start && !dateFilter.end) visible = baseTasks.filter(t => {
+      const createdAt = parseInt(t.date_created);
+      return createdAt >= cutoffTimestamp && (!periodEndTimestamp || createdAt < periodEndTimestamp);
+    });
     else if (dateFilter.start || dateFilter.end) visible = baseTasks.filter(t => {
       const d = new Date(parseInt(t.date_created));
       const s = dateFilter.start ? new Date(dateFilter.start) : null;
@@ -359,7 +349,6 @@ export default function Dashboard() {
               market_research_extra_access: client.market_research_extra_access || false,
               plano: client.plano || null,
             });
-            loadDemandaAnuncioListForClient(client);
             loadTasksForClient(client, false);
           }
         }
@@ -373,33 +362,27 @@ export default function Dashboard() {
     }
   };
 
-  const loadDemandaAnuncioListForClient = async (client: any) => {
-    try {
-      const { apiGet } = await import("@/lib/api");
-      const res = await apiGet("/api/clickup/folders");
-      const folder = res?.folders?.find((f: any) => f.id === client.list_id);
-      if (folder) {
-        const adsListId = folder.lists.find((l: any) => l.name.includes("Demanda Anúncio"))?.id || null;
-        const geralListId = folder.lists.find((l: any) => l.name.includes("Gerais"))?.id || null;
-
-        setDemandaAnuncioListId(adsListId);
-        setDemandaGeraisListId(geralListId);
-      }
-    } catch (e) { }
-  };
-
   const loadTasksForClient = async (client: any, forceShowAll = false) => {
     if (!client) return;
     setLoading(true);
     try {
       const { apiGet, apiPost } = await import("@/lib/api");
-      const { cutoffTimestamp, currentPeriodStart, nextReset } = getCutoffDate(client.data_inicio, client.format_contrat, client.data_conclusao);
-      setResetInfo({ currentPeriodStart: currentPeriodStart.toLocaleDateString('pt-BR'), nextReset: nextReset.toLocaleDateString('pt-BR') });
-      const resFolders = await apiGet("/api/clickup/folders");
+      const { cutoffTimestamp, periodEndTimestamp, currentPeriodStart, nextReset } = getCutoffDate(client.data_inicio, client.format_contrat, client.data_conclusao);
+      setResetInfo({ currentPeriodStart: formatLocalDate(currentPeriodStart), nextReset: formatLocalDate(nextReset) });
+      const [resFolders, data] = await Promise.all([
+        apiGet("/api/clickup/folders", { owner_id: client.owner_id }),
+        apiPost("/api/clickup/tasks", {
+          owner_id: client.owner_id,
+          mode: activeTab === "pesquisa" ? "market_research" : "regular",
+          date_created_gt: (forceShowAll || dateFilter.start || dateFilter.end) ? undefined : cutoffTimestamp,
+          date_created_lt: (forceShowAll || dateFilter.start || dateFilter.end) ? undefined : periodEndTimestamp,
+        }),
+      ]);
       const folder = resFolders?.folders?.find((f: any) => f.id === client.list_id);
       if (folder) {
-        const listIds = folder.lists.map((l: any) => l.id);
-        const data = await apiPost("/api/clickup/tasks", { listIds, date_created_gt: (forceShowAll || dateFilter.start || dateFilter.end) ? undefined : cutoffTimestamp });
+        const adsList = folder.lists.find((l: any) => l.name === "Demanda Anúncio");
+        setDemandaAnuncioListId(adsList?.id || null);
+        setDemandaGeraisListId(folder.lists.find((l: any) => l.name.toLowerCase().includes("gerais"))?.id || null);
         const all = data.tasks || [];
         setTasks(all);
         const parentTasks = (all || []).filter((t: Task) => !t.parent);
@@ -408,7 +391,6 @@ export default function Dashboard() {
           return s === "concluido" || s === "complete" || s === "closed" || t.status?.type === "closed" || t.date_done !== null;
         }).length;
         setTaskCounts({ total: parentTasks.length, completed, open: parentTasks.length - completed });
-        const adsList = folder.lists.find((l: any) => l.name === "Demanda Anúncio");
         const adsCreated = (adsList ? parentTasks.filter((t: Task) => t.list?.id === adsList.id) : []).length * 3;
         const researchDone = parentTasks.filter(t => t.tags?.some(tag => tag.name.toLowerCase().includes("pesquisa de mercado")))
           .reduce((sum, t) => sum + (t.custom_fields?.find(f => f.name === "Qntd de produto")?.value ? parseInt(t.custom_fields.find(f => f.name === "Qntd de produto")!.value) : 0), 0);
@@ -476,10 +458,37 @@ export default function Dashboard() {
           market_research_extra_access: c.market_research_extra_access || false,
           plano: c.plano || null,
         });
-        loadDemandaAnuncioListForClient(c);
         loadTasksForClient(c, false);
       }
     }
+  };
+
+  useEffect(() => {
+    if (!sidebarOwnerId || sidebarOwnerId === selectedClientId) return;
+    handleClientChange(sidebarOwnerId);
+    // O menu lateral e a fonte unica da conta ativa nesta tela.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sidebarOwnerId, clients]);
+
+  useEffect(() => {
+    if (isClickUpClient || !selectedClientId || selectedClientId === "todos") return;
+    const selectedClient = clients.find((client) => client.owner_id === selectedClientId);
+    if (selectedClient) void loadTasksForClient(selectedClient, showAllTasks);
+    // A troca de aba altera o filtro executado no banco (regular/pesquisa).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab]);
+
+  const openTaskCreation = () => {
+    if (role === 'cliente_white_label') {
+      setCreateWhiteLabelOpen(true);
+      return;
+    }
+    if (!demandaAnuncioListId || !demandaGeraisListId) {
+      toast.error("As listas de tarefas deste cliente ainda não foram encontradas no ClickUp. Recarregue a página e tente novamente.");
+      return;
+    }
+    if (isMarketResearchOnly) setMarketResearchTypeSelectorOpen(true);
+    else setTaskTypeSelectorOpen(true);
   };
 
   const toggleShowAllTasks = () => {
@@ -548,12 +557,13 @@ export default function Dashboard() {
   }, [latestClickUpEventTimestamp]);
 
   useEffect(() => {
-    const completed = tasks.filter((task) => {
+    const parentTasks = tasks.filter((task) => !task.parent);
+    const completed = parentTasks.filter((task) => {
       const status = task.status?.status?.toLowerCase();
       return status === "concluido" || status === "complete" || status === "closed" ||
         task.status?.type === "closed" || task.date_done !== null;
     }).length;
-    setTaskCounts({ total: tasks.length, completed, open: tasks.length - completed });
+    setTaskCounts({ total: parentTasks.length, completed, open: parentTasks.length - completed });
   }, [tasks]);
 
   useEffect(() => {
@@ -786,11 +796,7 @@ export default function Dashboard() {
                 <Button 
                   variant="default" 
                   size="sm" 
-                  onClick={() => {
-                    if (role === 'cliente_white_label') setCreateWhiteLabelOpen(true);
-                    else if (isMarketResearchOnly) setMarketResearchTypeSelectorOpen(true);
-                    else setTaskTypeSelectorOpen(true);
-                  }} 
+                  onClick={openTaskCreation}
                   className="font-bold whitespace-nowrap"
                 >
                   <Plus className="h-4 w-4 mr-2" />
@@ -832,29 +838,6 @@ export default function Dashboard() {
         
         {(role !== "cliente" || !dashboardLoading || taskPage > 0) ? (
           <>
-            {/* Seletor de Cliente: Apenas para Funcionários/Admin (Não para White Label nem Cliente Normal) */}
-            {role !== "cliente" && role !== "cliente_white_label" && !isMarketResearchOnly && (
-              <Card className="mb-6">
-                <CardHeader className="pb-3 border-b">
-                  <div className="flex items-center gap-2">
-                    <Users className="h-5 w-5 text-slate-400" />
-                    <CardTitle className="text-base font-semibold">Selecionar Cliente Sob Gestão</CardTitle>
-                  </div>
-                </CardHeader>
-                <CardContent className="pt-6">
-                  <Select value={selectedClientId} onValueChange={handleClientChange}>
-                    <SelectTrigger className="w-full h-12 bg-slate-50 border-slate-200">
-                      <SelectValue placeholder="Selecione um cliente para gerenciar" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="todos">Todos os Clientes</SelectItem>
-                      {clients.map(c => <SelectItem key={c.owner_id} value={c.owner_id}>{c.client_name}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
-                </CardContent>
-              </Card>
-            )}
-
             {(selectedClientId || role === "cliente_white_label") && (
               <div className="space-y-6">
                 {/* Métricas e Avisos: Não mostrar para White Label */}
@@ -1044,32 +1027,7 @@ export default function Dashboard() {
                       ) : (
                         regularVisibleTasks.length > 0 ? (
                           <div className="grid gap-3">
-                            {regularVisibleTasks.map(task => (
-                              <Card key={task.id} className="hover:shadow-md transition-shadow">
-                                <CardContent className="p-4">
-                                  <div className="flex items-start justify-between gap-4 mb-3">
-                                    <div className="flex-1">
-                                      <h3 className="font-medium text-sm leading-tight mb-2">{task.name}</h3>
-                                      <div className="flex flex-wrap items-center gap-2">
-                                        <Badge variant="outline" className="text-xs">{task.list?.name}</Badge>
-                                        <Badge variant="secondary" className="text-xs">ID: {task.id}</Badge>
-                                      </div>
-                                    </div>
-                                    {task.status ? (
-                                      <Badge style={{ backgroundColor: task.status.color, color: '#fff' }}>{task.status.status}</Badge>
-                                    ) : (
-                                      <Badge variant="outline">Sem status</Badge>
-                                    )}
-                                  </div>
-                                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
-                                    <div><p className="text-muted-foreground mb-1">Criação</p><p className="font-medium">{formatDate(task.date_created)}</p></div>
-                                    <div><p className="text-muted-foreground mb-1">Entrega</p><p className="font-medium">{formatDate(task.due_date)}</p></div>
-                                    <div><p className="text-muted-foreground mb-1">Conclusão</p><p className="font-medium">{formatDate(task.date_done)}</p></div>
-                                    <div><p className="text-muted-foreground mb-1">Responsável</p><p className="font-medium">{task.assignees?.[0]?.username || "-"}</p></div>
-                                  </div>
-                                </CardContent>
-                              </Card>
-                            ))}
+                            <TaskHierarchyList tasks={regularVisibleTasks} />
                             {hasMoreTasks && (
                               <div className="flex justify-center pt-3">
                                 <Button variant="outline" onClick={loadMoreTasks} disabled={isLoadingMoreTasks}>
@@ -1105,6 +1063,8 @@ export default function Dashboard() {
                       <MarketResearchTab
                         tasks={tasks}
                         dataInicio={clientData.data_inicio}
+                        showAllTasks={showAllTasks}
+                        onToggleShowAllTasks={toggleShowAllTasks}
                         hasMoreTasks={hasMoreTasks}
                         isLoadingMoreTasks={isLoadingMoreTasks}
                         onLoadMoreTasks={loadMoreTasks}

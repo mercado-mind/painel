@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { getMonthlyContractCycle } from "@/lib/contractCycle";
 import { invokeFunction } from "@/lib/supabaseClient";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -70,25 +71,6 @@ interface DashboardData {
 }
 
 type TaskMode = "all" | "regular" | "market_research" | "summary";
-
-const getCurrentCycleStart = (clientData: ClientData): number | undefined => {
-  if (!clientData?.data_inicio) return undefined;
-
-  const startDate = new Date(clientData.data_inicio);
-  const currentDate = new Date();
-
-  if (clientData.format_contrat === "contrato" && clientData.data_conclusao) {
-    return startDate.getTime();
-  }
-
-  const resetDay = startDate.getDate();
-  const currentPeriodStart = new Date(currentDate.getFullYear(), currentDate.getMonth(), resetDay);
-  if (currentDate.getDate() < resetDay) {
-    currentPeriodStart.setMonth(currentPeriodStart.getMonth() - 1);
-  }
-  currentPeriodStart.setHours(0, 0, 0, 0);
-  return currentPeriodStart.getTime();
-};
 
 const safeSetCache = (key: string, value: unknown) => {
   try {
@@ -202,7 +184,9 @@ export const useDashboardCache = (
       let summary = undefined;
       let pagination = undefined;
       if (listIds.length > 0) {
-        const effectiveDateCreatedGt = dateCreatedGt === undefined ? getCurrentCycleStart(clientData) : (dateCreatedGt || undefined);
+        const cycle = getMonthlyContractCycle(clientData.data_inicio);
+        const effectiveDateCreatedGt = dateCreatedGt === undefined ? cycle?.startTimestamp : (dateCreatedGt || undefined);
+        const effectiveDateCreatedLt = dateCreatedGt === undefined ? cycle?.endTimestamp : undefined;
         const tasksData = await apiPost("/api/clickup/tasks", {
           listIds,
           owner_id: linkedOwnerId,
@@ -210,6 +194,7 @@ export const useDashboardCache = (
           page: taskPage,
           limit: taskLimit,
           date_created_gt: effectiveDateCreatedGt,
+          date_created_lt: effectiveDateCreatedLt,
         });
         tasks = tasksData?.tasks || [];
         pagination = tasksData?.pagination;

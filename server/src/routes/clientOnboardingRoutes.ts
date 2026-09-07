@@ -11,6 +11,7 @@ const logoUpload = multer({
 });
 
 router.post("/forms", authenticateUser, controller.createForm.bind(controller));
+router.get("/forms", authenticateUser, controller.listForms.bind(controller));
 router.get("/forms/:token", controller.getForm.bind(controller));
 router.post("/forms/:token/submit", logoUpload.single("logo"), controller.submitForm.bind(controller));
 
