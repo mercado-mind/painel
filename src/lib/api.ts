@@ -161,7 +161,9 @@ export async function apiRequest(endpoint: string, options: RequestInit & { noCa
             throw error;
         }
 
-        return response.json();
+        if (response.status === 204) return null;
+        const responseText = await response.text();
+        return responseText ? JSON.parse(responseText) : null;
     };
 
     const promise = executeRequest();

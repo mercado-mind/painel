@@ -167,7 +167,10 @@ export default function Dashboard() {
     roleData,
     isClickUpClient,
     undefined,
-    "summary"
+    "summary",
+    0,
+    TASK_PAGE_SIZE,
+    taskDateCreatedGt
   );
 
   const [clients, setClients] = useState<any[]>([]);
@@ -274,7 +277,7 @@ export default function Dashboard() {
       
       const summary = dashboardSummaryData?.summary;
       const mergedTasks = taskPage === 0 ? dashboardData.tasks : [...tasks, ...dashboardData.tasks.filter(task => !tasks.some(existing => existing.id === task.id))];
-      const baseTasks = (summary && !showAllTasks) ? [] : (showAllTasks ? mergedTasks : mergedTasks.filter(t => parseInt(t.date_created) >= cutoffTimestamp));
+      const baseTasks = summary ? [] : (showAllTasks ? mergedTasks : mergedTasks.filter(t => parseInt(t.date_created) >= cutoffTimestamp));
       const parentTasks = baseTasks.filter(t => !t.parent);
 
       const anunciosCriados = parentTasks.filter(t => t.list?.name.toLowerCase().includes("demanda anúncio")).length * 3;
@@ -284,13 +287,13 @@ export default function Dashboard() {
           return sum + (field?.value ? parseInt(field.value) : 0);
         }, 0);
       
-      setMetrics(summary && !showAllTasks ? { anunciosCriados: summary.anunciosCriados, pesquisaFeita: summary.pesquisaFeita } : { anunciosCriados, pesquisaFeita });
+      setMetrics(summary ? { anunciosCriados: summary.anunciosCriados, pesquisaFeita: summary.pesquisaFeita } : { anunciosCriados, pesquisaFeita });
       const completed = parentTasks.filter(t => {
         const s = t.status?.status?.toLowerCase();
         return s === "complete" || s === "closed" || s === "concluido" || t.status?.type === "closed" || t.date_done !== null;
       }).length;
       
-      setTaskCounts(summary && !showAllTasks ? { total: summary.total, completed: summary.completed, open: summary.open } : { total: parentTasks.length, completed, open: parentTasks.length - completed });
+      setTaskCounts(summary ? { total: summary.total, completed: summary.completed, open: summary.open } : { total: parentTasks.length, completed, open: parentTasks.length - completed });
       setClientData({
         anuncios: dashboardData.clientData?.anuncios || 0,
         pesquisa_mercado: dashboardData.clientData?.pesquisa_mercado || 0,
@@ -369,13 +372,17 @@ export default function Dashboard() {
       const { apiGet, apiPost } = await import("@/lib/api");
       const { cutoffTimestamp, periodEndTimestamp, currentPeriodStart, nextReset } = getCutoffDate(client.data_inicio, client.format_contrat, client.data_conclusao);
       setResetInfo({ currentPeriodStart: formatLocalDate(currentPeriodStart), nextReset: formatLocalDate(nextReset) });
-      const [resFolders, data] = await Promise.all([
+      const [resFolders, data, summaryData] = await Promise.all([
         apiGet("/api/clickup/folders", { owner_id: client.owner_id }),
         apiPost("/api/clickup/tasks", {
           owner_id: client.owner_id,
           mode: activeTab === "pesquisa" ? "market_research" : "regular",
           date_created_gt: (forceShowAll || dateFilter.start || dateFilter.end) ? undefined : cutoffTimestamp,
           date_created_lt: (forceShowAll || dateFilter.start || dateFilter.end) ? undefined : periodEndTimestamp,
+        }),
+        apiPost("/api/clickup/tasks-summary", {
+          owner_id: client.owner_id,
+          scope: forceShowAll ? "all" : "cycle",
         }),
       ]);
       const folder = resFolders?.folders?.find((f: any) => f.id === client.list_id);
@@ -385,16 +392,11 @@ export default function Dashboard() {
         setDemandaGeraisListId(folder.lists.find((l: any) => l.name.toLowerCase().includes("gerais"))?.id || null);
         const all = data.tasks || [];
         setTasks(all);
-        const parentTasks = (all || []).filter((t: Task) => !t.parent);
-        const completed = parentTasks.filter((t: Task) => {
-          const s = t.status?.status?.toLowerCase();
-          return s === "concluido" || s === "complete" || s === "closed" || t.status?.type === "closed" || t.date_done !== null;
-        }).length;
-        setTaskCounts({ total: parentTasks.length, completed, open: parentTasks.length - completed });
-        const adsCreated = (adsList ? parentTasks.filter((t: Task) => t.list?.id === adsList.id) : []).length * 3;
-        const researchDone = parentTasks.filter(t => t.tags?.some(tag => tag.name.toLowerCase().includes("pesquisa de mercado")))
-          .reduce((sum, t) => sum + (t.custom_fields?.find(f => f.name === "Qntd de produto")?.value ? parseInt(t.custom_fields.find(f => f.name === "Qntd de produto")!.value) : 0), 0);
-        setMetrics({ anunciosCriados: adsCreated, pesquisaFeita: researchDone });
+        const summary = summaryData?.summary;
+        if (summary) {
+          setTaskCounts({ total: summary.total, completed: summary.completed, open: summary.open });
+          setMetrics({ anunciosCriados: summary.anunciosCriados, pesquisaFeita: summary.pesquisaFeita });
+        }
       }
     } finally { setLoading(false); }
   };

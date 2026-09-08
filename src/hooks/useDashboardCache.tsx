@@ -133,7 +133,11 @@ export const useDashboardCache = (
       }
 
       if (taskMode === "summary") {
-        const summaryData = await apiPost("/api/clickup/tasks-summary", { owner_id: linkedOwnerId });
+        const summaryData = await apiPost("/api/clickup/tasks-summary", {
+          owner_id: linkedOwnerId,
+          scope: dateCreatedGt === null ? "all" : "cycle",
+          date_created_gt: typeof dateCreatedGt === "number" ? dateCreatedGt : undefined,
+        });
         const result = {
           tasks: [],
           clientData,
