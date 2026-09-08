@@ -32,6 +32,36 @@ function toRow(task: ClickUpTask) {
 }
 
 export class ClickUpTaskStore {
+    static async getParentTasksForSummary(
+        listIds: string[],
+        dateCreatedGt?: number,
+        dateCreatedLt?: number,
+    ): Promise<ClickUpTask[]> {
+        const uniqueListIds = [...new Set(listIds.filter(Boolean))];
+        if (uniqueListIds.length === 0) return [];
+
+        const pageSize = 1000;
+        const tasks: ClickUpTask[] = [];
+        for (let from = 0; ; from += pageSize) {
+            let query = supabase
+                .from("clickup_tasks")
+                .select("task_data")
+                .in("list_id", uniqueListIds)
+                .is("deleted_at", null)
+                .is("parent_id", null)
+                .order("date_created", { ascending: false })
+                .range(from, from + pageSize - 1);
+            if (dateCreatedGt) query = query.gte("date_created", dateCreatedGt);
+            if (dateCreatedLt) query = query.lt("date_created", dateCreatedLt);
+
+            const { data, error } = await query;
+            if (error) throw error;
+            tasks.push(...(data || []).map((row: any) => row.task_data as ClickUpTask));
+            if ((data || []).length < pageSize) break;
+        }
+        return tasks;
+    }
+
     static async areListsSeeded(listIds: string[]): Promise<boolean> {
         const uniqueListIds = [...new Set(listIds.filter(Boolean))];
         if (uniqueListIds.length === 0) return false;

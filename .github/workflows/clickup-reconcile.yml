@@ -3,7 +3,8 @@ name: ClickUp Task Reconciliation
 on:
   schedule:
     # Rede de seguranca para eventos perdidos. O webhook continua sendo o fluxo principal.
-    - cron: '35 6 * * *'
+    - cron: '35 6 * * 1-6' # Incremental de segunda a sabado
+    - cron: '35 6 * * 0'   # Varredura completa aos domingos
   workflow_dispatch: {}
 
 concurrency:
@@ -38,3 +39,4 @@ jobs:
           CHAVE_CLICKUP: ${{ secrets.CHAVE_CLICKUP1 }}
           # Manual e agendado sempre reparam o cache DB-first de todos os clientes.
           CLICKUP_RECONCILE_APPLY: "true"
+          CLICKUP_RECONCILE_FULL: ${{ github.event_name == 'workflow_dispatch' || github.event.schedule == '35 6 * * 0' }}

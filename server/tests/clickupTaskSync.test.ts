@@ -28,6 +28,15 @@ test("task pagination is parent-based and returns children with their parent", (
     const source = readFileSync(new URL("../src/services/clickupTaskStore.ts", import.meta.url), "utf8");
     assert.ok(source.includes('.is("parent_id", null)'));
     assert.ok(source.includes('.in("parent_id", parentIds)'));
+    assert.ok(source.includes("getParentTasksForSummary"));
+    assert.ok(source.includes(".range(from, from + pageSize - 1)"));
+});
+
+test("dashboard summary counts only parent tasks from the exact ad-demand list", () => {
+    const service = readFileSync(new URL("../src/services/clickupService.ts", import.meta.url), "utf8");
+    const controller = readFileSync(new URL("../src/controllers/clickupController.ts", import.meta.url), "utf8");
+    assert.ok(service.includes('return listName === "demanda anuncio"'));
+    assert.ok(controller.includes("getParentTasksForSummary"));
 });
 
 test("webhooks enqueue reconciliation instead of calling ClickUp on the request path", () => {
@@ -80,6 +89,36 @@ test("manual ClickUp reconciliation always repairs every configured client witho
     assert.ok(service.includes('.from("ml_tokens")'));
     assert.ok(service.includes('.from("clickup_folders")'));
     assert.ok(!service.includes("refreshFolders"));
+});
+
+test("daily reconciliation is incremental with a weekly full safety scan and deterministic shutdown", () => {
+    const workflow = readFileSync(new URL("../../.github/workflows/clickup-reconcile.yml", import.meta.url), "utf8");
+    const runner = readFileSync(new URL("../src/clickupReconcile.ts", import.meta.url), "utf8");
+    const service = readFileSync(new URL("../src/services/clickupReconciliationService.ts", import.meta.url), "utf8");
+    const clickup = readFileSync(new URL("../src/services/clickupService.ts", import.meta.url), "utf8");
+    assert.ok(workflow.includes("35 6 * * 1-6"));
+    assert.ok(workflow.includes("35 6 * * 0"));
+    assert.ok(workflow.includes("CLICKUP_RECONCILE_FULL"));
+    assert.ok(clickup.includes('params.set("date_updated_gt"'));
+    assert.ok(service.includes("requestedFullScan || !syncState?.last_reconciled_at"));
+    assert.ok(service.includes("isFullScan ?"));
+    assert.ok(service.includes('.range(from, from + pageSize - 1)'));
+    assert.ok(runner.includes("redis.disconnect()"));
+    assert.ok(runner.includes("process.exit(exitCode)"));
+});
+
+test("reconciliation persists compact counters instead of task-id arrays", () => {
+    const service = readFileSync(new URL("../src/services/clickupReconciliationService.ts", import.meta.url), "utf8");
+    assert.ok(service.includes("missing_in_database: missing.length"));
+    assert.ok(service.includes("divergent: divergent.length"));
+    assert.ok(service.includes("missing_in_clickup: missingInClickUp.length"));
+    assert.ok(!service.includes("missing.map((task) => String(task.id))"));
+});
+
+test("empty successful API responses do not attempt JSON parsing", () => {
+    const api = readFileSync(new URL("../../src/lib/api.ts", import.meta.url), "utf8");
+    assert.ok(api.includes("response.status === 204"));
+    assert.ok(api.includes("responseText ? JSON.parse(responseText) : null"));
 });
 
 test("market research lookup requests only columns available in production", () => {

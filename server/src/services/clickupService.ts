@@ -168,10 +168,14 @@ export class ClickUpService {
                 task.date_done !== null;
         }).length;
 
-        const anunciosCriados = parentTasks.filter((task: any) =>
-            task.list?.name?.toLowerCase().includes("demanda anúncio") ||
-            task.list?.name?.toLowerCase().includes("demanda anuncio")
-        ).length * 3;
+        const anunciosCriados = parentTasks.filter((task: any) => {
+            const listName = String(task.list?.name || "")
+                .normalize("NFD")
+                .replace(/[\u0300-\u036f]/g, "")
+                .trim()
+                .toLowerCase();
+            return listName === "demanda anuncio";
+        }).length * 3;
 
         const pesquisaFeita = parentTasks
             .filter((task: any) => this.isMarketResearchTask(task))
@@ -195,7 +199,8 @@ export class ClickUpService {
         dateCreatedGt?: number,
         tags?: string[],
         dateDoneGt?: number,
-        dateDoneLt?: number
+        dateDoneLt?: number,
+        dateUpdatedGt?: number,
     ): Promise<ClickUpTask[]> {
         try {
             const params = new URLSearchParams({
@@ -206,6 +211,7 @@ export class ClickUpService {
             if (dateCreatedGt) params.set("date_created_gt", String(dateCreatedGt));
             if (dateDoneGt) params.set("date_done_gt", String(dateDoneGt));
             if (dateDoneLt) params.set("date_done_lt", String(dateDoneLt));
+            if (dateUpdatedGt) params.set("date_updated_gt", String(dateUpdatedGt));
             tags?.forEach((tag) => params.append("tags[]", tag));
 
             const url = `https://api.clickup.com/api/v2/list/${listId}/task?${params.toString()}`;
@@ -334,7 +340,12 @@ export class ClickUpService {
             .sort((a: any, b: any) => Number(b.date_done || 0) - Number(a.date_done || 0));
     }
 
-    static async getAllTasksFromLists(listIds: string[], dateCreatedGt?: number, mode: ClickUpTaskMode = "all"): Promise<ClickUpTask[]> {
+    static async getAllTasksFromLists(
+        listIds: string[],
+        dateCreatedGt?: number,
+        mode: ClickUpTaskMode = "all",
+        dateUpdatedGt?: number,
+    ): Promise<ClickUpTask[]> {
         if (!listIds || listIds.length === 0) return [];
         const allTasks: ClickUpTask[] = [];
         const tags = mode === "market_research" ? [MARKET_RESEARCH_TAG] : undefined;
@@ -343,7 +354,7 @@ export class ClickUpService {
             let page = 0;
             let hasMore = true;
             while (hasMore) {
-                const tasks = await this.getTasksFromList(listId, page, dateCreatedGt, tags);
+                const tasks = await this.getTasksFromList(listId, page, dateCreatedGt, tags, undefined, undefined, dateUpdatedGt);
                 if (tasks.length === 0) {
                     hasMore = false;
                 } else {

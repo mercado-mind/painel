@@ -155,7 +155,12 @@ export class ClickUpController {
      */
     async getTasksSummary(req: AuthenticatedRequest, res: Response) {
         try {
-            const body = req.body as { owner_id?: string; date_created_gt?: number };
+            const body = req.body as {
+                owner_id?: string;
+                date_created_gt?: number;
+                date_created_lt?: number;
+                scope?: "cycle" | "all";
+            };
             const { listIds, clientData } = await this.resolveClientListIds(req, body.owner_id);
 
             if (!listIds.length) {
@@ -166,9 +171,10 @@ export class ClickUpController {
             }
 
             const wasSeeded = await ClickUpTaskStore.ensureListsSeeded(listIds);
-            const cycle = this.getCurrentCycle(clientData);
+            const cycle = body.scope === "all" ? null : this.getCurrentCycle(clientData);
             const dateCreatedGt = body.date_created_gt ?? cycle?.startTimestamp;
-            const { tasks } = await ClickUpTaskStore.getTasks(listIds, dateCreatedGt, cycle?.endTimestamp, "all");
+            const dateCreatedLt = body.date_created_lt ?? cycle?.endTimestamp;
+            const tasks = await ClickUpTaskStore.getParentTasksForSummary(listIds, dateCreatedGt, dateCreatedLt);
             const summary = ClickUpService.summarizeTasks(tasks);
             return res.json({ summary, clientData, source: wasSeeded ? "database" : "clickup_initial_sync" });
         } catch (error: any) {
