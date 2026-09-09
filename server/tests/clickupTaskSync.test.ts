@@ -121,6 +121,38 @@ test("empty successful API responses do not attempt JSON parsing", () => {
     assert.ok(api.includes("responseText ? JSON.parse(responseText) : null"));
 });
 
+test("operational control is employee-only and reads the local ClickUp cache", () => {
+    const controller = readFileSync(new URL("../src/controllers/clickupController.ts", import.meta.url), "utf8");
+    const service = readFileSync(new URL("../src/services/operationalControlService.ts", import.meta.url), "utf8");
+    const routes = readFileSync(new URL("../src/routes/clickupRoutes.ts", import.meta.url), "utf8");
+    const app = readFileSync(new URL("../../src/App.tsx", import.meta.url), "utf8");
+    assert.ok(controller.includes('req.user?.role !== "funcionario"'));
+    assert.ok(service.includes('.from("clickup_tasks")'));
+    assert.ok(service.includes('.is("parent_id", null)'));
+    assert.ok(!service.includes("ClickUpService"));
+    assert.ok(routes.includes('router.get("/operational-summary"'));
+    assert.ok(app.includes('allowedRoles={["funcionario"]}'));
+});
+
+test("operational rankings are paginated and limited to five clients", () => {
+    const service = readFileSync(new URL("../src/services/operationalControlService.ts", import.meta.url), "utf8");
+    assert.ok(service.includes('.range(from, from + PAGE_SIZE - 1)'));
+    assert.ok(service.includes('.slice(0, 5)'));
+    assert.ok(service.includes('task.task_data?.assignees'));
+    assert.ok(service.includes('clientByList.has(String(task.list_id))'));
+    assert.ok(service.includes('adsDelivered'));
+    assert.ok(service.includes('researchDelivered'));
+});
+
+test("client delivery analysis uses due dates and monthly contract cycles", () => {
+    const service = readFileSync(new URL("../src/services/operationalControlService.ts", import.meta.url), "utf8");
+    assert.ok(service.includes("getMonthlyContractCycle"));
+    assert.ok(service.includes('.gte("due_date", minStart)'));
+    assert.ok(service.includes('adTasks.length * 3'));
+    assert.ok(service.includes('researchQuantity(task)'));
+    assert.ok(service.includes('utilization >= 1 ? "reached"'));
+});
+
 test("market research lookup requests only columns available in production", () => {
     const controller = readFileSync(new URL("../src/controllers/marketResearchController.ts", import.meta.url), "utf8");
     const lookup = controller.slice(controller.indexOf("async lookup"), controller.indexOf("async getAll"));

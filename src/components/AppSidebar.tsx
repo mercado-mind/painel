@@ -15,9 +15,11 @@ import {
   Megaphone,
   LifeBuoy,
   Bell,
-  Terminal
+  Terminal,
+  BriefcaseBusiness,
+  ChevronDown
 } from "lucide-react";
-import { NavLink, useLocation } from "react-router-dom";
+import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import {
   Sidebar,
   SidebarContent,
@@ -57,6 +59,17 @@ const allItems = [
   { title: "Anúncios", url: "/anuncios?tab=operador", icon: Package, value: "operador", roles: ["funcionario"] },
   { title: "Central de Promoções", url: "/central-promocoes", icon: Megaphone, value: "promotions_center", roles: ["funcionario"] },
   { title: "Clientes", url: "/anuncios?tab=clientes", icon: Users, value: "clientes", roles: ["funcionario"] },
+  {
+    title: "Controle Operacional",
+    url: "/controle-operacional/tarefas-internas",
+    icon: BriefcaseBusiness,
+    value: "operational_control",
+    roles: ["funcionario"],
+    children: [
+      { title: "Tarefas internas", url: "/controle-operacional/tarefas-internas", value: "internal_tasks" },
+      { title: "Análise do cliente", url: "/controle-operacional/analise-cliente", value: "client_analysis" },
+    ],
+  },
 
   // Cliente / Cliente_SaaS items
   { title: "Visão Geral", url: "/overview", icon: Home, value: "overview", roles: ["cliente", "cliente_saas", "cliente_white_label"] },
@@ -75,9 +88,11 @@ export function AppSidebar() {
   const { state, toggleSidebar } = useSidebar();
   const { role, roleData, tier, loading, signOut } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
   const searchParams = new URLSearchParams(location.search);
   const currentTab = searchParams.get("tab") || "operador";
   const { selectedOwnerId, setSelectedAccount } = useAccountSelection();
+  const [operationalOpen, setOperationalOpen] = useState(() => location.pathname.startsWith("/controle-operacional"));
 
   const [activeRole, setActiveRole] = useState<UserRole>(() => {
     try {
@@ -137,6 +152,7 @@ export function AppSidebar() {
     if (value === "wl_licenses") return location.pathname === "/white-label/licenses";
     if (value === "wl_settings") return location.pathname === "/white-label/settings";
     if (value === "promotions_center") return location.pathname === "/central-promocoes";
+    if (value === "operational_control") return location.pathname.startsWith("/controle-operacional");
     return currentTab === value;
   };
 
@@ -195,6 +211,43 @@ export function AppSidebar() {
             <SidebarMenu className="gap-1.5">
               {items.map((item) => {
                 const active = isActive(item.value);
+                if (item.value === "operational_control") {
+                  return (
+                    <SidebarMenuItem key={item.title}>
+                      <SidebarMenuButton
+                        isActive={active}
+                        onClick={() => {
+                          if (isCollapsed) navigate(item.url);
+                          else setOperationalOpen((open) => !open);
+                        }}
+                        className={cn(
+                          "flex items-center gap-3 px-3 py-5 rounded-xl transition-all duration-200",
+                          active ? "bg-white text-primary shadow-lg hover:bg-white hover:text-primary" : "text-slate-300 hover:bg-white/5 hover:text-white"
+                        )}
+                      >
+                        <item.icon className={cn("h-5 w-5", active ? "text-primary" : "text-slate-300")} />
+                        {!isCollapsed && <span className="flex-1 text-left font-bold text-[13px] tracking-tight">{item.title}</span>}
+                        {!isCollapsed && <ChevronDown className={cn("h-4 w-4 transition-transform", operationalOpen && "rotate-180")} />}
+                      </SidebarMenuButton>
+                      {!isCollapsed && operationalOpen && (
+                        <div className="ml-5 mt-1 space-y-1 border-l border-white/10 pl-3">
+                          {item.children?.map((child) => (
+                            <NavLink
+                              key={child.value}
+                              to={child.url}
+                              className={({ isActive: childActive }) => cn(
+                                "block rounded-lg px-3 py-2 text-xs font-semibold transition-colors",
+                                childActive ? "bg-white/10 text-white" : "text-slate-400 hover:bg-white/5 hover:text-white"
+                              )}
+                            >
+                              {child.title}
+                            </NavLink>
+                          ))}
+                        </div>
+                      )}
+                    </SidebarMenuItem>
+                  );
+                }
                 return (
                   <SidebarMenuItem key={item.title}>
                     <SidebarMenuButton

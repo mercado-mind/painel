@@ -1,0 +1,365 @@
+import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useLocation } from "react-router-dom";
+import {
+  AlertTriangle,
+  CalendarClock,
+  CheckCircle2,
+  ClipboardList,
+  Clock3,
+  Loader2,
+  Users,
+} from "lucide-react";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Line,
+  LineChart,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { apiGet } from "@/lib/api";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
+
+interface AttentionTask {
+  taskId: string;
+  name: string;
+  clientName: string;
+  assignees: string[];
+  dueDate: number | null;
+}
+
+interface OperationalSummary {
+  responseVersion: number;
+  period: { from: number; to: number };
+  cards: { completed: number; overdue: number; dueToday: number; open: number; adsDelivered: number; researchDelivered: number };
+  statusDistribution: Array<{ name: string; value: number }>;
+  topClients: Array<{ ownerId: string; clientName: string; tasks: number }>;
+  completedByAssignee: Array<{ name: string; completed: number }>;
+  completedByDay: Array<{ date: string; completed: number }>;
+  attentionTasks: {
+    overdue: AttentionTask[];
+    dueToday: AttentionTask[];
+    open: AttentionTask[];
+  };
+}
+
+const PIE_COLORS = ["#16a34a", "#2563eb", "#dc2626"];
+
+function toInputDate(date: Date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function localTimestamp(value: string, nextDay = false) {
+  const [year, month, day] = value.split("-").map(Number);
+  return new Date(year, month - 1, day + (nextDay ? 1 : 0)).getTime();
+}
+
+function MetricCard({ title, value, subtitle, icon: Icon, tone }: {
+  title: string;
+  value: number;
+  subtitle: string;
+  icon: typeof ClipboardList;
+  tone: string;
+}) {
+  return (
+    <Card className="border-slate-200 shadow-sm">
+      <CardContent className="flex items-start justify-between p-5">
+        <div>
+          <p className="text-sm font-medium text-slate-500">{title}</p>
+          <p className="mt-2 text-3xl font-bold tracking-tight text-slate-950">{value.toLocaleString("pt-BR")}</p>
+          <p className="mt-1 text-xs text-slate-400">{subtitle}</p>
+        </div>
+        <div className={cn("rounded-xl p-2.5", tone)}><Icon className="h-5 w-5" /></div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function EmptyChart({ message }: { message: string }) {
+  return <div className="flex h-[280px] items-center justify-center text-sm text-slate-400">{message}</div>;
+}
+
+function AttentionList({ title, tasks, emptyMessage, accent, count }: {
+  title: string;
+  tasks: AttentionTask[];
+  emptyMessage: string;
+  accent: string;
+  count?: number;
+}) {
+  return (
+    <Card className="border-slate-200 shadow-sm">
+      <CardHeader className="flex-row items-center justify-between space-y-0">
+        <CardTitle className="text-base">{title}</CardTitle>
+        <span className={cn("rounded-full px-2.5 py-1 text-xs font-bold", accent)}>{count ?? tasks.length}</span>
+      </CardHeader>
+      <CardContent>
+        {tasks.length ? (
+          <div className="max-h-[360px] divide-y divide-slate-100 overflow-y-auto pr-1">
+            {tasks.map((task) => (
+              <div key={task.taskId} className="py-3 first:pt-0">
+                <p className="truncate text-sm font-semibold text-slate-900" title={task.name}>{task.name}</p>
+                <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-500">
+                  <span className="font-mono text-slate-400">ID: {task.taskId}</span>
+                  <span>{task.clientName}</span>
+                  <span>{task.assignees.join(", ")}</span>
+                  <span>{task.dueDate ? new Date(task.dueDate).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) : "Sem prazo"}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : <div className="py-12 text-center text-sm text-slate-400">{emptyMessage}</div>}
+      </CardContent>
+    </Card>
+  );
+}
+
+function InternalTasksDashboard() {
+  const initialDates = useMemo(() => {
+    const now = new Date();
+    return { from: toInputDate(new Date(now.getFullYear(), now.getMonth(), 1)), to: toInputDate(now) };
+  }, []);
+  const [fromDate, setFromDate] = useState(initialDates.from);
+  const [toDate, setToDate] = useState(initialDates.to);
+  const validPeriod = Boolean(fromDate && toDate && fromDate <= toDate);
+
+  const query = useQuery<OperationalSummary>({
+    queryKey: ["operational-control", "v3", fromDate, toDate],
+    queryFn: async () => {
+      const response = await apiGet("/api/clickup/operational-summary", {
+        from: String(localTimestamp(fromDate)),
+        to: String(localTimestamp(toDate, true)),
+        details: "v2",
+      }) as OperationalSummary;
+      if (response.responseVersion !== 2 || !response.attentionTasks) {
+        throw new Error("O backend precisa ser reiniciado para carregar os detalhes das demandas.");
+      }
+      return response;
+    },
+    enabled: validPeriod,
+    staleTime: 60_000,
+  });
+
+  const data = query.data;
+  const attentionTasks = data?.attentionTasks ?? { overdue: [], dueToday: [], open: [] };
+  return (
+    <div className="space-y-5">
+      <Card className="border-slate-200 shadow-sm">
+        <CardContent className="flex flex-col gap-4 p-5 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <p className="text-sm font-semibold text-slate-900">Período da análise</p>
+            <p className="mt-1 text-xs text-slate-500">Rankings e conclusões respeitam o intervalo selecionado.</p>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="space-y-1 text-xs font-medium text-slate-500">
+              Data inicial
+              <Input type="date" value={fromDate} max={toDate} onChange={(event) => setFromDate(event.target.value)} />
+            </label>
+            <label className="space-y-1 text-xs font-medium text-slate-500">
+              Data final
+              <Input type="date" value={toDate} min={fromDate} onChange={(event) => setToDate(event.target.value)} />
+            </label>
+          </div>
+        </CardContent>
+      </Card>
+
+      {query.isLoading ? (
+        <div className="flex min-h-[360px] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-blue-600" /></div>
+      ) : query.isError ? (
+        <Card className="border-red-200 bg-red-50"><CardContent className="p-5 text-sm text-red-700">{(query.error as Error).message}</CardContent></Card>
+      ) : data ? (
+        <>
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
+            <MetricCard title="Tarefas concluídas" value={data.cards.completed}  icon={CheckCircle2} tone="bg-emerald-50 text-emerald-600" />
+            <MetricCard title="Tarefas atrasadas" value={data.cards.overdue}  icon={AlertTriangle} tone="bg-red-50 text-red-600" />
+            <MetricCard title="Vencem hoje" value={data.cards.dueToday}  icon={CalendarClock} tone="bg-amber-50 text-amber-600" />
+            <MetricCard title="Tarefas em aberto" value={data.cards.open}  icon={Clock3} tone="bg-blue-50 text-blue-600" />
+            <MetricCard title="Anúncios realizados" value={data.cards.adsDelivered}  icon={ClipboardList} tone="bg-violet-50 text-violet-600" />
+            <MetricCard title="Pesquisas realizadas" value={data.cards.researchDelivered}  icon={Users} tone="bg-cyan-50 text-cyan-600" />
+          </div>
+
+          <div className="grid gap-5 xl:grid-cols-5">
+            <Card className="border-slate-200 shadow-sm xl:col-span-3">
+              <CardHeader><CardTitle className="text-base">Top 5 clientes com mais tarefas</CardTitle></CardHeader>
+              <CardContent>
+                {data.topClients.length ? (
+                  <ResponsiveContainer width="100%" height={300}>
+                    <BarChart data={data.topClients} layout="vertical" margin={{ left: 20, right: 20 }}>
+                      <CartesianGrid strokeDasharray="3 3" horizontal={false} />
+                      <XAxis type="number" allowDecimals={false} />
+                      <YAxis type="category" dataKey="clientName" width={130} tick={{ fontSize: 12 }} />
+                      <Tooltip formatter={(value: number) => [value, "Tarefas"]} />
+                      <Bar dataKey="tasks" fill="#2563eb" radius={[0, 6, 6, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                ) : <EmptyChart message="Nenhuma tarefa criada no período." />}
+              </CardContent>
+            </Card>
+
+            <Card className="border-slate-200 shadow-sm xl:col-span-2">
+              <CardHeader><CardTitle className="text-base">Visão geral das demandas</CardTitle></CardHeader>
+              <CardContent>
+                <ResponsiveContainer width="100%" height={300}>
+                  <PieChart>
+                    <Pie data={data.statusDistribution} dataKey="value" nameKey="name" innerRadius={65} outerRadius={95} paddingAngle={3}>
+                      {data.statusDistribution.map((entry, index) => <Cell key={entry.name} fill={PIE_COLORS[index]} />)}
+                    </Pie>
+                    <Tooltip formatter={(value: number) => [value, "Tarefas"]} />
+                  </PieChart>
+                </ResponsiveContainer>
+                <div className="flex flex-wrap justify-center gap-3 text-xs text-slate-500">
+                  {data.statusDistribution.map((item, index) => (
+                    <span key={item.name} className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ background: PIE_COLORS[index] }} />{item.name}: <strong className="text-slate-800">{item.value}</strong></span>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+
+          <div className="grid gap-5 xl:grid-cols-2">
+            <Card className="border-slate-200 shadow-sm">
+              <CardHeader><CardTitle className="text-base">Tarefas concluídas por responsável</CardTitle></CardHeader>
+              <CardContent>
+                {data.completedByAssignee.length ? (
+                  <ResponsiveContainer width="100%" height={320}>
+                    <BarChart data={data.completedByAssignee.slice(0, 12)} margin={{ bottom: 50 }}>
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                      <XAxis dataKey="name" angle={-35} textAnchor="end" interval={0} tick={{ fontSize: 11 }} />
+                      <YAxis allowDecimals={false} />
+                      <Tooltip formatter={(value: number) => [value, "Concluídas"]} />
+                      <Bar dataKey="completed" fill="#0f766e" radius={[6, 6, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                ) : <EmptyChart message="Nenhuma tarefa concluída no período." />}
+              </CardContent>
+            </Card>
+
+            <Card className="border-slate-200 shadow-sm">
+              <CardHeader><CardTitle className="text-base">Conclusões ao longo do período</CardTitle></CardHeader>
+              <CardContent>
+                {data.completedByDay.length ? (
+                  <ResponsiveContainer width="100%" height={320}>
+                    <LineChart data={data.completedByDay}>
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                      <XAxis dataKey="date" tickFormatter={(value) => value.slice(5).split("-").reverse().join("/")} tick={{ fontSize: 11 }} />
+                      <YAxis allowDecimals={false} />
+                      <Tooltip labelFormatter={(value) => String(value).split("-").reverse().join("/")} formatter={(value: number) => [value, "Concluídas"]} />
+                      <Line type="monotone" dataKey="completed" stroke="#7c3aed" strokeWidth={2.5} dot={{ r: 3 }} />
+                    </LineChart>
+                  </ResponsiveContainer>
+                ) : <EmptyChart message="Nenhuma conclusão para mostrar." />}
+              </CardContent>
+            </Card>
+          </div>
+
+          <div className="grid gap-5 xl:grid-cols-2">
+            <AttentionList title="Demandas atrasadas" tasks={attentionTasks.overdue} count={data.cards.overdue} emptyMessage="Nenhuma demanda atrasada." accent="bg-red-50 text-red-600" />
+            <AttentionList title="Demandas que vencem hoje" tasks={attentionTasks.dueToday} count={data.cards.dueToday} emptyMessage="Nenhuma demanda vence hoje." accent="bg-amber-50 text-amber-700" />
+          </div>
+          <AttentionList title="Demandas em aberto" tasks={attentionTasks.open} count={data.cards.open} emptyMessage="Nenhuma demanda em aberto." accent="bg-blue-50 text-blue-600" />
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+interface ClientAnalysisResponse {
+  totals: { near: number; reached: number };
+  clients: Array<{
+    ownerId: string;
+    clientName: string;
+    cycle: { from: number; to: number };
+    ads: { delivered: number; limit: number };
+    research: { delivered: number; limit: number };
+    utilization: number;
+    status: "near" | "reached";
+  }>;
+}
+
+function UsageBar({ delivered, limit }: { delivered: number; limit: number }) {
+  const percentage = limit > 0 ? Math.round((delivered / limit) * 100) : 0;
+  return (
+    <div className="min-w-[180px]">
+      <div className="mb-1 flex justify-between text-xs"><span>{delivered} / {limit}</span><span className="font-semibold">{percentage}%</span></div>
+      <div className="h-2 overflow-hidden rounded-full bg-slate-100">
+        <div className={cn("h-full rounded-full", percentage >= 100 ? "bg-red-500" : "bg-amber-500")} style={{ width: `${Math.min(100, percentage)}%` }} />
+      </div>
+    </div>
+  );
+}
+
+function ClientAnalysisDashboard() {
+  const query = useQuery<ClientAnalysisResponse>({
+    queryKey: ["operational-client-analysis", "v1"],
+    queryFn: () => apiGet("/api/clickup/operational-client-analysis"),
+    staleTime: 60_000,
+  });
+
+  if (query.isLoading) return <div className="flex min-h-[360px] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-blue-600" /></div>;
+  if (query.isError) return <Card className="border-red-200 bg-red-50"><CardContent className="p-5 text-sm text-red-700">{(query.error as Error).message}</CardContent></Card>;
+  const data = query.data;
+  if (!data) return null;
+
+  return (
+    <div className="space-y-5">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <MetricCard title="Próximos do limite" value={data.totals.near} subtitle="Clientes com 80% ou mais" icon={AlertTriangle} tone="bg-amber-50 text-amber-600" />
+        <MetricCard title="Limite atingido" value={data.totals.reached} subtitle="Clientes com 100% ou mais" icon={CheckCircle2} tone="bg-red-50 text-red-600" />
+      </div>
+      <Card className="border-slate-200 shadow-sm">
+        <CardHeader>
+          <CardTitle className="text-base">Clientes próximos ou acima das entregas mensais</CardTitle>
+          <p className="text-xs text-slate-500">A contabilização usa a data de vencimento das tarefas dentro do ciclo mensal de cada contrato.</p>
+        </CardHeader>
+        <CardContent>
+          {data.clients.length ? (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[850px] text-left text-sm">
+                <thead className="border-b text-xs uppercase tracking-wide text-slate-400">
+                  <tr><th className="pb-3">Cliente</th><th className="pb-3">Ciclo vigente</th><th className="pb-3">Anúncios</th><th className="pb-3">Pesquisas</th><th className="pb-3 text-right">Situação</th></tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {data.clients.map((client) => (
+                    <tr key={client.ownerId}>
+                      <td className="py-4 font-semibold text-slate-900">{client.clientName}</td>
+                      <td className="py-4 text-slate-500">{new Date(client.cycle.from).toLocaleDateString("pt-BR")} — {new Date(client.cycle.to).toLocaleDateString("pt-BR")}</td>
+                      <td className="py-4 pr-5"><UsageBar {...client.ads} /></td>
+                      <td className="py-4 pr-5"><UsageBar {...client.research} /></td>
+                      <td className="py-4 text-right"><span className={cn("rounded-full px-3 py-1 text-xs font-bold", client.status === "reached" ? "bg-red-50 text-red-600" : "bg-amber-50 text-amber-700")}>{client.status === "reached" ? "Limite atingido" : "Próximo do limite"}</span></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : <div className="py-16 text-center text-sm text-slate-400">Nenhum cliente está próximo dos limites neste ciclo.</div>}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+export default function OperationalControl() {
+  const location = useLocation();
+  const isAnalysis = location.pathname.endsWith("/analise-cliente");
+  return (
+    <div className="flex min-h-screen w-full flex-col bg-slate-50">
+      <header className="sticky top-0 z-10 flex h-16 items-center border-b bg-white px-6">
+        <h1 className="text-lg font-bold text-slate-900">{isAnalysis ? "Análise do cliente" : "Tarefas internas"}</h1>
+      </header>
+      <div className="mx-auto w-full max-w-[1500px] space-y-6 p-4 sm:p-6 lg:p-8">
+        {isAnalysis ? <ClientAnalysisDashboard /> : <InternalTasksDashboard />}
+      </div>
+    </div>
+  );
+}

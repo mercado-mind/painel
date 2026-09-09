@@ -57,6 +57,7 @@ const GenerateImagePro = lazy(() => import("./pages/GenerateImagePro"));
 const AssetView = lazy(() => import("./pages/AssetView"));
 const PromotionsCenter = lazy(() => import("./pages/PromotionsCenter"));
 const ClientOnboarding = lazy(() => import("./pages/ClientOnboarding"));
+const OperationalControl = lazy(() => import("./pages/OperationalControl"));
 
 const queryClient = new QueryClient();
 
@@ -110,6 +111,8 @@ const App = () => (
                 <Route path="/settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
                 <Route path="/support" element={<ProtectedRoute><Support /></ProtectedRoute>} />
                 <Route path="/central-promocoes" element={<ProtectedRoute allowedRoles={["funcionario"]}><PromotionsCenter /></ProtectedRoute>} />
+                <Route path="/controle-operacional/tarefas-internas" element={<ProtectedRoute allowedRoles={["funcionario"]}><OperationalControl /></ProtectedRoute>} />
+                <Route path="/controle-operacional/analise-cliente" element={<ProtectedRoute allowedRoles={["funcionario"]}><OperationalControl /></ProtectedRoute>} />
                 <Route path="/checkout" element={<ProtectedRoute><Checkout /></ProtectedRoute>} />
                 <Route path="/checkout-licenca" element={<ProtectedRoute allowedRoles={["admin", "aluno_white_label"]}><LicenseCheckout /></ProtectedRoute>} />
 
