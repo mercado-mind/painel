@@ -20,6 +20,8 @@ router.post("/tasks", (req, res) => controller.getTasks(req as AuthenticatedRequ
 router.post("/task", (req, res) => controller.getTask(req as AuthenticatedRequest, res));
 router.post("/tasks-summary", (req, res) => controller.getTasksSummary(req as AuthenticatedRequest, res));
 router.post("/report-tasks", (req, res) => controller.getReportTasks(req as AuthenticatedRequest, res));
+router.get("/operational-summary", (req, res) => controller.getOperationalSummary(req as AuthenticatedRequest, res));
+router.get("/operational-client-analysis", (req, res) => controller.getOperationalClientAnalysis(req as AuthenticatedRequest, res));
 
 router.post("/create-task", upload.array("files"), (req, res) => controller.createTask(req as AuthenticatedRequest, res));
 router.post("/create-market-research", upload.array("files"), (req, res) => controller.createMarketResearchTask(req as AuthenticatedRequest, res));

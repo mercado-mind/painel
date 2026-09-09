@@ -7,8 +7,42 @@ import { isValidClickUpWebhook } from "../utils/clickupWebhookSecurity";
 import { supabase } from "../config/supabase";
 import { getMonthlyContractCycle } from "../utils/contractCycle";
 import { ClickUpWebhookJobService } from "../services/clickupWebhookJobService";
+import { OperationalControlService } from "../services/operationalControlService";
 
 export class ClickUpController {
+    async getOperationalSummary(req: AuthenticatedRequest, res: Response) {
+        try {
+            if (req.user?.role !== "funcionario") {
+                return res.status(403).json({ error: "Acesso exclusivo para funcionários" });
+            }
+
+            const from = Number(req.query.from);
+            const to = Number(req.query.to);
+            const maxPeriod = 366 * 24 * 60 * 60 * 1000;
+            if (!Number.isFinite(from) || !Number.isFinite(to) || from >= to || to - from > maxPeriod) {
+                return res.status(400).json({ error: "Período inválido. Selecione no máximo 366 dias." });
+            }
+
+            const summary = await OperationalControlService.summary({ from, to });
+            return res.json(summary);
+        } catch (error: any) {
+            console.error("[OperationalControl] Erro ao gerar resumo:", error);
+            return res.status(500).json({ error: error.message || "Erro ao carregar controle operacional" });
+        }
+    }
+
+    async getOperationalClientAnalysis(req: AuthenticatedRequest, res: Response) {
+        try {
+            if (req.user?.role !== "funcionario") {
+                return res.status(403).json({ error: "Acesso exclusivo para funcionários" });
+            }
+            return res.json(await OperationalControlService.clientAnalysis());
+        } catch (error: any) {
+            console.error("[OperationalControl] Erro ao analisar clientes:", error);
+            return res.status(500).json({ error: error.message || "Erro ao analisar limites dos clientes" });
+        }
+    }
+
     private getCurrentCycle(clientData: any) {
         return getMonthlyContractCycle(clientData?.data_inicio);
     }
