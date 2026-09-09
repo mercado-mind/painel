@@ -444,33 +444,65 @@ function ClientAnalysisDashboard() {
 
 const formatDate = (value: string) => new Date(`${value}T12:00:00`).toLocaleDateString('pt-BR');
 
-function ComparisonIndicator({ value, unit = '%' }: { value: number; unit?: string }) {
+function ComparisonIndicator({ value, unit = '%', previousValue }: { value: number; unit?: string; previousValue: string }) {
   const up = value >= 0;
   const Icon = up ? ArrowUp : ArrowDown;
-  return <span className={cn('inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold', up ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700')}><Icon className="h-3.5 w-3.5" />{Math.abs(value).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} {unit}</span>;
+  return <span title={`Valor do Comparativo: ${previousValue}`} className={cn('inline-flex cursor-help items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold', up ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700')}><Icon className="h-3.5 w-3.5" />{Math.abs(value).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} {unit}</span>;
 }
 
+type ClientMetricSortKey = 'revenue' | 'conversionRate' | 'visits';
+type ClientMetricSort = { key: ClientMetricSortKey; direction: 'asc' | 'desc' };
+
+const clientMetricValue = (data: Pick<ClientCommerceMetricsResponse, 'comparison'>, key: ClientMetricSortKey) => {
+  if (key === 'conversionRate') return data.comparison.variation.conversionRate;
+  if (key === 'visits') return data.comparison.variation.visits;
+  return data.comparison.variation.revenue;
+};
+
 function ClientMetricsDashboard() {
+  const [sorts, setSorts] = useState<ClientMetricSort[]>([]);
   const query = useQuery<ClientCommerceMetricsListResponse>({
     queryKey: ['client-commerce-metrics'],
     queryFn: () => apiGet('/api/clickup/client-commerce-metrics'),
     staleTime: 60 * 60_000,
     gcTime: 24 * 60 * 60_000,
   });
+  const clients = query.data?.clients || [];
+  const sortedClients = useMemo(() => [...clients].sort((left, right) => {
+    for (const sort of sorts) {
+      const leftValue = clientMetricValue(left, sort.key);
+      const rightValue = clientMetricValue(right, sort.key);
+      if (leftValue !== rightValue) return (leftValue - rightValue) * (sort.direction === 'asc' ? 1 : -1);
+    }
+    return String(left.client.name || '').localeCompare(String(right.client.name || ''), 'pt-BR');
+  }), [clients, sorts]);
+  const toggleSort = (key: ClientMetricSortKey) => setSorts(current => {
+    const existing = current.find(sort => sort.key === key);
+    const otherSorts = current.filter(sort => sort.key !== key);
+    if (!existing) return [{ key, direction: 'asc' }, ...otherSorts];
+    if (existing.direction === 'asc') return [{ key, direction: 'desc' }, ...otherSorts];
+    return current.filter(sort => sort.key !== key);
+  });
+  const sortableHeader = (label: string, key: ClientMetricSortKey) => {
+    const index = sorts.findIndex(sort => sort.key === key);
+    const active = index >= 0 ? sorts[index] : null;
+    return <button type="button" onClick={() => toggleSort(key)} className={cn('inline-flex items-center gap-1.5 rounded px-1 py-1 transition-colors hover:bg-slate-100 hover:text-slate-700', active && 'text-slate-900')} title={`${label}: 1º clique maior queda percentual, 2º maior alta percentual, 3º normal`}>
+      {label}{active && <span className="text-[10px] font-bold">{active.direction === 'asc' ? '↑' : '↓'}{sorts.length > 1 ? index + 1 : ''}</span>}
+    </button>;
+  };
   if (query.isLoading) return <div className="flex min-h-[360px] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-blue-600" /></div>;
   if (query.isError) return <Card className="border-red-200 bg-red-50"><CardContent className="p-5 text-sm text-red-700">{(query.error as Error).message}</CardContent></Card>;
-  const clients = query.data?.clients || [];
   if (!clients.length) return <Card className="border-slate-200 shadow-sm"><CardContent className="p-10 text-center text-sm text-slate-500">Nenhum cliente possui métricas coletadas.</CardContent></Card>;
   const period = clients[0].comparison;
   return <div>
     <Card className="border-slate-200 shadow-sm"><CardHeader className="gap-2 sm:flex-row sm:items-center sm:justify-between"><CardTitle className="text-base">Desempenho dos clientes</CardTitle><p className="text-xs text-slate-500">Comparando {formatDate(period.currentPeriod.from)}–{formatDate(period.currentPeriod.to)} com {formatDate(period.previousPeriod.from)}–{formatDate(period.previousPeriod.to)}</p></CardHeader><CardContent className="overflow-x-auto">
-      <table className="w-full min-w-[720px] text-left text-sm"><thead className="border-b text-xs uppercase tracking-wide text-slate-400"><tr><th className="pb-3">Cliente</th><th className="pb-3">Faturamento</th><th className="pb-3">Conversão</th><th className="pb-3">Visitas</th></tr></thead><tbody>{clients.map(data => {
+      <table className="w-full min-w-[720px] text-left text-sm"><thead className="border-b text-xs uppercase tracking-wide text-slate-400"><tr><th className="pb-3">Cliente</th><th className="pb-3">{sortableHeader('Faturamento', 'revenue')}</th><th className="pb-3">{sortableHeader('Conversão', 'conversionRate')}</th><th className="pb-3">{sortableHeader('Visitas', 'visits')}</th></tr></thead><tbody>{sortedClients.map(data => {
         const current = data.comparison.current;
         return <tr key={data.client.ownerId} className="border-b last:border-0">
-          <td className="py-4"><p className="font-semibold text-slate-950">{data.client.name}</p><p className="text-xs text-slate-400">ML {data.client.mlUserId}</p></td>
-          <td className="py-4"><div className="flex items-center gap-2"><strong className="text-slate-950">{current.revenue.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</strong><ComparisonIndicator value={data.comparison.variation.revenue} /></div></td>
-          <td className="py-4"><div className="flex items-center gap-2"><strong className="text-slate-950">{current.conversionRate.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%</strong><ComparisonIndicator value={data.comparison.variation.conversionRate} /></div></td>
-          <td className="py-4"><div className="flex items-center gap-2"><strong className="text-slate-950">{current.visits.toLocaleString('pt-BR')}</strong><ComparisonIndicator value={data.comparison.variation.visits} /></div></td>
+          <td className="py-4"><p className="font-semibold text-slate-950">{data.client.name || 'Cliente sem nome'}</p><p className="text-xs text-slate-400">ML {data.client.mlUserId}</p></td>
+          <td className="py-4"><div className="flex items-center gap-2"><strong className="text-slate-950">{current.revenue.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</strong><ComparisonIndicator value={data.comparison.variation.revenue} previousValue={data.comparison.previous.revenue.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} /></div></td>
+          <td className="py-4"><div className="flex items-center gap-2"><strong className="text-slate-950">{current.conversionRate.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%</strong><ComparisonIndicator value={data.comparison.variation.conversionRate} previousValue={`${data.comparison.previous.conversionRate.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%`} /></div></td>
+          <td className="py-4"><div className="flex items-center gap-2"><strong className="text-slate-950">{current.visits.toLocaleString('pt-BR')}</strong><ComparisonIndicator value={data.comparison.variation.visits} previousValue={data.comparison.previous.visits.toLocaleString('pt-BR')} /></div></td>
         </tr>;
       })}</tbody></table>
     </CardContent></Card>

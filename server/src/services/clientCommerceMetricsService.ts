@@ -1,7 +1,7 @@
 import { supabase } from '../config/supabase';
 
 type DailyRow = { metric_date: string; total_revenue: number | string; visits: number | string; orders: number | string };
-type CommerceAccount = { owner_id: string; ml_user_id: string; client_name: string; plano: string | null };
+type CommerceAccount = { owner_id: string; ml_user_id: string; client_name: string | null; plano: string | null };
 
 const sum = (rows: DailyRow[]) => {
     const revenue = rows.reduce((total, row) => total + Number(row.total_revenue || 0), 0);
@@ -27,7 +27,7 @@ const buildDashboard = (account: CommerceAccount, sourceRows: DailyRow[]) => {
     const current = sum(rows.filter(row => row.metric_date >= currentFrom && row.metric_date <= lastDate));
     const previous = sum(rows.filter(row => row.metric_date >= previousFrom && row.metric_date <= previousTo));
     return {
-        client: { ownerId: account.owner_id, mlUserId: account.ml_user_id, name: account.client_name },
+        client: { ownerId: account.owner_id, mlUserId: account.ml_user_id, name: String(account.client_name || '').trim() || 'Cliente sem nome' },
         coverage: { from: rows[0].metric_date, to: lastDate, days: rows.length },
         comparison: {
             currentPeriod: { from: currentFrom, to: lastDate }, previousPeriod: { from: previousFrom, to: previousTo }, current, previous,
@@ -87,7 +87,7 @@ export class ClientCommerceMetricsService {
         }
         const clients = [...uniqueAccounts.values()].map(account => buildDashboard(account, rowsByOwner.get(account.owner_id) || []))
             .filter((dashboard): dashboard is NonNullable<typeof dashboard> => Boolean(dashboard))
-            .sort((a, b) => a.client.name.localeCompare(b.client.name, 'pt-BR'));
+            .sort((a, b) => String(a.client.name || '').localeCompare(String(b.client.name || ''), 'pt-BR'));
         return {
             clients: clients.map(({ client, coverage, comparison }) => ({ client, coverage, comparison })),
         };
