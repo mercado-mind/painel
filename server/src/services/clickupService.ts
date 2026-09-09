@@ -25,6 +25,7 @@ export interface ClickUpTasksPage {
 }
 
 export class ClickUpService {
+    private static membersCache: { expiresAt: number; members: any[] } | null = null;
     private static getHeaders() {
         const apiKey = process.env.CHAVE_CLICKUP?.replace(/['"\r\n]+/g, '').trim();
         if (!apiKey) {
@@ -136,6 +137,7 @@ export class ClickUpService {
             parent: task.parent ?? null,
             url: task.url ?? null,
             assignees: (task.assignees || []).map((assignee: any) => ({
+                id: assignee.id ? String(assignee.id) : null,
                 username: assignee.username,
                 email: assignee.email,
             })),
@@ -311,6 +313,27 @@ export class ClickUpService {
         }
 
         return allTasks.sort((a: any, b: any) => Number(b.date_done || 0) - Number(a.date_done || 0));
+    }
+
+    static async getWorkspaceMembers(): Promise<Array<{ id: string; username: string; email: string | null; profilePicture: string | null }>> {
+        if (this.membersCache && this.membersCache.expiresAt > Date.now()) return this.membersCache.members;
+        const response = await this.requestWithRetry(() => axios.get(
+            "https://api.clickup.com/api/v2/team",
+            { headers: this.getHeaders() },
+        ));
+        const members = (response.data?.teams || []).flatMap((team: any) => team.members || []).map((member: any) => ({
+            id: String(member.user?.id || ""),
+            username: String(member.user?.username || member.user?.email || "Sem nome"),
+            email: member.user?.email || null,
+            profilePicture: member.user?.profilePicture || null,
+        })).filter((member: any) => member.id);
+        const unique: Array<{ id: string; username: string; email: string | null; profilePicture: string | null }> = [
+            ...new Map<string, { id: string; username: string; email: string | null; profilePicture: string | null }>(
+                members.map((member: any) => [member.id, member]),
+            ).values(),
+        ];
+        this.membersCache = { members: unique, expiresAt: Date.now() + 60 * 60_000 };
+        return unique;
     }
 
     static buildCompletedReportTasks(

@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "react-router-dom";
 import {
   AlertTriangle,
@@ -24,10 +24,14 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { apiGet } from "@/lib/api";
+import { apiGet, apiPut } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
+import { useClickUpEvents } from "@/hooks/useClickUpEvents";
+import { useToast } from "@/hooks/use-toast";
 
 interface AttentionTask {
   taskId: string;
@@ -50,6 +54,17 @@ interface OperationalSummary {
     dueToday: AttentionTask[];
     open: AttentionTask[];
   };
+}
+
+interface ClickUpMember {
+  id: string;
+  username: string;
+  email: string | null;
+}
+
+interface AssignmentSettingsResponse {
+  members: ClickUpMember[];
+  assignments: Record<string, string[]>;
 }
 
 const PIE_COLORS = ["#16a34a", "#2563eb", "#dc2626"];
@@ -126,20 +141,31 @@ function AttentionList({ title, tasks, emptyMessage, accent, count }: {
 }
 
 function InternalTasksDashboard() {
+  const queryClient = useQueryClient();
+  const { events: clickUpEvents } = useClickUpEvents();
   const initialDates = useMemo(() => {
     const now = new Date();
     return { from: toInputDate(new Date(now.getFullYear(), now.getMonth(), 1)), to: toInputDate(now) };
   }, []);
   const [fromDate, setFromDate] = useState(initialDates.from);
   const [toDate, setToDate] = useState(initialDates.to);
+  const [assigneeId, setAssigneeId] = useState("");
   const validPeriod = Boolean(fromDate && toDate && fromDate <= toDate);
 
+  const membersQuery = useQuery<AssignmentSettingsResponse>({
+    queryKey: ["clickup-assignment-settings"],
+    queryFn: () => apiGet("/api/clickup/assignment-settings"),
+    staleTime: 60 * 60_000,
+    gcTime: 24 * 60 * 60_000,
+  });
+
   const query = useQuery<OperationalSummary>({
-    queryKey: ["operational-control", "v3", fromDate, toDate],
+    queryKey: ["operational-control", "v4", fromDate, toDate, assigneeId],
     queryFn: async () => {
       const response = await apiGet("/api/clickup/operational-summary", {
         from: String(localTimestamp(fromDate)),
         to: String(localTimestamp(toDate, true)),
+        ...(assigneeId ? { assignee_id: assigneeId } : {}),
         details: "v2",
       }) as OperationalSummary;
       if (response.responseVersion !== 2 || !response.attentionTasks) {
@@ -148,8 +174,15 @@ function InternalTasksDashboard() {
       return response;
     },
     enabled: validPeriod,
-    staleTime: 60_000,
+    staleTime: Infinity,
+    gcTime: 24 * 60 * 60_000,
   });
+
+  const latestClickUpEvent = clickUpEvents[0]?.timestamp;
+  useEffect(() => {
+    if (!latestClickUpEvent) return;
+    void queryClient.invalidateQueries({ queryKey: ["operational-control"] });
+  }, [latestClickUpEvent, queryClient]);
 
   const data = query.data;
   const attentionTasks = data?.attentionTasks ?? { overdue: [], dueToday: [], open: [] };
@@ -161,7 +194,14 @@ function InternalTasksDashboard() {
             <p className="text-sm font-semibold text-slate-900">Período da análise</p>
             <p className="mt-1 text-xs text-slate-500">Rankings e conclusões respeitam o intervalo selecionado.</p>
           </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <label className="space-y-1 text-xs font-medium text-slate-500">
+              Colaborador
+              <select className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground" value={assigneeId} onChange={(event) => setAssigneeId(event.target.value)}>
+                <option value="">Todos os colaboradores</option>
+                {(membersQuery.data?.members || []).map((member) => <option key={member.id} value={member.id}>{member.username}</option>)}
+              </select>
+            </label>
             <label className="space-y-1 text-xs font-medium text-slate-500">
               Data inicial
               <Input type="date" value={fromDate} max={toDate} onChange={(event) => setFromDate(event.target.value)} />
@@ -275,36 +315,62 @@ function InternalTasksDashboard() {
 }
 
 interface ClientAnalysisResponse {
-  totals: { near: number; reached: number };
+  totals: { normal: number; near: number; projected: number; reached: number; unconfigured: number };
   clients: Array<{
     ownerId: string;
     clientName: string;
-    cycle: { from: number; to: number };
-    ads: { delivered: number; limit: number };
-    research: { delivered: number; limit: number };
+    cycle: { from: number; to: number } | null;
+    ads: { delivered: number; pending: number; projected: number; limit: number };
+    research: { delivered: number; pending: number; projected: number; limit: number };
     utilization: number;
-    status: "near" | "reached";
+    status: "normal" | "near" | "projected" | "reached" | "unconfigured";
   }>;
 }
 
-function UsageBar({ delivered, limit }: { delivered: number; limit: number }) {
-  const percentage = limit > 0 ? Math.round((delivered / limit) * 100) : 0;
+function UsageBar({ delivered, pending, projected, limit }: { delivered: number; pending: number; projected: number; limit: number }) {
+  const deliveredPercentage = limit > 0 ? (delivered / limit) * 100 : 0;
+  const pendingPercentage = limit > 0 ? (pending / limit) * 100 : 0;
+  const deliveredWidth = Math.min(100, deliveredPercentage);
+  const pendingWidth = Math.min(Math.max(0, 100 - deliveredWidth), pendingPercentage);
+  const projectionPercentage = limit > 0 ? Math.round((projected / limit) * 100) : 0;
   return (
     <div className="min-w-[180px]">
-      <div className="mb-1 flex justify-between text-xs"><span>{delivered} / {limit}</span><span className="font-semibold">{percentage}%</span></div>
-      <div className="h-2 overflow-hidden rounded-full bg-slate-100">
-        <div className={cn("h-full rounded-full", percentage >= 100 ? "bg-red-500" : "bg-amber-500")} style={{ width: `${Math.min(100, percentage)}%` }} />
+      <div className="mb-1 flex justify-between text-xs">
+        <span><strong className="text-emerald-700">{delivered}</strong> + <strong className="text-amber-600">{pending}</strong> / {limit}</span>
+        <span className="font-semibold">{limit > 0 ? `${projectionPercentage}%` : "Sem meta"}</span>
       </div>
+      <div className="flex h-2 overflow-hidden rounded-full bg-slate-100">
+        <div className="h-full bg-emerald-500" style={{ width: `${deliveredWidth}%` }} />
+        <div className="h-full bg-amber-400" style={{ width: `${pendingWidth}%` }} />
+      </div>
+      <p className="mt-1 text-[11px] text-slate-400">Projeção: {projected.toLocaleString("pt-BR")}</p>
     </div>
   );
 }
 
+const CLIENT_STATUS = {
+  normal: { label: "Dentro do limite", className: "bg-emerald-50 text-emerald-700" },
+  near: { label: "Próximo do limite", className: "bg-amber-50 text-amber-700" },
+  projected: { label: "Projeção no limite", className: "bg-orange-50 text-orange-700" },
+  reached: { label: "Limite entregue", className: "bg-red-50 text-red-600" },
+  unconfigured: { label: "Não configurado", className: "bg-slate-100 text-slate-600" },
+} as const;
+
 function ClientAnalysisDashboard() {
+  const queryClient = useQueryClient();
+  const { events: clickUpEvents } = useClickUpEvents();
   const query = useQuery<ClientAnalysisResponse>({
-    queryKey: ["operational-client-analysis", "v1"],
+    queryKey: ["operational-client-analysis", "v2"],
     queryFn: () => apiGet("/api/clickup/operational-client-analysis"),
-    staleTime: 60_000,
+    staleTime: Infinity,
+    gcTime: 24 * 60 * 60_000,
   });
+
+  const latestClickUpEvent = clickUpEvents[0]?.timestamp;
+  useEffect(() => {
+    if (!latestClickUpEvent) return;
+    void queryClient.invalidateQueries({ queryKey: ["operational-client-analysis"] });
+  }, [latestClickUpEvent, queryClient]);
 
   if (query.isLoading) return <div className="flex min-h-[360px] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-blue-600" /></div>;
   if (query.isError) return <Card className="border-red-200 bg-red-50"><CardContent className="p-5 text-sm text-red-700">{(query.error as Error).message}</CardContent></Card>;
@@ -313,14 +379,21 @@ function ClientAnalysisDashboard() {
 
   return (
     <div className="space-y-5">
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+        <MetricCard title="Dentro do limite" value={data.totals.normal} subtitle="Projeção abaixo de 80%" icon={CheckCircle2} tone="bg-emerald-50 text-emerald-600" />
         <MetricCard title="Próximos do limite" value={data.totals.near} subtitle="Clientes com 80% ou mais" icon={AlertTriangle} tone="bg-amber-50 text-amber-600" />
-        <MetricCard title="Limite atingido" value={data.totals.reached} subtitle="Clientes com 100% ou mais" icon={CheckCircle2} tone="bg-red-50 text-red-600" />
+        <MetricCard title="Projeção no limite" value={data.totals.projected} subtitle="Abertas + concluídas atingem a meta" icon={Clock3} tone="bg-orange-50 text-orange-600" />
+        <MetricCard title="Limite entregue" value={data.totals.reached} subtitle="Concluídas atingiram a meta" icon={AlertTriangle} tone="bg-red-50 text-red-600" />
+        <MetricCard title="Não configurados" value={data.totals.unconfigured} subtitle="Sem ciclo ou listas vinculadas" icon={Users} tone="bg-slate-100 text-slate-600" />
       </div>
       <Card className="border-slate-200 shadow-sm">
         <CardHeader>
-          <CardTitle className="text-base">Clientes próximos ou acima das entregas mensais</CardTitle>
+          <CardTitle className="text-base">Situação de todos os clientes</CardTitle>
           <p className="text-xs text-slate-500">A contabilização usa a data de vencimento das tarefas dentro do ciclo mensal de cada contrato.</p>
+          <div className="flex flex-wrap gap-4 pt-2 text-xs text-slate-500">
+            <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />Tarefas concluídas</span>
+            <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-amber-400" />Tarefas ainda em aberto</span>
+          </div>
         </CardHeader>
         <CardContent>
           {data.clients.length ? (
@@ -333,18 +406,97 @@ function ClientAnalysisDashboard() {
                   {data.clients.map((client) => (
                     <tr key={client.ownerId}>
                       <td className="py-4 font-semibold text-slate-900">{client.clientName}</td>
-                      <td className="py-4 text-slate-500">{new Date(client.cycle.from).toLocaleDateString("pt-BR")} — {new Date(client.cycle.to).toLocaleDateString("pt-BR")}</td>
+                      <td className="py-4 text-slate-500">{client.cycle ? <>{new Date(client.cycle.from).toLocaleDateString("pt-BR")} — {new Date(client.cycle.to).toLocaleDateString("pt-BR")}</> : "Não configurado"}</td>
                       <td className="py-4 pr-5"><UsageBar {...client.ads} /></td>
                       <td className="py-4 pr-5"><UsageBar {...client.research} /></td>
-                      <td className="py-4 text-right"><span className={cn("rounded-full px-3 py-1 text-xs font-bold", client.status === "reached" ? "bg-red-50 text-red-600" : "bg-amber-50 text-amber-700")}>{client.status === "reached" ? "Limite atingido" : "Próximo do limite"}</span></td>
+                      <td className="py-4 text-right"><span className={cn("rounded-full px-3 py-1 text-xs font-bold", CLIENT_STATUS[client.status].className)}>{CLIENT_STATUS[client.status].label}</span></td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-          ) : <div className="py-16 text-center text-sm text-slate-400">Nenhum cliente está próximo dos limites neste ciclo.</div>}
+          ) : <div className="py-16 text-center text-sm text-slate-400">Nenhum cliente ativo encontrado.</div>}
         </CardContent>
       </Card>
+    </div>
+  );
+}
+
+const ASSIGNMENT_LABELS: Array<{ key: string; title: string; description: string }> = [
+  { key: "ad_parent", title: "Demanda anúncio — tarefa pai", description: "Responsáveis que acompanham a entrega completa." },
+  { key: "ad_image", title: "Demanda anúncio — criação de imagem", description: "Responsáveis pela primeira subtarefa." },
+  { key: "ad_creation", title: "Demanda anúncio — criação do anúncio", description: "Responsáveis pela segunda subtarefa." },
+  { key: "general", title: "Demandas gerais", description: "Responsáveis padrão para novas demandas gerais." },
+  { key: "market_research", title: "Pesquisa de mercado", description: "Responsáveis padrão para novas pesquisas." },
+];
+
+function OperationalSettings() {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const [assignments, setAssignments] = useState<Record<string, string[]>>({});
+  const [saving, setSaving] = useState(false);
+  const query = useQuery<AssignmentSettingsResponse>({
+    queryKey: ["clickup-assignment-settings"],
+    queryFn: () => apiGet("/api/clickup/assignment-settings"),
+    staleTime: 60 * 60_000,
+    gcTime: 24 * 60 * 60_000,
+  });
+
+  useEffect(() => {
+    if (query.data?.assignments) setAssignments(query.data.assignments);
+  }, [query.data]);
+
+  const toggleMember = (key: string, memberId: string) => {
+    setAssignments((current) => {
+      const selected = current[key] || [];
+      return { ...current, [key]: selected.includes(memberId) ? selected.filter((id) => id !== memberId) : [...selected, memberId] };
+    });
+  };
+
+  const save = async () => {
+    try {
+      setSaving(true);
+      const result = await apiPut("/api/clickup/assignment-settings", { assignments }) as AssignmentSettingsResponse;
+      setAssignments(result.assignments);
+      queryClient.setQueryData(["clickup-assignment-settings"], result);
+      toast({ title: "Responsáveis atualizados", description: "As próximas tarefas já usarão esta configuração." });
+    } catch (error: any) {
+      toast({ title: "Erro ao salvar", description: error.message, variant: "destructive" });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (query.isLoading) return <div className="flex min-h-[360px] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-blue-600" /></div>;
+  if (query.isError) return <Card className="border-red-200 bg-red-50"><CardContent className="p-5 text-sm text-red-700">{(query.error as Error).message}</CardContent></Card>;
+
+  return (
+    <div className="space-y-5">
+      <Card className="border-slate-200 shadow-sm">
+        <CardHeader>
+          <CardTitle className="text-base">Responsáveis pelas tarefas criadas no painel</CardTitle>
+          <p className="text-xs text-slate-500">As mudanças afetam somente novas tarefas. Tarefas existentes não serão reatribuídas.</p>
+        </CardHeader>
+      </Card>
+      <div className="grid gap-4 xl:grid-cols-2">
+        {ASSIGNMENT_LABELS.map((item) => (
+          <Card key={item.key} className="border-slate-200 shadow-sm">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-sm">{item.title}</CardTitle>
+              <p className="text-xs text-slate-500">{item.description}</p>
+            </CardHeader>
+            <CardContent className="grid gap-2 sm:grid-cols-2">
+              {(query.data?.members || []).map((member) => (
+                <label key={member.id} className="flex cursor-pointer items-center gap-3 rounded-lg border border-slate-200 p-3 text-sm hover:bg-slate-50">
+                  <Checkbox checked={(assignments[item.key] || []).includes(member.id)} onCheckedChange={() => toggleMember(item.key, member.id)} />
+                  <span className="min-w-0"><span className="block truncate font-medium text-slate-900">{member.username}</span>{member.email && <span className="block truncate text-xs text-slate-400">{member.email}</span>}</span>
+                </label>
+              ))}
+            </CardContent>
+          </Card>
+        ))}
+      </div>
+      <div className="flex justify-end"><Button onClick={save} disabled={saving}>{saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Salvar responsáveis</Button></div>
     </div>
   );
 }
@@ -352,13 +504,14 @@ function ClientAnalysisDashboard() {
 export default function OperationalControl() {
   const location = useLocation();
   const isAnalysis = location.pathname.endsWith("/analise-cliente");
+  const isSettings = location.pathname.endsWith("/configuracoes");
   return (
     <div className="flex min-h-screen w-full flex-col bg-slate-50">
       <header className="sticky top-0 z-10 flex h-16 items-center border-b bg-white px-6">
-        <h1 className="text-lg font-bold text-slate-900">{isAnalysis ? "Análise do cliente" : "Tarefas internas"}</h1>
+        <h1 className="text-lg font-bold text-slate-900">{isSettings ? "Configurações" : isAnalysis ? "Análise do cliente" : "Tarefas internas"}</h1>
       </header>
       <div className="mx-auto w-full max-w-[1500px] space-y-6 p-4 sm:p-6 lg:p-8">
-        {isAnalysis ? <ClientAnalysisDashboard /> : <InternalTasksDashboard />}
+        {isSettings ? <OperationalSettings /> : isAnalysis ? <ClientAnalysisDashboard /> : <InternalTasksDashboard />}
       </div>
     </div>
   );

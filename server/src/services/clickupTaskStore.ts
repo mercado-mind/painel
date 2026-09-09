@@ -10,6 +10,23 @@ function isMarketResearch(task: ClickUpTask): boolean {
     ) === true;
 }
 
+const CLOSED_STATUSES = new Set(["complete", "completed", "closed", "concluido", "concluÃ­do"]);
+
+function normalizeText(value: unknown): string {
+    return String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+}
+
+function taskIsCompleted(task: ClickUpTask): boolean {
+    return Boolean(task.date_done) || task.status?.type === "closed" || CLOSED_STATUSES.has(String(task.status?.status || "").toLowerCase());
+}
+
+function taskResearchQuantity(task: ClickUpTask): number {
+    if (!isMarketResearch(task)) return 0;
+    const field = task.custom_fields?.find((item: any) => item.name === "Qntd de produto");
+    const value = Number.parseInt(String(field?.value ?? "0"), 10);
+    return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
 function toRow(task: ClickUpTask) {
     return {
         task_id: String(task.id),
@@ -24,6 +41,10 @@ function toRow(task: ClickUpTask) {
         date_done: task.date_done ? Number(task.date_done) : null,
         due_date: task.due_date ? Number(task.due_date) : null,
         is_market_research: isMarketResearch(task),
+        ads_quantity: !task.parent && normalizeText(task.list?.name) === "demanda anuncio" ? 3 : 0,
+        research_quantity: !task.parent ? taskResearchQuantity(task) : 0,
+        is_completed: taskIsCompleted(task),
+        assignee_ids: (task.assignees || []).map((assignee: any) => String(assignee.id)).filter(Boolean),
         task_data: task,
         clickup_updated_at: task.date_updated ? Number(task.date_updated) : null,
         synced_at: new Date().toISOString(),

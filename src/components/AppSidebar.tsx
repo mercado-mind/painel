@@ -68,6 +68,7 @@ const allItems = [
     children: [
       { title: "Tarefas internas", url: "/controle-operacional/tarefas-internas", value: "internal_tasks" },
       { title: "Análise do cliente", url: "/controle-operacional/analise-cliente", value: "client_analysis" },
+      { title: "Configurações", url: "/controle-operacional/configuracoes", value: "operational_settings" },
     ],
   },
 
@@ -167,7 +168,7 @@ export function AppSidebar() {
       )}
       collapsible="icon"
     >
-      <SidebarHeader className={cn("border-none pt-6 px-4")}>
+      <SidebarHeader className={cn("border-none px-4 pt-4")}>
         <div className="flex items-center justify-between">
           <div className={cn(
             "flex items-center gap-3 transition-all duration-300 overflow-hidden",
@@ -192,7 +193,7 @@ export function AppSidebar() {
         </div>
 
         {!isCollapsed && activeRole && activeRole !== "admin" && (
-          <div className="mt-6">
+          <div className="mt-4">
             <p className="text-[10px] font-bold text-blue-500 uppercase tracking-widest px-1 mb-2">Conta Ativa</p>
             <div className="bg-white/5 rounded-xl p-1 border border-white/10">
               <AccountSwitcher
@@ -205,10 +206,10 @@ export function AppSidebar() {
         )}
       </SidebarHeader>
 
-      <SidebarContent className="border-none pt-4">
+      <SidebarContent className="border-none pt-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <SidebarGroup>
           <SidebarGroupContent>
-            <SidebarMenu className="gap-1.5">
+            <SidebarMenu className="gap-1">
               {items.map((item) => {
                 const active = isActive(item.value);
                 if (item.value === "operational_control") {
@@ -221,7 +222,7 @@ export function AppSidebar() {
                           else setOperationalOpen((open) => !open);
                         }}
                         className={cn(
-                          "flex items-center gap-3 px-3 py-5 rounded-xl transition-all duration-200",
+                          "flex items-center gap-3 rounded-xl px-3 py-4 transition-all duration-200",
                           active ? "bg-white text-primary shadow-lg hover:bg-white hover:text-primary" : "text-slate-300 hover:bg-white/5 hover:text-white"
                         )}
                       >
@@ -236,7 +237,7 @@ export function AppSidebar() {
                               key={child.value}
                               to={child.url}
                               className={({ isActive: childActive }) => cn(
-                                "block rounded-lg px-3 py-2 text-xs font-semibold transition-colors",
+                                "block rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors",
                                 childActive ? "bg-white/10 text-white" : "text-slate-400 hover:bg-white/5 hover:text-white"
                               )}
                             >
@@ -254,7 +255,7 @@ export function AppSidebar() {
                       asChild
                       isActive={active}
                       className={cn(
-                        "flex items-center gap-3 px-3 py-5 rounded-xl transition-all duration-200",
+                        "flex items-center gap-3 rounded-xl px-3 py-4 transition-all duration-200",
                         active
                           ? "bg-white text-primary shadow-lg hover:bg-white hover:text-primary"
                           : "text-slate-300 hover:bg-white/5 hover:text-white"
@@ -277,12 +278,12 @@ export function AppSidebar() {
         </SidebarGroup>
       </SidebarContent>
 
-      <SidebarFooter className="border-none p-4">
+      <SidebarFooter className="border-none px-4 py-3">
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton
               onClick={signOut}
-              className="flex items-center gap-3 px-3 py-5 rounded-xl text-slate-300 hover:bg-red-500/10 hover:text-red-400 transition-all duration-200"
+              className="flex items-center gap-3 rounded-xl px-3 py-4 text-slate-300 transition-all duration-200 hover:bg-red-500/10 hover:text-red-400"
             >
               <LogOut className="h-5 w-5" />
               {!isCollapsed && (

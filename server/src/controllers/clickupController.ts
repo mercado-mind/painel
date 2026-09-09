@@ -8,6 +8,7 @@ import { supabase } from "../config/supabase";
 import { getMonthlyContractCycle } from "../utils/contractCycle";
 import { ClickUpWebhookJobService } from "../services/clickupWebhookJobService";
 import { OperationalControlService } from "../services/operationalControlService";
+import { ClickUpAssignmentSettingsService } from "../services/clickupAssignmentSettingsService";
 
 export class ClickUpController {
     async getOperationalSummary(req: AuthenticatedRequest, res: Response) {
@@ -23,7 +24,8 @@ export class ClickUpController {
                 return res.status(400).json({ error: "Período inválido. Selecione no máximo 366 dias." });
             }
 
-            const summary = await OperationalControlService.summary({ from, to });
+            const assigneeId = req.query.assignee_id ? String(req.query.assignee_id) : undefined;
+            const summary = await OperationalControlService.summary({ from, to, assigneeId });
             return res.json(summary);
         } catch (error: any) {
             console.error("[OperationalControl] Erro ao gerar resumo:", error);
@@ -40,6 +42,26 @@ export class ClickUpController {
         } catch (error: any) {
             console.error("[OperationalControl] Erro ao analisar clientes:", error);
             return res.status(500).json({ error: error.message || "Erro ao analisar limites dos clientes" });
+        }
+    }
+
+    async getAssignmentSettings(req: AuthenticatedRequest, res: Response) {
+        try {
+            if (req.user?.role !== "funcionario") return res.status(403).json({ error: "Acesso exclusivo para funcionários" });
+            return res.json(await ClickUpAssignmentSettingsService.getConfiguration());
+        } catch (error: any) {
+            console.error("[ClickUpSettings] Erro ao carregar configurações:", error);
+            return res.status(500).json({ error: error.message || "Erro ao carregar responsáveis" });
+        }
+    }
+
+    async updateAssignmentSettings(req: AuthenticatedRequest, res: Response) {
+        try {
+            if (req.user?.role !== "funcionario") return res.status(403).json({ error: "Acesso exclusivo para funcionários" });
+            return res.json(await ClickUpAssignmentSettingsService.save(req.body?.assignments || {}, req.user!.id));
+        } catch (error: any) {
+            console.error("[ClickUpSettings] Erro ao salvar configurações:", error);
+            return res.status(400).json({ error: error.message || "Erro ao salvar responsáveis" });
         }
     }
 
@@ -354,6 +376,7 @@ export class ClickUpController {
         try {
             const files = (req.files as any) || []; // Type assertion for Multer files
             const body = req.body;
+            const assignments = await ClickUpAssignmentSettingsService.getAssignments();
 
             const {
                 listId,
@@ -429,7 +452,7 @@ export class ClickUpController {
             const taskPayload: any = {
                 name: `${clientPrefix}${name}`,
                 description: description || "",
-                assignees: [106048501, 106049124], // Responsáveis na tarefa pai para visibilidade
+                assignees: ClickUpAssignmentSettingsService.asNumbers(assignments, "ad_parent"),
                 due_date: due5Days
             };
 
@@ -447,7 +470,7 @@ export class ClickUpController {
                 name: "Criação de imagem",
                 parent: parentTaskId,
                 due_date: due3Days,
-                assignees: [106048501, 106049124]
+                assignees: ClickUpAssignmentSettingsService.asNumbers(assignments, "ad_image")
             }, []);
 
             // Subtarefa 2: Anúncio (5 dias)
@@ -455,7 +478,7 @@ export class ClickUpController {
                 name: "Criação de anúncio",
                 parent: parentTaskId,
                 due_date: due5Days,
-                assignees: [106049124]
+                assignees: ClickUpAssignmentSettingsService.asNumbers(assignments, "ad_creation")
             }, []);
 
             return res.json(result);
@@ -471,6 +494,7 @@ export class ClickUpController {
             
             const files = (req.files as any) || [];
             const { listId, name, description, owner_id } = req.body;
+            const assignments = await ClickUpAssignmentSettingsService.getAssignments();
             
 
             if (!listId || !name) {
@@ -508,7 +532,7 @@ export class ClickUpController {
             const taskPayload: any = {
                 name: `${clientPrefix}${name}`,
                 description: description || "",
-                assignees: [106049124], // Responsável fixo solicitado
+                assignees: ClickUpAssignmentSettingsService.asNumbers(assignments, "general"),
                 due_date: dueTimestamp,
                 // Sem tags conforme solicitado
             };
@@ -527,6 +551,7 @@ export class ClickUpController {
         try {
             const files = (req.files as any) || [];
             const body = req.body;
+            const assignments = await ClickUpAssignmentSettingsService.getAssignments();
 
             const {
                 listId,
@@ -583,7 +608,7 @@ export class ClickUpController {
                 name: `${clientPrefix}${name}`,
                 description: description || "",
                 due_date: dueTimestamp,
-                assignees: [106049124], // Novo ID para pesquisa de mercado (106049124)
+                assignees: ClickUpAssignmentSettingsService.asNumbers(assignments, "market_research"),
                 tags: ["pesquisa de mercado"],
             };
 
