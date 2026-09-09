@@ -22,6 +22,7 @@ router.post("/tasks-summary", (req, res) => controller.getTasksSummary(req as Au
 router.post("/report-tasks", (req, res) => controller.getReportTasks(req as AuthenticatedRequest, res));
 router.get("/operational-summary", (req, res) => controller.getOperationalSummary(req as AuthenticatedRequest, res));
 router.get("/operational-client-analysis", (req, res) => controller.getOperationalClientAnalysis(req as AuthenticatedRequest, res));
+router.get("/client-commerce-metrics", (req, res) => controller.getClientCommerceMetrics(req as AuthenticatedRequest, res));
 router.get("/assignment-settings", (req, res) => controller.getAssignmentSettings(req as AuthenticatedRequest, res));
 router.put("/assignment-settings", (req, res) => controller.updateAssignmentSettings(req as AuthenticatedRequest, res));
 

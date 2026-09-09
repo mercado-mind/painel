@@ -9,8 +9,22 @@ import { getMonthlyContractCycle } from "../utils/contractCycle";
 import { ClickUpWebhookJobService } from "../services/clickupWebhookJobService";
 import { OperationalControlService } from "../services/operationalControlService";
 import { ClickUpAssignmentSettingsService } from "../services/clickupAssignmentSettingsService";
+import { ClientCommerceMetricsService } from "../services/clientCommerceMetricsService";
 
 export class ClickUpController {
+    async getClientCommerceMetrics(req: AuthenticatedRequest, res: Response) {
+        try {
+            if (req.user?.role !== "funcionario") return res.status(403).json({ error: "Acesso exclusivo para funcionários" });
+            const mlUserId = String(req.query.ml_user_id || '').trim();
+            return res.json(mlUserId
+                ? await ClientCommerceMetricsService.dashboard(mlUserId)
+                : await ClientCommerceMetricsService.dashboards());
+        } catch (error: any) {
+            console.error('[OperationalControl] Erro ao carregar métricas comerciais:', error);
+            return res.status(error.status || 500).json({ error: error.message || 'Erro ao carregar métricas do cliente' });
+        }
+    }
+
     async getOperationalSummary(req: AuthenticatedRequest, res: Response) {
         try {
             if (req.user?.role !== "funcionario") {

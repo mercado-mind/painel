@@ -7,6 +7,8 @@ import {
   CheckCircle2,
   ClipboardList,
   Clock3,
+  ArrowDown,
+  ArrowUp,
   Loader2,
   Users,
 } from "lucide-react";
@@ -65,6 +67,24 @@ interface ClickUpMember {
 interface AssignmentSettingsResponse {
   members: ClickUpMember[];
   assignments: Record<string, string[]>;
+}
+
+interface ClientCommerceMetricsResponse {
+  client: { ownerId: string; mlUserId: string; name: string };
+  coverage: { from: string; to: string; days: number };
+  comparison: {
+    currentPeriod: { from: string; to: string };
+    previousPeriod: { from: string; to: string };
+    current: { revenue: number; visits: number; orders: number; conversionRate: number };
+    previous: { revenue: number; visits: number; orders: number; conversionRate: number };
+    variation: { revenue: number; visits: number; conversionRate: number };
+  };
+  total30Days: { revenue: number; visits: number; orders: number; conversionRate: number };
+  daily: Array<{ date: string; revenue: number; visits: number; orders: number; conversionRate: number }>;
+}
+
+interface ClientCommerceMetricsListResponse {
+  clients: Array<Pick<ClientCommerceMetricsResponse, 'client' | 'coverage' | 'comparison'>>;
 }
 
 const PIE_COLORS = ["#16a34a", "#2563eb", "#dc2626"];
@@ -422,6 +442,41 @@ function ClientAnalysisDashboard() {
   );
 }
 
+const formatDate = (value: string) => new Date(`${value}T12:00:00`).toLocaleDateString('pt-BR');
+
+function ComparisonIndicator({ value, unit = '%' }: { value: number; unit?: string }) {
+  const up = value >= 0;
+  const Icon = up ? ArrowUp : ArrowDown;
+  return <span className={cn('inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold', up ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700')}><Icon className="h-3.5 w-3.5" />{Math.abs(value).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} {unit}</span>;
+}
+
+function ClientMetricsDashboard() {
+  const query = useQuery<ClientCommerceMetricsListResponse>({
+    queryKey: ['client-commerce-metrics'],
+    queryFn: () => apiGet('/api/clickup/client-commerce-metrics'),
+    staleTime: 60 * 60_000,
+    gcTime: 24 * 60 * 60_000,
+  });
+  if (query.isLoading) return <div className="flex min-h-[360px] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-blue-600" /></div>;
+  if (query.isError) return <Card className="border-red-200 bg-red-50"><CardContent className="p-5 text-sm text-red-700">{(query.error as Error).message}</CardContent></Card>;
+  const clients = query.data?.clients || [];
+  if (!clients.length) return <Card className="border-slate-200 shadow-sm"><CardContent className="p-10 text-center text-sm text-slate-500">Nenhum cliente possui métricas coletadas.</CardContent></Card>;
+  const period = clients[0].comparison;
+  return <div>
+    <Card className="border-slate-200 shadow-sm"><CardHeader className="gap-2 sm:flex-row sm:items-center sm:justify-between"><CardTitle className="text-base">Desempenho dos clientes</CardTitle><p className="text-xs text-slate-500">Comparando {formatDate(period.currentPeriod.from)}–{formatDate(period.currentPeriod.to)} com {formatDate(period.previousPeriod.from)}–{formatDate(period.previousPeriod.to)}</p></CardHeader><CardContent className="overflow-x-auto">
+      <table className="w-full min-w-[720px] text-left text-sm"><thead className="border-b text-xs uppercase tracking-wide text-slate-400"><tr><th className="pb-3">Cliente</th><th className="pb-3">Faturamento</th><th className="pb-3">Conversão</th><th className="pb-3">Visitas</th></tr></thead><tbody>{clients.map(data => {
+        const current = data.comparison.current;
+        return <tr key={data.client.ownerId} className="border-b last:border-0">
+          <td className="py-4"><p className="font-semibold text-slate-950">{data.client.name}</p><p className="text-xs text-slate-400">ML {data.client.mlUserId}</p></td>
+          <td className="py-4"><div className="flex items-center gap-2"><strong className="text-slate-950">{current.revenue.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</strong><ComparisonIndicator value={data.comparison.variation.revenue} /></div></td>
+          <td className="py-4"><div className="flex items-center gap-2"><strong className="text-slate-950">{current.conversionRate.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%</strong><ComparisonIndicator value={data.comparison.variation.conversionRate} /></div></td>
+          <td className="py-4"><div className="flex items-center gap-2"><strong className="text-slate-950">{current.visits.toLocaleString('pt-BR')}</strong><ComparisonIndicator value={data.comparison.variation.visits} /></div></td>
+        </tr>;
+      })}</tbody></table>
+    </CardContent></Card>
+  </div>;
+}
+
 const ASSIGNMENT_LABELS: Array<{ key: string; title: string; description: string }> = [
   { key: "ad_parent", title: "Demanda anúncio — tarefa pai", description: "Responsáveis que acompanham a entrega completa." },
   { key: "ad_image", title: "Demanda anúncio — criação de imagem", description: "Responsáveis pela primeira subtarefa." },
@@ -505,13 +560,14 @@ export default function OperationalControl() {
   const location = useLocation();
   const isAnalysis = location.pathname.endsWith("/analise-cliente");
   const isSettings = location.pathname.endsWith("/configuracoes");
+  const isClientMetrics = location.pathname.endsWith("/metricas-cliente");
   return (
     <div className="flex min-h-screen w-full flex-col bg-slate-50">
       <header className="sticky top-0 z-10 flex h-16 items-center border-b bg-white px-6">
-        <h1 className="text-lg font-bold text-slate-900">{isSettings ? "Configurações" : isAnalysis ? "Análise do cliente" : "Tarefas internas"}</h1>
+        <h1 className="text-lg font-bold text-slate-900">{isSettings ? "Configurações" : isClientMetrics ? "Métricas do Cliente" : isAnalysis ? "Análise do cliente" : "Tarefas internas"}</h1>
       </header>
       <div className="mx-auto w-full max-w-[1500px] space-y-6 p-4 sm:p-6 lg:p-8">
-        {isSettings ? <OperationalSettings /> : isAnalysis ? <ClientAnalysisDashboard /> : <InternalTasksDashboard />}
+        {isSettings ? <OperationalSettings /> : isClientMetrics ? <ClientMetricsDashboard /> : isAnalysis ? <ClientAnalysisDashboard /> : <InternalTasksDashboard />}
       </div>
     </div>
   );

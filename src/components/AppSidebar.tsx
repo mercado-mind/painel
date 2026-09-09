@@ -68,6 +68,7 @@ const allItems = [
     children: [
       { title: "Tarefas internas", url: "/controle-operacional/tarefas-internas", value: "internal_tasks" },
       { title: "Análise do cliente", url: "/controle-operacional/analise-cliente", value: "client_analysis" },
+      { title: "Métricas do Cliente", url: "/controle-operacional/metricas-cliente", value: "client_metrics" },
       { title: "Configurações", url: "/controle-operacional/configuracoes", value: "operational_settings" },
     ],
   },
