@@ -107,6 +107,21 @@ export interface MLMetricsData {
     missing_dates?: string[];
 }
 
+export interface MLCommerceDailyPerformance {
+    revenue: number;
+    visits: number;
+    orders: number;
+    conversion_rate: number;
+    audit: {
+        api_paging_total: number;
+        fetched_orders: number;
+        included_orders: number;
+        status_counts: Record<string, number>;
+        discarded_out_of_range: number;
+        excluded_admin_pack_cancellations: number;
+    };
+}
+
 export interface ABCRow {
     curve: 'A' | 'B' | 'C'; ranking: number; item_id: string; title: string;
     revenue: number; revenue_share: number; cumulative_share: number;
@@ -170,6 +185,110 @@ export class MLMetricsService {
                 error?.response?.data?.message || 'As métricas de publicidade estão temporariamente indisponíveis.',
             ), { status: error?.response?.status || 502 });
         }
+    }
+
+    /** Coleta estrita e enxuta para o painel comercial, sem Billing ou publicidade. */
+    static async getCommerceDailyPerformance(
+        accessToken: string,
+        mlUserId: string,
+        dateFrom: string,
+        dateTo = dateFrom,
+    ): Promise<MLCommerceDailyPerformance> {
+        const headers = { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' };
+        const limit = 50;
+        const commonParams = {
+            seller: mlUserId,
+            'order.date_created.from': `${dateFrom}T00:00:00.000-03:00`,
+            'order.date_created.to': `${dateTo}T23:59:59.999-03:00`,
+            sort: 'date_asc',
+            limit,
+        };
+        const first = await this.mlGet(`${this.BASE_URL}/orders/search`, {
+            headers,
+            params: { ...commonParams, offset: 0 },
+        });
+        const pagingTotal = Number(first.data?.paging?.total || 0);
+        const pages = Math.max(1, Math.ceil(pagingTotal / limit));
+        const responses = [first];
+        for (let page = 1; page < pages; page += 1) {
+            responses.push(await this.mlGet(`${this.BASE_URL}/orders/search`, {
+                headers,
+                params: { ...commonParams, offset: page * limit },
+            }));
+        }
+
+        // O resumo de desempenho do ML usa vendas brutas: inclui também as
+        // vendas que foram canceladas depois, exibindo-as separadamente.
+        const grossSaleStatuses = new Set(['paid', 'partially_refunded', 'cancelled']);
+        const localDate = (value: unknown): string => {
+            const parsed = new Date(String(value || ''));
+            if (!Number.isFinite(parsed.getTime())) return '';
+            return new Intl.DateTimeFormat('en-CA', {
+                timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit',
+            }).format(parsed);
+        };
+        const orderIds = new Set<string>();
+        const statusCounts: Record<string, number> = {};
+        let revenue = 0;
+        let fetchedOrders = 0;
+        let discardedOutOfRange = 0;
+        let excludedAdminPackCancellations = 0;
+        for (const response of responses) {
+            for (const order of response.data?.results || []) {
+                fetchedOrders += 1;
+                const status = String(order.status || 'unknown');
+                statusCounts[status] = (statusCounts[status] || 0) + 1;
+                const orderId = String(order.id || '');
+                if (!orderId || orderIds.has(orderId) || !grossSaleStatuses.has(status)) continue;
+                const isAdministrativePackCancellation = status === 'cancelled'
+                    && (order.tags || []).includes('pack_order')
+                    && (order.payments || []).some((payment: any) => payment.status_detail === 'by_admin');
+                if (isAdministrativePackCancellation) {
+                    excludedAdminPackCancellations += 1;
+                    continue;
+                }
+                const createdDate = localDate(order.date_created);
+                if (!createdDate || createdDate < dateFrom || createdDate > dateTo) {
+                    discardedOutOfRange += 1;
+                    continue;
+                }
+                orderIds.add(orderId);
+                const amount = Number(order.total_amount || 0);
+                if (!Number.isFinite(amount) || amount < 0) {
+                    throw new Error(`Pedido ${orderId} retornou total_amount invalido.`);
+                }
+                revenue += amount;
+            }
+        }
+
+        if (fetchedOrders < pagingTotal) {
+            throw new Error(`Paginacao incompleta de pedidos: ${fetchedOrders}/${pagingTotal}.`);
+        }
+        const visitsResponse = await this.mlGet(`${this.BASE_URL}/users/${mlUserId}/items_visits`, {
+            headers,
+            params: { date_from: dateFrom, date_to: dateTo },
+        });
+        const rawVisits = visitsResponse.data?.total_visits;
+        const visits = Number(rawVisits);
+        if (!Number.isFinite(visits) || visits < 0) {
+            throw new Error('Mercado Livre retornou total_visits invalido.');
+        }
+        const roundedRevenue = Math.round((revenue + Number.EPSILON) * 100) / 100;
+        const orders = orderIds.size;
+        return {
+            revenue: roundedRevenue,
+            visits,
+            orders,
+            conversion_rate: visits > 0 ? (orders / visits) * 100 : 0,
+            audit: {
+                api_paging_total: pagingTotal,
+                fetched_orders: fetchedOrders,
+                included_orders: orders,
+                status_counts: statusCounts,
+                discarded_out_of_range: discardedOutOfRange,
+                excluded_admin_pack_cancellations: excludedAdminPackCancellations,
+            },
+        };
     }
 
     private static normalizeSummary(value: Partial<MLAdsMetrics> | undefined): MLAdsMetrics {

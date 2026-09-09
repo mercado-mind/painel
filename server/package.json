@@ -17,9 +17,11 @@
         "background:worker:prod": "node dist/backgroundWorker.js",
         "dispatcher": "tsx src/dispatcher.ts",
         "metrics:daily:dispatcher": "tsx src/metricsDailyDispatcher.ts",
+        "commerce:backfill": "tsx src/commerceBackfill.ts",
+        "commerce:daily": "tsx src/commerceDaily.ts",
         "clickup:reconcile": "tsx src/clickupReconcile.ts",
         "build": "tsc",
-        "test:operations": "tsx --test tests/operationCatalog.test.ts tests/operationReport.test.ts tests/gatewayPolicy.test.ts tests/gatewayCoverage.test.ts tests/orchestrator.test.ts tests/metricsDailyJob.test.ts tests/queueNames.test.ts tests/listingSyncCleanup.test.ts tests/metricsQueueIsolation.test.ts tests/metricsRangeBackfill.test.ts tests/promotionTransferQueue.test.ts tests/clickupTaskSync.test.ts",
+        "test:operations": "tsx --test tests/operationCatalog.test.ts tests/operationReport.test.ts tests/gatewayPolicy.test.ts tests/gatewayCoverage.test.ts tests/orchestrator.test.ts tests/metricsDailyJob.test.ts tests/queueNames.test.ts tests/listingSyncCleanup.test.ts tests/metricsQueueIsolation.test.ts tests/metricsRangeBackfill.test.ts tests/promotionTransferQueue.test.ts tests/clickupTaskSync.test.ts tests/commerceDaily.test.ts",
         "test:gateway:integration": "tsx --test tests/gatewayIntegration.test.ts",
         "test:gateway:live": "tsx src/gatewayLiveProbe.ts"
     },

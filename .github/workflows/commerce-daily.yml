@@ -1,0 +1,46 @@
+name: ML Client Commerce Daily
+
+on:
+  schedule:
+    - cron: '0 10 * * *' # 07:00 em America/Sao_Paulo
+  workflow_dispatch:
+    inputs:
+      target_date:
+        description: 'Data opcional YYYY-MM-DD; vazio coleta ontem'
+        required: false
+        type: string
+
+concurrency:
+  group: ml-client-commerce-daily
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: server/package-lock.json
+      - name: Install Dependencies
+        working-directory: server
+        run: npm ci
+      - name: Collect and validate previous day
+        working-directory: server
+        run: npm run commerce:daily
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          ML_CLIENT_ID: ${{ secrets.ML_CLIENT_ID }}
+          ML_CLIENT_SECRET: ${{ secrets.ML_CLIENT_SECRET }}
+          ML_TOKEN_ENCRYPTION_KEY: ${{ secrets.ML_TOKEN_ENCRYPTION_KEY }}
+          REDIS_HOST: ${{ secrets.REDIS_HOST }}
+          REDIS_PORT: ${{ secrets.REDIS_PORT }}
+          REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
+          REDIS_TLS: 'true'
+          COMMERCE_TARGET_DATE: ${{ inputs.target_date }}
