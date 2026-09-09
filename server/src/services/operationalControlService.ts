@@ -1,9 +1,12 @@
 import { supabase } from "../config/supabase";
 import { getMonthlyContractCycle } from "../utils/contractCycle";
+import { redis } from "../config/redis";
+import { QUEUE_NAMESPACE } from "../queues/queueNames";
 
 interface OperationalFilters {
     from: number;
     to: number;
+    assigneeId?: string;
 }
 
 interface TaskRow {
@@ -16,7 +19,11 @@ interface TaskRow {
     date_done: number | null;
     due_date: number | null;
     is_market_research?: boolean;
-    task_data: any;
+    ads_quantity?: number;
+    research_quantity?: number;
+    is_completed?: boolean;
+    assignee_ids?: string[];
+    task_data?: any;
 }
 
 const PAGE_SIZE = 1000;
@@ -48,6 +55,30 @@ function researchQuantity(task: TaskRow) {
 }
 
 export class OperationalControlService {
+    private static readonly CACHE_VERSION_KEY = `${QUEUE_NAMESPACE}:operational-control:version`;
+    private static readonly CACHE_TTL_SECONDS = 6 * 60 * 60;
+
+    private static async cached<T>(scope: string, loader: () => Promise<T>): Promise<T> {
+        let key: string | null = null;
+        try {
+            const version = await redis.get(this.CACHE_VERSION_KEY) || "0";
+            key = `${QUEUE_NAMESPACE}:operational-control:${version}:${scope}`;
+            const existing = await redis.get(key);
+            if (existing) return JSON.parse(existing) as T;
+        } catch (error: any) {
+            console.warn("[OperationalControl] Cache Redis indisponível, usando banco:", error.message);
+        }
+        const value = await loader();
+        if (key) await redis.set(key, JSON.stringify(value), "EX", this.CACHE_TTL_SECONDS).catch(() => undefined);
+        return value;
+    }
+
+    static async invalidateCache(): Promise<void> {
+        await redis.incr(this.CACHE_VERSION_KEY).catch((error: any) => {
+            console.warn("[OperationalControl] Falha ao invalidar cache:", error.message);
+        });
+    }
+
     private static async readTaskPages(
         configure: (query: any) => any,
         columns = "task_id, list_id, status, status_type, date_created, date_done, due_date",
@@ -94,20 +125,34 @@ export class OperationalControlService {
     }
 
     static async summary(filters: OperationalFilters) {
+        const scope = `summary:${dateKey(Date.now())}:${filters.from}:${filters.to}:${filters.assigneeId || "all"}`;
+        return this.cached(scope, () => this.buildSummary(filters));
+    }
+
+    private static async buildSummary(filters: OperationalFilters) {
         const now = Date.now();
         const today = dateKey(now);
         const [createdTasks, completedTasks, openTasks, clientByList] = await Promise.all([
             this.readTaskPages(
-                (query) => query.gte("date_created", filters.from).lt("date_created", filters.to).order("date_created").order("task_id"),
-                "task_id, list_id, list_name, status, status_type, date_created, date_done, due_date, is_market_research, task_data",
+                (query) => {
+                    query = query.gte("date_created", filters.from).lt("date_created", filters.to).order("date_created").order("task_id");
+                    return filters.assigneeId ? query.contains("assignee_ids", [filters.assigneeId]) : query;
+                },
+                "task_id, list_id, list_name, status, status_type, date_created, date_done, due_date, is_market_research, assignee_ids, task_data",
             ),
             this.readTaskPages(
-                (query) => query.gte("date_done", filters.from).lt("date_done", filters.to).order("date_done").order("task_id"),
-                "task_id, list_id, status, status_type, date_created, date_done, due_date, task_data",
+                (query) => {
+                    query = query.gte("date_done", filters.from).lt("date_done", filters.to).order("date_done").order("task_id");
+                    return filters.assigneeId ? query.contains("assignee_ids", [filters.assigneeId]) : query;
+                },
+                "task_id, list_id, status, status_type, date_created, date_done, due_date, assignee_ids, task_data",
             ),
             this.readTaskPages(
-                (query) => query.is("date_done", null).order("due_date").order("task_id"),
-                "task_id, list_id, name, status, status_type, date_created, date_done, due_date, task_data",
+                (query) => {
+                    query = query.is("date_done", null).order("due_date").order("task_id");
+                    return filters.assigneeId ? query.contains("assignee_ids", [filters.assigneeId]) : query;
+                },
+                "task_id, list_id, name, status, status_type, date_created, date_done, due_date, assignee_ids, task_data",
             ),
             this.clientByListId(),
         ]);
@@ -176,7 +221,7 @@ export class OperationalControlService {
 
         return {
             responseVersion: 2,
-            period: { from: filters.from, to: filters.to },
+            period: { from: filters.from, to: filters.to, assigneeId: filters.assigneeId || null },
             cards: {
                 completed: clientCompletedTasks.length,
                 overdue: overdue.length,
@@ -204,76 +249,110 @@ export class OperationalControlService {
     }
 
     static async clientAnalysis() {
+        return this.cached(`client-analysis:${dateKey(Date.now())}`, () => this.buildClientAnalysis());
+    }
+
+    private static async buildClientAnalysis() {
         const [{ data: clients, error: clientsError }, { data: folders, error: foldersError }] = await Promise.all([
             supabase
                 .from("ml_tokens")
-                .select("owner_id, client_name, list_id, anuncios, pesquisa_mercado, data_inicio, data_conclusao")
-                .not("list_id", "is", null),
+                .select("owner_id, client_name, list_id, anuncios, pesquisa_mercado, data_inicio, data_conclusao"),
             supabase.from("clickup_folders").select("folder_id, folder_data"),
         ]);
         if (clientsError) throw clientsError;
         if (foldersError) throw foldersError;
 
         const folderById = new Map((folders || []).map((folder: any) => [String(folder.folder_id), folder.folder_data]));
-        const configuredClients = (clients || []).flatMap((client: any) => {
+        const allClients = (clients || []).map((client: any) => {
             const folder: any = folderById.get(String(client.list_id));
             const listIds = (folder?.lists || []).map((list: any) => String(list.id || "")).filter(Boolean);
             const cycle = getMonthlyContractCycle(client.data_inicio);
-            if (!cycle || !listIds.length) return [];
-            return [{
+            return {
                 ...client,
                 listIds,
-                cycleStart: cycle.startTimestamp,
-                cycleEnd: cycle.endTimestamp,
-            }];
+                cycleStart: cycle?.startTimestamp ?? null,
+                cycleEnd: cycle?.endTimestamp ?? null,
+            };
         });
 
-        if (!configuredClients.length) return { clients: [], totals: { near: 0, reached: 0 } };
+        const configuredClients = allClients.filter((client: any) => client.cycleStart && client.cycleEnd && client.listIds.length);
+        if (!allClients.length) return { clients: [], totals: { normal: 0, near: 0, projected: 0, reached: 0, unconfigured: 0 } };
+        if (!configuredClients.length) {
+            const unconfigured = allClients.map((client: any) => this.emptyClientAnalysis(client));
+            return { clients: unconfigured, totals: { normal: 0, near: 0, projected: 0, reached: 0, unconfigured: unconfigured.length } };
+        }
         const minStart = Math.min(...configuredClients.map((client: any) => client.cycleStart));
         const maxEnd = Math.max(...configuredClients.map((client: any) => client.cycleEnd));
         const dueTasks = await this.readTaskPages(
             (query) => query.gte("due_date", minStart).lt("due_date", maxEnd).order("due_date").order("task_id"),
-            "task_id, list_id, list_name, status, status_type, date_created, date_done, due_date, is_market_research, task_data",
+            "task_id, list_id, due_date, ads_quantity, research_quantity, is_completed",
         );
+        const tasksByList = new Map<string, TaskRow[]>();
+        for (const task of dueTasks) {
+            const listId = String(task.list_id);
+            const listTasks = tasksByList.get(listId) || [];
+            listTasks.push(task);
+            tasksByList.set(listId, listTasks);
+        }
 
-        const analysis = configuredClients.map((client: any) => {
-            const listIds = new Set(client.listIds);
-            const tasks = dueTasks.filter((task) =>
-                listIds.has(String(task.list_id)) &&
+        const analysis = allClients.map((client: any) => {
+            if (!client.cycleStart || !client.cycleEnd || !client.listIds.length) return this.emptyClientAnalysis(client);
+            const tasks = client.listIds.flatMap((listId: string) => tasksByList.get(listId) || []).filter((task: TaskRow) =>
                 Number(task.due_date) >= client.cycleStart &&
                 Number(task.due_date) < client.cycleEnd
             );
-            const adTasks = tasks.filter((task) => normalizedListName(task.list_name || task.task_data?.list?.name) === "demanda anuncio");
-            const researchTasks = tasks.filter((task) => task.is_market_research === true);
-            const adsDelivered = adTasks.length * 3;
-            const researchDelivered = researchTasks.reduce((total, task) => total + researchQuantity(task), 0);
+            const adsDelivered = tasks.filter((task) => task.is_completed).reduce((total, task) => total + Number(task.ads_quantity || 0), 0);
+            const adsPending = tasks.filter((task) => !task.is_completed).reduce((total, task) => total + Number(task.ads_quantity || 0), 0);
+            const researchDelivered = tasks.filter((task) => task.is_completed).reduce((total, task) => total + Number(task.research_quantity || 0), 0);
+            const researchPending = tasks.filter((task) => !task.is_completed).reduce((total, task) => total + Number(task.research_quantity || 0), 0);
             const adsLimit = Number(client.anuncios || 0);
             const researchLimit = Number(client.pesquisa_mercado || 0);
             const ratios = [
-                adsLimit > 0 ? adsDelivered / adsLimit : 0,
-                researchLimit > 0 ? researchDelivered / researchLimit : 0,
+                adsLimit > 0 ? (adsDelivered + adsPending) / adsLimit : 0,
+                researchLimit > 0 ? (researchDelivered + researchPending) / researchLimit : 0,
             ];
             const utilization = Math.max(...ratios);
+            const deliveredUtilization = Math.max(
+                adsLimit > 0 ? adsDelivered / adsLimit : 0,
+                researchLimit > 0 ? researchDelivered / researchLimit : 0,
+            );
             return {
                 ownerId: String(client.owner_id),
                 clientName: String(client.client_name || "Cliente sem nome"),
                 cycle: { from: client.cycleStart, to: client.cycleEnd },
-                ads: { delivered: adsDelivered, limit: adsLimit },
-                research: { delivered: researchDelivered, limit: researchLimit },
+                ads: { delivered: adsDelivered, pending: adsPending, projected: adsDelivered + adsPending, limit: adsLimit },
+                research: { delivered: researchDelivered, pending: researchPending, projected: researchDelivered + researchPending, limit: researchLimit },
                 utilization: Math.round(utilization * 1000) / 10,
-                status: utilization >= 1 ? "reached" : utilization >= 0.8 ? "near" : "normal",
+                status: deliveredUtilization >= 1 ? "reached" : utilization >= 1 ? "projected" : utilization >= 0.8 ? "near" : "normal",
             };
         });
 
-        const relevant = analysis
-            .filter((client) => client.status !== "normal")
-            .sort((a, b) => b.utilization - a.utilization);
+        const ordered = analysis.sort((a, b) => {
+            if (a.status === "unconfigured" && b.status !== "unconfigured") return 1;
+            if (b.status === "unconfigured" && a.status !== "unconfigured") return -1;
+            return b.utilization - a.utilization || a.clientName.localeCompare(b.clientName, "pt-BR");
+        });
         return {
-            clients: relevant,
+            clients: ordered,
             totals: {
-                near: relevant.filter((client) => client.status === "near").length,
-                reached: relevant.filter((client) => client.status === "reached").length,
+                normal: ordered.filter((client) => client.status === "normal").length,
+                near: ordered.filter((client) => client.status === "near").length,
+                projected: ordered.filter((client) => client.status === "projected").length,
+                reached: ordered.filter((client) => client.status === "reached").length,
+                unconfigured: ordered.filter((client) => client.status === "unconfigured").length,
             },
+        };
+    }
+
+    private static emptyClientAnalysis(client: any) {
+        return {
+            ownerId: String(client.owner_id),
+            clientName: String(client.client_name || "Cliente sem nome"),
+            cycle: null,
+            ads: { delivered: 0, pending: 0, projected: 0, limit: Number(client.anuncios || 0) },
+            research: { delivered: 0, pending: 0, projected: 0, limit: Number(client.pesquisa_mercado || 0) },
+            utilization: 0,
+            status: "unconfigured",
         };
     }
 }

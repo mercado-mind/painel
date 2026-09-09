@@ -146,11 +146,30 @@ test("operational rankings are paginated and limited to five clients", () => {
 
 test("client delivery analysis uses due dates and monthly contract cycles", () => {
     const service = readFileSync(new URL("../src/services/operationalControlService.ts", import.meta.url), "utf8");
+    const store = readFileSync(new URL("../src/services/clickupTaskStore.ts", import.meta.url), "utf8");
     assert.ok(service.includes("getMonthlyContractCycle"));
     assert.ok(service.includes('.gte("due_date", minStart)'));
-    assert.ok(service.includes('adTasks.length * 3'));
-    assert.ok(service.includes('researchQuantity(task)'));
-    assert.ok(service.includes('utilization >= 1 ? "reached"'));
+    assert.ok(service.includes('task.ads_quantity'));
+    assert.ok(service.includes('task.research_quantity'));
+    assert.ok(service.includes('task.is_completed'));
+    assert.ok(service.includes('status: deliveredUtilization >= 1 ? "reached"'));
+    assert.ok(store.includes('ads_quantity: !task.parent'));
+    assert.ok(store.includes('research_quantity: !task.parent'));
+    assert.ok(store.includes('is_completed: taskIsCompleted(task)'));
+    assert.ok(store.includes('assignee_ids: (task.assignees || [])'));
+    assert.ok(service.includes('query.contains("assignee_ids", [filters.assigneeId])'));
+    assert.ok(service.includes('CACHE_TTL_SECONDS = 6 * 60 * 60'));
+});
+
+test("task assignment settings replace hardcoded assignees for every panel task type", () => {
+    const controller = readFileSync(new URL("../src/controllers/clickupController.ts", import.meta.url), "utf8");
+    const settings = readFileSync(new URL("../src/services/clickupAssignmentSettingsService.ts", import.meta.url), "utf8");
+    assert.ok(controller.includes('asNumbers(assignments, "ad_parent")'));
+    assert.ok(controller.includes('asNumbers(assignments, "ad_image")'));
+    assert.ok(controller.includes('asNumbers(assignments, "ad_creation")'));
+    assert.ok(controller.includes('asNumbers(assignments, "general")'));
+    assert.ok(controller.includes('asNumbers(assignments, "market_research")'));
+    assert.ok(settings.includes("getWorkspaceMembers"));
 });
 
 test("market research lookup requests only columns available in production", () => {

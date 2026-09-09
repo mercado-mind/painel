@@ -2,6 +2,7 @@ import { supabase } from "../config/supabase";
 import { getClickUpWebhookQueue } from "../queues/clickupWebhookQueue";
 import { ClickUpTaskStore } from "./clickupTaskStore";
 import { ClickUpSyncObservability, WebhookEventHandle } from "./clickupSyncObservability";
+import { OperationalControlService } from "./operationalControlService";
 
 export interface ClickUpWebhookJob {
     eventId: number | null;
@@ -55,6 +56,8 @@ export class ClickUpWebhookJobService {
                 }).eq("clickup_task_id", job.taskId!);
                 if (error) throw error;
             }
+
+            await OperationalControlService.invalidateCache();
 
             const channel = supabase.channel("clickup-events");
             try {
