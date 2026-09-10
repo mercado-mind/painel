@@ -18,6 +18,7 @@
         "dispatcher": "tsx src/dispatcher.ts",
         "metrics:daily:dispatcher": "tsx src/metricsDailyDispatcher.ts",
         "commerce:backfill": "tsx src/commerceBackfill.ts",
+        "ads:backfill": "tsx src/adsBackfill.ts",
         "commerce:daily": "tsx src/commerceDaily.ts",
         "clickup:reconcile": "tsx src/clickupReconcile.ts",
         "build": "tsc",

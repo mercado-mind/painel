@@ -75,9 +75,9 @@ interface ClientCommerceMetricsResponse {
   comparison: {
     currentPeriod: { from: string; to: string };
     previousPeriod: { from: string; to: string };
-    current: { revenue: number; visits: number; orders: number; conversionRate: number };
-    previous: { revenue: number; visits: number; orders: number; conversionRate: number };
-    variation: { revenue: number; visits: number; conversionRate: number };
+    current: { revenue: number; visits: number; orders: number; conversionRate: number; adsRevenue: number; adsInvestment: number; roas: number; tacos: number; adsAvailable: boolean };
+    previous: { revenue: number; visits: number; orders: number; conversionRate: number; adsRevenue: number; adsInvestment: number; roas: number; tacos: number; adsAvailable: boolean };
+    variation: { revenue: number; visits: number; conversionRate: number; adsRevenue: number; adsInvestment: number; roas: number; tacos: number };
   };
   total30Days: { revenue: number; visits: number; orders: number; conversionRate: number };
   daily: Array<{ date: string; revenue: number; visits: number; orders: number; conversionRate: number }>;
@@ -450,22 +450,27 @@ function ComparisonIndicator({ value, unit = '%', previousValue }: { value: numb
   return <span title={`Valor do Comparativo: ${previousValue}`} className={cn('inline-flex cursor-help items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold', up ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700')}><Icon className="h-3.5 w-3.5" />{Math.abs(value).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} {unit}</span>;
 }
 
-type ClientMetricSortKey = 'revenue' | 'conversionRate' | 'visits';
+type ClientMetricSortKey = 'revenue' | 'conversionRate' | 'visits' | 'adsRevenue' | 'adsInvestment' | 'roas' | 'tacos';
 type ClientMetricSort = { key: ClientMetricSortKey; direction: 'asc' | 'desc' };
 
 const clientMetricValue = (data: Pick<ClientCommerceMetricsResponse, 'comparison'>, key: ClientMetricSortKey) => {
   if (key === 'conversionRate') return data.comparison.variation.conversionRate;
   if (key === 'visits') return data.comparison.variation.visits;
+  if (key === 'adsRevenue') return data.comparison.variation.adsRevenue;
+  if (key === 'adsInvestment') return data.comparison.variation.adsInvestment;
+  if (key === 'roas') return data.comparison.variation.roas;
+  if (key === 'tacos') return data.comparison.variation.tacos;
   return data.comparison.variation.revenue;
 };
 
 function ClientMetricsDashboard() {
   const [sorts, setSorts] = useState<ClientMetricSort[]>([]);
   const query = useQuery<ClientCommerceMetricsListResponse>({
-    queryKey: ['client-commerce-metrics'],
+    queryKey: ['client-commerce-metrics', 'ads-v1'],
     queryFn: () => apiGet('/api/clickup/client-commerce-metrics'),
-    staleTime: 60 * 60_000,
+    staleTime: 5 * 60_000,
     gcTime: 24 * 60 * 60_000,
+    refetchOnMount: 'always',
   });
   const clients = query.data?.clients || [];
   const sortedClients = useMemo(() => [...clients].sort((left, right) => {
@@ -496,13 +501,19 @@ function ClientMetricsDashboard() {
   const period = clients[0].comparison;
   return <div>
     <Card className="border-slate-200 shadow-sm"><CardHeader className="gap-2 sm:flex-row sm:items-center sm:justify-between"><CardTitle className="text-base">Desempenho dos clientes</CardTitle><p className="text-xs text-slate-500">Comparando {formatDate(period.currentPeriod.from)}–{formatDate(period.currentPeriod.to)} com {formatDate(period.previousPeriod.from)}–{formatDate(period.previousPeriod.to)}</p></CardHeader><CardContent className="overflow-x-auto">
-      <table className="w-full min-w-[720px] text-left text-sm"><thead className="border-b text-xs uppercase tracking-wide text-slate-400"><tr><th className="pb-3">Cliente</th><th className="pb-3">{sortableHeader('Faturamento', 'revenue')}</th><th className="pb-3">{sortableHeader('Conversão', 'conversionRate')}</th><th className="pb-3">{sortableHeader('Visitas', 'visits')}</th></tr></thead><tbody>{sortedClients.map(data => {
+      <table className="w-full min-w-[1280px] text-left text-sm"><thead className="border-b text-xs uppercase tracking-wide text-slate-400"><tr><th className="pb-3">Cliente</th><th className="pb-3">{sortableHeader('Faturamento', 'revenue')}</th><th className="pb-3">{sortableHeader('Conversão', 'conversionRate')}</th><th className="pb-3">{sortableHeader('Visitas', 'visits')}</th><th className="pb-3">{sortableHeader('Faturamento ADS', 'adsRevenue')}</th><th className="pb-3">{sortableHeader('Investimento', 'adsInvestment')}</th><th className="pb-3">{sortableHeader('ROAS', 'roas')}</th><th className="pb-3">{sortableHeader('TACOS', 'tacos')}</th></tr></thead><tbody>{sortedClients.map(data => {
         const current = data.comparison.current;
         return <tr key={data.client.ownerId} className="border-b last:border-0">
           <td className="py-4"><p className="font-semibold text-slate-950">{data.client.name || 'Cliente sem nome'}</p><p className="text-xs text-slate-400">ML {data.client.mlUserId}</p></td>
           <td className="py-4"><div className="flex items-center gap-2"><strong className="text-slate-950">{current.revenue.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</strong><ComparisonIndicator value={data.comparison.variation.revenue} previousValue={data.comparison.previous.revenue.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} /></div></td>
           <td className="py-4"><div className="flex items-center gap-2"><strong className="text-slate-950">{current.conversionRate.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%</strong><ComparisonIndicator value={data.comparison.variation.conversionRate} previousValue={`${data.comparison.previous.conversionRate.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%`} /></div></td>
           <td className="py-4"><div className="flex items-center gap-2"><strong className="text-slate-950">{current.visits.toLocaleString('pt-BR')}</strong><ComparisonIndicator value={data.comparison.variation.visits} previousValue={data.comparison.previous.visits.toLocaleString('pt-BR')} /></div></td>
+          {current.adsAvailable ? <>
+            <td className="py-4"><div className="flex items-center gap-2"><strong className="text-slate-950">{current.adsRevenue.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</strong><ComparisonIndicator value={data.comparison.variation.adsRevenue} previousValue={data.comparison.previous.adsRevenue.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} /></div></td>
+            <td className="py-4"><div className="flex items-center gap-2"><strong className="text-slate-950">{current.adsInvestment.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</strong><ComparisonIndicator value={data.comparison.variation.adsInvestment} previousValue={data.comparison.previous.adsInvestment.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} /></div></td>
+            <td className="py-4"><div className="flex items-center gap-2"><strong className="text-slate-950">{current.roas.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}x</strong><ComparisonIndicator value={data.comparison.variation.roas} previousValue={`${data.comparison.previous.roas.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}x`} /></div></td>
+            <td className="py-4"><div className="flex items-center gap-2"><strong className="text-slate-950">{current.tacos.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%</strong><ComparisonIndicator value={data.comparison.variation.tacos} previousValue={`${data.comparison.previous.tacos.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%`} /></div></td>
+          </> : <td colSpan={4} className="py-4 text-xs font-medium text-slate-400">Sem Product Ads</td>}
         </tr>;
       })}</tbody></table>
     </CardContent></Card>

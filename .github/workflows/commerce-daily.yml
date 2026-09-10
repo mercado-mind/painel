@@ -2,7 +2,7 @@ name: ML Client Commerce Daily
 
 on:
   schedule:
-    - cron: '0 10 * * *' # 07:00 em America/Sao_Paulo
+    - cron: '27 13 * * *' # 10:27 em America/Sao_Paulo (UTC-3)
   workflow_dispatch:
     inputs:
       target_date:
@@ -30,7 +30,7 @@ jobs:
       - name: Install Dependencies
         working-directory: server
         run: npm ci
-      - name: Collect and validate previous day
+      - name: Collect commerce and reconcile Product Ads
         working-directory: server
         run: npm run commerce:daily
         env:

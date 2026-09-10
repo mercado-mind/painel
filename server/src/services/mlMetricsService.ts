@@ -122,6 +122,20 @@ export interface MLCommerceDailyPerformance {
     };
 }
 
+export interface MLAdsDailyPerformance {
+    ads_revenue: number;
+    ads_investment: number;
+    roas: number;
+    tacos: number;
+    organic_revenue: number;
+    audit: {
+        advertiser_id: string | null;
+        site_id: string | null;
+        has_product_ads: boolean;
+        response_results: number;
+    };
+}
+
 export interface ABCRow {
     curve: 'A' | 'B' | 'C'; ranking: number; item_id: string; title: string;
     revenue: number; revenue_share: number; cumulative_share: number;
@@ -135,6 +149,7 @@ export interface ABCReport {
 
 export class MLMetricsService {
     private static BASE_URL = "https://api.mercadolibre.com";
+    private static advertiserCache = new Map<string, Promise<{ advertiser_id: string, site_id: string } | null>>();
 
     private static async mlGet(url: string, config?: any): Promise<any> {
         return MLGateway.execute({ bucket: 'global', work: (decision) => axios.get(url, {
@@ -287,6 +302,61 @@ export class MLMetricsService {
                 status_counts: statusCounts,
                 discarded_out_of_range: discardedOutOfRange,
                 excluded_admin_pack_cancellations: excludedAdminPackCancellations,
+            },
+        };
+    }
+
+    /** Coleta estrita de publicidade, sem tocar nas métricas comerciais existentes. */
+    static async getAdsDailyPerformance(
+        accessToken: string,
+        dateFrom: string,
+        dateTo = dateFrom,
+    ): Promise<MLAdsDailyPerformance> {
+        let advertiserPromise = this.advertiserCache.get(accessToken);
+        if (!advertiserPromise) {
+            advertiserPromise = this.getAdvertiserInfoStrict(accessToken);
+            this.advertiserCache.set(accessToken, advertiserPromise);
+        }
+        const advertiser = await advertiserPromise;
+        if (!advertiser) {
+            return {
+                ads_revenue: 0, ads_investment: 0, roas: 0, tacos: 0, organic_revenue: 0,
+                audit: { advertiser_id: null, site_id: null, has_product_ads: false, response_results: 0 },
+            };
+        }
+
+        const url = `${this.BASE_URL}/advertising/${advertiser.site_id.toUpperCase()}/advertisers/${advertiser.advertiser_id}/product_ads/ad_groups/search`;
+        const response = await this.mlGet(url, {
+            headers: { Authorization: `Bearer ${accessToken}`, 'api-version': '2', Accept: 'application/json' },
+            params: {
+                limit: 1,
+                offset: 0,
+                date_from: dateFrom,
+                date_to: dateTo,
+                metrics: 'COST,TOTAL_AMOUNT,ORGANIC_UNITS_AMOUNT,ROAS,TACOS',
+                metrics_summary: true,
+            },
+        });
+        const raw = response.data?.metrics_summary || {};
+        const number = (value: unknown, field: string) => {
+            const parsed = Number(value ?? 0);
+            if (!Number.isFinite(parsed) || parsed < 0) throw new Error(`Product Ads retornou ${field} invalido.`);
+            return parsed;
+        };
+        const adsRevenue = number(raw.total_amount, 'total_amount');
+        const investment = number(raw.cost, 'cost');
+        const organicRevenue = number(raw.organic_units_amount, 'organic_units_amount');
+        return {
+            ads_revenue: Math.round(adsRevenue * 100) / 100,
+            ads_investment: Math.round(investment * 100) / 100,
+            roas: number(raw.roas, 'roas'),
+            tacos: number(raw.tacos, 'tacos'),
+            organic_revenue: Math.round(organicRevenue * 100) / 100,
+            audit: {
+                advertiser_id: advertiser.advertiser_id,
+                site_id: advertiser.site_id,
+                has_product_ads: true,
+                response_results: Array.isArray(response.data?.results) ? response.data.results.length : 0,
             },
         };
     }
@@ -1346,6 +1416,22 @@ export class MLMetricsService {
             if (!page.length) break;
         }
         return { ...(firstPayload || {}), results, paging: { ...(firstPayload?.paging || {}), total } };
+    }
+
+    private static async getAdvertiserInfoStrict(accessToken: string): Promise<{ advertiser_id: string, site_id: string } | null> {
+        try {
+            const response = await this.mlGet(`${this.BASE_URL}/advertising/advertisers?product_id=PADS`, {
+                headers: { Authorization: `Bearer ${accessToken}`, 'api-version': '2', Accept: 'application/json' },
+            });
+            const advertiser = response.data?.advertisers?.[0];
+            return advertiser ? {
+                advertiser_id: String(advertiser.advertiser_id),
+                site_id: String(advertiser.site_id || 'MLB'),
+            } : null;
+        } catch (error: any) {
+            if (Number(error?.response?.status) === 404) return null;
+            throw error;
+        }
     }
 
     private static async getOverviewData(accessToken: string, siteId: string, advertiserId: string, dateFrom: string, dateTo: string) {

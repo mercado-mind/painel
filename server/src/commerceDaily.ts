@@ -3,10 +3,11 @@ import { supabase } from './config/supabase';
 import { redis } from './config/redis';
 import { MLTokenService } from './services/mlTokenService';
 import { MLMetricsService } from './services/mlMetricsService';
-import { previousLocalDate, sameCommerceResult } from './utils/commerceDaily';
+import { previousLocalDate, rollingDates, sameCommerceResult } from './utils/commerceDaily';
 
 const PRODUCTION_PROJECT_REF = 'dhgvskszxuhtbjldbkel';
 const MAX_VALIDATION_ATTEMPTS = 3;
+const ADS_RECONCILIATION_DAYS = 14;
 type CommerceResult = Awaited<ReturnType<typeof MLMetricsService.getCommerceDailyPerformance>>;
 
 const projectRef = () => {
@@ -56,11 +57,16 @@ async function main(): Promise<number> {
     if (requestedClient && !accounts.length) throw new Error(`Cliente de teste ${requestedClient} nao encontrado entre os elegiveis.`);
     console.log(`[COMMERCE-DAILY] ${accounts.length} clientes elegiveis para ${metricDate}.`);
     const completed: string[] = [];
-    const failures: Array<{ client: string; mlUserId: string; error: string }> = [];
+    const adsCompleted: string[] = [];
+    const failures: Array<{ client: string; mlUserId: string; scope: 'commerce' | 'advertising'; error: string }> = [];
     for (const account of accounts) {
         const name = String(account.client_name || account.ml_user_id);
+        let accessToken = '';
+        let mlUserId = String(account.ml_user_id);
         try {
-            const { accessToken, mlUserId } = await MLTokenService.getValidAccessToken(account.owner_id, account.owner_id);
+            const token = await MLTokenService.getValidAccessToken(account.owner_id, account.owner_id);
+            accessToken = token.accessToken;
+            mlUserId = token.mlUserId;
             const result = await collectStableDay(accessToken, mlUserId, metricDate);
             const now = new Date().toISOString();
             const { error } = await supabase.from('ml_client_commerce_daily').upsert({
@@ -74,11 +80,49 @@ async function main(): Promise<number> {
             console.log(`[COMMERCE-DAILY] OK ${name} (${mlUserId}): faturamento=${result.revenue} visitas=${result.visits} pedidos=${result.orders}.`);
         } catch (error: any) {
             const message = error?.response?.data?.message || error?.message || String(error);
-            failures.push({ client: name, mlUserId: String(account.ml_user_id), error: message });
+            failures.push({ client: name, mlUserId, scope: 'commerce', error: message });
             console.error(`[COMMERCE-DAILY] FALHA ${name} (${account.ml_user_id}): ${message}`);
         }
+
+        try {
+            if (!accessToken) {
+                const token = await MLTokenService.getValidAccessToken(account.owner_id, account.owner_id);
+                accessToken = token.accessToken;
+                mlUserId = token.mlUserId;
+            }
+            const reconciliationDates = rollingDates(metricDate, ADS_RECONCILIATION_DAYS);
+            const { data: existingRows, error: existingRowsError } = await supabase.from('ml_client_commerce_daily')
+                .select('metric_date').eq('owner_id', account.owner_id)
+                .gte('metric_date', reconciliationDates[0]).lte('metric_date', reconciliationDates.at(-1)!);
+            if (existingRowsError) throw existingRowsError;
+            const existingDates = new Set((existingRows || []).map(row => String(row.metric_date)));
+            let reconciledDays = 0;
+            for (const adsDate of reconciliationDates) {
+                if (!existingDates.has(adsDate)) continue;
+                const ads = await MLMetricsService.getAdsDailyPerformance(accessToken, adsDate);
+                const now = new Date().toISOString();
+                const { data: updated, error } = await supabase.from('ml_client_commerce_daily').update({
+                    ads_revenue: ads.ads_revenue, ads_investment: ads.ads_investment,
+                    roas: ads.roas, tacos: ads.tacos, ads_organic_revenue: ads.organic_revenue,
+                    ads_source_version: 'product_ads_ad_groups_v1', ads_audit_data: ads.audit,
+                    ads_collected_at: now, updated_at: now,
+                }).eq('owner_id', account.owner_id).eq('metric_date', adsDate).select('id');
+                if (error) throw error;
+                if (!updated?.length) throw new Error(`Linha comercial ausente para ${adsDate}.`);
+                reconciledDays += 1;
+            }
+            adsCompleted.push(mlUserId);
+            console.log(`[ADS-DAILY] OK ${name} (${mlUserId}): ${reconciledDays}/${ADS_RECONCILIATION_DAYS} dias existentes reconciliados.`);
+        } catch (error: any) {
+            const message = error?.response?.data?.message || error?.message || String(error);
+            failures.push({ client: name, mlUserId, scope: 'advertising', error: message });
+            console.error(`[ADS-DAILY] FALHA ${name} (${mlUserId}): ${message}`);
+        }
     }
-    console.log('[COMMERCE-DAILY] RESUMO', JSON.stringify({ metricDate, eligible: accounts.length, completed: completed.length, failures }));
+    console.log('[COMMERCE-DAILY] RESUMO', JSON.stringify({
+        metricDate, eligible: accounts.length, commerceCompleted: completed.length,
+        adsCompleted: adsCompleted.length, adsReconciliationDays: ADS_RECONCILIATION_DAYS, failures,
+    }));
     return failures.length ? 1 : 0;
 }
 
