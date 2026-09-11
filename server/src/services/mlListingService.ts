@@ -1251,7 +1251,14 @@ export class MLListingService {
 
         // 1. Verificar se o usuário é "User Product Seller" (Novo Fluxo)
         // Buscamos pelo ml_user_id para garantir que pegamos os dados da conta certa
-        const isUserProductSeller = true; // Forçar novo fluxo UP conforme solicitado
+        // A tag retornada pela API do Mercado Livre é a fonte de verdade. Assim,
+        // contas ainda no modelo tradicional continuam enviando `title`, enquanto
+        // contas já habilitadas mantêm o fluxo de User Products com `family_name`.
+        const userResponse = await MLApiClient.get(`/users/${mlUserId}`, {
+            headers: { Authorization: `Bearer ${accessToken}` }
+        });
+        const userTags = Array.isArray(userResponse.data?.tags) ? userResponse.data.tags : [];
+        const isUserProductSeller = userTags.includes('user_product_seller');
         const hasVariations = Array.isArray(data.variations) && data.variations.length > 0;
 
         console.log(`[MLListingService] Conta ML: ${mlUserId}`);
@@ -1399,7 +1406,7 @@ export class MLListingService {
             currentPayload.attributes = this.sanitizePayloadAttributes(currentPayload.attributes);
         }
 
-        if (hasVariations) {
+        if (!isUserProductSeller) {
             const finalTitle = currentPayload.title || currentPayload.family_name;
             currentPayload.title = finalTitle;
             delete currentPayload.family_name;
