@@ -74,6 +74,15 @@ interface OnboardingLinkStatus {
   completed_at?: string | null;
   last_error?: string | null;
   client_name?: string | null;
+  clickup_folder_id?: string | null;
+  clickup_advertising_list_id?: string | null;
+  clickup_general_list_id?: string | null;
+  created_user_id?: string | null;
+  panel_created_at?: string | null;
+  clickup_tasks_created_at?: string | null;
+  sheets_synced_at?: string | null;
+  sheets_clients_synced_at?: string | null;
+  sheets_access_synced_at?: string | null;
 }
 
 export function Clientes() {
@@ -653,13 +662,20 @@ export function Clientes() {
                   {onboardingLinks.map((link) => {
                     const statusLabels: Record<OnboardingLinkStatus["status"], string> = {
                       pending: "Aguardando preenchimento",
-                      processing: "Criando cliente",
+                      processing: "Processando",
                       completed: "Concluído",
-                      failed: "Falhou",
+                      failed: "Precisa de atenção",
                       expired: "Expirado",
                       cancelled: "Cancelado",
                     };
                     const statusVariant = link.status === "completed" ? "default" : link.status === "failed" || link.status === "expired" ? "destructive" : "secondary";
+                    const steps = [
+                      ["ClickUp", Boolean(link.clickup_folder_id && link.clickup_advertising_list_id && link.clickup_general_list_id)],
+                      ["Painel", Boolean(link.panel_created_at && link.created_user_id)],
+                      ["Tarefas", Boolean(link.clickup_tasks_created_at)],
+                      ["Clientes", Boolean(link.sheets_clients_synced_at || link.sheets_synced_at)],
+                      ["Acessos", Boolean(link.sheets_access_synced_at || link.sheets_synced_at)],
+                    ] as const;
                     return (
                       <TableRow key={link.id}>
                         <TableCell className="whitespace-nowrap">{new Date(link.created_at).toLocaleString("pt-BR")}</TableCell>
@@ -667,7 +683,16 @@ export function Clientes() {
                         <TableCell>{link.plan_type === "management" ? "Gestão" : link.plan_type === "advertising" ? "Publicidade" : "Pesquisa de mercado"}</TableCell>
                         <TableCell className="whitespace-nowrap">{new Date(link.expires_at).toLocaleString("pt-BR")}</TableCell>
                         <TableCell><Badge variant={statusVariant}>{statusLabels[link.status]}</Badge></TableCell>
-                        <TableCell className="max-w-xs truncate" title={link.last_error || undefined}>{link.last_error || "-"}</TableCell>
+                        <TableCell className="min-w-[280px]">
+                          <div className="flex flex-wrap gap-1">
+                            {steps.map(([label, done]) => (
+                              <span key={label} className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium", done ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500")}>
+                                {done ? "✓" : "○"} {label}
+                              </span>
+                            ))}
+                          </div>
+                          {link.last_error ? <p className="mt-1 max-w-md truncate text-xs text-red-600" title={link.last_error}>{link.last_error}</p> : null}
+                        </TableCell>
                         <TableCell>
                           <Button
                             type="button"

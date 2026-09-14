@@ -14,11 +14,6 @@ interface FormInfo {
   expires_at: string;
 }
 
-interface Credentials {
-  email: string;
-  password: string;
-}
-
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : "Erro inesperado";
 }
@@ -29,8 +24,7 @@ export default function ClientOnboarding() {
   const [loadingForm, setLoadingForm] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
-  const [credentials, setCredentials] = useState<Credentials | null>(null);
-  const [loginUrl, setLoginUrl] = useState("/login");
+  const [accepted, setAccepted] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -66,8 +60,7 @@ export default function ClientOnboarding() {
       );
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || "Não foi possível concluir o cadastro");
-      setCredentials(data.credentials);
-      setLoginUrl(data.login_url || "/login");
+      setAccepted(true);
     } catch (requestError: unknown) {
       setError(errorMessage(requestError));
     } finally {
@@ -87,25 +80,19 @@ export default function ClientOnboarding() {
     );
   }
 
-  if (credentials) {
+  if (accepted) {
     return (
       <div className="mx-auto flex min-h-[70vh] max-w-xl items-center px-4 py-10">
         <Card className="w-full border-emerald-200">
           <CardHeader className="text-center">
             <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-600" />
-            <CardTitle>Cadastro concluído!</CardTitle>
-            <CardDescription>Guarde seus dados de acesso ao Painel Mercado Mind.</CardDescription>
+            <CardTitle>Seus dados foram enviados!</CardTitle>
+            <CardDescription>Recebemos suas informações e iniciaremos a configuração da sua conta.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="rounded-xl bg-slate-50 p-4">
-              <p className="text-xs font-semibold uppercase text-slate-500">E-mail</p>
-              <p className="break-all font-mono font-semibold">{credentials.email}</p>
+            <div className="rounded-xl bg-emerald-50 p-4 text-center text-sm text-emerald-900">
+              Se precisarmos de alguma informação adicional ou ocorrer qualquer imprevisto durante a configuração, nossa equipe entrará em contato.
             </div>
-            <div className="rounded-xl bg-slate-50 p-4">
-              <p className="text-xs font-semibold uppercase text-slate-500">Senha</p>
-              <p className="break-all font-mono font-semibold">{credentials.password}</p>
-            </div>
-            <Button className="w-full" onClick={() => window.location.assign(loginUrl)}>Acessar o painel</Button>
           </CardContent>
         </Card>
       </div>
