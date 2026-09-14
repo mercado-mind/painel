@@ -158,4 +158,14 @@ export class ClientOnboardingGoogleSheetsService {
         await this.upsertClient(accessToken, record);
         await this.upsertAccess(accessToken, record);
     }
+
+    static async syncClientRecord(record: ClientSheetRecord) {
+        const accessToken = await this.getAccessToken();
+        await this.upsertClient(accessToken, record);
+    }
+
+    static async syncAccessRecord(record: ClientSheetRecord) {
+        const accessToken = await this.getAccessToken();
+        await this.upsertAccess(accessToken, record);
+    }
 }

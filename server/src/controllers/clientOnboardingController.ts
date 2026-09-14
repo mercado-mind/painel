@@ -238,7 +238,7 @@ export class ClientOnboardingController {
 
             const { data, error, count } = await supabase
                 .from("client_onboarding_links")
-                .select("id, plan_type, contract_type, status, expires_at, processing_started_at, completed_at, failed_at, attempt_count, last_error, clickup_folder_id, created_user_id, created_at, updated_at", { count: "exact" })
+                .select("id, plan_type, contract_type, status, expires_at, processing_started_at, completed_at, failed_at, attempt_count, last_error, clickup_folder_id, clickup_advertising_list_id, clickup_general_list_id, created_user_id, panel_created_at, clickup_tasks_created_at, sheets_synced_at, sheets_clients_synced_at, sheets_access_synced_at, submitted_client_name, submitted_responsible_name, submitted_responsible_phone, created_at, updated_at", { count: "exact" })
                 .order("created_at", { ascending: false })
                 .range(from, to);
             if (error) throw error;
@@ -252,7 +252,7 @@ export class ClientOnboardingController {
             return res.json({
                 forms: (data || []).map((row: any) => ({
                     ...row,
-                    client_name: row.created_user_id ? names.get(row.created_user_id) || null : null,
+                    client_name: (row.created_user_id ? names.get(row.created_user_id) : null) || row.submitted_client_name || null,
                 })),
                 pagination: {
                     page,
@@ -360,6 +360,7 @@ export class ClientOnboardingController {
 
     async submitForm(req: Request, res: Response) {
         let tokenHash: string | null = null;
+        let submissionAccepted = false;
         try {
             const payload = verifyClientOnboardingToken(req.params.token);
             tokenHash = hashClientOnboardingToken(req.params.token);
@@ -398,24 +399,16 @@ export class ClientOnboardingController {
             const { data: claimedLink, error: claimError } = await supabase.from("client_onboarding_links").update({
                 status: "processing", processing_started_at: now.toISOString(), updated_at: now.toISOString(),
                 attempt_count: Number(currentLink.attempt_count || 0) + 1, last_error: null,
+                submitted_client_name: storeName,
+                submitted_responsible_name: responsibleName,
+                submitted_responsible_phone: responsiblePhone,
             }).eq("token_hash", tokenHash).in("status", ["pending", "failed"]).gt("expires_at", now.toISOString()).select("*").maybeSingle();
             if (claimError) throw claimError;
             if (!claimedLink) return res.status(409).json({ error: "Este formulário já foi utilizado, expirou ou está sendo processado" });
+            submissionAccepted = true;
 
             let state = (claimedLink.provisioning_state || {}) as ProvisioningState;
             let folderId = claimedLink.clickup_folder_id as string | null;
-            if (folderId && !await ClientOnboardingClickUpService.folderExists(folderId)) {
-                folderId = null;
-                state = {};
-                await updateLink(tokenHash, {
-                    clickup_folder_id: null,
-                    clickup_advertising_list_id: null,
-                    clickup_general_list_id: null,
-                    clickup_task_id: null,
-                    clickup_tasks_created_at: null,
-                    provisioning_state: state,
-                });
-            }
             if (!folderId) {
                 const folder = await ClientOnboardingClickUpService.createFolder(storeName);
                 if (!folder?.id) throw new Error("O ClickUp não retornou o ID da pasta criada");
@@ -423,10 +416,6 @@ export class ClientOnboardingController {
                 await updateLink(tokenHash, { clickup_folder_id: folderId });
             }
             let advertisingListId = claimedLink.clickup_advertising_list_id as string | null;
-            if (advertisingListId && !await ClientOnboardingClickUpService.listExists(advertisingListId)) {
-                advertisingListId = null;
-                await updateLink(tokenHash, { clickup_advertising_list_id: null });
-            }
             if (!advertisingListId) {
                 const list = await ClientOnboardingClickUpService.createList(folderId, "Demanda Anúncio");
                 if (!list?.id) throw new Error("O ClickUp não retornou o ID da lista de anúncios");
@@ -434,16 +423,6 @@ export class ClientOnboardingController {
                 await updateLink(tokenHash, { clickup_advertising_list_id: advertisingListId });
             }
             let generalListId = claimedLink.clickup_general_list_id as string | null;
-            if (generalListId && !await ClientOnboardingClickUpService.listExists(generalListId)) {
-                generalListId = null;
-                state = {};
-                await updateLink(tokenHash, {
-                    clickup_general_list_id: null,
-                    clickup_task_id: null,
-                    clickup_tasks_created_at: null,
-                    provisioning_state: state,
-                });
-            }
             if (!generalListId) {
                 const list = await ClientOnboardingClickUpService.createList(folderId, "Demandas Gerais");
                 if (!list?.id) throw new Error("O ClickUp não retornou o ID da lista geral");
@@ -503,11 +482,19 @@ export class ClientOnboardingController {
                 email, password, logo,
             });
 
-            if (!claimedLink.sheets_synced_at) {
-                await ClientOnboardingGoogleSheetsService.syncCompletedOnboarding({
+            const sheetRecord = {
                     responsibleName, storeName, storeNiche, email, password,
                     contractType: payload.contractType, completedAt: now,
-                });
+            };
+            if (!claimedLink.sheets_clients_synced_at) {
+                await ClientOnboardingGoogleSheetsService.syncClientRecord(sheetRecord);
+                await updateLink(tokenHash, { sheets_clients_synced_at: new Date().toISOString() });
+            }
+            if (!claimedLink.sheets_access_synced_at) {
+                await ClientOnboardingGoogleSheetsService.syncAccessRecord(sheetRecord);
+                await updateLink(tokenHash, { sheets_access_synced_at: new Date().toISOString() });
+            }
+            if (!claimedLink.sheets_synced_at) {
                 await updateLink(tokenHash, { sheets_synced_at: new Date().toISOString() });
             }
 
@@ -520,12 +507,17 @@ export class ClientOnboardingController {
             if (!completedLink) throw new Error("Não foi possível concluir o controle do formulário");
 
             return res.status(201).json({
-                success: true, credentials: { email, password },
-                login_url: `${(process.env.FRONTEND_URL_HOMOLOGACAO_2 || process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/$/, "")}/login`,
-                clickup: { folder_id: folderId, advertising_list_id: advertisingListId, general_list_id: generalListId },
+                success: true,
+                accepted: true,
+                processing: false,
+                message: "Seus dados foram recebidos. Nossa equipe acompanhará a configuração.",
             });
         } catch (error) {
-            console.error("[ClientOnboarding] Provisioning error:", error);
+            console.error("[ClientOnboarding] Provisioning error:", {
+                message: errorMessage(error, "Erro ao concluir o cadastro"),
+                status: (error as any)?.response?.status || (error as any)?.status,
+                code: (error as any)?.code,
+            });
             if (tokenHash) {
                 const failedAt = new Date().toISOString();
                 try {
@@ -536,6 +528,14 @@ export class ClientOnboardingController {
                 } catch (checkpointError) {
                     console.error("[ClientOnboarding] Link status update error:", checkpointError);
                 }
+            }
+            if (submissionAccepted) {
+                return res.status(202).json({
+                    success: true,
+                    accepted: true,
+                    processing: true,
+                    message: "Seus dados foram recebidos. Nossa equipe acompanhará a configuração.",
+                });
             }
             return res.status(isTransientError(error) ? 503 : 500).json({
                 error: errorMessage(error, "Erro ao concluir o cadastro"),
