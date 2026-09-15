@@ -10,7 +10,7 @@ import { apiGet, apiPost, apiPut } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
-import { Loader2, LogOut, DollarSign, Package, Search, AlertTriangle, RefreshCw, MoreVertical, CheckCircle2, ShoppingBag, Layers, ExternalLink, BarChart3, Tag, Filter, Database, ChevronDown, Zap, Link, Info, Download } from "lucide-react";
+import { Loader2, LogOut, DollarSign, Package, Search, AlertTriangle, RefreshCw, MoreVertical, CheckCircle2, ShoppingBag, Layers, ExternalLink, BarChart3, Tag, Filter, Database, ChevronDown, ChevronLeft, ChevronRight, Zap, Link, Info, Download } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { SidebarTrigger } from "@/components/ui/sidebar";
@@ -85,6 +85,9 @@ export default function ClientePricing() {
   const navigate = useNavigate();
   const { toast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
+  const [listingsPage, setListingsPage] = useState(1);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState("");
 
   // Determine which owner ID to use based on role
   const effectiveOwnerId = (role === 'admin' || role === 'funcionario')
@@ -107,7 +110,9 @@ export default function ClientePricing() {
     user?.id || null,
     roleData,
     isConnected,
-    effectiveOwnerId
+    effectiveOwnerId,
+    listingsPage,
+    debouncedSearchQuery
   );
 
   const [linkedOwnerId, setLinkedOwnerId] = useState<string | null>(null);
@@ -277,12 +282,23 @@ export default function ClientePricing() {
   const [isRecalculating, setIsRecalculating] = useState(false);
 
   // Search states (SKU, title, item_id)
-  const [searchQuery, setSearchQuery] = useState("");
   const [skuMatchIds, setSkuMatchIds] = useState<Set<string>>(new Set());
   const [skuLoading, setSkuLoading] = useState(false);
 
   // Saved pricing data from DB
   const [itemPricingData, setItemPricingData] = useState<Record<string, any>>({});
+
+  useEffect(() => {
+    setListingsPage(1);
+  }, [effectiveOwnerId, roleData?.linked_owner_id, user?.id]);
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => {
+      setListingsPage(1);
+      setDebouncedSearchQuery(searchQuery);
+    }, 350);
+    return () => window.clearTimeout(timeout);
+  }, [searchQuery]);
 
   // Inline price editing
   const [editingPriceItemId, setEditingPriceItemId] = useState<string | null>(null);
@@ -1019,7 +1035,7 @@ export default function ClientePricing() {
                     </div>
                     <div>
                       <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Total de Anúncios</p>
-                      <p className="text-xl font-black text-slate-900 leading-none">{listings.length}</p>
+                      <p className="text-xl font-black text-slate-900 leading-none">{pricingData?.pagination.total ?? listings.length}</p>
                     </div>
                   </div>
                 </CardContent>
@@ -1494,6 +1510,25 @@ export default function ClientePricing() {
                           </TableBody>
                         </Table>
                       </div>
+                    </div>
+                  </div>
+                )}
+
+                {pricingData?.pagination && pricingData.pagination.total_pages > 1 && (
+                  <div className="flex flex-col gap-3 rounded-2xl border border-slate-100 bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                    <p className="text-sm font-medium text-slate-500">
+                      Exibindo {((pricingData.pagination.page - 1) * pricingData.pagination.page_size) + 1}–{Math.min(pricingData.pagination.page * pricingData.pagination.page_size, pricingData.pagination.total)} de {pricingData.pagination.total} anúncios
+                    </p>
+                    <div className="flex items-center justify-between gap-3 sm:justify-end">
+                      <Button type="button" variant="outline" size="sm" disabled={pricingData.pagination.page <= 1} onClick={() => { setListingsPage(pricingData.pagination.page - 1); window.scrollTo({ top: 0, behavior: "smooth" }); }} className="rounded-xl">
+                        <ChevronLeft className="mr-1 h-4 w-4" /> Anterior
+                      </Button>
+                      <span className="min-w-24 text-center text-sm font-bold text-slate-700">
+                        Página {pricingData.pagination.page} de {pricingData.pagination.total_pages}
+                      </span>
+                      <Button type="button" variant="outline" size="sm" disabled={pricingData.pagination.page >= pricingData.pagination.total_pages} onClick={() => { setListingsPage(pricingData.pagination.page + 1); window.scrollTo({ top: 0, behavior: "smooth" }); }} className="rounded-xl">
+                        Próxima <ChevronRight className="ml-1 h-4 w-4" />
+                      </Button>
                     </div>
                   </div>
                 )}
