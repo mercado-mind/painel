@@ -2571,9 +2571,8 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                                     ...categoryAttributes
                                                                         .filter(a => {
                                                                             const isInComb = finalComb.some(c => c.id === a.id);
-                                                                            const isEssential = ['SALE_FORMAT', 'UNITS_PER_PACK'].includes(a.id);
                                                                             const isSystemAttr = ['SIZE', 'COLOR', 'SELLER_SKU', 'GTIN', 'SIZE_GRID_ID', 'SIZE_GRID_ROW_ID'].includes(a.id);
-                                                                            return (isEssential || a.hierarchy === 'CHILD_PK') && !isInComb && !isSystemAttr;
+                                                                            return checkTag(a, 'variation_attribute') && !isInComb && !isSystemAttr;
                                                                         })
                                                                         .flatMap(attr => {
                                                                             const val = card.attributes[attr.id] || manualAttributes[attr.id];

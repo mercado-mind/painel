@@ -3,6 +3,8 @@ import { MLApiClient } from "./mlApiClient";
 import { supabase } from "../config/supabase";
 import { LockService } from "../utils/lock";
 import FormData from "form-data";
+import { discoverListingIdsForStatus } from "./listingIdDiscovery";
+import { normalizeTraditionalVariationPayload } from "./traditionalVariationPayload";
 
 interface DuplicationOptions {
     owner_id: string;
@@ -695,42 +697,26 @@ export class MLListingService {
         let discoveryComplete = true;
 
         for (const status of statuses) {
-            let offset = 0;
-            let hasMore = true;
-            
             console.log(`[MLListingService] Buscando IDs com status: ${status}...`);
 
-            while (hasMore) {
-                try {
-                    const searchResponse = await MLApiClient.get(`/users/${mlUserId}/items/search`, {
-                        params: { 
-                            status, 
-                            offset, 
-                            limit: 100 
-                        },
-                        headers: { Authorization: `Bearer ${accessToken}` }
-                    });
-                    
-                    const results = searchResponse.data.results || [];
-                    const paging = searchResponse.data.paging || { total: 0 };
-                    
-                    if (offset === 0 && paging.total > 0) {
-                        totalExpected += paging.total;
-                        console.log(`[MLListingService] Total estimado para ${status}: ${paging.total}`);
-                    }
+            try {
+                const discovery = await discoverListingIdsForStatus({
+                    status,
+                    fetchPage: async (params) => {
+                        const response = await MLApiClient.get(`/users/${mlUserId}/items/search`, {
+                            params,
+                            headers: { Authorization: `Bearer ${accessToken}` }
+                        });
+                        return response.data;
+                    },
+                    log: (message) => console.log(`[MLListingService] ${message}`)
+                });
 
-                    results.forEach((id: string) => allItemIdsSet.add(id));
-
-                    if (results.length < 100 || (offset + 100) >= paging.total) {
-                        hasMore = false;
-                    } else {
-                        offset += 100;
-                    }
-                } catch (err: any) {
-                    console.error(`[MLListingService] Erro ao buscar IDs (${status}):`, err.response?.data || err.message);
-                    discoveryComplete = false;
-                    hasMore = false;
-                }
+                totalExpected += discovery.totalExpected;
+                discovery.ids.forEach(id => allItemIdsSet.add(id));
+            } catch (err: any) {
+                console.error(`[MLListingService] Erro ao buscar IDs (${status}):`, err.response?.data || err.message);
+                discoveryComplete = false;
             }
         }
 
@@ -1407,6 +1393,7 @@ export class MLListingService {
         }
 
         if (!isUserProductSeller) {
+            currentPayload = normalizeTraditionalVariationPayload(currentPayload);
             const finalTitle = currentPayload.title || currentPayload.family_name;
             currentPayload.title = finalTitle;
             delete currentPayload.family_name;
