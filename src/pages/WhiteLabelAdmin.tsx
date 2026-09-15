@@ -111,6 +111,9 @@ export default function WhiteLabelAdmin() {
   // Data for Ads and Metrics
   const { selectedOwnerId, selectedMLUserId, setSelectedAccount } = useAccountSelection();
   const { data: accountsData, isLoading: accountsLoading } = useMLAccounts();
+  const [listingsPage, setListingsPage] = useState(1);
+  const [listingsSearch, setListingsSearch] = useState("");
+  const [debouncedListingsSearch, setDebouncedListingsSearch] = useState("");
   
   // Centralized Hook for Ads and Pricing
   const { 
@@ -118,13 +121,32 @@ export default function WhiteLabelAdmin() {
     isLoading: loadingAds, 
     isFetching: isFetchingAds,
     refetchListings 
-  } = useListingsCache(selectedOwnerId, activeSection === "ads");
+  } = useListingsCache(
+    selectedOwnerId,
+    activeSection === "ads",
+    listingsPage,
+    debouncedListingsSearch
+  );
 
   const listings = listingsCache?.items || [];
   const pricingData = listingsCache?.pricing || {};
   
   const { data: syncStatus } = useSyncStatus(selectedOwnerId, selectedMLUserId, true);
   const isCurrentlySyncing = isFetchingAds || syncStatus?.status === 'syncing';
+
+  useEffect(() => {
+    setListingsPage(1);
+    setListingsSearch("");
+    setDebouncedListingsSearch("");
+  }, [selectedOwnerId]);
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => {
+      setListingsPage(1);
+      setDebouncedListingsSearch(listingsSearch);
+    }, 350);
+    return () => window.clearTimeout(timeout);
+  }, [listingsSearch]);
 
   const [myClients, setMyClients] = useState<any[]>([]);
 
@@ -932,6 +954,13 @@ export default function WhiteLabelAdmin() {
                   pricingData={pricingData}
                   selectedOwnerId={selectedOwnerId}
                   role={role || ""}
+                  pagination={listingsCache?.pagination}
+                  onPageChange={(page) => {
+                    setListingsPage(page);
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  }}
+                  searchQuery={listingsSearch}
+                  onSearchQueryChange={setListingsSearch}
                   onRefresh={async (sync) => { await refetchListings(sync); }}
                   onDuplicate={(item) => handleOpenDuplicateDialog(item.id, item.title, item.sku)}
                 />
