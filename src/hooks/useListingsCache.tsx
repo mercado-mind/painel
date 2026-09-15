@@ -109,15 +109,14 @@ export const useListingsCache = (ownerId: string | null, enabled: boolean = true
         };
       });
 
+      if (!listingsData.pagination) {
+        throw new Error("A API de anúncios está desatualizada e não retornou os dados de paginação.");
+      }
+
       return {
         items: itemsWithPrices,
         pricing: pricingMap,
-        pagination: listingsData.pagination || {
-          page,
-          page_size: 50,
-          total: items.length,
-          total_pages: 1
-        },
+        pagination: listingsData.pagination,
         pricingSummary: pricingData.summary
       };
     },
