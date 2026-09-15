@@ -1094,6 +1094,7 @@ export class MLListingService {
             .from('ml_listings')
             .select('*', { count: 'exact' })
             .eq('owner_id', ownerId)
+            .order('display_status_priority', { ascending: true })
             .order('last_synced_at', { ascending: false });
 
         const safeSearch = search.trim().replace(/[^a-zA-Z0-9À-ÿ _-]/g, ' ').trim();
@@ -1141,6 +1142,7 @@ export class MLListingService {
             .from('ml_listings')
             .select('*')
             .eq('owner_id', ownerId)
+            .order('display_status_priority', { ascending: true })
             .order('last_synced_at', { ascending: false });
 
         if (error) {
