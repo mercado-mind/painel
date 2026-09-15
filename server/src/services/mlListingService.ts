@@ -903,26 +903,39 @@ export class MLListingService {
         // Apenas itens elegíveis com cache ausente/vencido entram na fila durável.
         try {
             const healthCutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-            const { data: eligibleHealthItems, error: eligibleHealthError } = await supabase
-                .from('ml_listings')
-                .select('item_id')
-                .eq('owner_id', ownerId)
-                .eq('status', 'active')
-                .eq('catalog_listing', false);
+            const eligibleHealthItems: Array<{ item_id: string }> = [];
+            const databasePageSize = 1000;
+            for (let from = 0; ; from += databasePageSize) {
+                const { data, error } = await supabase
+                    .from('ml_listings')
+                    .select('item_id')
+                    .eq('owner_id', ownerId)
+                    .eq('status', 'active')
+                    .eq('catalog_listing', false)
+                    .range(from, from + databasePageSize - 1);
 
-            if (eligibleHealthError) throw eligibleHealthError;
+                if (error) throw error;
+                eligibleHealthItems.push(...(data || []));
+                if (!data || data.length < databasePageSize) break;
+            }
 
             const eligibleHealthIds = (eligibleHealthItems || []).map((item) => item.item_id);
             let freshHealthIds = new Set<string>();
             if (eligibleHealthIds.length > 0) {
-                const { data: freshHealth, error: freshHealthError } = await supabase
-                    .from('ml_item_health_cache')
-                    .select('item_id, experience_color, experience_value, experience_summary')
-                    .eq('owner_id', ownerId)
-                    .gte('last_updated', healthCutoff);
+                const freshHealth: any[] = [];
+                for (let from = 0; ; from += databasePageSize) {
+                    const { data, error } = await supabase
+                        .from('ml_item_health_cache')
+                        .select('item_id, experience_color, experience_value, experience_summary')
+                        .eq('owner_id', ownerId)
+                        .gte('last_updated', healthCutoff)
+                        .range(from, from + databasePageSize - 1);
 
-                if (freshHealthError) throw freshHealthError;
-                freshHealthIds = new Set((freshHealth || [])
+                    if (error) throw error;
+                    freshHealth.push(...(data || []));
+                    if (!data || data.length < databasePageSize) break;
+                }
+                freshHealthIds = new Set(freshHealth
                     .filter((item) => !(
                         item.experience_color === 'gray'
                         && Number(item.experience_value) === 0
@@ -1071,6 +1084,56 @@ export class MLListingService {
             // Retorna para idle após 5 segundos independente de erro ou sucesso
             setTimeout(() => this.updateSyncStatus(ownerId, 'idle', 0), 5000);
         }
+    }
+
+    static async getListingsPage(ownerId: string, page: number, pageSize: number = 50, search: string = '') {
+        const safePage = Math.max(1, Math.trunc(page));
+        const safePageSize = Math.min(50, Math.max(1, Math.trunc(pageSize)));
+        const from = (safePage - 1) * safePageSize;
+        let query = supabase
+            .from('ml_listings')
+            .select('*', { count: 'exact' })
+            .eq('owner_id', ownerId)
+            .order('last_synced_at', { ascending: false });
+
+        const safeSearch = search.trim().replace(/[^a-zA-Z0-9À-ÿ _-]/g, ' ').trim();
+        if (safeSearch) {
+            query = query.or(
+                `item_id.ilike.%${safeSearch}%,sku.ilike.%${safeSearch}%,title.ilike.%${safeSearch}%`
+            );
+        }
+
+        const { data, error, count } = await query
+            .range(from, from + safePageSize - 1);
+
+        if (error) throw error;
+
+        const items = (data || []).map(item => ({
+            id: item.item_id,
+            title: item.title,
+            price: item.price,
+            available_quantity: item.available_quantity,
+            status: item.status,
+            permalink: item.permalink,
+            thumbnail: item.thumbnail,
+            catalog_listing: item.catalog_listing,
+            shipping_mode: item.shipping_mode,
+            logistic_type: item.logistic_type,
+            sku: item.sku,
+            date_created: item.date_created,
+            last_synced_at: item.last_synced_at
+        }));
+        const total = count || 0;
+
+        return {
+            items,
+            pagination: {
+                page: safePage,
+                page_size: safePageSize,
+                total,
+                total_pages: Math.max(1, Math.ceil(total / safePageSize))
+            }
+        };
     }
 
     static async getListingsFromDb(ownerId: string) {
