@@ -1,0 +1,24 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readFileSync } from 'node:fs';
+test('dispatcher creates one durable job per client and worker has bounded concurrency', () => {
+    const dispatcher = readFileSync(new URL('../src/commerceDailyDispatcher.ts', import.meta.url), 'utf8');
+    const worker = readFileSync(new URL('../src/commerceDailyWorker.ts', import.meta.url), 'utf8');
+    const queue = readFileSync(new URL('../src/queues/commerceDailyQueue.ts', import.meta.url), 'utf8');
+    assert.ok(dispatcher.includes("queue.add('collect-client'"));
+    assert.ok(dispatcher.includes('commerceDailyJobId(job.ownerId, metricDate)'));
+    assert.ok(queue.includes('`commerce-daily-${metricDate}-${ownerId}`'));
+    assert.ok(queue.includes('attempts: 5'));
+    assert.ok(worker.includes('COMMERCE_WORKER_CONCURRENCY || 3'));
+    assert.ok(worker.includes('job.updateData({ ...job.data, scopes: failedScopes })'));
+    assert.ok(worker.includes('new UnrecoverableError(error.message)'));
+    assert.ok(worker.includes("process.once('SIGTERM'"));
+});
+
+test('Railway scheduler owns the daily Sao Paulo schedule', () => {
+    const source = readFileSync(new URL('../src/commerceDailyScheduler.ts', import.meta.url), 'utf8');
+    assert.ok(source.includes("pattern: '27 10 * * *'"));
+    assert.ok(source.includes("tz: 'America/Sao_Paulo'"));
+    assert.ok(source.includes('upsertJobScheduler'));
+    assert.ok(source.includes('concurrency: 1'));
+});
