@@ -3,6 +3,7 @@ import { distributedSingleFlight } from "../utils/distributedSingleFlight";
 import { logSystemEvent } from "../utils/logger";
 import { MLApiClient } from "./mlApiClient";
 import { MLTokenService } from "./mlTokenService";
+import { diagnosePerformance, PerformanceDiagnosis, PerformanceThresholds } from './mlPerformanceDiagnosis';
 
 type HealthSnapshot = {
     item_id: string;
@@ -22,7 +23,10 @@ export type HealthRefreshResult = {
     skippedFresh: number;
     refreshed: number;
     unsupported: number;
+    diagnostics?: PerformanceDiagnosis[];
 };
+
+export type AuditHealthOptions = { runId: string; thresholds: PerformanceThresholds };
 
 const HEALTH_TTL_MS = 24 * 60 * 60 * 1000;
 const HEALTH_TTL_SECONDS = HEALTH_TTL_MS / 1000;
@@ -42,7 +46,9 @@ function pendingTitles(performance: any): string[] {
                     (candidate: any) => candidate.status !== 'COMPLETED' && candidate.wordings?.link,
                 );
                 return JSON.stringify({
+                    key: variable.key,
                     title: variable.title,
+                    score: variable.score,
                     link: rule?.wordings?.link || null,
                 });
             }),
@@ -66,7 +72,7 @@ async function optionalMLGet(url: string, accessToken: string): Promise<any | nu
 
 export class MLHealthRefreshService {
     /** Atualiza somente o cache de Health. Não executa auditoria nem cria tarefas. */
-    static async refreshBatch(ownerId: string, requestedItemIds: string[]): Promise<HealthRefreshResult> {
+    static async refreshBatch(ownerId: string, requestedItemIds: string[], audit?: AuditHealthOptions): Promise<HealthRefreshResult> {
         const itemIds = Array.from(new Set(requestedItemIds.filter(Boolean))).slice(0, 50);
         const baseResult: HealthRefreshResult = {
             requested: itemIds.length,
@@ -74,6 +80,7 @@ export class MLHealthRefreshService {
             skippedFresh: 0,
             refreshed: 0,
             unsupported: 0,
+            diagnostics: audit ? [] : undefined,
         };
         if (itemIds.length === 0) return baseResult;
 
@@ -90,20 +97,20 @@ export class MLHealthRefreshService {
         baseResult.eligible = eligibleIds.length;
         if (eligibleIds.length === 0) return baseResult;
 
-        const cutoff = new Date(Date.now() - HEALTH_TTL_MS).toISOString();
-        const { data: freshRows, error: freshError } = await supabase
-            .from('ml_item_health_cache')
-            .select('item_id, experience_color, experience_value, experience_summary')
-            .eq('owner_id', ownerId)
-            .gte('last_updated', cutoff)
-            .in('item_id', eligibleIds);
-        if (freshError) throw freshError;
-
-        const freshIds = new Set(
-            (freshRows || [])
-                .filter((item) => !isLegacyPartialSnapshot(item))
-                .map((item) => item.item_id),
-        );
+        const freshIds = new Set<string>();
+        if (!audit) {
+            const cutoff = new Date(Date.now() - HEALTH_TTL_MS).toISOString();
+            const { data: freshRows, error: freshError } = await supabase
+                .from('ml_item_health_cache')
+                .select('item_id, experience_color, experience_value, experience_summary')
+                .eq('owner_id', ownerId)
+                .gte('last_updated', cutoff)
+                .in('item_id', eligibleIds);
+            if (freshError) throw freshError;
+            for (const item of freshRows || []) {
+                if (!isLegacyPartialSnapshot(item)) freshIds.add(item.item_id);
+            }
+        }
         const staleIds = eligibleIds.filter((itemId) => !freshIds.has(itemId));
         baseResult.skippedFresh = eligibleIds.length - staleIds.length;
         if (staleIds.length === 0) return baseResult;
@@ -115,9 +122,11 @@ export class MLHealthRefreshService {
         for (let offset = 0; offset < staleIds.length; offset += 5) {
             const chunk = staleIds.slice(offset, offset + 5);
             const chunkResults = await Promise.all(chunk.map(async (itemId) => {
-                const result = await distributedSingleFlight<HealthSnapshot | null>(
-                    // v2 invalidates partial results produced before locale became mandatory.
-                    `ml:item-health:v2:${ownerId}:${itemId}`,
+                const result = await distributedSingleFlight<{ snapshot: HealthSnapshot | null;
+                    diagnosis: PerformanceDiagnosis | null }>(
+                    // v3 stores the snapshot together with the optional shadow diagnosis.
+                    audit ? `ml:item-health:audit:v1:${audit.runId}:${ownerId}:${itemId}`
+                        : `ml:item-health:v3:${ownerId}:${itemId}`,
                     async () => {
                         const [performance, experience] = await Promise.all([
                             optionalMLGet(`/item/${itemId}/performance`, accessToken),
@@ -127,9 +136,12 @@ export class MLHealthRefreshService {
                             ),
                         ]);
                         // Never mark a partial Health response as fresh for 24 hours.
-                        if (!performance || !experience) return null;
+                        if (!performance) return { snapshot: null, diagnosis: null };
+                        const diagnosis = audit
+                            ? diagnosePerformance(itemId, performance, experience, audit.thresholds) : null;
+                        if (!experience) return { snapshot: null, diagnosis };
 
-                        return {
+                        return { snapshot: {
                             item_id: itemId,
                             owner_id: ownerId,
                             health_score: performance?.score || 0,
@@ -141,7 +153,7 @@ export class MLHealthRefreshService {
                                 || experience?.title?.text
                                 || 'Sem problemas',
                             last_updated: new Date().toISOString(),
-                        };
+                        }, diagnosis };
                     },
                     {
                         resultTtlSeconds: HEALTH_TTL_SECONDS,
@@ -153,9 +165,10 @@ export class MLHealthRefreshService {
                 return result.value;
             }));
 
-            for (const snapshot of chunkResults) {
-                if (snapshot) snapshots.push(snapshot);
-                else baseResult.unsupported += 1;
+            for (const item of chunkResults) {
+                if (item.snapshot) snapshots.push(item.snapshot);
+                if (item.diagnosis) baseResult.diagnostics?.push(item.diagnosis);
+                if (!item.snapshot && !item.diagnosis) baseResult.unsupported += 1;
             }
         }
 

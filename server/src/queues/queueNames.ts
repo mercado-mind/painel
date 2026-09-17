@@ -38,6 +38,7 @@ export const scopedQueueName = (baseName: string): string =>
     `${QUEUE_NAMESPACE}--${baseName}`;
 
 export const CLIENT_AUDIT_QUEUE = scopedQueueName('client-audit-queue');
+export const SCALABLE_AUDIT_CLIENT_QUEUE = scopedQueueName('ml-audit-clients-v1');
 export const PERFORMANCE_BATCH_QUEUE = scopedQueueName('performance-batch-queue');
 export const PRICING_BATCH_QUEUE = scopedQueueName('pricing-batch-queue');
 export const PRICING_IMPORT_QUEUE = scopedQueueName('pricing-import-queue');

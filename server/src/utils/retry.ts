@@ -29,6 +29,16 @@ export function isTransientError(error: unknown) {
     ].some((fragment) => message.includes(fragment));
 }
 
+function retryAfterMs(error: unknown): number | null {
+    if (!axios.isAxiosError(error)) return null;
+    const raw = error.response?.headers?.["retry-after"];
+    if (raw === undefined || raw === null) return null;
+    const seconds = Number(raw);
+    if (Number.isFinite(seconds) && seconds >= 0) return Math.ceil(seconds * 1000);
+    const dateMs = Date.parse(String(raw));
+    return Number.isFinite(dateMs) ? Math.max(0, dateMs - Date.now()) : null;
+}
+
 export async function withRetry<T>(
     operation: () => PromiseLike<T>,
     options: { attempts?: number; delaysMs?: number[]; label?: string } = {}
@@ -40,7 +50,9 @@ export async function withRetry<T>(
             return await operation();
         } catch (error) {
             if (attempt >= attempts || !isTransientError(error)) throw error;
-            const delay = delays[Math.min(attempt - 1, delays.length - 1)] ?? 1000;
+            const configuredDelay = delays[Math.min(attempt - 1, delays.length - 1)] ?? 1000;
+            const providerDelay = retryAfterMs(error);
+            const delay = Math.max(configuredDelay, providerDelay ?? 0) + Math.floor(Math.random() * 251);
             console.warn(`[Retry] ${options.label || "operation"} failed (${attempt}/${attempts}); retrying in ${delay}ms`);
             await new Promise((resolve) => setTimeout(resolve, delay));
         }
