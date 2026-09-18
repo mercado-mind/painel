@@ -13,9 +13,13 @@ if (!isScalableAuditEnabled()) {
     process.exit(0);
 }
 
+const auditConcurrency = Math.min(10, Math.max(1, Number(process.env.ML_AUDIT_CLIENT_CONCURRENCY) || 1));
+
 const worker = new Worker<MLAuditRoundJob>(SCALABLE_AUDIT_CLIENT_QUEUE,
     async (job) => MLAuditRoundService.process(job.data),
-    { connection: redisConnection, concurrency: 3, lockDuration: 15 * 60_000 });
+    { connection: redisConnection, concurrency: auditConcurrency, lockDuration: 15 * 60_000 });
+
+console.log(`[AUDIT] Worker iniciado com concorrência de ${auditConcurrency} cliente(s).`);
 
 worker.on('failed', (job, error) => console.error(`[AUDIT] Rodada ${job?.id} falhou:`, error));
 worker.on('error', (error) => console.error('[AUDIT] Erro de infraestrutura:', error));

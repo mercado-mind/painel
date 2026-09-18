@@ -22,6 +22,8 @@
         "health:worker:prod": "node dist/healthWorker.js",
         "background:worker": "tsx src/backgroundWorker.ts",
         "background:worker:prod": "node dist/backgroundWorker.js",
+        "listings:worker": "tsx src/listingSyncWorker.ts",
+        "listings:worker:prod": "node dist/listingSyncWorker.js",
         "dispatcher": "tsx src/dispatcher.ts",
         "metrics:daily:dispatcher": "tsx src/metricsDailyDispatcher.ts",
         "commerce:backfill": "tsx src/commerceBackfill.ts",
