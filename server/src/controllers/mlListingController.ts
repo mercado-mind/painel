@@ -48,13 +48,25 @@ export class MLListingController {
             const userId = req.user!.id;
             const targetOwnerId = req.query.owner_id as string;
             const forceSync = req.query.sync === 'true';
+            const requestedPage = Number(req.query.page);
+            const requestedPageSize = Number(req.query.page_size);
+            const search = typeof req.query.search === 'string' ? req.query.search : '';
+            const hasPagination = Number.isFinite(requestedPage) && requestedPage > 0;
 
             if (!targetOwnerId) {
                 return res.status(400).json({ error: "owner_id é obrigatório" });
             }
 
             // 1. Verificar se temos anúncios no banco
-            const items = await MLListingService.getListingsFromDb(targetOwnerId);
+            const pageResult = hasPagination
+                ? await MLListingService.getListingsPage(
+                    targetOwnerId,
+                    requestedPage,
+                    Number.isFinite(requestedPageSize) ? requestedPageSize : 50,
+                    search
+                )
+                : null;
+            const items = pageResult?.items || await MLListingService.getListingsFromDb(targetOwnerId);
 
             // 2. Sincronizar apenas se for solicitado sync forçado
             // Se não houver itens, o frontend decidirá mostrar o botão de primeira sincronização
@@ -63,12 +75,16 @@ export class MLListingController {
                 const { job, source } = await ListingSyncJobService.enqueue(userId, targetOwnerId);
                 return res.status(202).json({
                     items,
+                    ...(pageResult ? { pagination: pageResult.pagination } : {}),
                     sync_job: { id: job.id, status: job.status, source },
                 });
             }
 
 
-            return res.json({ items });
+            return res.json({
+                items,
+                ...(pageResult ? { pagination: pageResult.pagination } : {})
+            });
 
         } catch (error: unknown) {
             const err = error as any;
@@ -85,6 +101,9 @@ export class MLListingController {
         try {
             const targetOwnerId = req.query.owner_id as string;
             const targetItemId = req.query.item_id as string | undefined;
+            const targetItemIds = typeof req.query.item_ids === 'string'
+                ? req.query.item_ids.split(',').map(id => id.trim()).filter(Boolean).slice(0, 50)
+                : [];
 
             if (!targetOwnerId) {
                 return res.status(400).json({ error: "Owner ID é obrigatório" });
@@ -99,6 +118,8 @@ export class MLListingController {
 
             if (targetItemId) {
                 query = query.eq('item_id', targetItemId);
+            } else if (targetItemIds.length > 0) {
+                query = query.in('item_id', targetItemIds);
             }
 
             const { data, error } = await query;

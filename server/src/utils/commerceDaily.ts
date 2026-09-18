@@ -13,3 +13,13 @@ export function sameCommerceResult(
 ): boolean {
     return left.revenue === right.revenue && left.visits === right.visits && left.orders === right.orders;
 }
+
+export function rollingDates(endDate: string, days: number): string[] {
+    const end = new Date(`${endDate}T00:00:00Z`);
+    if (!Number.isFinite(end.getTime()) || days < 1) return [];
+    return Array.from({ length: days }, (_, index) => {
+        const date = new Date(end);
+        date.setUTCDate(end.getUTCDate() - (days - index - 1));
+        return date.toISOString().slice(0, 10);
+    });
+}

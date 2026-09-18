@@ -1,13 +1,29 @@
 import { supabase } from '../config/supabase';
 
-type DailyRow = { metric_date: string; total_revenue: number | string; visits: number | string; orders: number | string };
+type DailyRow = {
+    metric_date: string; total_revenue: number | string; visits: number | string; orders: number | string;
+    ads_revenue: number | string | null; ads_investment: number | string | null;
+    roas: number | string | null; tacos: number | string | null; ads_organic_revenue: number | string | null;
+    ads_audit_data: { has_product_ads?: boolean } | null;
+};
 type CommerceAccount = { owner_id: string; ml_user_id: string; client_name: string | null; plano: string | null };
 
 const sum = (rows: DailyRow[]) => {
     const revenue = rows.reduce((total, row) => total + Number(row.total_revenue || 0), 0);
     const visits = rows.reduce((total, row) => total + Number(row.visits || 0), 0);
     const orders = rows.reduce((total, row) => total + Number(row.orders || 0), 0);
-    return { revenue: Math.round((revenue + Number.EPSILON) * 100) / 100, visits, orders, conversionRate: visits > 0 ? (orders / visits) * 100 : 0 };
+    const adsRevenue = rows.reduce((total, row) => total + Number(row.ads_revenue || 0), 0);
+    const adsInvestment = rows.reduce((total, row) => total + Number(row.ads_investment || 0), 0);
+    const organicRevenue = rows.reduce((total, row) => total + Number(row.ads_organic_revenue || 0), 0);
+    return {
+        revenue: Math.round((revenue + Number.EPSILON) * 100) / 100, visits, orders,
+        conversionRate: visits > 0 ? (orders / visits) * 100 : 0,
+        adsRevenue: Math.round((adsRevenue + Number.EPSILON) * 100) / 100,
+        adsInvestment: Math.round((adsInvestment + Number.EPSILON) * 100) / 100,
+        roas: adsInvestment > 0 ? adsRevenue / adsInvestment : 0,
+        tacos: adsRevenue + organicRevenue > 0 ? (adsInvestment / (adsRevenue + organicRevenue)) * 100 : 0,
+        adsAvailable: rows.some(row => row.ads_audit_data?.has_product_ads === true),
+    };
 };
 const shiftDate = (value: string, days: number) => {
     const date = new Date(`${value}T00:00:00Z`);
@@ -31,12 +47,19 @@ const buildDashboard = (account: CommerceAccount, sourceRows: DailyRow[]) => {
         coverage: { from: rows[0].metric_date, to: lastDate, days: rows.length },
         comparison: {
             currentPeriod: { from: currentFrom, to: lastDate }, previousPeriod: { from: previousFrom, to: previousTo }, current, previous,
-            variation: { revenue: variation(current.revenue, previous.revenue), visits: variation(current.visits, previous.visits), conversionRate: variation(current.conversionRate, previous.conversionRate) },
+            variation: {
+                revenue: variation(current.revenue, previous.revenue), visits: variation(current.visits, previous.visits),
+                conversionRate: variation(current.conversionRate, previous.conversionRate),
+                adsRevenue: variation(current.adsRevenue, previous.adsRevenue), adsInvestment: variation(current.adsInvestment, previous.adsInvestment),
+                roas: variation(current.roas, previous.roas), tacos: variation(current.tacos, previous.tacos),
+            },
         },
         total30Days: sum(rows),
         daily: rows.map(row => ({
             date: row.metric_date, revenue: Number(row.total_revenue || 0), visits: Number(row.visits || 0), orders: Number(row.orders || 0),
             conversionRate: Number(row.visits || 0) > 0 ? (Number(row.orders || 0) / Number(row.visits)) * 100 : 0,
+            adsRevenue: Number(row.ads_revenue || 0), adsInvestment: Number(row.ads_investment || 0),
+            roas: Number(row.roas || 0), tacos: Number(row.tacos || 0),
         })),
     };
 };
@@ -52,7 +75,7 @@ export class ClientCommerceMetricsService {
             .eq('linked_owner_id', account.owner_id).eq('role', 'cliente').maybeSingle();
         if (roleError) throw roleError;
         if (!role?.is_active) throw Object.assign(new Error('Cliente inativo.'), { status: 404 });
-        const { data, error } = await supabase.from('ml_client_commerce_daily').select('metric_date,total_revenue,visits,orders')
+        const { data, error } = await supabase.from('ml_client_commerce_daily').select('metric_date,total_revenue,visits,orders,ads_revenue,ads_investment,roas,tacos,ads_organic_revenue,ads_audit_data')
             .eq('owner_id', account.owner_id).order('metric_date', { ascending: false }).limit(30);
         if (error) throw error;
         const dashboard = buildDashboard(account as CommerceAccount, (data || []) as DailyRow[]);
@@ -62,7 +85,7 @@ export class ClientCommerceMetricsService {
 
     static async dashboards() {
         const { data: metricRows, error: metricsError } = await supabase.from('ml_client_commerce_daily')
-            .select('owner_id,metric_date,total_revenue,visits,orders').order('metric_date', { ascending: false }).limit(5000);
+            .select('owner_id,metric_date,total_revenue,visits,orders,ads_revenue,ads_investment,roas,tacos,ads_organic_revenue,ads_audit_data').order('metric_date', { ascending: false }).limit(5000);
         if (metricsError) throw metricsError;
         const ownerIds = [...new Set((metricRows || []).map(row => String(row.owner_id)))];
         if (!ownerIds.length) return { clients: [] };

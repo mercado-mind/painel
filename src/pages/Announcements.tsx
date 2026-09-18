@@ -120,6 +120,9 @@ const Announcements = () => {
   const [draftInitialData, setDraftInitialData] = useState<any>(null);
   const [pendingDraftId, setPendingDraftId] = useState<string | null>(null);
   const [averageProfitMargin, setAverageProfitMargin] = useState<number | null>(null);
+  const [listingsPage, setListingsPage] = useState(1);
+  const [listingsSearch, setListingsSearch] = useState("");
+  const [debouncedListingsSearch, setDebouncedListingsSearch] = useState("");
   const [missingAttributesDialog, setMissingAttributesDialog] = useState<{
     open: boolean;
     attributes: any[];
@@ -149,10 +152,30 @@ const Announcements = () => {
     isError,
     refetchListings,
     invalidateListings
-  } = useListingsCache(selectedOwnerId, !!user && !!selectedOwnerId && isMLConnected);
+  } = useListingsCache(
+    selectedOwnerId,
+    !!user && !!selectedOwnerId && isMLConnected,
+    listingsPage,
+    debouncedListingsSearch
+  );
 
   const listings = (data?.items as any) || [];
   const pricingData = data?.pricing || {};
+  const listingsPagination = data?.pagination;
+
+  useEffect(() => {
+    setListingsPage(1);
+    setListingsSearch("");
+    setDebouncedListingsSearch("");
+  }, [selectedOwnerId]);
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => {
+      setListingsPage(1);
+      setDebouncedListingsSearch(listingsSearch);
+    }, 350);
+    return () => window.clearTimeout(timeout);
+  }, [listingsSearch]);
   const pricingSummaryAverage = Number(data?.pricingSummary?.average_profit_margin);
   const cachedAverageProfitMargin = useMemo(() => {
     const margins = Object.values(pricingData)
@@ -267,6 +290,7 @@ const Announcements = () => {
   };
 
   const handleAccountChange = (ownerId: string) => {
+    setListingsPage(1);
     setSelectedAccount(ownerId);
     setItemPromotions(new Map());
     setAuthStatus("not_connected");
@@ -631,6 +655,13 @@ const Announcements = () => {
                       averageProfitMargin={displayedAverageProfitMargin}
                       selectedOwnerId={selectedOwnerId}
                       role={role || ""}
+                      pagination={listingsPagination}
+                      onPageChange={(page) => {
+                        setListingsPage(page);
+                        window.scrollTo({ top: 0, behavior: "smooth" });
+                      }}
+                      searchQuery={listingsSearch}
+                      onSearchQueryChange={setListingsSearch}
                       onRefresh={async (sync) => { await refetchListings(sync); }}
                       onDuplicate={(itemId) => {
                         const item = (listings as any[]).find(i => i.id === itemId);

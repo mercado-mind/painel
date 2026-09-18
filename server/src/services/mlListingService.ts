@@ -3,6 +3,8 @@ import { MLApiClient } from "./mlApiClient";
 import { supabase } from "../config/supabase";
 import { LockService } from "../utils/lock";
 import FormData from "form-data";
+import { discoverListingIdsForStatus } from "./listingIdDiscovery";
+import { normalizeTraditionalVariationPayload } from "./traditionalVariationPayload";
 
 interface DuplicationOptions {
     owner_id: string;
@@ -695,42 +697,26 @@ export class MLListingService {
         let discoveryComplete = true;
 
         for (const status of statuses) {
-            let offset = 0;
-            let hasMore = true;
-            
             console.log(`[MLListingService] Buscando IDs com status: ${status}...`);
 
-            while (hasMore) {
-                try {
-                    const searchResponse = await MLApiClient.get(`/users/${mlUserId}/items/search`, {
-                        params: { 
-                            status, 
-                            offset, 
-                            limit: 100 
-                        },
-                        headers: { Authorization: `Bearer ${accessToken}` }
-                    });
-                    
-                    const results = searchResponse.data.results || [];
-                    const paging = searchResponse.data.paging || { total: 0 };
-                    
-                    if (offset === 0 && paging.total > 0) {
-                        totalExpected += paging.total;
-                        console.log(`[MLListingService] Total estimado para ${status}: ${paging.total}`);
-                    }
+            try {
+                const discovery = await discoverListingIdsForStatus({
+                    status,
+                    fetchPage: async (params) => {
+                        const response = await MLApiClient.get(`/users/${mlUserId}/items/search`, {
+                            params,
+                            headers: { Authorization: `Bearer ${accessToken}` }
+                        });
+                        return response.data;
+                    },
+                    log: (message) => console.log(`[MLListingService] ${message}`)
+                });
 
-                    results.forEach((id: string) => allItemIdsSet.add(id));
-
-                    if (results.length < 100 || (offset + 100) >= paging.total) {
-                        hasMore = false;
-                    } else {
-                        offset += 100;
-                    }
-                } catch (err: any) {
-                    console.error(`[MLListingService] Erro ao buscar IDs (${status}):`, err.response?.data || err.message);
-                    discoveryComplete = false;
-                    hasMore = false;
-                }
+                totalExpected += discovery.totalExpected;
+                discovery.ids.forEach(id => allItemIdsSet.add(id));
+            } catch (err: any) {
+                console.error(`[MLListingService] Erro ao buscar IDs (${status}):`, err.response?.data || err.message);
+                discoveryComplete = false;
             }
         }
 
@@ -917,26 +903,39 @@ export class MLListingService {
         // Apenas itens elegíveis com cache ausente/vencido entram na fila durável.
         try {
             const healthCutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-            const { data: eligibleHealthItems, error: eligibleHealthError } = await supabase
-                .from('ml_listings')
-                .select('item_id')
-                .eq('owner_id', ownerId)
-                .eq('status', 'active')
-                .eq('catalog_listing', false);
+            const eligibleHealthItems: Array<{ item_id: string }> = [];
+            const databasePageSize = 1000;
+            for (let from = 0; ; from += databasePageSize) {
+                const { data, error } = await supabase
+                    .from('ml_listings')
+                    .select('item_id')
+                    .eq('owner_id', ownerId)
+                    .eq('status', 'active')
+                    .eq('catalog_listing', false)
+                    .range(from, from + databasePageSize - 1);
 
-            if (eligibleHealthError) throw eligibleHealthError;
+                if (error) throw error;
+                eligibleHealthItems.push(...(data || []));
+                if (!data || data.length < databasePageSize) break;
+            }
 
             const eligibleHealthIds = (eligibleHealthItems || []).map((item) => item.item_id);
             let freshHealthIds = new Set<string>();
             if (eligibleHealthIds.length > 0) {
-                const { data: freshHealth, error: freshHealthError } = await supabase
-                    .from('ml_item_health_cache')
-                    .select('item_id, experience_color, experience_value, experience_summary')
-                    .eq('owner_id', ownerId)
-                    .gte('last_updated', healthCutoff);
+                const freshHealth: any[] = [];
+                for (let from = 0; ; from += databasePageSize) {
+                    const { data, error } = await supabase
+                        .from('ml_item_health_cache')
+                        .select('item_id, experience_color, experience_value, experience_summary')
+                        .eq('owner_id', ownerId)
+                        .gte('last_updated', healthCutoff)
+                        .range(from, from + databasePageSize - 1);
 
-                if (freshHealthError) throw freshHealthError;
-                freshHealthIds = new Set((freshHealth || [])
+                    if (error) throw error;
+                    freshHealth.push(...(data || []));
+                    if (!data || data.length < databasePageSize) break;
+                }
+                freshHealthIds = new Set(freshHealth
                     .filter((item) => !(
                         item.experience_color === 'gray'
                         && Number(item.experience_value) === 0
@@ -1087,11 +1086,63 @@ export class MLListingService {
         }
     }
 
+    static async getListingsPage(ownerId: string, page: number, pageSize: number = 50, search: string = '') {
+        const safePage = Math.max(1, Math.trunc(page));
+        const safePageSize = Math.min(50, Math.max(1, Math.trunc(pageSize)));
+        const from = (safePage - 1) * safePageSize;
+        let query = supabase
+            .from('ml_listings')
+            .select('*', { count: 'exact' })
+            .eq('owner_id', ownerId)
+            .order('display_status_priority', { ascending: true })
+            .order('last_synced_at', { ascending: false });
+
+        const safeSearch = search.trim().replace(/[^a-zA-Z0-9À-ÿ _-]/g, ' ').trim();
+        if (safeSearch) {
+            query = query.or(
+                `item_id.ilike.%${safeSearch}%,sku.ilike.%${safeSearch}%,title.ilike.%${safeSearch}%`
+            );
+        }
+
+        const { data, error, count } = await query
+            .range(from, from + safePageSize - 1);
+
+        if (error) throw error;
+
+        const items = (data || []).map(item => ({
+            id: item.item_id,
+            title: item.title,
+            price: item.price,
+            available_quantity: item.available_quantity,
+            status: item.status,
+            permalink: item.permalink,
+            thumbnail: item.thumbnail,
+            catalog_listing: item.catalog_listing,
+            shipping_mode: item.shipping_mode,
+            logistic_type: item.logistic_type,
+            sku: item.sku,
+            date_created: item.date_created,
+            last_synced_at: item.last_synced_at
+        }));
+        const total = count || 0;
+
+        return {
+            items,
+            pagination: {
+                page: safePage,
+                page_size: safePageSize,
+                total,
+                total_pages: Math.max(1, Math.ceil(total / safePageSize))
+            }
+        };
+    }
+
     static async getListingsFromDb(ownerId: string) {
         const { data, error } = await supabase
             .from('ml_listings')
             .select('*')
             .eq('owner_id', ownerId)
+            .order('display_status_priority', { ascending: true })
             .order('last_synced_at', { ascending: false });
 
         if (error) {
@@ -1251,7 +1302,14 @@ export class MLListingService {
 
         // 1. Verificar se o usuário é "User Product Seller" (Novo Fluxo)
         // Buscamos pelo ml_user_id para garantir que pegamos os dados da conta certa
-        const isUserProductSeller = true; // Forçar novo fluxo UP conforme solicitado
+        // A tag retornada pela API do Mercado Livre é a fonte de verdade. Assim,
+        // contas ainda no modelo tradicional continuam enviando `title`, enquanto
+        // contas já habilitadas mantêm o fluxo de User Products com `family_name`.
+        const userResponse = await MLApiClient.get(`/users/${mlUserId}`, {
+            headers: { Authorization: `Bearer ${accessToken}` }
+        });
+        const userTags = Array.isArray(userResponse.data?.tags) ? userResponse.data.tags : [];
+        const isUserProductSeller = userTags.includes('user_product_seller');
         const hasVariations = Array.isArray(data.variations) && data.variations.length > 0;
 
         console.log(`[MLListingService] Conta ML: ${mlUserId}`);
@@ -1399,7 +1457,8 @@ export class MLListingService {
             currentPayload.attributes = this.sanitizePayloadAttributes(currentPayload.attributes);
         }
 
-        if (hasVariations) {
+        if (!isUserProductSeller) {
+            currentPayload = normalizeTraditionalVariationPayload(currentPayload);
             const finalTitle = currentPayload.title || currentPayload.family_name;
             currentPayload.title = finalTitle;
             delete currentPayload.family_name;

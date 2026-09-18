@@ -22,6 +22,12 @@ interface PricingData {
   linkedOwnerId: string;
   currentAccount: any;
   itemPricingData: Record<string, any>;
+  pagination: {
+    page: number;
+    page_size: number;
+    total: number;
+    total_pages: number;
+  };
 }
 
 interface PriceResponseItem {
@@ -60,12 +66,12 @@ const fetchRealPrices = async (items: ListingItem[], ownerId: string) => {
   }
 };
 
-export const usePricingCache = (userId: string | null, roleData: any, enabled: boolean = true, ownerId?: string | null) => {
+export const usePricingCache = (userId: string | null, roleData: any, enabled: boolean = true, ownerId?: string | null, page: number = 1, search: string = '') => {
   const queryClient = useQueryClient(); // Keep queryClient for invalidate/refetch
   const role = roleData?.role || null;
 
   const query = useQuery<PricingData | null>({
-    queryKey: ["pricing", userId, role, ownerId],
+    queryKey: ["pricing", userId, role, ownerId, page, search],
     queryFn: async (): Promise<PricingData | null> => {
       if (!userId) return null;
 
@@ -76,9 +82,16 @@ export const usePricingCache = (userId: string | null, roleData: any, enabled: b
 
       // Load listings using PHP/Node Backend
       let baseItems: any[] = [];
+      let listingsPagination: PricingData['pagination'];
       try {
-        const listingsData = await apiRequest(`/api/ml/listings?owner_id=${linkedOwnerId}`);
+        const listingsData = await apiRequest(
+          `/api/ml/listings?owner_id=${linkedOwnerId}&page=${page}&page_size=50&search=${encodeURIComponent(search)}`
+        );
+        if (!listingsData.pagination) {
+          throw new Error("A API de anúncios não retornou os dados de paginação.");
+        }
         baseItems = listingsData.items || [];
+        listingsPagination = listingsData.pagination;
       } catch (err) {
         console.error("Erro ao carregar anúncios do backend:", err);
         throw new Error("Erro ao carregar anúncios");
@@ -98,7 +111,10 @@ export const usePricingCache = (userId: string | null, roleData: any, enabled: b
 
       // Load item pricing data
       // Load item pricing data
-      const pricingResponse = await apiGet(`/api/ml/pricing?owner_id=${linkedOwnerId}`);
+      const itemIds = baseItems.map((item: ListingItem) => item.id).join(',');
+      const pricingResponse = itemIds
+        ? await apiGet(`/api/ml/pricing?owner_id=${linkedOwnerId}&item_ids=${encodeURIComponent(itemIds)}`)
+        : { results: [] };
       const pricingData = pricingResponse.results;
 
       const pricingMap: Record<string, any> = {};
@@ -121,10 +137,11 @@ export const usePricingCache = (userId: string | null, roleData: any, enabled: b
         linkedOwnerId,
         currentAccount,
         itemPricingData: pricingMap,
+        pagination: listingsPagination,
       };
 
       // Store in localStorage for faster subsequent loads
-      localStorage.setItem(`pricing_cache_${userId}_${linkedOwnerId}`, JSON.stringify(result));
+      localStorage.setItem(`pricing_cache_${userId}_${linkedOwnerId}_${page}_${search}`, JSON.stringify(result));
 
       return result;
     },
@@ -135,7 +152,7 @@ export const usePricingCache = (userId: string | null, roleData: any, enabled: b
       // but ideally we should match the current ownerId.
       const currentLinkedOwnerId = ownerId || (role === 'cliente_white_label' ? userId : (roleData?.linked_owner_id as string));
       if (currentLinkedOwnerId) {
-        const cached = localStorage.getItem(`pricing_cache_${userId}_${currentLinkedOwnerId}`);
+        const cached = localStorage.getItem(`pricing_cache_${userId}_${currentLinkedOwnerId}_${page}_${search}`);
         if (cached) {
           try {
             return JSON.parse(cached);
@@ -164,7 +181,7 @@ export const usePricingCache = (userId: string | null, roleData: any, enabled: b
     let linkedOwnerId: string | null = ownerId || (role === 'cliente_white_label' ? userId : (roleData?.linked_owner_id as string)) || null;
     if (!linkedOwnerId) return;
     
-    await apiRequest(`/api/ml/listings?owner_id=${linkedOwnerId}&sync=true`);
+    await apiRequest(`/api/ml/listings?owner_id=${linkedOwnerId}&page=${page}&page_size=50&sync=true`);
     await queryClient.invalidateQueries({ queryKey: ["syncStatus", linkedOwnerId] });
     return refetchPricing();
   };

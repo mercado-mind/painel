@@ -36,7 +36,15 @@ const Index = () => {
     const tab = searchParams.get("tab") || "operador";
 
     const { selectedOwnerId, selectedMLUserId } = useAccountSelection();
-    const { data: listingsData, isFetching: loading, refetchListings } = useListingsCache(selectedOwnerId);
+    const [listingsPage, setListingsPage] = useState(1);
+    const [listingsSearch, setListingsSearch] = useState("");
+    const [debouncedListingsSearch, setDebouncedListingsSearch] = useState("");
+    const { data: listingsData, isFetching: loading, refetchListings } = useListingsCache(
+        selectedOwnerId,
+        true,
+        listingsPage,
+        debouncedListingsSearch
+    );
     const { data: syncStatus } = useSyncStatus(selectedOwnerId, selectedMLUserId, true);
     const isCurrentlySyncing = loading || syncStatus?.status === 'syncing';
 
@@ -68,6 +76,20 @@ const Index = () => {
         newTitle: string;
     }>({ open: false, attributes: [], itemId: "", newTitle: "" });
     const [manualAttributeValues, setManualAttributeValues] = useState<Record<string, string>>({});
+
+    useEffect(() => {
+        setListingsPage(1);
+        setListingsSearch("");
+        setDebouncedListingsSearch("");
+    }, [selectedOwnerId]);
+
+    useEffect(() => {
+        const timeout = window.setTimeout(() => {
+            setListingsPage(1);
+            setDebouncedListingsSearch(listingsSearch);
+        }, 350);
+        return () => window.clearTimeout(timeout);
+    }, [listingsSearch]);
 
     const handleOpenDuplicateDialog = (itemId: string, itemTitle: string, itemSku?: string) => {
         setDuplicateItemId(itemId);
@@ -294,6 +316,13 @@ const Index = () => {
                             selectedOwnerId={selectedOwnerId}
                             onRefresh={refetchListings}
                             pricingData={listingsData?.pricing || {}}
+                            pagination={listingsData?.pagination}
+                            onPageChange={(page) => {
+                                setListingsPage(page);
+                                window.scrollTo({ top: 0, behavior: "smooth" });
+                            }}
+                            searchQuery={listingsSearch}
+                            onSearchQueryChange={setListingsSearch}
                             role={role}
                             onDuplicate={(item) => {
                                 console.log("[Index] Abrindo modal de duplicação para:", item.id, item.sku);

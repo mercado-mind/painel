@@ -17,7 +17,9 @@ import {
   RefreshCw,
   ShoppingBag,
   Link,
-  Filter
+  Filter,
+  ChevronLeft,
+  ChevronRight
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { useSyncStatus } from "@/hooks/useSyncStatus";
@@ -98,6 +100,15 @@ interface AnunciosPromocoesProps {
   averageProfitMargin?: number | null;
   role?: string;
   onDuplicate?: (item: ListingItem) => void;
+  pagination?: {
+    page: number;
+    page_size: number;
+    total: number;
+    total_pages: number;
+  };
+  onPageChange?: (page: number) => void;
+  searchQuery?: string;
+  onSearchQueryChange?: (search: string) => void;
 }
 
 export function AnunciosPromocoes({
@@ -107,11 +118,20 @@ export function AnunciosPromocoes({
   pricingData,
   averageProfitMargin,
   role,
-  onDuplicate
+  onDuplicate,
+  pagination,
+  onPageChange,
+  searchQuery: controlledSearchQuery,
+  onSearchQueryChange
 }: AnunciosPromocoesProps) {
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
+  const [localSearchQuery, setLocalSearchQuery] = useState("");
+  const searchQuery = controlledSearchQuery ?? localSearchQuery;
+  const setSearchQuery = (value: string) => {
+    setLocalSearchQuery(value);
+    onSearchQueryChange?.(value);
+  };
   const [skuMatchIds, setSkuMatchIds] = useState<Set<string>>(new Set());
   const [skuLoading, setSkuLoading] = useState(false);
 
@@ -645,9 +665,9 @@ export function AnunciosPromocoes({
           <span className="text-[10px] uppercase font-black text-slate-400 tracking-widest mb-0.5">Anúncios</span>
           <div className="flex items-baseline gap-1">
             <span className="text-2xl font-black text-slate-900 leading-none">
-              {filteredListings.length}
+              {pagination?.total ?? filteredListings.length}
             </span>
-            {filteredListings.length !== (listings?.length || 0) && (
+            {!pagination && filteredListings.length !== (listings?.length || 0) && (
               <span className="text-xs font-bold text-slate-400">
                 / {listings?.length || 0}
               </span>
@@ -989,6 +1009,25 @@ export function AnunciosPromocoes({
               </div>
             </Card>
           ))}
+        </div>
+      )}
+
+      {pagination && pagination.total_pages > 1 && (
+        <div className="flex flex-col gap-3 rounded-2xl border border-slate-100 bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-sm font-medium text-slate-500">
+            Exibindo {((pagination.page - 1) * pagination.page_size) + 1}–{Math.min(pagination.page * pagination.page_size, pagination.total)} de {pagination.total} anúncios
+          </p>
+          <div className="flex items-center justify-between gap-3 sm:justify-end">
+            <Button type="button" variant="outline" size="sm" disabled={pagination.page <= 1} onClick={() => onPageChange?.(pagination.page - 1)} className="rounded-xl">
+              <ChevronLeft className="mr-1 h-4 w-4" /> Anterior
+            </Button>
+            <span className="min-w-24 text-center text-sm font-bold text-slate-700">
+              Página {pagination.page} de {pagination.total_pages}
+            </span>
+            <Button type="button" variant="outline" size="sm" disabled={pagination.page >= pagination.total_pages} onClick={() => onPageChange?.(pagination.page + 1)} className="rounded-xl">
+              Próxima <ChevronRight className="ml-1 h-4 w-4" />
+            </Button>
+          </div>
         </div>
       )}
 

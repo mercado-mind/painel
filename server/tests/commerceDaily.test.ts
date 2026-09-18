@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { previousLocalDate, sameCommerceResult } from '../src/utils/commerceDaily';
+import { previousLocalDate, rollingDates, sameCommerceResult } from '../src/utils/commerceDaily';
 
 const result = (revenue: number, visits: number, orders: number) => ({
     revenue, visits, orders, conversion_rate: visits ? orders / visits * 100 : 0,
@@ -17,4 +17,11 @@ test('daily commerce validation requires revenue, visits and orders to match', (
     assert.equal(sameCommerceResult(result(100, 20, 2), result(99, 20, 2)), false);
     assert.equal(sameCommerceResult(result(100, 20, 2), result(100, 21, 2)), false);
     assert.equal(sameCommerceResult(result(100, 20, 2), result(100, 20, 3)), false);
+});
+
+test('advertising collector reconciles a rolling fourteen-day window ending on target date', () => {
+    const dates = rollingDates('2026-09-09', 14);
+    assert.equal(dates.length, 14);
+    assert.equal(dates[0], '2026-08-27');
+    assert.equal(dates.at(-1), '2026-09-09');
 });

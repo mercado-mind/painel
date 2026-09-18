@@ -1,5 +1,9 @@
-const API_BASE_URL = import.meta.env.VITE_API_URL_HOMOLOGACAO_2 || import.meta.env.VITE_API_URL ||
-    (import.meta.env.PROD ? "" : "http://localhost:3000");
+// Produção deve priorizar a URL de produção. Antes, a variável de homologação
+// tinha precedência em qualquer build e podia fazer o front de `main` consultar
+// uma API antiga de homologação (sem o contrato novo de paginação).
+const API_BASE_URL = import.meta.env.PROD
+    ? (import.meta.env.VITE_API_URL || "")
+    : (import.meta.env.VITE_API_URL_HOMOLOGACAO_2 || import.meta.env.VITE_API_URL || "http://localhost:3000");
 
 const SESSION_KEY = "mm_session";
 const PROFILE_KEY = "mm_profile";

@@ -56,6 +56,12 @@ const fetchRealPrices = async (items: ListingItem[], ownerId: string) => {
 export interface ListingsWithPricing {
   items: ListingItem[];
   pricing: Record<string, any>;
+  pagination: {
+    page: number;
+    page_size: number;
+    total: number;
+    total_pages: number;
+  };
   pricingSummary?: {
     average_profit_margin: number | null;
     margin_count: number;
@@ -63,23 +69,25 @@ export interface ListingsWithPricing {
   };
 }
 
-export const useListingsCache = (ownerId: string | null, enabled: boolean = true) => {
+export const useListingsCache = (ownerId: string | null, enabled: boolean = true, page: number = 1, search: string = '') => {
   const queryClient = useQueryClient();
 
   const query = useQuery<ListingsWithPricing>({
-    queryKey: ["listings", ownerId],
+    queryKey: ["listings", ownerId, page, search],
     queryFn: async (): Promise<ListingsWithPricing> => {
       if (!ownerId) throw new Error("Owner ID is required");
 
       const { apiRequest } = await import("@/lib/api");
 
-      // Fetch listings and pricing in parallel using Backend API
-      const [listingsData, pricingData] = await Promise.all([
-        apiRequest(`/api/ml/listings?owner_id=${ownerId}`),
-        apiRequest(`/api/ml/pricing?owner_id=${ownerId}`)
-      ]);
+      const listingsData = await apiRequest(
+        `/api/ml/listings?owner_id=${ownerId}&page=${page}&page_size=50&search=${encodeURIComponent(search)}`
+      );
 
       const items = listingsData.items || [];
+      const itemIds = items.map((item: ListingItem) => item.id).join(',');
+      const pricingData = itemIds
+        ? await apiRequest(`/api/ml/pricing?owner_id=${ownerId}&item_ids=${encodeURIComponent(itemIds)}`)
+        : { results: [], summary: undefined };
 
       // Fetch promotional prices from ML
       // Use items directly from database instead of calling real-time API
@@ -101,9 +109,14 @@ export const useListingsCache = (ownerId: string | null, enabled: boolean = true
         };
       });
 
+      if (!listingsData.pagination) {
+        throw new Error("A API de anúncios está desatualizada e não retornou os dados de paginação.");
+      }
+
       return {
         items: itemsWithPrices,
         pricing: pricingMap,
+        pagination: listingsData.pagination,
         pricingSummary: pricingData.summary
       };
     },
@@ -122,7 +135,7 @@ export const useListingsCache = (ownerId: string | null, enabled: boolean = true
     if (forceSync && ownerId) {
       const { apiRequest } = await import("@/lib/api");
       // Chama o endpoint com flag de sincronização forçada
-      await apiRequest(`/api/ml/listings?owner_id=${ownerId}&sync=true`);
+      await apiRequest(`/api/ml/listings?owner_id=${ownerId}&page=${page}&page_size=50&sync=true`);
       await queryClient.invalidateQueries({ queryKey: ["syncStatus", ownerId] });
     }
     return query.refetch();
