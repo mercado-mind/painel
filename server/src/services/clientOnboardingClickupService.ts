@@ -5,9 +5,18 @@ import { withRetry } from "../utils/retry";
 
 interface UploadedLogo { buffer: Buffer; originalname: string; mimetype: string; }
 export interface ClickUpTaskPayload { name: string; description?: string; assignees?: number[]; parent?: string; }
-interface ClickUpTask { id: string; name?: string; description?: string; }
+export interface OnboardingClickUpTask { id: string; name?: string; description?: string; }
 
 export class ClientOnboardingClickUpService {
+    private static nextMutationAt = 0;
+
+    private static async waitForMutationSlot() {
+        const now = Date.now();
+        const waitMs = Math.max(0, this.nextMutationAt - now);
+        this.nextMutationAt = Math.max(now, this.nextMutationAt) + 700;
+        if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
+    }
+
     private static getApiKey() {
         const apiKey = process.env.CHAVE_CLICKUP?.replace(/['"\r\n]+/g, "").trim();
         if (!apiKey) throw new Error("CHAVE_CLICKUP not configured");
@@ -20,6 +29,7 @@ export class ClientOnboardingClickUpService {
 
     static async createFolder(name: string) {
         return withRetry(async () => {
+            await this.waitForMutationSlot();
             const response = await axios.post(`https://api.clickup.com/api/v2/space/${CLICKUP_SPACE_ID}/folder`, { name }, { headers: this.jsonHeaders() });
             return response.data;
         }, { label: "ClickUp create folder" });
@@ -27,6 +37,7 @@ export class ClientOnboardingClickUpService {
 
     static async createList(folderId: string, name: string) {
         return withRetry(async () => {
+            await this.waitForMutationSlot();
             const response = await axios.post(`https://api.clickup.com/api/v2/folder/${folderId}/list`, { name }, { headers: this.jsonHeaders() });
             return response.data;
         }, { label: `ClickUp create list ${name}` });
@@ -58,10 +69,20 @@ export class ClientOnboardingClickUpService {
 
     static async createTask(listId: string, taskPayload: ClickUpTaskPayload) {
         return withRetry(async () => {
+            await this.waitForMutationSlot();
             const response = await axios.post(`https://api.clickup.com/api/v2/list/${listId}/task`, taskPayload, { headers: this.jsonHeaders() });
             if (!response.data?.id) throw new Error("O ClickUp não retornou o ID da tarefa criada");
-            return response.data as ClickUpTask;
+            return response.data as OnboardingClickUpTask;
         }, { label: `ClickUp create task ${taskPayload.name}` });
+    }
+
+    static async listTasks(listId: string) {
+        return withRetry(async () => {
+            const response = await axios.get(`https://api.clickup.com/api/v2/list/${listId}/task`, {
+                headers: this.jsonHeaders(), params: { subtasks: true, include_closed: true },
+            });
+            return (response.data?.tasks || []) as OnboardingClickUpTask[];
+        }, { attempts: 5, delaysMs: [1000, 3000, 8000, 15000], label: "ClickUp list onboarding tasks" });
     }
 
     static async findTaskByMarker(listId: string, marker: string) {
@@ -69,22 +90,29 @@ export class ClientOnboardingClickUpService {
             const response = await axios.get(`https://api.clickup.com/api/v2/list/${listId}/task`, {
                 headers: this.jsonHeaders(), params: { subtasks: true, include_closed: true },
             });
-            const tasks = (response.data?.tasks || []) as ClickUpTask[];
+            const tasks = (response.data?.tasks || []) as OnboardingClickUpTask[];
             return tasks.find((task) => task.description?.includes(marker)) || null;
         }, { label: "ClickUp find onboarding task" });
     }
 
-    static async ensureTask(listId: string, marker: string, taskPayload: ClickUpTaskPayload) {
-        const existing = await this.findTaskByMarker(listId, marker);
+    static async ensureTask(listId: string, marker: string, taskPayload: ClickUpTaskPayload,
+        knownTasks?: OnboardingClickUpTask[], checkpointTaskId?: string) {
+        const existing = knownTasks
+            ? knownTasks.find((task) => task.id === checkpointTaskId)
+                || knownTasks.find((task) => task.description?.includes(marker))
+            : await this.findTaskByMarker(listId, marker);
         if (existing) return existing;
-        return this.createTask(listId, {
+        const created = await this.createTask(listId, {
             ...taskPayload,
             description: [taskPayload.description, marker].filter(Boolean).join("\n\n"),
         });
+        knownTasks?.push(created);
+        return created;
     }
 
     static async attachLogo(taskId: string, logo: UploadedLogo) {
         return withRetry(async () => {
+            await this.waitForMutationSlot();
             const form = new FormData();
             form.append("attachment", logo.buffer, { filename: logo.originalname, contentType: logo.mimetype });
             await axios.post(`https://api.clickup.com/api/v2/task/${taskId}/attachment`, form, {
