@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { apiGet, apiPost, apiPostMultipart } from "@/lib/api";
 import { useToast } from "@/hooks/use-toast";
 import { getMLErrorDetails } from "@/constants/mlErrors";
+import { getVariationSaleAttributes } from "@/lib/mlSaleAttributes";
 
 const FILTRABLE_SIZE_OPTIONS = [
     { id: '2920261', name: 'P' }, { id: '2920262', name: 'M' }, { id: '13853814', name: 'G' },
@@ -2523,9 +2524,10 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
 
                                                 payloadData.variations = variationsCards.flatMap(card => {
                                                     const gridId = manualAttributes['SIZE_GRID_ID']?.value_id || manualAttributes['SIZE_GRID_ID']?.value_name;
+                                                    const saleAttributes = getVariationSaleAttributes(card.attributes, categoryAttributes, globalAttributes);
                                                     return card.sizes.flatMap(sz => {
                                                         const baseComb = categoryAttributes
-                                                            .filter(a => checkTag(a, 'allow_variations') && a.id !== 'SIZE')
+                                                            .filter(a => checkTag(a, 'allow_variations') && a.id !== 'SIZE' && !['SALE_FORMAT', 'UNITS_PER_PACK'].includes(a.id))
                                                             .map(attr => {
                                                                 const valArray = card.attributes[attr.id];
                                                                 // Se for array (multi-select), pegamos o primeiro por enquanto no flatMap principal
@@ -2567,11 +2569,12 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                                                     ...(sz.ean ? [{ id: 'GTIN', value_name: sz.ean }] : []),
                                                                     ...(sz.rowId ? [{ id: 'SIZE_GRID_ROW_ID', value_id: String(sz.rowId), value_name: String(sz.rowId) }] : []),
                                                                     ...(gridId ? [{ id: 'SIZE_GRID_ID', value_id: String(gridId), value_name: String(gridId) }] : []),
+                                                                    ...saleAttributes,
                                                                     // Lógica de Herança: Pega do card (Passo 6) ou fallback para manualAttributes (Passo 4)
                                                                     ...categoryAttributes
                                                                         .filter(a => {
                                                                             const isInComb = finalComb.some(c => c.id === a.id);
-                                                                            const isSystemAttr = ['SIZE', 'COLOR', 'SELLER_SKU', 'GTIN', 'SIZE_GRID_ID', 'SIZE_GRID_ROW_ID'].includes(a.id);
+                                                                            const isSystemAttr = ['SIZE', 'COLOR', 'SELLER_SKU', 'GTIN', 'SIZE_GRID_ID', 'SIZE_GRID_ROW_ID', 'SALE_FORMAT', 'UNITS_PER_PACK'].includes(a.id);
                                                                             return checkTag(a, 'variation_attribute') && !isInComb && !isSystemAttr;
                                                                         })
                                                                         .flatMap(attr => {

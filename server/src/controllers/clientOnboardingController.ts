@@ -102,9 +102,22 @@ async function ensureClickUpTasks(args: {
 }) {
     const { listId, linkId, tokenHash } = args;
     const state = { ...args.state };
+    // Uma única leitura substitui o antigo GET da lista antes de cada uma das
+    // tarefas. Além de reduzir o fan-out, permite retomar por checkpoint sem
+    // duplicar recursos que já existem no ClickUp.
+    const knownTasks = await ClientOnboardingClickUpService.listTasks(listId);
     const ensure = async (key: string, payload: ClickUpTaskPayload) => {
         const marker = `[onboarding:${linkId}:${key}]`;
-        const task = await ClientOnboardingClickUpService.ensureTask(listId, marker, payload);
+        let task;
+        try {
+            task = await ClientOnboardingClickUpService.ensureTask(
+                listId, marker, payload, knownTasks,
+                typeof state[key] === "string" ? String(state[key]) : undefined,
+            );
+        } catch (error) {
+            if (error instanceof Error) error.message = `ClickUp onboarding ${key}: ${error.message}`;
+            throw error;
+        }
         state[key] = task.id;
         await updateLink(tokenHash, { provisioning_state: state });
         return task;
