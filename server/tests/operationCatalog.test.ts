@@ -147,7 +147,9 @@ test('listings sync is exclusive per owner across application instances', () => 
         ?.split('private static async performListingsSync', 1)[0] || '';
 
     assert.ok(syncEntryPoint.includes('`listings-sync:${ownerId}`'));
-    assert.ok(syncEntryPoint.includes('LockService.acquireLease(lockKey, 30 * 60)'));
+    assert.ok(syncEntryPoint.includes('LISTINGS_SYNC_LEASE_SECONDS'));
+    assert.ok(syncEntryPoint.includes('LockService.renewLease(lease, leaseSeconds)'));
+    assert.ok(syncEntryPoint.includes('clearInterval(renewal)'));
     assert.ok(syncEntryPoint.includes('alreadyRunning: true'));
     assert.ok(syncEntryPoint.includes('LockService.releaseLease(lease)'));
 });
