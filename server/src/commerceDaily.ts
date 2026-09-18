@@ -6,6 +6,7 @@ import { MLMetricsService } from './services/mlMetricsService';
 import { previousLocalDate, rollingDates, sameCommerceResult } from './utils/commerceDaily';
 
 const PRODUCTION_PROJECT_REF = 'dhgvskszxuhtbjldbkel';
+const DEVELOPMENT_PROJECT_REF = 'xixiqxoxrhgmwarczrfb';
 const MAX_VALIDATION_ATTEMPTS = 3;
 const ADS_RECONCILIATION_DAYS = 14;
 type CommerceResult = Awaited<ReturnType<typeof MLMetricsService.getCommerceDailyPerformance>>;
@@ -68,11 +69,22 @@ export async function runCommerceDaily(options: {
     ownerId?: string;
     scopes?: CommerceScope[];
     throwOnFailure?: boolean;
+    devPilot?: boolean;
 } = {}): Promise<number> {
-    if (projectRef() !== PRODUCTION_PROJECT_REF) throw new Error(`Execucao bloqueada: o coletor diario aceita somente producao (${PRODUCTION_PROJECT_REF}).`);
     const metricDate = options.metricDate || process.env.COMMERCE_TARGET_DATE || previousLocalDate();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(metricDate)) throw new Error('COMMERCE_TARGET_DATE deve usar YYYY-MM-DD.');
     const requestedClient = String(options.client || process.env.COMMERCE_CLIENT || '').trim().toLowerCase();
+    if (options.devPilot) {
+        if (projectRef() !== DEVELOPMENT_PROJECT_REF
+            || !options.ownerId
+            || !/^\d+$/.test(requestedClient)
+            || options.ownerId !== process.env.COMMERCE_DEV_PILOT_OWNER_ID
+            || metricDate !== process.env.COMMERCE_DEV_PILOT_DATE) {
+            throw new Error('Piloto DEV bloqueado: projeto, dono, cliente ou data fora do escopo explícito.');
+        }
+    } else if (projectRef() !== PRODUCTION_PROJECT_REF) {
+        throw new Error(`Execucao bloqueada: o coletor diario aceita somente producao (${PRODUCTION_PROJECT_REF}).`);
+    }
     const eligible = await eligibleAccounts(options.ownerId);
     const accounts = requestedClient
         ? eligible.filter(account => String(account.ml_user_id) === requestedClient || (!options.ownerId && String(account.client_name || '').toLowerCase().includes(requestedClient)))
