@@ -1,14 +1,5 @@
 {
   "$schema": "https://railway.com/railway.schema.json",
-  "build": {
-    "builder": "DOCKERFILE",
-    "dockerfilePath": "Dockerfile.railway-health",
-    "watchPatterns": [
-      "server/**",
-      "Dockerfile.railway-health",
-      "railway.json"
-    ]
-  },
   "deploy": {
     "restartPolicyType": "ALWAYS",
     "restartPolicyMaxRetries": 10,

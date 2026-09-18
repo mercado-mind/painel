@@ -104,6 +104,7 @@ async function runMetricsExclusive<T>(work: () => Promise<T>): Promise<T> {
 
 async function runWorker() {
     const workerType = process.env.WORKER_TYPE || "all"; // "metrics", "metrics-daily", "metrics-backfill", "health", "listings", "background", "pricing", "robot", "all"
+    const dedicatedListingsWorkerEnabled = process.env.LISTINGS_DEDICATED_WORKER_ENABLED === "true";
     const isRobotDailyRun = Boolean(process.env.ROBOT_RUN_SOURCE) && (workerType === "robot" || workerType === "all");
     console.log(`[WORKER] Iniciando sistema de filas (Modo: ${workerType})...`);
     console.log(`[WORKER] Namespace das filas: ${QUEUE_NAMESPACE}`);
@@ -235,7 +236,8 @@ async function runWorker() {
         console.log("[WORKER] Fila dedicada de HEALTH ativa.");
     }
 
-    if (workerType === "listings" || workerType === "background" || workerType === "all") {
+    if (workerType === "listings" || workerType === "all"
+        || (workerType === "background" && !dedicatedListingsWorkerEnabled)) {
         if (workerType === "listings") installAxiosObservability();
         listingSyncWorker = manageWorker(new Worker(LISTING_SYNC_QUEUE, async (job: any) => {
             console.log(`[WORKER] Processando LISTINGS_SYNC ${job.data.syncJobId} para ${job.data.ownerId}`);
