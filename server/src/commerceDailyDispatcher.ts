@@ -3,6 +3,7 @@ import { supabase } from './config/supabase';
 import { redis } from './config/redis';
 import { closeCommerceDailyQueue, commerceDailyJobId, getCommerceDailyQueue } from './queues/commerceDailyQueue';
 import { previousLocalDate } from './utils/commerceDaily';
+import { CommerceDailyJobStore } from './services/commerceDailyJobStore';
 
 export async function dispatchCommerceDaily(metricDate = process.env.COMMERCE_TARGET_DATE || previousLocalDate()) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(metricDate)) throw new Error('Data deve usar YYYY-MM-DD.');
@@ -27,7 +28,10 @@ export async function dispatchCommerceDaily(metricDate = process.env.COMMERCE_TA
             clientName: String(account.client_name || account.ml_user_id), metricDate,
             scopes: ['commerce', 'advertising'] as Array<'commerce' | 'advertising'>,
         };
-        await queue.add('collect-client', job, { jobId: commerceDailyJobId(job.ownerId, metricDate) });
+        const jobId = commerceDailyJobId(job.ownerId, metricDate);
+        const state = await CommerceDailyJobStore.ensureQueued(job, jobId);
+        if (!state.enqueue) continue;
+        await queue.add('collect-client', { ...job, scopes: state.scopes }, { jobId });
     }
     console.log(`[COMMERCE-DISPATCH] ${accounts.size} clientes enfileirados para ${metricDate}.`);
     return accounts.size;

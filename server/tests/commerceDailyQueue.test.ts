@@ -11,7 +11,10 @@ test('dispatcher creates one durable job per client and worker has bounded concu
     assert.ok(queue.includes('attempts: 5'));
     assert.ok(worker.includes('COMMERCE_WORKER_CONCURRENCY || 3'));
     assert.ok(worker.includes('job.updateData({ ...job.data, scopes: failedScopes })'));
+    assert.ok(worker.includes('job.updateData({ ...job.data, scopes: [] })'));
     assert.ok(worker.includes('new UnrecoverableError(error.message)'));
+    assert.ok(worker.includes('CommerceDailyJobStore.markCompleted'));
+    assert.ok(worker.includes('CommerceDailyJobStore.markFailed'));
     assert.ok(worker.includes("process.once('SIGTERM'"));
 });
 
@@ -20,5 +23,7 @@ test('Railway scheduler owns the daily Sao Paulo schedule', () => {
     assert.ok(source.includes("pattern: '27 10 * * *'"));
     assert.ok(source.includes("tz: 'America/Sao_Paulo'"));
     assert.ok(source.includes('upsertJobScheduler'));
+    assert.ok(source.includes('job.data.metricDate || previousLocalDate()'));
+    assert.ok(source.includes('job.updateData({ metricDate })'));
     assert.ok(source.includes('concurrency: 1'));
 });

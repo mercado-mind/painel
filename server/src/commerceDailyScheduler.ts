@@ -3,7 +3,7 @@ import { Queue, Worker } from 'bullmq';
 import { redis, redisConnection } from './config/redis';
 import { dispatchCommerceDaily } from './commerceDailyDispatcher';
 import { COMMERCE_DAILY_SCHEDULER_QUEUE } from './queues/queueNames';
-import { previousLocalDate } from './utils/commerceDaily';
+import { nextCommerceSchedule, previousLocalDate } from './utils/commerceDaily';
 
 const schedulerQueue = new Queue(COMMERCE_DAILY_SCHEDULER_QUEUE, { connection: redisConnection });
 const schedulerId = 'commerce-daily-1027-sao-paulo-v1';
@@ -11,14 +11,17 @@ const schedulerId = 'commerce-daily-1027-sao-paulo-v1';
 async function registerSchedule() {
     await schedulerQueue.upsertJobScheduler(
         schedulerId,
-        { pattern: '27 10 * * *', tz: 'America/Sao_Paulo' },
-        { name: 'dispatch-commerce-daily', data: {} },
+        { pattern: '27 10 * * *', tz: 'America/Sao_Paulo', startDate: nextCommerceSchedule() },
+        { name: 'dispatch-commerce-daily', data: {}, opts: {
+            attempts: 5, backoff: { type: 'exponential', delay: 60_000 },
+        } },
     );
     console.log('[COMMERCE-SCHEDULER] Agenda diária registrada para 10:27 America/Sao_Paulo.');
 }
 
-const worker = new Worker(COMMERCE_DAILY_SCHEDULER_QUEUE, async () => {
-    const metricDate = previousLocalDate();
+const worker = new Worker<{ metricDate?: string }>(COMMERCE_DAILY_SCHEDULER_QUEUE, async job => {
+    const metricDate = job.data.metricDate || previousLocalDate();
+    if (!job.data.metricDate) await job.updateData({ metricDate });
     const count = await dispatchCommerceDaily(metricDate);
     console.log(`[COMMERCE-SCHEDULER] ${count} clientes distribuídos para ${metricDate}.`);
 }, { connection: redisConnection, concurrency: 1 });

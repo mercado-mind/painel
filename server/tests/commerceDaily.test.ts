@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { previousLocalDate, rollingDates, sameCommerceResult } from '../src/utils/commerceDaily';
+import { nextCommerceSchedule, previousLocalDate, rollingDates, sameCommerceResult } from '../src/utils/commerceDaily';
+
+test('first scheduler registration waits until the next 10:27 in São Paulo', () => {
+    assert.equal(nextCommerceSchedule(new Date('2026-09-17T12:00:00Z')).toISOString(), '2026-09-17T13:27:00.000Z');
+    assert.equal(nextCommerceSchedule(new Date('2026-09-17T14:00:00Z')).toISOString(), '2026-09-18T13:27:00.000Z');
+});
 
 const result = (revenue: number, visits: number, orders: number) => ({
     revenue, visits, orders, conversion_rate: visits ? orders / visits * 100 : 0,

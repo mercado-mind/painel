@@ -37,10 +37,18 @@ async function collectStableDay(accessToken: string, mlUserId: string, metricDat
     throw new Error('O retorno do Mercado Livre permaneceu instavel apos tres validacoes.');
 }
 
-async function eligibleAccounts() {
+async function eligibleAccounts(ownerId?: string) {
+    let tokensQuery = supabase.from('ml_tokens')
+        .select('owner_id,ml_user_id,client_name,plano,is_robot_active,updated_at')
+        .eq('is_robot_active', true).order('updated_at', { ascending: false });
+    let rolesQuery = supabase.from('user_roles')
+        .select('linked_owner_id,is_active').eq('role', 'cliente').eq('is_active', true);
+    if (ownerId) {
+        tokensQuery = tokensQuery.eq('owner_id', ownerId);
+        rolesQuery = rolesQuery.eq('linked_owner_id', ownerId);
+    }
     const [{ data: tokens, error: tokenError }, { data: roles, error: roleError }] = await Promise.all([
-        supabase.from('ml_tokens').select('owner_id,ml_user_id,client_name,plano,is_robot_active,updated_at').eq('is_robot_active', true).order('updated_at', { ascending: false }),
-        supabase.from('user_roles').select('linked_owner_id,is_active').eq('role', 'cliente').eq('is_active', true),
+        tokensQuery, rolesQuery,
     ]);
     if (tokenError) throw tokenError;
     if (roleError) throw roleError;
@@ -57,6 +65,7 @@ async function eligibleAccounts() {
 export async function runCommerceDaily(options: {
     metricDate?: string;
     client?: string;
+    ownerId?: string;
     scopes?: CommerceScope[];
     throwOnFailure?: boolean;
 } = {}): Promise<number> {
@@ -64,11 +73,11 @@ export async function runCommerceDaily(options: {
     const metricDate = options.metricDate || process.env.COMMERCE_TARGET_DATE || previousLocalDate();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(metricDate)) throw new Error('COMMERCE_TARGET_DATE deve usar YYYY-MM-DD.');
     const requestedClient = String(options.client || process.env.COMMERCE_CLIENT || '').trim().toLowerCase();
-    const eligible = await eligibleAccounts();
+    const eligible = await eligibleAccounts(options.ownerId);
     const accounts = requestedClient
-        ? eligible.filter(account => String(account.ml_user_id) === requestedClient || String(account.client_name || '').toLowerCase().includes(requestedClient))
+        ? eligible.filter(account => String(account.ml_user_id) === requestedClient || (!options.ownerId && String(account.client_name || '').toLowerCase().includes(requestedClient)))
         : eligible;
-    if (requestedClient && !accounts.length) throw new Error(`Cliente de teste ${requestedClient} nao encontrado entre os elegiveis.`);
+    if ((requestedClient || options.ownerId) && accounts.length !== 1) throw new Error(`Cliente ${requestedClient || options.ownerId} não encontrado ou não elegível.`);
     console.log(`[COMMERCE-DAILY] ${accounts.length} clientes elegiveis para ${metricDate}.`);
     const scopes = new Set<CommerceScope>(options.scopes?.length ? options.scopes : ['commerce', 'advertising']);
     const completed: string[] = [];
