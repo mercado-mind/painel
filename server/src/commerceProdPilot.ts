@@ -1,11 +1,10 @@
 import './config/env';
-import { QueueEvents, Worker } from 'bullmq';
+import { QueueEvents } from 'bullmq';
 import { supabase } from './config/supabase';
 import { redis, redisConnection } from './config/redis';
 import { closeCommerceDailyQueue, commerceDailyJobId, CommerceDailyJob, getCommerceDailyQueue } from './queues/commerceDailyQueue';
 import { COMMERCE_DAILY_CLIENT_QUEUE } from './queues/queueNames';
 import { CommerceDailyJobStore } from './services/commerceDailyJobStore';
-import { processCommerceDailyJob } from './services/commerceDailyJobProcessor';
 import { previousLocalDate } from './utils/commerceDaily';
 
 async function main() {
@@ -40,7 +39,6 @@ async function main() {
 
     const queue = getCommerceDailyQueue();
     const events = new QueueEvents(COMMERCE_DAILY_CLIENT_QUEUE, { connection: redisConnection });
-    let worker: Worker<CommerceDailyJob> | undefined;
     const jobId = commerceDailyJobId(ownerId, metricDate);
     try {
         const pending = await queue.getJobCounts('waiting', 'active', 'delayed', 'paused', 'waiting-children');
@@ -57,8 +55,6 @@ async function main() {
         if (!state.enqueue) throw new Error('Job já finalizado no banco; escolha outro cliente/data.');
         await events.waitUntilReady();
         const job = await queue.add('collect-client', { ...data, scopes: state.scopes }, { jobId, attempts: 1 });
-        worker = new Worker<CommerceDailyJob>(COMMERCE_DAILY_CLIENT_QUEUE, processCommerceDailyJob,
-            { connection: redisConnection, concurrency: 1, lockDuration: 30 * 60_000 });
         await job.waitUntilFinished(events, 15 * 60_000);
 
         const [{ data: record, error: jobError }, { data: metrics, error: metricsError }] = await Promise.all([
@@ -75,7 +71,6 @@ async function main() {
         }
         console.log('[COMMERCE-PROD-PILOT] OK', JSON.stringify({ jobId, ...record, metrics }));
     } finally {
-        await worker?.close();
         await events.close();
         await closeCommerceDailyQueue();
         redis.disconnect();

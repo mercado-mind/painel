@@ -27,6 +27,8 @@ test('production pilot requires explicit scope and does not start the scheduler'
     assert.ok(pilot.includes("metricDate > previousLocalDate()"));
     assert.ok(pilot.includes("await queue.getJobCounts('waiting', 'active', 'delayed', 'paused', 'waiting-children')"));
     assert.ok(pilot.includes('attempts: 1'));
+    assert.ok(pilot.includes('job.waitUntilFinished(events'));
+    assert.ok(!pilot.includes('new Worker'));
     assert.ok(!pilot.includes('commerceDailyScheduler'));
 });
 
