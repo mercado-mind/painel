@@ -4,7 +4,6 @@ import { MLPriceService } from "../services/mlPriceService";
 import { getPricingQueue } from "../queues/robotQueue";
 import { supabase } from "../config/supabase";
 import { logSystemEvent } from "../utils/logger";
-import axios from "axios";
 import { PricingImportService } from "../services/pricingImportService";
 import { executeOperationInline } from "../ml/orchestrator/operationExecutor";
 
@@ -249,33 +248,13 @@ export class MLPriceController {
                 });
             }
 
-            // 3. Tentar disparar o GitHub Action para processar IMEDIATAMENTE
-            try {
-                const githubToken = process.env.GITHUB_TOKEN;
-                const githubRepo = process.env.GITHUB_REPO; // Formato: dono/repositorio
-
-                if (githubToken && githubRepo) {
-                    console.log(`[MLPriceController] 📡 Disparando GitHub Action para ${githubRepo}...`);
-                    await axios.post(
-                        `https://api.github.com/repos/${githubRepo}/dispatches`,
-                        { event_type: 'recalculate_prices' },
-                        {
-                            headers: {
-                                'Authorization': `Bearer ${githubToken}`,
-                                'Accept': 'application/vnd.github.v3+json'
-                            }
-                        }
-                    );
-                    console.log(`[MLPriceController] ✅ GitHub Action disparado com sucesso.`);
-                    await logSystemEvent('info', `GitHub Action de recalculo disparado`, { ownerId: owner_id, repo: githubRepo });
-                } else {
-                    console.warn(`[MLPriceController] ⚠️ GITHUB_TOKEN ou GITHUB_REPO não configurados. O recalculo ficará na fila até o próximo ciclo.`);
-                    await logSystemEvent('warn', `GitHub Action não disparado: falta de configuração`, { ownerId: owner_id });
-                }
-            } catch (ghError: any) {
-                console.error(`[MLPriceController] ❌ Erro ao disparar GitHub Action:`, ghError.response?.data || ghError.message);
-                await logSystemEvent('error', `Falha ao disparar GitHub Action`, { ownerId: owner_id, error: ghError.message });
-            }
+            // O worker permanente do Railway consome a fila imediatamente.
+            // Nao ha mais disparo nem dependencia de GitHub Actions.
+            await logSystemEvent('info', `Recalculo total enfileirado para o worker Railway`, {
+                ownerId: owner_id,
+                totalItems,
+                totalBatches: Math.ceil(totalItems / batchSize),
+            });
 
             return res.json({ 
                 success: true, 
