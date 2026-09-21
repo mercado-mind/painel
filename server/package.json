@@ -35,6 +35,8 @@
         "commerce:worker:prod": "node dist/commerceDailyWorker.js",
         "commerce:scheduler": "tsx src/commerceDailyScheduler.ts",
         "commerce:scheduler:prod": "node dist/commerceDailyScheduler.js",
+        "automation:daily": "tsx src/dailyAutomation.ts",
+        "automation:daily:prod": "node dist/dailyAutomation.js",
         "commerce:probe": "tsx src/commerceQueueProbe.ts",
         "commerce:dev:pilot": "tsx src/commerceDevPilot.ts",
         "commerce:queue:pilot": "tsx src/commerceQueuePilot.ts",
