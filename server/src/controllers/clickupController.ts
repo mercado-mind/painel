@@ -39,7 +39,8 @@ export class ClickUpController {
             }
 
             const assigneeId = req.query.assignee_id ? String(req.query.assignee_id) : undefined;
-            const summary = await OperationalControlService.summary({ from, to, assigneeId });
+            const ownerId = req.query.owner_id ? String(req.query.owner_id) : undefined;
+            const summary = await OperationalControlService.summary({ from, to, assigneeId, ownerId });
             return res.json(summary);
         } catch (error: any) {
             console.error("[OperationalControl] Erro ao gerar resumo:", error);
