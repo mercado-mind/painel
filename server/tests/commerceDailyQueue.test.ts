@@ -17,6 +17,10 @@ test('dispatcher creates one durable job per client and worker has bounded concu
     assert.ok(processor.includes('new UnrecoverableError(error.message)'));
     assert.ok(processor.includes('CommerceDailyJobStore.markCompleted'));
     assert.ok(processor.includes('CommerceDailyJobStore.markFailed'));
+    assert.ok(worker.includes("new Worker<PricingBatchJob>('pricing-batch-queue'"));
+    assert.ok(worker.includes('PRICING_WORKER_CONCURRENCY'));
+    assert.ok(worker.includes('MLPriceService.processRecalculateBatch'));
+    assert.ok(!worker.includes("new Worker<PricingBatchJob>('pricing-import-queue'"));
     assert.ok(worker.includes("process.once('SIGTERM'"));
 });
 
