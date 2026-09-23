@@ -250,7 +250,9 @@ test('ClickUp folder reads seed once and webhook refreshes clients through Realt
     assert.ok(folderStoreSource.includes('LockService.acquireLease(INITIAL_SYNC_LOCK'));
     assert.ok(webhookSource.includes('ClickUpWebhookJobService.enqueue(payload)'));
     assert.ok(webhookJobSource.includes('supabase.channel("clickup-events")'));
-    assert.ok(webhookJobSource.includes('event: "clickup-update"'));
+    assert.ok(webhookJobSource.includes('channel.httpSend('));
+    assert.ok(webhookJobSource.includes('"clickup-update"'));
+    assert.equal(webhookJobSource.includes('channel.send('), false);
 });
 
 test('ClickUp Realtime updates read only the affected cached task', () => {

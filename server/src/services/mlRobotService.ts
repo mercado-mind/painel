@@ -1503,27 +1503,19 @@ export class MLRobotService {
                             // Persistência Imediata com Retry
                             let success = false;
                             let attempts = 0;
-                            const taskData = !dbEntry ? {
-                                owner_id: ownerId,
-                                ml_user_id: mlUserId,
-                                mlb_id: mlbId,
-                                error_type: errorType,
-                                clickup_task_id: subResult.task.id,
-                                last_status: subResult.task.status?.status || 'to do'
-                            } : {
-                                id: dbEntry.id,
-                                owner_id: ownerId,
-                                clickup_task_id: subResult.task.id,
-                                last_status: subResult.task.status?.status || 'to do',
-                                updated_at: new Date().toISOString()
-                            };
-
                            while (!success && attempts < 3) {
     attempts++;
     
     let error: any;
     if (!dbEntry) {
-        ({ error } = await supabase.from('ml_robot_tasks').insert(taskData));
+        ({ error } = await supabase.from('ml_robot_tasks').insert({
+            owner_id: ownerId,
+            ml_user_id: mlUserId,
+            mlb_id: mlbId,
+            error_type: errorType,
+            clickup_task_id: subResult.task.id,
+            last_status: subResult.task.status?.status || 'to do'
+        }));
     } else {
         ({ error } = await supabase
             .from('ml_robot_tasks')
@@ -1576,7 +1568,7 @@ export class MLRobotService {
                         
                         let error: any;
                         if (!alertEntry) {
-                            ({ error } = await supabase.from('ml_robot_alerts').insert(alertData));
+                            ({ error } = await supabase.from('ml_robot_alerts').insert(alertData as any));
                         } else {
                             // Atualização direta por ID para evitar problemas com restrições de upsert do Supabase
                             ({ error } = await supabase

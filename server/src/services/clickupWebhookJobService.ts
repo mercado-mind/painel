@@ -61,11 +61,10 @@ export class ClickUpWebhookJobService {
 
             const channel = supabase.channel("clickup-events");
             try {
-                await channel.send({
-                    type: "broadcast",
-                    event: "clickup-update",
-                    payload: { event: job.event, task_id: job.taskId, list_id: listId, timestamp: new Date().toISOString() },
-                });
+                await channel.httpSend(
+                    "clickup-update",
+                    { event: job.event, task_id: job.taskId, list_id: listId, timestamp: new Date().toISOString() },
+                );
             } finally {
                 await supabase.removeChannel(channel);
             }
