@@ -312,9 +312,10 @@ async function runWorker() {
 
     console.log("[WORKER] Workers aguardando tarefas no Redis.");
 
-    // O Railway deve permanecer aguardando novos jobs; o encerramento por
-    // ociosidade abaixo continua exclusivo dos workers efêmeros já existentes.
-    if (metricsWorker || metricsBackfillWorker || workerType === 'health' || workerType === 'listings' || workerType === 'background') return;
+    // Workers persistentes do Railway permanecem aguardando novos jobs.
+    // O encerramento por ociosidade continua exclusivo dos workers efêmeros.
+    if (metricsWorker || metricsBackfillWorker || workerType === 'health' || workerType === 'listings'
+        || workerType === 'background' || workerType === 'pricing') return;
 
     let idleTimeout: NodeJS.Timeout;
     const heartbeatInterval = isRobotDailyRun || Boolean(metricsDailyWorker)

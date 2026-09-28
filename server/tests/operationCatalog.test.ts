@@ -202,6 +202,23 @@ test('listings sync is dispatched durably and executed only by the persistent wo
     assert.ok(queueSource.includes("'listing-sync-v2-queue'"));
 });
 
+test('spreadsheet pricing is consumed by a persistent Railway worker without GitHub dispatch', () => {
+    const packageSource = readFileSync(new URL('../package.json', import.meta.url), 'utf8');
+    const entrySource = readFileSync(new URL('../src/pricingWorker.ts', import.meta.url), 'utf8');
+    const workerSource = readFileSync(new URL('../src/worker.ts', import.meta.url), 'utf8');
+    const importSource = readFileSync(
+        new URL('../src/services/pricingImportService.ts', import.meta.url),
+        'utf8',
+    );
+
+    assert.ok(packageSource.includes('"pricing:worker:prod": "node dist/pricingWorker.js"'));
+    assert.ok(entrySource.includes('process.env.WORKER_TYPE = "pricing"'));
+    assert.ok(workerSource.includes('new Worker(PRICING_IMPORT_QUEUE'));
+    assert.ok(workerSource.includes("workerType === 'pricing') return"));
+    assert.equal(importSource.includes('api.github.com/repos'), false);
+    assert.equal(importSource.includes('dispatchPricingWorker'), false);
+});
+
 test('ClickUp task reads seed once and remain DB-first', () => {
     const controllerSource = readFileSync(
         new URL('../src/controllers/clickupController.ts', import.meta.url),

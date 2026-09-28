@@ -1,4 +1,3 @@
-import axios from "axios";
 import { supabase } from "../config/supabase";
 import { getPricingImportQueue } from "../queues/robotQueue";
 import { MLPriceService } from "./mlPriceService";
@@ -103,20 +102,14 @@ export class PricingImportService {
             });
         }
 
-        const dispatchResult = await this.dispatchPricingWorker();
-        if (!dispatchResult.success) {
-            await this.markJobFailed(job.id, dispatchResult.error || "Nao foi possivel iniciar o worker de importacao.");
-        }
-
         return {
             job_id: job.id,
-            status: dispatchResult.success ? job.status : "failed",
+            status: job.status,
             total_rows: items.length,
             valid_rows: normalizedItems.length,
             total_batches: totalBatches,
             batch_size: this.batchSize,
             price_source: priceSource,
-            error: dispatchResult.success ? undefined : dispatchResult.error,
         };
     }
 
@@ -138,7 +131,7 @@ export class PricingImportService {
             const updatedAt = new Date(data.updated_at).getTime();
             const isStale = Date.now() - updatedAt > 90 * 60 * 1000;
             if (isStale) {
-                await this.markJobFailed(jobId, "Processamento sem atualizacao por mais de 90 minutos. Verifique o worker/GitHub Actions.");
+                await this.markJobFailed(jobId, "Processamento sem atualizacao por mais de 90 minutos. Verifique o worker de precificacao no Railway.");
                 return this.getImportJob(jobId, ownerId);
             }
         }
@@ -347,33 +340,4 @@ export class PricingImportService {
         return Array.isArray(data) && data.length > 0 ? data[0] : null;
     }
 
-    private static async dispatchPricingWorker(): Promise<{ success: boolean; error?: string }> {
-        const githubToken = process.env.GITHUB_TOKEN;
-        const githubRepo = process.env.GITHUB_REPO;
-
-        if (!githubToken || !githubRepo) {
-            const message = "GITHUB_TOKEN ou GITHUB_REPO nao configurados. Nao foi possivel iniciar o worker.";
-            console.warn(`[PricingImport] ${message}`);
-            return { success: false, error: message };
-        }
-
-        try {
-            await axios.post(
-                `https://api.github.com/repos/${githubRepo}/dispatches`,
-                { event_type: "recalculate_prices" },
-                {
-                    headers: {
-                        Authorization: `Bearer ${githubToken}`,
-                        Accept: "application/vnd.github.v3+json",
-                    },
-                }
-            );
-            console.log("[PricingImport] Worker de precificacao disparado via GitHub Action.");
-            return { success: true };
-        } catch (error: any) {
-            const message = error.response?.data?.message || error.message || "Erro ao disparar GitHub Action.";
-            console.error("[PricingImport] Erro ao disparar GitHub Action:", error.response?.data || error.message);
-            return { success: false, error: message };
-        }
-    }
 }

@@ -10,6 +10,8 @@
         "start": "node dist/index.js",
         "dev": "tsx watch src/index.ts",
         "worker": "tsx src/worker.ts",
+        "pricing:worker": "tsx src/pricingWorker.ts",
+        "pricing:worker:prod": "node dist/pricingWorker.js",
         "metrics:worker": "tsx src/metricsWorker.ts",
         "health:worker": "tsx src/healthWorker.ts",
         "health:worker:prod": "node dist/healthWorker.js",
