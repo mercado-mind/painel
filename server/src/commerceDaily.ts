@@ -93,6 +93,10 @@ export async function runCommerceDaily(options: {
     if ((requestedClient || options.ownerId) && accounts.length !== 1) throw new Error(`Cliente ${requestedClient || options.ownerId} não encontrado ou não elegível.`);
     console.log(`[COMMERCE-DAILY] ${accounts.length} clientes elegiveis para ${metricDate}.`);
     const scopes = new Set<CommerceScope>(options.scopes?.length ? options.scopes : ['commerce', 'advertising']);
+    const requestedAdsReconciliationDays = Math.min(
+        ADS_RECONCILIATION_DAYS,
+        Math.max(1, Number(options.adsReconciliationDays) || ADS_RECONCILIATION_DAYS),
+    );
     const completed: string[] = [];
     const adsCompleted: string[] = [];
     const failures: CommerceFailure[] = [];
@@ -127,10 +131,7 @@ export async function runCommerceDaily(options: {
                 accessToken = token.accessToken;
                 mlUserId = token.mlUserId;
             }
-            const reconciliationDays = Math.min(
-                ADS_RECONCILIATION_DAYS,
-                Math.max(1, Number(options.adsReconciliationDays) || ADS_RECONCILIATION_DAYS),
-            );
+            const reconciliationDays = requestedAdsReconciliationDays;
             const reconciliationDates = rollingDates(metricDate, reconciliationDays);
             const { data: existingRows, error: existingRowsError } = await supabase.from('ml_client_commerce_daily')
                 .select('metric_date').eq('owner_id', account.owner_id)
@@ -162,7 +163,9 @@ export async function runCommerceDaily(options: {
     }
     console.log('[COMMERCE-DAILY] RESUMO', JSON.stringify({
         metricDate, eligible: accounts.length, commerceCompleted: completed.length,
-        adsCompleted: adsCompleted.length, adsReconciliationDays: ADS_RECONCILIATION_DAYS, failures,
+        adsCompleted: adsCompleted.length,
+        adsReconciliationDays: scopes.has('advertising') ? requestedAdsReconciliationDays : 0,
+        failures,
     }));
     if (failures.length && options.throwOnFailure) throw new CommerceDailyRunError(failures);
     return failures.length ? 1 : 0;

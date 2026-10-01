@@ -4,7 +4,10 @@ import { CommerceDailyJob, commerceDailyJobId } from '../queues/commerceDailyQue
 const TABLE = 'ml_commerce_daily_jobs';
 
 export class CommerceDailyJobStore {
-    static async ensureQueued(job: CommerceDailyJob, jobId: string, options: { retryFailed?: boolean } = {}): Promise<{
+    static async ensureQueued(job: CommerceDailyJob, jobId: string, options: {
+        retryFailed?: boolean;
+        retryCompleted?: boolean;
+    } = {}): Promise<{
         enqueue: boolean;
         scopes: CommerceDailyJob['scopes'];
         replaceExisting: boolean;
@@ -27,12 +30,14 @@ export class CommerceDailyJobStore {
             .select('job_id,status,pending_scopes').eq('owner_id', job.ownerId).eq('metric_date', job.metricDate).single();
         if (lookupError) throw lookupError;
         if (data.job_id !== jobId) throw new Error(`Conflito de job para ${job.ownerId}/${job.metricDate}.`);
-        if (data.status === 'failed' && options.retryFailed) {
+        const canRevive = (data.status === 'failed' && options.retryFailed)
+            || (data.status === 'completed' && options.retryCompleted);
+        if (canRevive) {
             const { data: revived, error: reviveError } = await supabase.from(TABLE).update({
                 status: 'queued', pending_scopes: job.scopes, attempts: 0, last_error: null,
                 queued_at: new Date().toISOString(), updated_at: new Date().toISOString(),
             }).eq('owner_id', job.ownerId).eq('metric_date', job.metricDate)
-                .eq('job_id', jobId).eq('status', 'failed').select('id');
+                .eq('job_id', jobId).eq('status', data.status).select('id');
             if (reviveError) throw reviveError;
             return { enqueue: Boolean(revived?.length), scopes: job.scopes, replaceExisting: Boolean(revived?.length) };
         }

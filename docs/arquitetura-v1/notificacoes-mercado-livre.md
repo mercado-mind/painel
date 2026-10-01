@@ -5,7 +5,7 @@ Já registrado no backend, sem autenticação de sessão do painel. No Express d
 
 ## Preparação e ativação
 
-1. Execute [sql/ml-notification-inbox.sql](sql/ml-notification-inbox.sql) no SQL Editor do projeto Supabase de destino. O SQL cria uma tabela exclusiva do backend com RLS e acesso apenas para `service_role`. Não foi aplicado automaticamente. Para incorporá-lo ao histórico de migrations, gere um arquivo com `supabase migration new ml_notification_inbox` e copie o SQL antes do fluxo habitual de aplicação.
+1. Aplique as migrations do projeto no ambiente de destino. A migration `ml_notification_inbox` cria a tabela exclusiva do backend com RLS e acesso apenas para `service_role`. O arquivo [sql/ml-notification-inbox.sql](sql/ml-notification-inbox.sql) permanece como referência para auditoria ou aplicação manual controlada.
 2. Configure no backend `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` e `ML_CLIENT_ID` (já usados pela integração). Opcionalmente, `ML_NOTIFICATION_APP_IDS=123,456` substitui `ML_CLIENT_ID` para receber eventos de vários aplicativos. Nunca coloque a service role no frontend.
 3. Publique o backend e abra `GET /api/webhooks/mercado-livre`. O retorno `{"status":"online","method":"POST"}` comprova a rota; não verifica o banco. Execute o POST abaixo para verificar persistência.
 4. No gerenciador de aplicativos do Mercado Livre, configure a URL pública HTTPS acima como callback de notificações e habilite os tópicos desejados. Comece por `items` e `orders_v2` se disponíveis para o aplicativo. Essa configuração não foi feita automaticamente.

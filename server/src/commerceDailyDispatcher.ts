@@ -43,24 +43,42 @@ async function eligibleAccounts(ownerId?: string): Promise<CommerceAccount[]> {
     return [...accounts.values()];
 }
 
-async function existingDatesByOwner(accounts: CommerceAccount[], endDate: string, days: number) {
-    const result = new Map<string, Set<string>>();
-    for (const account of accounts) result.set(String(account.owner_id), new Set());
+type CommerceCoverage = {
+    commerce: Set<string>;
+    advertising: Set<string>;
+};
+
+async function existingCoverageByOwner(accounts: CommerceAccount[], endDate: string, days: number) {
+    const result = new Map<string, CommerceCoverage>();
+    for (const account of accounts) result.set(String(account.owner_id), {
+        commerce: new Set(), advertising: new Set(),
+    });
     if (!accounts.length) return result;
     const range = rollingDates(endDate, days);
     const { data, error } = await supabase.from('ml_client_commerce_daily')
-        .select('owner_id,metric_date')
+        .select('owner_id,metric_date,ads_collected_at')
         .in('owner_id', accounts.map(account => account.owner_id))
         .gte('metric_date', range[0]).lte('metric_date', endDate);
     if (error) throw error;
-    for (const row of data || []) result.get(String(row.owner_id))?.add(String(row.metric_date));
+    for (const row of data || []) {
+        const coverage = result.get(String(row.owner_id));
+        if (!coverage) continue;
+        const metricDate = String(row.metric_date);
+        coverage.commerce.add(metricDate);
+        if (row.ads_collected_at) coverage.advertising.add(metricDate);
+    }
     return result;
 }
 
 async function enqueueJob(job: CommerceDailyJob, retryFailed: boolean): Promise<boolean> {
     const queue = getCommerceDailyQueue();
     const jobId = commerceDailyJobId(job.ownerId, job.metricDate);
-    const state = await CommerceDailyJobStore.ensureQueued(job, jobId, { retryFailed });
+    const state = await CommerceDailyJobStore.ensureQueued(job, jobId, {
+        retryFailed,
+        // Coverage is derived from the metric table. A completed job may be revived
+        // only when that durable result is currently incomplete.
+        retryCompleted: true,
+    });
     if (!state.enqueue) return false;
     if (state.replaceExisting) {
         const existing = await queue.getJob(jobId);
@@ -76,18 +94,27 @@ async function dispatchMissingDates(
     days: number,
     dailyTarget?: string,
 ): Promise<number> {
-    const coverage = await existingDatesByOwner(accounts, endDate, days);
+    const coverage = await existingCoverageByOwner(accounts, endDate, days);
     let enqueued = 0;
     for (const account of accounts) {
-        const dates = missingCommerceDates(endDate, coverage.get(String(account.owner_id)) || [], days);
+        const accountCoverage = coverage.get(String(account.owner_id)) || {
+            commerce: new Set<string>(), advertising: new Set<string>(),
+        };
+        const missingCommerce = new Set(missingCommerceDates(endDate, accountCoverage.commerce, days));
+        const missingAdvertising = new Set(missingCommerceDates(endDate, accountCoverage.advertising, days));
+        const dates = rollingDates(endDate, days).filter(date =>
+            missingCommerce.has(date) || missingAdvertising.has(date));
         for (const metricDate of dates) {
             const isDailyTarget = metricDate === dailyTarget;
+            const scopes: CommerceDailyJob['scopes'] = [];
+            if (missingCommerce.has(metricDate)) scopes.push('commerce');
+            if (missingAdvertising.has(metricDate)) scopes.push('advertising');
             const job: CommerceDailyJob = {
                 ownerId: String(account.owner_id),
                 mlUserId: String(account.ml_user_id),
                 clientName: String(account.client_name || account.ml_user_id),
                 metricDate,
-                scopes: ['commerce', 'advertising'],
+                scopes,
                 // Backfill histórico consulta publicidade apenas para a própria data.
                 // O dia diário mantém a reconciliação normal de 14 dias.
                 adsReconciliationDays: isDailyTarget ? undefined : 1,

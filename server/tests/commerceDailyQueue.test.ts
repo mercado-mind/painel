@@ -10,6 +10,12 @@ test('dispatcher creates one durable job per client and worker has bounded concu
     assert.ok(dispatcher.includes('commerceDailyJobId(job.ownerId, job.metricDate)'));
     assert.ok(dispatcher.includes('INITIAL_COMMERCE_BACKFILL_DAYS'));
     assert.ok(dispatcher.includes('missingCommerceDates'));
+    assert.ok(dispatcher.includes("select('owner_id,metric_date,ads_collected_at')"));
+    assert.ok(dispatcher.includes('if (row.ads_collected_at) coverage.advertising.add(metricDate)'));
+    assert.ok(dispatcher.includes("if (missingCommerce.has(metricDate)) scopes.push('commerce')"));
+    assert.ok(dispatcher.includes("if (missingAdvertising.has(metricDate)) scopes.push('advertising')"));
+    assert.ok(dispatcher.includes('retryCompleted: true'));
+    assert.ok(processor.includes('CommerceDailyJobStore.markCompleted'));
     assert.ok(dispatcher.includes('adsReconciliationDays: isDailyTarget ? undefined : 1'));
     assert.ok(queue.includes('`commerce-daily-${metricDate}-${ownerId}`'));
     assert.ok(queue.includes('attempts: 5'));
