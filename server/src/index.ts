@@ -27,6 +27,9 @@ import iaRoutes from "./routes/iaRoutes";
 import canvaRoutes from "./routes/canvaRoutes";
 import clientOnboardingRoutes from "./routes/clientOnboardingRoutes";
 import { globalLimiter } from "./middlewares/rateLimiter";
+import { createMLNotificationRouter } from "./routes/mlNotificationRoutes";
+import { createMLNotificationStore } from "./services/mlNotificationInbox";
+import { supabase } from "./config/supabase";
 import { installAxiosObservability, observabilityMiddleware } from "./utils/observability";
 
 
@@ -58,6 +61,11 @@ mainRouter.get(["/health-check", "/status"], (req, res) => {
 
 // Permite capturar o IP real do cliente se estiver atrás de um proxy (Vercel, Cloudflare, etc)
 app.set('trust proxy', 1);
+
+// Dedicated ingress: provider bursts must not consume the dashboard IP quota.
+// Small JSON limit and durable receipt; no external resource fetch on this path.
+app.use(["/api/webhooks/mercado-livre", "/webhooks/mercado-livre"],
+    createMLNotificationRouter(createMLNotificationStore(supabase)));
 
 // Apply global rate limiting to all requests
 app.use(globalLimiter);

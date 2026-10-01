@@ -1416,33 +1416,12 @@ export class MLRobotService {
 
             const dbTaskMap = new Map(existingTasks?.map(t => [t.mlb_id, t]));
 
-            // ============================================
-            // Busca Alertas Existentes (Não-Gestão)
-            // ============================================
-            const { data: existingAlerts } = await supabase
-                .from('ml_robot_alerts')
-                .select('id, mlb_id, error_type, updated_at, created_at, is_read')
-                .eq('owner_id', ownerId)
-                .eq('error_type', errorType);
-
-            const alertMap = new Map(existingAlerts?.map(a => [`${a.mlb_id}-${a.error_type}`, a]));
-
             const sevenDaysAgo = new Date();
             sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
 
             for (const mlbId of itemIds) {
                 const dbEntry: any = dbTaskMap.get(mlbId);
-                const alertEntry: any = alertMap.get(`${mlbId}-${errorType}`);
                 let shouldCreateTask = isGestao && Boolean(listId) && Boolean(parentTask);
-                let shouldSaveAlert = true;
-
-                if (isGestao && alertEntry) {
-                    const lastUpdate = new Date(alertEntry.updated_at || alertEntry.created_at);
-                    if (lastUpdate > sevenDaysAgo) {
-                        console.log(`[Robot] Ignorando alerta MLB ${mlbId}: Alerta recente no painel (Soneca ativa).`);
-                        shouldSaveAlert = false;
-                    }
-                }
 
                 // ============================================
                 // 1. VERIFICAÇÃO DE DEDUPLICAÇÃO
@@ -1464,19 +1443,10 @@ export class MLRobotService {
                             shouldCreateTask = false;
                         }
                     }
-                } else {
-                    // Não-Gestão: Soneca baseada no Alerta
-                    if (alertEntry) {
-                        const lastUpdate = new Date(alertEntry.updated_at || alertEntry.created_at);
-                        if (lastUpdate > sevenDaysAgo) {
-                            console.log(`[Robot] 💤 Ignorando MLB ${mlbId}: Alerta recente no painel (Soneca ativa).`);
-                            continue;
-                        }
-                    }
                 }
 
                 // ============================================
-                // 2. CRIAÇÃO DE TAREFA / ALERTA
+                // 2. CRIAÇÃO DE TAREFA
                 // ============================================
                 const customDescription = descriptionsMap?.get(mlbId) || `Identificado pelo robô: ${parentTaskName}`;
 
@@ -1503,19 +1473,21 @@ export class MLRobotService {
                             // Persistência Imediata com Retry
                             let success = false;
                             let attempts = 0;
+                            const newTaskData = {
+                                owner_id: ownerId,
+                                ml_user_id: mlUserId,
+                                mlb_id: mlbId,
+                                error_type: errorType,
+                                clickup_task_id: subResult.task.id,
+                                last_status: subResult.task.status?.status || 'to do'
+                            };
+
                            while (!success && attempts < 3) {
     attempts++;
     
     let error: any;
     if (!dbEntry) {
-        ({ error } = await supabase.from('ml_robot_tasks').insert({
-            owner_id: ownerId,
-            ml_user_id: mlUserId,
-            mlb_id: mlbId,
-            error_type: errorType,
-            clickup_task_id: subResult.task.id,
-            last_status: subResult.task.status?.status || 'to do'
-        }));
+        ({ error } = await supabase.from('ml_robot_tasks').insert(newTaskData));
     } else {
         ({ error } = await supabase
             .from('ml_robot_tasks')
@@ -1543,53 +1515,6 @@ export class MLRobotService {
                     }
                 }
 
-               if (shouldSaveAlert) {
-                    // NÃO-GESTÃO ou Falha na Pasta Pai
-                    let success = false;
-                    let attempts = 0;
-                    const alertData = !alertEntry ? {
-                        owner_id: ownerId,
-                        mlb_id: mlbId,
-                        title: `Robô: ${parentTaskName}`,
-                        message: customDescription,
-                        type: 'warning',
-                        error_type: errorType,
-                        is_read: false
-                    } : {
-                        id: alertEntry.id,
-                        owner_id: ownerId,
-                        title: `Robô: ${parentTaskName}`,
-                        is_read: false,
-                        updated_at: new Date().toISOString()
-                    };
-
-                    while (!success && attempts < 3) {
-                        attempts++;
-                        
-                        let error: any;
-                        if (!alertEntry) {
-                            ({ error } = await supabase.from('ml_robot_alerts').insert(alertData as any));
-                        } else {
-                            // Atualização direta por ID para evitar problemas com restrições de upsert do Supabase
-                            ({ error } = await supabase
-                                .from('ml_robot_alerts')
-                                .update({
-                                    title: alertData.title,
-                                    is_read: false,
-                                    updated_at: alertData.updated_at
-                                })
-                                .eq('id', alertEntry.id));
-                        }
-
-                        if (!error) {
-                            success = true;
-                            console.log(`[Robot] 🔔 Alerta Painel Registrado: MLB ${mlbId} - ${parentTaskName}`);
-                        } else {
-                            console.error(`[Robot] ⚠️ Erro ao salvar alerta ${mlbId} (Tentativa ${attempts}):`, error.message);
-                            if (attempts < 3) await new Promise(r => setTimeout(r, 1000));
-                        }
-                    }
-                }
             }
         } catch (err: any) {
             console.error(`[RobotLogic] 🚨 Erro crítico no grupo ${errorType}:`, err.message);

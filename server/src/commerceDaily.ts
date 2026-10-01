@@ -6,9 +6,19 @@ import { MLMetricsService } from './services/mlMetricsService';
 import { previousLocalDate, rollingDates, sameCommerceResult } from './utils/commerceDaily';
 
 const PRODUCTION_PROJECT_REF = 'dhgvskszxuhtbjldbkel';
+const DEVELOPMENT_PROJECT_REF = 'xixiqxoxrhgmwarczrfb';
 const MAX_VALIDATION_ATTEMPTS = 3;
 const ADS_RECONCILIATION_DAYS = 14;
 type CommerceResult = Awaited<ReturnType<typeof MLMetricsService.getCommerceDailyPerformance>>;
+export type CommerceScope = 'commerce' | 'advertising';
+export type CommerceFailure = { client: string; mlUserId: string; scope: CommerceScope; error: string };
+
+export class CommerceDailyRunError extends Error {
+    constructor(public readonly failures: CommerceFailure[]) {
+        super(`Coleta incompleta: ${failures.map(item => `${item.client}/${item.scope}: ${item.error}`).join('; ')}`);
+        this.name = 'CommerceDailyRunError';
+    }
+}
 
 const projectRef = () => {
     try { return new URL(process.env.SUPABASE_URL || '').hostname.split('.')[0] || ''; }
@@ -28,10 +38,18 @@ async function collectStableDay(accessToken: string, mlUserId: string, metricDat
     throw new Error('O retorno do Mercado Livre permaneceu instavel apos tres validacoes.');
 }
 
-async function eligibleAccounts() {
+async function eligibleAccounts(ownerId?: string) {
+    let tokensQuery = supabase.from('ml_tokens')
+        .select('owner_id,ml_user_id,client_name,plano,is_robot_active,updated_at')
+        .eq('is_robot_active', true).order('updated_at', { ascending: false });
+    let rolesQuery = supabase.from('user_roles')
+        .select('linked_owner_id,is_active').eq('role', 'cliente').eq('is_active', true);
+    if (ownerId) {
+        tokensQuery = tokensQuery.eq('owner_id', ownerId);
+        rolesQuery = rolesQuery.eq('linked_owner_id', ownerId);
+    }
     const [{ data: tokens, error: tokenError }, { data: roles, error: roleError }] = await Promise.all([
-        supabase.from('ml_tokens').select('owner_id,ml_user_id,client_name,plano,is_robot_active,updated_at').eq('is_robot_active', true).order('updated_at', { ascending: false }),
-        supabase.from('user_roles').select('linked_owner_id,is_active').eq('role', 'cliente').eq('is_active', true),
+        tokensQuery, rolesQuery,
     ]);
     if (tokenError) throw tokenError;
     if (roleError) throw roleError;
@@ -45,25 +63,48 @@ async function eligibleAccounts() {
     return [...unique.values()].sort((a, b) => String(a.client_name || '').localeCompare(String(b.client_name || ''), 'pt-BR'));
 }
 
-async function main(): Promise<number> {
-    if (projectRef() !== PRODUCTION_PROJECT_REF) throw new Error(`Execucao bloqueada: o coletor diario aceita somente producao (${PRODUCTION_PROJECT_REF}).`);
-    const metricDate = process.env.COMMERCE_TARGET_DATE || previousLocalDate();
+export async function runCommerceDaily(options: {
+    metricDate?: string;
+    client?: string;
+    ownerId?: string;
+    scopes?: CommerceScope[];
+    throwOnFailure?: boolean;
+    devPilot?: boolean;
+    adsReconciliationDays?: number;
+} = {}): Promise<number> {
+    const metricDate = options.metricDate || process.env.COMMERCE_TARGET_DATE || previousLocalDate();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(metricDate)) throw new Error('COMMERCE_TARGET_DATE deve usar YYYY-MM-DD.');
-    const requestedClient = String(process.env.COMMERCE_CLIENT || '').trim().toLowerCase();
-    const eligible = await eligibleAccounts();
+    const requestedClient = String(options.client || process.env.COMMERCE_CLIENT || '').trim().toLowerCase();
+    if (options.devPilot) {
+        if (projectRef() !== DEVELOPMENT_PROJECT_REF
+            || !options.ownerId
+            || !/^\d+$/.test(requestedClient)
+            || options.ownerId !== process.env.COMMERCE_DEV_PILOT_OWNER_ID
+            || metricDate !== process.env.COMMERCE_DEV_PILOT_DATE) {
+            throw new Error('Piloto DEV bloqueado: projeto, dono, cliente ou data fora do escopo explícito.');
+        }
+    } else if (projectRef() !== PRODUCTION_PROJECT_REF) {
+        throw new Error(`Execucao bloqueada: o coletor diario aceita somente producao (${PRODUCTION_PROJECT_REF}).`);
+    }
+    const eligible = await eligibleAccounts(options.ownerId);
     const accounts = requestedClient
-        ? eligible.filter(account => String(account.ml_user_id) === requestedClient || String(account.client_name || '').toLowerCase().includes(requestedClient))
+        ? eligible.filter(account => String(account.ml_user_id) === requestedClient || (!options.ownerId && String(account.client_name || '').toLowerCase().includes(requestedClient)))
         : eligible;
-    if (requestedClient && !accounts.length) throw new Error(`Cliente de teste ${requestedClient} nao encontrado entre os elegiveis.`);
+    if ((requestedClient || options.ownerId) && accounts.length !== 1) throw new Error(`Cliente ${requestedClient || options.ownerId} não encontrado ou não elegível.`);
     console.log(`[COMMERCE-DAILY] ${accounts.length} clientes elegiveis para ${metricDate}.`);
+    const scopes = new Set<CommerceScope>(options.scopes?.length ? options.scopes : ['commerce', 'advertising']);
+    const requestedAdsReconciliationDays = Math.min(
+        ADS_RECONCILIATION_DAYS,
+        Math.max(1, Number(options.adsReconciliationDays) || ADS_RECONCILIATION_DAYS),
+    );
     const completed: string[] = [];
     const adsCompleted: string[] = [];
-    const failures: Array<{ client: string; mlUserId: string; scope: 'commerce' | 'advertising'; error: string }> = [];
+    const failures: CommerceFailure[] = [];
     for (const account of accounts) {
         const name = String(account.client_name || account.ml_user_id);
         let accessToken = '';
         let mlUserId = String(account.ml_user_id);
-        try {
+        if (scopes.has('commerce')) try {
             const token = await MLTokenService.getValidAccessToken(account.owner_id, account.owner_id);
             accessToken = token.accessToken;
             mlUserId = token.mlUserId;
@@ -79,18 +120,19 @@ async function main(): Promise<number> {
             completed.push(mlUserId);
             console.log(`[COMMERCE-DAILY] OK ${name} (${mlUserId}): faturamento=${result.revenue} visitas=${result.visits} pedidos=${result.orders}.`);
         } catch (error: any) {
-            const message = error?.response?.data?.message || error?.message || String(error);
+            const message = error?.response?.data?.error_description || error?.response?.data?.message || error?.message || String(error);
             failures.push({ client: name, mlUserId, scope: 'commerce', error: message });
             console.error(`[COMMERCE-DAILY] FALHA ${name} (${account.ml_user_id}): ${message}`);
         }
 
-        try {
+        if (scopes.has('advertising')) try {
             if (!accessToken) {
                 const token = await MLTokenService.getValidAccessToken(account.owner_id, account.owner_id);
                 accessToken = token.accessToken;
                 mlUserId = token.mlUserId;
             }
-            const reconciliationDates = rollingDates(metricDate, ADS_RECONCILIATION_DAYS);
+            const reconciliationDays = requestedAdsReconciliationDays;
+            const reconciliationDates = rollingDates(metricDate, reconciliationDays);
             const { data: existingRows, error: existingRowsError } = await supabase.from('ml_client_commerce_daily')
                 .select('metric_date').eq('owner_id', account.owner_id)
                 .gte('metric_date', reconciliationDates[0]).lte('metric_date', reconciliationDates.at(-1)!);
@@ -112,22 +154,25 @@ async function main(): Promise<number> {
                 reconciledDays += 1;
             }
             adsCompleted.push(mlUserId);
-            console.log(`[ADS-DAILY] OK ${name} (${mlUserId}): ${reconciledDays}/${ADS_RECONCILIATION_DAYS} dias existentes reconciliados.`);
+            console.log(`[ADS-DAILY] OK ${name} (${mlUserId}): ${reconciledDays}/${reconciliationDays} dias existentes reconciliados.`);
         } catch (error: any) {
-            const message = error?.response?.data?.message || error?.message || String(error);
+            const message = error?.response?.data?.error_description || error?.response?.data?.message || error?.message || String(error);
             failures.push({ client: name, mlUserId, scope: 'advertising', error: message });
             console.error(`[ADS-DAILY] FALHA ${name} (${mlUserId}): ${message}`);
         }
     }
     console.log('[COMMERCE-DAILY] RESUMO', JSON.stringify({
         metricDate, eligible: accounts.length, commerceCompleted: completed.length,
-        adsCompleted: adsCompleted.length, adsReconciliationDays: ADS_RECONCILIATION_DAYS, failures,
+        adsCompleted: adsCompleted.length,
+        adsReconciliationDays: scopes.has('advertising') ? requestedAdsReconciliationDays : 0,
+        failures,
     }));
+    if (failures.length && options.throwOnFailure) throw new CommerceDailyRunError(failures);
     return failures.length ? 1 : 0;
 }
 
 if (require.main === module) {
-    main().then(exitCode => { redis.disconnect(); process.exit(exitCode); }).catch(error => {
+    runCommerceDaily().then(exitCode => { redis.disconnect(); process.exit(exitCode); }).catch(error => {
         console.error('[COMMERCE-DAILY] Falha fatal:', error?.message || error);
         redis.disconnect();
         process.exit(1);

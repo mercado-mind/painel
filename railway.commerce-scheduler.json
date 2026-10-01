@@ -1,0 +1,14 @@
+{
+  "$schema": "https://railway.com/railway.schema.json",
+  "build": {
+    "builder": "DOCKERFILE",
+    "dockerfilePath": "Dockerfile.railway-health",
+    "watchPatterns": ["server/**", "Dockerfile.railway-health", "railway.commerce-scheduler.json"]
+  },
+  "deploy": {
+    "startCommand": "npm run commerce:scheduler:prod",
+    "restartPolicyType": "ALWAYS",
+    "restartPolicyMaxRetries": 10,
+    "drainingSeconds": "120"
+  }
+}

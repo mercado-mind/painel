@@ -4,7 +4,6 @@ import { useAuth, isCliente } from "@/hooks/useAuth";
 import { usePricingCache } from "@/hooks/usePricingCache";
 import { useDashboardCache } from "@/hooks/useDashboardCache";
 import { useQualityCache, PendingAction, PendingBucket, PendingVariable } from "@/hooks/useQualityCache";
-import { useRobotAlertsCache } from "@/hooks/useRobotAlertsCache";
 import { useMetricsCache } from "@/hooks/useMetricsCache";
 import { apiGet } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -112,19 +111,8 @@ export default function ClienteOverview() {
         isConnected && isCliente(role)
     );
 
-    // Robot alerts (using cache)
-    const { data: robotAlerts = [], isLoading: robotLoading, refetch: refetchRobot, markAlertAsRead } = useRobotAlertsCache(
-        user?.id || null,
-        role,
-        isConnected && isCliente(role)
-    );
-
     // Dialog state for quality detail
     const [selectedItem, setSelectedItem] = useState<PendingAction | null>(null);
-
-    // Dialog state for robot alert detail
-    const [selectedRobotAlert, setSelectedRobotAlert] = useState<any | null>(null);
-    const [dismissingAlert, setDismissingAlert] = useState(false);
 
     // Only clientes
     useEffect(() => {
@@ -153,8 +141,7 @@ export default function ClienteOverview() {
                 refetchPricing(),
                 refetchDashboard(),
                 refetchMetrics(),
-                refetchQuality(),
-                refetchRobot()
+                refetchQuality()
             ]);
             
             const error429 = results.some(r => (r.error as any)?.status === 429);
@@ -373,79 +360,7 @@ export default function ClienteOverview() {
                                         </CardContent>
                                     </Card>
                                 ) : (
-                                    <div className="grid gap-4 grid-cols-1 lg:grid-cols-3">
-                                        {/* Robot Alerts */}
-                                        <Card className="border-none shadow-md bg-white relative overflow-hidden">
-                                            {tier === 'free' && (
-                                                <UpgradeOverlay
-                                                    count={robotAlerts.length}
-                                                    message="Veja os alertas do robô"
-                                                    onClick={() => { setUpgradeFeature('Alertas do Robô'); setShowUpgradeModal(true); }}
-                                                />
-                                            )}
-                                            <CardHeader className="pb-3">
-                                                <CardTitle className="flex items-center gap-2 text-sm font-bold text-blue-700">
-                                                    <Activity className="h-4 w-4" />
-                                                    Alertas do Robô ({robotAlerts.length})
-                                                </CardTitle>
-                                            </CardHeader>
-                                            <CardContent className="pt-0 space-y-2 max-h-[280px] overflow-y-auto">
-                                                {robotLoading ? (
-                                                    <div className="flex items-center justify-center py-8">
-                                                        <Loader2 className="h-5 w-5 animate-spin text-slate-300" />
-                                                    </div>
-                                                ) : robotAlerts.length === 0 ? (
-                                                    <div className="text-center py-8 text-slate-400">
-                                                        <Activity className="h-8 w-8 mx-auto mb-2 opacity-20" />
-                                                        <p className="text-[10px]">Nenhum alerta recente</p>
-                                                    </div>
-                                                ) : (
-                                                    robotAlerts.map((alert) => {
-                                                        const messageLines = alert.message?.split('\n') || [];
-                                                        const quickInfo = messageLines[0];
-
-                                                        const product = pricingData?.listings?.find((l) => l.id === alert.mlb_id);
-
-                                                        return (
-                                                            <div
-                                                                key={alert.id}
-                                                                className="p-3 rounded-lg bg-blue-50/50 border border-blue-100/50 hover:bg-blue-100/80 hover:border-blue-200 transition-all cursor-pointer group"
-                                                                onClick={() => setSelectedRobotAlert(alert)}
-                                                            >
-                                                                <div className="flex items-start gap-3">
-                                                                    {product?.thumbnail && (
-                                                                        <div className="h-10 w-10 rounded-lg overflow-hidden bg-white border border-blue-100 flex-shrink-0">
-                                                                            <img
-                                                                                src={product.thumbnail.replace('http://', 'https://')}
-                                                                                alt=""
-                                                                                className="h-full w-full object-contain"
-                                                                            />
-                                                                        </div>
-                                                                    )}
-                                                                    <div className="flex-1 min-w-0">
-                                                                        <div className="flex items-center justify-between gap-2">
-                                                                            <p className="text-[11px] font-bold text-blue-900 group-hover:text-blue-800 flex-1 truncate">{alert.title}</p>
-                                                                            <ExternalLink className="h-3 w-3 text-blue-400 opacity-0 group-hover:opacity-100 transition-opacity" />
-                                                                        </div>
-                                                                        <p className="text-[10px] font-medium text-blue-700 mt-0.5 line-clamp-2">{quickInfo}</p>
-                                                                        <div className="flex items-center justify-between mt-2">
-                                                                            <p className="text-[9px] text-blue-400 font-medium">
-                                                                                {new Date(alert.created_at).toLocaleDateString()} {new Date(alert.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                                                                            </p>
-                                                                            {alert.mlb_id && (
-                                                                                <span className="text-[9px] bg-blue-100 text-blue-600 px-1.5 py-0.5 rounded font-bold">
-                                                                                    {alert.mlb_id}
-                                                                                </span>
-                                                                            )}
-                                                                        </div>
-                                                                    </div>
-                                                                </div>
-                                                            </div>
-                                                        );
-                                                    })
-                                                )}
-                                            </CardContent>
-                                        </Card>
+                                    <div className="grid gap-4 grid-cols-1 lg:grid-cols-2">
                                         {/* Low Stock Alerts */}
                                         {lowStockItems.length > 0 && (
                                             <Card className="border-none shadow-md bg-white">
@@ -688,131 +603,6 @@ export default function ClienteOverview() {
                             </div>
                         </>
                     )}
-                </DialogContent>
-            </Dialog>
-
-            {/* Robot Alert Detail Modal */}
-            <Dialog open={!!selectedRobotAlert} onOpenChange={(open) => !open && setSelectedRobotAlert(null)}>
-                <DialogContent className="max-w-lg">
-                    {selectedRobotAlert && (() => {
-                        const product = pricingData?.listings?.find((l) => l.id === selectedRobotAlert.mlb_id);
-                        const messageLines = selectedRobotAlert.message?.split('\n') || [];
-
-                        return (
-                            <>
-                                <DialogHeader>
-                                    <div className="flex items-center gap-3 mb-2">
-                                        <div className="bg-blue-100 p-2 rounded-xl">
-                                            <Activity className="h-5 w-5 text-blue-600" />
-                                        </div>
-                                        <div>
-                                            <DialogTitle className="text-base font-bold text-slate-900">
-                                                {selectedRobotAlert.title}
-                                            </DialogTitle>
-                                            <p className="text-[11px] text-slate-500 font-medium">
-                                                Identificado em {new Date(selectedRobotAlert.created_at).toLocaleDateString()} às {new Date(selectedRobotAlert.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                                            </p>
-                                        </div>
-                                    </div>
-                                </DialogHeader>
-
-                                <div className="space-y-4 py-1">
-                                    {product && (
-                                        <div className="flex items-center gap-3 p-2 rounded-xl bg-slate-50 border border-slate-100">
-                                            <div className="h-12 w-12 rounded-lg overflow-hidden bg-white border border-slate-200 flex-shrink-0">
-                                                <img
-                                                    src={product.thumbnail?.replace('http://', 'https://') || ''}
-                                                    alt=""
-                                                    className="h-full w-full object-contain"
-                                                />
-                                            </div>
-                                            <div className="min-w-0">
-                                                <p className="text-[11px] font-bold text-slate-800 line-clamp-1 leading-tight">{product.title}</p>
-                                                <p className="text-[9px] text-slate-500 mt-0.5 font-mono uppercase tracking-wider">{product.id}</p>
-                                            </div>
-                                        </div>
-                                    )}
-
-                                    <div className="space-y-2">
-                                        <h4 className="text-[10px] font-black text-slate-400 uppercase tracking-widest pl-1">Diagnóstico do Robô</h4>
-                                        <div className="rounded-xl bg-blue-50/50 border border-blue-100 p-4 space-y-3">
-                                            {messageLines.map((line: string, i: number) => {
-                                                if (!line.trim()) return null;
-                                                const isHeader = i === 0;
-                                                const isPriceInfo = line.includes('Preço');
-                                                const isAction = line.includes('Atenção') || line.includes('Verifique') || line.includes('Considere');
-
-                                                return (
-                                                    <p
-                                                        key={i}
-                                                        className={`text-xs leading-normal ${isHeader ? 'font-bold text-blue-900 border-b border-blue-100 pb-2' :
-                                                            isAction ? 'text-blue-800 font-semibold bg-blue-100/50 -mx-1.5 px-1.5 py-1 rounded-lg' :
-                                                                isPriceInfo ? 'text-blue-700 font-medium' :
-                                                                    'text-blue-700/80'
-                                                            }`}
-                                                    >
-                                                        {line}
-                                                    </p>
-                                                );
-                                            })}
-                                        </div>
-                                    </div>
-
-                                    <div className="flex flex-col gap-2 pt-1">
-                                        <div className="flex gap-3">
-                                            <Button
-                                                className="flex-1 bg-primary hover:bg-primary-dark text-white font-bold h-10 text-xs"
-                                                onClick={() => {
-                                                    navigate(`/pricing?itemId=${selectedRobotAlert.mlb_id}`);
-                                                    setSelectedRobotAlert(null);
-                                                }}
-                                            >
-                                                Ir para Meus Anúncios
-                                            </Button>
-                                            <Button
-                                                variant="outline"
-                                                className="flex-1 font-bold h-10 border-slate-200 text-slate-600 text-xs"
-                                                onClick={() => setSelectedRobotAlert(null)}
-                                            >
-                                                Entendi
-                                            </Button>
-                                        </div>
-                                        <Button
-                                            variant="outline"
-                                            className="w-full font-bold h-10 border-emerald-200 text-emerald-700 hover:bg-emerald-50 hover:border-emerald-300 text-xs gap-2"
-                                            disabled={dismissingAlert}
-                                            onClick={async () => {
-                                                try {
-                                                    setDismissingAlert(true);
-                                                    await markAlertAsRead(selectedRobotAlert.id);
-                                                    toast({
-                                                        title: "Alerta concluído",
-                                                        description: "O alerta foi marcado como concluído e não aparecerá mais.",
-                                                    });
-                                                    setSelectedRobotAlert(null);
-                                                } catch (err) {
-                                                    toast({
-                                                        title: "Erro",
-                                                        description: "Não foi possível concluir o alerta. Tente novamente.",
-                                                        variant: "destructive",
-                                                    });
-                                                } finally {
-                                                    setDismissingAlert(false);
-                                                }
-                                            }}
-                                        >
-                                            {dismissingAlert ? (
-                                                <Loader2 className="h-4 w-4 animate-spin" />
-                                            ) : (
-                                                <CheckCircle2 className="h-4 w-4" />
-                                            )}
-                                            {dismissingAlert ? 'Concluindo...' : 'Marcar como Concluído'}
-                                        </Button>
-                                    </div>
-                                </div>
-                            </>
-                        );
-                    })()}
                 </DialogContent>
             </Dialog>
 

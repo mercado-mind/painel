@@ -1,3 +1,4 @@
+import { fetchMarketplaceSalePrice } from "./mlSalePrice";
 import { MLTokenService } from "./mlTokenService";
 import { supabase } from "../config/supabase";
 import { MLApiClient } from './mlApiClient';
@@ -39,47 +40,7 @@ export class MLPriceService {
     static async getItemPrice(userId: string, ownerId: string, itemId: string): Promise<ItemPrice> {
         const { accessToken } = await MLTokenService.getValidAccessToken(userId, ownerId);
 
-        console.log(`🔍 Buscando preço do item: ${itemId}`);
-
-        const priceResponse = await MLApiClient.get(
-            `/items/${itemId}/prices`,
-            {
-                headers: { Authorization: `Bearer ${accessToken}` }
-            }
-        );
-
-        const priceData = priceResponse.data;
-
-        // Encontrar o menor preço entre todas as promoções
-        let lowestPrice = null;
-        let originalPrice = null;
-
-        if (priceData && Array.isArray(priceData.prices)) {
-            const prices = priceData.prices
-                .map((p: any) => p.amount)
-                .filter((amount: number) => typeof amount === 'number' && amount > 0);
-
-            if (prices.length > 0) {
-                lowestPrice = Math.min(...prices);
-
-                // O preço original geralmente é o primeiro ou o maior
-                if (prices.length > 1) {
-                    originalPrice = Math.max(...prices);
-                }
-            }
-        }
-
-        if (lowestPrice === null) {
-            throw new Error(`Nenhum preço válido encontrado para o item ${itemId}`);
-        }
-
-        console.log(`✅ Menor preço encontrado para ${itemId}: R$ ${lowestPrice}`);
-
-        return {
-            item_id: itemId,
-            price: lowestPrice,
-            original_price: originalPrice
-        };
+        return fetchMarketplaceSalePrice(itemId, accessToken, MLApiClient.get);
     }
 
     /**
@@ -111,36 +72,8 @@ export class MLPriceService {
         const fetchPrice = async (itemId: string): Promise<ItemPrice> => {
             try {
                 const cached = await distributedSingleFlight<ItemPrice>(
-                    `ml:item-price:${ownerId}:${itemId}`,
-                    async () => {
-                        const priceResponse = await MLApiClient.get(
-                            `/items/${itemId}/prices`,
-                            {
-                                headers: { Authorization: `Bearer ${accessToken}` }
-                            }
-                        );
-
-                        const priceData = priceResponse.data;
-                        let lowestPrice = null;
-                        let originalPrice = null;
-
-                        if (priceData && Array.isArray(priceData.prices)) {
-                            const prices = priceData.prices
-                                .map((p: any) => p.amount)
-                                .filter((amount: number) => typeof amount === 'number' && amount > 0);
-
-                            if (prices.length > 0) {
-                                lowestPrice = Math.min(...prices);
-                                if (prices.length > 1) originalPrice = Math.max(...prices);
-                            }
-                        }
-
-                        return {
-                            item_id: itemId,
-                            price: lowestPrice,
-                            original_price: originalPrice
-                        };
-                    },
+                    `ml:sale-price:marketplace:v2:${ownerId}:${itemId}`,
+                    () => fetchMarketplaceSalePrice(itemId, accessToken, MLApiClient.get),
                     {
                         resultTtlSeconds: cacheTtlSeconds,
                         lockTtlSeconds: 30,

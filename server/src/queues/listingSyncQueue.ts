@@ -12,7 +12,7 @@ export function getListingSyncQueue(): Queue {
         queue = new Queue(LISTING_SYNC_QUEUE, {
             connection: redisConnection,
             defaultJobOptions: {
-                attempts: 3,
+                attempts: 5,
                 backoff: { type: 'exponential', delay: 15_000 },
                 removeOnComplete: true,
                 removeOnFail: { age: 7 * 24 * 60 * 60, count: 1_000 },

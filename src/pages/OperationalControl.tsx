@@ -51,7 +51,7 @@ interface OperationalSummary {
   responseVersion: number;
   period: { from: number; to: number };
   clients: Array<{ ownerId: string; clientName: string }>;
-  cards: { completed: number; overdue: number; dueToday: number; open: number; adsDelivered: number; researchDelivered: number; adsOpen: number; researchOpen: number };
+  cards: { completed: number; overdue: number; dueToday: number; open: number; adsDelivered: number; researchDelivered: number; adsOpen: number; researchOpen: number; researchProductsOpen: number };
   statusDistribution: Array<{ name: string; value: number }>;
   topClients: Array<{ ownerId: string; clientName: string; tasks: number }>;
   completedByAssignee: Array<{ name: string; completed: number }>;
@@ -187,7 +187,7 @@ function InternalTasksDashboard() {
   });
 
   const query = useQuery<OperationalSummary>({
-    queryKey: ["operational-control", "v5", fromDate, toDate, assigneeId, ownerId],
+    queryKey: ["operational-control", "v6", fromDate, toDate, assigneeId, ownerId],
     queryFn: async () => {
       const response = await apiGet("/api/clickup/operational-summary", {
         from: String(localTimestamp(fromDate)),
@@ -287,7 +287,7 @@ function InternalTasksDashboard() {
             <MetricCard title="Tarefas em aberto" value={data.cards.open}  icon={Clock3} tone="bg-blue-50 text-blue-600" />
             <MetricCard title="Anúncios realizados" value={data.cards.adsDelivered}  icon={ClipboardList} tone="bg-violet-50 text-violet-600" />
             <MetricCard title="Pesquisas realizadas" value={data.cards.researchDelivered}  icon={Users} tone="bg-cyan-50 text-cyan-600" />
-            <MetricCard title="Pesquisas de mercado em aberto" value={data.cards.researchOpen} subtitle="Somente o status Concluído finaliza" icon={Clock3} tone="bg-amber-50 text-amber-700" />
+            <MetricCard title="Pesquisas de mercado em aberto" value={data.cards.researchOpen} subtitle={`Produtos a serem analisados: ${Number(data.cards.researchProductsOpen || 0).toLocaleString("pt-BR")}`} icon={Clock3} tone="bg-amber-50 text-amber-700" />
             <MetricCard title="Anúncios em aberto" value={data.cards.adsOpen} subtitle="Somente o status Concluído finaliza" icon={ClipboardList} tone="bg-orange-50 text-orange-700" />
           </div>
 

@@ -663,7 +663,8 @@ export class MLListingService {
      */
     static async syncListings(userId: string, ownerId: string) {
         const lockKey = `listings-sync:${ownerId}`;
-        const lease = await LockService.acquireLease(lockKey, 30 * 60);
+        const leaseSeconds = Math.min(300, Math.max(30, Number(process.env.LISTINGS_SYNC_LEASE_SECONDS) || 90));
+        const lease = await LockService.acquireLease(lockKey, leaseSeconds);
 
         if (!lease) {
             const currentItems = await this.getListingsFromDb(ownerId);
@@ -671,10 +672,20 @@ export class MLListingService {
             return { count: currentItems.length, alreadyRunning: true };
         }
 
+        const renewal = setInterval(() => {
+            void LockService.renewLease(lease, leaseSeconds).then((renewed) => {
+                if (!renewed) console.error(`[MLListingService] Lease de sincronizacao perdido para ${ownerId}.`);
+            }).catch((error: any) => {
+                console.error(`[MLListingService] Falha ao renovar lease de sincronizacao para ${ownerId}:`, error.message);
+            });
+        }, Math.max(10_000, Math.floor(leaseSeconds * 1_000 / 3)));
+        renewal.unref();
+
         try {
             const result = await this.performListingsSync(userId, ownerId);
             return { ...result, alreadyRunning: false };
         } finally {
+            clearInterval(renewal);
             try {
                 await LockService.releaseLease(lease);
             } catch (error: any) {

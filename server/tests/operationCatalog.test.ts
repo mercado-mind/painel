@@ -147,7 +147,9 @@ test('listings sync is exclusive per owner across application instances', () => 
         ?.split('private static async performListingsSync', 1)[0] || '';
 
     assert.ok(syncEntryPoint.includes('`listings-sync:${ownerId}`'));
-    assert.ok(syncEntryPoint.includes('LockService.acquireLease(lockKey, 30 * 60)'));
+    assert.ok(syncEntryPoint.includes('LISTINGS_SYNC_LEASE_SECONDS'));
+    assert.ok(syncEntryPoint.includes('LockService.renewLease(lease, leaseSeconds)'));
+    assert.ok(syncEntryPoint.includes('clearInterval(renewal)'));
     assert.ok(syncEntryPoint.includes('alreadyRunning: true'));
     assert.ok(syncEntryPoint.includes('LockService.releaseLease(lease)'));
 });
@@ -357,15 +359,17 @@ test('sync Health jobs use the cache-only executor instead of robot audit logic'
     assert.ok(workerSource.includes('MLHealthRefreshService.refreshBatch(ownerId, itemIds)'));
 });
 
-test('Health cache requires a complete localized response', () => {
+test('Health cache requires a complete localized response while shadow mode can classify performance', () => {
     const serviceSource = readFileSync(
         new URL('../src/services/mlHealthRefreshService.ts', import.meta.url),
         'utf8',
     );
 
     assert.ok(serviceSource.includes('purchase_experience/integrators?locale=pt_BR'));
-    assert.ok(serviceSource.includes('if (!performance || !experience) return null'));
-    assert.ok(serviceSource.includes('ml:item-health:v2:'));
+    assert.ok(serviceSource.includes('if (!performance) return { snapshot: null, diagnosis: null }'));
+    assert.ok(serviceSource.includes('if (!experience) return { snapshot: null, diagnosis }'));
+    assert.ok(serviceSource.includes('ml:item-health:v3:'));
+    assert.ok(serviceSource.includes('ml:item-health:audit:v1:'));
     assert.ok(serviceSource.includes('isLegacyPartialSnapshot'));
     assert.equal(serviceSource.includes("status === 400 || error.response?.status === 404"), false);
 });

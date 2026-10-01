@@ -31,6 +31,7 @@ export class RobotRunService {
             .from(RUN_TABLE)
             .select("run_date, status, heartbeat_at, updated_at")
             .eq("run_date", runDate)
+            .eq("run_type", "legacy_daily")
             .maybeSingle();
 
         if (selectError) throw selectError;
@@ -38,6 +39,7 @@ export class RobotRunService {
         if (!existing) {
             const { error: insertError } = await supabase.from(RUN_TABLE).insert({
                 run_date: runDate,
+                run_type: "legacy_daily",
                 status: "running",
                 source,
                 started_at: now.toISOString(),
@@ -83,6 +85,7 @@ export class RobotRunService {
                 updated_at: now.toISOString(),
             })
             .eq("run_date", runDate)
+            .eq("run_type", "legacy_daily")
             .eq("updated_at", existing.updated_at)
             .select("run_date")
             .maybeSingle();
@@ -104,6 +107,7 @@ export class RobotRunService {
             .from(RUN_TABLE)
             .update({ heartbeat_at: now, updated_at: now })
             .eq("run_date", getRunDate())
+            .eq("run_type", "legacy_daily")
             .eq("status", "running");
 
         if (error) throw error;
@@ -121,6 +125,7 @@ export class RobotRunService {
                 updated_at: now,
             })
             .eq("run_date", getRunDate())
+            .eq("run_type", "legacy_daily")
             .eq("status", "running");
 
         if (error) throw error;
@@ -141,6 +146,7 @@ export class RobotRunService {
                 updated_at: now,
             })
             .eq("run_date", getRunDate())
+            .eq("run_type", "legacy_daily")
             .eq("status", "running");
 
         if (updateError) {

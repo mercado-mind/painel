@@ -12,6 +12,7 @@ interface OperationalFilters {
 
 interface TaskRow {
     task_id: string;
+    name?: string | null;
     list_id: string;
     list_name?: string | null;
     status: string | null;
@@ -52,6 +53,13 @@ function researchQuantity(task: TaskRow) {
     const field = task.task_data?.custom_fields?.find((item: any) => item.name === "Qntd de produto");
     const value = Number.parseInt(String(field?.value ?? "0"), 10);
     return Number.isFinite(value) ? value : 0;
+}
+
+function isMarketResearchTask(task: TaskRow) {
+    const taskName = normalizedListName(task.name || task.task_data?.name);
+    return task.is_market_research === true
+        || Number(task.research_quantity || 0) > 0
+        || taskName.includes("pesquisa de mercado");
 }
 
 export class OperationalControlService {
@@ -148,7 +156,7 @@ export class OperationalControlService {
     }
 
     static async summary(filters: OperationalFilters) {
-        const scope = `summary:${dateKey(Date.now())}:${filters.from}:${filters.to}:${filters.assigneeId || "all"}:${filters.ownerId || "all"}`;
+        const scope = `summary:v2:${dateKey(Date.now())}:${filters.from}:${filters.to}:${filters.assigneeId || "all"}:${filters.ownerId || "all"}`;
         return this.cached(scope, () => this.buildSummary(filters));
     }
 
@@ -199,10 +207,20 @@ export class OperationalControlService {
         const researchDelivered = clientCreatedTasks
             .filter((task) => task.is_market_research === true)
             .reduce((total, task) => total + researchQuantity(task), 0);
-        const adsOpen = currentlyOpen.reduce((total, task) => total + (
+        // Os cards de entregas em aberto acompanham o mesmo período escolhido
+        // na tela, usando a data de vencimento como referência operacional.
+        const openDeliveriesInPeriod = currentlyOpen.filter((task) =>
+            Number(task.due_date) >= filters.from && Number(task.due_date) < filters.to
+        );
+        const openResearchTasks = openDeliveriesInPeriod.filter(isMarketResearchTask);
+        const openAdTasks = openDeliveriesInPeriod.filter((task) =>
+            !isMarketResearchTask(task)
+        );
+        const adsOpen = openAdTasks.reduce((total, task) => total + (
             Number(task.ads_quantity || 0) || (normalizedListName(task.list_name || task.task_data?.list?.name) === "demanda anuncio" ? 3 : 0)
         ), 0);
-        const researchOpen = currentlyOpen.reduce((total, task) => total + (
+        const researchOpen = openResearchTasks.length;
+        const researchProductsOpen = openResearchTasks.reduce((total, task) => total + (
             Number(task.research_quantity || 0) || (task.is_market_research === true ? researchQuantity(task) : 0)
         ), 0);
 
@@ -265,6 +283,7 @@ export class OperationalControlService {
                 researchDelivered,
                 adsOpen,
                 researchOpen,
+                researchProductsOpen,
             },
             statusDistribution: [
                 { name: "Concluídas no período", value: clientCompletedTasks.length },

@@ -78,3 +78,23 @@ test('rejeita scan truncado para preservar o banco local', async () => {
         /terminou incompleto/
     );
 });
+
+test('preserva filtros adicionais em todas as páginas da descoberta', async () => {
+    const calls: ListingSearchParams[] = [];
+    const allIds = Array.from({ length: 150 }, (_, index) => `MLB${index + 1}`);
+
+    const result = await discoverListingIdsForStatus({
+        status: 'active',
+        params: { tags: 'catalog_listing_eligible' },
+        fetchPage: async params => {
+            calls.push(params);
+            const offset = Number(params.offset || 0);
+            return { paging: { total: allIds.length }, results: allIds.slice(offset, offset + 100) };
+        },
+    });
+
+    assert.equal(result.ids.length, 150);
+    assert.deepEqual(calls.map(call => call.tags), [
+        'catalog_listing_eligible', 'catalog_listing_eligible',
+    ]);
+});
