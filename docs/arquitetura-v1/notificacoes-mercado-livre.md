@@ -1,5 +1,7 @@
 # Recebimento de notificações do Mercado Livre
 
+> Funcionalidade preparada, mas pausada. A rota não está registrada e a tabela não deve ser criada até a ativação desta etapa.
+
 Endpoint: `POST https://SEU_DOMINIO/api/webhooks/mercado-livre`.
 Já registrado no backend, sem autenticação de sessão do painel. No Express direto também existe `/webhooks/mercado-livre`; na publicação use a URL com `/api`.
 
