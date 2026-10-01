@@ -69,13 +69,22 @@ export class MLAuditRoundService {
 
         try {
             if (shadowPerformance && !runMetadata.accountDiagnostics) {
-                const diagnostics = await MLAuditAccountDiagnosticsService.collect(job.ownerId);
+                let diagnostics;
+                try {
+                    diagnostics = await MLAuditAccountDiagnosticsService.collect(job.ownerId);
+                } catch (error: any) {
+                    const delay = rateLimitDelayMsForError(error);
+                    if (!delay) throw error;
+                    await enqueueNext({ ...job, round: job.round + 1 }, delay);
+                    console.warn(`[AUDIT] run=${job.runId} recebeu 429 nos diagnósticos; retomada em ${delay}ms.`);
+                    return;
+                }
                 runMetadata = { ...runMetadata, accountDiagnostics: diagnostics };
                 await MLAuditRunStore.updateMetadata(job.runId, runMetadata);
                 console.log(`[AUDIT] run=${job.runId} account diagnostics: `
-                    + `moderations=${diagnostics.moderations.length} competition=${diagnostics.competition.length} `
-                    + `category=${diagnostics.categoryDivergence.length} full=${diagnostics.fullLowHealth.length} `
-                    + `pricing=${diagnostics.priceDivergence.length}; ClickUp disabled`);
+                    + `catalog=${diagnostics.catalogEligibility.length} moderations=${diagnostics.moderations.length} `
+                    + `competition=${diagnostics.competition.length} full=${diagnostics.fullLowHealth.length}; `
+                    + `ClickUp disabled`);
             }
             await MLAuditCheckpointStore.recoverProcessing(job.runId, job.ownerId);
             await MLAuditCheckpointStore.releaseDueFailures(job.runId, job.ownerId);
@@ -96,7 +105,8 @@ export class MLAuditRoundService {
 
                 try {
                     const result = await MLHealthRefreshService.refreshBatch(job.ownerId, [item.item_id],
-                        shadowPerformance ? { runId: job.runId, thresholds: thresholds! } : undefined);
+                        shadowPerformance ? { runId: job.runId, thresholds: thresholds!,
+                            includePurchaseExperience: false } : undefined);
                     if (leaseLost) throw new Error('Audit owner lease was lost');
                     const diagnosis = result.diagnostics?.find((entry) => entry.itemId === item.item_id);
                     if (result.eligible !== 1 || result.unsupported > 0

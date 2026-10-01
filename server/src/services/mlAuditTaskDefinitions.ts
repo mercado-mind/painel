@@ -1,6 +1,8 @@
 export type AuditTaskDefinition = { parentName: string; description: (itemId: string) => string };
 
 const DEFINITIONS: Record<string, AuditTaskDefinition> = {
+    CATALOG_ELIGIBILITY: { parentName: 'Elegíveis para catálogo', description: () =>
+        'Item elegível para catálogo. Verifique as condições para migrar e ganhar exposição.' },
     MODERATION: { parentName: 'Moderações/Pausados', description: () =>
         'O anúncio sofreu uma moderação ou foi pausado. Verifique os motivos no Mercado Livre e corrija.' },
     COMPETITION: { parentName: 'Perdendo no catálogo', description: () =>

@@ -4,6 +4,7 @@ import { auditTaskDefinition } from '../src/services/mlAuditTaskDefinitions';
 
 test('real delivery maps every shadow issue type to the legacy parent group', () => {
     const expected: Record<string, string> = {
+        CATALOG_ELIGIBILITY: 'Elegíveis para catálogo',
         MODERATION: 'Moderações/Pausados', COMPETITION: 'Perdendo no catálogo',
         INCORRECT_CATEGORY: 'Categorias Divergentes', FULL_INVENTORY_LOW_HEALTH: 'Estoque Parado no FULL',
         PRICE_DIVERGENCE: 'Preço Divergente do Calculado',

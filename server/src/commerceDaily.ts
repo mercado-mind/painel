@@ -70,6 +70,7 @@ export async function runCommerceDaily(options: {
     scopes?: CommerceScope[];
     throwOnFailure?: boolean;
     devPilot?: boolean;
+    adsReconciliationDays?: number;
 } = {}): Promise<number> {
     const metricDate = options.metricDate || process.env.COMMERCE_TARGET_DATE || previousLocalDate();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(metricDate)) throw new Error('COMMERCE_TARGET_DATE deve usar YYYY-MM-DD.');
@@ -126,7 +127,11 @@ export async function runCommerceDaily(options: {
                 accessToken = token.accessToken;
                 mlUserId = token.mlUserId;
             }
-            const reconciliationDates = rollingDates(metricDate, ADS_RECONCILIATION_DAYS);
+            const reconciliationDays = Math.min(
+                ADS_RECONCILIATION_DAYS,
+                Math.max(1, Number(options.adsReconciliationDays) || ADS_RECONCILIATION_DAYS),
+            );
+            const reconciliationDates = rollingDates(metricDate, reconciliationDays);
             const { data: existingRows, error: existingRowsError } = await supabase.from('ml_client_commerce_daily')
                 .select('metric_date').eq('owner_id', account.owner_id)
                 .gte('metric_date', reconciliationDates[0]).lte('metric_date', reconciliationDates.at(-1)!);
@@ -148,7 +153,7 @@ export async function runCommerceDaily(options: {
                 reconciledDays += 1;
             }
             adsCompleted.push(mlUserId);
-            console.log(`[ADS-DAILY] OK ${name} (${mlUserId}): ${reconciledDays}/${ADS_RECONCILIATION_DAYS} dias existentes reconciliados.`);
+            console.log(`[ADS-DAILY] OK ${name} (${mlUserId}): ${reconciledDays}/${reconciliationDays} dias existentes reconciliados.`);
         } catch (error: any) {
             const message = error?.response?.data?.error_description || error?.response?.data?.message || error?.message || String(error);
             failures.push({ client: name, mlUserId, scope: 'advertising', error: message });

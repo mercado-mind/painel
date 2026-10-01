@@ -23,7 +23,7 @@ const worker = new Worker<{ metricDate?: string }>(COMMERCE_DAILY_SCHEDULER_QUEU
     const metricDate = job.data.metricDate || previousLocalDate();
     if (!job.data.metricDate) await job.updateData({ metricDate });
     const count = await dispatchCommerceDaily(metricDate);
-    console.log(`[COMMERCE-SCHEDULER] ${count} clientes distribuídos para ${metricDate}.`);
+    console.log(`[COMMERCE-SCHEDULER] ${count} dia(s) ausentes distribuídos até ${metricDate}.`);
 }, { connection: redisConnection, concurrency: 1 });
 
 worker.on('failed', (job, error) => console.error(`[COMMERCE-SCHEDULER] ${job?.id} falhou:`, error));

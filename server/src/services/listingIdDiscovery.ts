@@ -8,6 +8,7 @@ export type ListingSearchParams = Record<string, string | number>;
 
 interface DiscoverListingIdsOptions {
     status: string;
+    params?: ListingSearchParams;
     fetchPage: (params: ListingSearchParams) => Promise<ListingSearchPage>;
     log?: (message: string) => void;
 }
@@ -19,10 +20,11 @@ interface DiscoverListingIdsOptions {
  */
 export async function discoverListingIdsForStatus({
     status,
+    params = {},
     fetchPage,
     log = () => undefined
 }: DiscoverListingIdsOptions): Promise<{ ids: string[]; totalExpected: number; mode: 'offset' | 'scan' }> {
-    const firstPage = await fetchPage({ status, offset: 0, limit: 100 });
+    const firstPage = await fetchPage({ ...params, status, offset: 0, limit: 100 });
     const totalExpected = Number(firstPage.paging?.total || 0);
 
     log(`Total estimado para ${status}: ${totalExpected}`);
@@ -34,7 +36,7 @@ export async function discoverListingIdsForStatus({
 
         while (pageResults.length === 100 && (offset + 100) < totalExpected) {
             offset += 100;
-            const page = await fetchPage({ status, offset, limit: 100 });
+            const page = await fetchPage({ ...params, status, offset, limit: 100 });
             pageResults = Array.isArray(page.results) ? page.results : [];
             pageResults.forEach(id => ids.add(id));
         }
@@ -50,6 +52,7 @@ export async function discoverListingIdsForStatus({
 
     while (true) {
         const page = await fetchPage({
+            ...params,
             status,
             search_type: 'scan',
             limit: 100,

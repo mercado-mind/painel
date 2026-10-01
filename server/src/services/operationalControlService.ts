@@ -7,10 +7,12 @@ interface OperationalFilters {
     from: number;
     to: number;
     assigneeId?: string;
+    ownerId?: string;
 }
 
 interface TaskRow {
     task_id: string;
+    name?: string | null;
     list_id: string;
     list_name?: string | null;
     status: string | null;
@@ -27,7 +29,6 @@ interface TaskRow {
 }
 
 const PAGE_SIZE = 1000;
-const CLOSED_STATUSES = new Set(["complete", "completed", "closed", "concluido", "concluído"]);
 const brazilDateFormatter = new Intl.DateTimeFormat("en-CA", {
     timeZone: "America/Sao_Paulo",
     year: "numeric",
@@ -35,8 +36,8 @@ const brazilDateFormatter = new Intl.DateTimeFormat("en-CA", {
     day: "2-digit",
 });
 
-function isClosed(task: TaskRow) {
-    return Boolean(task.date_done) || task.status_type === "closed" || CLOSED_STATUSES.has(String(task.status || "").toLowerCase());
+function isExplicitlyCompleted(task: TaskRow) {
+    return normalizedListName(task.status) === "concluido";
 }
 
 function dateKey(timestamp: number) {
@@ -52,6 +53,13 @@ function researchQuantity(task: TaskRow) {
     const field = task.task_data?.custom_fields?.find((item: any) => item.name === "Qntd de produto");
     const value = Number.parseInt(String(field?.value ?? "0"), 10);
     return Number.isFinite(value) ? value : 0;
+}
+
+function isMarketResearchTask(task: TaskRow) {
+    const taskName = normalizedListName(task.name || task.task_data?.name);
+    return task.is_market_research === true
+        || Number(task.research_quantity || 0) > 0
+        || taskName.includes("pesquisa de mercado");
 }
 
 export class OperationalControlService {
@@ -100,7 +108,7 @@ export class OperationalControlService {
         return rows;
     }
 
-    private static async clientByListId() {
+    private static async activeClientDirectory() {
         const [{ data: clients, error: clientsError }, { data: folders, error: foldersError }] = await Promise.all([
             supabase.from("ml_tokens").select("owner_id, client_name, list_id").not("list_id", "is", null),
             supabase.from("clickup_folders").select("folder_id, folder_data"),
@@ -108,7 +116,19 @@ export class OperationalControlService {
         if (clientsError) throw clientsError;
         if (foldersError) throw foldersError;
 
-        const clientByFolder = new Map((clients || []).map((client: any) => [String(client.list_id), client]));
+        const ownerIds = [...new Set((clients || []).map((client: any) => String(client.owner_id)).filter(Boolean))];
+        if (!ownerIds.length) return { clientByList: new Map<string, { ownerId: string; clientName: string }>(), clients: [] };
+        const { data: roles, error: rolesError } = await supabase
+            .from("user_roles")
+            .select("linked_owner_id, is_active")
+            .in("linked_owner_id", ownerIds)
+            .eq("role", "cliente")
+            .eq("is_active", true);
+        if (rolesError) throw rolesError;
+        const activeOwnerIds = new Set((roles || []).map((role: any) => String(role.linked_owner_id)));
+        const activeClients = (clients || []).filter((client: any) => activeOwnerIds.has(String(client.owner_id)));
+
+        const clientByFolder = new Map(activeClients.map((client: any) => [String(client.list_id), client]));
         const result = new Map<string, { ownerId: string; clientName: string }>();
         for (const folder of folders || []) {
             const client: any = clientByFolder.get(String(folder.folder_id));
@@ -121,18 +141,29 @@ export class OperationalControlService {
                 });
             }
         }
-        return result;
+        const uniqueClients = new Map<string, { ownerId: string; clientName: string }>();
+        for (const client of activeClients as any[]) {
+            const ownerId = String(client.owner_id);
+            if (!uniqueClients.has(ownerId)) uniqueClients.set(ownerId, {
+                ownerId,
+                clientName: String(client.client_name || "Cliente sem nome"),
+            });
+        }
+        return {
+            clientByList: result,
+            clients: [...uniqueClients.values()].sort((a, b) => a.clientName.localeCompare(b.clientName, "pt-BR")),
+        };
     }
 
     static async summary(filters: OperationalFilters) {
-        const scope = `summary:${dateKey(Date.now())}:${filters.from}:${filters.to}:${filters.assigneeId || "all"}`;
+        const scope = `summary:v2:${dateKey(Date.now())}:${filters.from}:${filters.to}:${filters.assigneeId || "all"}:${filters.ownerId || "all"}`;
         return this.cached(scope, () => this.buildSummary(filters));
     }
 
     private static async buildSummary(filters: OperationalFilters) {
         const now = Date.now();
         const today = dateKey(now);
-        const [createdTasks, completedTasks, openTasks, clientByList] = await Promise.all([
+        const [createdTasks, completedTasks, allTasks, directory] = await Promise.all([
             this.readTaskPages(
                 (query) => {
                     query = query.gte("date_created", filters.from).lt("date_created", filters.to).order("date_created").order("task_id");
@@ -149,19 +180,23 @@ export class OperationalControlService {
             ),
             this.readTaskPages(
                 (query) => {
-                    query = query.is("date_done", null).order("due_date").order("task_id");
+                    query = query.order("due_date").order("task_id");
                     return filters.assigneeId ? query.contains("assignee_ids", [filters.assigneeId]) : query;
                 },
-                "task_id, list_id, name, status, status_type, date_created, date_done, due_date, assignee_ids, task_data",
+                "task_id, list_id, list_name, name, status, status_type, date_created, date_done, due_date, is_market_research, ads_quantity, research_quantity, assignee_ids, task_data",
             ),
-            this.clientByListId(),
+            this.activeClientDirectory(),
         ]);
+
+        const clientByList = filters.ownerId
+            ? new Map([...directory.clientByList].filter(([, client]) => client.ownerId === filters.ownerId))
+            : directory.clientByList;
 
         // O controle operacional de clientes considera somente listas que pertencem
         // a uma pasta cadastrada. Listas internas do ClickUp não possuem cliente.
         const clientCreatedTasks = createdTasks.filter((task) => clientByList.has(String(task.list_id)));
         const clientCompletedTasks = completedTasks.filter((task) => clientByList.has(String(task.list_id)));
-        const currentlyOpen = openTasks.filter((task) => clientByList.has(String(task.list_id)) && !isClosed(task));
+        const currentlyOpen = allTasks.filter((task) => clientByList.has(String(task.list_id)) && !isExplicitlyCompleted(task));
         const overdue = currentlyOpen.filter((task) => task.due_date && dateKey(task.due_date) < today);
         const dueToday = currentlyOpen.filter((task) => task.due_date && dateKey(task.due_date) === today);
         const overdueIds = new Set(overdue.map((task) => task.task_id));
@@ -172,6 +207,22 @@ export class OperationalControlService {
         const researchDelivered = clientCreatedTasks
             .filter((task) => task.is_market_research === true)
             .reduce((total, task) => total + researchQuantity(task), 0);
+        // Os cards de entregas em aberto acompanham o mesmo período escolhido
+        // na tela, usando a data de vencimento como referência operacional.
+        const openDeliveriesInPeriod = currentlyOpen.filter((task) =>
+            Number(task.due_date) >= filters.from && Number(task.due_date) < filters.to
+        );
+        const openResearchTasks = openDeliveriesInPeriod.filter(isMarketResearchTask);
+        const openAdTasks = openDeliveriesInPeriod.filter((task) =>
+            !isMarketResearchTask(task)
+        );
+        const adsOpen = openAdTasks.reduce((total, task) => total + (
+            Number(task.ads_quantity || 0) || (normalizedListName(task.list_name || task.task_data?.list?.name) === "demanda anuncio" ? 3 : 0)
+        ), 0);
+        const researchOpen = openResearchTasks.length;
+        const researchProductsOpen = openResearchTasks.reduce((total, task) => total + (
+            Number(task.research_quantity || 0) || (task.is_market_research === true ? researchQuantity(task) : 0)
+        ), 0);
 
         const clients = new Map<string, { ownerId: string; clientName: string; tasks: number }>();
         for (const task of clientCreatedTasks) {
@@ -221,7 +272,8 @@ export class OperationalControlService {
 
         return {
             responseVersion: 2,
-            period: { from: filters.from, to: filters.to, assigneeId: filters.assigneeId || null },
+            period: { from: filters.from, to: filters.to, assigneeId: filters.assigneeId || null, ownerId: filters.ownerId || null },
+            clients: directory.clients,
             cards: {
                 completed: clientCompletedTasks.length,
                 overdue: overdue.length,
@@ -229,6 +281,9 @@ export class OperationalControlService {
                 open: currentlyOpen.length,
                 adsDelivered,
                 researchDelivered,
+                adsOpen,
+                researchOpen,
+                researchProductsOpen,
             },
             statusDistribution: [
                 { name: "Concluídas no período", value: clientCompletedTasks.length },

@@ -1,40 +1,120 @@
 import './config/env';
 import { supabase } from './config/supabase';
 import { redis } from './config/redis';
-import { closeCommerceDailyQueue, commerceDailyJobId, getCommerceDailyQueue } from './queues/commerceDailyQueue';
-import { previousLocalDate } from './utils/commerceDaily';
+import { closeCommerceDailyQueue, commerceDailyJobId, CommerceDailyJob, getCommerceDailyQueue } from './queues/commerceDailyQueue';
+import { INITIAL_COMMERCE_BACKFILL_DAYS, missingCommerceDates } from './services/commerceBackfillPlanner';
 import { CommerceDailyJobStore } from './services/commerceDailyJobStore';
+import { previousLocalDate, rollingDates } from './utils/commerceDaily';
 
-export async function dispatchCommerceDaily(metricDate = process.env.COMMERCE_TARGET_DATE || previousLocalDate()) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(metricDate)) throw new Error('Data deve usar YYYY-MM-DD.');
+type CommerceAccount = {
+    owner_id: string;
+    ml_user_id: string;
+    client_name: string | null;
+    plano: string | null;
+    is_robot_active: boolean | null;
+};
+
+const normalizedPlan = (value: unknown) => String(value || '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+
+async function eligibleAccounts(ownerId?: string): Promise<CommerceAccount[]> {
+    let tokenQuery = supabase.from('ml_tokens')
+        .select('owner_id,ml_user_id,client_name,plano,is_robot_active,updated_at')
+        .eq('is_robot_active', true).not('ml_user_id', 'is', null).order('updated_at', { ascending: false });
+    let roleQuery = supabase.from('user_roles').select('linked_owner_id,is_active')
+        .eq('role', 'cliente').eq('is_active', true);
+    if (ownerId) {
+        tokenQuery = tokenQuery.eq('owner_id', ownerId);
+        roleQuery = roleQuery.eq('linked_owner_id', ownerId);
+    }
     const [{ data: tokens, error: tokenError }, { data: roles, error: roleError }] = await Promise.all([
-        supabase.from('ml_tokens').select('owner_id,ml_user_id,client_name,plano,is_robot_active,updated_at')
-            .eq('is_robot_active', true).order('updated_at', { ascending: false }),
-        supabase.from('user_roles').select('linked_owner_id,is_active').eq('role', 'cliente').eq('is_active', true),
+        tokenQuery, roleQuery,
     ]);
     if (tokenError) throw tokenError;
     if (roleError) throw roleError;
     const active = new Set((roles || []).map(row => String(row.linked_owner_id)));
-    const accounts = new Map<string, any>();
+    const accounts = new Map<string, CommerceAccount>();
     for (const token of tokens || []) {
-        const ownerId = String(token.owner_id);
-        const plan = String(token.plano || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
-        if (active.has(ownerId) && plan === 'gestao' && !accounts.has(ownerId)) accounts.set(ownerId, token);
+        const currentOwnerId = String(token.owner_id);
+        if (active.has(currentOwnerId) && normalizedPlan(token.plano) === 'gestao' && !accounts.has(currentOwnerId)) {
+            accounts.set(currentOwnerId, token as CommerceAccount);
+        }
     }
+    return [...accounts.values()];
+}
+
+async function existingDatesByOwner(accounts: CommerceAccount[], endDate: string, days: number) {
+    const result = new Map<string, Set<string>>();
+    for (const account of accounts) result.set(String(account.owner_id), new Set());
+    if (!accounts.length) return result;
+    const range = rollingDates(endDate, days);
+    const { data, error } = await supabase.from('ml_client_commerce_daily')
+        .select('owner_id,metric_date')
+        .in('owner_id', accounts.map(account => account.owner_id))
+        .gte('metric_date', range[0]).lte('metric_date', endDate);
+    if (error) throw error;
+    for (const row of data || []) result.get(String(row.owner_id))?.add(String(row.metric_date));
+    return result;
+}
+
+async function enqueueJob(job: CommerceDailyJob, retryFailed: boolean): Promise<boolean> {
     const queue = getCommerceDailyQueue();
-    for (const account of accounts.values()) {
-        const job = {
-            ownerId: String(account.owner_id), mlUserId: String(account.ml_user_id),
-            clientName: String(account.client_name || account.ml_user_id), metricDate,
-            scopes: ['commerce', 'advertising'] as Array<'commerce' | 'advertising'>,
-        };
-        const jobId = commerceDailyJobId(job.ownerId, metricDate);
-        const state = await CommerceDailyJobStore.ensureQueued(job, jobId);
-        if (!state.enqueue) continue;
-        await queue.add('collect-client', { ...job, scopes: state.scopes }, { jobId });
+    const jobId = commerceDailyJobId(job.ownerId, job.metricDate);
+    const state = await CommerceDailyJobStore.ensureQueued(job, jobId, { retryFailed });
+    if (!state.enqueue) return false;
+    if (state.replaceExisting) {
+        const existing = await queue.getJob(jobId);
+        if (existing && ['failed', 'completed'].includes(await existing.getState())) await existing.remove();
     }
-    console.log(`[COMMERCE-DISPATCH] ${accounts.size} clientes enfileirados para ${metricDate}.`);
-    return accounts.size;
+    await queue.add('collect-client', { ...job, scopes: state.scopes }, { jobId });
+    return true;
+}
+
+async function dispatchMissingDates(
+    accounts: CommerceAccount[],
+    endDate: string,
+    days: number,
+    dailyTarget?: string,
+): Promise<number> {
+    const coverage = await existingDatesByOwner(accounts, endDate, days);
+    let enqueued = 0;
+    for (const account of accounts) {
+        const dates = missingCommerceDates(endDate, coverage.get(String(account.owner_id)) || [], days);
+        for (const metricDate of dates) {
+            const isDailyTarget = metricDate === dailyTarget;
+            const job: CommerceDailyJob = {
+                ownerId: String(account.owner_id),
+                mlUserId: String(account.ml_user_id),
+                clientName: String(account.client_name || account.ml_user_id),
+                metricDate,
+                scopes: ['commerce', 'advertising'],
+                // Backfill histórico consulta publicidade apenas para a própria data.
+                // O dia diário mantém a reconciliação normal de 14 dias.
+                adsReconciliationDays: isDailyTarget ? undefined : 1,
+            };
+            if (await enqueueJob(job, true)) enqueued += 1;
+        }
+    }
+    return enqueued;
+}
+
+export async function dispatchCommerceInitialBackfill(
+    ownerId: string,
+    endDate = previousLocalDate(),
+): Promise<number> {
+    const accounts = await eligibleAccounts(ownerId);
+    if (accounts.length !== 1) return 0;
+    const count = await dispatchMissingDates(accounts, endDate, INITIAL_COMMERCE_BACKFILL_DAYS);
+    console.log(`[COMMERCE-BACKFILL-DISPATCH] ${count} dia(s) ausentes enfileirados para ${ownerId}.`);
+    return count;
+}
+
+export async function dispatchCommerceDaily(metricDate = process.env.COMMERCE_TARGET_DATE || previousLocalDate()) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(metricDate)) throw new Error('Data deve usar YYYY-MM-DD.');
+    const accounts = await eligibleAccounts();
+    const count = await dispatchMissingDates(accounts, metricDate, INITIAL_COMMERCE_BACKFILL_DAYS, metricDate);
+    console.log(`[COMMERCE-DISPATCH] ${accounts.length} clientes verificados; ${count} dia(s) ausentes enfileirados até ${metricDate}.`);
+    return count;
 }
 
 if (require.main === module) {

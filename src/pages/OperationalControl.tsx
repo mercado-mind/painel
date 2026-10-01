@@ -11,6 +11,8 @@ import {
   ArrowUp,
   Loader2,
   Users,
+  Check,
+  ChevronsUpDown,
 } from "lucide-react";
 import {
   Bar,
@@ -31,6 +33,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { cn } from "@/lib/utils";
 import { useClickUpEvents } from "@/hooks/useClickUpEvents";
 import { useToast } from "@/hooks/use-toast";
@@ -46,7 +50,8 @@ interface AttentionTask {
 interface OperationalSummary {
   responseVersion: number;
   period: { from: number; to: number };
-  cards: { completed: number; overdue: number; dueToday: number; open: number; adsDelivered: number; researchDelivered: number };
+  clients: Array<{ ownerId: string; clientName: string }>;
+  cards: { completed: number; overdue: number; dueToday: number; open: number; adsDelivered: number; researchDelivered: number; adsOpen: number; researchOpen: number; researchProductsOpen: number };
   statusDistribution: Array<{ name: string; value: number }>;
   topClients: Array<{ ownerId: string; clientName: string; tasks: number }>;
   completedByAssignee: Array<{ name: string; completed: number }>;
@@ -104,19 +109,19 @@ function localTimestamp(value: string, nextDay = false) {
 function MetricCard({ title, value, subtitle, icon: Icon, tone }: {
   title: string;
   value: number;
-  subtitle: string;
+  subtitle?: string;
   icon: typeof ClipboardList;
   tone: string;
 }) {
   return (
     <Card className="border-slate-200 shadow-sm">
-      <CardContent className="flex items-start justify-between p-5">
-        <div>
+      <CardContent className="flex min-h-[108px] items-start justify-between gap-3 p-5">
+        <div className="min-w-0">
           <p className="text-sm font-medium text-slate-500">{title}</p>
           <p className="mt-2 text-3xl font-bold tracking-tight text-slate-950">{value.toLocaleString("pt-BR")}</p>
-          <p className="mt-1 text-xs text-slate-400">{subtitle}</p>
+          {subtitle && <p className="mt-1 text-xs leading-4 text-slate-400">{subtitle}</p>}
         </div>
-        <div className={cn("rounded-xl p-2.5", tone)}><Icon className="h-5 w-5" /></div>
+        <div className={cn("shrink-0 rounded-xl p-2.5", tone)}><Icon className="h-5 w-5" /></div>
       </CardContent>
     </Card>
   );
@@ -170,6 +175,8 @@ function InternalTasksDashboard() {
   const [fromDate, setFromDate] = useState(initialDates.from);
   const [toDate, setToDate] = useState(initialDates.to);
   const [assigneeId, setAssigneeId] = useState("");
+  const [ownerId, setOwnerId] = useState("");
+  const [clientFilterOpen, setClientFilterOpen] = useState(false);
   const validPeriod = Boolean(fromDate && toDate && fromDate <= toDate);
 
   const membersQuery = useQuery<AssignmentSettingsResponse>({
@@ -180,12 +187,13 @@ function InternalTasksDashboard() {
   });
 
   const query = useQuery<OperationalSummary>({
-    queryKey: ["operational-control", "v4", fromDate, toDate, assigneeId],
+    queryKey: ["operational-control", "v6", fromDate, toDate, assigneeId, ownerId],
     queryFn: async () => {
       const response = await apiGet("/api/clickup/operational-summary", {
         from: String(localTimestamp(fromDate)),
         to: String(localTimestamp(toDate, true)),
         ...(assigneeId ? { assignee_id: assigneeId } : {}),
+        ...(ownerId ? { owner_id: ownerId } : {}),
         details: "v2",
       }) as OperationalSummary;
       if (response.responseVersion !== 2 || !response.attentionTasks) {
@@ -205,16 +213,48 @@ function InternalTasksDashboard() {
   }, [latestClickUpEvent, queryClient]);
 
   const data = query.data;
+  const selectedClient = data?.clients.find((client) => client.ownerId === ownerId);
   const attentionTasks = data?.attentionTasks ?? { overdue: [], dueToday: [], open: [] };
   return (
     <div className="space-y-5">
       <Card className="border-slate-200 shadow-sm">
-        <CardContent className="flex flex-col gap-4 p-5 sm:flex-row sm:items-end sm:justify-between">
-          <div>
+        <CardContent className="grid gap-5 p-5 2xl:grid-cols-[minmax(200px,260px)_minmax(0,1fr)] 2xl:items-end">
+          <div className="min-w-0">
             <p className="text-sm font-semibold text-slate-900">Período da análise</p>
             <p className="mt-1 text-xs text-slate-500">Rankings e conclusões respeitam o intervalo selecionado.</p>
           </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 2xl:grid-cols-4">
+            <label className="space-y-1 text-xs font-medium text-slate-500">
+              Cliente
+              <Popover open={clientFilterOpen} onOpenChange={setClientFilterOpen}>
+                <PopoverTrigger asChild>
+                  <Button variant="outline" role="combobox" aria-expanded={clientFilterOpen} className="flex h-10 w-full min-w-0 justify-between bg-background px-3 font-normal">
+                    <span className="truncate">{selectedClient?.clientName || "Todos os clientes ativos"}</span>
+                    <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent className="w-[300px] p-0" align="start">
+                  <Command>
+                    <CommandInput placeholder="Buscar cliente..." />
+                    <CommandList>
+                      <CommandEmpty>Nenhum cliente ativo encontrado.</CommandEmpty>
+                      <CommandGroup>
+                        <CommandItem value="Todos os clientes ativos" onSelect={() => { setOwnerId(""); setClientFilterOpen(false); }}>
+                          <Check className={cn("mr-2 h-4 w-4", ownerId === "" ? "opacity-100" : "opacity-0")} />
+                          Todos os clientes ativos
+                        </CommandItem>
+                        {(data?.clients || []).map((client) => (
+                          <CommandItem key={client.ownerId} value={`${client.clientName} ${client.ownerId}`} onSelect={() => { setOwnerId(client.ownerId); setClientFilterOpen(false); }}>
+                            <Check className={cn("mr-2 h-4 w-4", ownerId === client.ownerId ? "opacity-100" : "opacity-0")} />
+                            {client.clientName}
+                          </CommandItem>
+                        ))}
+                      </CommandGroup>
+                    </CommandList>
+                  </Command>
+                </PopoverContent>
+              </Popover>
+            </label>
             <label className="space-y-1 text-xs font-medium text-slate-500">
               Colaborador
               <select className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground" value={assigneeId} onChange={(event) => setAssigneeId(event.target.value)}>
@@ -240,13 +280,15 @@ function InternalTasksDashboard() {
         <Card className="border-red-200 bg-red-50"><CardContent className="p-5 text-sm text-red-700">{(query.error as Error).message}</CardContent></Card>
       ) : data ? (
         <>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
             <MetricCard title="Tarefas concluídas" value={data.cards.completed}  icon={CheckCircle2} tone="bg-emerald-50 text-emerald-600" />
             <MetricCard title="Tarefas atrasadas" value={data.cards.overdue}  icon={AlertTriangle} tone="bg-red-50 text-red-600" />
             <MetricCard title="Vencem hoje" value={data.cards.dueToday}  icon={CalendarClock} tone="bg-amber-50 text-amber-600" />
             <MetricCard title="Tarefas em aberto" value={data.cards.open}  icon={Clock3} tone="bg-blue-50 text-blue-600" />
             <MetricCard title="Anúncios realizados" value={data.cards.adsDelivered}  icon={ClipboardList} tone="bg-violet-50 text-violet-600" />
             <MetricCard title="Pesquisas realizadas" value={data.cards.researchDelivered}  icon={Users} tone="bg-cyan-50 text-cyan-600" />
+            <MetricCard title="Pesquisas de mercado em aberto" value={data.cards.researchOpen} subtitle={`Produtos a serem analisados: ${Number(data.cards.researchProductsOpen || 0).toLocaleString("pt-BR")}`} icon={Clock3} tone="bg-amber-50 text-amber-700" />
+            <MetricCard title="Anúncios em aberto" value={data.cards.adsOpen} subtitle="Somente o status Concluído finaliza" icon={ClipboardList} tone="bg-orange-50 text-orange-700" />
           </div>
 
           <div className="grid gap-5 xl:grid-cols-5">

@@ -8,6 +8,7 @@ import { MLTokenService } from "../services/mlTokenService";
 import { logSystemEvent } from "../utils/logger";
 import { createHash } from "crypto";
 import { MLApiClient } from "../services/mlApiClient";
+import { dispatchCommerceInitialBackfill } from "../commerceDailyDispatcher";
 
 const AUTH_PROVIDER_TIMEOUT_MS = 30_000;
 const REFRESH_RESULT_TTL_MS = 2 * 60_000;
@@ -268,6 +269,17 @@ export class AuthController {
                     .from('user_roles')
                     .update({ linked_owner_id: ownerId })
                     .eq('user_id', ownerId);
+            }
+
+            // O backfill é disparado somente depois do vínculo ML existir. Falhas
+            // na fila não invalidam um OAuth que já foi concluído com sucesso; o
+            // scheduler diário também repara os dias ausentes de forma idempotente.
+            try {
+                const queuedDays = await dispatchCommerceInitialBackfill(ownerId);
+                console.log(`[ML OAuth] Backfill inicial: ${queuedDays} dia(s) enfileirados para ${ownerId}.`);
+            } catch (backfillError: any) {
+                console.error(`[ML OAuth] Não foi possível enfileirar o backfill inicial de ${ownerId}:`,
+                    backfillError?.message || backfillError);
             }
 
             logSystemEvent('info', `ML Auth vinculado com sucesso para user ${ownerId}`);

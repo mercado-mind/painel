@@ -6,6 +6,7 @@ import { MLAuditRunStore } from '../src/services/mlAuditRunStore';
 import { MLHealthRefreshService } from '../src/services/mlHealthRefreshService';
 import { MLAuditRoundService, isInactivePerformanceError, isPermanentPerformanceError, rateLimitDelayMsForError } from '../src/services/mlAuditRoundService';
 import { redis } from '../src/config/redis';
+import { MLAuditAccountDiagnosticsService } from '../src/services/mlAuditAccountDiagnosticsService';
 
 test('catalog exclusion targets only rows not marked for this run, including NULL', () => {
     const runId = '68b9648d-8902-4209-b560-4ab23960affb';
@@ -165,6 +166,47 @@ test('ML 429 stops the round after one request and schedules the next one', asyn
             releaseDueFailures: originals.releaseDueFailures, excludeCatalog: originals.excludeCatalog,
             claimRound: originals.claimRound, fail: originals.fail, counts: originals.counts });
         MLHealthRefreshService.refreshBatch = originals.refreshBatch;
+        if (previousFlag === undefined) delete process.env.ML_SCALABLE_AUDIT_ENABLED;
+        else process.env.ML_SCALABLE_AUDIT_ENABLED = previousFlag;
+    }
+});
+
+test('ML 429 during account diagnostics respects Retry-After and requeues the run', async () => {
+    const previousFlag = process.env.ML_SCALABLE_AUDIT_ENABLED;
+    process.env.ML_SCALABLE_AUDIT_ENABLED = 'true';
+    const originals = {
+        get: MLAuditRunStore.get,
+        acquireLease: LockService.acquireLease,
+        releaseLease: LockService.releaseLease,
+        collect: MLAuditAccountDiagnosticsService.collect,
+    };
+    let scheduled: { round: number; delay: number } | undefined;
+    let released = false;
+    try {
+        MLAuditRunStore.get = async () => ({
+            run_id: 'run-diagnostics-429', run_date: '2026-09-30', run_type: 'manual', status: 'running',
+            source: 'manual', items_total: 0, items_processed: 0, items_failed: 0,
+            metadata: { pilotOwnerId: 'owner-1', mode: 'shadow-performance',
+                thresholds: { health: 60, experience: 100 } },
+        });
+        LockService.acquireLease = async () => ({ key: 'lock:diagnostics-429', token: 'token' });
+        LockService.releaseLease = async () => { released = true; return true; };
+        MLAuditAccountDiagnosticsService.collect = async () => {
+            throw { response: { status: 429, headers: { 'retry-after': '75' } } };
+        };
+
+        await MLAuditRoundService.process(
+            { runId: 'run-diagnostics-429', ownerId: 'owner-1', round: 4 },
+            async (next, delay) => { scheduled = { round: next.round, delay }; },
+        );
+
+        assert.deepEqual(scheduled, { round: 5, delay: 75_000 });
+        assert.equal(released, true);
+    } finally {
+        MLAuditRunStore.get = originals.get;
+        LockService.acquireLease = originals.acquireLease;
+        LockService.releaseLease = originals.releaseLease;
+        MLAuditAccountDiagnosticsService.collect = originals.collect;
         if (previousFlag === undefined) delete process.env.ML_SCALABLE_AUDIT_ENABLED;
         else process.env.ML_SCALABLE_AUDIT_ENABLED = previousFlag;
     }

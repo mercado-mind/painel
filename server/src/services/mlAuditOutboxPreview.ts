@@ -14,11 +14,10 @@ export type OutboxCommandPreview = {
 };
 
 const ACCOUNT_ISSUES: Array<[keyof AuditAccountDiagnostics, string]> = [
+    ['catalogEligibility', 'CATALOG_ELIGIBILITY'],
     ['moderations', 'MODERATION'],
     ['competition', 'COMPETITION'],
-    ['categoryDivergence', 'INCORRECT_CATEGORY'],
     ['fullLowHealth', 'FULL_INVENTORY_LOW_HEALTH'],
-    ['priceDivergence', 'PRICE_DIVERGENCE'],
 ];
 
 function commandKey(ownerId: string, itemId: string, issueType: string, issueVersion: string): string {
@@ -40,9 +39,7 @@ export function buildAuditOutboxPreview(input: {
     for (const issue of input.performance.quality) {
         for (const key of issue.keys) pairs.push({ itemId: issue.itemId, issueType: `QUALITY_${key}` });
     }
-    for (const itemId of input.performance.experience) {
-        pairs.push({ itemId, issueType: 'PURCHASE_EXPERIENCE_ISSUE' });
-    }
+    // Experiência de compra não faz parte do escopo aprovado do robô.
 
     const unique = new Map<string, { itemId: string; issueType: string }>();
     for (const pair of pairs) unique.set(`${pair.itemId}|${pair.issueType}`, pair);

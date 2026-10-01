@@ -26,7 +26,11 @@ export type HealthRefreshResult = {
     diagnostics?: PerformanceDiagnosis[];
 };
 
-export type AuditHealthOptions = { runId: string; thresholds: PerformanceThresholds };
+export type AuditHealthOptions = {
+    runId: string;
+    thresholds: PerformanceThresholds;
+    includePurchaseExperience?: boolean;
+};
 
 const HEALTH_TTL_MS = 24 * 60 * 60 * 1000;
 const HEALTH_TTL_SECONDS = HEALTH_TTL_MS / 1000;
@@ -130,7 +134,7 @@ export class MLHealthRefreshService {
                     async () => {
                         const [performance, experience] = await Promise.all([
                             optionalMLGet(`/item/${itemId}/performance`, accessToken),
-                            optionalMLGet(
+                            audit?.includePurchaseExperience === false ? Promise.resolve(null) : optionalMLGet(
                                 `/reputation/items/${itemId}/purchase_experience/integrators?locale=pt_BR`,
                                 accessToken,
                             ),
