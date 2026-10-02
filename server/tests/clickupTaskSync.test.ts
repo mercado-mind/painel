@@ -144,6 +144,14 @@ test("operational rankings are paginated and limited to five clients", () => {
     assert.ok(service.includes('researchDelivered'));
 });
 
+test("operational attention lists expose every matching parent task", () => {
+    const service = readFileSync(new URL("../src/services/operationalControlService.ts", import.meta.url), "utf8");
+    assert.ok(service.includes("overdue: overdue.map(attentionTask)"));
+    assert.ok(service.includes("dueToday: dueToday.map(attentionTask)"));
+    assert.ok(service.includes("open: currentlyOpen.map(attentionTask)"));
+    assert.equal(service.includes("slice(0, 20).map(attentionTask)"), false);
+});
+
 test("client delivery analysis uses due dates and monthly contract cycles", () => {
     const service = readFileSync(new URL("../src/services/operationalControlService.ts", import.meta.url), "utf8");
     const store = readFileSync(new URL("../src/services/clickupTaskStore.ts", import.meta.url), "utf8");

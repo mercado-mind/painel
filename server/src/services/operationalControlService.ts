@@ -296,9 +296,9 @@ export class OperationalControlService {
                 .sort(([a], [b]) => a.localeCompare(b))
                 .map(([date, completed]) => ({ date, completed })),
             attentionTasks: {
-                overdue: overdue.slice(0, 20).map(attentionTask),
-                dueToday: dueToday.slice(0, 20).map(attentionTask),
-                open: currentlyOpen.slice(0, 20).map(attentionTask),
+                overdue: overdue.map(attentionTask),
+                dueToday: dueToday.map(attentionTask),
+                open: currentlyOpen.map(attentionTask),
             },
         };
     }
