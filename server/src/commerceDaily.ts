@@ -3,12 +3,14 @@ import { supabase } from './config/supabase';
 import { redis } from './config/redis';
 import { MLTokenService } from './services/mlTokenService';
 import { MLMetricsService } from './services/mlMetricsService';
+import { CommerceDailyJobStore } from './services/commerceDailyJobStore';
 import { previousLocalDate, rollingDates, sameCommerceResult } from './utils/commerceDaily';
 
 const PRODUCTION_PROJECT_REF = 'dhgvskszxuhtbjldbkel';
 const DEVELOPMENT_PROJECT_REF = 'xixiqxoxrhgmwarczrfb';
 const MAX_VALIDATION_ATTEMPTS = 3;
 const ADS_RECONCILIATION_DAYS = 14;
+const COMMERCE_RECONCILIATION_DAYS = 14;
 type CommerceResult = Awaited<ReturnType<typeof MLMetricsService.getCommerceDailyPerformance>>;
 export type CommerceScope = 'commerce' | 'advertising';
 export type CommerceFailure = { client: string; mlUserId: string; scope: CommerceScope; error: string };
@@ -70,6 +72,7 @@ export async function runCommerceDaily(options: {
     scopes?: CommerceScope[];
     throwOnFailure?: boolean;
     devPilot?: boolean;
+    commerceReconciliationDays?: number;
     adsReconciliationDays?: number;
 } = {}): Promise<number> {
     const metricDate = options.metricDate || process.env.COMMERCE_TARGET_DATE || previousLocalDate();
@@ -97,6 +100,10 @@ export async function runCommerceDaily(options: {
         ADS_RECONCILIATION_DAYS,
         Math.max(1, Number(options.adsReconciliationDays) || ADS_RECONCILIATION_DAYS),
     );
+    const requestedCommerceReconciliationDays = Math.min(
+        COMMERCE_RECONCILIATION_DAYS,
+        Math.max(1, Number(options.commerceReconciliationDays) || COMMERCE_RECONCILIATION_DAYS),
+    );
     const completed: string[] = [];
     const adsCompleted: string[] = [];
     const failures: CommerceFailure[] = [];
@@ -108,17 +115,21 @@ export async function runCommerceDaily(options: {
             const token = await MLTokenService.getValidAccessToken(account.owner_id, account.owner_id);
             accessToken = token.accessToken;
             mlUserId = token.mlUserId;
-            const result = await collectStableDay(accessToken, mlUserId, metricDate);
-            const now = new Date().toISOString();
-            const { error } = await supabase.from('ml_client_commerce_daily').upsert({
-                owner_id: account.owner_id, ml_user_id: mlUserId, metric_date: metricDate,
-                total_revenue: result.revenue, visits: result.visits, orders: result.orders,
-                conversion_rate: result.conversion_rate, source_version: 'commerce_daily_v1',
-                audit_data: { ...result.audit, independently_validated: true }, collected_at: now, updated_at: now,
-            }, { onConflict: 'owner_id,metric_date' });
-            if (error) throw error;
+            const commerceDates = rollingDates(metricDate, requestedCommerceReconciliationDays);
+            for (const commerceDate of commerceDates) {
+                const result = await collectStableDay(accessToken, mlUserId, commerceDate);
+                const now = new Date().toISOString();
+                const { error } = await supabase.from('ml_client_commerce_daily').upsert({
+                    owner_id: account.owner_id, ml_user_id: mlUserId, metric_date: commerceDate,
+                    total_revenue: result.revenue, visits: result.visits, orders: result.orders,
+                    conversion_rate: result.conversion_rate, source_version: 'commerce_daily_v2_reconciled',
+                    audit_data: { ...result.audit, independently_validated: true }, collected_at: now, updated_at: now,
+                }, { onConflict: 'owner_id,metric_date' });
+                if (error) throw error;
+                await CommerceDailyJobStore.markReconciledScope(String(account.owner_id), commerceDate, 'commerce');
+            }
             completed.push(mlUserId);
-            console.log(`[COMMERCE-DAILY] OK ${name} (${mlUserId}): faturamento=${result.revenue} visitas=${result.visits} pedidos=${result.orders}.`);
+            console.log(`[COMMERCE-DAILY] OK ${name} (${mlUserId}): ${commerceDates.length} dia(s) reconciliado(s).`);
         } catch (error: any) {
             const message = error?.response?.data?.error_description || error?.response?.data?.message || error?.message || String(error);
             failures.push({ client: name, mlUserId, scope: 'commerce', error: message });
@@ -151,6 +162,7 @@ export async function runCommerceDaily(options: {
                 }).eq('owner_id', account.owner_id).eq('metric_date', adsDate).select('id');
                 if (error) throw error;
                 if (!updated?.length) throw new Error(`Linha comercial ausente para ${adsDate}.`);
+                await CommerceDailyJobStore.markReconciledScope(String(account.owner_id), adsDate, 'advertising');
                 reconciledDays += 1;
             }
             adsCompleted.push(mlUserId);
@@ -163,6 +175,7 @@ export async function runCommerceDaily(options: {
     }
     console.log('[COMMERCE-DAILY] RESUMO', JSON.stringify({
         metricDate, eligible: accounts.length, commerceCompleted: completed.length,
+        commerceReconciliationDays: scopes.has('commerce') ? requestedCommerceReconciliationDays : 0,
         adsCompleted: adsCompleted.length,
         adsReconciliationDays: scopes.has('advertising') ? requestedAdsReconciliationDays : 0,
         failures,

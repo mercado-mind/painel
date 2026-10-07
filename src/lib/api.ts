@@ -223,6 +223,11 @@ export async function apiPostMultipart(endpoint: string, formData: FormData) {
     }
 
     if (!response.ok) {
+        if (response.status === 413) {
+            const error = new Error("Limite de imagem atingido. Adicione fotos com até 5 MB.") as Error & { status: number };
+            error.status = response.status;
+            throw error;
+        }
         const errorBody = await response.json().catch(() => ({}));
         if (response.status === 401) notifyExpiredSession();
         const error: any = new Error(errorBody.error || errorBody.message || "Erro na requisição API");

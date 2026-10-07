@@ -8,6 +8,7 @@ export interface CommerceDailyJob {
     clientName: string;
     metricDate: string;
     scopes: Array<'commerce' | 'advertising'>;
+    commerceReconciliationDays?: number;
     /** Um dia no backfill inicial; 14 dias na reconciliação diária normal. */
     adsReconciliationDays?: number;
 }

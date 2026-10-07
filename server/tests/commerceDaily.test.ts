@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { nextCommerceSchedule, previousLocalDate, rollingDates, sameCommerceResult } from '../src/utils/commerceDaily';
 import { missingCommerceDates } from '../src/services/commerceBackfillPlanner';
+import { buildDashboard } from '../src/services/clientCommerceMetricsService';
 
 test('first scheduler registration waits until the next 10:27 in São Paulo', () => {
     assert.equal(nextCommerceSchedule(new Date('2026-09-17T12:00:00Z')).toISOString(), '2026-09-17T13:27:00.000Z');
@@ -40,4 +41,28 @@ test('initial backfill plans only missing dates in the rolling thirty-day window
     assert.equal(missing[0], allDates[0]);
     assert.equal(missing.at(-1), allDates[23]);
     assert.deepEqual(missingCommerceDates('2026-09-29', allDates), []);
+});
+
+test('dashboard does not publish a comparison with gaps in the fourteen-day window', () => {
+    const dates = rollingDates('2026-10-05', 14);
+    const rows = dates.map((metric_date, index) => ({
+        metric_date, total_revenue: 100 + index, visits: 10, orders: 1,
+        ads_revenue: 50, ads_investment: 5, roas: 10, tacos: 5,
+        ads_organic_revenue: 50, ads_collected_at: '2026-10-06T13:27:00.000Z',
+        ads_audit_data: { has_product_ads: true },
+    }));
+    const account = { owner_id: 'owner-1', ml_user_id: '123', client_name: 'Teste', plano: 'Gestão' };
+    const complete = buildDashboard(account, rows)!;
+    assert.equal(complete.comparison.available, true);
+    assert.equal(complete.comparison.advertisingAvailable, true);
+
+    const missingCommerce = buildDashboard(account, rows.filter(row => row.metric_date !== dates[3]))!;
+    assert.equal(missingCommerce.comparison.available, false);
+    assert.deepEqual(missingCommerce.comparison.missingDates, [dates[3]]);
+
+    const missingAdsRows = rows.map((row, index) => index === 8 ? { ...row, ads_collected_at: null } : row);
+    const missingAdvertising = buildDashboard(account, missingAdsRows)!;
+    assert.equal(missingAdvertising.comparison.available, true);
+    assert.equal(missingAdvertising.comparison.advertisingAvailable, false);
+    assert.deepEqual(missingAdvertising.comparison.missingAdvertisingDates, [dates[8]]);
 });

@@ -78,6 +78,10 @@ interface ClientCommerceMetricsResponse {
   client: { ownerId: string; mlUserId: string; name: string };
   coverage: { from: string; to: string; days: number };
   comparison: {
+    available: boolean;
+    missingDates: string[];
+    advertisingAvailable: boolean;
+    missingAdvertisingDates: string[];
     currentPeriod: { from: string; to: string };
     previousPeriod: { from: string; to: string };
     current: { revenue: number; visits: number; orders: number; conversionRate: number; adsRevenue: number; adsInvestment: number; roas: number; tacos: number; adsAvailable: boolean };
@@ -486,7 +490,8 @@ function ClientAnalysisDashboard() {
 
 const formatDate = (value: string) => new Date(`${value}T12:00:00`).toLocaleDateString('pt-BR');
 
-function ComparisonIndicator({ value, unit = '%', previousValue, lowerIsBetter = false }: { value: number; unit?: string; previousValue: string; lowerIsBetter?: boolean }) {
+function ComparisonIndicator({ value, unit = '%', previousValue, lowerIsBetter = false, available = true }: { value: number; unit?: string; previousValue: string; lowerIsBetter?: boolean; available?: boolean }) {
+  if (!available) return <span title="O comparativo exige 14 dias consecutivos." className="inline-flex rounded-full bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-700">Histórico insuficiente</span>;
   const up = value >= 0;
   const favorable = lowerIsBetter ? value <= 0 : value >= 0;
   const Icon = up ? ArrowUp : ArrowDown;
@@ -506,6 +511,11 @@ const clientMetricValue = (data: Pick<ClientCommerceMetricsResponse, 'comparison
   return data.comparison.variation.revenue;
 };
 
+const clientMetricAvailable = (data: Pick<ClientCommerceMetricsResponse, 'comparison'>, key: ClientMetricSortKey) =>
+  ['adsRevenue', 'adsInvestment', 'roas', 'tacos'].includes(key)
+    ? data.comparison.advertisingAvailable
+    : data.comparison.available;
+
 function ClientMetricsDashboard() {
   const [sorts, setSorts] = useState<ClientMetricSort[]>([]);
   const query = useQuery<ClientCommerceMetricsListResponse>({
@@ -515,9 +525,12 @@ function ClientMetricsDashboard() {
     gcTime: 24 * 60 * 60_000,
     refetchOnMount: 'always',
   });
-  const clients = query.data?.clients || [];
+  const clients = useMemo(() => query.data?.clients || [], [query.data?.clients]);
   const sortedClients = useMemo(() => [...clients].sort((left, right) => {
     for (const sort of sorts) {
+      const leftAvailable = clientMetricAvailable(left, sort.key);
+      const rightAvailable = clientMetricAvailable(right, sort.key);
+      if (leftAvailable !== rightAvailable) return leftAvailable ? -1 : 1;
       const leftValue = clientMetricValue(left, sort.key);
       const rightValue = clientMetricValue(right, sort.key);
       if (leftValue !== rightValue) return (leftValue - rightValue) * (sort.direction === 'asc' ? 1 : -1);
@@ -541,22 +554,21 @@ function ClientMetricsDashboard() {
   if (query.isLoading) return <div className="flex min-h-[360px] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-blue-600" /></div>;
   if (query.isError) return <Card className="border-red-200 bg-red-50"><CardContent className="p-5 text-sm text-red-700">{(query.error as Error).message}</CardContent></Card>;
   if (!clients.length) return <Card className="border-slate-200 shadow-sm"><CardContent className="p-10 text-center text-sm text-slate-500">Nenhum cliente possui métricas coletadas.</CardContent></Card>;
-  const period = clients[0].comparison;
   return <div>
-    <Card className="overflow-hidden border-slate-200 shadow-sm"><CardHeader className="gap-2 sm:flex-row sm:items-center sm:justify-between"><CardTitle className="text-base">Desempenho dos clientes</CardTitle><p className="text-xs text-slate-500">Comparando {formatDate(period.currentPeriod.from)}–{formatDate(period.currentPeriod.to)} com {formatDate(period.previousPeriod.from)}–{formatDate(period.previousPeriod.to)}</p></CardHeader><CardContent className="p-0">
+    <Card className="overflow-hidden border-slate-200 shadow-sm"><CardHeader className="gap-2 sm:flex-row sm:items-center sm:justify-between"><CardTitle className="text-base">Desempenho dos clientes</CardTitle><p className="text-xs text-slate-500">Cada cliente compara seus últimos 7 dias com os 7 dias anteriores. Dados reconciliados diariamente.</p></CardHeader><CardContent className="p-0">
       <div className="max-h-[calc(100vh-12rem)] overflow-auto">
       <table className="w-full min-w-[1360px] border-separate border-spacing-0 text-left text-sm"><thead className="text-xs uppercase tracking-wide text-slate-400"><tr><th className="sticky left-0 top-0 z-30 w-[200px] min-w-[200px] border-b bg-slate-50 px-6 py-4 shadow-[8px_0_12px_-12px_rgba(15,23,42,0.75)]">Cliente</th><th className="sticky top-0 z-20 min-w-[190px] border-b bg-slate-50 px-4 py-4">{sortableHeader('Faturamento', 'revenue')}</th><th className="sticky top-0 z-20 min-w-[165px] border-b bg-slate-50 px-4 py-4">{sortableHeader('Conversão', 'conversionRate')}</th><th className="sticky top-0 z-20 min-w-[150px] border-b bg-slate-50 px-4 py-4">{sortableHeader('Visitas', 'visits')}</th><th className="sticky top-0 z-20 min-w-[200px] border-b bg-slate-50 px-4 py-4">{sortableHeader('Faturamento ADS', 'adsRevenue')}</th><th className="sticky top-0 z-20 min-w-[190px] border-b bg-slate-50 px-4 py-4">{sortableHeader('Investimento', 'adsInvestment')}</th><th className="sticky top-0 z-20 min-w-[145px] border-b bg-slate-50 px-4 py-4">{sortableHeader('ROAS', 'roas')}</th><th className="sticky top-0 z-20 min-w-[145px] border-b bg-slate-50 px-4 py-4">{sortableHeader('TACOS', 'tacos')}</th></tr></thead><tbody>{sortedClients.map(data => {
         const current = data.comparison.current;
         return <tr key={data.client.ownerId} className="border-b last:border-0">
-          <td className="sticky left-0 z-10 w-[200px] min-w-[200px] border-b bg-white px-6 py-4 shadow-[8px_0_12px_-12px_rgba(15,23,42,0.75)]"><p className="truncate font-semibold text-slate-950">{data.client.name || 'Cliente sem nome'}</p><p className="text-xs text-slate-400">ML {data.client.mlUserId}</p></td>
-          <td className="border-b px-4 py-4"><div className="flex items-center gap-2 whitespace-nowrap"><strong className="text-slate-950">{current.revenue.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</strong><ComparisonIndicator value={data.comparison.variation.revenue} previousValue={data.comparison.previous.revenue.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} /></div></td>
-          <td className="border-b px-4 py-4"><div className="flex items-center gap-2 whitespace-nowrap"><strong className="text-slate-950">{current.conversionRate.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%</strong><ComparisonIndicator value={data.comparison.variation.conversionRate} previousValue={`${data.comparison.previous.conversionRate.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%`} /></div></td>
-          <td className="border-b px-4 py-4"><div className="flex items-center gap-2 whitespace-nowrap"><strong className="text-slate-950">{current.visits.toLocaleString('pt-BR')}</strong><ComparisonIndicator value={data.comparison.variation.visits} previousValue={data.comparison.previous.visits.toLocaleString('pt-BR')} /></div></td>
+          <td className="sticky left-0 z-10 w-[200px] min-w-[200px] border-b bg-white px-6 py-4 shadow-[8px_0_12px_-12px_rgba(15,23,42,0.75)]"><p className="truncate font-semibold text-slate-950">{data.client.name || 'Cliente sem nome'}</p><p className="text-xs text-slate-400">ML {data.client.mlUserId}</p><p className="text-[11px] text-slate-400">Dados até {formatDate(data.coverage.to)}</p></td>
+          <td className="border-b px-4 py-4"><div className="flex items-center gap-2 whitespace-nowrap"><strong className="text-slate-950">{current.revenue.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</strong><ComparisonIndicator available={data.comparison.available} value={data.comparison.variation.revenue} previousValue={data.comparison.previous.revenue.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} /></div></td>
+          <td className="border-b px-4 py-4"><div className="flex items-center gap-2 whitespace-nowrap"><strong className="text-slate-950">{current.conversionRate.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%</strong><ComparisonIndicator available={data.comparison.available} value={data.comparison.variation.conversionRate} previousValue={`${data.comparison.previous.conversionRate.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%`} /></div></td>
+          <td className="border-b px-4 py-4"><div className="flex items-center gap-2 whitespace-nowrap"><strong className="text-slate-950">{current.visits.toLocaleString('pt-BR')}</strong><ComparisonIndicator available={data.comparison.available} value={data.comparison.variation.visits} previousValue={data.comparison.previous.visits.toLocaleString('pt-BR')} /></div></td>
           {current.adsAvailable ? <>
-            <td className="border-b px-4 py-4"><div className="flex items-center gap-2 whitespace-nowrap"><strong className="text-slate-950">{current.adsRevenue.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</strong><ComparisonIndicator value={data.comparison.variation.adsRevenue} previousValue={data.comparison.previous.adsRevenue.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} /></div></td>
-            <td className="border-b px-4 py-4"><div className="flex items-center gap-2 whitespace-nowrap"><strong className="text-slate-950">{current.adsInvestment.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</strong><ComparisonIndicator value={data.comparison.variation.adsInvestment} previousValue={data.comparison.previous.adsInvestment.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} /></div></td>
-            <td className="border-b px-4 py-4"><div className="flex items-center gap-2 whitespace-nowrap"><strong className="text-slate-950">{current.roas.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}x</strong><ComparisonIndicator value={data.comparison.variation.roas} previousValue={`${data.comparison.previous.roas.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}x`} /></div></td>
-            <td className="border-b px-4 py-4"><div className="flex items-center gap-2 whitespace-nowrap"><strong className="text-slate-950">{current.tacos.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%</strong><ComparisonIndicator value={data.comparison.variation.tacos} previousValue={`${data.comparison.previous.tacos.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%`} lowerIsBetter /></div></td>
+            <td className="border-b px-4 py-4"><div className="flex items-center gap-2 whitespace-nowrap"><strong className="text-slate-950">{current.adsRevenue.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</strong><ComparisonIndicator available={data.comparison.advertisingAvailable} value={data.comparison.variation.adsRevenue} previousValue={data.comparison.previous.adsRevenue.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} /></div></td>
+            <td className="border-b px-4 py-4"><div className="flex items-center gap-2 whitespace-nowrap"><strong className="text-slate-950">{current.adsInvestment.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</strong><ComparisonIndicator available={data.comparison.advertisingAvailable} value={data.comparison.variation.adsInvestment} previousValue={data.comparison.previous.adsInvestment.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} /></div></td>
+            <td className="border-b px-4 py-4"><div className="flex items-center gap-2 whitespace-nowrap"><strong className="text-slate-950">{current.roas.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}x</strong><ComparisonIndicator available={data.comparison.advertisingAvailable} value={data.comparison.variation.roas} previousValue={`${data.comparison.previous.roas.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}x`} /></div></td>
+            <td className="border-b px-4 py-4"><div className="flex items-center gap-2 whitespace-nowrap"><strong className="text-slate-950">{current.tacos.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%</strong><ComparisonIndicator available={data.comparison.advertisingAvailable} value={data.comparison.variation.tacos} previousValue={`${data.comparison.previous.tacos.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%`} lowerIsBetter /></div></td>
           </> : <td colSpan={4} className="border-b px-4 py-4 text-xs font-medium text-slate-400">Sem Product Ads</td>}
         </tr>;
       })}</tbody></table>
@@ -603,8 +615,8 @@ function OperationalSettings() {
       setAssignments(result.assignments);
       queryClient.setQueryData(["clickup-assignment-settings"], result);
       toast({ title: "Responsáveis atualizados", description: "As próximas tarefas já usarão esta configuração." });
-    } catch (error: any) {
-      toast({ title: "Erro ao salvar", description: error.message, variant: "destructive" });
+    } catch (error: unknown) {
+      toast({ title: "Erro ao salvar", description: error instanceof Error ? error.message : "Não foi possível salvar.", variant: "destructive" });
     } finally {
       setSaving(false);
     }

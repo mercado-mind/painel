@@ -8,6 +8,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Upload, X } from "lucide-react";
 import { toast } from "sonner";
 
+const MAX_UPLOAD_BYTES = 4.5 * 1024 * 1024;
+const IMAGE_LIMIT_MESSAGE = "Limite de imagem atingido. Adicione fotos com até 5 MB.";
+
 interface CreateTaskDialogProps {
   listId: string;
   onTaskCreated?: () => void;
@@ -28,11 +31,23 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange, ow
     linkReferencia: "",
     precoCusto: "",
     qntdEstoque: "",
+    altura: "",
+    peso: "",
+    largura: "",
+    comprimento: "",
   });
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files) {
-      setFiles(Array.from(e.target.files));
+      const selectedFiles = Array.from(e.target.files);
+      const totalBytes = selectedFiles.reduce((total, file) => total + file.size, 0);
+      if (totalBytes > MAX_UPLOAD_BYTES) {
+        toast.error(IMAGE_LIMIT_MESSAGE);
+        e.target.value = "";
+        setFiles([]);
+        return;
+      }
+      setFiles(selectedFiles);
     }
   };
 
@@ -63,6 +78,10 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange, ow
       formDataToSend.append("linkReferencia", formData.linkReferencia);
       formDataToSend.append("precoCusto", formData.precoCusto);
       formDataToSend.append("qntdEstoque", formData.qntdEstoque);
+      formDataToSend.append("altura", formData.altura);
+      formDataToSend.append("peso", formData.peso);
+      formDataToSend.append("largura", formData.largura);
+      formDataToSend.append("comprimento", formData.comprimento);
 
       files.forEach((file) => {
         formDataToSend.append("files", file);
@@ -81,15 +100,19 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange, ow
         linkReferencia: "",
         precoCusto: "",
         qntdEstoque: "",
+        altura: "",
+        peso: "",
+        largura: "",
+        comprimento: "",
       });
       setFiles([]);
 
       if (onTaskCreated) {
         onTaskCreated();
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error creating task:", error);
-      toast.error(error.message || "Erro ao criar tarefa");
+      toast.error(error instanceof Error ? error.message : "Erro ao criar tarefa");
     } finally {
       setLoading(false);
     }
@@ -154,6 +177,31 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange, ow
             </div>
           </div>
 
+          <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-4">
+            <div>
+              <p className="text-sm font-semibold text-slate-900">Dimensões da embalagem</p>
+              <p className="text-xs text-slate-500">Informe as medidas do produto já embalado para envio.</p>
+            </div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="altura">Altura (cm) *</Label>
+                <Input id="altura" type="number" min="0.01" step="0.01" required value={formData.altura} onChange={(e) => setFormData({ ...formData, altura: e.target.value })} placeholder="Ex.: 20" />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="largura">Largura (cm) *</Label>
+                <Input id="largura" type="number" min="0.01" step="0.01" required value={formData.largura} onChange={(e) => setFormData({ ...formData, largura: e.target.value })} placeholder="Ex.: 15" />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="comprimento">Comprimento (cm) *</Label>
+                <Input id="comprimento" type="number" min="0.01" step="0.01" required value={formData.comprimento} onChange={(e) => setFormData({ ...formData, comprimento: e.target.value })} placeholder="Ex.: 30" />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="peso">Peso (kg) *</Label>
+                <Input id="peso" type="text" inputMode="decimal" pattern="[0-9]+([,.][0-9]+)?" required value={formData.peso} onChange={(e) => setFormData({ ...formData, peso: e.target.value })} placeholder="Ex.: 1,5" />
+              </div>
+            </div>
+          </div>
+
           <div className="space-y-2">
             <Label htmlFor="linkReferencia">Link de Referência</Label>
             <Input
@@ -191,7 +239,8 @@ export function CreateTaskDialog({ listId, onTaskCreated, open, onOpenChange, ow
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="files">Anexar Arquivos</Label>
+            <Label htmlFor="files">Anexar arquivos ou fotos</Label>
+            <p className="text-xs text-muted-foreground">O conjunto de fotos deve ter até 5 MB.</p>
             <div className="flex items-center gap-2">
               <Input
                 id="files"

@@ -70,6 +70,32 @@ export class CommerceDailyJobStore {
         });
     }
 
+    static async markReconciledScope(
+        ownerId: string,
+        metricDate: string,
+        scope: 'commerce' | 'advertising',
+    ): Promise<void> {
+        const { data, error } = await supabase.from(TABLE)
+            .select('id,status,pending_scopes')
+            .eq('owner_id', ownerId).eq('metric_date', metricDate).maybeSingle();
+        if (error) throw error;
+        if (!data || !['failed', 'retry'].includes(String(data.status))) return;
+
+        const pendingScopes = (data.pending_scopes || []).filter((value: string) => value !== scope);
+        const completed = pendingScopes.length === 0;
+        const updateValues: Record<string, unknown> = {
+            status: completed ? 'completed' : 'retry',
+            pending_scopes: pendingScopes,
+            updated_at: new Date().toISOString(),
+        };
+        if (completed) {
+            updateValues.last_error = null;
+            updateValues.completed_at = new Date().toISOString();
+        }
+        const { error: updateError } = await supabase.from(TABLE).update(updateValues).eq('id', data.id);
+        if (updateError) throw updateError;
+    }
+
     private static async update(job: CommerceDailyJob, values: Record<string, unknown>): Promise<void> {
         const { data, error } = await supabase.from(TABLE).update({
             ...values, updated_at: new Date().toISOString(),

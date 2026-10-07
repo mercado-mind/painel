@@ -9,6 +9,7 @@ import { getMonthlyContractCycle } from "../utils/contractCycle";
 import { ClickUpWebhookJobService } from "../services/clickupWebhookJobService";
 import { OperationalControlService } from "../services/operationalControlService";
 import { ClickUpAssignmentSettingsService } from "../services/clickupAssignmentSettingsService";
+import { parsePackageMeasurements } from "../utils/taskMeasurements";
 import { ClientCommerceMetricsService } from "../services/clientCommerceMetricsService";
 
 export class ClickUpController {
@@ -402,11 +403,22 @@ export class ClickUpController {
                 linkReferencia,
                 precoCusto,
                 qntdEstoque,
+                altura,
+                peso,
+                largura,
+                comprimento,
                 owner_id
             } = body;
 
             if (!listId || !name) {
                 return res.status(400).json({ error: "listId e name são obrigatórios" });
+            }
+            const rawPackageMeasurements = { altura, peso, largura, comprimento };
+            const hasPackageMeasurements = Object.values(rawPackageMeasurements)
+                .some(value => String(value ?? '').trim().length > 0);
+            const packageMeasurements = parsePackageMeasurements(rawPackageMeasurements);
+            if (hasPackageMeasurements && !packageMeasurements) {
+                return res.status(400).json({ error: "Altura, peso, largura e comprimento devem ser informados com valores maiores que zero." });
             }
 
             // 1. Buscar nome do cliente para o prefixo
@@ -466,7 +478,16 @@ export class ClickUpController {
 
             const taskPayload: any = {
                 name: `${clientPrefix}${name}`,
-                description: description || "",
+                description: [
+                    description || "",
+                    ...(packageMeasurements ? [
+                        "📦 Dimensões da embalagem",
+                        `Altura: ${packageMeasurements.altura} cm`,
+                        `Largura: ${packageMeasurements.largura} cm`,
+                        `Comprimento: ${packageMeasurements.comprimento} cm`,
+                        `Peso: ${packageMeasurements.peso} kg`,
+                    ] : []),
+                ].filter(Boolean).join("\n"),
                 assignees: ClickUpAssignmentSettingsService.asNumbers(assignments, "ad_parent"),
                 due_date: due5Days
             };

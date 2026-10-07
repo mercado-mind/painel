@@ -2,17 +2,10 @@ import './config/env';
 import { supabase } from './config/supabase';
 import { redis } from './config/redis';
 import { closeCommerceDailyQueue, commerceDailyJobId, CommerceDailyJob, getCommerceDailyQueue } from './queues/commerceDailyQueue';
-import { INITIAL_COMMERCE_BACKFILL_DAYS, missingCommerceDates } from './services/commerceBackfillPlanner';
+import { INITIAL_COMMERCE_BACKFILL_DAYS } from './services/commerceBackfillPlanner';
 import { CommerceDailyJobStore } from './services/commerceDailyJobStore';
+import { CommerceAccount, CommerceCoverage, planCommerceJobs } from './services/commerceDailyPlanner';
 import { previousLocalDate, rollingDates } from './utils/commerceDaily';
-
-type CommerceAccount = {
-    owner_id: string;
-    ml_user_id: string;
-    client_name: string | null;
-    plano: string | null;
-    is_robot_active: boolean | null;
-};
 
 const normalizedPlan = (value: unknown) => String(value || '')
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
@@ -43,10 +36,6 @@ async function eligibleAccounts(ownerId?: string): Promise<CommerceAccount[]> {
     return [...accounts.values()];
 }
 
-type CommerceCoverage = {
-    commerce: Set<string>;
-    advertising: Set<string>;
-};
 
 async function existingCoverageByOwner(accounts: CommerceAccount[], endDate: string, days: number) {
     const result = new Map<string, CommerceCoverage>();
@@ -100,25 +89,7 @@ async function dispatchMissingDates(
         const accountCoverage = coverage.get(String(account.owner_id)) || {
             commerce: new Set<string>(), advertising: new Set<string>(),
         };
-        const missingCommerce = new Set(missingCommerceDates(endDate, accountCoverage.commerce, days));
-        const missingAdvertising = new Set(missingCommerceDates(endDate, accountCoverage.advertising, days));
-        const dates = rollingDates(endDate, days).filter(date =>
-            missingCommerce.has(date) || missingAdvertising.has(date));
-        for (const metricDate of dates) {
-            const isDailyTarget = metricDate === dailyTarget;
-            const scopes: CommerceDailyJob['scopes'] = [];
-            if (missingCommerce.has(metricDate)) scopes.push('commerce');
-            if (missingAdvertising.has(metricDate)) scopes.push('advertising');
-            const job: CommerceDailyJob = {
-                ownerId: String(account.owner_id),
-                mlUserId: String(account.ml_user_id),
-                clientName: String(account.client_name || account.ml_user_id),
-                metricDate,
-                scopes,
-                // Backfill histórico consulta publicidade apenas para a própria data.
-                // O dia diário mantém a reconciliação normal de 14 dias.
-                adsReconciliationDays: isDailyTarget ? undefined : 1,
-            };
+        for (const job of planCommerceJobs(account, endDate, days, accountCoverage, dailyTarget)) {
             if (await enqueueJob(job, true)) enqueued += 1;
         }
     }

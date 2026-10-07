@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
+import { planCommerceJobs } from '../src/services/commerceDailyPlanner';
+import { rollingDates } from '../src/utils/commerceDaily';
 test('dispatcher creates one durable job per client and worker has bounded concurrency', () => {
     const dispatcher = readFileSync(new URL('../src/commerceDailyDispatcher.ts', import.meta.url), 'utf8');
     const worker = readFileSync(new URL('../src/commerceDailyWorker.ts', import.meta.url), 'utf8');
@@ -9,18 +11,17 @@ test('dispatcher creates one durable job per client and worker has bounded concu
     assert.ok(dispatcher.includes("queue.add('collect-client'"));
     assert.ok(dispatcher.includes('commerceDailyJobId(job.ownerId, job.metricDate)'));
     assert.ok(dispatcher.includes('INITIAL_COMMERCE_BACKFILL_DAYS'));
-    assert.ok(dispatcher.includes('missingCommerceDates'));
     assert.ok(dispatcher.includes("select('owner_id,metric_date,ads_collected_at')"));
     assert.ok(dispatcher.includes('if (row.ads_collected_at) coverage.advertising.add(metricDate)'));
-    assert.ok(dispatcher.includes("if (missingCommerce.has(metricDate)) scopes.push('commerce')"));
-    assert.ok(dispatcher.includes("if (missingAdvertising.has(metricDate)) scopes.push('advertising')"));
+    assert.ok(dispatcher.includes('planCommerceJobs(account, endDate, days, accountCoverage, dailyTarget)'));
     assert.ok(dispatcher.includes('retryCompleted: true'));
     assert.ok(processor.includes('CommerceDailyJobStore.markCompleted'));
-    assert.ok(dispatcher.includes('adsReconciliationDays: isDailyTarget ? undefined : 1'));
     assert.ok(queue.includes('`commerce-daily-${metricDate}-${ownerId}`'));
     assert.ok(queue.includes('attempts: 5'));
     assert.ok(worker.includes('COMMERCE_WORKER_CONCURRENCY || 3'));
     assert.ok(worker.includes('processCommerceDailyJob'));
+    assert.ok(worker.includes("execution_class: 'BACKGROUND_HEAVY'"));
+    assert.ok(worker.includes("priority: 'P3'"));
     assert.ok(processor.includes('job.updateData({ ...job.data, scopes: failedScopes })'));
     assert.ok(processor.includes('job.updateData({ ...job.data, scopes: [] })'));
     assert.ok(processor.includes('new UnrecoverableError(error.message)'));
@@ -31,6 +32,48 @@ test('dispatcher creates one durable job per client and worker has bounded concu
     assert.ok(worker.includes('MLPriceService.processRecalculateBatch'));
     assert.ok(!worker.includes("new Worker<PricingBatchJob>('pricing-import-queue'"));
     assert.ok(worker.includes("process.once('SIGTERM'"));
+});
+
+test('planner distinguishes a new client, a complete client and partial advertising coverage', () => {
+    const endDate = '2026-10-05';
+    const dates = rollingDates(endDate, 30);
+    const account = {
+        owner_id: 'owner-1', ml_user_id: '123', client_name: 'Teste', plano: 'Gestão', is_robot_active: true,
+    };
+
+    const newClient = planCommerceJobs(account, endDate, 30, { commerce: new Set(), advertising: new Set() }, endDate);
+    assert.equal(newClient.length, 30);
+    assert.ok(newClient.every(job => job.commerceReconciliationDays === 1 && job.adsReconciliationDays === 1));
+    assert.ok(newClient.every(job => job.scopes.includes('commerce') && job.scopes.includes('advertising')));
+
+    const complete = planCommerceJobs(account, endDate, 30, {
+        commerce: new Set(dates), advertising: new Set(dates),
+    }, endDate);
+    assert.equal(complete.length, 1);
+    assert.deepEqual(complete[0].scopes, ['commerce', 'advertising']);
+    assert.equal(complete[0].commerceReconciliationDays, undefined);
+    assert.equal(complete[0].adsReconciliationDays, undefined);
+
+    const partialAds = planCommerceJobs(account, endDate, 30, {
+        commerce: new Set(dates), advertising: new Set(dates.slice(-10)),
+    }, endDate);
+    assert.equal(partialAds.length, 21);
+    assert.deepEqual(partialAds[0].scopes, ['advertising']);
+    assert.equal(partialAds.at(-1)?.commerceReconciliationDays, undefined);
+    assert.equal(partialAds.at(-1)?.adsReconciliationDays, 1);
+});
+
+test('daily collection reconciles revised ML history and repairs old job state', () => {
+    const collector = readFileSync(new URL('../src/commerceDaily.ts', import.meta.url), 'utf8');
+    const store = readFileSync(new URL('../src/services/commerceDailyJobStore.ts', import.meta.url), 'utf8');
+    const gateway = readFileSync(new URL('../src/ml/gateway/mlGateway.ts', import.meta.url), 'utf8');
+    assert.ok(collector.includes('COMMERCE_RECONCILIATION_DAYS = 14'));
+    assert.ok(collector.includes('rollingDates(metricDate, requestedCommerceReconciliationDays)'));
+    assert.ok(collector.includes("source_version: 'commerce_daily_v2_reconciled'"));
+    assert.ok(collector.includes("markReconciledScope(String(account.owner_id), commerceDate, 'commerce')"));
+    assert.ok(collector.includes("markReconciledScope(String(account.owner_id), adsDate, 'advertising')"));
+    assert.ok(store.includes("['failed', 'retry'].includes(String(data.status))"));
+    assert.ok(gateway.includes('ML_GLOBAL_BACKGROUND_MAX_WAIT_MS, 180_000'));
 });
 
 test('successful ML OAuth schedules the idempotent initial metrics backfill', () => {

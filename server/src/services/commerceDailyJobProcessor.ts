@@ -13,6 +13,7 @@ export async function processCommerceDailyJob(job: Job<CommerceDailyJob>): Promi
                 client: job.data.mlUserId,
                 ownerId: job.data.ownerId,
                 scopes: job.data.scopes,
+                commerceReconciliationDays: job.data.commerceReconciliationDays,
                 adsReconciliationDays: job.data.adsReconciliationDays,
                 throwOnFailure: true,
                 devPilot: process.env.COMMERCE_DEV_PILOT_ENABLED === 'true',

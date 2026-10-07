@@ -1,7 +1,8 @@
 import { Router } from "express";
 import { ClickUpController } from "../controllers/clickupController";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
-import { upload } from "../middlewares/uploadMiddleware";
+import { upload, validateTaskUploadSize } from "../middlewares/uploadMiddleware";
+import multer from "multer";
 
 const router = Router();
 const controller = new ClickUpController();
@@ -26,7 +27,12 @@ router.get("/client-commerce-metrics", (req, res) => controller.getClientCommerc
 router.get("/assignment-settings", (req, res) => controller.getAssignmentSettings(req as AuthenticatedRequest, res));
 router.put("/assignment-settings", (req, res) => controller.updateAssignmentSettings(req as AuthenticatedRequest, res));
 
-router.post("/create-task", upload.array("files"), (req, res) => controller.createTask(req as AuthenticatedRequest, res));
+router.post("/create-task", upload.array("files"), validateTaskUploadSize, (req, res) => controller.createTask(req as AuthenticatedRequest, res), (err: unknown, _req, res, _next) => {
+    if (err instanceof multer.MulterError && err.code === "LIMIT_FILE_SIZE") {
+        return res.status(413).json({ error: "Limite de imagem atingido. Adicione fotos com até 5 MB." });
+    }
+    return res.status(500).json({ error: "Não foi possível processar as imagens." });
+});
 router.post("/create-market-research", upload.array("files"), (req, res) => controller.createMarketResearchTask(req as AuthenticatedRequest, res));
 router.post("/create-general-task", upload.array("files"), (req, res) => controller.createGeneralTask(req as AuthenticatedRequest, res));
 

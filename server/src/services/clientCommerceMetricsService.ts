@@ -4,6 +4,7 @@ type DailyRow = {
     metric_date: string; total_revenue: number | string; visits: number | string; orders: number | string;
     ads_revenue: number | string | null; ads_investment: number | string | null;
     roas: number | string | null; tacos: number | string | null; ads_organic_revenue: number | string | null;
+    ads_collected_at: string | null;
     ads_audit_data: { has_product_ads?: boolean } | null;
 };
 type CommerceAccount = { owner_id: string; ml_user_id: string; client_name: string | null; plano: string | null };
@@ -33,19 +34,30 @@ const shiftDate = (value: string, days: number) => {
 const variation = (current: number, previous: number) => previous > 0 ? ((current - previous) / previous) * 100 : current > 0 ? 100 : 0;
 const isManagementPlan = (plan: string | null) => String(plan || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase() === 'gestao';
 
-const buildDashboard = (account: CommerceAccount, sourceRows: DailyRow[]) => {
+export const buildDashboard = (account: CommerceAccount, sourceRows: DailyRow[]) => {
     const rows = [...sourceRows].sort((a, b) => a.metric_date.localeCompare(b.metric_date)).slice(-30);
     if (!rows.length) return null;
     const lastDate = rows.at(-1)!.metric_date;
     const currentFrom = shiftDate(lastDate, -6);
     const previousFrom = shiftDate(lastDate, -13);
     const previousTo = shiftDate(lastDate, -7);
-    const current = sum(rows.filter(row => row.metric_date >= currentFrom && row.metric_date <= lastDate));
-    const previous = sum(rows.filter(row => row.metric_date >= previousFrom && row.metric_date <= previousTo));
+    const currentRows = rows.filter(row => row.metric_date >= currentFrom && row.metric_date <= lastDate);
+    const previousRows = rows.filter(row => row.metric_date >= previousFrom && row.metric_date <= previousTo);
+    const expectedDates = Array.from({ length: 14 }, (_, index) => shiftDate(previousFrom, index));
+    const availableDates = new Set(rows.map(row => row.metric_date));
+    const missingDates = expectedDates.filter(date => !availableDates.has(date));
+    const advertisingDates = new Set(rows.filter(row => row.ads_collected_at).map(row => row.metric_date));
+    const missingAdvertisingDates = expectedDates.filter(date => !advertisingDates.has(date));
+    const current = sum(currentRows);
+    const previous = sum(previousRows);
     return {
         client: { ownerId: account.owner_id, mlUserId: account.ml_user_id, name: String(account.client_name || '').trim() || 'Cliente sem nome' },
         coverage: { from: rows[0].metric_date, to: lastDate, days: rows.length },
         comparison: {
+            available: missingDates.length === 0,
+            missingDates,
+            advertisingAvailable: missingAdvertisingDates.length === 0,
+            missingAdvertisingDates,
             currentPeriod: { from: currentFrom, to: lastDate }, previousPeriod: { from: previousFrom, to: previousTo }, current, previous,
             variation: {
                 revenue: variation(current.revenue, previous.revenue), visits: variation(current.visits, previous.visits),
@@ -75,7 +87,7 @@ export class ClientCommerceMetricsService {
             .eq('linked_owner_id', account.owner_id).eq('role', 'cliente').maybeSingle();
         if (roleError) throw roleError;
         if (!role?.is_active) throw Object.assign(new Error('Cliente inativo.'), { status: 404 });
-        const { data, error } = await supabase.from('ml_client_commerce_daily').select('metric_date,total_revenue,visits,orders,ads_revenue,ads_investment,roas,tacos,ads_organic_revenue,ads_audit_data')
+        const { data, error } = await supabase.from('ml_client_commerce_daily').select('metric_date,total_revenue,visits,orders,ads_revenue,ads_investment,roas,tacos,ads_organic_revenue,ads_collected_at,ads_audit_data')
             .eq('owner_id', account.owner_id).order('metric_date', { ascending: false }).limit(30);
         if (error) throw error;
         const dashboard = buildDashboard(account as CommerceAccount, (data || []) as DailyRow[]);
@@ -85,7 +97,7 @@ export class ClientCommerceMetricsService {
 
     static async dashboards() {
         const { data: metricRows, error: metricsError } = await supabase.from('ml_client_commerce_daily')
-            .select('owner_id,metric_date,total_revenue,visits,orders,ads_revenue,ads_investment,roas,tacos,ads_organic_revenue,ads_audit_data').order('metric_date', { ascending: false }).limit(5000);
+            .select('owner_id,metric_date,total_revenue,visits,orders,ads_revenue,ads_investment,roas,tacos,ads_organic_revenue,ads_collected_at,ads_audit_data').order('metric_date', { ascending: false }).limit(5000);
         if (metricsError) throw metricsError;
         const ownerIds = [...new Set((metricRows || []).map(row => String(row.owner_id)))];
         if (!ownerIds.length) return { clients: [] };
