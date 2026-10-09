@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import {
     PROCESSING_STALE_MS,
     QUEUED_STALE_MS,
+    TERMINAL_STATUS_VISIBLE_MS,
+    isRecentListingSyncTerminalStatus,
     isListingSyncJobStale,
 } from '../src/services/listingSyncStatus';
 
@@ -19,6 +21,19 @@ test('detects stale queued and processing jobs without expiring healthy jobs', (
     assert.equal(isListingSyncJobStale({ ...baseJob, status: 'queued' }, reference + QUEUED_STALE_MS), true);
     assert.equal(isListingSyncJobStale({ ...baseJob, status: 'processing' }, reference + PROCESSING_STALE_MS - 1), false);
     assert.equal(isListingSyncJobStale({ ...baseJob, status: 'processing' }, reference + PROCESSING_STALE_MS), true);
+});
+
+test('keeps a completed sync visible long enough for the frontend to refresh its cache', () => {
+    const reference = Date.parse(baseJob.updated_at);
+    assert.equal(isRecentListingSyncTerminalStatus(baseJob, reference + TERMINAL_STATUS_VISIBLE_MS - 1), true);
+    assert.equal(isRecentListingSyncTerminalStatus(baseJob, reference + TERMINAL_STATUS_VISIBLE_MS), false);
+
+    const controller = readFileSync(new URL('../src/controllers/mlListingController.ts', import.meta.url), 'utf8');
+    const listingsCache = readFileSync(new URL('../../src/hooks/useListingsCache.tsx', import.meta.url), 'utf8');
+    assert.ok(controller.includes("latestJob?.status === 'completed'"));
+    assert.ok(controller.includes("job_id: latestJob.id"));
+    assert.ok(listingsCache.includes('syncStatus?.status !== \'completed\''));
+    assert.ok(listingsCache.includes('invalidateQueries({ queryKey: ["listings", ownerId] })'));
 });
 
 test('persistent Railway worker consumes sync and local-persistence queues', () => {

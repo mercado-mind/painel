@@ -7,7 +7,7 @@ import { MLApiClient } from "../services/mlApiClient";
 import { runOperationShadow } from "../ml/telemetry/operationShadow";
 import { getHealthRefreshQueue } from "../queues/healthQueue";
 import { ListingSyncJobService } from "../services/listingSyncJobService";
-import { isListingSyncJobStale } from "../services/listingSyncStatus";
+import { isListingSyncJobStale, isRecentListingSyncTerminalStatus } from "../services/listingSyncStatus";
 
 const HEALTH_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -595,13 +595,12 @@ export class MLListingController {
                 query = query.eq('ml_user_id', ml_user_id);
             }
 
-            const [{ data, error }, { data: activeJob, error: jobError }] = await Promise.all([
+            const [{ data, error }, { data: latestJob, error: jobError }] = await Promise.all([
                 query.limit(1).maybeSingle(),
                 supabase
                     .from('ml_listing_sync_jobs')
-                    .select('id,status,created_at,updated_at')
+                    .select('id,status,created_at,updated_at,error_message')
                     .eq('owner_id', owner_id)
-                    .in('status', ['queued', 'processing'])
                     .order('created_at', { ascending: false })
                     .limit(1)
                     .maybeSingle(),
@@ -609,6 +608,10 @@ export class MLListingController {
 
             if (error) throw error;
             if (jobError) throw jobError;
+
+            const activeJob = latestJob && ['queued', 'processing'].includes(latestJob.status)
+                ? latestJob
+                : null;
 
             if (activeJob && isListingSyncJobStale(activeJob)) {
                 return res.json({
@@ -626,6 +629,25 @@ export class MLListingController {
                     progress: Math.max(1, Number(data?.sync_progress || 0)),
                     stalled: false,
                     job_id: activeJob.id,
+                });
+            }
+
+            if (latestJob?.status === 'completed' && isRecentListingSyncTerminalStatus(latestJob)) {
+                return res.json({
+                    status: 'completed',
+                    progress: 100,
+                    stalled: false,
+                    job_id: latestJob.id,
+                });
+            }
+
+            if (latestJob?.status === 'failed' && isRecentListingSyncTerminalStatus(latestJob)) {
+                return res.json({
+                    status: 'error',
+                    progress: 0,
+                    stalled: false,
+                    job_id: latestJob.id,
+                    message: latestJob.error_message || 'A sincronização não pôde ser concluída.',
                 });
             }
 

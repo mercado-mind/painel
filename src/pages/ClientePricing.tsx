@@ -325,10 +325,11 @@ export default function ClientePricing() {
   // Refresh queries when sync is finished so new scores/quality show up
   useEffect(() => {
     if (syncStatus?.status === 'completed') {
+      queryClient.invalidateQueries({ queryKey: ["pricing"] });
       queryClient.invalidateQueries({ queryKey: ["allItemScores"] });
       queryClient.invalidateQueries({ queryKey: ["quality"] });
     }
-  }, [syncStatus?.status, queryClient]);
+  }, [syncStatus?.job_id, syncStatus?.status, queryClient]);
 
   // Only clientes, admins and employees can access pricing
   useEffect(() => {

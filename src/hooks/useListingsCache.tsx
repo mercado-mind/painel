@@ -1,6 +1,8 @@
+import { useEffect, useRef } from "react";
 import { useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { invokeFunction } from "@/lib/supabaseClient";
 import { supabase } from "@/integrations/supabase/client";
+import { useSyncStatus } from "@/hooks/useSyncStatus";
 
 interface ListingItem {
   id: string;
@@ -71,6 +73,8 @@ export interface ListingsWithPricing {
 
 export const useListingsCache = (ownerId: string | null, enabled: boolean = true, page: number = 1, search: string = '') => {
   const queryClient = useQueryClient();
+  const { data: syncStatus } = useSyncStatus(ownerId, null, enabled);
+  const refreshedSyncJob = useRef<string | null>(null);
 
   const query = useQuery<ListingsWithPricing>({
     queryKey: ["listings", ownerId, page, search],
@@ -126,6 +130,16 @@ export const useListingsCache = (ownerId: string | null, enabled: boolean = true
     placeholderData: keepPreviousData, // Mantém dados antigos visíveis enquanto revalida
     retry: 1,
   });
+
+  useEffect(() => {
+    if (!ownerId || syncStatus?.status !== 'completed') return;
+
+    const completionKey = syncStatus.job_id || `${ownerId}:completed`;
+    if (refreshedSyncJob.current === completionKey) return;
+    refreshedSyncJob.current = completionKey;
+
+    void queryClient.invalidateQueries({ queryKey: ["listings", ownerId] });
+  }, [ownerId, queryClient, syncStatus?.job_id, syncStatus?.status]);
 
   const invalidateListings = () => {
     queryClient.invalidateQueries({ queryKey: ["listings", ownerId] });
