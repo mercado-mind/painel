@@ -537,6 +537,25 @@ function ClientMetricsDashboard() {
     }
     return String(left.client.name || '').localeCompare(String(right.client.name || ''), 'pt-BR');
   }), [clients, sorts]);
+  const comparisonPeriodLabel = useMemo(() => {
+    const periods = new Set(clients.map(({ comparison }) => [
+      comparison.currentPeriod.from,
+      comparison.currentPeriod.to,
+      comparison.previousPeriod.from,
+      comparison.previousPeriod.to,
+    ].join('|')));
+
+    if (periods.size !== 1) {
+      return 'Cada cliente compara os 7 dias mais recentes disponíveis com os 7 dias anteriores. Consulte a data de cada cliente na tabela.';
+    }
+
+    const comparison = clients[0]?.comparison;
+    if (!comparison) return '';
+
+    const currentPeriod = `${formatDate(comparison.currentPeriod.from)} a ${formatDate(comparison.currentPeriod.to)}`;
+    const previousPeriod = `${formatDate(comparison.previousPeriod.from)} a ${formatDate(comparison.previousPeriod.to)}`;
+    return `Período analisado: ${currentPeriod}. Comparado com: ${previousPeriod}.`;
+  }, [clients]);
   const toggleSort = (key: ClientMetricSortKey) => setSorts(current => {
     const existing = current.find(sort => sort.key === key);
     const otherSorts = current.filter(sort => sort.key !== key);
@@ -555,7 +574,7 @@ function ClientMetricsDashboard() {
   if (query.isError) return <Card className="border-red-200 bg-red-50"><CardContent className="p-5 text-sm text-red-700">{(query.error as Error).message}</CardContent></Card>;
   if (!clients.length) return <Card className="border-slate-200 shadow-sm"><CardContent className="p-10 text-center text-sm text-slate-500">Nenhum cliente possui métricas coletadas.</CardContent></Card>;
   return <div>
-    <Card className="overflow-hidden border-slate-200 shadow-sm"><CardHeader className="gap-2 sm:flex-row sm:items-center sm:justify-between"><CardTitle className="text-base">Desempenho dos clientes</CardTitle><p className="text-xs text-slate-500">Cada cliente compara seus últimos 7 dias com os 7 dias anteriores. Dados reconciliados diariamente.</p></CardHeader><CardContent className="p-0">
+    <Card className="overflow-hidden border-slate-200 shadow-sm"><CardHeader className="gap-2 sm:flex-row sm:items-start sm:justify-between"><CardTitle className="shrink-0 text-base">Desempenho dos clientes</CardTitle><div className="max-w-2xl text-xs leading-5 text-slate-500 sm:text-right"><p className="font-medium text-slate-600">{comparisonPeriodLabel}</p><p>Dados reconciliados diariamente.</p></div></CardHeader><CardContent className="p-0">
       <div className="max-h-[calc(100vh-12rem)] overflow-auto">
       <table className="w-full min-w-[1360px] border-separate border-spacing-0 text-left text-sm"><thead className="text-xs uppercase tracking-wide text-slate-400"><tr><th className="sticky left-0 top-0 z-30 w-[200px] min-w-[200px] border-b bg-slate-50 px-6 py-4 shadow-[8px_0_12px_-12px_rgba(15,23,42,0.75)]">Cliente</th><th className="sticky top-0 z-20 min-w-[190px] border-b bg-slate-50 px-4 py-4">{sortableHeader('Faturamento', 'revenue')}</th><th className="sticky top-0 z-20 min-w-[165px] border-b bg-slate-50 px-4 py-4">{sortableHeader('Conversão', 'conversionRate')}</th><th className="sticky top-0 z-20 min-w-[150px] border-b bg-slate-50 px-4 py-4">{sortableHeader('Visitas', 'visits')}</th><th className="sticky top-0 z-20 min-w-[200px] border-b bg-slate-50 px-4 py-4">{sortableHeader('Faturamento ADS', 'adsRevenue')}</th><th className="sticky top-0 z-20 min-w-[190px] border-b bg-slate-50 px-4 py-4">{sortableHeader('Investimento', 'adsInvestment')}</th><th className="sticky top-0 z-20 min-w-[145px] border-b bg-slate-50 px-4 py-4">{sortableHeader('ROAS', 'roas')}</th><th className="sticky top-0 z-20 min-w-[145px] border-b bg-slate-50 px-4 py-4">{sortableHeader('TACOS', 'tacos')}</th></tr></thead><tbody>{sortedClients.map(data => {
         const current = data.comparison.current;
