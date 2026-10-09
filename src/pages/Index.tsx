@@ -151,6 +151,14 @@ const Index = () => {
                 mlb: data.new_item_id,
                 permalink: data.permalink || `https://produto.mercadolivre.com.br/${data.new_item_id}`
             });
+            if (data.local_persistence !== 'persisted') {
+                toast({
+                    title: "Anúncio publicado",
+                    description: data.local_persistence === 'queued'
+                        ? "A confirmação no painel está sendo concluída automaticamente."
+                        : "A gravação no painel ainda não foi confirmada. Não publique novamente; use Sincronizar.",
+                });
+            }
             setSuccessDialogOpen(true);
 
             setDuplicateDialogOpen(false);

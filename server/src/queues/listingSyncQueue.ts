@@ -21,3 +21,9 @@ export function getListingSyncQueue(): Queue {
     }
     return queue;
 }
+
+export async function closeListingSyncQueue(): Promise<void> {
+    if (!queue) return;
+    await queue.close();
+    queue = undefined;
+}

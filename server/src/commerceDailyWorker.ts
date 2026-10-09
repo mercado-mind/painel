@@ -3,7 +3,15 @@ import { Worker } from 'bullmq';
 import { redis, redisConnection } from './config/redis';
 import { CommerceDailyJob, closeCommerceDailyQueue } from './queues/commerceDailyQueue';
 import { COMMERCE_DAILY_CLIENT_QUEUE } from './queues/queueNames';
+import { LISTING_SYNC_QUEUE, closeListingSyncQueue } from './queues/listingSyncQueue';
+import {
+    LISTING_PERSISTENCE_QUEUE,
+    ListingPersistenceJob,
+    closeListingPersistenceQueue,
+} from './queues/listingPersistenceQueue';
 import { processCommerceDailyJob } from './services/commerceDailyJobProcessor';
+import { ListingSyncJobService } from './services/listingSyncJobService';
+import { ListingPersistenceService } from './services/listingPersistenceService';
 import { MLPriceService } from './services/mlPriceService';
 import { installAxiosObservability, runWithObservabilityContext } from './utils/observability';
 
@@ -45,12 +53,60 @@ pricingWorker.on('completed', job => console.log(`[PRICING-WORKER] ${job.id} con
 pricingWorker.on('failed', (job, error) => console.error(`[PRICING-WORKER] ${job?.id} falhou:`, error.message));
 pricingWorker.on('error', error => console.error('[PRICING-WORKER] Infraestrutura:', error));
 
+// A sincronizacao solicitada pelo painel precisa de um consumidor permanente.
+// Mantemos fila e concorrencia separadas para ela nao bloquear metricas diarias.
+const listingsWorker = new Worker(LISTING_SYNC_QUEUE, async job => {
+    console.log(`[LISTINGS-WORKER] Processando ${job.data.syncJobId} para ${job.data.ownerId}.`);
+    await ListingSyncJobService.process(job.data);
+}, {
+    connection: redisConnection,
+    concurrency: Math.min(3, Math.max(1, Number(process.env.LISTINGS_WORKER_CONCURRENCY) || 2)),
+    lockDuration: 30 * 60_000,
+});
+
+listingsWorker.on('completed', job => console.log(`[LISTINGS-WORKER] ${job.id} concluido.`));
+listingsWorker.on('failed', async (job, error) => {
+    console.error(`[LISTINGS-WORKER] ${job?.id} falhou:`, error.message);
+    const attempts = Number(job?.opts?.attempts || 1);
+    if (job && job.attemptsMade >= attempts) {
+        await ListingSyncJobService.markFailed(job.data.syncJobId, job.data.ownerId, error.message)
+            .catch(markError => console.error('[LISTINGS-WORKER] Falha ao persistir erro final:', markError.message));
+    }
+});
+listingsWorker.on('error', error => console.error('[LISTINGS-WORKER] Infraestrutura:', error));
+console.log(`[LISTINGS-WORKER] Fila ${LISTING_SYNC_QUEUE} ativa com concorrência ${Math.min(3, Math.max(1, Number(process.env.LISTINGS_WORKER_CONCURRENCY) || 2))}.`);
+
+const persistenceWorker = new Worker<ListingPersistenceJob>(LISTING_PERSISTENCE_QUEUE, async job => {
+    await ListingPersistenceService.persist(job.data.row);
+}, {
+    connection: redisConnection,
+    concurrency: 2,
+    lockDuration: 5 * 60_000,
+});
+
+persistenceWorker.on('completed', job => console.log(`[LISTING-PERSISTENCE] ${job.data.row.item_id} confirmado no banco.`));
+persistenceWorker.on('failed', (job, error) => console.error(`[LISTING-PERSISTENCE] ${job?.data.row.item_id} falhou:`, error.message));
+persistenceWorker.on('error', error => console.error('[LISTING-PERSISTENCE] Infraestrutura:', error));
+console.log(`[LISTING-PERSISTENCE] Fila ${LISTING_PERSISTENCE_QUEUE} ativa.`);
+
+async function recoverListingJobs() {
+    const result = await ListingSyncJobService.recoverPendingJobs();
+    if (result.recovered || result.failed) console.log('[LISTINGS-RECOVERY]', result);
+}
+
+void recoverListingJobs().catch(error => console.error('[LISTINGS-RECOVERY] Inicializacao:', error.message));
+const recoveryTimer = setInterval(() => {
+    void recoverListingJobs().catch(error => console.error('[LISTINGS-RECOVERY] Periodico:', error.message));
+}, 5 * 60_000);
+recoveryTimer.unref();
+
 let closing = false;
 async function shutdown() {
     if (closing) return;
     closing = true;
-    await Promise.all([worker.close(), pricingWorker.close()]);
-    await closeCommerceDailyQueue();
+    clearInterval(recoveryTimer);
+    await Promise.all([worker.close(), pricingWorker.close(), listingsWorker.close(), persistenceWorker.close()]);
+    await Promise.all([closeCommerceDailyQueue(), closeListingSyncQueue(), closeListingPersistenceQueue()]);
     redis.disconnect();
 }
 process.once('SIGTERM', () => void shutdown());

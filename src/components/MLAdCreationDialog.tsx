@@ -2643,7 +2643,12 @@ export function MLAdCreationDialog({ open, onOpenChange, selectedOwnerId, onSucc
                                             if (resp.success) {
                                                 const allSuccess = Array.isArray(resp.results) ? resp.results.every((r: any) => r.success !== false) : true;
 
-                                                if (allSuccess) {
+                                                if (resp.persistence_pending) {
+                                                    toast({
+                                                        title: "Publicado!",
+                                                        description: resp.message || "O anúncio foi publicado e será exibido no painel em instantes."
+                                                    });
+                                                } else if (allSuccess) {
                                                     toast({
                                                         title: "Publicado!",
                                                         description: batchQuantity > 1 ? `Criado e escalado para ${batchQuantity} anúncios.` : "Anúncio publicado no Mercado Livre."

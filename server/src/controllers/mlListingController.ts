@@ -7,6 +7,7 @@ import { MLApiClient } from "../services/mlApiClient";
 import { runOperationShadow } from "../ml/telemetry/operationShadow";
 import { getHealthRefreshQueue } from "../queues/healthQueue";
 import { ListingSyncJobService } from "../services/listingSyncJobService";
+import { isListingSyncJobStale } from "../services/listingSyncStatus";
 
 const HEALTH_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -594,9 +595,48 @@ export class MLListingController {
                 query = query.eq('ml_user_id', ml_user_id);
             }
 
-            const { data, error } = await query.limit(1).maybeSingle();
+            const [{ data, error }, { data: activeJob, error: jobError }] = await Promise.all([
+                query.limit(1).maybeSingle(),
+                supabase
+                    .from('ml_listing_sync_jobs')
+                    .select('id,status,created_at,updated_at')
+                    .eq('owner_id', owner_id)
+                    .in('status', ['queued', 'processing'])
+                    .order('created_at', { ascending: false })
+                    .limit(1)
+                    .maybeSingle(),
+            ]);
 
             if (error) throw error;
+            if (jobError) throw jobError;
+
+            if (activeJob && isListingSyncJobStale(activeJob)) {
+                return res.json({
+                    status: 'error',
+                    progress: 0,
+                    stalled: true,
+                    job_id: activeJob.id,
+                    message: 'A sincronização não iniciou no tempo esperado. Tente novamente.',
+                });
+            }
+
+            if (activeJob) {
+                return res.json({
+                    status: 'syncing',
+                    progress: Math.max(1, Number(data?.sync_progress || 0)),
+                    stalled: false,
+                    job_id: activeJob.id,
+                });
+            }
+
+            if (data?.sync_status === 'syncing') {
+                return res.json({
+                    status: 'error',
+                    progress: 0,
+                    stalled: true,
+                    message: 'O estado da sincronização ficou inconsistente. Inicie uma nova sincronização.',
+                });
+            }
 
             return res.json({
                 status: data?.sync_status || 'idle',
@@ -726,7 +766,18 @@ export class MLListingController {
 
             // Passamos o scaling dentro do objeto data para simplicidade no service
             const result = await MLListingService.createItemFromZero(userId, owner_id, { ...data, scaling });
-            return res.json(result);
+            const rows = Array.isArray(result?.results) ? result.results : [result];
+            const persistencePending = rows.some((row: any) => row?.local_persistence !== 'persisted');
+            const persistenceFailed = rows.some((row: any) => row?.local_persistence === 'failed');
+            return res.status(persistencePending ? 202 : 200).json({
+                ...result,
+                persistence_pending: persistencePending,
+                ...(persistencePending ? {
+                    message: persistenceFailed
+                        ? 'Anúncio publicado no Mercado Livre, mas a gravação no painel ainda não foi confirmada. Não publique novamente; use Sincronizar.'
+                        : 'Anúncio publicado. A confirmação no painel está sendo concluída automaticamente.',
+                } : {}),
+            });
         } catch (error: any) {
             console.error("[MLListingController] Erro ao criar anúncio do zero:", error.response?.data || error.message);
             return res.status(500).json({

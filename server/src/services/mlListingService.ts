@@ -5,6 +5,9 @@ import { LockService } from "../utils/lock";
 import FormData from "form-data";
 import { discoverListingIdsForStatus } from "./listingIdDiscovery";
 import { normalizeTraditionalVariationPayload } from "./traditionalVariationPayload";
+import { ListingPersistenceService, LocalListingRow } from "./listingPersistenceService";
+import { getListingPersistenceQueue } from "../queues/listingPersistenceQueue";
+import { withRetry } from "../utils/retry";
 
 interface DuplicationOptions {
     owner_id: string;
@@ -570,8 +573,7 @@ export class MLListingService {
             }
 
             // 6. Inserir imediatamente no banco local (ml_listings)
-            try {
-                let resolvedSku = '';
+            let resolvedSku = '';
                 if (newItem.variations && newItem.variations.length > 0) {
                     for (const variation of newItem.variations) {
                         if (variation.attributes && Array.isArray(variation.attributes)) {
@@ -590,33 +592,9 @@ export class MLListingService {
                     resolvedSku = skuAttr?.value_name || (Array.isArray(skuAttr?.values) ? skuAttr.values[0]?.name : undefined) || newItem.seller_custom_field || '';
                 }
 
-                const fallbackThumbnail = newItem.pictures?.[0]?.secure_url || newItem.pictures?.[0]?.url || '';
+            const localPersistence = await this.persistItemToDb(owner_id, newItem, resolvedSku);
 
-                const dbItem = {
-                    owner_id: owner_id,
-                    item_id: newItem.id,
-                    title: newItem.title,
-                    price: newItem.price,
-                    available_quantity: newItem.available_quantity || 0,
-                    status: newItem.status,
-                    permalink: newItem.permalink,
-                    thumbnail: newItem.thumbnail || fallbackThumbnail,
-                    catalog_listing: newItem.catalog_listing || false,
-                    shipping_mode: newItem.shipping?.mode || null,
-                    logistic_type: newItem.shipping?.logistic_type || null,
-                    sku: resolvedSku || null,
-                    date_created: newItem.date_created || new Date().toISOString(),
-                    last_synced_at: new Date().toISOString()
-                };
-
-                await supabase.from('ml_listings').upsert([dbItem], { onConflict: 'item_id,owner_id' });
-                console.log(`[MLListingService] Novo anúncio duplicado ${newItem.id} inserido no banco com sucesso.`);
-            } catch (dbErr: any) {
-                console.error(`[MLListingService] Erro ao inserir anúncio duplicado no banco:`, dbErr.message);
-                // Não quebramos o fluxo em caso de falha local
-            }
-
-            return { success: true, new_item_id: newItem.id, permalink: newItem.permalink };
+            return { success: true, new_item_id: newItem.id, permalink: newItem.permalink, local_persistence: localPersistence };
         } catch (error: any) {
             console.error("[MLListingService] Erro na duplicação:", error.response?.data || error.message);
             throw error;
@@ -1381,14 +1359,15 @@ export class MLListingService {
                     }
 
                     // Salvar no Banco Individualmente
-                    await this.persistItemToDb(ownerId, newItem, sku);
+                    const localPersistence = await this.persistItemToDb(ownerId, newItem, sku);
 
                     results.push({
                         success: true,
                         item_id: newItem.id,
                         sku: sku,
                         permalink: newItem.permalink,
-                        title: familyName
+                        title: familyName,
+                        local_persistence: localPersistence,
                     });
 
                     // Scaling (Escala Imediata - Agora usando Payload em Memória)
@@ -1415,7 +1394,7 @@ export class MLListingService {
 
                                 // Salvar cópia no banco
                                 const dupSku = scalingItem.custom_sku || scalingItem.sku || sku;
-                                await this.persistItemToDb(ownerId, dupItem, dupSku);
+                                const duplicatePersistence = await this.persistItemToDb(ownerId, dupItem, dupSku);
 
                                 results.push({
                                     success: true,
@@ -1423,7 +1402,8 @@ export class MLListingService {
                                     sku: dupSku,
                                     permalink: dupItem.permalink,
                                     title: dupItem.title,
-                                    is_duplicate: true
+                                    is_duplicate: true,
+                                    local_persistence: duplicatePersistence,
                                 });
                             } catch (e: any) {
                                 console.error(`[MLListingService] Erro ao escalar cópia independente ${i + 1}:`, e.response?.data || e.message);
@@ -1554,14 +1534,15 @@ export class MLListingService {
         }
 
         // Salvar no Banco Local
-        await this.persistItemToDb(ownerId, newItem, data.seller_custom_field);
+        const localPersistence = await this.persistItemToDb(ownerId, newItem, data.seller_custom_field);
 
         const results: any[] = [{
             success: true,
             item_id: newItem.id,
             sku: data.seller_custom_field || '',
             permalink: newItem.permalink,
-            title: newItem.title
+            title: newItem.title,
+            local_persistence: localPersistence,
         }];
 
         // Scaling (Escala Imediata - Usando Payload em Memória)
@@ -1588,7 +1569,7 @@ export class MLListingService {
 
                     // Salvar no Banco Local
                     const dupSku = scalingItem.custom_sku || scalingItem.sku || data.seller_custom_field || '';
-                    await this.persistItemToDb(ownerId, dupItem, dupSku);
+                    const duplicatePersistence = await this.persistItemToDb(ownerId, dupItem, dupSku);
 
                     results.push({
                         success: true,
@@ -1596,7 +1577,8 @@ export class MLListingService {
                         sku: dupSku,
                         permalink: dupItem.permalink,
                         title: dupItem.title,
-                        is_duplicate: true
+                        is_duplicate: true,
+                        local_persistence: duplicatePersistence,
                     });
                 } catch (e: any) {
                     console.error(`[MLListingService] Erro ao escalar cópia ${i + 1}:`, e.response?.data || e.message);
@@ -1617,28 +1599,40 @@ export class MLListingService {
     /**
      * Helper para persistir um item recém criado no banco de dados local
      */
-    private static async persistItemToDb(ownerId: string, newItem: any, customSku?: string) {
+    private static async persistItemToDb(ownerId: string, newItem: any, customSku?: string): Promise<'persisted' | 'queued' | 'failed'> {
+        const fallbackThumbnail = newItem.pictures?.[0]?.secure_url || newItem.pictures?.[0]?.url || '';
+        const dbItem: LocalListingRow = {
+            owner_id: ownerId,
+            item_id: newItem.id,
+            title: newItem.title || newItem.family_name || null,
+            price: newItem.price ?? null,
+            available_quantity: newItem.available_quantity ?? 0,
+            status: newItem.status || null,
+            permalink: newItem.permalink || null,
+            thumbnail: newItem.thumbnail || fallbackThumbnail || null,
+            catalog_listing: newItem.catalog_listing ?? false,
+            shipping_mode: newItem.shipping?.mode || null,
+            logistic_type: newItem.shipping?.logistic_type || null,
+            sku: customSku || newItem.seller_custom_field || null,
+            date_created: newItem.date_created || new Date().toISOString(),
+            last_synced_at: new Date().toISOString(),
+        };
+
         try {
-            const fallbackThumbnail = newItem.pictures?.[0]?.secure_url || newItem.pictures?.[0]?.url || '';
-            const dbItem = {
-                owner_id: ownerId,
-                item_id: newItem.id,
-                title: newItem.title,
-                price: newItem.price,
-                available_quantity: newItem.available_quantity || 0,
-                status: newItem.status,
-                permalink: newItem.permalink,
-                thumbnail: newItem.thumbnail || fallbackThumbnail,
-                catalog_listing: newItem.catalog_listing || false,
-                shipping_mode: newItem.shipping?.mode || null,
-                logistic_type: newItem.shipping?.logistic_type || null,
-                sku: customSku || '',
-                date_created: newItem.date_created || new Date().toISOString(),
-                last_synced_at: new Date().toISOString()
-            };
-            await supabase.from('ml_listings').upsert([dbItem], { onConflict: 'item_id,owner_id' });
-        } catch (e) {
-            console.error("[MLListingService] Erro ao salvar novo item no DB:", e);
+            await ListingPersistenceService.persist(dbItem);
+            console.log(`[MLListingService] Anúncio ${newItem.id} confirmado no banco local.`);
+            return 'persisted';
+        } catch (error: any) {
+            console.error(`[MLListingService] Persistência imediata de ${newItem.id} falhou; enfileirando recuperação:`, error.message);
+            try {
+                await withRetry(() => getListingPersistenceQueue().add('LISTING_PERSISTENCE', { row: dbItem }, {
+                    jobId: `${ownerId}-${newItem.id}`,
+                }), { attempts: 3, delaysMs: [500, 1_500, 4_000], label: `queue listing ${newItem.id}` });
+                return 'queued';
+            } catch (queueError: any) {
+                console.error(`[MLListingService] Não foi possível enfileirar a persistência de ${newItem.id}:`, queueError.message);
+                return 'failed';
+            }
         }
     }
 
