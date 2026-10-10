@@ -13,6 +13,8 @@ import { processCommerceDailyJob } from './services/commerceDailyJobProcessor';
 import { ListingSyncJobService } from './services/listingSyncJobService';
 import { ListingPersistenceService } from './services/listingPersistenceService';
 import { MLPriceService } from './services/mlPriceService';
+import { CLICKUP_WEBHOOK_QUEUE } from './queues/clickupWebhookQueue';
+import { ClickUpWebhookJob, ClickUpWebhookJobService } from './services/clickupWebhookJobService';
 import { installAxiosObservability, runWithObservabilityContext } from './utils/observability';
 
 interface PricingBatchJob {
@@ -89,6 +91,41 @@ persistenceWorker.on('failed', (job, error) => console.error(`[LISTING-PERSISTEN
 persistenceWorker.on('error', error => console.error('[LISTING-PERSISTENCE] Infraestrutura:', error));
 console.log(`[LISTING-PERSISTENCE] Fila ${LISTING_PERSISTENCE_QUEUE} ativa.`);
 
+// Os webhooks do ClickUp chegam pela API, mas precisam de um consumidor
+// permanente para reconciliar a tarefa, invalidar o cache operacional e emitir
+// o evento Realtime. A concorrencia e o rate limit sao independentes para que
+// um backlog nao gere uma rajada de requisicoes nem interfira nas demais filas.
+const clickupWebhookConcurrency = Math.min(
+    2,
+    Math.max(1, Number(process.env.CLICKUP_WEBHOOK_CONCURRENCY) || 1),
+);
+const clickupWebhookRateLimit = Math.min(
+    60,
+    Math.max(1, Number(process.env.CLICKUP_WEBHOOK_RATE_LIMIT_PER_MINUTE) || 30),
+);
+const clickupWebhookWorker = new Worker<ClickUpWebhookJob>(CLICKUP_WEBHOOK_QUEUE, async job => {
+    console.log(`[CLICKUP-WEBHOOK] Processando ${job.data.event} / ${job.data.taskId}.`);
+    await ClickUpWebhookJobService.process(job.data);
+}, {
+    connection: redisConnection,
+    concurrency: clickupWebhookConcurrency,
+    limiter: {
+        max: clickupWebhookRateLimit,
+        duration: 60_000,
+    },
+    lockDuration: 5 * 60_000,
+});
+
+clickupWebhookWorker.on('completed', job => console.log(`[CLICKUP-WEBHOOK] ${job.id} concluido.`));
+clickupWebhookWorker.on('failed', (job, error) => {
+    console.error(`[CLICKUP-WEBHOOK] ${job?.id} falhou:`, error.message);
+});
+clickupWebhookWorker.on('error', error => console.error('[CLICKUP-WEBHOOK] Infraestrutura:', error));
+console.log(
+    `[CLICKUP-WEBHOOK] Fila ${CLICKUP_WEBHOOK_QUEUE} ativa com concorrencia `
+    + `${clickupWebhookConcurrency} e limite de ${clickupWebhookRateLimit}/min.`,
+);
+
 async function recoverListingJobs() {
     const result = await ListingSyncJobService.recoverPendingJobs();
     if (result.recovered || result.failed) console.log('[LISTINGS-RECOVERY]', result);
@@ -105,7 +142,13 @@ async function shutdown() {
     if (closing) return;
     closing = true;
     clearInterval(recoveryTimer);
-    await Promise.all([worker.close(), pricingWorker.close(), listingsWorker.close(), persistenceWorker.close()]);
+    await Promise.all([
+        worker.close(),
+        pricingWorker.close(),
+        listingsWorker.close(),
+        persistenceWorker.close(),
+        clickupWebhookWorker.close(),
+    ]);
     await Promise.all([closeCommerceDailyQueue(), closeListingSyncQueue(), closeListingPersistenceQueue()]);
     redis.disconnect();
 }
