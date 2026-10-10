@@ -465,7 +465,10 @@ export class ClickUpService {
             ));
             return response.data;
         } catch (error: any) {
-            return null;
+            // Somente 404 significa que a tarefa realmente nao existe mais.
+            // Erros transitorios precisam subir para o BullMQ aplicar retry.
+            if (error?.response?.status === 404) return null;
+            throw error;
         }
     }
 

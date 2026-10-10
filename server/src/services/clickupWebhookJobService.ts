@@ -46,7 +46,7 @@ export class ClickUpWebhookJobService {
                 listId = await ClickUpTaskStore.markDeleted(job.taskId!);
             } else {
                 const task = await ClickUpTaskStore.reconcileTask(job.taskId!);
-                listId = task.list?.id ? String(task.list.id) : null;
+                listId = task?.list?.id ? String(task.list.id) : null;
             }
 
             if (job.event === "taskStatusUpdated" && job.newStatus) {

@@ -233,9 +233,14 @@ export class ClickUpTaskStore {
         return data?.task_data as ClickUpTask || null;
     }
 
-    static async reconcileTask(taskId: string): Promise<ClickUpTask> {
+    static async reconcileTask(taskId: string): Promise<ClickUpTask | null> {
         const task = await ClickUpService.getTask(taskId);
-        if (!task) throw new Error(`Tarefa ${taskId} não encontrada no ClickUp`);
+        if (!task) {
+            // Eventos antigos podem sobreviver a uma exclusao no ClickUp.
+            // Refletir o 404 localmente evita retries infinitos do backlog.
+            await this.markDeleted(taskId);
+            return null;
+        }
         const normalized = ClickUpService.normalizeTask(task);
         await this.upsertTasks([normalized]);
         return normalized;
