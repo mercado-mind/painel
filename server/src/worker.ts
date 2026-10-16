@@ -32,6 +32,8 @@ import {
 } from "./queues/queueNames";
 import { PROMOTION_TRANSFER_QUEUE } from "./queues/promotionTransferQueue";
 import { PromotionTransferJobService } from "./services/promotionTransferJobService";
+import { CEREBRO_PROMOTION_AUDIT_QUEUE } from "./queues/cerebroPromotionAuditQueue";
+import { CerebroPromotionAuditService } from "./cerebro/promotionAuditService";
 import { CLICKUP_WEBHOOK_QUEUE } from "./queues/clickupWebhookQueue";
 import { ClickUpWebhookJob, ClickUpWebhookJobService } from "./services/clickupWebhookJobService";
 
@@ -119,6 +121,7 @@ async function runWorker() {
     let healthWorker: Worker | undefined;
     let listingSyncWorker: Worker | undefined;
     let promotionTransferWorker: Worker | undefined;
+    let cerebroPromotionAuditWorker: Worker | undefined;
     let clickupWebhookWorker: Worker | undefined;
 
     // Worker persistente do Railway. Não altera nem consome as filas dos robôs.
@@ -277,6 +280,13 @@ async function runWorker() {
             }
         });
         console.log("[WORKER] Fila persistente de PROMOTION_TRANSFER ativa.");
+
+        // Auditoria noturna de promoções do CÉREBRO: um job por vez, somente leitura no ML.
+        cerebroPromotionAuditWorker = manageWorker(new Worker(CEREBRO_PROMOTION_AUDIT_QUEUE, async (job: any) => {
+            console.log(`[WORKER] Processando CEREBRO_PROMOTION_AUDIT ${job.data.auditJobId}`);
+            await CerebroPromotionAuditService.process(job.data.auditJobId);
+        }, { connection: redisConnection, concurrency: 1, lockDuration: 15 * 60_000 }));
+        console.log("[WORKER] Fila persistente de CEREBRO_PROMOTION_AUDIT ativa.");
     }
 
     if (workerType === "pricing" || workerType === "all") {

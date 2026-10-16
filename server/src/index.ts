@@ -26,6 +26,7 @@ import mindxExtensionRoutes from "./routes/mindxExtensionRoutes";
 import iaRoutes from "./routes/iaRoutes";
 import canvaRoutes from "./routes/canvaRoutes";
 import clientOnboardingRoutes from "./routes/clientOnboardingRoutes";
+import cerebroPromotionRoutes from "./routes/cerebroPromotionRoutes";
 import { globalLimiter } from "./middlewares/rateLimiter";
 // Notificações do Mercado Livre pausadas até a próxima etapa.
 // import { createMLNotificationRouter } from "./routes/mlNotificationRoutes";
@@ -111,6 +112,7 @@ mainRouter.use("/mindx-extension", mindxExtensionRoutes);
 mainRouter.use("/ia", iaRoutes);
 mainRouter.use("/canva", canvaRoutes);
 mainRouter.use("/client-onboarding", clientOnboardingRoutes);
+mainRouter.use("/cerebro/promotions", cerebroPromotionRoutes);
 
 
 mainRouter.get("/", (req, res) => {
