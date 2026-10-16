@@ -1,4 +1,6 @@
-import { Router } from "express";
+import { Router, Request, Response } from "express";
+import { timingSafeEqual } from "crypto";
+import { logStructuredEvent } from "../utils/logger";
 import { MLListingController } from "../controllers/mlListingController";
 import { MLAccountController } from "../controllers/mlAccountController";
 import { MLSkuController } from "../controllers/mlSkuController";
@@ -29,23 +31,47 @@ const campaignController = new MLCampaignController();
 
 // ============================================
 // Rotas do Robô (SEM autenticação de usuário)
-// Protegidas por CRON_SECRET para uso do cron-job.org
+// Legado: o robô diário roda pelo GitHub Actions (robot.yml).
+// Protegidas por CRON_SECRET; sem a variável configurada, as rotas ficam fechadas.
 // ============================================
-router.get("/robot/scan", (req, res) => {
-    const secret = req.query.secret;
-    const cronSecret = process.env.CRON_SECRET || 'mercadomind-robot-2026';
-    if (secret !== cronSecret) {
-        return res.status(401).json({ error: "Unauthorized" });
+const isValidCronSecret = (req: Request): boolean => {
+    const cronSecret = process.env.CRON_SECRET;
+    if (!cronSecret) return false;
+
+    const headerSecret = req.header("x-cron-secret");
+    const querySecret = typeof req.query.secret === "string" ? req.query.secret : undefined;
+    const provided = headerSecret || querySecret;
+    if (!provided) return false;
+
+    const expected = Buffer.from(cronSecret);
+    const received = Buffer.from(provided);
+    return expected.length === received.length && timingSafeEqual(expected, received);
+};
+
+const guardRobotScan = (req: Request, res: Response): boolean => {
+    if (!process.env.CRON_SECRET) {
+        res.status(503).json({ error: "Robot scan disabled" });
+        return false;
     }
+    if (!isValidCronSecret(req)) {
+        res.status(401).json({ error: "Unauthorized" });
+        return false;
+    }
+    void logStructuredEvent("warn", "Rota legada do robô acionada", {
+        event_type: "legacy_robot_scan",
+        source_route: req.path,
+        secret_via: req.header("x-cron-secret") ? "header" : "query",
+    });
+    return true;
+};
+
+router.get("/robot/scan", (req, res) => {
+    if (!guardRobotScan(req, res)) return;
     return robotController.scanAll(req, res);
 });
 
 router.get("/robot/scan/:ownerId", (req, res) => {
-    const secret = req.query.secret;
-    const cronSecret = process.env.CRON_SECRET || 'mercadomind-robot-2026';
-    if (secret !== cronSecret) {
-        return res.status(401).json({ error: "Unauthorized" });
-    }
+    if (!guardRobotScan(req, res)) return;
     return robotController.scanSingle(req, res);
 });
 

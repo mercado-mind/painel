@@ -5,10 +5,20 @@ on:
     # Roda às 03:00 am (Horário de Brasília é UTC-3)
     # 03:00 BRT = 06:00 UTC
     - cron: '0 6 * * *'
-  workflow_dispatch: # Permite rodar manualmente pelo botão no GitHub
+  workflow_dispatch: # Permite rodar manualmente pelo botão no GitHub (somente a partir da main)
+
+permissions:
+  contents: read
+
+# Nunca rodar duas varreduras ao mesmo tempo; a segunda espera a primeira terminar.
+concurrency:
+  group: ml-robot-daily-scan
+  cancel-in-progress: false
 
 jobs:
   dispatcher:
+    # Os secrets deste workflow são de produção: bloqueia disparos a partir de outras branches.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
@@ -33,6 +43,7 @@ jobs:
 
   worker:
     needs: dispatcher
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     strategy:
       matrix:
