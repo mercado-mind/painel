@@ -60,7 +60,7 @@ const guardRobotScan = (req: Request, res: Response): boolean => {
     void logStructuredEvent("warn", "Rota legada do robô acionada", {
         event_type: "legacy_robot_scan",
         source_route: req.path,
-        secret_via: req.header("x-cron-secret") ? "header" : "query",
+        auth_via: req.header("x-cron-secret") ? "header" : "query",
     });
     return true;
 };
