@@ -4,7 +4,11 @@ import { supabase } from "../config/supabase";
 import { LockService } from "../utils/lock";
 import FormData from "form-data";
 import { discoverListingIdsForStatus } from "./listingIdDiscovery";
-import { normalizeTraditionalVariationPayload } from "./traditionalVariationPayload";
+import {
+    findVariationCombinationProblems,
+    normalizeTraditionalVariationPayload,
+    summarizeVariationPayloadAttributes
+} from "./traditionalVariationPayload";
 import { ListingPersistenceService, LocalListingRow } from "./listingPersistenceService";
 import { getListingPersistenceQueue } from "../queues/listingPersistenceQueue";
 import { withRetry } from "../utils/retry";
@@ -1450,6 +1454,32 @@ export class MLListingService {
 
         if (!isUserProductSeller) {
             currentPayload = normalizeTraditionalVariationPayload(currentPayload);
+
+            if (hasVariations) {
+                // Log curto: a Vercel corta a linha do payload completo antes das variações.
+                console.log(`[MLListingService] Atributos por lista (Fluxo Tradicional):`, JSON.stringify(summarizeVariationPayloadAttributes(currentPayload)));
+
+                const combinationProblems = findVariationCombinationProblems(currentPayload);
+                if (combinationProblems.length > 0) {
+                    console.error(`[MLListingService] Variações recusadas antes do envio ao ML:`, combinationProblems);
+                    const validationError: any = new Error(combinationProblems[0]);
+                    validationError.response = {
+                        status: 400,
+                        data: {
+                            message: combinationProblems.join(' '),
+                            error: 'variation_validation_error',
+                            status: 400,
+                            cause: combinationProblems.map(message => ({
+                                type: 'error',
+                                code: 'item.variations.invalid',
+                                message
+                            }))
+                        }
+                    };
+                    throw validationError;
+                }
+            }
+
             const finalTitle = currentPayload.title || currentPayload.family_name;
             currentPayload.title = finalTitle;
             delete currentPayload.family_name;

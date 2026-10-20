@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { normalizeTraditionalVariationPayload } from '../src/services/traditionalVariationPayload';
+import {
+    findVariationCombinationProblems,
+    normalizeTraditionalVariationPayload
+} from '../src/services/traditionalVariationPayload';
 
 test('mantém atributos do kit no item e remove suas cópias das variações', () => {
     const payload = {
@@ -41,6 +44,69 @@ test('mantém atributos do kit no item e remove suas cópias das variações', (
         ['COLOR']
     );
     assert.equal(payload.variations[0].attributes.length, 7, 'não deve modificar o payload original');
+});
+
+test('cause 146: item, combinações e atributos da variação ficam disjuntos', () => {
+    // Caso real de 20/10/2026 (MLB12443): atributos com tag variation_attribute
+    // preenchidos no formulário geral saíam no item E em cada variação (herança),
+    // e o ML recusava com "Same attributes are used in more than of ...".
+    const payload = {
+        title: 'Dinossauro monta e desmonta',
+        category_id: 'MLB12443',
+        attributes: [
+            { id: 'BRAND', value_name: 'Pretty Little Baby' },
+            { id: 'HEIGHT', value_name: '15 cm' },
+            { id: 'LINE', value_name: 'Dinossauro' },
+            { id: 'PIECES_NUMBER', value_id: '-1', value_name: null }
+        ],
+        variations: [
+            {
+                attribute_combinations: [
+                    { id: 'PIECES_NUMBER', value_name: '1' },
+                    { id: 'CHARACTER_VERSION', value_name: 'Dinossauro' }
+                ],
+                attributes: [
+                    { id: 'SELLER_SKU', value_name: 'DINO-1' },
+                    { id: 'HEIGHT', value_name: '15 cm' },
+                    { id: 'CHARACTER_VERSION', value_name: 'Dinossauro' }
+                ]
+            },
+            {
+                attribute_combinations: [
+                    { id: 'PIECES_NUMBER', value_name: '2' },
+                    { id: 'CHARACTER_VERSION', value_name: 'Dinossauro' }
+                ],
+                attributes: [{ id: 'SELLER_SKU', value_name: 'DINO-2' }]
+            }
+        ]
+    };
+
+    const normalized = normalizeTraditionalVariationPayload(payload);
+    const itemIds = normalized.attributes.map((attribute: any) => attribute.id);
+    assert.deepEqual(itemIds, ['BRAND', 'LINE']);
+
+    for (const variation of normalized.variations) {
+        const comboIds = variation.attribute_combinations.map((attribute: any) => attribute.id);
+        const ownIds = variation.attributes.map((attribute: any) => attribute.id);
+        const all = [...itemIds, ...comboIds, ...ownIds];
+        assert.equal(new Set(all).size, all.length, `ids repetidos entre as listas: ${all.join(', ')}`);
+        assert.ok(ownIds.includes('HEIGHT'), 'a variação que não trouxe HEIGHT herda o valor do item');
+    }
+    assert.deepEqual(findVariationCombinationProblems(normalized), []);
+});
+
+test('recusa combinação "Não se aplica" e combinação repetida antes de chamar o ML', () => {
+    const payload = {
+        variations: [
+            { attribute_combinations: [{ id: 'PIECES_NUMBER', value_id: '-1', value_name: null }, { id: 'CHARACTER_VERSION', value_name: 'Dinossauro' }] },
+            { attribute_combinations: [{ id: 'PIECES_NUMBER', value_name: '1' }, { id: 'CHARACTER_VERSION', value_name: 'Dinossauro' }] },
+            { attribute_combinations: [{ id: 'PIECES_NUMBER', value_name: '1' }, { id: 'CHARACTER_VERSION', value_name: 'dinossauro' }] }
+        ]
+    };
+    const problems = findVariationCombinationProblems(payload);
+    assert.equal(problems.length, 2);
+    assert.match(problems[0], /PIECES_NUMBER/);
+    assert.match(problems[1], /Variações 2 e 3/);
 });
 
 test('não altera payload simples sem variações', () => {
