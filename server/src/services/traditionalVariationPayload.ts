@@ -126,7 +126,7 @@ export function findVariationCombinationProblems(payload: any): string[] {
             }
         }
         const key = combinations
-            .map((attribute: any) => `${attribute?.id}=${String(attribute?.value_name ?? attribute?.value_id ?? '').trim().toLowerCase()}`)
+            .map((attribute: any) => `${attribute?.id}=${String(attribute?.value_id ?? attribute?.value_name ?? '').trim()}`)
             .sort()
             .join('|');
         if (seen.has(key)) {

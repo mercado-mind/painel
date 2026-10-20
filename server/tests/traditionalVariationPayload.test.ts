@@ -100,13 +100,43 @@ test('recusa combinação "Não se aplica" e combinação repetida antes de cham
         variations: [
             { attribute_combinations: [{ id: 'PIECES_NUMBER', value_id: '-1', value_name: null }, { id: 'CHARACTER_VERSION', value_name: 'Dinossauro' }] },
             { attribute_combinations: [{ id: 'PIECES_NUMBER', value_name: '1' }, { id: 'CHARACTER_VERSION', value_name: 'Dinossauro' }] },
-            { attribute_combinations: [{ id: 'PIECES_NUMBER', value_name: '1' }, { id: 'CHARACTER_VERSION', value_name: 'dinossauro' }] }
+            { attribute_combinations: [{ id: 'PIECES_NUMBER', value_name: '1' }, { id: 'CHARACTER_VERSION', value_name: 'Dinossauro' }] }
         ]
     };
     const problems = findVariationCombinationProblems(payload);
     assert.equal(problems.length, 2);
     assert.match(problems[0], /PIECES_NUMBER/);
     assert.match(problems[1], /Variações 2 e 3/);
+});
+
+test('anúncio com variações que já funcionava sai idêntico (sem atributos repetidos)', () => {
+    const payload = {
+        title: 'Camiseta básica',
+        category_id: 'MLB31447',
+        attributes: [
+            { id: 'BRAND', value_name: 'Marca' },
+            { id: 'MODEL', value_name: 'Básica' },
+            { id: 'SALE_FORMAT', value_name: 'Unidade' }
+        ],
+        variations: [
+            {
+                price: 49.9,
+                available_quantity: 10,
+                attribute_combinations: [{ id: 'COLOR', value_id: '52049', value_name: 'Preto' }, { id: 'SIZE', value_name: 'M' }],
+                attributes: [{ id: 'SELLER_SKU', value_name: 'CAM-PRE-M' }, { id: 'GTIN', value_name: '7890000000011' }],
+                picture_ids: ['1']
+            },
+            {
+                price: 49.9,
+                available_quantity: 5,
+                attribute_combinations: [{ id: 'COLOR', value_id: '52049', value_name: 'Preto' }, { id: 'SIZE', value_name: 'G' }],
+                attributes: [{ id: 'SELLER_SKU', value_name: 'CAM-PRE-G' }],
+                picture_ids: ['1']
+            }
+        ]
+    };
+    assert.deepEqual(normalizeTraditionalVariationPayload(payload), payload);
+    assert.deepEqual(findVariationCombinationProblems(payload), []);
 });
 
 test('não altera payload simples sem variações', () => {
