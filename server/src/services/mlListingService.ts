@@ -1648,6 +1648,27 @@ export class MLListingService {
     /**
      * Helper para persistir um item recém criado no banco de dados local
      */
+    /**
+     * Mesma regra da sincronização completa (performListingsSync): com variações,
+     * o SKU é o SELLER_SKU da primeira variação que tiver; sem variações, o
+     * SELLER_SKU dos atributos do item. Só é usado quando não veio SKU explícito.
+     */
+    private static resolveItemSkuFromAttributes(item: any): string {
+        if (Array.isArray(item?.variations) && item.variations.length > 0) {
+            for (const variation of item.variations) {
+                const skuAttr = Array.isArray(variation?.attributes)
+                    ? variation.attributes.find((a: any) => a?.id === 'SELLER_SKU')
+                    : undefined;
+                if (skuAttr?.value_name) return skuAttr.value_name;
+                if (variation?.seller_custom_field) return variation.seller_custom_field;
+            }
+            return '';
+        }
+        const attrs: any[] = Array.isArray(item?.attributes) ? item.attributes : [];
+        const skuAttr = attrs.find((a) => a?.id?.toUpperCase?.() === 'SELLER_SKU' || a?.name?.toUpperCase?.() === 'SKU');
+        return skuAttr?.value_name || (Array.isArray(skuAttr?.values) ? skuAttr.values[0]?.name : undefined) || '';
+    }
+
     private static async persistItemToDb(ownerId: string, newItem: any, customSku?: string): Promise<'persisted' | 'queued' | 'failed'> {
         const fallbackThumbnail = newItem.pictures?.[0]?.secure_url || newItem.pictures?.[0]?.url || '';
         const dbItem: LocalListingRow = {
@@ -1662,7 +1683,7 @@ export class MLListingService {
             catalog_listing: newItem.catalog_listing ?? false,
             shipping_mode: newItem.shipping?.mode || null,
             logistic_type: newItem.shipping?.logistic_type || null,
-            sku: customSku || newItem.seller_custom_field || null,
+            sku: customSku || newItem.seller_custom_field || this.resolveItemSkuFromAttributes(newItem) || null,
             date_created: newItem.date_created || new Date().toISOString(),
             last_synced_at: new Date().toISOString(),
         };
