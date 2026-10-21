@@ -139,6 +139,35 @@ test('anúncio com variações que já funcionava sai idêntico (sem atributos r
     assert.deepEqual(findVariationCombinationProblems(payload), []);
 });
 
+test('cópia da escala: SKU novo no item e nas variações fica só nas variações', () => {
+    // Caso real de 21/10/2026: o anúncio MLB5439629983 subiu, mas as 2 cópias da
+    // escala falharam com cause 146, porque o SKU da cópia foi gravado no item e em
+    // cada variação (clonePayloadForScaling).
+    const scaledCopy = {
+        title: 'Dinossauro monta e desmonta',
+        attributes: [
+            { id: 'BRAND', value_name: 'Pretty Little Baby' },
+            { id: 'SELLER_SKU', value_name: 'DINO-COPIA-1' }
+        ],
+        variations: [1, 2].map(n => ({
+            seller_custom_field: 'DINO-COPIA-1',
+            attribute_combinations: [{ id: 'PIECES_NUMBER', value_name: String(n) }],
+            attributes: [
+                { id: 'HEIGHT', value_name: '15 cm' },
+                { id: 'GTIN', value_name: `789000000000${n}` },
+                { id: 'SELLER_SKU', value_name: 'DINO-COPIA-1' }
+            ]
+        }))
+    };
+
+    const normalized = normalizeTraditionalVariationPayload(scaledCopy);
+    assert.deepEqual(normalized.attributes.map((attribute: any) => attribute.id), ['BRAND']);
+    for (const variation of normalized.variations) {
+        assert.deepEqual(variation.attributes.map((attribute: any) => attribute.id), ['HEIGHT', 'GTIN', 'SELLER_SKU']);
+        assert.equal(variation.seller_custom_field, 'DINO-COPIA-1');
+    }
+});
+
 test('não altera payload simples sem variações', () => {
     const payload = { title: 'Produto simples', attributes: [{ id: 'BRAND', value_name: 'Marca' }] };
     assert.equal(normalizeTraditionalVariationPayload(payload), payload);

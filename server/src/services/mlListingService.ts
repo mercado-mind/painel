@@ -230,6 +230,13 @@ export class MLListingService {
             payload.attributes = attributes;
         }
 
+        // 5. Cópia com variações (fluxo tradicional): o SKU acima entra no item e
+        // nas variações; o ML recusa atributo repetido (cause 146). Mesma
+        // separação de listas do anúncio original. Sem variações, nada muda.
+        if (Array.isArray(payload.variations) && payload.variations.length > 0) {
+            return normalizeTraditionalVariationPayload(payload);
+        }
+
         return payload;
     }
 
@@ -241,7 +248,12 @@ export class MLListingService {
         const userMeResponse = await MLApiClient.get("/users/me", {
             headers: { Authorization: `Bearer ${accessToken}` }
         });
-        const isCatalogMode = true; // Forçar modo User Product conforme solicitado
+        // Contas User Product continuam com family_name (comportamento anterior).
+        // Contas tradicionais exigem title: o ML recusa family_name nelas
+        // ("The field family name is invalid" + "[title]" obrigatório).
+        const meTags = Array.isArray(userMeResponse.data?.tags) ? userMeResponse.data.tags : [];
+        const isCatalogMode = meTags.includes('user_product_seller');
+        console.log(`[MLListingService] Duplicar: conta ${isCatalogMode ? 'NOVO (UP)' : 'ANTIGO'} -> ${isCatalogMode ? 'family_name' : 'title'}`);
 
         const itemResponse = await MLApiClient.get(`/items/${item_id}?include_attributes=all`, {
             headers: { Authorization: `Bearer ${accessToken}` }
@@ -426,6 +438,13 @@ export class MLListingService {
                 free_shipping: itemData.shipping.free_shipping,
                 local_pick_up: itemData.shipping.local_pick_up
             };
+        }
+
+        // Conta tradicional com variações: mesmas regras de listas disjuntas da criação.
+        if (!isCatalogMode && Array.isArray(payload.variations) && payload.variations.length > 0) {
+            const normalized = normalizeTraditionalVariationPayload(payload);
+            Object.assign(payload, normalized);
+            console.log(`[MLListingService] Duplicar - atributos por lista:`, JSON.stringify(summarizeVariationPayloadAttributes(payload)));
         }
 
         // 4. Loop de Validação e Auto-correção
