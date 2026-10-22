@@ -2,12 +2,40 @@ import { supabase } from "../config/supabase";
 import { getMonthlyContractCycle } from "../utils/contractCycle";
 import { redis } from "../config/redis";
 import { QUEUE_NAMESPACE } from "../queues/queueNames";
+import {
+    ATTENTION_SIGNALS,
+    ListKind,
+    businessDaysInRange,
+    compareBySeverity,
+    daysWithoutDelivery,
+    flowStage,
+    isCompletedTask,
+    isConcluidoStatus,
+    isOpenTask,
+    listKind as resolveListKind,
+    saoPauloDateKey,
+    SignalKey,
+    taskSignals,
+} from "./operationalRoutineRules";
 
 interface OperationalFilters {
     from: number;
     to: number;
     assigneeId?: string;
     ownerId?: string;
+    listKind?: ListKind;
+}
+
+export interface RoutineFilters {
+    assigneeId?: string;
+    ownerId?: string;
+    listKind?: ListKind;
+}
+
+interface DirectoryClient {
+    ownerId: string;
+    clientName: string;
+    listName?: string;
 }
 
 interface TaskRow {
@@ -26,6 +54,9 @@ interface TaskRow {
     is_completed?: boolean;
     assignee_ids?: string[];
     task_data?: any;
+    clickup_updated_at?: number | null;
+    status_color?: string | null;
+    parent_id?: string | null;
 }
 
 const PAGE_SIZE = 1000;
@@ -117,7 +148,7 @@ export class OperationalControlService {
         if (foldersError) throw foldersError;
 
         const ownerIds = [...new Set((clients || []).map((client: any) => String(client.owner_id)).filter(Boolean))];
-        if (!ownerIds.length) return { clientByList: new Map<string, { ownerId: string; clientName: string }>(), clients: [] };
+        if (!ownerIds.length) return { clientByList: new Map<string, DirectoryClient>(), clients: [], listsByOwner: new Map<string, string[]>() };
         const { data: roles, error: rolesError } = await supabase
             .from("user_roles")
             .select("linked_owner_id, is_active")
@@ -129,7 +160,17 @@ export class OperationalControlService {
         const activeClients = (clients || []).filter((client: any) => activeOwnerIds.has(String(client.owner_id)));
 
         const clientByFolder = new Map(activeClients.map((client: any) => [String(client.list_id), client]));
-        const result = new Map<string, { ownerId: string; clientName: string }>();
+        const result = new Map<string, DirectoryClient>();
+        // Um mesmo folder pode estar vinculado a mais de um cliente ativo; para a
+        // checagem "cliente sem entrega" cada cliente enxerga as listas do folder dele.
+        const listsByOwner = new Map<string, string[]>();
+        const folderById = new Map((folders || []).map((folder: any) => [String(folder.folder_id), folder]));
+        for (const client of activeClients as any[]) {
+            const folder: any = folderById.get(String(client.list_id));
+            const listIds = (folder?.folder_data?.lists || []).map((list: any) => String(list?.id || "")).filter(Boolean);
+            const ownerId = String(client.owner_id);
+            listsByOwner.set(ownerId, [...new Set([...(listsByOwner.get(ownerId) || []), ...listIds])]);
+        }
         for (const folder of folders || []) {
             const client: any = clientByFolder.get(String(folder.folder_id));
             if (!client) continue;
@@ -138,6 +179,7 @@ export class OperationalControlService {
                 result.set(String(list.id), {
                     ownerId: String(client.owner_id),
                     clientName: String(client.client_name || "Cliente sem nome"),
+                    listName: String(list.name || ""),
                 });
             }
         }
@@ -152,11 +194,12 @@ export class OperationalControlService {
         return {
             clientByList: result,
             clients: [...uniqueClients.values()].sort((a, b) => a.clientName.localeCompare(b.clientName, "pt-BR")),
+            listsByOwner,
         };
     }
 
     static async summary(filters: OperationalFilters) {
-        const scope = `summary:v2:${dateKey(Date.now())}:${filters.from}:${filters.to}:${filters.assigneeId || "all"}:${filters.ownerId || "all"}`;
+        const scope = `summary:v3:${dateKey(Date.now())}:${filters.from}:${filters.to}:${filters.assigneeId || "all"}:${filters.ownerId || "all"}:${filters.listKind || "all"}`;
         return this.cached(scope, () => this.buildSummary(filters));
     }
 
@@ -177,6 +220,7 @@ export class OperationalControlService {
                     return filters.assigneeId ? query.contains("assignee_ids", [filters.assigneeId]) : query;
                 },
                 "task_id, list_id, status, status_type, date_created, date_done, due_date, assignee_ids, task_data",
+
             ),
             this.readTaskPages(
                 (query) => {
@@ -188,14 +232,18 @@ export class OperationalControlService {
             this.activeClientDirectory(),
         ]);
 
-        const clientByList = filters.ownerId
-            ? new Map([...directory.clientByList].filter(([, client]) => client.ownerId === filters.ownerId))
-            : directory.clientByList;
+        const clientByList = new Map([...directory.clientByList].filter(([, client]) =>
+            (!filters.ownerId || client.ownerId === filters.ownerId)
+            && (!filters.listKind || resolveListKind(client.listName) === filters.listKind)
+        ));
 
         // O controle operacional de clientes considera somente listas que pertencem
         // a uma pasta cadastrada. Listas internas do ClickUp não possuem cliente.
         const clientCreatedTasks = createdTasks.filter((task) => clientByList.has(String(task.list_id)));
-        const clientCompletedTasks = completedTasks.filter((task) => clientByList.has(String(task.list_id)));
+        // Concluída = status "concluido" com date_done no período. Status do tipo
+        // "done" do ClickUp que não sejam "concluido" continuam em aberto e não
+        // entram aqui (evita contar a mesma tarefa como aberta e concluída).
+        const clientCompletedTasks = completedTasks.filter((task) => clientByList.has(String(task.list_id)) && isCompletedTask(task));
         const currentlyOpen = allTasks.filter((task) => clientByList.has(String(task.list_id)) && !isExplicitlyCompleted(task));
         const overdue = currentlyOpen.filter((task) => task.due_date && dateKey(task.due_date) < today);
         const dueToday = currentlyOpen.filter((task) => task.due_date && dateKey(task.due_date) === today);
@@ -249,6 +297,8 @@ export class OperationalControlService {
             }
         }
 
+        // "to" é exclusivo (início do dia seguinte ao último dia escolhido).
+        const periodBusinessDays = businessDaysInRange(dateKey(filters.from), dateKey(Math.max(filters.from, filters.to - 1)));
         const completedByDay = new Map<string, number>();
         for (const task of clientCompletedTasks) {
             if (!task.date_done) continue;
@@ -272,7 +322,12 @@ export class OperationalControlService {
 
         return {
             responseVersion: 2,
-            period: { from: filters.from, to: filters.to, assigneeId: filters.assigneeId || null, ownerId: filters.ownerId || null },
+            period: { from: filters.from, to: filters.to, assigneeId: filters.assigneeId || null, ownerId: filters.ownerId || null, listKind: filters.listKind || null },
+            completedPeriod: {
+                total: clientCompletedTasks.length,
+                businessDays: periodBusinessDays,
+                averagePerBusinessDay: periodBusinessDays ? Math.round((clientCompletedTasks.length / periodBusinessDays) * 10) / 10 : 0,
+            },
             clients: directory.clients,
             cards: {
                 completed: clientCompletedTasks.length,
@@ -300,6 +355,208 @@ export class OperationalControlService {
                 dueToday: dueToday.map(attentionTask),
                 open: currentlyOpen.map(attentionTask),
             },
+        };
+    }
+
+    static async routine(filters: RoutineFilters) {
+        const scope = `routine:v1:${dateKey(Date.now())}:${filters.assigneeId || "all"}:${filters.ownerId || "all"}:${filters.listKind || "all"}`;
+        return this.cached(scope, () => this.buildRoutine(filters, Date.now()));
+    }
+
+    private static async readTasksInLists(
+        listIds: string[],
+        columns: string,
+        configure: (query: any) => any,
+        options: { parentsOnly?: boolean } = { parentsOnly: true },
+    ): Promise<TaskRow[]> {
+        const rows: TaskRow[] = [];
+        for (let index = 0; index < listIds.length; index += 100) {
+            const chunk = listIds.slice(index, index + 100);
+            for (let from = 0; ; from += PAGE_SIZE) {
+                let query = supabase
+                    .from("clickup_tasks")
+                    .select(columns)
+                    .in("list_id", chunk)
+                    .is("deleted_at", null)
+                    .order("task_id")
+                    .range(from, from + PAGE_SIZE - 1);
+                if (options.parentsOnly !== false) query = query.is("parent_id", null);
+                query = configure(query);
+                const { data, error } = await query;
+                if (error) throw error;
+                rows.push(...((data || []) as unknown as TaskRow[]));
+                if ((data || []).length < PAGE_SIZE) break;
+            }
+        }
+        return rows;
+    }
+
+    private static async readSubtaskCounts(parentIds: string[]) {
+        const counts = new Map<string, { done: number; total: number }>();
+        for (let index = 0; index < parentIds.length; index += 150) {
+            const chunk = parentIds.slice(index, index + 150);
+            for (let from = 0; ; from += PAGE_SIZE) {
+                const { data, error } = await supabase
+                    .from("clickup_tasks")
+                    .select("task_id, parent_id, status")
+                    .in("parent_id", chunk)
+                    .is("deleted_at", null)
+                    .order("task_id")
+                    .range(from, from + PAGE_SIZE - 1);
+                if (error) throw error;
+                for (const row of (data || []) as any[]) {
+                    const parentId = String(row.parent_id);
+                    const current = counts.get(parentId) || { done: 0, total: 0 };
+                    current.total += 1;
+                    if (isConcluidoStatus(row)) current.done += 1;
+                    counts.set(parentId, current);
+                }
+                if ((data || []).length < PAGE_SIZE) break;
+            }
+        }
+        return counts;
+    }
+
+    /**
+     * Rotina do dia: sinais, fila, pessoas e clientes sem entrega.
+     * Fonte: clickup_tasks (somente tarefas-pai, não excluídas) das listas das
+     * pastas de clientes ativos. Regra de status igual à tela atual:
+     * concluída = status "concluido"; qualquer outro status = em aberto.
+     */
+    static async buildRoutine(filters: RoutineFilters, now: number) {
+        const today = saoPauloDateKey(now);
+        const directory = await this.activeClientDirectory();
+        const clientByList = new Map([...directory.clientByList].filter(([, client]) =>
+            (!filters.ownerId || client.ownerId === filters.ownerId)
+            && (!filters.listKind || resolveListKind(client.listName) === filters.listKind)
+        ));
+        const listIds = [...clientByList.keys()];
+        const matchesAssignee = (task: TaskRow) => !filters.assigneeId
+            || (Array.isArray(task.assignee_ids) && task.assignee_ids.map(String).includes(filters.assigneeId));
+
+        const detailColumns = "task_id, list_id, list_name, name, status, status_type, status_color, date_created, date_done, due_date, clickup_updated_at, assignee_ids, task_data";
+        const [openCandidates, completedRows, recentCompleted] = listIds.length ? await Promise.all([
+            // Tudo que não é "concluido" (o filtro em memória normaliza acentos/caixa).
+            this.readTasksInLists(listIds, detailColumns, (query) => query.not("status", "ilike", "conclu_do")),
+            // Conclusões (leve) para "última entrega" de cada cliente.
+            this.readTasksInLists(listIds, "task_id, list_id, status, date_done, assignee_ids", (query) =>
+                query.ilike("status", "conclu_do").not("date_done", "is", null)),
+            // Concluídas recentes com detalhe (para a aba "Concluídas hoje").
+            this.readTasksInLists(listIds, detailColumns, (query) =>
+                query.ilike("status", "conclu_do").gte("date_done", now - 2 * 24 * 60 * 60 * 1000)),
+        ]) : [[], [], []] as TaskRow[][];
+
+        const openTasks = openCandidates.filter((task) => isOpenTask(task) && matchesAssignee(task));
+        const completedToday = recentCompleted.filter((task) =>
+            isCompletedTask(task) && saoPauloDateKey(Number(task.date_done)) === today && matchesAssignee(task));
+        const queueSource = [...openTasks, ...completedToday];
+        const subtasks = await this.readSubtaskCounts(queueSource.map((task) => String(task.task_id)));
+
+        const assigneesOf = (task: TaskRow) => (Array.isArray(task.task_data?.assignees) ? task.task_data.assignees : [])
+            .map((assignee: any) => ({
+                id: String(assignee.id ?? assignee.email ?? assignee.username ?? ""),
+                name: String(assignee.username || assignee.email || "Sem nome"),
+            }))
+            .filter((assignee: { id: string }) => assignee.id);
+
+        const signalCounts: Record<SignalKey, number> = {
+            overdue: 0, dueToday: 0, dueTomorrow: 0, unassigned: 0, stalled: 0,
+            reviewWaiting: 0, robotStandBy: 0, noDueDate: 0, completedToday: 0,
+        };
+        const tasks = queueSource.map((task) => {
+            const client = clientByList.get(String(task.list_id));
+            const signals = taskSignals(task, now);
+            for (const signal of signals) signalCounts[signal.key] += 1;
+            const listName = client?.listName || task.list_name || task.task_data?.list?.name || "";
+            return {
+                taskId: String(task.task_id),
+                name: String(task.name || task.task_data?.name || "Tarefa sem título"),
+                url: String(task.task_data?.url || `https://app.clickup.com/t/${task.task_id}`),
+                listName,
+                listKind: resolveListKind(listName),
+                ownerId: client?.ownerId || null,
+                clientName: client?.clientName || "Cliente não identificado",
+                status: String(task.status || ""),
+                statusColor: task.status_color || task.task_data?.status?.color || null,
+                assignees: assigneesOf(task),
+                dateCreated: task.date_created || null,
+                dueDate: task.due_date || null,
+                updatedAt: task.clickup_updated_at || null,
+                dateDone: isCompletedTask(task) ? task.date_done : null,
+                completed: isCompletedTask(task),
+                flowStage: flowStage(task),
+                subtasks: subtasks.get(String(task.task_id)) || { done: 0, total: 0 },
+                signals,
+                attention: signals.some((signal) => ATTENTION_SIGNALS.includes(signal.key)),
+            };
+        }).sort((a, b) => compareBySeverity(a.signals, b.signals)
+            || Number(a.dueDate || Number.MAX_SAFE_INTEGER) - Number(b.dueDate || Number.MAX_SAFE_INTEGER)
+            || a.taskId.localeCompare(b.taskId));
+
+        // Quem está fazendo o quê (por assignee, sem indicador de sobrecarga).
+        const people = new Map<string, { id: string; name: string; open: number; executing: number; standBy: number; review: number; overdue: number; completedToday: number }>();
+        const personRow = (assignee: { id: string; name: string }) => {
+            const row = people.get(assignee.id) || { id: assignee.id, name: assignee.name, open: 0, executing: 0, standBy: 0, review: 0, overdue: 0, completedToday: 0 };
+            people.set(assignee.id, row);
+            return row;
+        };
+        for (const task of tasks) {
+            for (const assignee of task.assignees) {
+                if (filters.assigneeId && assignee.id !== filters.assigneeId) continue;
+                const row = personRow(assignee);
+                if (task.completed) { row.completedToday += 1; continue; }
+                row.open += 1;
+                if (task.flowStage === "iniciado" || task.flowStage === "em_processo") row.executing += 1;
+                if (task.flowStage === "stand_by") row.standBy += 1;
+                if (task.flowStage === "revisao") row.review += 1;
+                if (task.signals.some((signal) => signal.key === "overdue")) row.overdue += 1;
+            }
+        }
+
+        // Clientes sem entrega há 3 dias ou mais (ou nunca).
+        const lastDoneByList = new Map<string, number>();
+        for (const task of completedRows) {
+            if (!isCompletedTask(task) || !matchesAssignee(task)) continue;
+            const listId = String(task.list_id);
+            lastDoneByList.set(listId, Math.max(lastDoneByList.get(listId) || 0, Number(task.date_done)));
+        }
+        const openByList = new Map<string, number>();
+        for (const task of openTasks) openByList.set(String(task.list_id), (openByList.get(String(task.list_id)) || 0) + 1);
+        const activeClients = directory.clients.filter((client) => !filters.ownerId || client.ownerId === filters.ownerId);
+        const clientRows = activeClients.map((client) => {
+            const ownerLists = (directory.listsByOwner.get(client.ownerId) || []).filter((listId) =>
+                !filters.listKind || resolveListKind(directory.clientByList.get(listId)?.listName) === filters.listKind);
+            const lastDeliveryAt = ownerLists.reduce((max, listId) => Math.max(max, lastDoneByList.get(listId) || 0), 0) || null;
+            const days = daysWithoutDelivery(lastDeliveryAt, now);
+            return {
+                ownerId: client.ownerId,
+                clientName: client.clientName,
+                lastDeliveryAt,
+                daysWithoutDelivery: days,
+                openTasks: ownerLists.reduce((total, listId) => total + (openByList.get(listId) || 0), 0),
+                withoutDelivery: days === null || days >= 3,
+            };
+        });
+        const clientsWithoutDelivery = clientRows
+            .filter((client) => client.withoutDelivery)
+            .sort((a, b) => (b.daysWithoutDelivery ?? Number.MAX_SAFE_INTEGER) - (a.daysWithoutDelivery ?? Number.MAX_SAFE_INTEGER)
+                || a.clientName.localeCompare(b.clientName, "pt-BR"));
+
+        return {
+            responseVersion: 1,
+            generatedAt: now,
+            today,
+            filters: { assigneeId: filters.assigneeId || null, ownerId: filters.ownerId || null, listKind: filters.listKind || null },
+            counts: {
+                ...signalCounts,
+                attention: tasks.filter((task) => task.attention).length,
+                clientsWithoutDelivery: clientsWithoutDelivery.length,
+                activeClients: activeClients.length,
+                open: openTasks.length,
+            },
+            tasks,
+            people: [...people.values()].sort((a, b) => b.overdue - a.overdue || b.open - a.open || a.name.localeCompare(b.name, "pt-BR")),
+            clientsWithoutDelivery,
         };
     }
 

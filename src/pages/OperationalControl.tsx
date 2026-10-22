@@ -1,9 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "react-router-dom";
 import {
   AlertTriangle,
-  CalendarClock,
   CheckCircle2,
   ClipboardList,
   Clock3,
@@ -13,16 +12,13 @@ import {
   Users,
   Check,
   ChevronsUpDown,
+  ExternalLink,
+  Search,
 } from "lucide-react";
 import {
-  Bar,
-  BarChart,
   CartesianGrid,
-  Cell,
   Line,
   LineChart,
-  Pie,
-  PieChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -35,6 +31,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { useClickUpEvents } from "@/hooks/useClickUpEvents";
 import { useToast } from "@/hooks/use-toast";
@@ -50,6 +47,7 @@ interface AttentionTask {
 interface OperationalSummary {
   responseVersion: number;
   period: { from: number; to: number };
+  completedPeriod?: { total: number; businessDays: number; averagePerBusinessDay: number };
   clients: Array<{ ownerId: string; clientName: string }>;
   cards: { completed: number; overdue: number; dueToday: number; open: number; adsDelivered: number; researchDelivered: number; adsOpen: number; researchOpen: number; researchProductsOpen: number };
   statusDistribution: Array<{ name: string; value: number }>;
@@ -96,8 +94,6 @@ interface ClientCommerceMetricsListResponse {
   clients: Array<Pick<ClientCommerceMetricsResponse, 'client' | 'coverage' | 'comparison'>>;
 }
 
-const PIE_COLORS = ["#16a34a", "#2563eb", "#dc2626"];
-
 function toInputDate(date: Date) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -135,35 +131,210 @@ function EmptyChart({ message }: { message: string }) {
   return <div className="flex h-[280px] items-center justify-center text-sm text-slate-400">{message}</div>;
 }
 
-function AttentionList({ title, tasks, emptyMessage, accent, count }: {
-  title: string;
-  tasks: AttentionTask[];
-  emptyMessage: string;
-  accent: string;
-  count?: number;
-}) {
+type RoutineSignalKey =
+  | "overdue"
+  | "dueToday"
+  | "dueTomorrow"
+  | "unassigned"
+  | "stalled"
+  | "reviewWaiting"
+  | "robotStandBy"
+  | "noDueDate"
+  | "completedToday";
+
+type ListKindFilter = "" | "anuncio" | "gerais";
+type FlowStage = "stand_by" | "iniciado" | "em_processo" | "revisao" | "concluido";
+
+interface RoutineTask {
+  taskId: string;
+  name: string;
+  url: string;
+  listName: string;
+  listKind: "anuncio" | "gerais" | "outra";
+  ownerId: string | null;
+  clientName: string;
+  status: string;
+  statusColor: string | null;
+  assignees: Array<{ id: string; name: string }>;
+  dateCreated: number | null;
+  dueDate: number | null;
+  updatedAt: number | null;
+  dateDone: number | null;
+  completed: boolean;
+  flowStage: FlowStage | null;
+  subtasks: { done: number; total: number };
+  signals: Array<{ key: RoutineSignalKey; label: string; weight: number }>;
+  attention: boolean;
+}
+
+interface OperationalRoutine {
+  responseVersion: number;
+  generatedAt: number;
+  today: string;
+  counts: Record<RoutineSignalKey, number> & { attention: number; clientsWithoutDelivery: number; activeClients: number; open: number };
+  tasks: RoutineTask[];
+  people: Array<{ id: string; name: string; open: number; executing: number; standBy: number; review: number; overdue: number; completedToday: number }>;
+  clientsWithoutDelivery: Array<{ ownerId: string; clientName: string; lastDeliveryAt: number | null; daysWithoutDelivery: number | null; openTasks: number }>;
+}
+
+// Tons semânticos já usados no painel (cards e badges).
+const TONE = {
+  error: "bg-red-50 text-red-600",
+  warning: "bg-amber-50 text-amber-700",
+  info: "bg-blue-50 text-blue-600",
+  success: "bg-emerald-50 text-emerald-700",
+  neutral: "bg-slate-100 text-slate-600",
+} as const;
+type Tone = keyof typeof TONE;
+
+const SIGNAL_TONE: Record<RoutineSignalKey, Tone> = {
+  overdue: "error",
+  dueToday: "neutral",
+  dueTomorrow: "neutral",
+  unassigned: "info",
+  stalled: "warning",
+  reviewWaiting: "warning",
+  robotStandBy: "warning",
+  noDueDate: "neutral",
+  completedToday: "success",
+};
+
+const ROUTINE_CARDS: Array<{ key: RoutineSignalKey | "clientsWithoutDelivery"; group: string; title: string; rule: string; tone: Tone }> = [
+  { key: "overdue", group: "Prazo", title: "Atrasadas", rule: "Aberta com vencimento antes de hoje", tone: "error" },
+  { key: "dueToday", group: "Prazo", title: "Vencem hoje", rule: "Aberta com vencimento hoje", tone: "neutral" },
+  { key: "dueTomorrow", group: "Prazo", title: "Vencem amanhã", rule: "Aberta com vencimento amanhã", tone: "neutral" },
+  { key: "unassigned", group: "Travas", title: "Sem responsável", rule: "Aberta sem responsável", tone: "info" },
+  { key: "stalled", group: "Travas", title: "Paradas", rule: "Iniciado/em processo sem atualização há 2+ dias úteis", tone: "warning" },
+  { key: "reviewWaiting", group: "Travas", title: "Revisão esperando", rule: "Em revisão há 1 dia ou mais", tone: "warning" },
+  { key: "robotStandBy", group: "Fila", title: "Stand by do robô", rule: "[ROBÔ] em stand by criada há 3+ dias", tone: "warning" },
+  { key: "noDueDate", group: "Fila", title: "Sem data", rule: "Aberta sem vencimento", tone: "neutral" },
+  { key: "clientsWithoutDelivery", group: "Clientes", title: "Clientes sem entrega", rule: "Cliente ativo sem conclusão há 3+ dias", tone: "error" },
+  { key: "completedToday", group: "Entregas", title: "Concluídas hoje", rule: "Status concluído com data de hoje", tone: "success" },
+];
+
+type QueueTab = "attention" | RoutineSignalKey;
+const QUEUE_TABS: Array<{ key: QueueTab; label: string }> = [
+  { key: "attention", label: "Precisa de atenção" },
+  { key: "overdue", label: "Atrasadas" },
+  { key: "dueToday", label: "Vencem hoje" },
+  { key: "dueTomorrow", label: "Vencem amanhã" },
+  { key: "unassigned", label: "Sem responsável" },
+  { key: "stalled", label: "Paradas" },
+  { key: "reviewWaiting", label: "Revisão esperando" },
+  { key: "robotStandBy", label: "Stand by do robô" },
+  { key: "noDueDate", label: "Sem data" },
+  { key: "completedToday", label: "Concluídas hoje" },
+];
+
+const FLOW_STEPS: Array<{ key: FlowStage; label: string }> = [
+  { key: "stand_by", label: "Stand by" },
+  { key: "iniciado", label: "Iniciado" },
+  { key: "em_processo", label: "Em processo" },
+  { key: "revisao", label: "Revisão" },
+  { key: "concluido", label: "Concluído" },
+];
+
+const QUEUE_PAGE_SIZE = 25;
+
+function formatShortDate(value: number | null) {
+  return value ? new Date(value).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) : "—";
+}
+
+function formatDateTime(value: number | null) {
+  return value ? new Date(value).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";
+}
+
+function relativeTime(value: number | undefined, now: number) {
+  if (!value) return "—";
+  const minutes = Math.max(0, Math.floor((now - value) / 60_000));
+  if (minutes < 1) return "agora";
+  if (minutes < 60) return `há ${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  return `há ${hours} h${minutes % 60 ? ` ${minutes % 60} min` : ""}`;
+}
+
+function ToneBadge({ tone, children, className }: { tone: Tone; children: React.ReactNode; className?: string }) {
+  return <span className={cn("inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-bold", TONE[tone], className)}>{children}</span>;
+}
+
+function StatusBadge({ status }: { status: string }) {
+  return <span className="inline-flex items-center whitespace-nowrap rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold capitalize text-slate-700">{status || "—"}</span>;
+}
+
+function SignalBadge({ task }: { task: RoutineTask }) {
+  const signal = task.signals[0];
+  if (!signal) return <span className="text-xs text-slate-400">—</span>;
+  return <ToneBadge tone={SIGNAL_TONE[signal.key]}>{signal.label}</ToneBadge>;
+}
+
+function assigneeNames(task: RoutineTask) {
+  return task.assignees.length ? task.assignees.map((assignee) => assignee.name).join(", ") : "Sem responsável";
+}
+
+function filterQueue(tasks: RoutineTask[], tab: QueueTab) {
+  if (tab === "attention") return tasks.filter((task) => task.attention);
+  return tasks.filter((task) => task.signals.some((signal) => signal.key === tab));
+}
+
+function TaskDetail({ task }: { task: RoutineTask | null }) {
+  if (!task) {
+    return (
+      <Card className="border-slate-200 shadow-sm">
+        <CardHeader><CardTitle className="text-base">Detalhe da tarefa</CardTitle></CardHeader>
+        <CardContent><div className="py-12 text-center text-sm text-slate-400">Clique em uma tarefa da fila para ver os detalhes.</div></CardContent>
+      </Card>
+    );
+  }
+  const currentStep = FLOW_STEPS.findIndex((step) => step.key === task.flowStage);
+  const rows: Array<[string, string]> = [
+    ["Cliente", task.clientName],
+    ["Lista", task.listName || "—"],
+    ["Responsável", assigneeNames(task)],
+    ["Criada em", formatShortDate(task.dateCreated)],
+    ["Vencimento", task.dueDate ? formatShortDate(task.dueDate) : "Sem data"],
+    ["Última atualização", formatDateTime(task.updatedAt)],
+    ["Subtarefas", task.subtasks.total ? `${task.subtasks.done} de ${task.subtasks.total} concluídas` : "Nenhuma"],
+  ];
   return (
     <Card className="border-slate-200 shadow-sm">
-      <CardHeader className="flex-row items-center justify-between space-y-0">
-        <CardTitle className="text-base">{title}</CardTitle>
-        <span className={cn("rounded-full px-2.5 py-1 text-xs font-bold", accent)}>{count ?? tasks.length}</span>
+      <CardHeader className="space-y-3">
+        <CardTitle className="text-base">Detalhe da tarefa</CardTitle>
+        <div>
+          <p className="break-words text-sm font-semibold text-slate-900">{task.name}</p>
+          <p className="mt-1 font-mono text-xs text-slate-400">ID: {task.taskId}</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <StatusBadge status={task.status} />
+          {task.signals.map((signal) => <ToneBadge key={signal.key} tone={SIGNAL_TONE[signal.key]}>{signal.label}</ToneBadge>)}
+        </div>
       </CardHeader>
-      <CardContent>
-        {tasks.length ? (
-          <div className="max-h-[360px] divide-y divide-slate-100 overflow-y-auto pr-1">
-            {tasks.map((task) => (
-              <div key={task.taskId} className="py-3 first:pt-0">
-                <p className="truncate text-sm font-semibold text-slate-900" title={task.name}>{task.name}</p>
-                <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-500">
-                  <span className="font-mono text-slate-400">ID: {task.taskId}</span>
-                  <span>{task.clientName}</span>
-                  <span>{task.assignees.join(", ")}</span>
-                  <span>{task.dueDate ? new Date(task.dueDate).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) : "Sem prazo"}</span>
-                </div>
-              </div>
+      <CardContent className="space-y-5">
+        <dl className="divide-y divide-slate-100 text-sm">
+          {rows.map(([label, value]) => (
+            <div key={label} className="flex justify-between gap-4 py-2">
+              <dt className="shrink-0 text-slate-500">{label}</dt>
+              <dd className="min-w-0 text-right font-medium text-slate-900">{value}</dd>
+            </div>
+          ))}
+        </dl>
+        <div>
+          <p className="mb-2 text-xs font-medium uppercase tracking-wide text-slate-400">Caminho no fluxo</p>
+          <ol className="flex flex-wrap items-center gap-1.5 text-xs">
+            {FLOW_STEPS.map((step, index) => (
+              <li key={step.key} className="flex items-center gap-1.5">
+                <span className={cn(
+                  "rounded-full px-2.5 py-1 font-semibold",
+                  index === currentStep ? "bg-blue-600 text-white" : index < currentStep ? "bg-blue-50 text-blue-600" : "bg-slate-100 text-slate-500",
+                )}>{step.label}</span>
+                {index < FLOW_STEPS.length - 1 && <span className="text-slate-300">→</span>}
+              </li>
             ))}
-          </div>
-        ) : <div className="py-12 text-center text-sm text-slate-400">{emptyMessage}</div>}
+          </ol>
+          {currentStep < 0 && <p className="mt-2 text-xs text-slate-400">O status "{task.status}" não faz parte deste caminho.</p>}
+        </div>
+        <Button asChild className="w-full">
+          <a href={task.url} target="_blank" rel="noopener noreferrer"><ExternalLink className="mr-2 h-4 w-4" />Abrir no ClickUp</a>
+        </Button>
       </CardContent>
     </Card>
   );
@@ -180,8 +351,21 @@ function InternalTasksDashboard() {
   const [toDate, setToDate] = useState(initialDates.to);
   const [assigneeId, setAssigneeId] = useState("");
   const [ownerId, setOwnerId] = useState("");
+  const [listKind, setListKind] = useState<ListKindFilter>("");
+  const [search, setSearch] = useState("");
   const [clientFilterOpen, setClientFilterOpen] = useState(false);
+  const [queueTab, setQueueTab] = useState<QueueTab>("attention");
+  const [queuePage, setQueuePage] = useState(0);
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [clock, setClock] = useState(() => Date.now());
   const validPeriod = Boolean(fromDate && toDate && fromDate <= toDate);
+  const queueRef = useRef<HTMLDivElement>(null);
+  const clientsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const membersQuery = useQuery<AssignmentSettingsResponse>({
     queryKey: ["clickup-assignment-settings"],
@@ -190,14 +374,19 @@ function InternalTasksDashboard() {
     gcTime: 24 * 60 * 60_000,
   });
 
+  const filterParams = {
+    ...(assigneeId ? { assignee_id: assigneeId } : {}),
+    ...(ownerId ? { owner_id: ownerId } : {}),
+    ...(listKind ? { list_kind: listKind } : {}),
+  };
+
   const query = useQuery<OperationalSummary>({
-    queryKey: ["operational-control", "v6", fromDate, toDate, assigneeId, ownerId],
+    queryKey: ["operational-control", "v7", fromDate, toDate, assigneeId, ownerId, listKind],
     queryFn: async () => {
       const response = await apiGet("/api/clickup/operational-summary", {
         from: String(localTimestamp(fromDate)),
         to: String(localTimestamp(toDate, true)),
-        ...(assigneeId ? { assignee_id: assigneeId } : {}),
-        ...(ownerId ? { owner_id: ownerId } : {}),
+        ...filterParams,
         details: "v2",
       }) as OperationalSummary;
       if (response.responseVersion !== 2 || !response.attentionTasks) {
@@ -210,6 +399,19 @@ function InternalTasksDashboard() {
     gcTime: 24 * 60 * 60_000,
   });
 
+  const routineQuery = useQuery<OperationalRoutine>({
+    queryKey: ["operational-control", "routine", "v1", assigneeId, ownerId, listKind],
+    queryFn: async () => {
+      const response = await apiGet("/api/clickup/operational-routine", filterParams) as OperationalRoutine;
+      if (response?.responseVersion !== 1 || !Array.isArray(response.tasks)) {
+        throw new Error("O backend precisa ser atualizado para carregar a rotina do dia.");
+      }
+      return response;
+    },
+    staleTime: Infinity,
+    gcTime: 24 * 60 * 60_000,
+  });
+
   const latestClickUpEvent = clickUpEvents[0]?.timestamp;
   useEffect(() => {
     if (!latestClickUpEvent) return;
@@ -217,17 +419,52 @@ function InternalTasksDashboard() {
   }, [latestClickUpEvent, queryClient]);
 
   const data = query.data;
+  const routine = routineQuery.data;
   const selectedClient = data?.clients.find((client) => client.ownerId === ownerId);
-  const attentionTasks = data?.attentionTasks ?? { overdue: [], dueToday: [], open: [] };
+
+  const searchedTasks = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    const tasks = routine?.tasks || [];
+    if (!term) return tasks;
+    return tasks.filter((task) => task.name.toLowerCase().includes(term) || task.taskId.toLowerCase().includes(term));
+  }, [routine?.tasks, search]);
+  const queueTasks = useMemo(() => filterQueue(searchedTasks, queueTab), [searchedTasks, queueTab]);
+  const pageCount = Math.max(1, Math.ceil(queueTasks.length / QUEUE_PAGE_SIZE));
+  const currentPage = Math.min(queuePage, pageCount - 1);
+  const pageTasks = queueTasks.slice(currentPage * QUEUE_PAGE_SIZE, (currentPage + 1) * QUEUE_PAGE_SIZE);
+  const selectedTask = (routine?.tasks || []).find((task) => task.taskId === selectedTaskId) || null;
+
+  useEffect(() => { setQueuePage(0); }, [queueTab, search, assigneeId, ownerId, listKind]);
+
+  const selectRoutineCard = (key: RoutineSignalKey | "clientsWithoutDelivery") => {
+    if (key === "clientsWithoutDelivery") {
+      clientsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    setQueueTab(key);
+    queueRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const routineCount = (key: RoutineSignalKey | "clientsWithoutDelivery") => {
+    if (!routine) return 0;
+    if (key === "clientsWithoutDelivery") return routine.counts.clientsWithoutDelivery;
+    return search.trim() ? filterQueue(searchedTasks, key).length : routine.counts[key];
+  };
+
   return (
     <div className="space-y-5">
       <Card className="border-slate-200 shadow-sm">
-        <CardContent className="grid gap-5 p-5 2xl:grid-cols-[minmax(200px,260px)_minmax(0,1fr)] 2xl:items-end">
-          <div className="min-w-0">
-            <p className="text-sm font-semibold text-slate-900">Período da análise</p>
-            <p className="mt-1 text-xs text-slate-500">Rankings e conclusões respeitam o intervalo selecionado.</p>
+        <CardContent className="space-y-4 p-5">
+          <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-slate-900">Filtros</p>
+              <p className="mt-1 text-xs text-slate-500">Cliente, responsável e lista valem para todos os blocos. O período vale para "Produção do período" e "Conclusões ao longo do período".</p>
+            </div>
+            <p className="shrink-0 text-xs text-slate-500" title={routine ? formatDateTime(routine.generatedAt) : undefined}>
+              Atualizado {relativeTime(routine?.generatedAt, clock)}
+            </p>
           </div>
-          <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 2xl:grid-cols-4">
+          <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
             <label className="space-y-1 text-xs font-medium text-slate-500">
               Cliente
               <Popover open={clientFilterOpen} onOpenChange={setClientFilterOpen}>
@@ -260,10 +497,18 @@ function InternalTasksDashboard() {
               </Popover>
             </label>
             <label className="space-y-1 text-xs font-medium text-slate-500">
-              Colaborador
+              Responsável
               <select className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground" value={assigneeId} onChange={(event) => setAssigneeId(event.target.value)}>
-                <option value="">Todos os colaboradores</option>
+                <option value="">Todos os responsáveis</option>
                 {(membersQuery.data?.members || []).map((member) => <option key={member.id} value={member.id}>{member.username}</option>)}
+              </select>
+            </label>
+            <label className="space-y-1 text-xs font-medium text-slate-500">
+              Lista
+              <select className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground" value={listKind} onChange={(event) => setListKind(event.target.value as ListKindFilter)}>
+                <option value="">Anúncio e Gerais</option>
+                <option value="anuncio">Demanda Anúncio</option>
+                <option value="gerais">Demandas Gerais</option>
               </select>
             </label>
             <label className="space-y-1 text-xs font-medium text-slate-500">
@@ -274,87 +519,165 @@ function InternalTasksDashboard() {
               Data final
               <Input type="date" value={toDate} min={fromDate} onChange={(event) => setToDate(event.target.value)} />
             </label>
+            <label className="space-y-1 text-xs font-medium text-slate-500">
+              Buscar tarefa
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <Input className="pl-9" placeholder="Nome ou ID" value={search} onChange={(event) => setSearch(event.target.value)} />
+              </div>
+            </label>
           </div>
         </CardContent>
       </Card>
 
       {query.isLoading ? (
-        <div className="flex min-h-[360px] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-blue-600" /></div>
+        <div className="flex min-h-[160px] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-blue-600" /></div>
       ) : query.isError ? (
         <Card className="border-red-200 bg-red-50"><CardContent className="p-5 text-sm text-red-700">{(query.error as Error).message}</CardContent></Card>
       ) : data ? (
-        <>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-            <MetricCard title="Tarefas concluídas" value={data.cards.completed}  icon={CheckCircle2} tone="bg-emerald-50 text-emerald-600" />
-            <MetricCard title="Tarefas atrasadas" value={data.cards.overdue}  icon={AlertTriangle} tone="bg-red-50 text-red-600" />
-            <MetricCard title="Vencem hoje" value={data.cards.dueToday}  icon={CalendarClock} tone="bg-amber-50 text-amber-600" />
-            <MetricCard title="Tarefas em aberto" value={data.cards.open}  icon={Clock3} tone="bg-blue-50 text-blue-600" />
-            <MetricCard title="Anúncios realizados" value={data.cards.adsDelivered}  icon={ClipboardList} tone="bg-violet-50 text-violet-600" />
-            <MetricCard title="Pesquisas realizadas" value={data.cards.researchDelivered}  icon={Users} tone="bg-cyan-50 text-cyan-600" />
+        <section className="space-y-3">
+          <h2 className="text-sm font-semibold text-slate-900">Produção do período</h2>
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            <MetricCard title="Tarefas concluídas" value={data.cards.completed} subtitle="Status Concluído no período" icon={CheckCircle2} tone="bg-emerald-50 text-emerald-600" />
+            <MetricCard title="Tarefas em aberto" value={data.cards.open} subtitle="Qualquer status diferente de Concluído" icon={Clock3} tone="bg-blue-50 text-blue-600" />
+            <MetricCard title="Anúncios realizados" value={data.cards.adsDelivered} icon={ClipboardList} tone="bg-violet-50 text-violet-600" />
+            <MetricCard title="Pesquisas realizadas" value={data.cards.researchDelivered} icon={Users} tone="bg-cyan-50 text-cyan-600" />
             <MetricCard title="Pesquisas de mercado em aberto" value={data.cards.researchOpen} subtitle={`Produtos a serem analisados: ${Number(data.cards.researchProductsOpen || 0).toLocaleString("pt-BR")}`} icon={Clock3} tone="bg-amber-50 text-amber-700" />
             <MetricCard title="Anúncios em aberto" value={data.cards.adsOpen} subtitle="Somente o status Concluído finaliza" icon={ClipboardList} tone="bg-orange-50 text-orange-700" />
           </div>
+        </section>
+      ) : null}
 
-          <div className="grid gap-5 xl:grid-cols-5">
-            <Card className="border-slate-200 shadow-sm xl:col-span-3">
-              <CardHeader><CardTitle className="text-base">Top 5 clientes com mais tarefas</CardTitle></CardHeader>
-              <CardContent>
-                {data.topClients.length ? (
-                  <ResponsiveContainer width="100%" height={300}>
-                    <BarChart data={data.topClients} layout="vertical" margin={{ left: 20, right: 20 }}>
-                      <CartesianGrid strokeDasharray="3 3" horizontal={false} />
-                      <XAxis type="number" allowDecimals={false} />
-                      <YAxis type="category" dataKey="clientName" width={130} tick={{ fontSize: 12 }} />
-                      <Tooltip formatter={(value: number) => [value, "Tarefas"]} />
-                      <Bar dataKey="tasks" fill="#2563eb" radius={[0, 6, 6, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                ) : <EmptyChart message="Nenhuma tarefa criada no período." />}
-              </CardContent>
-            </Card>
+      {routineQuery.isLoading ? (
+        <div className="flex min-h-[360px] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-blue-600" /></div>
+      ) : routineQuery.isError ? (
+        <Card className="border-red-200 bg-red-50"><CardContent className="p-5 text-sm text-red-700">{(routineQuery.error as Error).message}</CardContent></Card>
+      ) : routine ? (
+        <>
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="text-sm font-semibold text-slate-900">Rotina do dia</h2>
+              <p className="text-xs text-slate-500">Datas no horário de Brasília · dia útil = segunda a sexta · aberta = status diferente de Concluído</p>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+              {ROUTINE_CARDS.map((card) => {
+                const active = card.key !== "clientsWithoutDelivery" && card.key === queueTab;
+                return (
+                  <button
+                    key={card.key}
+                    type="button"
+                    onClick={() => selectRoutineCard(card.key)}
+                    className={cn(
+                      "rounded-lg border bg-card text-left text-card-foreground shadow-sm transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      active ? "border-blue-600 ring-1 ring-blue-600" : "border-slate-200",
+                    )}
+                  >
+                    <div className="flex min-h-[112px] flex-col justify-between gap-2 p-4">
+                      <ToneBadge tone={card.tone} className="self-start px-2 py-0.5 text-[11px] uppercase tracking-wide">{card.group}</ToneBadge>
+                      <div>
+                        <p className="text-3xl font-bold tracking-tight text-slate-950">{routineCount(card.key).toLocaleString("pt-BR")}</p>
+                        <p className="text-sm font-medium text-slate-700">{card.title}</p>
+                        <p className="mt-0.5 text-[11px] leading-4 text-slate-400">{card.rule}</p>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
 
-            <Card className="border-slate-200 shadow-sm xl:col-span-2">
-              <CardHeader><CardTitle className="text-base">Visão geral das demandas</CardTitle></CardHeader>
-              <CardContent>
-                <ResponsiveContainer width="100%" height={300}>
-                  <PieChart>
-                    <Pie data={data.statusDistribution} dataKey="value" nameKey="name" innerRadius={65} outerRadius={95} paddingAngle={3}>
-                      {data.statusDistribution.map((entry, index) => <Cell key={entry.name} fill={PIE_COLORS[index]} />)}
-                    </Pie>
-                    <Tooltip formatter={(value: number) => [value, "Tarefas"]} />
-                  </PieChart>
-                </ResponsiveContainer>
-                <div className="flex flex-wrap justify-center gap-3 text-xs text-slate-500">
-                  {data.statusDistribution.map((item, index) => (
-                    <span key={item.name} className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ background: PIE_COLORS[index] }} />{item.name}: <strong className="text-slate-800">{item.value}</strong></span>
-                  ))}
+          <div ref={queueRef} className="grid scroll-mt-20 gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(320px,1fr)] xl:items-start">
+            <Card className="min-w-0 border-slate-200 shadow-sm">
+              <CardHeader className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <CardTitle className="text-base">Fila de tarefas</CardTitle>
+                  <span className="text-xs text-slate-500">{queueTasks.length.toLocaleString("pt-BR")} tarefas · ordenadas por gravidade</span>
                 </div>
+                <Tabs value={queueTab} onValueChange={(value) => setQueueTab(value as QueueTab)}>
+                  <div className="overflow-x-auto pb-1">
+                    <TabsList className="h-auto justify-start">
+                      {QUEUE_TABS.map((tab) => (
+                        <TabsTrigger key={tab.key} value={tab.key} className="gap-1.5">
+                          {tab.label}
+                          <span className="text-[11px] font-bold text-slate-400">{filterQueue(searchedTasks, tab.key).length}</span>
+                        </TabsTrigger>
+                      ))}
+                    </TabsList>
+                  </div>
+                </Tabs>
+              </CardHeader>
+              <CardContent>
+                {pageTasks.length ? (
+                  <>
+                    <div className="max-h-[640px] overflow-auto">
+                      <table className="w-full min-w-[980px] text-left text-sm">
+                        <thead className="sticky top-0 z-10 border-b bg-white text-xs uppercase tracking-wide text-slate-400">
+                          <tr>
+                            <th className="pb-3 pr-3">Tarefa</th>
+                            <th className="pb-3 pr-3">Cliente</th>
+                            <th className="pb-3 pr-3">Status</th>
+                            <th className="pb-3 pr-3">Responsável</th>
+                            <th className="pb-3 pr-3">Criada</th>
+                            <th className="pb-3 pr-3">Vence</th>
+                            <th className="pb-3 pr-3">Última atualização</th>
+                            <th className="pb-3">Sinal</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {pageTasks.map((task) => (
+                            <tr
+                              key={task.taskId}
+                              onClick={() => setSelectedTaskId(task.taskId)}
+                              className={cn("cursor-pointer hover:bg-slate-50", selectedTaskId === task.taskId && "bg-blue-50/60")}
+                            >
+                              <td className="max-w-[280px] py-3 pr-3">
+                                <p className="truncate font-semibold text-slate-900" title={task.name}>{task.name}</p>
+                                <p className="truncate text-xs text-slate-400">{task.listName || "—"} · <span className="font-mono">{task.taskId}</span></p>
+                              </td>
+                              <td className="py-3 pr-3 text-slate-600">{task.clientName}</td>
+                              <td className="py-3 pr-3"><StatusBadge status={task.status} /></td>
+                              <td className="max-w-[180px] truncate py-3 pr-3 text-slate-600" title={assigneeNames(task)}>{assigneeNames(task)}</td>
+                              <td className="whitespace-nowrap py-3 pr-3 text-slate-500">{formatShortDate(task.dateCreated)}</td>
+                              <td className="whitespace-nowrap py-3 pr-3 text-slate-500">{task.dueDate ? formatShortDate(task.dueDate) : "Sem data"}</td>
+                              <td className="whitespace-nowrap py-3 pr-3 text-slate-500">{formatShortDate(task.updatedAt)}</td>
+                              <td className="py-3"><SignalBadge task={task} /></td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    {pageCount > 1 && (
+                      <div className="mt-4 flex items-center justify-between gap-3 text-xs text-slate-500">
+                        <span>Página {currentPage + 1} de {pageCount}</span>
+                        <div className="flex gap-2">
+                          <Button variant="outline" size="sm" disabled={currentPage === 0} onClick={() => setQueuePage(currentPage - 1)}>Anterior</Button>
+                          <Button variant="outline" size="sm" disabled={currentPage >= pageCount - 1} onClick={() => setQueuePage(currentPage + 1)}>Próxima</Button>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                ) : <div className="py-12 text-center text-sm text-slate-400">Nenhuma tarefa nesta aba.</div>}
               </CardContent>
             </Card>
+            <div className="min-w-0 xl:sticky xl:top-20">
+              <TaskDetail task={selectedTask} />
+            </div>
           </div>
 
           <div className="grid gap-5 xl:grid-cols-2">
-            <Card className="border-slate-200 shadow-sm">
-              <CardHeader><CardTitle className="text-base">Tarefas concluídas por responsável</CardTitle></CardHeader>
+            <Card className="min-w-0 border-slate-200 shadow-sm">
+              <CardHeader className="space-y-2">
+                <CardTitle className="text-base">Conclusões ao longo do período</CardTitle>
+                {data && (
+                  <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-500">
+                    <span>Total: <strong className="text-slate-800">{data.completedPeriod?.total ?? data.cards.completed}</strong></span>
+                    <span>Média por dia útil: <strong className="text-slate-800">{(data.completedPeriod?.averagePerBusinessDay ?? 0).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}</strong></span>
+                    <span>{data.completedPeriod?.businessDays ?? 0} dias úteis no período</span>
+                  </div>
+                )}
+              </CardHeader>
               <CardContent>
-                {data.completedByAssignee.length ? (
-                  <ResponsiveContainer width="100%" height={320}>
-                    <BarChart data={data.completedByAssignee.slice(0, 12)} margin={{ bottom: 50 }}>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                      <XAxis dataKey="name" angle={-35} textAnchor="end" interval={0} tick={{ fontSize: 11 }} />
-                      <YAxis allowDecimals={false} />
-                      <Tooltip formatter={(value: number) => [value, "Concluídas"]} />
-                      <Bar dataKey="completed" fill="#0f766e" radius={[6, 6, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                ) : <EmptyChart message="Nenhuma tarefa concluída no período." />}
-              </CardContent>
-            </Card>
-
-            <Card className="border-slate-200 shadow-sm">
-              <CardHeader><CardTitle className="text-base">Conclusões ao longo do período</CardTitle></CardHeader>
-              <CardContent>
-                {data.completedByDay.length ? (
+                {data?.completedByDay.length ? (
                   <ResponsiveContainer width="100%" height={320}>
                     <LineChart data={data.completedByDay}>
                       <CartesianGrid strokeDasharray="3 3" vertical={false} />
@@ -367,13 +690,84 @@ function InternalTasksDashboard() {
                 ) : <EmptyChart message="Nenhuma conclusão para mostrar." />}
               </CardContent>
             </Card>
+
+            <Card className="min-w-0 border-slate-200 shadow-sm">
+              <CardHeader><CardTitle className="text-base">Quem está fazendo o quê</CardTitle></CardHeader>
+              <CardContent>
+                {routine.people.length ? (
+                  <div className="max-h-[360px] overflow-auto">
+                    <table className="w-full min-w-[620px] text-left text-sm">
+                      <thead className="sticky top-0 border-b bg-white text-xs uppercase tracking-wide text-slate-400">
+                        <tr>
+                          <th className="pb-3 pr-3">Pessoa</th>
+                          <th className="pb-3 pr-3 text-right">Em aberto</th>
+                          <th className="pb-3 pr-3 text-right">Executando</th>
+                          <th className="pb-3 pr-3 text-right">Stand by</th>
+                          <th className="pb-3 pr-3 text-right">Em revisão</th>
+                          <th className="pb-3 pr-3 text-right">Atrasadas</th>
+                          <th className="pb-3 text-right">Concluídas hoje</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {routine.people.map((person) => (
+                          <tr key={person.id}>
+                            <td className="py-3 pr-3 font-semibold text-slate-900">{person.name}</td>
+                            <td className="py-3 pr-3 text-right text-slate-600">{person.open}</td>
+                            <td className="py-3 pr-3 text-right text-slate-600">{person.executing}</td>
+                            <td className="py-3 pr-3 text-right text-slate-600">{person.standBy}</td>
+                            <td className="py-3 pr-3 text-right text-slate-600">{person.review}</td>
+                            <td className="py-3 pr-3 text-right">{person.overdue > 0 ? <ToneBadge tone="error">{person.overdue}</ToneBadge> : <span className="text-slate-600">0</span>}</td>
+                            <td className="py-3 text-right text-slate-600">{person.completedToday}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : <div className="py-12 text-center text-sm text-slate-400">Nenhuma tarefa atribuída.</div>}
+              </CardContent>
+            </Card>
           </div>
 
-          <div className="grid gap-5 xl:grid-cols-2">
-            <AttentionList title="Demandas atrasadas" tasks={attentionTasks.overdue} count={data.cards.overdue} emptyMessage="Nenhuma demanda atrasada." accent="bg-red-50 text-red-600" />
-            <AttentionList title="Demandas que vencem hoje" tasks={attentionTasks.dueToday} count={data.cards.dueToday} emptyMessage="Nenhuma demanda vence hoje." accent="bg-amber-50 text-amber-700" />
+          <div ref={clientsRef} className="scroll-mt-20">
+            <Card className="border-slate-200 shadow-sm">
+              <CardHeader className="gap-1 sm:flex-row sm:items-center sm:justify-between sm:space-y-0">
+                <CardTitle className="text-base">Clientes sem entrega há 3 dias ou mais</CardTitle>
+                <p className="text-xs text-slate-500">
+                  <strong className="text-slate-800">{routine.counts.clientsWithoutDelivery}</strong> de <strong className="text-slate-800">{routine.counts.activeClients}</strong> clientes ativos no painel
+                </p>
+              </CardHeader>
+              <CardContent>
+                {routine.clientsWithoutDelivery.length ? (
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[620px] text-left text-sm">
+                      <thead className="border-b text-xs uppercase tracking-wide text-slate-400">
+                        <tr>
+                          <th className="pb-3 pr-3">Cliente</th>
+                          <th className="pb-3 pr-3">Dias sem entrega</th>
+                          <th className="pb-3 pr-3">Última entrega</th>
+                          <th className="pb-3 text-right">Tarefas em aberto</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {routine.clientsWithoutDelivery.map((client) => (
+                          <tr key={client.ownerId}>
+                            <td className="py-3 pr-3 font-semibold text-slate-900">{client.clientName}</td>
+                            <td className="py-3 pr-3">
+                              <ToneBadge tone={client.daysWithoutDelivery === null || client.daysWithoutDelivery >= 7 ? "error" : "warning"}>
+                                {client.daysWithoutDelivery === null ? "Nunca entregou" : `${client.daysWithoutDelivery} dias`}
+                              </ToneBadge>
+                            </td>
+                            <td className="py-3 pr-3 text-slate-500">{client.lastDeliveryAt ? formatShortDate(client.lastDeliveryAt) : "—"}</td>
+                            <td className="py-3 text-right text-slate-600">{client.openTasks}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : <div className="py-12 text-center text-sm text-slate-400">Todos os clientes tiveram entrega nos últimos 3 dias.</div>}
+              </CardContent>
+            </Card>
           </div>
-          <AttentionList title="Demandas em aberto" tasks={attentionTasks.open} count={data.cards.open} emptyMessage="Nenhuma demanda em aberto." accent="bg-blue-50 text-blue-600" />
         </>
       ) : null}
     </div>

@@ -12,6 +12,11 @@ import { ClickUpAssignmentSettingsService } from "../services/clickupAssignmentS
 import { parsePackageMeasurements } from "../utils/taskMeasurements";
 import { ClientCommerceMetricsService } from "../services/clientCommerceMetricsService";
 
+function parseOperationalListKind(value: unknown): "anuncio" | "gerais" | undefined {
+    const normalized = String(value || "").trim().toLowerCase();
+    return normalized === "anuncio" || normalized === "gerais" ? normalized : undefined;
+}
+
 export class ClickUpController {
     async getClientCommerceMetrics(req: AuthenticatedRequest, res: Response) {
         try {
@@ -41,11 +46,27 @@ export class ClickUpController {
 
             const assigneeId = req.query.assignee_id ? String(req.query.assignee_id) : undefined;
             const ownerId = req.query.owner_id ? String(req.query.owner_id) : undefined;
-            const summary = await OperationalControlService.summary({ from, to, assigneeId, ownerId });
+            const listKind = parseOperationalListKind(req.query.list_kind);
+            const summary = await OperationalControlService.summary({ from, to, assigneeId, ownerId, listKind });
             return res.json(summary);
         } catch (error: any) {
             console.error("[OperationalControl] Erro ao gerar resumo:", error);
             return res.status(500).json({ error: error.message || "Erro ao carregar controle operacional" });
+        }
+    }
+
+    async getOperationalRoutine(req: AuthenticatedRequest, res: Response) {
+        try {
+            if (req.user?.role !== "funcionario") {
+                return res.status(403).json({ error: "Acesso exclusivo para funcionários" });
+            }
+            const assigneeId = req.query.assignee_id ? String(req.query.assignee_id) : undefined;
+            const ownerId = req.query.owner_id ? String(req.query.owner_id) : undefined;
+            const listKind = parseOperationalListKind(req.query.list_kind);
+            return res.json(await OperationalControlService.routine({ assigneeId, ownerId, listKind }));
+        } catch (error: any) {
+            console.error("[OperationalControl] Erro ao montar rotina do dia:", error);
+            return res.status(500).json({ error: error.message || "Erro ao carregar a rotina do dia" });
         }
     }
 
