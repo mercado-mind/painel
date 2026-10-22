@@ -128,6 +128,7 @@ export type SignalKey =
     | "unassigned"
     | "stalled"
     | "reviewWaiting"
+    | "postponed"
     | "robotStandBy"
     | "noDueDate"
     | "completedToday";
@@ -138,6 +139,7 @@ export const SIGNAL_SEVERITY: SignalKey[] = [
     "stalled",
     "unassigned",
     "reviewWaiting",
+    "postponed",
     "dueToday",
     "dueTomorrow",
     "robotStandBy",
@@ -146,7 +148,37 @@ export const SIGNAL_SEVERITY: SignalKey[] = [
 ];
 
 /** Sinais que formam a aba "Precisa de atenção". */
-export const ATTENTION_SIGNALS: SignalKey[] = ["overdue", "stalled", "unassigned", "reviewWaiting"];
+export const ATTENTION_SIGNALS: SignalKey[] = ["overdue", "stalled", "unassigned", "reviewWaiting", "postponed"];
+
+/** "Adiada mais de 3 vezes": vencimento alterado estritamente mais de 3 vezes (4 ou mais). */
+export const POSTPONED_MIN_CHANGES = 4;
+
+/**
+ * Janela de deduplicação dos eventos taskDueDateUpdated do webhook. O evento
+ * não traz o id do item de histórico do ClickUp, então eventos da mesma
+ * tarefa recebidos a até 10 s do evento anterior são tratados como a mesma
+ * alteração (reenvio do webhook ou ajuste em sequência no seletor de data).
+ */
+export const DUE_DATE_EVENT_DEDUP_WINDOW_MS = 10_000;
+
+/** Conta as alterações de vencimento de uma tarefa a partir dos instantes dos eventos. */
+export function countDueDateChanges(receivedAt: Array<number | string | Date>, windowMs = DUE_DATE_EVENT_DEDUP_WINDOW_MS): number {
+    const times = receivedAt
+        .map((value) => value instanceof Date ? value.getTime() : typeof value === "number" ? value : Date.parse(value))
+        .filter((value) => Number.isFinite(value))
+        .sort((a, b) => a - b);
+    let count = 0;
+    let previous: number | null = null;
+    for (const time of times) {
+        if (previous === null || time - previous > windowMs) count += 1;
+        previous = time;
+    }
+    return count;
+}
+
+export function isPostponedTooOften(changes: number | null | undefined): boolean {
+    return Number(changes || 0) >= POSTPONED_MIN_CHANGES;
+}
 
 export interface RoutineTaskInput {
     task_id: string;
@@ -189,10 +221,12 @@ export function hasAssignee(task: RoutineTaskInput): boolean {
  * - Stand by do robô: status "demanda stand by", nome começa com "[ROBÔ]",
  *   criada há >= 3 dias.
  * - Sem data: aberta sem vencimento.
+ * - Adiada mais de 3 vezes: vencimento alterado 4+ vezes (eventos do webhook,
+ *   deduplicados; só existe histórico desde que o webhook passou a registrar).
  * - Concluída hoje: status "concluido" com date_done = hoje.
  * "Aberta" = status diferente de "concluido" (regra atual da tela).
  */
-export function taskSignals(task: RoutineTaskInput, now: number): TaskSignal[] {
+export function taskSignals(task: RoutineTaskInput, now: number, context: { dueDateChanges?: number } = {}): TaskSignal[] {
     const today = saoPauloDateKey(now);
     const tomorrow = addDays(today, 1);
     const signals: TaskSignal[] = [];
@@ -230,6 +264,10 @@ export function taskSignals(task: RoutineTaskInput, now: number): TaskSignal[] {
     if (status === "demanda stand by" && isRobotTaskName(task.name ?? task.task_data?.name) && Number(task.date_created) > 0) {
         const age = calendarDaysBetween(saoPauloDateKey(Number(task.date_created)), today);
         if (age >= 3) signals.push({ key: "robotStandBy", label: `Robô em stand by há ${age} dias`, weight: age });
+    }
+    if (isPostponedTooOften(context.dueDateChanges)) {
+        const changes = Number(context.dueDateChanges);
+        signals.push({ key: "postponed", label: `Adiada ${changes} vezes`, weight: changes });
     }
     return signals.sort((a, b) => SIGNAL_SEVERITY.indexOf(a.key) - SIGNAL_SEVERITY.indexOf(b.key));
 }

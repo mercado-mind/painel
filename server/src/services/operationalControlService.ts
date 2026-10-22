@@ -7,6 +7,7 @@ import {
     ListKind,
     businessDaysInRange,
     compareBySeverity,
+    countDueDateChanges,
     daysWithoutDelivery,
     flowStage,
     isCompletedTask,
@@ -359,7 +360,7 @@ export class OperationalControlService {
     }
 
     static async routine(filters: RoutineFilters) {
-        const scope = `routine:v1:${dateKey(Date.now())}:${filters.assigneeId || "all"}:${filters.ownerId || "all"}:${filters.listKind || "all"}`;
+        const scope = `routine:v2:${dateKey(Date.now())}:${filters.assigneeId || "all"}:${filters.ownerId || "all"}:${filters.listKind || "all"}`;
         return this.cached(scope, () => this.buildRoutine(filters, Date.now()));
     }
 
@@ -391,6 +392,17 @@ export class OperationalControlService {
         return rows;
     }
 
+    private static async firstDueDateEventAt(): Promise<string | null> {
+        const { data, error } = await supabase
+            .from("clickup_webhook_events")
+            .select("received_at")
+            .eq("event_type", "taskDueDateUpdated")
+            .order("received_at", { ascending: true })
+            .limit(1);
+        if (error) throw error;
+        return data?.[0]?.received_at ? String(data[0].received_at) : null;
+    }
+
     private static async readSubtaskCounts(parentIds: string[]) {
         const counts = new Map<string, { done: number; total: number }>();
         for (let index = 0; index < parentIds.length; index += 150) {
@@ -415,6 +427,30 @@ export class OperationalControlService {
             }
         }
         return counts;
+    }
+
+    /** Alterações de vencimento por tarefa (eventos taskDueDateUpdated deduplicados). */
+    private static async readDueDateChanges(taskIds: string[]) {
+        const eventsByTask = new Map<string, string[]>();
+        for (let index = 0; index < taskIds.length; index += 150) {
+            const chunk = taskIds.slice(index, index + 150);
+            for (let from = 0; ; from += PAGE_SIZE) {
+                const { data, error } = await supabase
+                    .from("clickup_webhook_events")
+                    .select("id, task_id, received_at")
+                    .eq("event_type", "taskDueDateUpdated")
+                    .in("task_id", chunk)
+                    .order("id")
+                    .range(from, from + PAGE_SIZE - 1);
+                if (error) throw error;
+                for (const row of (data || []) as any[]) {
+                    const taskId = String(row.task_id);
+                    eventsByTask.set(taskId, [...(eventsByTask.get(taskId) || []), String(row.received_at)]);
+                }
+                if ((data || []).length < PAGE_SIZE) break;
+            }
+        }
+        return new Map([...eventsByTask].map(([taskId, events]) => [taskId, countDueDateChanges(events)]));
     }
 
     /**
@@ -450,7 +486,10 @@ export class OperationalControlService {
         const completedToday = recentCompleted.filter((task) =>
             isCompletedTask(task) && saoPauloDateKey(Number(task.date_done)) === today && matchesAssignee(task));
         const queueSource = [...openTasks, ...completedToday];
-        const subtasks = await this.readSubtaskCounts(queueSource.map((task) => String(task.task_id)));
+        const [subtasks, dueDateChanges] = await Promise.all([
+            this.readSubtaskCounts(queueSource.map((task) => String(task.task_id))),
+            this.readDueDateChanges(openTasks.map((task) => String(task.task_id))),
+        ]);
 
         const assigneesOf = (task: TaskRow) => (Array.isArray(task.task_data?.assignees) ? task.task_data.assignees : [])
             .map((assignee: any) => ({
@@ -461,11 +500,12 @@ export class OperationalControlService {
 
         const signalCounts: Record<SignalKey, number> = {
             overdue: 0, dueToday: 0, dueTomorrow: 0, unassigned: 0, stalled: 0,
-            reviewWaiting: 0, robotStandBy: 0, noDueDate: 0, completedToday: 0,
+            reviewWaiting: 0, postponed: 0, robotStandBy: 0, noDueDate: 0, completedToday: 0,
         };
         const tasks = queueSource.map((task) => {
             const client = clientByList.get(String(task.list_id));
-            const signals = taskSignals(task, now);
+            const changes = dueDateChanges.get(String(task.task_id)) || 0;
+            const signals = taskSignals(task, now, { dueDateChanges: changes });
             for (const signal of signals) signalCounts[signal.key] += 1;
             const listName = client?.listName || task.list_name || task.task_data?.list?.name || "";
             return {
@@ -486,6 +526,7 @@ export class OperationalControlService {
                 completed: isCompletedTask(task),
                 flowStage: flowStage(task),
                 subtasks: subtasks.get(String(task.task_id)) || { done: 0, total: 0 },
+                dueDateChanges: changes,
                 signals,
                 attention: signals.some((signal) => ATTENTION_SIGNALS.includes(signal.key)),
             };
@@ -545,6 +586,7 @@ export class OperationalControlService {
         return {
             responseVersion: 1,
             generatedAt: now,
+            dueDateHistorySince: await this.firstDueDateEventAt(),
             today,
             filters: { assigneeId: filters.assigneeId || null, ownerId: filters.ownerId || null, listKind: filters.listKind || null },
             counts: {

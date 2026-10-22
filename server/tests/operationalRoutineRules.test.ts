@@ -5,6 +5,8 @@ import {
     businessDaysBetween,
     businessDaysInRange,
     compareBySeverity,
+    countDueDateChanges,
+    isPostponedTooOften,
     daysWithoutDelivery,
     flowStage,
     isClientWithoutDelivery,
@@ -160,4 +162,31 @@ test("rotina operacional é exclusiva de funcionários e usa o espelho local", (
     assert.ok(service.includes("return this.cached(scope, () => this.buildRoutine(filters, Date.now()))"));
     assert.ok(service.includes('.is("parent_id", null)'));
     assert.ok(service.includes("isCompletedTask(task)) && saoPauloDateKey") || service.includes("isCompletedTask(task) && saoPauloDateKey"));
+});
+
+test("adiada mais de 3 vezes: 3 alterações não sinaliza, 4 sinaliza", () => {
+    assert.equal(isPostponedTooOften(3), false);
+    assert.equal(isPostponedTooOften(4), true);
+    assert.ok(!keys(base({ due_date: spNoon(28) })).includes("postponed"));
+    assert.ok(!taskSignals(base({ due_date: spNoon(28) }), NOW, { dueDateChanges: 3 }).some((signal) => signal.key === "postponed"));
+    const four = taskSignals(base({ due_date: spNoon(28) }), NOW, { dueDateChanges: 4 });
+    assert.ok(four.some((signal) => signal.key === "postponed" && signal.label === "Adiada 4 vezes"));
+    // Concluída não recebe o sinal, mesmo com muitas alterações.
+    assert.ok(!taskSignals(base({ status: "concluido", date_done: spNoon(22) }), NOW, { dueDateChanges: 9 }).some((signal) => signal.key === "postponed"));
+});
+
+test("alterações de vencimento: eventos a até 10 s do anterior contam como uma só", () => {
+    const t0 = Date.UTC(2026, 9, 20, 12, 0, 0);
+    assert.equal(countDueDateChanges([]), 0);
+    assert.equal(countDueDateChanges([t0]), 1);
+    // Reenvio do webhook 1 s depois = mesma alteração.
+    assert.equal(countDueDateChanges([t0, t0 + 1_000]), 1);
+    // Exatamente 10 s ainda é duplicado; 10,001 s já é outra alteração.
+    assert.equal(countDueDateChanges([t0, t0 + 10_000]), 1);
+    assert.equal(countDueDateChanges([t0, t0 + 10_001]), 2);
+    // Ordem e formato (ISO do banco) não importam.
+    assert.equal(countDueDateChanges([new Date(t0 + 86_400_000).toISOString(), new Date(t0).toISOString(), new Date(t0 + 2_000).toISOString()]), 2);
+    // 4 alterações reais com duplicatas no meio = 4.
+    const day = 86_400_000;
+    assert.equal(countDueDateChanges([t0, t0 + 500, t0 + day, t0 + 2 * day, t0 + 2 * day + 3_000, t0 + 3 * day]), 4);
 });

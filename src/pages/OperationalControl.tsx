@@ -138,6 +138,7 @@ type RoutineSignalKey =
   | "unassigned"
   | "stalled"
   | "reviewWaiting"
+  | "postponed"
   | "robotStandBy"
   | "noDueDate"
   | "completedToday";
@@ -163,6 +164,7 @@ interface RoutineTask {
   completed: boolean;
   flowStage: FlowStage | null;
   subtasks: { done: number; total: number };
+  dueDateChanges: number;
   signals: Array<{ key: RoutineSignalKey; label: string; weight: number }>;
   attention: boolean;
 }
@@ -170,6 +172,7 @@ interface RoutineTask {
 interface OperationalRoutine {
   responseVersion: number;
   generatedAt: number;
+  dueDateHistorySince: string | null;
   today: string;
   counts: Record<RoutineSignalKey, number> & { attention: number; clientsWithoutDelivery: number; activeClients: number; open: number };
   tasks: RoutineTask[];
@@ -194,6 +197,7 @@ const SIGNAL_TONE: Record<RoutineSignalKey, Tone> = {
   unassigned: "info",
   stalled: "warning",
   reviewWaiting: "warning",
+  postponed: "warning",
   robotStandBy: "warning",
   noDueDate: "neutral",
   completedToday: "success",
@@ -206,6 +210,7 @@ const ROUTINE_CARDS: Array<{ key: RoutineSignalKey | "clientsWithoutDelivery"; g
   { key: "unassigned", group: "Travas", title: "Sem responsável", rule: "Aberta sem responsável", tone: "info" },
   { key: "stalled", group: "Travas", title: "Paradas", rule: "Iniciado/em processo sem atualização há 2+ dias úteis", tone: "warning" },
   { key: "reviewWaiting", group: "Travas", title: "Revisão esperando", rule: "Em revisão há 1 dia ou mais", tone: "warning" },
+  { key: "postponed", group: "Travas", title: "Adiadas mais de 3 vezes", rule: "Vencimento alterado 4 vezes ou mais", tone: "warning" },
   { key: "robotStandBy", group: "Fila", title: "Stand by do robô", rule: "[ROBÔ] em stand by criada há 3+ dias", tone: "warning" },
   { key: "noDueDate", group: "Fila", title: "Sem data", rule: "Aberta sem vencimento", tone: "neutral" },
   { key: "clientsWithoutDelivery", group: "Clientes", title: "Clientes sem entrega", rule: "Cliente ativo sem conclusão há 3+ dias", tone: "error" },
@@ -221,6 +226,7 @@ const QUEUE_TABS: Array<{ key: QueueTab; label: string }> = [
   { key: "unassigned", label: "Sem responsável" },
   { key: "stalled", label: "Paradas" },
   { key: "reviewWaiting", label: "Revisão esperando" },
+  { key: "postponed", label: "Adiadas mais de 3 vezes" },
   { key: "robotStandBy", label: "Stand by do robô" },
   { key: "noDueDate", label: "Sem data" },
   { key: "completedToday", label: "Concluídas hoje" },
@@ -292,6 +298,7 @@ function TaskDetail({ task }: { task: RoutineTask | null }) {
     ["Responsável", assigneeNames(task)],
     ["Criada em", formatShortDate(task.dateCreated)],
     ["Vencimento", task.dueDate ? formatShortDate(task.dueDate) : "Sem data"],
+    ["Vencimento alterado", `${task.dueDateChanges} ${task.dueDateChanges === 1 ? "vez" : "vezes"}`],
     ["Última atualização", formatDateTime(task.updatedAt)],
     ["Subtarefas", task.subtasks.total ? `${task.subtasks.done} de ${task.subtasks.total} concluídas` : "Nenhuma"],
   ];
@@ -458,13 +465,13 @@ function InternalTasksDashboard() {
           <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0">
               <p className="text-sm font-semibold text-slate-900">Filtros</p>
-              <p className="mt-1 text-xs text-slate-500">Cliente, responsável e lista valem para todos os blocos. O período vale para "Produção do período" e "Conclusões ao longo do período".</p>
+              <p className="mt-1 text-xs text-slate-500">Cliente, responsável e lista valem para todos os blocos. O período vale para "Produção do período" e "Conclusões ao longo do período". A busca por tarefa fica na "Fila de tarefas".</p>
             </div>
             <p className="shrink-0 text-xs text-slate-500" title={routine ? formatDateTime(routine.generatedAt) : undefined}>
               Atualizado {relativeTime(routine?.generatedAt, clock)}
             </p>
           </div>
-          <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
+          <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
             <label className="space-y-1 text-xs font-medium text-slate-500">
               Cliente
               <Popover open={clientFilterOpen} onOpenChange={setClientFilterOpen}>
@@ -519,13 +526,6 @@ function InternalTasksDashboard() {
               Data final
               <Input type="date" value={toDate} min={fromDate} onChange={(event) => setToDate(event.target.value)} />
             </label>
-            <label className="space-y-1 text-xs font-medium text-slate-500">
-              Buscar tarefa
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <Input className="pl-9" placeholder="Nome ou ID" value={search} onChange={(event) => setSearch(event.target.value)} />
-              </div>
-            </label>
           </div>
         </CardContent>
       </Card>
@@ -557,9 +557,12 @@ function InternalTasksDashboard() {
           <section className="space-y-3">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <h2 className="text-sm font-semibold text-slate-900">Rotina do dia</h2>
-              <p className="text-xs text-slate-500">Datas no horário de Brasília · dia útil = segunda a sexta · aberta = status diferente de Concluído</p>
+              <p className="text-xs text-slate-500">
+                Datas no horário de Brasília · dia útil = segunda a sexta · aberta = status diferente de Concluído
+                {routine.dueDateHistorySince && <> · alterações de vencimento registradas desde {new Date(routine.dueDateHistorySince).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}</>}
+              </p>
             </div>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-6">
               {ROUTINE_CARDS.map((card) => {
                 const active = card.key !== "clientsWithoutDelivery" && card.key === queueTab;
                 return (
@@ -589,9 +592,15 @@ function InternalTasksDashboard() {
           <div ref={queueRef} className="grid scroll-mt-20 gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(320px,1fr)] xl:items-start">
             <Card className="min-w-0 border-slate-200 shadow-sm">
               <CardHeader className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <CardTitle className="text-base">Fila de tarefas</CardTitle>
-                  <span className="text-xs text-slate-500">{queueTasks.length.toLocaleString("pt-BR")} tarefas · ordenadas por gravidade</span>
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                  <CardTitle className="shrink-0 pt-2 text-base">Fila de tarefas</CardTitle>
+                  <div className="w-full space-y-1 sm:w-auto sm:min-w-[280px] sm:max-w-sm">
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                      <Input aria-label="Buscar tarefa por nome ou ID" className="pl-9" placeholder="Buscar tarefa por nome ou ID" value={search} onChange={(event) => setSearch(event.target.value)} />
+                    </div>
+                    <p className="text-xs text-slate-500 sm:text-right">{queueTasks.length.toLocaleString("pt-BR")} tarefas · ordenadas por gravidade</p>
+                  </div>
                 </div>
                 <Tabs value={queueTab} onValueChange={(value) => setQueueTab(value as QueueTab)}>
                   <div className="overflow-x-auto pb-1">
