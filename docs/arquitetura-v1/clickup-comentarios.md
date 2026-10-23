@@ -19,12 +19,13 @@ Toda chamada de comentários passa por `ClickUpCommentRateLimiter` (Redis): no m
 
 ## Inscrição automática do webhook nos eventos de comentário
 `services/clickupWebhookCommentSetup.ts` roda no boot dos workers que processam a fila do webhook (`commerceDailyWorker` e `worker.ts` em modo `background`/`all`):
-- Escolha do webhook (nunca cria outro):
-  1. `CLICKUP_WEBHOOK_ID`, se definido;
-  2. senão, o único webhook com endpoint `/api/clickup/webhook`;
-  3. se houver vários (ex.: produção e homologação) ou nenhum com esse endpoint, o que mais entregou eventos nos últimos 7 dias em `clickup_webhook_events` do banco do próprio processo; empate ou zero eventos → não altera.
-  - O ClickUp só lista webhooks criados pelo mesmo usuário da chave; se a chave não enxergar o webhook, o log diz isso.
-- Se faltarem `taskCommentPosted`/`taskCommentUpdated`, acrescenta-os mantendo todos os eventos atuais. Se já existem, não faz nada.
+- Escolha do webhook (nunca cria outro, nunca usa suspenso, nunca muda o status):
+  1. `CLICKUP_WEBHOOK_ID`, se definido e ativo;
+  2. senão, o webhook **ativo** cujo id mais aparece em `clickup_webhook_events` nos últimos 7 dias no banco do próprio processo (empate ou zero → não altera);
+  3. senão, não altera.
+  - O endpoint não decide a escolha: o webhook ativo de produção usa `/api/webhooks/clickup-callback`, e havia outro, suspenso, em `/api/clickup/webhook`. Os dois paths do painel aparecem só no log.
+  - Os dois paths chegam ao mesmo `ClickUpWebhookJobService.enqueue` (e ao caminho de comentários).
+  - O ClickUp só lista webhooks criados pelo mesmo usuário da chave; se a chave não enxergar nenhum, o log diz isso.
 - `CLICKUP_ENABLE_COMMENT_EVENTS`:
   - ausente: aplica só quando o processo usa o projeto de produção (`dhgvskszxuhtbjldbkel`), pela mesma detecção do log `[ENV] PROJETO` (`config/supabaseProject.ts`: ref no `SUPABASE_URL` ou no JWT da chave do Supabase); em homologação/dev só registra "faltam os eventos X".
   - `true`: aplica em qualquer ambiente. `false`: desliga.

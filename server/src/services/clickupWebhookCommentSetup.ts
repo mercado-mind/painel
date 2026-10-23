@@ -2,7 +2,8 @@
  * Auto-configuração do webhook do ClickUp para comentários.
  *
  * No boot dos workers que já têm CHAVE_CLICKUP, confere o webhook que o painel
- * já usa (nunca cria outro) e, se faltarem taskCommentPosted/taskCommentUpdated,
+ * já usa (escolhido por chooseWebhook; nunca cria outro, nunca usa suspenso,
+ * nunca muda o status) e, se faltarem taskCommentPosted/taskCommentUpdated,
  * acrescenta-os mantendo TODOS os eventos atuais.
  *
  * Quando aplica (CLICKUP_ENABLE_COMMENT_EVENTS):
@@ -22,7 +23,6 @@
 import { detectSupabaseProject } from "../config/supabaseProject";
 
 export const COMMENT_WEBHOOK_EVENTS = ["taskCommentPosted", "taskCommentUpdated"] as const;
-const WEBHOOK_PATH = "/api/clickup/webhook";
 
 export interface WebhookInfo {
     id: string;
@@ -74,25 +74,43 @@ export function mergeCommentEvents(current: string[]): { events: string[]; missi
     return { events: [...current, ...missing], missing };
 }
 
-export function pickPanelWebhook(webhooks: WebhookInfo[], env: Record<string, string | undefined>): WebhookInfo[] {
-    const wanted = String(env.CLICKUP_WEBHOOK_ID || "").trim();
-    if (wanted) return webhooks.filter((webhook) => String(webhook.id) === wanted);
-    return webhooks.filter((webhook) => String(webhook.endpoint || "").includes(WEBHOOK_PATH));
+/** Paths do painel que recebem o webhook (só para log; não decidem a escolha). */
+export const PANEL_WEBHOOK_PATHS = ["/api/webhooks/clickup-callback", "/api/clickup/webhook"];
+
+export function isActiveWebhook(webhook: WebhookInfo): boolean {
+    return String(webhook.status || "").toLowerCase() === "active";
+}
+
+function describeWebhook(webhook: WebhookInfo, counts: Record<string, number>): string {
+    const path = PANEL_WEBHOOK_PATHS.find((item) => String(webhook.endpoint || "").includes(item)) || "outro endpoint";
+    return `${webhook.id} [${webhook.status || "sem status"}, ${path}, ${Number(counts[webhook.id] || 0)} eventos/7d]`;
 }
 
 /**
- * Com vários webhooks candidatos (ex.: produção e homologação apontando para
- * /api/clickup/webhook), escolhe o que mais entregou eventos recentemente no
- * banco do próprio processo. Empate ou nenhum evento → nenhum (não altera).
+ * Escolha do webhook (nunca suspenso; nunca cria outro):
+ * (a) CLICKUP_WEBHOOK_ID, se definido, desde que ativo;
+ * (b) senão, o webhook ativo cujo id mais aparece em clickup_webhook_events nos
+ *     últimos 7 dias no banco do próprio processo (empate ou zero → nenhum);
+ * (c) senão, nenhum (não altera).
+ * O endpoint não decide a escolha (o webhook ativo de produção usa
+ * /api/webhooks/clickup-callback; havia outro, suspenso, em /api/clickup/webhook).
  */
-export function pickByRecentEvents(candidates: WebhookInfo[], counts: Record<string, number>): { webhook: WebhookInfo | null; reason: string } {
-    const ranked = candidates
+export function chooseWebhook(webhooks: WebhookInfo[], counts: Record<string, number>, env: Record<string, string | undefined>): { webhook: WebhookInfo | null; reason: string } {
+    const wanted = String(env.CLICKUP_WEBHOOK_ID || "").trim();
+    if (wanted) {
+        const match = webhooks.find((webhook) => String(webhook.id) === wanted);
+        if (!match) return { webhook: null, reason: `CLICKUP_WEBHOOK_ID ${wanted} não está entre os ${webhooks.length} webhooks visíveis para esta chave` };
+        if (!isActiveWebhook(match)) return { webhook: null, reason: `CLICKUP_WEBHOOK_ID ${wanted} não está ativo (${match.status || "sem status"})` };
+        return { webhook: match, reason: "definido por CLICKUP_WEBHOOK_ID" };
+    }
+    const ranked = webhooks
+        .filter(isActiveWebhook)
         .map((webhook) => ({ webhook, count: Number(counts[webhook.id] || 0) }))
+        .filter((item) => item.count > 0)
         .sort((a, b) => b.count - a.count);
-    const summary = ranked.map((item) => `${item.webhook.id}=${item.count}`).join(", ");
-    if (!ranked.length || ranked[0].count <= 0) return { webhook: null, reason: `nenhum candidato recebeu eventos recentes (${summary || "sem candidatos"})` };
-    if (ranked[1] && ranked[1].count === ranked[0].count) return { webhook: null, reason: `empate entre candidatos (${summary})` };
-    return { webhook: ranked[0].webhook, reason: `escolhido pelo histórico de eventos (${summary})` };
+    if (!ranked.length) return { webhook: null, reason: "nenhum webhook ativo entregou eventos neste banco nos últimos 7 dias" };
+    if (ranked[1] && ranked[1].count === ranked[0].count) return { webhook: null, reason: "empate no histórico de eventos entre webhooks ativos" };
+    return { webhook: ranked[0].webhook, reason: `webhook ativo com mais eventos neste banco (${ranked[0].count} em 7 dias)` };
 }
 
 async function withRetries<T>(fn: () => Promise<T>, sleep: (ms: number) => Promise<void>, attempts = 3): Promise<T> {
@@ -132,36 +150,20 @@ export async function ensureCommentWebhookEvents(deps: WebhookSetupDeps, options
                 await deps.limiter.acquire();
                 return deps.api.listWebhooks();
             }, sleep);
-            let candidates = pickPanelWebhook(webhooks, deps.env);
-            if (!candidates.length && deps.env.CLICKUP_WEBHOOK_ID) {
-                const reason = `CLICKUP_WEBHOOK_ID não corresponde a nenhum dos ${webhooks.length} webhooks visíveis para esta chave`;
-                log(`[ClickUpWebhookSetup] Nada alterado: ${reason}.`);
-                return { outcome: "not-found", candidates: 0, reason };
-            }
-            if (!candidates.length) {
-                // Endpoint diferente do esperado: só serve o webhook que de fato
-                // entrega eventos neste banco (escolha pelo histórico abaixo).
-                log(`[ClickUpWebhookSetup] Nenhum dos ${webhooks.length} webhooks visíveis usa ${WEBHOOK_PATH}; conferindo pelo histórico de eventos.`);
-                candidates = webhooks;
-            }
-            if (!candidates.length) {
+            if (!webhooks.length) {
                 const reason = "a chave não enxerga nenhum webhook (o ClickUp só lista webhooks criados pelo mesmo usuário da chave)";
                 log(`[ClickUpWebhookSetup] Nada alterado: ${reason}.`);
                 return { outcome: "not-found", candidates: 0, reason };
             }
-            const endpointMatches = pickPanelWebhook(webhooks, deps.env).length;
-            let webhook: WebhookInfo | null = candidates.length === 1 && endpointMatches === 1 ? candidates[0] : null;
-            if (!webhook) {
-                const counts = deps.recentEventCounts ? await deps.recentEventCounts(candidates.map((item) => item.id)) : {};
-                const choice = pickByRecentEvents(candidates, counts);
-                if (!choice.webhook) {
-                    const reason = `${candidates.length} webhooks candidatos; ${choice.reason}`;
-                    log(`[ClickUpWebhookSetup] Nada alterado: ${reason}. Defina CLICKUP_WEBHOOK_ID.`);
-                    return { outcome: "not-found", candidates: candidates.length, reason };
-                }
-                log(`[ClickUpWebhookSetup] ${candidates.length} webhooks candidatos; ${choice.reason}.`);
-                webhook = choice.webhook;
+            const counts = deps.recentEventCounts ? await deps.recentEventCounts(webhooks.map((item) => item.id)) : {};
+            log(`[ClickUpWebhookSetup] Webhooks visíveis: ${webhooks.map((item) => describeWebhook(item, counts)).join("; ")}.`);
+            const choice = chooseWebhook(webhooks, counts, deps.env);
+            if (!choice.webhook) {
+                log(`[ClickUpWebhookSetup] Nada alterado: ${choice.reason}.`);
+                return { outcome: "not-found", candidates: webhooks.length, reason: choice.reason };
             }
+            const webhook = choice.webhook;
+            log(`[ClickUpWebhookSetup] Escolhido ${webhook.id}: ${choice.reason}.`);
             const before = Array.isArray(webhook.events) ? [...webhook.events] : [];
             const { events, missing } = mergeCommentEvents(before);
             if (!missing.length) {

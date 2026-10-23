@@ -31,8 +31,8 @@ const api: WebhookSetupApi = {
         await axios.put(`https://api.clickup.com/api/v2/webhook/${encodeURIComponent(webhook.id)}`, {
             endpoint: webhook.endpoint,
             events,
-            // Mantém o estado atual; o ClickUp exige o campo no PUT.
-            status: webhook.status === "suspended" ? "suspended" : "active",
+            // Só webhooks ativos chegam aqui (chooseWebhook): "active" mantém o status.
+            status: "active",
         }, { headers: headers(), timeout: 15_000 });
     },
 };

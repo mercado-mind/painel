@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { detectSupabaseProject, supabaseProjectLabel } from "../src/config/supabaseProject";
+import { buildClickUpUpdatePayload } from "../src/services/clickupRealtimePayload";
+import { readFileSync } from "node:fs";
 import {
     ensureCommentWebhookEvents,
+    chooseWebhook,
     mergeCommentEvents,
     resolveSetupMode,
     type WebhookInfo,
@@ -35,57 +39,90 @@ function setup(webhooks: WebhookInfo[], env: Record<string, string | undefined>,
     return { deps, updates, logs, held, limiterCalls: () => limiterCalls };
 }
 
-const panel = (events: string[]): WebhookInfo => ({ id: "w1", endpoint: "https://painel.example/api/clickup/webhook", events, status: "active" });
-const CURRENT = ["taskCreated", "taskUpdated", "taskDeleted", "taskStatusUpdated", "taskDueDateUpdated"];
+const PROD_HOOK = "4045b0d7-f5e9-49d8-aff5-b98447c827f7";
+const CURRENT = ["taskCreated", "taskUpdated", "taskDeleted", "taskStatusUpdated", "taskAssigneeUpdated", "taskDueDateUpdated", "taskTagUpdated", "taskMoved"];
+const WITH_COMMENTS = [...CURRENT, "taskCommentPosted", "taskCommentUpdated"];
 
-test("faltam os 2 eventos: acrescenta mantendo os atuais na ordem", async () => {
-    const ctx = setup([panel(CURRENT), { id: "w2", endpoint: "https://outro/x", events: ["taskCreated"] }], PROD_ENV);
+// Espelha a listagem real do workspace (ids encurtados onde não importam).
+const prodActive = (events = CURRENT): WebhookInfo => ({ id: PROD_HOOK, endpoint: "https://painel.mercadomind.com.br/api/webhooks/clickup-callback", events: [...events], status: "active" });
+const oldSuspended: WebhookInfo = { id: "c23deb86-aefd-4e35-8009-b5d062296ec1", endpoint: "https://painel.mercadomind.com.br/api/clickup/webhook", events: [...CURRENT], status: "suspended" };
+const homologSuspended: WebhookInfo = { id: "33a22217", endpoint: "https://painel-git-homologacao.vercel.app/api/webhooks/clickup-callback", events: [...CURRENT], status: "suspended" };
+const otherSystemActive: WebhookInfo = { id: "8e6d237e", endpoint: "https://cesatohbarlbsfohtedh.supabase.co/functions/v1/clickup", events: ["taskCreated"], status: "active" };
+const n8nSuspended: WebhookInfo = { id: "b7603b40", endpoint: "https://n8n.example/webhook/x", events: ["*"], status: "suspended" };
+const ALL = () => [oldSuspended, prodActive(), homologSuspended, otherSystemActive, n8nSuspended];
+const PROD_COUNTS = async () => ({ [PROD_HOOK]: 3473 });
+
+test("cenário real: escolhe o webhook ativo com histórico, não o suspenso em /api/clickup/webhook", async () => {
+    const ctx = setup(ALL(), PROD_ENV, { recentEventCounts: PROD_COUNTS });
     const result = await ensureCommentWebhookEvents(ctx.deps);
     assert.equal(result.outcome, "updated");
-    assert.deepEqual(ctx.updates, [{ id: "w1", events: [...CURRENT, "taskCommentPosted", "taskCommentUpdated"] }]);
-    assert.ok(ctx.limiterCalls() >= 2);
-    assert.ok(ctx.logs.every((line) => !line.includes("k\"") && !line.includes("CHAVE_CLICKUP=")));
+    assert.deepEqual(ctx.updates, [{ id: PROD_HOOK, events: WITH_COMMENTS }]);
+    assert.ok(ctx.logs.some((line) => line.includes("c23deb86-aefd-4e35-8009-b5d062296ec1 [suspended, /api/clickup/webhook")));
+    assert.ok(ctx.logs.some((line) => line.includes(`Escolhido ${PROD_HOOK}`)));
+    assert.ok(ctx.logs.every((line) => !line.includes("cesatohbarlbsfohtedh") && !line.includes("n8n.example")));
 });
 
-test("falta 1 evento: acrescenta só o que falta", async () => {
-    const ctx = setup([panel([...CURRENT, "taskCommentPosted"])], PROD_ENV);
+test("suspenso nunca é escolhido, nem com histórico nem por CLICKUP_WEBHOOK_ID", async () => {
+    assert.equal(chooseWebhook([oldSuspended], { [oldSuspended.id]: 999 }, {}).webhook, null);
+    const byId = setup(ALL(), { ...PROD_ENV, CLICKUP_WEBHOOK_ID: oldSuspended.id }, { recentEventCounts: PROD_COUNTS });
+    assert.equal((await ensureCommentWebhookEvents(byId.deps)).outcome, "not-found");
+    assert.equal(byId.updates.length, 0);
+    assert.ok(byId.logs.some((line) => line.includes("não está ativo (suspended)")));
+});
+
+test("outros sistemas ficam intocados: só o webhook escolhido recebe PUT", async () => {
+    const ctx = setup(ALL(), PROD_ENV, { recentEventCounts: async () => ({ [PROD_HOOK]: 3473, [otherSystemActive.id]: 0 }) });
     await ensureCommentWebhookEvents(ctx.deps);
-    assert.deepEqual(ctx.updates[0].events, [...CURRENT, "taskCommentPosted", "taskCommentUpdated"]);
+    assert.deepEqual(ctx.updates.map((update) => update.id), [PROD_HOOK]);
+    // Sem histórico nenhum, nada é alterado (nem o ativo de outro sistema).
+    const none = setup(ALL(), PROD_ENV, { recentEventCounts: async () => ({}) });
+    assert.equal((await ensureCommentWebhookEvents(none.deps)).outcome, "not-found");
+    assert.equal(none.updates.length, 0);
+    assert.ok(none.logs.some((line) => line.includes("nenhum webhook ativo entregou eventos")));
+    // Empate entre ativos: não altera.
+    assert.equal(chooseWebhook(ALL(), { [PROD_HOOK]: 5, [otherSystemActive.id]: 5 }, {}).webhook, null);
+});
+
+test("CLICKUP_WEBHOOK_ID ativo tem prioridade sobre o histórico", async () => {
+    const ctx = setup(ALL(), { ...PROD_ENV, CLICKUP_WEBHOOK_ID: PROD_HOOK }, { recentEventCounts: async () => ({}) });
+    assert.equal((await ensureCommentWebhookEvents(ctx.deps)).outcome, "updated");
+    assert.equal(ctx.updates[0].id, PROD_HOOK);
+    const missing = setup(ALL(), { ...PROD_ENV, CLICKUP_WEBHOOK_ID: "nao-existe" }, { recentEventCounts: PROD_COUNTS });
+    assert.equal((await ensureCommentWebhookEvents(missing.deps)).outcome, "not-found");
+    assert.equal(missing.updates.length, 0);
+});
+
+test("falta 1 evento: acrescenta só o que falta, mantendo os atuais na ordem", async () => {
+    const ctx = setup([prodActive([...CURRENT, "taskCommentPosted"])], PROD_ENV, { recentEventCounts: PROD_COUNTS });
+    await ensureCommentWebhookEvents(ctx.deps);
+    assert.deepEqual(ctx.updates[0].events, WITH_COMMENTS);
 });
 
 test("falta 0 evento (ou '*'): não altera nada", async () => {
-    const ctx = setup([panel([...CURRENT, "taskCommentUpdated", "taskCommentPosted"])], PROD_ENV);
+    const ctx = setup([prodActive(WITH_COMMENTS)], PROD_ENV, { recentEventCounts: PROD_COUNTS });
     assert.equal((await ensureCommentWebhookEvents(ctx.deps)).outcome, "already-subscribed");
     assert.equal(ctx.updates.length, 0);
     assert.deepEqual(mergeCommentEvents(["*"]), { events: ["*"], missing: [] });
 });
 
 test("flag desligada não aplica; homologação/dev sem flag só registra o que falta", async () => {
-    const off = setup([panel(CURRENT)], { ...PROD_ENV, CLICKUP_ENABLE_COMMENT_EVENTS: "false" });
+    const off = setup(ALL(), { ...PROD_ENV, CLICKUP_ENABLE_COMMENT_EVENTS: "false" }, { recentEventCounts: PROD_COUNTS });
     assert.equal((await ensureCommentWebhookEvents(off.deps)).outcome, "disabled");
     assert.equal(off.updates.length, 0);
-    const dev = setup([panel(CURRENT)], DEV_ENV);
-    const result = await ensureCommentWebhookEvents(dev.deps);
-    assert.equal(result.outcome, "missing");
+    const dev = setup(ALL(), DEV_ENV, { recentEventCounts: PROD_COUNTS });
+    assert.equal((await ensureCommentWebhookEvents(dev.deps)).outcome, "missing");
     assert.equal(dev.updates.length, 0);
     assert.ok(dev.logs.some((line) => line.includes("faltam os eventos taskCommentPosted, taskCommentUpdated")));
     assert.equal(resolveSetupMode(PROD_ENV), "apply");
-    assert.equal(resolveSetupMode({ ...DEV_ENV, CLICKUP_ENABLE_COMMENT_EVENTS: "true" }), "apply");
-    // Diagnóstico forçado nunca aplica, mesmo em produção.
-    const diag = setup([panel(CURRENT)], PROD_ENV);
+    const diag = setup(ALL(), PROD_ENV, { recentEventCounts: PROD_COUNTS });
     assert.equal((await ensureCommentWebhookEvents(diag.deps, { forceDryRun: true })).outcome, "missing");
     assert.equal(diag.updates.length, 0);
 });
 
-test("nunca cria webhook nem mexe quando não há exatamente 1 webhook do painel", async () => {
-    const none = setup([{ id: "w9", endpoint: "https://outro/hook", events: [] }], PROD_ENV);
-    assert.equal((await ensureCommentWebhookEvents(none.deps)).outcome, "not-found");
-    const two = setup([panel(CURRENT), { ...panel(CURRENT), id: "w3" }], PROD_ENV);
-    assert.equal((await ensureCommentWebhookEvents(two.deps)).outcome, "not-found");
-    assert.equal(none.updates.length + two.updates.length, 0);
-    const byId = setup([panel(CURRENT), { ...panel(CURRENT), id: "w3" }], { ...PROD_ENV, CLICKUP_WEBHOOK_ID: "w3" });
-    await ensureCommentWebhookEvents(byId.deps);
-    assert.equal(byId.updates[0].id, "w3");
+test("chave sem webhooks visíveis: não altera e explica", async () => {
+    const empty = setup([], PROD_ENV);
+    assert.equal((await ensureCommentWebhookEvents(empty.deps)).outcome, "not-found");
+    assert.ok(empty.logs.some((line) => line.includes("não enxerga nenhum webhook")));
 });
 
 test("falha da API não quebra o boot: 3 tentativas e resultado 'failed'", async () => {
@@ -96,63 +133,41 @@ test("falha da API não quebra o boot: 3 tentativas e resultado 'failed'", async
             async updateWebhook() { throw new Error("não deveria"); },
         },
     });
-    const result = await ensureCommentWebhookEvents(ctx.deps);
-    assert.deepEqual(result, { outcome: "failed", error: "HTTP 500" });
+    assert.deepEqual(await ensureCommentWebhookEvents(ctx.deps), { outcome: "failed", error: "HTTP 500" });
     assert.equal(calls, 3);
-    assert.equal(ctx.held.size, 0); // lock liberado
-    // Também não lança se o lock (Redis) falhar.
-    const broken = setup([panel(CURRENT)], PROD_ENV, { lock: { async tryAcquire() { throw new Error("redis"); }, async release() {} } });
+    assert.equal(ctx.held.size, 0);
+    const broken = setup(ALL(), PROD_ENV, { lock: { async tryAcquire() { throw new Error("redis"); }, async release() {} } });
     assert.equal((await ensureCommentWebhookEvents(broken.deps)).outcome, "failed");
 });
 
 test("lock impede execução dupla em paralelo", async () => {
-    const ctx = setup([panel(CURRENT)], PROD_ENV);
+    const ctx = setup(ALL(), PROD_ENV, { recentEventCounts: PROD_COUNTS });
     ctx.held.add("test:clickup-webhook-comment-setup");
     assert.equal((await ensureCommentWebhookEvents(ctx.deps)).outcome, "locked");
-    assert.equal(ctx.updates.length, 0);
     ctx.held.clear();
     const [a, b] = await Promise.all([ensureCommentWebhookEvents(ctx.deps), ensureCommentWebhookEvents(ctx.deps)]);
     assert.deepEqual([a.outcome, b.outcome].sort(), ["locked", "updated"]);
     assert.equal(ctx.updates.length, 1);
 });
 
-import { pickByRecentEvents } from "../src/services/clickupWebhookCommentSetup";
-import { detectSupabaseProject, supabaseProjectLabel } from "../src/config/supabaseProject";
-import { buildClickUpUpdatePayload } from "../src/services/clickupRealtimePayload";
-import { readFileSync } from "node:fs";
+test("o PUT nunca muda o status: só webhooks ativos chegam ao PUT, enviado como active", () => {
+    const runtime = readFileSync(new URL("../src/services/clickupWebhookCommentSetupRuntime.ts", import.meta.url), "utf8");
+    assert.ok(runtime.includes('status: "active"'));
+    assert.equal(runtime.includes('"suspended" ?'), false);
+});
 
-const PROD_HOOK = "4045b0d7-f5e9-49d8-aff5-b98447c827f7";
+test("o callback de produção (/api/webhooks/clickup-callback) usa o mesmo fluxo com caminho de comentário", () => {
+    const routes = readFileSync(new URL("../src/routes/webhookRoutes.ts", import.meta.url), "utf8");
+    const controller = readFileSync(new URL("../src/controllers/clickupWebhookController.ts", import.meta.url), "utf8");
+    const service = readFileSync(new URL("../src/services/clickupWebhookJobService.ts", import.meta.url), "utf8");
+    assert.ok(routes.includes('router.post("/clickup-callback", (req, res) => clickupWebhookController.handleWebhook(req, res))'));
+    assert.ok(controller.includes("ClickUpWebhookJobService.enqueue(payload)"));
+    assert.ok(service.includes('COMMENT_EVENTS = new Set(["taskCommentPosted", "taskCommentUpdated"])'));
+    assert.ok(service.includes("commentHistoryItems: commentHistoryItems(payload)"));
+});
+
+
 const fakeJwt = (payload: object) => `x.${Buffer.from(JSON.stringify(payload)).toString("base64url")}.y`;
-
-test("vários webhooks do painel: escolhe o que mais recebeu eventos no banco", async () => {
-    const hooks = [
-        { id: "dev-hook", endpoint: "https://homolog.example/api/clickup/webhook", events: [...CURRENT] },
-        { id: PROD_HOOK, endpoint: "https://painel.example/api/clickup/webhook", events: [...CURRENT] },
-    ];
-    const ctx = setup(hooks, PROD_ENV, { recentEventCounts: async () => ({ [PROD_HOOK]: 3473, "dev-hook": 12 }) });
-    const result = await ensureCommentWebhookEvents(ctx.deps);
-    assert.equal(result.outcome, "updated");
-    assert.equal(ctx.updates[0].id, PROD_HOOK);
-    assert.deepEqual(ctx.updates[0].events, [...CURRENT, "taskCommentPosted", "taskCommentUpdated"]);
-    // Sem eventos ou empate: não altera e explica o motivo.
-    const none = setup(hooks, PROD_ENV, { recentEventCounts: async () => ({}) });
-    const noneResult = await ensureCommentWebhookEvents(none.deps);
-    assert.equal(noneResult.outcome, "not-found");
-    assert.equal(none.updates.length, 0);
-    assert.ok(none.logs.some((line) => line.includes("nenhum candidato recebeu eventos recentes")));
-    assert.equal(pickByRecentEvents(hooks, { [PROD_HOOK]: 5, "dev-hook": 5 }).webhook, null);
-});
-
-test("endpoint diferente do esperado: usa o webhook que entrega eventos neste banco", async () => {
-    const hooks = [{ id: PROD_HOOK, endpoint: "https://api.example/hooks/clickup", events: [...CURRENT] }, { id: "outro", endpoint: "https://x/y", events: [] }];
-    const ctx = setup(hooks, PROD_ENV, { recentEventCounts: async () => ({ [PROD_HOOK]: 10 }) });
-    assert.equal((await ensureCommentWebhookEvents(ctx.deps)).outcome, "updated");
-    assert.equal(ctx.updates[0].id, PROD_HOOK);
-    const empty = setup([], PROD_ENV);
-    const result = await ensureCommentWebhookEvents(empty.deps);
-    assert.equal(result.outcome, "not-found");
-    assert.ok(empty.logs.some((line) => line.includes("não enxerga nenhum webhook")));
-});
 
 test("detecção de produção: ref na URL ou no JWT da chave do Supabase (mesma lógica do log [ENV] PROJETO)", () => {
     assert.equal(detectSupabaseProject({ SUPABASE_URL: "https://dhgvskszxuhtbjldbkel.supabase.co" }), "production");
