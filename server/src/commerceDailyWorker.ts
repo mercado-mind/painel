@@ -16,6 +16,7 @@ import { MLPriceService } from './services/mlPriceService';
 import { CLICKUP_WEBHOOK_QUEUE } from './queues/clickupWebhookQueue';
 import { ClickUpWebhookJob, ClickUpWebhookJobService } from './services/clickupWebhookJobService';
 import { installAxiosObservability, runWithObservabilityContext } from './utils/observability';
+import { scheduleCommentWebhookSetupOnBoot } from './services/clickupWebhookCommentSetupRuntime';
 
 interface PricingBatchJob {
     ownerId: string;
@@ -116,6 +117,8 @@ const clickupWebhookWorker = new Worker<ClickUpWebhookJob>(CLICKUP_WEBHOOK_QUEUE
     lockDuration: 5 * 60_000,
 });
 
+// Confere/acrescenta os eventos de comentário no webhook (nunca derruba o boot).
+scheduleCommentWebhookSetupOnBoot();
 clickupWebhookWorker.on('completed', job => console.log(`[CLICKUP-WEBHOOK] ${job.id} concluido.`));
 clickupWebhookWorker.on('failed', (job, error) => {
     console.error(`[CLICKUP-WEBHOOK] ${job?.id} falhou:`, error.message);

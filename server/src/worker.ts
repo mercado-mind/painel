@@ -34,6 +34,7 @@ import { PROMOTION_TRANSFER_QUEUE } from "./queues/promotionTransferQueue";
 import { PromotionTransferJobService } from "./services/promotionTransferJobService";
 import { CLICKUP_WEBHOOK_QUEUE } from "./queues/clickupWebhookQueue";
 import { ClickUpWebhookJob, ClickUpWebhookJobService } from "./services/clickupWebhookJobService";
+import { scheduleCommentWebhookSetupOnBoot } from "./services/clickupWebhookCommentSetupRuntime";
 
 dotenv.config();
 
@@ -261,6 +262,8 @@ async function runWorker() {
             await ClickUpWebhookJobService.process(job.data as ClickUpWebhookJob);
         }, { connection: redisConnection, concurrency: 4 }));
         console.log("[WORKER] Fila persistente de CLICKUP_WEBHOOK ativa.");
+        // Confere/acrescenta os eventos de comentário no webhook (lock evita execução dupla).
+        scheduleCommentWebhookSetupOnBoot();
 
         const promotionTransferConcurrency = Math.min(4, Math.max(1, Number(process.env.PROMOTION_TRANSFER_CONCURRENCY) || 2));
         promotionTransferWorker = manageWorker(new Worker(PROMOTION_TRANSFER_QUEUE, async (job: any) => {
