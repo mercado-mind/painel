@@ -35,7 +35,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
-import { useClickUpEvents } from "@/hooks/useClickUpEvents";
+import { useClickUpEvents, type ClickUpEvent } from "@/hooks/useClickUpEvents";
 import { useToast } from "@/hooks/use-toast";
 
 interface AttentionTask {
@@ -309,7 +309,9 @@ function CommentText({ text }: { text: string }) {
 
 const REFRESH_COOLDOWN_MS = 60_000;
 
-function TaskComments({ taskId }: { taskId: string }) {
+// Recebe os eventos do useClickUpEvents da tela (um único canal Realtime:
+// abrir outro "clickup-events" reaproveitaria e depois removeria o mesmo canal).
+function TaskComments({ taskId, clickUpEvents }: { taskId: string; clickUpEvents: ClickUpEvent[] }) {
   const queryClient = useQueryClient();
   const [refreshing, setRefreshing] = useState(false);
   const [lastRefreshAt, setLastRefreshAt] = useState<Record<string, number>>({});
@@ -328,6 +330,15 @@ function TaskComments({ taskId }: { taskId: string }) {
     return () => window.clearInterval(timer);
   }, []);
   const cooldownLeft = Math.max(0, (lastRefreshAt[taskId] || 0) + REFRESH_COOLDOWN_MS - clock);
+
+  // Aviso em tempo real: comentário novo/editado nesta tarefa → relê do banco
+  // (o endpoint lê do banco quando a tarefa já foi conferida; sem polling).
+  const latestCommentEvent = clickUpEvents.find((event) => event.task_id === taskId && String(event.event).startsWith("taskComment"));
+  const latestCommentEventKey = latestCommentEvent ? `${latestCommentEvent.event}:${latestCommentEvent.timestamp}` : null;
+  useEffect(() => {
+    if (!latestCommentEventKey) return;
+    void queryClient.invalidateQueries({ queryKey: ["task-comments", taskId] });
+  }, [latestCommentEventKey, queryClient, taskId]);
 
   const refresh = async () => {
     if (refreshing || cooldownLeft > 0) return;
@@ -387,7 +398,7 @@ function TaskComments({ taskId }: { taskId: string }) {
   );
 }
 
-function TaskDetailDrawer({ task, onClose }: { task: RoutineTask | null; onClose: () => void }) {
+function TaskDetailDrawer({ task, onClose, clickUpEvents }: { task: RoutineTask | null; onClose: () => void; clickUpEvents: ClickUpEvent[] }) {
   const currentStep = task ? FLOW_STEPS.findIndex((step) => step.key === task.flowStage) : -1;
   const rows: Array<[string, string]> = task ? [
     ["Cliente", task.clientName],
@@ -444,7 +455,7 @@ function TaskDetailDrawer({ task, onClose }: { task: RoutineTask | null; onClose
               <a href={task.url} target="_blank" rel="noopener noreferrer"><ExternalLink className="mr-2 h-4 w-4" />Abrir no ClickUp</a>
             </Button>
             <div className="border-t border-slate-100 pt-5">
-              <TaskComments key={task.taskId} taskId={task.taskId} />
+              <TaskComments key={task.taskId} taskId={task.taskId} clickUpEvents={clickUpEvents} />
             </div>
           </div>
         )}
@@ -525,7 +536,8 @@ function InternalTasksDashboard() {
     gcTime: 24 * 60 * 60_000,
   });
 
-  const latestClickUpEvent = clickUpEvents[0]?.timestamp;
+  // Comentários não mudam números da tela: só eventos de tarefa recarregam os blocos.
+  const latestClickUpEvent = clickUpEvents.find((event) => !String(event.event).startsWith("taskComment"))?.timestamp;
   useEffect(() => {
     if (!latestClickUpEvent) return;
     void queryClient.invalidateQueries({ queryKey: ["operational-control"] });
@@ -779,7 +791,7 @@ function InternalTasksDashboard() {
                 ) : <div className="py-12 text-center text-sm text-slate-400">Nenhuma tarefa neste filtro.</div>}
               </CardContent>
             </Card>
-            <TaskDetailDrawer task={selectedTask} onClose={() => setSelectedTaskId(null)} />
+            <TaskDetailDrawer task={selectedTask} onClose={() => setSelectedTaskId(null)} clickUpEvents={clickUpEvents} />
           </div>
 
           <div className="grid gap-5 xl:grid-cols-2">

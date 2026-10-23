@@ -1,5 +1,6 @@
 import axios from "axios";
 import { redis } from "../config/redis";
+import { supabase } from "../config/supabase";
 import { QUEUE_NAMESPACE } from "../queues/queueNames";
 import { clickUpCommentRateLimiter } from "./clickupCommentRuntime";
 import { ensureCommentWebhookEvents, SetupResult, WebhookInfo, WebhookSetupApi } from "./clickupWebhookCommentSetup";
@@ -36,6 +37,22 @@ const api: WebhookSetupApi = {
     },
 };
 
+/** Eventos dos últimos 7 dias por webhook, no banco do próprio processo. */
+async function recentEventCounts(webhookIds: string[]): Promise<Record<string, number>> {
+    const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+    const counts: Record<string, number> = {};
+    for (const webhookId of webhookIds) {
+        const { count, error } = await supabase
+            .from("clickup_webhook_events")
+            .select("id", { count: "exact", head: true })
+            .eq("webhook_id", webhookId)
+            .gte("received_at", since);
+        if (error) throw error;
+        counts[webhookId] = count || 0;
+    }
+    return counts;
+}
+
 export function runCommentWebhookSetup(options: { forceDryRun?: boolean } = {}): Promise<SetupResult> {
     return ensureCommentWebhookEvents({
         api,
@@ -44,6 +61,7 @@ export function runCommentWebhookSetup(options: { forceDryRun?: boolean } = {}):
             release: async (key) => { await redis.del(key); },
         },
         limiter: clickUpCommentRateLimiter,
+        recentEventCounts,
         env: process.env,
         log: (message) => console.log(message),
         namespace: QUEUE_NAMESPACE,

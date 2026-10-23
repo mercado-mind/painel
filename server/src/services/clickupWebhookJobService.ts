@@ -4,6 +4,7 @@ import { ClickUpTaskStore } from "./clickupTaskStore";
 import { ClickUpSyncObservability, WebhookEventHandle } from "./clickupSyncObservability";
 import { OperationalControlService } from "./operationalControlService";
 import { ClickUpComments } from "./clickupCommentRuntime";
+import { buildClickUpUpdatePayload } from "./clickupRealtimePayload";
 
 export const COMMENT_EVENTS = new Set(["taskCommentPosted", "taskCommentUpdated"]);
 
@@ -24,6 +25,16 @@ export interface ClickUpWebhookJob {
 }
 
 export class ClickUpWebhookJobService {
+    /** Avisa as telas abertas (sem conteúdo do comentário, só evento e tarefa). */
+    static async broadcast(event: string, taskId: string | null, listId: string | null): Promise<void> {
+        const channel = supabase.channel("clickup-events");
+        try {
+            await channel.httpSend("clickup-update", buildClickUpUpdatePayload(event, taskId, listId));
+        } finally {
+            await supabase.removeChannel(channel);
+        }
+    }
+
     static async enqueue(payload: any): Promise<WebhookEventHandle> {
         const handle = await ClickUpSyncObservability.received(payload);
         const statusChange = (payload?.history_items || []).find((item: any) => item.field === "status");
@@ -59,6 +70,9 @@ export class ClickUpWebhookJobService {
                 // (economiza API). Grava pelo payload ou busca pela trava de comentários.
                 const mode = await ClickUpComments.handleWebhook(job.taskId!, job.commentHistoryItems);
                 console.log(`[ClickUpWebhook] ${job.event} ${job.taskId}: comentários gravados via ${mode}.`);
+                // O painel lateral da tarefa aberta recarrega os comentários do banco.
+                await this.broadcast(job.event, job.taskId, null).catch((error: any) =>
+                    console.warn("[ClickUpWebhook] Falha no aviso em tempo real do comentário:", error?.message));
                 await ClickUpSyncObservability.finish(handle, "processed");
                 return;
             }
@@ -79,15 +93,7 @@ export class ClickUpWebhookJobService {
 
             await OperationalControlService.invalidateCache();
 
-            const channel = supabase.channel("clickup-events");
-            try {
-                await channel.httpSend(
-                    "clickup-update",
-                    { event: job.event, task_id: job.taskId, list_id: listId, timestamp: new Date().toISOString() },
-                );
-            } finally {
-                await supabase.removeChannel(channel);
-            }
+            await this.broadcast(job.event, job.taskId, listId);
             await ClickUpSyncObservability.finish(handle, "processed", { listId });
         } catch (error: any) {
             await ClickUpSyncObservability.finish(handle, "failed", { error: error.message });

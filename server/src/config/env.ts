@@ -1,5 +1,6 @@
 import dotenv from "dotenv";
 import path from "path";
+import { supabaseProjectLabel } from "./supabaseProject";
 
 // Padrão de prioridade: .env.local (root) > .env (root) > .env (server)
 const rootPath = path.join(__dirname, "../../../");
@@ -16,13 +17,6 @@ dotenv.config({ path: path.join(rootPath, ".env.local") });
 console.log("[ENV] Configurações carregadas.");
 console.log("[ENV] SUPABASE_URL:", process.env.SUPABASE_URL);
 
-const supabaseUrl = process.env.SUPABASE_URL || "";
-const projectLabel = supabaseUrl.includes("xixiqxoxrhgmwarczrfb")
-    ? "DESENVOLVIMENTO (xixiq)"
-    : supabaseUrl.includes("dhgvskszxuhtbjldbkel")
-        ? "PRODUÇÃO (dhgvs)"
-        : process.env.NODE_ENV === "test"
-            ? "TESTE (sem projeto remoto)"
-            : "DESCONHECIDO (verifique SUPABASE_URL)";
+const projectLabel = supabaseProjectLabel(process.env);
 
 console.log("[ENV] PROJETO:", projectLabel);

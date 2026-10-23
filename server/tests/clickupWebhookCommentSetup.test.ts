@@ -115,3 +115,71 @@ test("lock impede execução dupla em paralelo", async () => {
     assert.deepEqual([a.outcome, b.outcome].sort(), ["locked", "updated"]);
     assert.equal(ctx.updates.length, 1);
 });
+
+import { pickByRecentEvents } from "../src/services/clickupWebhookCommentSetup";
+import { detectSupabaseProject, supabaseProjectLabel } from "../src/config/supabaseProject";
+import { buildClickUpUpdatePayload } from "../src/services/clickupRealtimePayload";
+import { readFileSync } from "node:fs";
+
+const PROD_HOOK = "4045b0d7-f5e9-49d8-aff5-b98447c827f7";
+const fakeJwt = (payload: object) => `x.${Buffer.from(JSON.stringify(payload)).toString("base64url")}.y`;
+
+test("vários webhooks do painel: escolhe o que mais recebeu eventos no banco", async () => {
+    const hooks = [
+        { id: "dev-hook", endpoint: "https://homolog.example/api/clickup/webhook", events: [...CURRENT] },
+        { id: PROD_HOOK, endpoint: "https://painel.example/api/clickup/webhook", events: [...CURRENT] },
+    ];
+    const ctx = setup(hooks, PROD_ENV, { recentEventCounts: async () => ({ [PROD_HOOK]: 3473, "dev-hook": 12 }) });
+    const result = await ensureCommentWebhookEvents(ctx.deps);
+    assert.equal(result.outcome, "updated");
+    assert.equal(ctx.updates[0].id, PROD_HOOK);
+    assert.deepEqual(ctx.updates[0].events, [...CURRENT, "taskCommentPosted", "taskCommentUpdated"]);
+    // Sem eventos ou empate: não altera e explica o motivo.
+    const none = setup(hooks, PROD_ENV, { recentEventCounts: async () => ({}) });
+    const noneResult = await ensureCommentWebhookEvents(none.deps);
+    assert.equal(noneResult.outcome, "not-found");
+    assert.equal(none.updates.length, 0);
+    assert.ok(none.logs.some((line) => line.includes("nenhum candidato recebeu eventos recentes")));
+    assert.equal(pickByRecentEvents(hooks, { [PROD_HOOK]: 5, "dev-hook": 5 }).webhook, null);
+});
+
+test("endpoint diferente do esperado: usa o webhook que entrega eventos neste banco", async () => {
+    const hooks = [{ id: PROD_HOOK, endpoint: "https://api.example/hooks/clickup", events: [...CURRENT] }, { id: "outro", endpoint: "https://x/y", events: [] }];
+    const ctx = setup(hooks, PROD_ENV, { recentEventCounts: async () => ({ [PROD_HOOK]: 10 }) });
+    assert.equal((await ensureCommentWebhookEvents(ctx.deps)).outcome, "updated");
+    assert.equal(ctx.updates[0].id, PROD_HOOK);
+    const empty = setup([], PROD_ENV);
+    const result = await ensureCommentWebhookEvents(empty.deps);
+    assert.equal(result.outcome, "not-found");
+    assert.ok(empty.logs.some((line) => line.includes("não enxerga nenhum webhook")));
+});
+
+test("detecção de produção: ref na URL ou no JWT da chave do Supabase (mesma lógica do log [ENV] PROJETO)", () => {
+    assert.equal(detectSupabaseProject({ SUPABASE_URL: "https://dhgvskszxuhtbjldbkel.supabase.co" }), "production");
+    assert.equal(detectSupabaseProject({ SUPABASE_URL: "https://xixiqxoxrhgmwarczrfb.supabase.co" }), "development");
+    // Domínio customizado/pooler: o ref vem do JWT da service role.
+    assert.equal(detectSupabaseProject({ SUPABASE_URL: "https://db.mercadomind.com.br", SUPABASE_SERVICE_ROLE_KEY: fakeJwt({ ref: "dhgvskszxuhtbjldbkel", role: "service_role" }) }), "production");
+    assert.equal(detectSupabaseProject({ SUPABASE_URL: "https://db.example", SUPABASE_SERVICE_ROLE_KEY: fakeJwt({ ref: "xixiqxoxrhgmwarczrfb" }) }), "development");
+    assert.equal(detectSupabaseProject({ SUPABASE_URL: "https://db.example", SUPABASE_SERVICE_ROLE_KEY: "não-é-jwt" }), "unknown");
+    assert.equal(supabaseProjectLabel({ SUPABASE_URL: "https://dhgvskszxuhtbjldbkel.supabase.co" }), "PRODUÇÃO (dhgvs)");
+    assert.equal(resolveSetupMode({ SUPABASE_URL: "https://db.example", SUPABASE_SERVICE_ROLE_KEY: fakeJwt({ ref: "dhgvskszxuhtbjldbkel" }) }), "apply");
+    assert.equal(resolveSetupMode({ SUPABASE_URL: "https://db.example" }), "dry-run");
+    const env = readFileSync(new URL("../src/config/env.ts", import.meta.url), "utf8");
+    assert.ok(env.includes("supabaseProjectLabel(process.env)"));
+});
+
+test("comentário do webhook avisa a tela pelo canal clickup-events (sem texto do comentário)", () => {
+    const now = new Date("2026-10-23T01:00:00Z");
+    assert.deepEqual(buildClickUpUpdatePayload("taskCommentPosted", "17tqameq1v5", null, now), {
+        event: "taskCommentPosted", task_id: "17tqameq1v5", list_id: null, timestamp: "2026-10-23T01:00:00.000Z",
+    });
+    const source = readFileSync(new URL("../src/services/clickupWebhookJobService.ts", import.meta.url), "utf8");
+    const commentBranch = source.slice(source.indexOf("if (COMMENT_EVENTS.has(job.event))"), source.indexOf('if (job.event === "taskDeleted")'));
+    assert.ok(commentBranch.includes("this.broadcast(job.event, job.taskId, null)"));
+    assert.ok(commentBranch.indexOf("handleWebhook") < commentBranch.indexOf("this.broadcast("));
+    const front = readFileSync(new URL("../../src/pages/OperationalControl.tsx", import.meta.url), "utf8");
+    assert.ok(front.includes('invalidateQueries({ queryKey: ["task-comments", taskId] })'));
+    for (const file of ["../src/worker.ts", "../src/commerceDailyWorker.ts"]) {
+        assert.ok(readFileSync(new URL(file, import.meta.url), "utf8").includes("scheduleCommentWebhookSetupOnBoot()"), file);
+    }
+});
