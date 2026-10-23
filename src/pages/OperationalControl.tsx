@@ -12,7 +12,9 @@ import {
   Users,
   Check,
   ChevronsUpDown,
+  X,
   ExternalLink,
+  RefreshCw,
   Search,
 } from "lucide-react";
 import {
@@ -24,14 +26,14 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { apiGet, apiPut } from "@/lib/api";
+import { apiGet, apiPost, apiPut } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { useClickUpEvents } from "@/hooks/useClickUpEvents";
 import { useToast } from "@/hooks/use-toast";
@@ -282,17 +284,112 @@ function filterQueue(tasks: RoutineTask[], tab: QueueTab) {
   return tasks.filter((task) => task.signals.some((signal) => signal.key === tab));
 }
 
-function TaskDetail({ task }: { task: RoutineTask | null }) {
-  if (!task) {
-    return (
-      <Card className="border-slate-200 shadow-sm">
-        <CardHeader><CardTitle className="text-base">Detalhe da tarefa</CardTitle></CardHeader>
-        <CardContent><div className="py-12 text-center text-sm text-slate-400">Clique em uma tarefa da fila para ver os detalhes.</div></CardContent>
-      </Card>
-    );
-  }
-  const currentStep = FLOW_STEPS.findIndex((step) => step.key === task.flowStage);
-  const rows: Array<[string, string]> = [
+interface TaskCommentsResponse {
+  taskId: string;
+  status: "ok" | "loading" | "throttled";
+  message: string | null;
+  checkedAt: string | null;
+  source: "database" | "clickup";
+  comments: Array<{ id: string; authorName: string; date: number | null; text: string; resolved: boolean }>;
+}
+
+const URL_PATTERN = /(https?:\/\/[^\s<>"']+)/g;
+
+/** Texto do comentário como texto puro; só links http(s) viram <a>. Nada de HTML. */
+function CommentText({ text }: { text: string }) {
+  const parts = text.split(URL_PATTERN);
+  return (
+    <p className="whitespace-pre-wrap break-words text-sm text-slate-700">
+      {parts.map((part, index) => index % 2 === 1
+        ? <a key={index} href={part} target="_blank" rel="noopener noreferrer nofollow" className="text-blue-600 underline underline-offset-2">{part}</a>
+        : <span key={index}>{part}</span>)}
+    </p>
+  );
+}
+
+const REFRESH_COOLDOWN_MS = 60_000;
+
+function TaskComments({ taskId }: { taskId: string }) {
+  const queryClient = useQueryClient();
+  const [refreshing, setRefreshing] = useState(false);
+  const [lastRefreshAt, setLastRefreshAt] = useState<Record<string, number>>({});
+  const [clock, setClock] = useState(() => Date.now());
+  const query = useQuery<TaskCommentsResponse>({
+    queryKey: ["task-comments", taskId],
+    queryFn: () => apiGet(`/api/clickup/task-comments/${encodeURIComponent(taskId)}`) as Promise<TaskCommentsResponse>,
+    staleTime: 60_000,
+    gcTime: 10 * 60_000,
+    retry: false,
+    // Se o ClickUp pediu para esperar, tenta de novo sozinho em alguns segundos.
+    refetchInterval: (current) => current.state.data?.status === "loading" ? 15_000 : false,
+  });
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(Date.now()), 5_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const cooldownLeft = Math.max(0, (lastRefreshAt[taskId] || 0) + REFRESH_COOLDOWN_MS - clock);
+
+  const refresh = async () => {
+    if (refreshing || cooldownLeft > 0) return;
+    setRefreshing(true);
+    setLastRefreshAt((current) => ({ ...current, [taskId]: Date.now() }));
+    try {
+      const result = await apiPost(`/api/clickup/task-comments/${encodeURIComponent(taskId)}/refresh`) as TaskCommentsResponse;
+      queryClient.setQueryData(["task-comments", taskId], result);
+    } catch {
+      queryClient.setQueryData(["task-comments", taskId], (current: TaskCommentsResponse | undefined) => current
+        ? { ...current, status: "loading", message: "Comentários carregando, tente em instantes." }
+        : current);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const data = query.data;
+  return (
+    <section aria-labelledby="task-comments-title" className="space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <p id="task-comments-title" className="text-xs font-medium uppercase tracking-wide text-slate-400">Comentários</p>
+        <Button type="button" variant="outline" size="sm" onClick={refresh} disabled={refreshing || cooldownLeft > 0 || query.isLoading}>
+          <RefreshCw className={cn("mr-2 h-3.5 w-3.5", refreshing && "animate-spin")} />
+          {cooldownLeft > 0 ? `Atualizar (${Math.ceil(cooldownLeft / 1000)}s)` : "Atualizar comentários"}
+        </Button>
+      </div>
+      {query.isLoading ? (
+        <div className="flex items-center gap-2 py-4 text-sm text-slate-400"><Loader2 className="h-4 w-4 animate-spin" />Carregando comentários…</div>
+      ) : query.isError ? (
+        <p className="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-700">Comentários carregando, tente em instantes.</p>
+      ) : data ? (
+        <>
+          {data.message && (
+            <p className={cn("rounded-md px-3 py-2 text-xs", data.status === "loading" ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-600")}>{data.message}</p>
+          )}
+          {data.comments.length ? (
+            <ol className="space-y-3">
+              {data.comments.map((comment) => (
+                <li key={comment.id} className="rounded-lg border border-slate-200 p-3">
+                  <div className="mb-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
+                    <span className="font-semibold text-slate-900">{comment.authorName}</span>
+                    <span className="text-slate-400">{formatDateTime(comment.date)}</span>
+                  </div>
+                  <CommentText text={comment.text} />
+                  {comment.resolved && <span className="mt-2 inline-flex rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">Resolvido</span>}
+                </li>
+              ))}
+            </ol>
+          ) : data.status !== "loading" ? <p className="py-2 text-sm text-slate-400">Nenhum comentário nesta tarefa.</p> : null}
+          <p className="text-[11px] text-slate-400">
+            {data.checkedAt ? `Conferido no ClickUp em ${formatDateTime(new Date(data.checkedAt).getTime())}` : "Ainda não conferido no ClickUp."}
+          </p>
+        </>
+      ) : null}
+    </section>
+  );
+}
+
+function TaskDetailDrawer({ task, onClose }: { task: RoutineTask | null; onClose: () => void }) {
+  const currentStep = task ? FLOW_STEPS.findIndex((step) => step.key === task.flowStage) : -1;
+  const rows: Array<[string, string]> = task ? [
     ["Cliente", task.clientName],
     ["Lista", task.listName || "—"],
     ["Responsável", assigneeNames(task)],
@@ -301,49 +398,58 @@ function TaskDetail({ task }: { task: RoutineTask | null }) {
     ["Vencimento alterado", `${task.dueDateChanges} ${task.dueDateChanges === 1 ? "vez" : "vezes"}`],
     ["Última atualização", formatDateTime(task.updatedAt)],
     ["Subtarefas", task.subtasks.total ? `${task.subtasks.done} de ${task.subtasks.total} concluídas` : "Nenhuma"],
-  ];
+  ] : [];
   return (
-    <Card className="border-slate-200 shadow-sm">
-      <CardHeader className="space-y-3">
-        <CardTitle className="text-base">Detalhe da tarefa</CardTitle>
-        <div>
-          <p className="break-words text-sm font-semibold text-slate-900">{task.name}</p>
-          <p className="mt-1 font-mono text-xs text-slate-400">ID: {task.taskId}</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <StatusBadge status={task.status} />
-          {task.signals.map((signal) => <ToneBadge key={signal.key} tone={SIGNAL_TONE[signal.key]}>{signal.label}</ToneBadge>)}
-        </div>
-      </CardHeader>
-      <CardContent className="space-y-5">
-        <dl className="divide-y divide-slate-100 text-sm">
-          {rows.map(([label, value]) => (
-            <div key={label} className="flex justify-between gap-4 py-2">
-              <dt className="shrink-0 text-slate-500">{label}</dt>
-              <dd className="min-w-0 text-right font-medium text-slate-900">{value}</dd>
+    <Sheet open={Boolean(task)} onOpenChange={(open) => { if (!open) onClose(); }}>
+      <SheetContent side="right" className="w-full overflow-y-auto border-slate-200 bg-white p-0 sm:max-w-lg">
+        {task && (
+          <div className="space-y-5 p-6">
+            <SheetHeader className="space-y-3 pr-6 text-left">
+              <SheetTitle className="text-base">Detalhe da tarefa</SheetTitle>
+              <SheetDescription asChild>
+                <div>
+                  <p className="break-words text-sm font-semibold text-slate-900">{task.name}</p>
+                  <p className="mt-1 font-mono text-xs text-slate-400">ID: {task.taskId}</p>
+                </div>
+              </SheetDescription>
+              <div className="flex flex-wrap gap-2">
+                <StatusBadge status={task.status} />
+                {task.signals.map((signal) => <ToneBadge key={signal.key} tone={SIGNAL_TONE[signal.key]}>{signal.label}</ToneBadge>)}
+              </div>
+            </SheetHeader>
+            <dl className="divide-y divide-slate-100 text-sm">
+              {rows.map(([label, value]) => (
+                <div key={label} className="flex justify-between gap-4 py-2">
+                  <dt className="shrink-0 text-slate-500">{label}</dt>
+                  <dd className="min-w-0 text-right font-medium text-slate-900">{value}</dd>
+                </div>
+              ))}
+            </dl>
+            <div>
+              <p className="mb-2 text-xs font-medium uppercase tracking-wide text-slate-400">Caminho no fluxo</p>
+              <ol className="flex flex-wrap items-center gap-1.5 text-xs">
+                {FLOW_STEPS.map((step, index) => (
+                  <li key={step.key} className="flex items-center gap-1.5">
+                    <span aria-current={index === currentStep ? "step" : undefined} className={cn(
+                      "rounded-full px-2.5 py-1 font-semibold",
+                      index === currentStep ? "bg-blue-600 text-white" : index < currentStep ? "bg-blue-50 text-blue-600" : "bg-slate-100 text-slate-500",
+                    )}>{step.label}</span>
+                    {index < FLOW_STEPS.length - 1 && <span className="text-slate-300">→</span>}
+                  </li>
+                ))}
+              </ol>
+              {currentStep < 0 && <p className="mt-2 text-xs text-slate-400">O status "{task.status}" não faz parte deste caminho.</p>}
             </div>
-          ))}
-        </dl>
-        <div>
-          <p className="mb-2 text-xs font-medium uppercase tracking-wide text-slate-400">Caminho no fluxo</p>
-          <ol className="flex flex-wrap items-center gap-1.5 text-xs">
-            {FLOW_STEPS.map((step, index) => (
-              <li key={step.key} className="flex items-center gap-1.5">
-                <span className={cn(
-                  "rounded-full px-2.5 py-1 font-semibold",
-                  index === currentStep ? "bg-blue-600 text-white" : index < currentStep ? "bg-blue-50 text-blue-600" : "bg-slate-100 text-slate-500",
-                )}>{step.label}</span>
-                {index < FLOW_STEPS.length - 1 && <span className="text-slate-300">→</span>}
-              </li>
-            ))}
-          </ol>
-          {currentStep < 0 && <p className="mt-2 text-xs text-slate-400">O status "{task.status}" não faz parte deste caminho.</p>}
-        </div>
-        <Button asChild className="w-full">
-          <a href={task.url} target="_blank" rel="noopener noreferrer"><ExternalLink className="mr-2 h-4 w-4" />Abrir no ClickUp</a>
-        </Button>
-      </CardContent>
-    </Card>
+            <Button asChild className="w-full">
+              <a href={task.url} target="_blank" rel="noopener noreferrer"><ExternalLink className="mr-2 h-4 w-4" />Abrir no ClickUp</a>
+            </Button>
+            <div className="border-t border-slate-100 pt-5">
+              <TaskComments key={task.taskId} taskId={task.taskId} />
+            </div>
+          </div>
+        )}
+      </SheetContent>
+    </Sheet>
   );
 }
 
@@ -448,7 +554,8 @@ function InternalTasksDashboard() {
       clientsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
       return;
     }
-    setQueueTab(key);
+    // Clicar no cartão ativo volta para o padrão "Precisa de atenção".
+    setQueueTab((current) => current === key ? "attention" : key);
     queueRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
@@ -569,10 +676,11 @@ function InternalTasksDashboard() {
                   <button
                     key={card.key}
                     type="button"
+                    aria-pressed={card.key === "clientsWithoutDelivery" ? undefined : active}
                     onClick={() => selectRoutineCard(card.key)}
                     className={cn(
                       "rounded-lg border bg-card text-left text-card-foreground shadow-sm transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                      active ? "border-blue-600 ring-1 ring-blue-600" : "border-slate-200",
+                      active ? "border-blue-600 bg-blue-50/60 ring-2 ring-blue-600 hover:bg-blue-50" : "border-slate-200",
                     )}
                   >
                     <div className="flex min-h-[112px] flex-col justify-between gap-2 p-4">
@@ -589,7 +697,7 @@ function InternalTasksDashboard() {
             </div>
           </section>
 
-          <div ref={queueRef} className="grid scroll-mt-20 gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(320px,1fr)] xl:items-start">
+          <div ref={queueRef} className="scroll-mt-20">
             <Card className="min-w-0 border-slate-200 shadow-sm">
               <CardHeader className="space-y-3">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -599,21 +707,19 @@ function InternalTasksDashboard() {
                       <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                       <Input aria-label="Buscar tarefa por nome ou ID" className="pl-9" placeholder="Buscar tarefa por nome ou ID" value={search} onChange={(event) => setSearch(event.target.value)} />
                     </div>
-                    <p className="text-xs text-slate-500 sm:text-right">{queueTasks.length.toLocaleString("pt-BR")} tarefas · ordenadas por gravidade</p>
+                    <p className="text-xs text-slate-500 sm:text-right">Ordenadas por gravidade</p>
                   </div>
                 </div>
-                <Tabs value={queueTab} onValueChange={(value) => setQueueTab(value as QueueTab)}>
-                  <div className="overflow-x-auto pb-1">
-                    <TabsList className="h-auto justify-start">
-                      {QUEUE_TABS.map((tab) => (
-                        <TabsTrigger key={tab.key} value={tab.key} className="gap-1.5">
-                          {tab.label}
-                          <span className="text-[11px] font-bold text-slate-400">{filterQueue(searchedTasks, tab.key).length}</span>
-                        </TabsTrigger>
-                      ))}
-                    </TabsList>
-                  </div>
-                </Tabs>
+                <div className="flex flex-wrap items-center gap-2 text-sm" aria-live="polite">
+                  <span className="text-slate-500">Mostrando:</span>
+                  <span className="font-semibold text-slate-900">{QUEUE_TABS.find((tab) => tab.key === queueTab)?.label}</span>
+                  <span className="text-slate-500">· {queueTasks.length.toLocaleString("pt-BR")} {queueTasks.length === 1 ? "tarefa" : "tarefas"}</span>
+                  {queueTab !== "attention" && (
+                    <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setQueueTab("attention")}>
+                      <X className="mr-1 h-3.5 w-3.5" />Limpar filtro
+                    </Button>
+                  )}
+                </div>
               </CardHeader>
               <CardContent>
                 {pageTasks.length ? (
@@ -636,8 +742,13 @@ function InternalTasksDashboard() {
                           {pageTasks.map((task) => (
                             <tr
                               key={task.taskId}
+                              tabIndex={0}
+                              aria-label={`Abrir detalhe da tarefa ${task.name}`}
                               onClick={() => setSelectedTaskId(task.taskId)}
-                              className={cn("cursor-pointer hover:bg-slate-50", selectedTaskId === task.taskId && "bg-blue-50/60")}
+                              onKeyDown={(event) => {
+                                if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelectedTaskId(task.taskId); }
+                              }}
+                              className={cn("cursor-pointer hover:bg-slate-50 focus-visible:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring", selectedTaskId === task.taskId && "bg-blue-50/60")}
                             >
                               <td className="max-w-[280px] py-3 pr-3">
                                 <p className="truncate font-semibold text-slate-900" title={task.name}>{task.name}</p>
@@ -665,12 +776,10 @@ function InternalTasksDashboard() {
                       </div>
                     )}
                   </>
-                ) : <div className="py-12 text-center text-sm text-slate-400">Nenhuma tarefa nesta aba.</div>}
+                ) : <div className="py-12 text-center text-sm text-slate-400">Nenhuma tarefa neste filtro.</div>}
               </CardContent>
             </Card>
-            <div className="min-w-0 xl:sticky xl:top-20">
-              <TaskDetail task={selectedTask} />
-            </div>
+            <TaskDetailDrawer task={selectedTask} onClose={() => setSelectedTaskId(null)} />
           </div>
 
           <div className="grid gap-5 xl:grid-cols-2">

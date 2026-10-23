@@ -8,6 +8,7 @@ import { supabase } from "../config/supabase";
 import { getMonthlyContractCycle } from "../utils/contractCycle";
 import { ClickUpWebhookJobService } from "../services/clickupWebhookJobService";
 import { OperationalControlService } from "../services/operationalControlService";
+import { ClickUpComments, taskExistsInMirror } from "../services/clickupCommentRuntime";
 import { ClickUpAssignmentSettingsService } from "../services/clickupAssignmentSettingsService";
 import { parsePackageMeasurements } from "../utils/taskMeasurements";
 import { ClientCommerceMetricsService } from "../services/clientCommerceMetricsService";
@@ -67,6 +68,39 @@ export class ClickUpController {
         } catch (error: any) {
             console.error("[OperationalControl] Erro ao montar rotina do dia:", error);
             return res.status(500).json({ error: error.message || "Erro ao carregar a rotina do dia" });
+        }
+    }
+
+    async getTaskComments(req: AuthenticatedRequest, res: Response) {
+        return this.respondTaskComments(req, res, false);
+    }
+
+    async refreshTaskComments(req: AuthenticatedRequest, res: Response) {
+        return this.respondTaskComments(req, res, true);
+    }
+
+    private async respondTaskComments(req: AuthenticatedRequest, res: Response, force: boolean) {
+        try {
+            if (req.user?.role !== "funcionario") {
+                return res.status(403).json({ error: "Acesso exclusivo para funcionários" });
+            }
+            const taskId = String(req.params.taskId || "").trim();
+            if (!/^[A-Za-z0-9_-]{1,64}$/.test(taskId)) return res.status(400).json({ error: "Tarefa inválida" });
+            if (!await taskExistsInMirror(taskId)) return res.status(404).json({ error: "Tarefa não encontrada" });
+            const result = await ClickUpComments.getComments(taskId, { force });
+            // Nunca registrar o texto dos comentários em log.
+            console.log(`[TaskComments] ${taskId}: ${result.comments.length} comentários (${result.source}, ${result.status}${force ? ", atualização" : ""}).`);
+            return res.json(result);
+        } catch (error: any) {
+            console.error("[TaskComments] Erro ao carregar comentários:", error?.message || error);
+            return res.json({
+                taskId: String(req.params.taskId || ""),
+                status: "loading",
+                message: "Comentários carregando, tente em instantes.",
+                checkedAt: null,
+                source: "database",
+                comments: [],
+            });
         }
     }
 

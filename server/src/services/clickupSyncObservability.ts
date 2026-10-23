@@ -1,4 +1,5 @@
 import { supabase } from "../config/supabase";
+import { describeCommentPayload } from "./clickupCommentService";
 
 export interface WebhookEventHandle {
     id: number | null;
@@ -18,6 +19,10 @@ export class ClickUpSyncObservability {
                     status: "received",
                     metadata: {
                         history_items: Array.isArray(payload?.history_items) ? payload.history_items.length : 0,
+                        // Só o formato (complete/partial/none), nunca o texto do comentário.
+                        ...(String(payload?.event || "").startsWith("taskComment")
+                            ? { comment_payload: describeCommentPayload(payload?.history_items) }
+                            : {}),
                     },
                 })
                 .select("id")

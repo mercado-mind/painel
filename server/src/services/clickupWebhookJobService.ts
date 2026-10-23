@@ -3,6 +3,16 @@ import { getClickUpWebhookQueue } from "../queues/clickupWebhookQueue";
 import { ClickUpTaskStore } from "./clickupTaskStore";
 import { ClickUpSyncObservability, WebhookEventHandle } from "./clickupSyncObservability";
 import { OperationalControlService } from "./operationalControlService";
+import { ClickUpComments } from "./clickupCommentRuntime";
+
+export const COMMENT_EVENTS = new Set(["taskCommentPosted", "taskCommentUpdated"]);
+
+/** Mantém no job só os history_items de comentário (o restante do payload não é usado). */
+function commentHistoryItems(payload: any) {
+    return (Array.isArray(payload?.history_items) ? payload.history_items : [])
+        .filter((item: any) => item?.field === "comment" || item?.comment)
+        .map((item: any) => ({ field: item.field, user: item.user ? { id: item.user.id, username: item.user.username, email: item.user.email } : null, comment: item.comment || null }));
+}
 
 export interface ClickUpWebhookJob {
     eventId: number | null;
@@ -10,6 +20,7 @@ export interface ClickUpWebhookJob {
     event: string;
     taskId: string | null;
     newStatus?: string | null;
+    commentHistoryItems?: any[];
 }
 
 export class ClickUpWebhookJobService {
@@ -22,6 +33,7 @@ export class ClickUpWebhookJobService {
             event: String(payload?.event || "unknown"),
             taskId: payload?.task_id ? String(payload.task_id) : null,
             newStatus: statusChange?.after?.status || null,
+            ...(COMMENT_EVENTS.has(String(payload?.event)) ? { commentHistoryItems: commentHistoryItems(payload) } : {}),
         };
         if (!job.taskId) {
             await ClickUpSyncObservability.finish(handle, "processed");
@@ -42,6 +54,14 @@ export class ClickUpWebhookJobService {
         const handle = { id: job.eventId, startedAt: job.receivedAt };
         try {
             let listId: string | null = null;
+            if (COMMENT_EVENTS.has(job.event)) {
+                // Comentário não muda campos da tarefa: não reconcilia a tarefa
+                // (economiza API). Grava pelo payload ou busca pela trava de comentários.
+                const mode = await ClickUpComments.handleWebhook(job.taskId!, job.commentHistoryItems);
+                console.log(`[ClickUpWebhook] ${job.event} ${job.taskId}: comentários gravados via ${mode}.`);
+                await ClickUpSyncObservability.finish(handle, "processed");
+                return;
+            }
             if (job.event === "taskDeleted") {
                 listId = await ClickUpTaskStore.markDeleted(job.taskId!);
             } else {
