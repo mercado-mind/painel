@@ -1382,7 +1382,7 @@ export class MLRobotService {
                                     name: `[ROBÔ] ${parentTaskName}`,
                                     description: `O robô identificou pendências de: ${parentTaskName}`,
                                     assignees: [responsibleId]
-                                }, []);
+                                }, [], { deliveryType: "robotFix" });
                                 parentTask = parentResult.task;
                                 console.log(`[Robot] 🆕 Tarefa Pai Criada: ${parentTaskName}`);
                             } catch (err) {

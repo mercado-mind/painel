@@ -1,5 +1,6 @@
 import axios from "axios";
 import FormData from "form-data";
+import { DeliveryTypeKind, withDeliveryType, withoutDeliveryType } from "../config/clickupDeliveryType";
 
 export const CLICKUP_SPACE_ID = "90137342754"; // ID fixo conforme edge function original
 
@@ -50,15 +51,32 @@ export class ClickUpService {
         }
     }
 
-    static async createTask(listId: string, taskPayload: any, files: any[]) {
+    static async createTask(listId: string, taskPayload: any, files: any[], options: { deliveryType?: DeliveryTypeKind } = {}) {
         try {
             console.log(`[ClickUpService] Creating task in list ${listId}`);
 
-            const response = await this.requestWithRetry(() => axios.post(
+            const post = (payload: any) => this.requestWithRetry(() => axios.post(
                 `https://api.clickup.com/api/v2/list/${listId}/task`,
-                taskPayload,
+                payload,
                 { headers: this.getHeaders() }
             ));
+
+            let response;
+            if (options.deliveryType) {
+                // Caminho feliz: uma única chamada já com o "Tipo de entrega".
+                try {
+                    response = await post(withDeliveryType(taskPayload, options.deliveryType));
+                } catch (error: any) {
+                    const status = Number(error?.response?.status);
+                    // Lista sem o campo (fora do espaço) → o ClickUp recusa com 4xx de
+                    // validação. A tarefa não foi criada: recria sem o campo.
+                    if (![400, 422].includes(status)) throw error;
+                    console.warn(`[ClickUpService] Campo "Tipo de entrega" recusado na lista ${listId} (HTTP ${status}); criando a tarefa sem o campo.`);
+                    response = await post(withoutDeliveryType(taskPayload));
+                }
+            } else {
+                response = await post(taskPayload);
+            }
 
             const taskData = response.data;
             const taskId = taskData.id;

@@ -551,8 +551,8 @@ export class ClickUpController {
                 taskPayload.custom_fields = customFields;
             }
 
-            // Criar Tarefa Pai (com arquivos)
-            const result = await ClickUpService.createTask(listId, taskPayload, files);
+            // Criar Tarefa Pai (com arquivos), já com "Tipo de entrega" = Criação de anúncio
+            const result = await ClickUpService.createTask(listId, taskPayload, files, { deliveryType: "adCreation" });
             const parentTaskId = result.task.id;
 
             // 4. Criar Subtarefas (sem arquivos)
@@ -710,7 +710,8 @@ export class ClickUpController {
             // Upload somente se for catalogo, conforme regra original
             const filesToUpload = (researchType === "catalogo") ? files : [];
 
-            const result = await ClickUpService.createTask(listId, taskPayload, filesToUpload);
+            // "Tipo de entrega" = Pesquisa de mercado
+            const result = await ClickUpService.createTask(listId, taskPayload, filesToUpload, { deliveryType: "marketResearch" });
             return res.json(result);
 
         } catch (error: any) {

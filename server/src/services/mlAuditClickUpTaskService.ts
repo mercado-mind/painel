@@ -46,7 +46,7 @@ export class MLAuditClickUpTaskService {
                     name: `[ROBÔ] ${definition.parentName}`,
                     description: `O robô identificou pendências de: ${definition.parentName}`,
                     assignees: [RESPONSIBLE_ID],
-                }, []);
+                }, [], { deliveryType: "robotFix" });
                 parent = normalizeCreatedTask(created.task, String(list.id), list.name);
                 await ClickUpTaskStore.upsertTasks([parent]);
             }
