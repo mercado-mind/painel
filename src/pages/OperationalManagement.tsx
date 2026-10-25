@@ -14,7 +14,7 @@ import { useClickUpEvents } from "@/hooks/useClickUpEvents";
 import { useToast } from "@/hooks/use-toast";
 import { OPERATIONAL_MANAGEMENT_TITLE } from "@/lib/operationalManagement";
 import { groupOutOfScope, type OutOfScopeTask } from "@/lib/outOfScope";
-import { DASHBOARD_HELP, SETTINGS_HELP, type HelpSection } from "@/lib/operationalManagementHelp";
+import { DASHBOARD_HELP, EXTRA_LISTS_HELP, SETTINGS_HELP, type HelpSection } from "@/lib/operationalManagementHelp";
 import { CompletionsChartCard, type CompletionsData } from "@/components/operational/CompletionsChartCard";
 import {
   ClientsWithoutDeliveryCard,
@@ -489,6 +489,8 @@ interface SettingsResponse {
   members: Array<{ memberId: string; name: string; email: string | null; active: boolean; role: string | null; weeklyHours: number; deliveryPct: number }>;
   fixed: Array<{ id: string; name: string; role: string; minutesPerClientWeek: number }>;
   roles: string[];
+  extraLists?: Array<{ id: string; name: string }>;
+  extraListsAvailable?: Array<{ id: string; name: string; folderName: string | null; clientFolder: boolean; created30: number; openNow: number; enabled: boolean; countedMonth: number; countedOpen: number }>;
   history: Array<{ entity: string; entity_id: string; entity_label: string | null; before_value: unknown; after_value: unknown; changed_by_name: string | null; changed_at: string }>;
   clickupMembers: Array<{ id: string; name: string; email: string | null }>;
 }
@@ -516,6 +518,8 @@ function CapacitySettingsView() {
   const [members, setMembers] = useState<SettingsResponse["members"]>([]);
   const [fixed, setFixed] = useState<EditableFixed[]>([]);
   const [roles, setRoles] = useState<string[]>([]);
+  const [extraListIds, setExtraListIds] = useState<string[]>([]);
+  const [extraHelpOpen, setExtraHelpOpen] = useState(false);
   const [newRole, setNewRole] = useState("");
   const [memberToAdd, setMemberToAdd] = useState("");
   const [saving, setSaving] = useState(false);
@@ -528,6 +532,7 @@ function CapacitySettingsView() {
     setMembers(query.data.members);
     setFixed(query.data.fixed.map((item) => ({ ...item, key: item.id, minutesPerClientWeek: String(item.minutesPerClientWeek) })));
     setRoles(query.data.roles);
+    setExtraListIds((query.data.extraLists || []).map((list) => list.id));
   }, [query.data]);
 
   const data = query.data;
@@ -543,6 +548,7 @@ function CapacitySettingsView() {
         members,
         fixed: fixed.map((item) => ({ id: item.id, name: item.name, role: item.role, minutesPerClientWeek: Number(item.minutesPerClientWeek) || 0 })),
         roles,
+        extraLists: extraListIds.map((id) => ({ id, name: data?.extraListsAvailable?.find((list) => list.id === id)?.name || data?.extraLists?.find((list) => list.id === id)?.name || id })),
       }) as { saved: number };
       toast({ title: "Configurações salvas", description: result.saved ? `${result.saved} alteração(ões) registrada(s) no histórico.` : "Nenhuma alteração." });
       await queryClient.invalidateQueries({ queryKey: ["operational-management"] });
@@ -711,6 +717,43 @@ function CapacitySettingsView() {
       </Card>
 
       <Card className="border-slate-200 shadow-sm">
+        <CardHeader className="gap-2 sm:flex-row sm:items-start sm:justify-between sm:space-y-0">
+          <div>
+            <CardTitle className="text-base">Listas internas que entram na conta</CardTitle>
+            <p className="mt-1 text-xs text-slate-500">Listas do ClickUp fora das pastas de clientes ativos. As ligadas entram em toda a conta de capacidade.</p>
+          </div>
+          <Button type="button" variant="ghost" size="icon" className="h-9 w-9 text-slate-500" aria-label="Como funcionam as listas internas" onClick={() => setExtraHelpOpen(true)}><HelpCircle className="h-5 w-5" /></Button>
+        </CardHeader>
+        <CardContent>
+          {(data.extraListsAvailable || []).length ? (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[820px] text-left text-sm">
+                <thead className="border-b text-xs uppercase tracking-wide text-slate-400">
+                  <tr><th className="pb-3 pr-3">Entra na conta</th><th className="pb-3 pr-3">Lista</th><th className="pb-3 pr-3">Onde fica</th><th className="pb-3 pr-3 text-right">Criadas em 30 dias</th><th className="pb-3 pr-3 text-right">Abertas hoje</th><th className="pb-3 text-right">Na conta (mês · em aberto)</th></tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {(data.extraListsAvailable || []).map((list) => {
+                    const on = extraListIds.includes(list.id);
+                    return (
+                      <tr key={list.id} className={cn(!on && "text-slate-500")}>
+                        <td className="py-3 pr-3"><Switch checked={on} onCheckedChange={(checked) => setExtraListIds((current) => checked ? [...new Set([...current, list.id])] : current.filter((id) => id !== list.id))} aria-label={`${list.name} entra na conta`} /></td>
+                        <td className="py-3 pr-3 font-semibold text-slate-900">{list.name}</td>
+                        <td className="py-3 pr-3 text-xs text-slate-500">{list.folderName ? `${list.folderName}${list.clientFolder ? " (pasta de cliente inativo)" : ""}` : "Sem pasta"}</td>
+                        <td className="py-3 pr-3 text-right text-slate-600">{list.created30.toLocaleString("pt-BR")}</td>
+                        <td className="py-3 pr-3 text-right text-slate-600">{list.openNow.toLocaleString("pt-BR")}</td>
+                        <td className="py-3 text-right text-slate-600">{list.enabled ? `${list.countedMonth.toLocaleString("pt-BR")} · ${list.countedOpen.toLocaleString("pt-BR")}` : "—"}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : <div className="py-8 text-center text-sm text-slate-400">Nenhuma lista fora das pastas de clientes ativos com tarefas recentes.</div>}
+          <p className="mt-3 text-xs text-slate-500">Aparecem as listas com tarefa criada nos últimos 30 dias ou aberta hoje. "Na conta" mostra o que entrou depois de salvar (mesmas regras do Volume no mês e do Em aberto).</p>
+        </CardContent>
+      </Card>
+
+      <Card className="border-slate-200 shadow-sm">
         <CardHeader>
           <CardTitle className="text-base">Funções</CardTitle>
           <p className="text-xs text-slate-500">Lista usada nos tipos de entrega, colaboradores e trabalho fixo.</p>
@@ -731,6 +774,7 @@ function CapacitySettingsView() {
         </CardContent>
       </Card>
 
+      <HelpDialog open={extraHelpOpen} onOpenChange={setExtraHelpOpen} title="Listas internas que entram na conta" description="Para tarefas de clientes que ficam fora da pasta do cliente." sections={EXTRA_LISTS_HELP} />
       <HelpDialog open={settingsHelpOpen} onOpenChange={setSettingsHelpOpen} title="Configurações da capacidade" description="O que cada campo significa." sections={SETTINGS_HELP} />
 
       <Dialog open={historyOpen} onOpenChange={setHistoryOpen}>
