@@ -10,7 +10,6 @@ import { ClickUpWebhookJobService } from "../services/clickupWebhookJobService";
 import { OperationalControlService } from "../services/operationalControlService";
 import { ClickUpComments, taskExistsInMirror } from "../services/clickupCommentRuntime";
 import { buildAdCreationPlan } from "../services/adCreationTaskPlan";
-import { deliveryTypeOptions } from "../services/clickupDeliveryTypeOptionsRuntime";
 import { parseManualDueDate } from "../utils/businessDueDate";
 import { ClickUpAssignmentSettingsService } from "../services/clickupAssignmentSettingsService";
 import { parsePackageMeasurements } from "../utils/taskMeasurements";
@@ -488,7 +487,6 @@ export class ClickUpController {
             const plan = buildAdCreationPlan({
                 createdAt: Date.now(),
                 manualDueDate: parseManualDueDate(manualDueDateInput ?? manualDueDateLegacy),
-                imageOptionId: await deliveryTypeOptions.imageOptionId(String(listId)),
             });
 
             // 3. Construir custom fields
@@ -555,15 +553,12 @@ export class ClickUpController {
 
             // 4. Criar Subtarefas (sem arquivos)
             // Subtarefa 1: Imagem (3 dias)
-            if (!plan.image.deliveryOptionId) {
-                console.warn('[ClickUpController] Subtarefa "Criação de imagem" criada sem "Tipo de entrega" (opção "Gerar imagem" indisponível).');
-            }
             await ClickUpService.createTask(listId, {
                 name: "Criação de imagem",
                 parent: parentTaskId,
                 due_date: plan.image.dueDate,
                 assignees: ClickUpAssignmentSettingsService.asNumbers(assignments, "ad_image")
-            }, [], { deliveryOptionId: plan.image.deliveryOptionId });
+            }, [], { deliveryType: plan.image.deliveryType });
 
             // Subtarefa 2: Anúncio (5 dias)
             await ClickUpService.createTask(listId, {

@@ -51,7 +51,7 @@ export class ClickUpService {
         }
     }
 
-    static async createTask(listId: string, taskPayload: any, files: any[], options: { deliveryType?: DeliveryTypeKind; deliveryOptionId?: string | null } = {}) {
+    static async createTask(listId: string, taskPayload: any, files: any[], options: { deliveryType?: DeliveryTypeKind } = {}) {
         try {
             console.log(`[ClickUpService] Creating task in list ${listId}`);
 
@@ -62,7 +62,7 @@ export class ClickUpService {
             ));
 
             let response;
-            const delivery = options.deliveryOptionId ? { optionId: options.deliveryOptionId } : options.deliveryType;
+            const delivery = options.deliveryType;
             if (delivery) {
                 // Caminho feliz: uma única chamada já com o "Tipo de entrega".
                 try {

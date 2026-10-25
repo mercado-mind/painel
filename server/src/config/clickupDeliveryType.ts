@@ -5,7 +5,7 @@
  *
  * O painel preenche o campo ao CRIAR tarefas em 3 fluxos:
  * - adCreation      → "Criação de anúncio"  (POST /create-task: tarefa pai e subtarefa "Criação de anúncio")
- * - "Gerar imagem"  → subtarefa "Criação de imagem" (id resolvido pelo nome; ver clickupDeliveryTypeOptions.ts)
+ * - imageGeneration → "Gerar imagem"        (subtarefa "Criação de imagem" do /create-task)
  * - marketResearch  → "Pesquisa de mercado" (POST /create-market-research)
  * - robotFix        → "Correção do robô"    (tarefas [ROBÔ] do robô e da auditoria/outbox)
  * No read model (task_data.custom_fields) o ClickUp devolve o valor como orderindex.
@@ -16,12 +16,9 @@ export const DELIVERY_TYPE_DEFAULTS = {
         adCreation: "19ec5e42-984d-421c-aebc-d75621d3af1a",
         marketResearch: "0efc20be-43be-4640-b855-13560086e7ce",
         robotFix: "d71bc76f-39b8-4b51-8b19-46a4f441910b",
+        imageGeneration: "43462913-c5a7-4fd5-a5ab-15fd880ddf55", // "Gerar imagem" (orderindex 9)
     },
-    /** Opção criada depois; o id é resolvido pelo nome em tempo de execução. */
-    imageOptionName: "Gerar imagem",
 } as const;
-
-export const IMAGE_OPTION_ENV = "CLICKUP_DELIVERY_TYPE_OPTION_IMAGE";
 
 export type DeliveryTypeKind = keyof typeof DELIVERY_TYPE_DEFAULTS.options;
 
@@ -29,6 +26,7 @@ const ENV_OVERRIDES: Record<DeliveryTypeKind, string> = {
     adCreation: "CLICKUP_DELIVERY_TYPE_OPTION_AD_CREATION",
     marketResearch: "CLICKUP_DELIVERY_TYPE_OPTION_MARKET_RESEARCH",
     robotFix: "CLICKUP_DELIVERY_TYPE_OPTION_ROBOT_FIX",
+    imageGeneration: "CLICKUP_DELIVERY_TYPE_OPTION_IMAGE",
 };
 
 export function deliveryTypeFieldId(env: Record<string, string | undefined> = process.env): string {
@@ -41,8 +39,8 @@ export function deliveryTypeField(kind: DeliveryTypeKind, env: Record<string, st
 }
 
 /** Cópia do payload com o campo "Tipo de entrega" (substitui se já existir). */
-export function withDeliveryType<T extends Record<string, any>>(payload: T, kind: DeliveryTypeKind | { optionId: string }, env: Record<string, string | undefined> = process.env): T {
-    const field = typeof kind === "string" ? deliveryTypeField(kind, env) : { id: deliveryTypeFieldId(env), value: kind.optionId };
+export function withDeliveryType<T extends Record<string, any>>(payload: T, kind: DeliveryTypeKind, env: Record<string, string | undefined> = process.env): T {
+    const field = deliveryTypeField(kind, env);
     const others = Array.isArray(payload.custom_fields)
         ? payload.custom_fields.filter((item: any) => item?.id !== field.id)
         : [];

@@ -15,6 +15,7 @@ const OPTIONS = {
     adCreation: "19ec5e42-984d-421c-aebc-d75621d3af1a",
     marketResearch: "0efc20be-43be-4640-b855-13560086e7ce",
     robotFix: "d71bc76f-39b8-4b51-8b19-46a4f441910b",
+    imageGeneration: "43462913-c5a7-4fd5-a5ab-15fd880ddf55",
 } as const;
 
 process.env.CHAVE_CLICKUP = process.env.CHAVE_CLICKUP || "chave-falsa-de-teste";
@@ -36,6 +37,7 @@ test("ids do campo e das opções ficam no módulo de configuração, com overri
     assert.equal(DELIVERY_TYPE_DEFAULTS.fieldId, FIELD);
     assert.deepEqual(DELIVERY_TYPE_DEFAULTS.options, OPTIONS);
     assert.deepEqual(deliveryTypeField("robotFix", {}), { id: FIELD, value: OPTIONS.robotFix });
+    assert.deepEqual(deliveryTypeField("imageGeneration", { CLICKUP_DELIVERY_TYPE_OPTION_IMAGE: "img-env" }), { id: FIELD, value: "img-env" });
     assert.deepEqual(deliveryTypeField("adCreation", { CLICKUP_DELIVERY_TYPE_FIELD_ID: "f2", CLICKUP_DELIVERY_TYPE_OPTION_AD_CREATION: "o2" }), { id: "f2", value: "o2" });
     // Mantém os outros campos e não duplica o "Tipo de entrega".
     const payload = withDeliveryType({ name: "x", custom_fields: [{ id: "outro", value: 1 }, { id: FIELD, value: "velho" }] }, "marketResearch", {});
@@ -44,7 +46,7 @@ test("ids do campo e das opções ficam no módulo de configuração, com overri
     assert.equal("custom_fields" in withoutDeliveryType({ name: "y", custom_fields: [{ id: FIELD, value: "a" }] }, {}), false);
 });
 
-for (const kind of ["adCreation", "marketResearch", "robotFix"] as const) {
+for (const kind of ["adCreation", "marketResearch", "robotFix", "imageGeneration"] as const) {
     test(`createTask envia o "Tipo de entrega" de ${kind} no próprio POST (1 chamada)`, async () => {
         const mock = mockPost(() => ({ data: { id: "t-1" } }));
         try {
@@ -112,10 +114,10 @@ test("os 3 fluxos passam o tipo certo e os demais não passam", () => {
     const ad = controller.slice(controller.indexOf("async createTask(req"), controller.indexOf("async createGeneralTask"));
     const general = controller.slice(controller.indexOf("async createGeneralTask"), controller.indexOf("async createMarketResearchTask"));
     const research = controller.slice(controller.indexOf("async createMarketResearchTask"));
-    // Pai e subtarefa de anúncio = Criação de anúncio; imagem = "Gerar imagem" (resolvida pelo nome).
+    // Pai e subtarefa de anúncio = Criação de anúncio; imagem = "Gerar imagem".
     assert.ok(ad.includes("{ deliveryType: plan.parent.deliveryType }"));
     assert.ok(ad.includes("{ deliveryType: plan.ad.deliveryType }"));
-    assert.ok(ad.includes("{ deliveryOptionId: plan.image.deliveryOptionId }"));
+    assert.ok(ad.includes("{ deliveryType: plan.image.deliveryType }"));
     assert.equal(general.includes("deliveryType"), false);
     assert.ok(research.includes('{ deliveryType: "marketResearch" }'));
     const robot = readFileSync(new URL("../src/services/mlRobotService.ts", import.meta.url), "utf8");
