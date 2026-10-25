@@ -51,7 +51,7 @@ export class ClickUpService {
         }
     }
 
-    static async createTask(listId: string, taskPayload: any, files: any[], options: { deliveryType?: DeliveryTypeKind } = {}) {
+    static async createTask(listId: string, taskPayload: any, files: any[], options: { deliveryType?: DeliveryTypeKind; deliveryOptionId?: string | null } = {}) {
         try {
             console.log(`[ClickUpService] Creating task in list ${listId}`);
 
@@ -62,10 +62,11 @@ export class ClickUpService {
             ));
 
             let response;
-            if (options.deliveryType) {
+            const delivery = options.deliveryOptionId ? { optionId: options.deliveryOptionId } : options.deliveryType;
+            if (delivery) {
                 // Caminho feliz: uma única chamada já com o "Tipo de entrega".
                 try {
-                    response = await post(withDeliveryType(taskPayload, options.deliveryType));
+                    response = await post(withDeliveryType(taskPayload, delivery));
                 } catch (error: any) {
                     const status = Number(error?.response?.status);
                     // Lista sem o campo (fora do espaço) → o ClickUp recusa com 4xx de

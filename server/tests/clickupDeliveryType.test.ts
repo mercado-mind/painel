@@ -112,7 +112,10 @@ test("os 3 fluxos passam o tipo certo e os demais não passam", () => {
     const ad = controller.slice(controller.indexOf("async createTask(req"), controller.indexOf("async createGeneralTask"));
     const general = controller.slice(controller.indexOf("async createGeneralTask"), controller.indexOf("async createMarketResearchTask"));
     const research = controller.slice(controller.indexOf("async createMarketResearchTask"));
-    assert.equal((ad.match(/deliveryType: "adCreation"/g) || []).length, 1); // só a tarefa pai
+    // Pai e subtarefa de anúncio = Criação de anúncio; imagem = "Gerar imagem" (resolvida pelo nome).
+    assert.ok(ad.includes("{ deliveryType: plan.parent.deliveryType }"));
+    assert.ok(ad.includes("{ deliveryType: plan.ad.deliveryType }"));
+    assert.ok(ad.includes("{ deliveryOptionId: plan.image.deliveryOptionId }"));
     assert.equal(general.includes("deliveryType"), false);
     assert.ok(research.includes('{ deliveryType: "marketResearch" }'));
     const robot = readFileSync(new URL("../src/services/mlRobotService.ts", import.meta.url), "utf8");
