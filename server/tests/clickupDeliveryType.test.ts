@@ -115,9 +115,12 @@ test("os 3 fluxos passam o tipo certo e os demais não passam", () => {
     const general = controller.slice(controller.indexOf("async createGeneralTask"), controller.indexOf("async createMarketResearchTask"));
     const research = controller.slice(controller.indexOf("async createMarketResearchTask"));
     // Pai e subtarefa de anúncio = Criação de anúncio; imagem = "Gerar imagem".
-    assert.ok(ad.includes("{ deliveryType: plan.parent.deliveryType }"));
-    assert.ok(ad.includes("{ deliveryType: plan.ad.deliveryType }"));
-    assert.ok(ad.includes("{ deliveryType: plan.image.deliveryType }"));
+    assert.equal((ad.match(/\{ deliveryType: "adCreation" \}/g) || []).length, 2); // pai e subtarefa de anúncio
+    assert.equal((ad.match(/\{ deliveryType: "imageGeneration" \}/g) || []).length, 1); // subtarefa de imagem
+    const image = ad.slice(ad.indexOf('name: "Criação de imagem"'), ad.indexOf('name: "Criação de anúncio"'));
+    assert.ok(image.includes("due_date: due3Days") && image.includes('{ deliveryType: "imageGeneration" }'));
+    const adSub = ad.slice(ad.indexOf('name: "Criação de anúncio"'));
+    assert.ok(adSub.includes("due_date: due5Days") && adSub.includes('{ deliveryType: "adCreation" }'));
     assert.equal(general.includes("deliveryType"), false);
     assert.ok(research.includes('{ deliveryType: "marketResearch" }'));
     const robot = readFileSync(new URL("../src/services/mlRobotService.ts", import.meta.url), "utf8");

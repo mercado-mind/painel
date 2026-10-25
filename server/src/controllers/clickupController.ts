@@ -9,8 +9,7 @@ import { getMonthlyContractCycle } from "../utils/contractCycle";
 import { ClickUpWebhookJobService } from "../services/clickupWebhookJobService";
 import { OperationalControlService } from "../services/operationalControlService";
 import { ClickUpComments, taskExistsInMirror } from "../services/clickupCommentRuntime";
-import { buildAdCreationPlan } from "../services/adCreationTaskPlan";
-import { parseManualDueDate } from "../utils/businessDueDate";
+import { addBusinessDaysSaoPaulo } from "../utils/businessDueDate";
 import { ClickUpAssignmentSettingsService } from "../services/clickupAssignmentSettingsService";
 import { parsePackageMeasurements } from "../utils/taskMeasurements";
 import { ClientCommerceMetricsService } from "../services/clientCommerceMetricsService";
@@ -433,6 +432,11 @@ export class ClickUpController {
         }
     }
 
+    /** Dias úteis a partir de agora, mantendo o horário; dia da semana pelo fuso de São Paulo. */
+    private addBusinessDays(days: number): number {
+        return addBusinessDaysSaoPaulo(Date.now(), days);
+    }
+
     async createTask(req: AuthenticatedRequest, res: Response) {
         try {
             const files = (req.files as any) || []; // Type assertion for Multer files
@@ -452,9 +456,7 @@ export class ClickUpController {
                 peso,
                 largura,
                 comprimento,
-                owner_id,
-                dueDate: manualDueDateInput,
-                due_date: manualDueDateLegacy,
+                owner_id
             } = body;
 
             if (!listId || !name) {
@@ -481,13 +483,9 @@ export class ClickUpController {
                 }
             }
 
-            // 2. Vencimentos em dias úteis (fuso de São Paulo) e "Tipo de entrega"
-            //    das 3 tarefas. Data informada pelo usuário (opcional) vale para a
-            //    tarefa pai e não é sobrescrita.
-            const plan = buildAdCreationPlan({
-                createdAt: Date.now(),
-                manualDueDate: parseManualDueDate(manualDueDateInput ?? manualDueDateLegacy),
-            });
+            // 2. Calcular Vencimentos (dias úteis contados no fuso de São Paulo)
+            const due3Days = this.addBusinessDays(3);
+            const due5Days = this.addBusinessDays(5);
 
             // 3. Construir custom fields
             const customFields = [];
@@ -540,7 +538,7 @@ export class ClickUpController {
                     ] : []),
                 ].filter(Boolean).join("\n"),
                 assignees: ClickUpAssignmentSettingsService.asNumbers(assignments, "ad_parent"),
-                due_date: plan.parent.dueDate
+                due_date: due5Days
             };
 
             if (customFields.length > 0) {
@@ -548,7 +546,7 @@ export class ClickUpController {
             }
 
             // Criar Tarefa Pai (com arquivos), já com "Tipo de entrega" = Criação de anúncio
-            const result = await ClickUpService.createTask(listId, taskPayload, files, { deliveryType: plan.parent.deliveryType });
+            const result = await ClickUpService.createTask(listId, taskPayload, files, { deliveryType: "adCreation" });
             const parentTaskId = result.task.id;
 
             // 4. Criar Subtarefas (sem arquivos)
@@ -556,17 +554,17 @@ export class ClickUpController {
             await ClickUpService.createTask(listId, {
                 name: "Criação de imagem",
                 parent: parentTaskId,
-                due_date: plan.image.dueDate,
+                due_date: due3Days,
                 assignees: ClickUpAssignmentSettingsService.asNumbers(assignments, "ad_image")
-            }, [], { deliveryType: plan.image.deliveryType });
+            }, [], { deliveryType: "imageGeneration" });
 
             // Subtarefa 2: Anúncio (5 dias)
             await ClickUpService.createTask(listId, {
                 name: "Criação de anúncio",
                 parent: parentTaskId,
-                due_date: plan.ad.dueDate,
+                due_date: due5Days,
                 assignees: ClickUpAssignmentSettingsService.asNumbers(assignments, "ad_creation")
-            }, [], { deliveryType: plan.ad.deliveryType });
+            }, [], { deliveryType: "adCreation" });
 
             return res.json(result);
 

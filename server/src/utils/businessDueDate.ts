@@ -1,50 +1,20 @@
-import { addDays, isBusinessDay, saoPauloDateKey } from "../services/operationalRoutineRules";
+import { isBusinessDay, saoPauloDateKey } from "../services/operationalRoutineRules";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
- * Datas finais das tarefas criadas pelo painel, em dias úteis (segunda a
- * sexta; feriados ainda não entram), a partir da data de criação no fuso
- * America/Sao_Paulo.
- *
- * Fim de semana: "conta a partir do próximo dia útil" — criada sábado 24/10,
- * segunda é o 1º dia útil, então +3 = quarta 28/10 e +5 = sexta 30/10.
- *
- * Horário: 18:00 de São Paulo (fim do dia útil). O payload continua sem
- * due_date_time, então o ClickUp mostra só a data, como já fazia.
+ * Soma dias úteis (segunda a sexta; feriados não entram) a partir de "now",
+ * mantendo o horário (mesmo comportamento do painel desde mar/2026), mas
+ * decidindo se cada dia é útil pela data de São Paulo, não pelo relógio do
+ * servidor (UTC). Ex.: quinta 22h BRT (= sexta 01h UTC) conta como quinta.
+ * Fim de semana: começa a contar no próximo dia útil (sábado +3 = quarta).
  */
-export const DUE_HOUR_SAO_PAULO = 18;
-
-export function addBusinessDaysKey(startKey: string, days: number): string {
-    let key = startKey;
+export function addBusinessDaysSaoPaulo(now: number, days: number): number {
+    let timestamp = now;
     let added = 0;
     while (added < days) {
-        key = addDays(key, 1);
-        if (isBusinessDay(key)) added += 1;
+        timestamp += DAY_MS;
+        if (isBusinessDay(saoPauloDateKey(timestamp))) added += 1;
     }
-    return key;
-}
-
-/** Timestamp (ms) das 18:00 de São Paulo na data informada (AAAA-MM-DD). */
-export function saoPauloEndOfBusinessDay(dateKey: string): number {
-    // São Paulo está em UTC-3 o ano todo (sem horário de verão desde 2019).
-    return Date.parse(`${dateKey}T${String(DUE_HOUR_SAO_PAULO).padStart(2, "0")}:00:00-03:00`);
-}
-
-export function businessDueDate(createdAt: number, days: number): { dateKey: string; timestamp: number } {
-    const dateKey = addBusinessDaysKey(saoPauloDateKey(createdAt), days);
-    return { dateKey, timestamp: saoPauloEndOfBusinessDay(dateKey) };
-}
-
-/**
- * Data final escolhida pelo usuário (opcional): "AAAA-MM-DD" ou timestamp em ms.
- * Retorna null quando não informada ou inválida (aí vale a regra dos dias úteis).
- */
-export function parseManualDueDate(value: unknown): number | null {
-    if (value === undefined || value === null || String(value).trim() === "") return null;
-    const text = String(value).trim();
-    if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
-        const timestamp = saoPauloEndOfBusinessDay(text);
-        return Number.isFinite(timestamp) ? timestamp : null;
-    }
-    const number = Number(text);
-    return Number.isFinite(number) && number > 0 ? number : null;
+    return timestamp;
 }
