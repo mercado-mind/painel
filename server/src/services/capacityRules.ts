@@ -16,14 +16,15 @@
  * Carga da semana: itens com vencimento até o fim da semana (domingo, fuso de
  *   São Paulo; atrasados entram) + trabalho fixo da função rateado entre as
  *   pessoas da função. Sem vencimento → "Fora da conta".
+ * Trabalho fixo: minutos por cliente por semana × TODOS os clientes ativos.
  * Mês (por função): disponível = Σ horas de entrega/semana × semanas do mês
- *   (dias do mês ÷ 7); comprometido = itens criados nos últimos 30 dias ×
+ *   (dias úteis do mês ÷ 5); comprometido = itens criados nos últimos 30 dias ×
  *   tempo do tipo (pela função do tipo) + fixo × semanas do mês;
  *   por cliente novo = comprometido ÷ clientes ativos; cabem = piso(folga ÷
  *   por cliente novo). "Cabem mais N" = menor valor; gargalo = essa função.
  */
 import { DELIVERY_OPTION_IDS, deliveryTypeFieldId } from "../config/clickupDeliveryType";
-import { addDays, normalizeText, saoPauloDateKey } from "./operationalRoutineRules";
+import { addDays, businessDaysInRange, normalizeText, saoPauloDateKey } from "./operationalRoutineRules";
 
 export interface CapacityTask {
     taskId: string;
@@ -100,26 +101,29 @@ export function endOfWeekSaoPaulo(now: number): { fromKey: string; toKey: string
     return { fromKey: monday, toKey: sunday, endTimestamp: Date.parse(`${sunday}T23:59:59.999-03:00`) };
 }
 
+/** Semanas do mês = dias úteis do mês (seg–sex, sem feriados) ÷ 5. Ex.: nov/2026 = 21 ÷ 5 = 4,2. */
 export function weeksInMonth(now: number): number {
     const key = saoPauloDateKey(now);
     const [year, month] = key.split("-").map(Number);
     const days = new Date(Date.UTC(year, month, 0)).getUTCDate();
-    return days / 7;
+    const first = `${key.slice(0, 7)}-01`;
+    const last = `${key.slice(0, 7)}-${String(days).padStart(2, "0")}`;
+    return businessDaysInRange(first, last) / 5;
 }
 
 export interface CapacityMember { memberId: string; name: string; active: boolean; role: string | null; weeklyHours: number; deliveryPct: number }
-export interface FixedActivity { id: string; name: string; role: string; scope: "ads_clients" | "all_active"; minutesPerClientWeek: number }
+export interface FixedActivity { id: string; name: string; role: string; minutesPerClientWeek: number }
 export interface TypeConfig { optionId: string; name: string; minutes: number | null; role: string | null }
 
 export function deliveryHoursPerWeek(member: CapacityMember): number {
     return member.active ? (Number(member.weeklyHours) || 0) * (Number(member.deliveryPct) || 0) / 100 : 0;
 }
 
-/** Minutos semanais de trabalho fixo de uma função (todos os clientes do escopo). */
-export function fixedMinutesForRole(role: string, fixed: FixedActivity[], clients: { active: number; withAds: number }): number {
+/** Minutos semanais de trabalho fixo de uma função: vale para TODOS os clientes ativos. */
+export function fixedMinutesForRole(role: string, fixed: FixedActivity[], clients: { active: number }): number {
     return fixed
         .filter((activity) => activity.role === role)
-        .reduce((total, activity) => total + activity.minutesPerClientWeek * (activity.scope === "ads_clients" ? clients.withAds : clients.active), 0);
+        .reduce((total, activity) => total + activity.minutesPerClientWeek * clients.active, 0);
 }
 
 export interface WeeklyLoadInput {
@@ -127,7 +131,7 @@ export interface WeeklyLoadInput {
     types: TypeConfig[];
     members: CapacityMember[];
     fixed: FixedActivity[];
-    clients: { active: number; withAds: number };
+    clients: { active: number };
     now: number;
 }
 
@@ -142,7 +146,8 @@ export interface PersonLoad {
     fixedHours: number;
 }
 
-export interface OutOfScope { total: number; noDueDate: number; typeWithoutTime: number; unassigned: number }
+export type OutOfScopeReason = "unassigned" | "noDueDate" | "typeWithoutTime";
+export interface OutOfScope { total: number; noDueDate: number; typeWithoutTime: number; unassigned: number; items: Array<{ taskId: string; typeId: string; reason: OutOfScopeReason }> }
 
 export function weeklyLoad(input: WeeklyLoadInput): { people: PersonLoad[]; outOfScope: OutOfScope; week: { fromKey: string; toKey: string } } {
     const week = endOfWeekSaoPaulo(input.now);
@@ -151,13 +156,18 @@ export function weeklyLoad(input: WeeklyLoadInput): { people: PersonLoad[]; outO
     const activeMembers = input.members.filter((member) => member.active);
     const memberIds = new Set(activeMembers.map((member) => member.memberId));
     const lines = new Map<string, Map<string, { tasks: number; minutesEach: number; minutes: number }>>();
-    const outOfScope: OutOfScope = { total: 0, noDueDate: 0, typeWithoutTime: 0, unassigned: 0 };
+    const outOfScope: OutOfScope = { total: 0, noDueDate: 0, typeWithoutTime: 0, unassigned: 0, items: [] };
+    const out = (taskId: string, typeId: string, reason: OutOfScopeReason) => {
+        outOfScope[reason] += 1;
+        outOfScope.total += 1;
+        outOfScope.items.push({ taskId, typeId, reason });
+    };
     for (const { task, type } of input.items) {
-        if (!task.dueDate) { outOfScope.noDueDate += 1; outOfScope.total += 1; continue; }
+        if (!task.dueDate) { out(task.taskId, type.typeId, "noDueDate"); continue; }
         const minutes = minutesForType(type.typeId, times);
-        if (minutes === null) { outOfScope.typeWithoutTime += 1; outOfScope.total += 1; continue; }
+        if (minutes === null) { out(task.taskId, type.typeId, "typeWithoutTime"); continue; }
         if (task.dueDate > week.endTimestamp) continue; // vence depois desta semana
-        if (!task.assigneeIds.length) { outOfScope.unassigned += 1; outOfScope.total += 1; continue; }
+        if (!task.assigneeIds.length) { out(task.taskId, type.typeId, "unassigned"); continue; }
         for (const [memberId, share] of Object.entries(splitAmongAssignees(minutes, task.assigneeIds))) {
             if (!memberIds.has(memberId)) continue;
             const byType = lines.get(memberId) || new Map();
@@ -210,7 +220,7 @@ export function monthlyCapacity(input: {
     createdItems: CountableItem[];
     types: TypeConfig[];
     fixed: FixedActivity[];
-    clients: { active: number; withAds: number };
+    clients: { active: number };
     now: number;
 }): { roles: RoleCapacity[]; fitsMore: number | null; bottleneck: string | null; weeks: number } {
     const weeks = weeksInMonth(input.now);

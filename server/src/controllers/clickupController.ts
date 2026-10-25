@@ -35,7 +35,8 @@ export class ClickUpController {
 
     async getOperationalSummary(req: AuthenticatedRequest, res: Response) {
         try {
-            if (req.user?.role !== "funcionario") {
+            // Admin também lê ("Conclusões ao longo do período" na Gestão operacional).
+            if (req.user?.role !== "funcionario" && req.user?.role !== "admin") {
                 return res.status(403).json({ error: "Acesso exclusivo para funcionários" });
             }
 

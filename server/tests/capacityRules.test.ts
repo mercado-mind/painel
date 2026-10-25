@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 import {
     countableItems,
     endOfWeekSaoPaulo,
+    fixedMinutesForRole,
+    weeksInMonth,
     minutesForType,
     monthlyCapacity,
     resolveDeliveryType,
@@ -45,7 +47,7 @@ const MEMBERS: CapacityMember[] = [
     { memberId: "gabriel", name: "Gabriel", active: true, role: "Criação e pesquisa", weeklyHours: 40, deliveryPct: 75 },
     { memberId: "caua", name: "Cauã", active: false, role: "Liderança e suporte", weeklyHours: 40, deliveryPct: 0 },
 ];
-const CLIENTS = { active: 24, withAds: 10 };
+const CLIENTS = { active: 24 };
 
 test("tipo: 1º campo, depois convenções, senão Outro", () => {
     assert.deepEqual(resolveDeliveryType(task("a", { deliveryOptionId: PROMO, name: "[ROBÔ] x" })), { typeId: PROMO, source: "campo" });
@@ -96,14 +98,17 @@ test("tipo sem tempo e item sem prazo ficam fora da conta, com motivo separado",
         task("atrasada", { listName: "Demanda Anúncio", dueDate: day(10) }),
     ], new Map());
     const load = weeklyLoad({ items, types: TYPES, members: MEMBERS, fixed: [], clients: CLIENTS, now: NOW });
-    assert.deepEqual(load.outOfScope, { total: 3, noDueDate: 1, typeWithoutTime: 1, unassigned: 1 });
+    const { items: outItems, ...counts } = load.outOfScope;
+    assert.deepEqual(counts, { total: 3, noDueDate: 1, typeWithoutTime: 1, unassigned: 1 });
+    assert.deepEqual(outItems.map((item) => [item.taskId, item.reason]), [["promo", "typeWithoutTime"], ["sem-prazo", "noDueDate"], ["sem-dono", "unassigned"]]);
     const vitor = load.people.find((person) => person.memberId === "vitor")!;
     assert.equal(vitor.lines.find((line) => line.typeId === AD)!.tasks, 2); // ok + atrasada; a de 03/11 fica fora da semana
     assert.equal(load.week.toKey, "2026-11-01");
 });
 
 test("carga inclui trabalho fixo rateado e % sobre horas de entrega", () => {
-    const fixed = [{ id: "f1", name: "Gestão diária", role: "Operador de contas", scope: "all_active" as const, minutesPerClientWeek: 10 }];
+    // Trabalho fixo vale para TODOS os clientes ativos (sem escopo "clientes com Ads").
+    const fixed = [{ id: "f1", name: "Gestão diária", role: "Operador de contas", minutesPerClientWeek: 10 }];
     const load = weeklyLoad({ items: [], types: TYPES, members: MEMBERS, fixed, clients: CLIENTS, now: NOW });
     const vitor = load.people.find((person) => person.memberId === "vitor")!;
     assert.equal(vitor.fixedHours, 24 * 10 / 2 / 60); // 24 clientes × 10 min ÷ 2 pessoas
@@ -118,7 +123,8 @@ test("mês por função: cabem = piso(folga ÷ por cliente novo); gargalo = meno
     const result = monthlyCapacity({ roles: ["Operador de contas", "Criação e pesquisa", "Ads"], members: MEMBERS, createdItems: [...created, ...research], types: TYPES, fixed: [], clients: CLIENTS, now: NOW });
     const ops = result.roles.find((role) => role.role === "Operador de contas")!;
     assert.equal(ops.committedHours, 48 * 40 / 60); // 32 h
-    assert.equal(Math.round(ops.availableHours * 100) / 100, Math.round(60 * (31 / 7) * 100) / 100);
+    // Outubro/2026 tem 22 dias úteis → 4,4 semanas.
+    assert.equal(Math.round(ops.availableHours * 100) / 100, Math.round(60 * 4.4 * 100) / 100);
     assert.equal(ops.perClientHours, 32 / 24);
     assert.equal(ops.fits, Math.floor((ops.availableHours - 32) / (32 / 24)));
     const creative = result.roles.find((role) => role.role === "Criação e pesquisa")!;
@@ -173,4 +179,41 @@ test("sem as tabelas novas a tela não quebra (configured=false)", () => {
     const migration = readFileSync(new URL("../../supabase/migrations/20261025090000_add_operational_capacity.sql", import.meta.url), "utf8");
     assert.equal(/\b(drop|alter table public\.(?!ops_)|truncate|delete|update)\b/i.test(migration.replace(/--.*$/gm, "")), false);
     assert.equal((migration.match(/create table if not exists/g) || []).length, 5);
+});
+
+test("semanas do mês = dias úteis (seg–sex) ÷ 5", () => {
+    assert.equal(weeksInMonth(Date.UTC(2026, 10, 15, 15)), 4.2); // novembro/2026: 21 dias úteis
+    assert.equal(weeksInMonth(NOW), 4.4); // outubro/2026: 22 dias úteis
+    assert.equal(weeksInMonth(Date.UTC(2027, 1, 10, 15)), 4); // fevereiro/2027: 20 dias úteis
+});
+
+test("trabalho fixo vale para todos os clientes ativos; o save grava sempre scope 'all_active'", () => {
+    const fixed = [{ id: "f", name: "Gestão", role: "Ads", minutesPerClientWeek: 30 }, { id: "g", name: "Outra", role: "Comercial", minutesPerClientWeek: 99 }];
+    assert.equal(fixedMinutesForRole("Ads", fixed, { active: 24 }), 720);
+    const service = readFileSync(new URL("../src/services/operationalCapacityService.ts", import.meta.url), "utf8");
+    assert.ok(service.includes('...after, scope: "all_active", ...stamp'));
+    assert.equal(service.includes("ads_investment"), false);
+    const page = readFileSync(new URL("../../src/pages/OperationalManagement.tsx", import.meta.url), "utf8");
+    assert.equal(page.includes("Vale para\""), false);
+    assert.equal(page.includes("ads_clients"), false);
+});
+
+test("pop-up Fora da conta agrupa por motivo: sem responsável · sem prazo · tipo sem tempo", async () => {
+    const { groupOutOfScope } = await import("../../src/lib/outOfScope");
+    const base = { name: "t", parentName: null, clientName: "C", assignees: [], typeName: "Outro", dueDate: null, url: "u" };
+    const groups = groupOutOfScope([
+        { ...base, taskId: "1", reason: "typeWithoutTime" },
+        { ...base, taskId: "2", reason: "unassigned" },
+        { ...base, taskId: "3", reason: "noDueDate" },
+        { ...base, taskId: "4", reason: "unassigned" },
+    ]);
+    assert.deepEqual(groups.map((group) => [group.label, group.tasks.map((task) => task.taskId)]), [
+        ["Sem responsável", ["2", "4"]], ["Sem prazo", ["3"]], ["Tipo sem tempo", ["1"]],
+    ]);
+    const page = readFileSync(new URL("../../src/pages/OperationalManagement.tsx", import.meta.url), "utf8");
+    assert.ok(page.includes("onClick={() => setOutOfScopeOpen(true)}"));
+    assert.ok(page.includes("setDrawerTaskId(task.taskId)"));
+    // Ordem: pessoas + conclusões lado a lado, depois fila, depois clientes sem entrega.
+    const order = ["<PeopleWorkCard", "<CompletionsChartCard", "<OperationalQueue", "<ClientsWithoutDeliveryCard"].map((tag) => page.indexOf(tag));
+    assert.deepEqual([...order].sort((a, b) => a - b), order);
 });

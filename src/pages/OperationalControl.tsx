@@ -13,15 +13,6 @@ import {
   Check,
   ChevronsUpDown,
 } from "lucide-react";
-import {
-  CartesianGrid,
-  Line,
-  LineChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
 import { apiGet, apiPut } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -31,6 +22,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { cn } from "@/lib/utils";
 import { useClickUpEvents } from "@/hooks/useClickUpEvents";
+import { CompletionsChartCard } from "@/components/operational/CompletionsChartCard";
 import {
   ClientsWithoutDeliveryCard,
   OperationalQueue,
@@ -132,9 +124,6 @@ function MetricCard({ title, value, subtitle, icon: Icon, tone }: {
   );
 }
 
-function EmptyChart({ message }: { message: string }) {
-  return <div className="flex h-[280px] items-center justify-center text-sm text-slate-400">{message}</div>;
-}
 
 type ListKindFilter = "" | "anuncio" | "gerais";
 
@@ -322,31 +311,7 @@ function InternalTasksDashboard() {
           />
 
           <div className="grid gap-5 xl:grid-cols-2">
-            <Card className="min-w-0 border-slate-200 shadow-sm">
-              <CardHeader className="space-y-2">
-                <CardTitle className="text-base">Conclusões ao longo do período</CardTitle>
-                {data && (
-                  <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-500">
-                    <span>Total: <strong className="text-slate-800">{data.completedPeriod?.total ?? data.cards.completed}</strong></span>
-                    <span>Média por dia útil: <strong className="text-slate-800">{(data.completedPeriod?.averagePerBusinessDay ?? 0).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}</strong></span>
-                    <span>{data.completedPeriod?.businessDays ?? 0} dias úteis no período</span>
-                  </div>
-                )}
-              </CardHeader>
-              <CardContent>
-                {data?.completedByDay.length ? (
-                  <ResponsiveContainer width="100%" height={320}>
-                    <LineChart data={data.completedByDay}>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                      <XAxis dataKey="date" tickFormatter={(value) => value.slice(5).split("-").reverse().join("/")} tick={{ fontSize: 11 }} />
-                      <YAxis allowDecimals={false} />
-                      <Tooltip labelFormatter={(value) => String(value).split("-").reverse().join("/")} formatter={(value: number) => [value, "Concluídas"]} />
-                      <Line type="monotone" dataKey="completed" stroke="#7c3aed" strokeWidth={2.5} dot={{ r: 3 }} />
-                    </LineChart>
-                  </ResponsiveContainer>
-                ) : <EmptyChart message="Nenhuma conclusão para mostrar." />}
-              </CardContent>
-            </Card>
+            <CompletionsChartCard data={data} />
 
             <PeopleWorkCard people={routine.people} />
           </div>

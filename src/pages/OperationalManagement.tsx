@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation } from "react-router-dom";
-import { AlertTriangle, CircleSlash, Gauge, History, Loader2, Plus, Trash2, Users } from "lucide-react";
+import { AlertTriangle, CircleSlash, ExternalLink, Gauge, History, Loader2, Plus, Trash2, Users } from "lucide-react";
 import { apiGet, apiPut } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -13,10 +13,13 @@ import { cn } from "@/lib/utils";
 import { useClickUpEvents } from "@/hooks/useClickUpEvents";
 import { useToast } from "@/hooks/use-toast";
 import { OPERATIONAL_MANAGEMENT_TITLE } from "@/lib/operationalManagement";
+import { groupOutOfScope, type OutOfScopeTask } from "@/lib/outOfScope";
+import { CompletionsChartCard, type CompletionsData } from "@/components/operational/CompletionsChartCard";
 import {
   ClientsWithoutDeliveryCard,
   OperationalQueue,
   PeopleWorkCard,
+  TaskDetailDrawer,
   ToneBadge,
   computePeopleFromRows,
   formatDateTime,
@@ -49,7 +52,7 @@ interface CapacityDashboard {
   generatedAt: number;
   configured: boolean;
   needsSetup: boolean;
-  clients: { active: number; withAds: number };
+  clients: { active: number };
   week: { fromKey: string; toKey: string } | null;
   summary: {
     fitsMore: number | null;
@@ -62,6 +65,7 @@ interface CapacityDashboard {
   } | null;
   people: PersonLoad[];
   roles: RoleCapacity[];
+  outOfScopeTasks?: OutOfScopeTask[];
 }
 
 const hours = (value: number) => `${value.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} h`;
@@ -74,9 +78,9 @@ function loadTone(pct: number | null) {
   return { label: "Ok", bar: "bg-emerald-500", text: "text-emerald-700", badge: "success" as const };
 }
 
-function SummaryCard({ title, value, subtitle, icon: Icon, tone }: { title: string; value: string; subtitle?: string; icon: typeof Gauge; tone: string }) {
-  return (
-    <Card className="border-slate-200 shadow-sm">
+function SummaryCard({ title, value, subtitle, icon: Icon, tone, onClick }: { title: string; value: string; subtitle?: string; icon: typeof Gauge; tone: string; onClick?: () => void }) {
+  const card = (
+    <Card className={cn("border-slate-200 shadow-sm", onClick && "h-full transition-colors hover:bg-slate-50")}>
       <CardContent className="flex min-h-[108px] items-start justify-between gap-3 p-5">
         <div className="min-w-0">
           <p className="text-sm font-medium text-slate-500">{title}</p>
@@ -86,6 +90,12 @@ function SummaryCard({ title, value, subtitle, icon: Icon, tone }: { title: stri
         <div className={cn("shrink-0 rounded-xl p-2.5", tone)}><Icon className="h-5 w-5" /></div>
       </CardContent>
     </Card>
+  );
+  if (!onClick) return card;
+  return (
+    <button type="button" onClick={onClick} className="rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-haspopup="dialog">
+      {card}
+    </button>
   );
 }
 
@@ -110,7 +120,13 @@ function CapacityDashboardView() {
   const [selected, setSelected] = useState<PersonLoad | null>(null);
   const [includeRobot, setIncludeRobot] = useState(true);
   const [clock, setClock] = useState(() => Date.now());
+  const [outOfScopeOpen, setOutOfScopeOpen] = useState(false);
+  const [drawerTaskId, setDrawerTaskId] = useState<string | null>(null);
   const clientsRef = useRef<HTMLDivElement>(null);
+  const period = useMemo(() => {
+    const now = new Date();
+    return { from: new Date(now.getFullYear(), now.getMonth(), 1).getTime(), to: new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime() };
+  }, []);
 
   useEffect(() => {
     const timer = window.setInterval(() => setClock(Date.now()), 30_000);
@@ -133,6 +149,14 @@ function CapacityDashboardView() {
     gcTime: 24 * 60 * 60_000,
   });
 
+  // "Conclusões ao longo do período": mês corrente, mesma fonte do Controle operacional.
+  const completions = useQuery<CompletionsData>({
+    queryKey: ["operational-control", "management-completions", period.from, period.to],
+    queryFn: () => apiGet("/api/clickup/operational-summary", { from: String(period.from), to: String(period.to), details: "v2" }) as Promise<CompletionsData>,
+    staleTime: Infinity,
+    gcTime: 24 * 60 * 60_000,
+  });
+
   const latestTaskEvent = clickUpEvents.find((event) => !String(event.event).startsWith("taskComment"))?.timestamp;
   useEffect(() => {
     if (!latestTaskEvent) return;
@@ -141,6 +165,8 @@ function CapacityDashboardView() {
   }, [latestTaskEvent, queryClient]);
 
   const routine = routineQuery.data;
+  const routineItems = useMemo(() => (routine?.tasks || []).flatMap((row) => [row, ...(row.children || [])]), [routine?.tasks]);
+  const drawerTask = routineItems.find((item) => item.taskId === drawerTaskId) || null;
   const people = useMemo(() => computePeopleFromRows(routine?.tasks || [], { includeRobot }), [routine?.tasks, includeRobot]);
   const data = capacity.data;
   const summary = data?.summary;
@@ -186,9 +212,10 @@ function CapacityDashboardView() {
             <SummaryCard
               title="Fora da conta"
               value={`${summary.outOfScope.total} ${summary.outOfScope.total === 1 ? "item" : "itens"}`}
-              subtitle={`Sem prazo: ${summary.outOfScope.noDueDate} · tipo sem tempo: ${summary.outOfScope.typeWithoutTime} · sem responsável: ${summary.outOfScope.unassigned}`}
+              subtitle={`Sem responsável: ${summary.outOfScope.unassigned} · sem prazo: ${summary.outOfScope.noDueDate} · tipo sem tempo: ${summary.outOfScope.typeWithoutTime}`}
               icon={CircleSlash}
               tone="bg-red-50 text-red-600"
+              onClick={() => setOutOfScopeOpen(true)}
             />
           </div>
 
@@ -282,17 +309,60 @@ function CapacityDashboardView() {
         <Card className="border-red-200 bg-red-50"><CardContent className="p-5 text-sm text-red-700">{(routineQuery.error as Error).message}</CardContent></Card>
       ) : routine ? (
         <>
-          <div ref={clientsRef} className="scroll-mt-20">
-            <ClientsWithoutDeliveryCard routine={routine} />
+          <div className="grid gap-5 xl:grid-cols-2">
+            <PeopleWorkCard people={people} robotToggle={{ checked: includeRobot, onChange: setIncludeRobot }} />
+            <CompletionsChartCard data={completions.data} />
           </div>
-          <PeopleWorkCard people={people} robotToggle={{ checked: includeRobot, onChange: setIncludeRobot }} />
           <OperationalQueue
             routine={routine}
             clickUpEvents={clickUpEvents}
             onClientsShortcut={() => clientsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
           />
+          <div ref={clientsRef} className="scroll-mt-20">
+            <ClientsWithoutDeliveryCard routine={routine} />
+          </div>
         </>
       ) : null}
+
+      <Dialog open={outOfScopeOpen} onOpenChange={setOutOfScopeOpen}>
+        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Fora da conta</DialogTitle>
+            <DialogDescription>Itens que não entram na carga da semana até alguém completar: responsável, prazo ou tempo do tipo.</DialogDescription>
+          </DialogHeader>
+          {groupOutOfScope(data?.outOfScopeTasks || []).map((group) => (
+            <section key={group.reason} className="space-y-2">
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900">{group.label}<ToneBadge tone="neutral">{group.tasks.length}</ToneBadge></h3>
+              <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+                {group.tasks.map((task) => {
+                  const inQueue = routineItems.some((item) => item.taskId === task.taskId);
+                  return (
+                    <li key={task.taskId} className="flex flex-col gap-1 p-3 sm:flex-row sm:items-center sm:justify-between">
+                      <button
+                        type="button"
+                        className="min-w-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
+                        disabled={!inQueue}
+                        onClick={() => { setOutOfScopeOpen(false); setDrawerTaskId(task.taskId); }}
+                      >
+                        <p className="truncate font-semibold text-slate-900 hover:underline">{task.name}</p>
+                        <p className="truncate text-xs text-slate-500">
+                          {task.parentName ? `${task.parentName} · ` : ""}{task.clientName} · {task.assignees.length ? task.assignees.join(", ") : "Sem responsável"} · {task.typeName}
+                        </p>
+                      </button>
+                      <a href={task.url} target="_blank" rel="noopener noreferrer" className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-blue-600 hover:underline">
+                        <ExternalLink className="h-3.5 w-3.5" />Abrir no ClickUp
+                      </a>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ))}
+          {!(data?.outOfScopeTasks || []).length && <p className="py-6 text-center text-sm text-slate-400">Nenhum item fora da conta.</p>}
+        </DialogContent>
+      </Dialog>
+
+      <TaskDetailDrawer task={drawerTask} onClose={() => setDrawerTaskId(null)} clickUpEvents={clickUpEvents} />
 
       <Sheet open={Boolean(selected)} onOpenChange={(open) => { if (!open) setSelected(null); }}>
         <SheetContent side="right" className="w-full overflow-y-auto border-slate-200 bg-white p-0 sm:max-w-lg">
@@ -335,13 +405,13 @@ interface SettingsResponse {
   configured: boolean;
   types: Array<{ optionId: string; name: string; minutes: number | null; role: string | null; updatedByName: string | null; updatedAt: string | null; volumeMonth: number }>;
   members: Array<{ memberId: string; name: string; email: string | null; active: boolean; role: string | null; weeklyHours: number; deliveryPct: number }>;
-  fixed: Array<{ id: string; name: string; role: string; scope: "ads_clients" | "all_active"; minutesPerClientWeek: number }>;
+  fixed: Array<{ id: string; name: string; role: string; minutesPerClientWeek: number }>;
   roles: string[];
   history: Array<{ entity: string; entity_id: string; entity_label: string | null; before_value: unknown; after_value: unknown; changed_by_name: string | null; changed_at: string }>;
   clickupMembers: Array<{ id: string; name: string; email: string | null }>;
 }
 
-type EditableFixed = { id?: string; key: string; name: string; role: string; scope: "ads_clients" | "all_active"; minutesPerClientWeek: string };
+type EditableFixed = { id?: string; key: string; name: string; role: string; minutesPerClientWeek: string };
 
 const selectClass = "flex h-9 w-full min-w-[170px] rounded-md border border-input bg-background px-2 text-sm text-foreground";
 
@@ -388,7 +458,7 @@ function CapacitySettingsView() {
       const result = await apiPut("/api/operational-capacity/settings", {
         types: types.map((type) => ({ optionId: type.optionId, name: type.name, minutes: type.minutes, role: type.role })),
         members,
-        fixed: fixed.map((item) => ({ id: item.id, name: item.name, role: item.role, scope: item.scope, minutesPerClientWeek: Number(item.minutesPerClientWeek) || 0 })),
+        fixed: fixed.map((item) => ({ id: item.id, name: item.name, role: item.role, minutesPerClientWeek: Number(item.minutesPerClientWeek) || 0 })),
         roles,
       }) as { saved: number };
       toast({ title: "Configurações salvas", description: result.saved ? `${result.saved} alteração(ões) registrada(s) no histórico.` : "Nenhuma alteração." });
@@ -520,14 +590,14 @@ function CapacitySettingsView() {
       <Card className="border-slate-200 shadow-sm">
         <CardHeader>
           <CardTitle className="text-base">Trabalho fixo que não vira tarefa</CardTitle>
-          <p className="text-xs text-slate-500">Minutos que a função gasta por cliente na semana, mesmo sem tarefa no ClickUp.</p>
+          <p className="text-xs text-slate-500">Minutos que a função gasta por cliente ativo na semana, mesmo sem tarefa no ClickUp.</p>
         </CardHeader>
         <CardContent className="space-y-3">
           {fixed.length > 0 && (
             <div className="overflow-x-auto">
               <table className="w-full min-w-[760px] text-left text-sm">
                 <thead className="border-b text-xs uppercase tracking-wide text-slate-400">
-                  <tr><th className="pb-3 pr-3">Atividade</th><th className="pb-3 pr-3">Função</th><th className="pb-3 pr-3">Vale para</th><th className="pb-3 pr-3">Minutos por cliente na semana</th><th className="pb-3" /></tr>
+                  <tr><th className="pb-3 pr-3">Atividade</th><th className="pb-3 pr-3">Função</th><th className="pb-3 pr-3">Minutos por cliente na semana</th><th className="pb-3" /></tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {fixed.map((item, index) => {
@@ -541,12 +611,6 @@ function CapacitySettingsView() {
                             {roles.map((role) => <option key={role} value={role}>{role}</option>)}
                           </select>
                         </td>
-                        <td className="py-3 pr-3">
-                          <select aria-label="Vale para" className={selectClass} value={item.scope} onChange={(event) => update({ scope: event.target.value as EditableFixed["scope"] })}>
-                            <option value="all_active">Todos os clientes ativos</option>
-                            <option value="ads_clients">Clientes com Ads</option>
-                          </select>
-                        </td>
                         <td className="py-3 pr-3"><div className="flex items-center gap-2"><Input aria-label="Minutos por cliente na semana" type="number" min={0} className="h-9 w-24" value={item.minutesPerClientWeek} onChange={(event) => update({ minutesPerClientWeek: event.target.value })} /><span className="text-xs text-slate-500">min</span></div></td>
                         <td className="py-3 text-right"><Button type="button" variant="ghost" size="icon" aria-label={`Remover ${item.name || "atividade"}`} onClick={() => setFixed((current) => current.filter((_, i) => i !== index))}><Trash2 className="h-4 w-4" /></Button></td>
                       </tr>
@@ -556,8 +620,8 @@ function CapacitySettingsView() {
               </table>
             </div>
           )}
-          <Button type="button" variant="outline" onClick={() => setFixed((current) => [...current, { key: `novo-${Date.now()}`, name: "", role: "", scope: "all_active", minutesPerClientWeek: "0" }])}><Plus className="mr-1 h-4 w-4" />Adicionar atividade fixa</Button>
-          <p className="text-xs text-slate-500">Clientes com Ads = clientes ativos com investimento em Ads nos últimos 30 dias.</p>
+          <Button type="button" variant="outline" onClick={() => setFixed((current) => [...current, { key: `novo-${Date.now()}`, name: "", role: "", minutesPerClientWeek: "0" }])}><Plus className="mr-1 h-4 w-4" />Adicionar atividade fixa</Button>
+          <p className="text-xs text-slate-500">Vale para todos os clientes ativos (Gestão ou Publicidade).</p>
         </CardContent>
       </Card>
 

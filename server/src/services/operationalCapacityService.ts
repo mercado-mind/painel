@@ -123,30 +123,12 @@ export class OperationalCapacityService {
                 role: row.role || null, weeklyHours: Number(row.weekly_hours || 0), deliveryPct: Number(row.delivery_pct || 0),
             })),
             fixed: (fixed.data || []).map((row: any) => ({
-                id: String(row.id), name: String(row.name), role: String(row.role), scope: row.scope === "ads_clients" ? "ads_clients" : "all_active",
+                id: String(row.id), name: String(row.name), role: String(row.role),
                 minutesPerClientWeek: Number(row.minutes_per_client_week || 0),
             })),
             roles: Array.isArray(roles) && roles.length ? roles.map(String) : DEFAULT_ROLES,
             history: history.data || [],
         };
-    }
-
-    /** Clientes ativos e, entre eles, os com Ads (investimento > 0 nos últimos 30 dias). */
-    private static async clientCounts(activeOwnerIds: string[]): Promise<{ active: number; withAds: number }> {
-        if (!activeOwnerIds.length) return { active: 0, withAds: 0 };
-        const since = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
-        const { data, error } = await supabase
-            .from("ml_client_commerce_daily")
-            .select("owner_id")
-            .in("owner_id", activeOwnerIds)
-            .gte("metric_date", since)
-            .gt("ads_investment", 0)
-            .limit(5000);
-        if (error) {
-            console.warn("[OperationalCapacity] Não foi possível contar clientes com Ads:", error.message);
-            return { active: activeOwnerIds.length, withAds: 0 };
-        }
-        return { active: activeOwnerIds.length, withAds: new Set((data || []).map((row: any) => String(row.owner_id))).size };
     }
 
     private static async readChildren(parentIds: string[], openOnly: boolean): Promise<TaskRow[]> {
@@ -166,7 +148,7 @@ export class OperationalCapacityService {
     }
 
     static async dashboard(now = Date.now()) {
-        const scope = `capacity:v1:${new Date(now).toISOString().slice(0, 13)}`;
+        const scope = `capacity:v2:${new Date(now).toISOString().slice(0, 13)}`;
         return OperationalControlService.cached(scope, () => this.buildDashboard(now));
     }
 
@@ -176,7 +158,8 @@ export class OperationalCapacityService {
         const firstAdList = [...directory.clientByList.entries()].find(([, client]) => /anuncio/i.test(String(client.listName || "").normalize("NFD").replace(/[̀-ͯ]/g, "")))?.[0] || listIds[0] || null;
         const options = await this.deliveryOptions(firstAdList);
         const config = await this.loadConfig(options);
-        const clients = await this.clientCounts(directory.clients.map((client) => client.ownerId));
+        // Trabalho fixo vale para todos os clientes ativos (Gestão ou Publicidade).
+        const clients = { active: directory.clients.length };
         const base = { generatedAt: now, configured: config.configured, clients };
         if (!config.configured || !config.members.some((member) => member.active)) {
             return { ...base, needsSetup: true, people: [], roles: [], summary: null, week: null };
@@ -209,6 +192,8 @@ export class OperationalCapacityService {
             new Map(createdParentsRaw.filter((parent) => !isRobotParent(parent)).map((parent) => [String(parent.task_id), (createdByParent.get(String(parent.task_id)) || []).map(toTask)])),
         );
 
+        const rowById = new Map([...openParents, ...openChildren].map((row) => [String(row.task_id), row]));
+        const typeNameById = new Map(config.types.map((type) => [type.optionId, type.name]));
         const week = weeklyLoad({ items: openItems, types: config.types, members: config.members, fixed: config.fixed, clients, now });
         const month = monthlyCapacity({ roles: config.roles, members: config.members, createdItems, types: config.types, fixed: config.fixed, clients, now });
         const committed = week.people.reduce((total, person) => total + person.committedHours, 0);
@@ -224,8 +209,30 @@ export class OperationalCapacityService {
                 occupancyPct: available > 0 ? Math.round((committed / available) * 100) : null,
                 committedHours: committed,
                 availableHours: available,
-                outOfScope: week.outOfScope,
+                outOfScope: {
+                    total: week.outOfScope.total,
+                    noDueDate: week.outOfScope.noDueDate,
+                    typeWithoutTime: week.outOfScope.typeWithoutTime,
+                    unassigned: week.outOfScope.unassigned,
+                },
             },
+            // Lista para o pop-up "Fora da conta" (agrupada pelo motivo na tela).
+            outOfScopeTasks: week.outOfScope.items.map((item) => {
+                const row = rowById.get(item.taskId);
+                const parent = row?.parent_id ? rowById.get(String(row.parent_id)) : undefined;
+                const client = row ? directory.clientByList.get(String(row.list_id)) : undefined;
+                return {
+                    taskId: item.taskId,
+                    reason: item.reason,
+                    name: String(row?.name || row?.task_data?.name || item.taskId),
+                    parentName: parent ? String(parent.name || parent.task_data?.name || "") : null,
+                    clientName: client?.clientName || "Cliente não identificado",
+                    assignees: (row?.task_data?.assignees || []).map((assignee: any) => String(assignee.username || assignee.email || "")).filter(Boolean),
+                    typeName: typeNameById.get(item.typeId) || "Outro",
+                    dueDate: row?.due_date || null,
+                    url: String(row?.task_data?.url || `https://app.clickup.com/t/${item.taskId}`),
+                };
+            }),
             people: week.people,
             roles: month.roles.filter((role) => role.people.length || role.committedHours > 0),
             weeksInMonth: month.weeks,
@@ -302,11 +309,12 @@ export class OperationalCapacityService {
         const fixedRows = [];
         for (const activity of fixed) {
             const before = activity.id ? current.fixed.find((item) => item.id === String(activity.id)) : undefined;
-            const after = { name: String(activity.name || "").trim(), role: String(activity.role || ""), scope: activity.scope === "ads_clients" ? "ads_clients" : "all_active", minutes_per_client_week: Math.max(0, num(activity.minutesPerClientWeek) ?? 0) };
+            const after = { name: String(activity.name || "").trim(), role: String(activity.role || ""), minutes_per_client_week: Math.max(0, num(activity.minutesPerClientWeek) ?? 0) };
             if (!after.name || !after.role) continue;
-            const beforeValue = before ? { name: before.name, role: before.role, scope: before.scope, minutes_per_client_week: before.minutesPerClientWeek } : null;
+            const beforeValue = before ? { name: before.name, role: before.role, minutes_per_client_week: before.minutesPerClientWeek } : null;
             if (beforeValue && !changed(beforeValue, after)) continue;
-            fixedRows.push({ ...(before ? { id: before.id } : {}), ...after, ...stamp });
+            // A coluna scope continua na tabela (check legado); grava sempre 'all_active'.
+            fixedRows.push({ ...(before ? { id: before.id } : {}), ...after, scope: "all_active", ...stamp });
             history.push({ entity: "fixed_activity", entity_id: before?.id || "novo", entity_label: after.name, before_value: beforeValue, after_value: after });
         }
         const removedFixed = current.fixed.filter((item) => !fixed.some((activity: any) => String(activity.id || "") === item.id));
@@ -327,7 +335,7 @@ export class OperationalCapacityService {
         if (updatedFixed.length) await run(supabase.from("ops_fixed_activities").upsert(updatedFixed, { onConflict: "id" }));
         for (const activity of removedFixed) {
             await run(supabase.from("ops_fixed_activities").delete().eq("id", activity.id));
-            history.push({ entity: "fixed_activity", entity_id: activity.id, entity_label: activity.name, before_value: { name: activity.name, role: activity.role, scope: activity.scope, minutes_per_client_week: activity.minutesPerClientWeek }, after_value: null });
+            history.push({ entity: "fixed_activity", entity_id: activity.id, entity_label: activity.name, before_value: { name: activity.name, role: activity.role, minutes_per_client_week: activity.minutesPerClientWeek }, after_value: null });
         }
         if (rolesChanged) {
             await run(supabase.from("ops_capacity_settings").upsert({ key: "roles", value: roles, ...stamp }, { onConflict: "key" }));
