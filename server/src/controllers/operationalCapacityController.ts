@@ -8,10 +8,15 @@ function userName(req: AuthenticatedRequest): string | null {
 }
 
 export class OperationalCapacityController {
-    async dashboard(_req: AuthenticatedRequest, res: Response) {
+    async dashboard(req: AuthenticatedRequest, res: Response) {
         try {
-            return res.json(await OperationalCapacityService.dashboard());
+            return res.json(await OperationalCapacityService.dashboard({
+                period: req.query.period ? String(req.query.period) : undefined,
+                from: req.query.from ? String(req.query.from) : undefined,
+                to: req.query.to ? String(req.query.to) : undefined,
+            }));
         } catch (error: any) {
+            if (/Período personalizado/.test(String(error?.message))) return res.status(400).json({ error: error.message });
             console.error("[OperationalCapacity] Erro no dashboard:", error?.message || error);
             return res.status(500).json({ error: "Erro ao calcular a capacidade" });
         }

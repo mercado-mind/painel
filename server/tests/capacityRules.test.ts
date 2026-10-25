@@ -217,3 +217,64 @@ test("pop-up Fora da conta agrupa por motivo: sem responsável · sem prazo · t
     const order = ["<PeopleWorkCard", "<CompletionsChartCard", "<OperationalQueue", "<ClientsWithoutDeliveryCard"].map((tag) => page.indexOf(tag));
     assert.deepEqual([...order].sort((a, b) => a - b), order);
 });
+
+import { resolvePeriod, deliveryHoursInPeriod } from "../src/services/capacityRules";
+
+const SUNDAY = Date.UTC(2026, 9, 25, 14, 0); // domingo 25/10/2026, 11h SP
+
+test("períodos: janelas no fuso de SP (inclusive domingo e virada de mês)", () => {
+    const thisWeek = resolvePeriod("this_week", SUNDAY);
+    assert.deepEqual([thisWeek.fromKey, thisWeek.toKey, thisWeek.includeOverdue, thisWeek.businessDays], ["2026-10-19", "2026-10-25", true, 5]);
+    const nextWeek = resolvePeriod("next_week", SUNDAY);
+    assert.deepEqual([nextWeek.fromKey, nextWeek.toKey, nextWeek.includeOverdue, nextWeek.businessDays], ["2026-10-26", "2026-11-01", false, 5]); // vira o mês
+    const last7 = resolvePeriod("last_7_days", SUNDAY);
+    assert.deepEqual([last7.fromKey, last7.toKey, last7.includeOverdue, last7.businessDays], ["2026-10-19", "2026-10-25", false, 5]);
+    const midweek = resolvePeriod("last_7_days", Date.UTC(2026, 9, 28, 14));
+    assert.deepEqual([midweek.fromKey, midweek.toKey, midweek.businessDays], ["2026-10-22", "2026-10-28", 5]);
+    const custom = resolvePeriod("custom", SUNDAY, { from: "2026-10-29", to: "2026-11-03" });
+    assert.deepEqual([custom.fromKey, custom.toKey, custom.includeOverdue, custom.businessDays], ["2026-10-29", "2026-11-03", false, 4]); // qui, sex, seg, ter
+    assert.throws(() => resolvePeriod("custom", SUNDAY, { from: "2026-11-03", to: "2026-10-29" }));
+    assert.equal(resolvePeriod(undefined, SUNDAY).kind, "this_week"); // padrão
+});
+
+test("horas disponíveis = horas na semana × % ÷ 5 × dias úteis do período", () => {
+    const vitor = MEMBERS[0]; // 40 h × 75% = 30 h/semana
+    assert.equal(deliveryHoursInPeriod(vitor, 5), 30); // semana cheia = horas semanais
+    assert.equal(deliveryHoursInPeriod(vitor, 4), 24);
+    assert.equal(deliveryHoursInPeriod(vitor, 2), 12);
+});
+
+test("atrasados só entram em 'Esta semana'; próxima semana pega o que vence lá", () => {
+    const items = countableItems([
+        task("atrasada", { listName: "Demanda Anúncio", dueDate: day(10), assigneeIds: ["gui"] }),
+        task("hoje", { listName: "Demanda Anúncio", dueDate: day(25), assigneeIds: ["gui"] }),
+        ...Array.from({ length: 20 }, (_, i) => task(`prox${i}`, { listName: "Demanda Anúncio", dueDate: day(27), assigneeIds: ["gui"] })),
+    ], new Map());
+    const guiTasks = (kind: string, extra = {}) => {
+        const load = weeklyLoad({ items, types: TYPES, members: MEMBERS, fixed: [], clients: CLIENTS, now: SUNDAY, period: resolvePeriod(kind, SUNDAY, extra) });
+        return load.people.find((person) => person.memberId === "gui")!.lines.reduce((total, line) => total + line.tasks, 0);
+    };
+    assert.equal(guiTasks("this_week"), 2); // atrasada + hoje
+    assert.equal(guiTasks("next_week"), 20); // o caso do Guilherme
+    assert.equal(guiTasks("last_7_days"), 1); // só a de hoje (sem atrasados extras)
+    assert.equal(guiTasks("custom", { from: "2026-10-01", to: "2026-10-31" }), 22);
+    const fixed = [{ id: "f", name: "Fixo", role: "Operador de contas", minutesPerClientWeek: 10 }];
+    const twoDays = weeklyLoad({ items: [], types: TYPES, members: MEMBERS, fixed, clients: CLIENTS, now: SUNDAY, period: resolvePeriod("custom", SUNDAY, { from: "2026-10-26", to: "2026-10-27" }) });
+    const vitor = twoDays.people.find((person) => person.memberId === "vitor")!;
+    assert.equal(vitor.fixedHours, 24 * 10 / 5 * 2 / 2 / 60); // fixo ÷ 5 × 2 dias úteis ÷ 2 pessoas
+    assert.equal(vitor.availableHours, 12);
+});
+
+test("ajuda (?) do dashboard e das configurações cobre os pontos pedidos", async () => {
+    const { DASHBOARD_HELP, SETTINGS_HELP } = await import("../../src/lib/operationalManagementHelp");
+    const text = DASHBOARD_HELP.flatMap((section) => [section.title, ...section.items]).join(" ");
+    for (const needle of ["Cabem mais", "Gargalo", "Ocupação", "Fora da conta", "Esta semana", "Próxima semana", "Últimos 7 dias", "Personalizado", "atrasados", "dividido igualmente", "Subtarefas contam no lugar do pai", "[ROBÔ]", "Trabalho fixo", "até 80%", "acima de 100%", "dias úteis do mês ÷ 5", "Volume no mês", "Ajustes no anúncio", "40 h", "12 anúncios × 40 min", "Incluir tarefas do robô", "Clientes sem entrega"]) {
+        assert.ok(text.includes(needle), needle);
+    }
+    const settings = SETTINGS_HELP.flatMap((section) => section.items).join(" ");
+    for (const needle of ["Tempo médio", "Função que faz", "Entra na conta", "Horas na semana", "% para entrega", "Trabalho fixo"]) assert.ok(settings.includes(needle), needle);
+    const page = readFileSync(new URL("../../src/pages/OperationalManagement.tsx", import.meta.url), "utf8");
+    assert.ok(page.includes('aria-label="Como ler este dashboard"'));
+    assert.ok(page.includes('aria-label="O que significa cada campo"'));
+    assert.ok(page.includes("não muda com o período"));
+});

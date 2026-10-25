@@ -13,9 +13,10 @@
  *   (sem subtarefas do robô). Sem dobra: se o pai tem subtarefa com tipo
  *   (campo ou convenção), contam só as subtarefas; senão conta o pai.
  * Vários responsáveis (splitAmongAssignees): tempo dividido igualmente.
- * Carga da semana: itens com vencimento até o fim da semana (domingo, fuso de
- *   São Paulo; atrasados entram) + trabalho fixo da função rateado entre as
- *   pessoas da função. Sem vencimento → "Fora da conta".
+ * Carga no período (resolvePeriod): itens com vencimento dentro do período
+ *   (atrasados só em "Esta semana") + trabalho fixo da função rateado entre as
+ *   pessoas da função. Horas disponíveis e fixo proporcionais aos dias úteis
+ *   do período (horas na semana ÷ 5 por dia útil). Sem vencimento → "Fora da conta".
  * Trabalho fixo: minutos por cliente por semana × TODOS os clientes ativos.
  * Mês (por função): disponível = Σ horas de entrega/semana × semanas do mês
  *   (dias úteis do mês ÷ 5); comprometido = itens criados nos últimos 30 dias ×
@@ -102,6 +103,50 @@ export function endOfWeekSaoPaulo(now: number): { fromKey: string; toKey: string
 }
 
 /** Semanas do mês = dias úteis do mês (seg–sex, sem feriados) ÷ 5. Ex.: nov/2026 = 21 ÷ 5 = 4,2. */
+export type PeriodKind = "this_week" | "next_week" | "last_7_days" | "custom";
+export interface LoadPeriod { kind: PeriodKind; fromKey: string; toKey: string; includeOverdue: boolean; businessDays: number }
+
+const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Janela do período (fuso de São Paulo):
+ * - this_week (padrão): segunda a domingo da semana atual + itens atrasados;
+ * - next_week: segunda a domingo da semana seguinte;
+ * - last_7_days: hoje e os 6 dias anteriores;
+ * - custom: datas escolhidas (até 366 dias).
+ * Só "Esta semana" soma os atrasados.
+ */
+export function resolvePeriod(kind: string | undefined, now: number, custom: { from?: string; to?: string } = {}): LoadPeriod {
+    const week = endOfWeekSaoPaulo(now);
+    const today = saoPauloDateKey(now);
+    let fromKey = week.fromKey;
+    let toKey = week.toKey;
+    let resolved: PeriodKind = "this_week";
+    if (kind === "next_week") {
+        resolved = "next_week";
+        fromKey = addDays(week.fromKey, 7);
+        toKey = addDays(week.toKey, 7);
+    } else if (kind === "last_7_days") {
+        resolved = "last_7_days";
+        fromKey = addDays(today, -6);
+        toKey = today;
+    } else if (kind === "custom") {
+        const from = String(custom.from || "");
+        const to = String(custom.to || "");
+        if (!DATE_KEY.test(from) || !DATE_KEY.test(to) || from > to) throw new Error("Período personalizado inválido.");
+        if ((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000 > 366) throw new Error("Período personalizado de no máximo 366 dias.");
+        resolved = "custom";
+        fromKey = from;
+        toKey = to;
+    }
+    return { kind: resolved, fromKey, toKey, includeOverdue: resolved === "this_week", businessDays: businessDaysInRange(fromKey, toKey) };
+}
+
+/** Horas de entrega no período = horas na semana × % ÷ 5 × dias úteis do período. */
+export function deliveryHoursInPeriod(member: CapacityMember, businessDays: number): number {
+    return deliveryHoursPerWeek(member) / 5 * businessDays;
+}
+
 export function weeksInMonth(now: number): number {
     const key = saoPauloDateKey(now);
     const [year, month] = key.split("-").map(Number);
@@ -133,6 +178,8 @@ export interface WeeklyLoadInput {
     fixed: FixedActivity[];
     clients: { active: number };
     now: number;
+    /** Período da carga; padrão = "Esta semana". */
+    period?: LoadPeriod;
 }
 
 export interface PersonLoad {
@@ -149,8 +196,12 @@ export interface PersonLoad {
 export type OutOfScopeReason = "unassigned" | "noDueDate" | "typeWithoutTime";
 export interface OutOfScope { total: number; noDueDate: number; typeWithoutTime: number; unassigned: number; items: Array<{ taskId: string; typeId: string; reason: OutOfScopeReason }> }
 
-export function weeklyLoad(input: WeeklyLoadInput): { people: PersonLoad[]; outOfScope: OutOfScope; week: { fromKey: string; toKey: string } } {
-    const week = endOfWeekSaoPaulo(input.now);
+export function weeklyLoad(input: WeeklyLoadInput): { people: PersonLoad[]; outOfScope: OutOfScope; week: { fromKey: string; toKey: string }; period: LoadPeriod } {
+    const period = input.period || resolvePeriod("this_week", input.now);
+    const inPeriod = (dueDate: number) => {
+        const key = saoPauloDateKey(dueDate);
+        return (key >= period.fromKey && key <= period.toKey) || (period.includeOverdue && key < period.fromKey);
+    };
     const times = Object.fromEntries(input.types.map((type) => [type.optionId, type.minutes]));
     const typeName = new Map(input.types.map((type) => [type.optionId, type.name]));
     const activeMembers = input.members.filter((member) => member.active);
@@ -166,7 +217,7 @@ export function weeklyLoad(input: WeeklyLoadInput): { people: PersonLoad[]; outO
         if (!task.dueDate) { out(task.taskId, type.typeId, "noDueDate"); continue; }
         const minutes = minutesForType(type.typeId, times);
         if (minutes === null) { out(task.taskId, type.typeId, "typeWithoutTime"); continue; }
-        if (task.dueDate > week.endTimestamp) continue; // vence depois desta semana
+        if (!inPeriod(task.dueDate)) continue; // vence fora do período
         if (!task.assigneeIds.length) { out(task.taskId, type.typeId, "unassigned"); continue; }
         for (const [memberId, share] of Object.entries(splitAmongAssignees(minutes, task.assigneeIds))) {
             if (!memberIds.has(memberId)) continue;
@@ -180,7 +231,8 @@ export function weeklyLoad(input: WeeklyLoadInput): { people: PersonLoad[]; outO
     }
     const people = activeMembers.map((member) => {
         const peersInRole = member.role ? activeMembers.filter((other) => other.role === member.role).length : 0;
-        const fixedHours = member.role && peersInRole ? fixedMinutesForRole(member.role, input.fixed, input.clients) / peersInRole / 60 : 0;
+        // Fixo: minutos por cliente por semana ÷ 5 × dias úteis do período, rateado na função.
+        const fixedHours = member.role && peersInRole ? fixedMinutesForRole(member.role, input.fixed, input.clients) / 5 * period.businessDays / peersInRole / 60 : 0;
         const memberLines = [...(lines.get(member.memberId) || new Map()).entries()].map(([typeId, line]) => ({
             typeId,
             typeName: typeName.get(typeId) || "Outro",
@@ -189,7 +241,7 @@ export function weeklyLoad(input: WeeklyLoadInput): { people: PersonLoad[]; outO
             hours: line.minutes / 60,
         })).sort((a, b) => b.hours - a.hours);
         const committedHours = memberLines.reduce((total, line) => total + line.hours, 0) + fixedHours;
-        const availableHours = deliveryHoursPerWeek(member);
+        const availableHours = deliveryHoursInPeriod(member, period.businessDays);
         return {
             memberId: member.memberId,
             name: member.name,
@@ -201,7 +253,7 @@ export function weeklyLoad(input: WeeklyLoadInput): { people: PersonLoad[]; outO
             fixedHours,
         };
     });
-    return { people, outOfScope, week: { fromKey: week.fromKey, toKey: week.toKey } };
+    return { people, outOfScope, week: { fromKey: period.fromKey, toKey: period.toKey }, period };
 }
 
 export interface RoleCapacity {

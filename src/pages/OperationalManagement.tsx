@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation } from "react-router-dom";
-import { AlertTriangle, CircleSlash, ExternalLink, Gauge, History, Loader2, Plus, Trash2, Users } from "lucide-react";
+import { AlertTriangle, CircleSlash, ExternalLink, Gauge, HelpCircle, History, Loader2, Plus, Trash2, Users } from "lucide-react";
 import { apiGet, apiPut } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,7 @@ import { useClickUpEvents } from "@/hooks/useClickUpEvents";
 import { useToast } from "@/hooks/use-toast";
 import { OPERATIONAL_MANAGEMENT_TITLE } from "@/lib/operationalManagement";
 import { groupOutOfScope, type OutOfScopeTask } from "@/lib/outOfScope";
+import { DASHBOARD_HELP, SETTINGS_HELP, type HelpSection } from "@/lib/operationalManagementHelp";
 import { CompletionsChartCard, type CompletionsData } from "@/components/operational/CompletionsChartCard";
 import {
   ClientsWithoutDeliveryCard,
@@ -54,6 +55,7 @@ interface CapacityDashboard {
   needsSetup: boolean;
   clients: { active: number };
   week: { fromKey: string; toKey: string } | null;
+  period?: { kind: PeriodKind; fromKey: string; toKey: string; includeOverdue: boolean; businessDays: number };
   summary: {
     fitsMore: number | null;
     bottleneck: string | null;
@@ -66,6 +68,37 @@ interface CapacityDashboard {
   people: PersonLoad[];
   roles: RoleCapacity[];
   outOfScopeTasks?: OutOfScopeTask[];
+}
+
+type PeriodKind = "this_week" | "next_week" | "last_7_days" | "custom";
+const PERIOD_OPTIONS: Array<{ value: PeriodKind; label: string }> = [
+  { value: "this_week", label: "Esta semana" },
+  { value: "next_week", label: "Próxima semana" },
+  { value: "last_7_days", label: "Últimos 7 dias" },
+  { value: "custom", label: "Personalizado" },
+];
+
+function HelpDialog({ open, onOpenChange, title, description, sections }: { open: boolean; onOpenChange: (open: boolean) => void; title: string; description: string; sections: HelpSection[] }) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4 text-sm">
+          {sections.map((section) => (
+            <section key={section.title}>
+              <h3 className="font-semibold text-slate-900">{section.title}</h3>
+              <ul className="mt-1 list-disc space-y-1 pl-5 text-slate-600">
+                {section.items.map((item) => <li key={item}>{item}</li>)}
+              </ul>
+            </section>
+          ))}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
 }
 
 const hours = (value: number) => `${value.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} h`;
@@ -122,6 +155,11 @@ function CapacityDashboardView() {
   const [clock, setClock] = useState(() => Date.now());
   const [outOfScopeOpen, setOutOfScopeOpen] = useState(false);
   const [drawerTaskId, setDrawerTaskId] = useState<string | null>(null);
+  const [periodKind, setPeriodKind] = useState<PeriodKind>("this_week");
+  const [customFrom, setCustomFrom] = useState("");
+  const [customTo, setCustomTo] = useState("");
+  const [helpOpen, setHelpOpen] = useState(false);
+  const customValid = periodKind !== "custom" || Boolean(customFrom && customTo && customFrom <= customTo);
   const clientsRef = useRef<HTMLDivElement>(null);
   const period = useMemo(() => {
     const now = new Date();
@@ -134,8 +172,12 @@ function CapacityDashboardView() {
   }, []);
 
   const capacity = useQuery<CapacityDashboard>({
-    queryKey: ["operational-management", "capacity", "v1"],
-    queryFn: () => apiGet("/api/operational-capacity/dashboard") as Promise<CapacityDashboard>,
+    queryKey: ["operational-management", "capacity", "v2", periodKind, periodKind === "custom" ? customFrom : "", periodKind === "custom" ? customTo : ""],
+    queryFn: () => apiGet("/api/operational-capacity/dashboard", {
+      period: periodKind,
+      ...(periodKind === "custom" ? { from: customFrom, to: customTo } : {}),
+    }) as Promise<CapacityDashboard>,
+    enabled: customValid,
     staleTime: 5 * 60_000,
   });
   const routineQuery = useQuery<OperationalRoutine>({
@@ -171,9 +213,46 @@ function CapacityDashboardView() {
   const data = capacity.data;
   const summary = data?.summary;
 
+  const periodLabel = data?.period ? `${keyToDate(data.period.fromKey)} a ${keyToDate(data.period.toKey)}` : "";
+  const periodName = PERIOD_OPTIONS.find((option) => option.value === periodKind)?.label || "";
+
   return (
     <div className="space-y-5">
-      {capacity.isLoading ? (
+      <Card className="border-slate-200 shadow-sm">
+        <CardContent className="flex flex-col gap-4 p-5 lg:flex-row lg:items-end lg:justify-between">
+          <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-3">
+            <label className="space-y-1 text-xs font-medium text-slate-500">
+              Período
+              <select className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground" value={periodKind} onChange={(event) => setPeriodKind(event.target.value as PeriodKind)}>
+                {PERIOD_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+              </select>
+            </label>
+            {periodKind === "custom" && (
+              <>
+                <label className="space-y-1 text-xs font-medium text-slate-500">
+                  Data inicial
+                  <Input type="date" value={customFrom} max={customTo || undefined} onChange={(event) => setCustomFrom(event.target.value)} />
+                </label>
+                <label className="space-y-1 text-xs font-medium text-slate-500">
+                  Data final
+                  <Input type="date" value={customTo} min={customFrom || undefined} onChange={(event) => setCustomTo(event.target.value)} />
+                </label>
+              </>
+            )}
+          </div>
+          <div className="flex items-center gap-3">
+            <p className="text-xs text-slate-500">
+              {periodLabel ? <>Período efetivo: <strong className="text-slate-800">{periodLabel}</strong>{data?.period?.includeOverdue ? " + atrasados" : ""} · {data?.period?.businessDays} dias úteis</> : periodKind === "custom" && !customValid ? "Escolha a data inicial e a final." : null}
+            </p>
+            <Button type="button" variant="ghost" size="icon" className="h-10 w-10 shrink-0 text-slate-500" aria-label="Como ler este dashboard" onClick={() => setHelpOpen(true)}>
+              <HelpCircle className="h-5 w-5" />
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+      <HelpDialog open={helpOpen} onOpenChange={setHelpOpen} title="Como ler o dashboard" description="O que cada bloco mostra e como as contas são feitas." sections={DASHBOARD_HELP} />
+
+      {!customValid ? null : capacity.isLoading ? (
         <div className="flex min-h-[200px] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-blue-600" /></div>
       ) : capacity.isError ? (
         <Card className="border-red-200 bg-red-50"><CardContent className="p-5 text-sm text-red-700">{(capacity.error as Error).message}</CardContent></Card>
@@ -183,7 +262,7 @@ function CapacityDashboardView() {
         <>
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="text-sm font-semibold text-slate-900">
-              Capacidade da operação{data.week ? ` · semana de ${keyToDate(data.week.fromKey)} a ${keyToDate(data.week.toKey)}` : ""}
+              Capacidade da operação · {periodName}{periodLabel ? ` (${periodLabel})` : ""}
             </h2>
             <p className="text-xs text-slate-500" title={formatDateTime(data.generatedAt)}>Atualizado {relativeTime(data.generatedAt, clock)}</p>
           </div>
@@ -205,7 +284,7 @@ function CapacityDashboardView() {
             <SummaryCard
               title="Ocupação do time"
               value={summary.occupancyPct === null ? "—" : `${summary.occupancyPct}%`}
-              subtitle={`${hours(summary.committedHours)} comprometidas de ${hours(summary.availableHours)} na semana`}
+              subtitle={`${hours(summary.committedHours)} comprometidas de ${hours(summary.availableHours)} no período`}
               icon={Gauge}
               tone="bg-blue-50 text-blue-600"
             />
@@ -220,7 +299,7 @@ function CapacityDashboardView() {
           </div>
 
           <section className="space-y-3">
-            <h2 className="text-sm font-semibold text-slate-900">Carga por pessoa nesta semana</h2>
+            <h2 className="text-sm font-semibold text-slate-900">Carga por pessoa · {periodName}{periodLabel ? ` (${periodLabel})` : ""}</h2>
             {data.people.length ? (
               <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
                 {data.people.map((person) => {
@@ -264,7 +343,10 @@ function CapacityDashboardView() {
           </section>
 
           <Card className="border-slate-200 shadow-sm">
-            <CardHeader><CardTitle className="text-base">Quantos clientes cabem, por função</CardTitle></CardHeader>
+            <CardHeader className="gap-1 sm:flex-row sm:items-center sm:justify-between sm:space-y-0">
+              <CardTitle className="text-base">Quantos clientes cabem, por função</CardTitle>
+              <p className="text-xs text-slate-500">Mensal (mês atual, base dos últimos 30 dias) · não muda com o período</p>
+            </CardHeader>
             <CardContent>
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[760px] text-left text-sm">
@@ -388,8 +470,8 @@ function CapacityDashboardView() {
                   {selected.fixedHours > 0 && (
                     <tr><td className="py-2 pr-2 text-slate-900" colSpan={3}>Trabalho fixo da função (rateado)</td><td className="py-2 text-right font-semibold text-slate-900">{hours(selected.fixedHours)}</td></tr>
                   )}
-                  <tr className="border-t border-slate-200"><td className="py-2 pr-2 font-bold text-slate-900" colSpan={3}>Comprometido na semana</td><td className="py-2 text-right font-bold text-slate-900">{hours(selected.committedHours)}</td></tr>
-                  <tr><td className="py-1 pr-2 text-slate-500" colSpan={3}>Disponível na semana</td><td className="py-1 text-right text-slate-500">{hours(selected.availableHours)}</td></tr>
+                  <tr className="border-t border-slate-200"><td className="py-2 pr-2 font-bold text-slate-900" colSpan={3}>Comprometido no período</td><td className="py-2 text-right font-bold text-slate-900">{hours(selected.committedHours)}</td></tr>
+                  <tr><td className="py-1 pr-2 text-slate-500" colSpan={3}>Disponível no período</td><td className="py-1 text-right text-slate-500">{hours(selected.availableHours)}</td></tr>
                 </tbody>
               </table>
               <p className="text-xs text-slate-500">Vários responsáveis: o tempo da tarefa é dividido igualmente entre eles.</p>
@@ -438,6 +520,7 @@ function CapacitySettingsView() {
   const [memberToAdd, setMemberToAdd] = useState("");
   const [saving, setSaving] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [settingsHelpOpen, setSettingsHelpOpen] = useState(false);
 
   useEffect(() => {
     if (!query.data) return;
@@ -483,6 +566,7 @@ function CapacitySettingsView() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-slate-500">{lastChange ? `Última alteração: ${lastChange.changed_by_name || "—"}, ${formatDateTime(new Date(lastChange.changed_at).getTime())}` : "Sem alterações registradas."}</p>
         <div className="flex gap-2">
+          <Button type="button" variant="ghost" size="icon" className="h-10 w-10 text-slate-500" aria-label="O que significa cada campo" onClick={() => setSettingsHelpOpen(true)}><HelpCircle className="h-5 w-5" /></Button>
           <Button type="button" variant="outline" onClick={() => setHistoryOpen(true)}><History className="mr-2 h-4 w-4" />Histórico de alterações</Button>
           <Button type="button" onClick={save} disabled={saving || !data.configured}>{saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Salvar alterações</Button>
         </div>
@@ -645,6 +729,8 @@ function CapacitySettingsView() {
           </div>
         </CardContent>
       </Card>
+
+      <HelpDialog open={settingsHelpOpen} onOpenChange={setSettingsHelpOpen} title="Configurações da capacidade" description="O que cada campo significa." sections={SETTINGS_HELP} />
 
       <Dialog open={historyOpen} onOpenChange={setHistoryOpen}>
         <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">

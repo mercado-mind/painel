@@ -18,8 +18,10 @@ import {
     CapacityTask,
     FixedActivity,
     TypeConfig,
+    LoadPeriod,
     countableItems,
     monthlyCapacity,
+    resolvePeriod,
     resolveDeliveryType,
     weeklyLoad,
 } from "./capacityRules";
@@ -147,12 +149,13 @@ export class OperationalCapacityService {
         return rows;
     }
 
-    static async dashboard(now = Date.now()) {
-        const scope = `capacity:v2:${new Date(now).toISOString().slice(0, 13)}`;
-        return OperationalControlService.cached(scope, () => this.buildDashboard(now));
+    static async dashboard(periodInput: { period?: string; from?: string; to?: string } = {}, now = Date.now()) {
+        const period = resolvePeriod(periodInput.period, now, { from: periodInput.from, to: periodInput.to });
+        const scope = `capacity:v3:${new Date(now).toISOString().slice(0, 13)}:${period.kind}:${period.fromKey}:${period.toKey}`;
+        return OperationalControlService.cached(scope, () => this.buildDashboard(now, period));
     }
 
-    static async buildDashboard(now: number) {
+    static async buildDashboard(now: number, period: LoadPeriod = resolvePeriod("this_week", now)) {
         const directory = await OperationalControlService.activeClientDirectory();
         const listIds = [...directory.clientByList.keys()];
         const firstAdList = [...directory.clientByList.entries()].find(([, client]) => /anuncio/i.test(String(client.listName || "").normalize("NFD").replace(/[̀-ͯ]/g, "")))?.[0] || listIds[0] || null;
@@ -194,7 +197,7 @@ export class OperationalCapacityService {
 
         const rowById = new Map([...openParents, ...openChildren].map((row) => [String(row.task_id), row]));
         const typeNameById = new Map(config.types.map((type) => [type.optionId, type.name]));
-        const week = weeklyLoad({ items: openItems, types: config.types, members: config.members, fixed: config.fixed, clients, now });
+        const week = weeklyLoad({ period, items: openItems, types: config.types, members: config.members, fixed: config.fixed, clients, now });
         const month = monthlyCapacity({ roles: config.roles, members: config.members, createdItems, types: config.types, fixed: config.fixed, clients, now });
         const committed = week.people.reduce((total, person) => total + person.committedHours, 0);
         const available = week.people.reduce((total, person) => total + person.availableHours, 0);
@@ -202,6 +205,7 @@ export class OperationalCapacityService {
             ...base,
             needsSetup: false,
             week: week.week,
+            period: { kind: period.kind, fromKey: period.fromKey, toKey: period.toKey, includeOverdue: period.includeOverdue, businessDays: period.businessDays },
             summary: {
                 fitsMore: month.fitsMore,
                 bottleneck: month.bottleneck,
