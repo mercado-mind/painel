@@ -41,7 +41,6 @@ export const CLIENT_AUDIT_QUEUE = scopedQueueName('client-audit-queue');
 export const SCALABLE_AUDIT_CLIENT_QUEUE = scopedQueueName('ml-audit-clients-v1');
 export const COMMERCE_DAILY_CLIENT_QUEUE = scopedQueueName('ml-commerce-daily-clients-v1');
 export const COMMERCE_DAILY_SCHEDULER_QUEUE = scopedQueueName('ml-commerce-daily-scheduler-v1');
-export const WEEKLY_ITEM_SNAPSHOT_QUEUE = scopedQueueName('ml-weekly-item-snapshot-v1');
 export const PERFORMANCE_BATCH_QUEUE = scopedQueueName('performance-batch-queue');
 export const PRICING_BATCH_QUEUE = scopedQueueName('pricing-batch-queue');
 export const PRICING_IMPORT_QUEUE = scopedQueueName('pricing-import-queue');
