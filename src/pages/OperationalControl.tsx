@@ -766,10 +766,6 @@ function InternalTasksDashboard() {
                     </Button>
                   )}
                 </div>
-                <p className="text-[11px] text-slate-400">
-                  Datas no horário de Brasília · dia útil = segunda a sexta · aberta = status diferente de Concluído · subtarefas do robô e de tarefas concluídas ficam ocultas
-                  {routine.dueDateHistorySince && <> · alterações de vencimento registradas desde {new Date(routine.dueDateHistorySince).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}</>}
-                </p>
               </CardHeader>
               <CardContent>
                 {pageRows.length ? (
