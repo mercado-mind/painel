@@ -2,7 +2,9 @@ import { supabase } from "../config/supabase";
 import { getMonthlyContractCycle } from "../utils/contractCycle";
 import { redis } from "../config/redis";
 import { QUEUE_NAMESPACE } from "../queues/queueNames";
+import { countsByItem, isRobotParent, rowItems, sortRowsBySeverity, visibleChildren } from "./operationalQueueRows";
 import {
+    TaskSignal,
     ATTENTION_SIGNALS,
     ListKind,
     businessDaysInRange,
@@ -360,7 +362,7 @@ export class OperationalControlService {
     }
 
     static async routine(filters: RoutineFilters) {
-        const scope = `routine:v2:${dateKey(Date.now())}:${filters.assigneeId || "all"}:${filters.ownerId || "all"}:${filters.listKind || "all"}`;
+        const scope = `routine:v3:${dateKey(Date.now())}:${filters.assigneeId || "all"}:${filters.ownerId || "all"}:${filters.listKind || "all"}`;
         return this.cached(scope, () => this.buildRoutine(filters, Date.now()));
     }
 
@@ -384,6 +386,28 @@ export class OperationalControlService {
                 if (options.parentsOnly !== false) query = query.is("parent_id", null);
                 query = configure(query);
                 const { data, error } = await query;
+                if (error) throw error;
+                rows.push(...((data || []) as unknown as TaskRow[]));
+                if ((data || []).length < PAGE_SIZE) break;
+            }
+        }
+        return rows;
+    }
+
+    /** Subtarefas abertas dos pais informados (robô já excluído por quem chama). */
+    private static async readOpenSubtasks(parentIds: string[], columns: string): Promise<TaskRow[]> {
+        const rows: TaskRow[] = [];
+        for (let index = 0; index < parentIds.length; index += 150) {
+            const chunk = parentIds.slice(index, index + 150);
+            for (let from = 0; ; from += PAGE_SIZE) {
+                const { data, error } = await supabase
+                    .from("clickup_tasks")
+                    .select(`${columns}, parent_id`)
+                    .in("parent_id", chunk)
+                    .is("deleted_at", null)
+                    .not("status", "ilike", "conclu_do")
+                    .order("task_id")
+                    .range(from, from + PAGE_SIZE - 1);
                 if (error) throw error;
                 rows.push(...((data || []) as unknown as TaskRow[]));
                 if ((data || []).length < PAGE_SIZE) break;
@@ -482,13 +506,29 @@ export class OperationalControlService {
                 query.ilike("status", "conclu_do").gte("date_done", now - 2 * 24 * 60 * 60 * 1000)),
         ]) : [[], [], []] as TaskRow[][];
 
-        const openTasks = openCandidates.filter((task) => isOpenTask(task) && matchesAssignee(task));
+        // Pais abertos (todos; o filtro de responsável é aplicado por item).
+        const openParents = openCandidates.filter((task) => isOpenTask(task));
+        const openTasks = openParents.filter(matchesAssignee); // usado em "clientes sem entrega"
         const completedToday = recentCompleted.filter((task) =>
             isCompletedTask(task) && saoPauloDateKey(Number(task.date_done)) === today && matchesAssignee(task));
-        const queueSource = [...openTasks, ...completedToday];
-        const [subtasks, dueDateChanges] = await Promise.all([
-            this.readSubtaskCounts(queueSource.map((task) => String(task.task_id))),
-            this.readDueDateChanges(openTasks.map((task) => String(task.task_id))),
+        // Subtarefas só de pais abertos e que não são do robô (filtrado no servidor).
+        const parentsWithChildren = openParents.filter((task) => !isRobotParent(task));
+        const openSubtasks = await this.readOpenSubtasks(parentsWithChildren.map((task) => String(task.task_id)), detailColumns);
+        const subtasksByParent = new Map<string, TaskRow[]>();
+        for (const subtask of openSubtasks) {
+            const parentId = String(subtask.parent_id);
+            subtasksByParent.set(parentId, [...(subtasksByParent.get(parentId) || []), subtask]);
+        }
+        const childrenOf = (parent: TaskRow) => visibleChildren(parent, subtasksByParent.get(String(parent.task_id)) || [])
+            .filter(matchesAssignee);
+        const parentRows = [...openParents, ...completedToday].filter((parent) => matchesAssignee(parent) || childrenOf(parent).length);
+        const itemIds = [
+            ...parentRows.map((task) => String(task.task_id)),
+            ...parentRows.flatMap((parent) => childrenOf(parent).map((child) => String(child.task_id))),
+        ];
+        const [subtaskCounts, dueDateChanges] = await Promise.all([
+            this.readSubtaskCounts(parentRows.map((task) => String(task.task_id))),
+            this.readDueDateChanges(itemIds),
         ]);
 
         const assigneesOf = (task: TaskRow) => (Array.isArray(task.task_data?.assignees) ? task.task_data.assignees : [])
@@ -498,18 +538,15 @@ export class OperationalControlService {
             }))
             .filter((assignee: { id: string }) => assignee.id);
 
-        const signalCounts: Record<SignalKey, number> = {
-            overdue: 0, dueToday: 0, dueTomorrow: 0, unassigned: 0, stalled: 0,
-            reviewWaiting: 0, postponed: 0, robotStandBy: 0, noDueDate: 0, completedToday: 0,
-        };
-        const tasks = queueSource.map((task) => {
+        const toItem = (task: TaskRow, parent: TaskRow | null) => {
             const client = clientByList.get(String(task.list_id));
             const changes = dueDateChanges.get(String(task.task_id)) || 0;
             const signals = taskSignals(task, now, { dueDateChanges: changes });
-            for (const signal of signals) signalCounts[signal.key] += 1;
             const listName = client?.listName || task.list_name || task.task_data?.list?.name || "";
             return {
                 taskId: String(task.task_id),
+                parentId: parent ? String(parent.task_id) : null,
+                parentName: parent ? String(parent.name || parent.task_data?.name || "") : null,
                 name: String(task.name || task.task_data?.name || "Tarefa sem título"),
                 url: String(task.task_data?.url || `https://app.clickup.com/t/${task.task_id}`),
                 listName,
@@ -525,32 +562,41 @@ export class OperationalControlService {
                 dateDone: isCompletedTask(task) ? task.date_done : null,
                 completed: isCompletedTask(task),
                 flowStage: flowStage(task),
-                subtasks: subtasks.get(String(task.task_id)) || { done: 0, total: 0 },
+                subtasks: parent ? { done: 0, total: 0 } : (subtaskCounts.get(String(task.task_id)) || { done: 0, total: 0 }),
                 dueDateChanges: changes,
                 signals,
                 attention: signals.some((signal) => ATTENTION_SIGNALS.includes(signal.key)),
+                // Com filtro de responsável, o pai pode vir só como contexto.
+                counted: matchesAssignee(task),
             };
-        }).sort((a, b) => compareBySeverity(a.signals, b.signals)
-            || Number(a.dueDate || Number.MAX_SAFE_INTEGER) - Number(b.dueDate || Number.MAX_SAFE_INTEGER)
-            || a.taskId.localeCompare(b.taskId));
+        };
+        const rows = sortRowsBySeverity(parentRows.map((parent) => {
+            const parentItem = toItem(parent, null);
+            const children = childrenOf(parent).map((child) => toItem(child, parent))
+                .sort((a, b) => compareBySeverity(a.signals, b.signals) || a.taskId.localeCompare(b.taskId));
+            return { parent: parentItem, children };
+        }));
+        const itemCounts = countsByItem(rows);
+        const tasks = rows.map((row) => ({ ...row.parent, children: row.children }));
 
-        // Quem está fazendo o quê (por assignee, sem indicador de sobrecarga).
+        // Quem está fazendo o quê: por ITEM (pai e subtarefa), sem indicador de sobrecarga.
         const people = new Map<string, { id: string; name: string; open: number; executing: number; standBy: number; review: number; overdue: number; completedToday: number }>();
         const personRow = (assignee: { id: string; name: string }) => {
             const row = people.get(assignee.id) || { id: assignee.id, name: assignee.name, open: 0, executing: 0, standBy: 0, review: 0, overdue: 0, completedToday: 0 };
             people.set(assignee.id, row);
             return row;
         };
-        for (const task of tasks) {
-            for (const assignee of task.assignees) {
+        for (const item of rows.flatMap(rowItems)) {
+            if (!item.counted) continue;
+            for (const assignee of item.assignees) {
                 if (filters.assigneeId && assignee.id !== filters.assigneeId) continue;
                 const row = personRow(assignee);
-                if (task.completed) { row.completedToday += 1; continue; }
+                if (item.completed) { row.completedToday += 1; continue; }
                 row.open += 1;
-                if (task.flowStage === "iniciado" || task.flowStage === "em_processo") row.executing += 1;
-                if (task.flowStage === "stand_by") row.standBy += 1;
-                if (task.flowStage === "revisao") row.review += 1;
-                if (task.signals.some((signal) => signal.key === "overdue")) row.overdue += 1;
+                if (item.flowStage === "iniciado" || item.flowStage === "em_processo") row.executing += 1;
+                if (item.flowStage === "stand_by") row.standBy += 1;
+                if (item.flowStage === "revisao") row.review += 1;
+                if (item.signals.some((signal: TaskSignal) => signal.key === "overdue")) row.overdue += 1;
             }
         }
 
@@ -584,17 +630,18 @@ export class OperationalControlService {
                 || a.clientName.localeCompare(b.clientName, "pt-BR"));
 
         return {
-            responseVersion: 1,
+            responseVersion: 2,
             generatedAt: now,
             dueDateHistorySince: await this.firstDueDateEventAt(),
             today,
             filters: { assigneeId: filters.assigneeId || null, ownerId: filters.ownerId || null, listKind: filters.listKind || null },
+            // Contagens por ITEM (pai e subtarefas visíveis).
             counts: {
-                ...signalCounts,
-                attention: tasks.filter((task) => task.attention).length,
+                ...itemCounts,
                 clientsWithoutDelivery: clientsWithoutDelivery.length,
                 activeClients: activeClients.length,
-                open: openTasks.length,
+                open: itemCounts.all,
+                openParents: openTasks.length,
             },
             tasks,
             people: [...people.values()].sort((a, b) => b.overdue - a.overdue || b.open - a.open || a.name.localeCompare(b.name, "pt-BR")),

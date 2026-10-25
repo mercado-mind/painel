@@ -16,6 +16,9 @@ import {
   ExternalLink,
   RefreshCw,
   Search,
+  HelpCircle,
+  ChevronRight,
+  ChevronDown,
 } from "lucide-react";
 import {
   CartesianGrid,
@@ -34,6 +37,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { useClickUpEvents, type ClickUpEvent } from "@/hooks/useClickUpEvents";
 import { useToast } from "@/hooks/use-toast";
@@ -169,6 +173,12 @@ interface RoutineTask {
   dueDateChanges: number;
   signals: Array<{ key: RoutineSignalKey; label: string; weight: number }>;
   attention: boolean;
+  parentId: string | null;
+  parentName: string | null;
+  /** false quando o item só aparece como contexto (filtro de responsável). */
+  counted: boolean;
+  /** Subtarefas visíveis (só nas linhas de pai). */
+  children?: RoutineTask[];
 }
 
 interface OperationalRoutine {
@@ -176,7 +186,7 @@ interface OperationalRoutine {
   generatedAt: number;
   dueDateHistorySince: string | null;
   today: string;
-  counts: Record<RoutineSignalKey, number> & { attention: number; clientsWithoutDelivery: number; activeClients: number; open: number };
+  counts: Record<QueueTab, number> & { clientsWithoutDelivery: number; activeClients: number; open: number; openParents: number };
   tasks: RoutineTask[];
   people: Array<{ id: string; name: string; open: number; executing: number; standBy: number; review: number; overdue: number; completedToday: number }>;
   clientsWithoutDelivery: Array<{ ownerId: string; clientName: string; lastDeliveryAt: number | null; daysWithoutDelivery: number | null; openTasks: number }>;
@@ -205,34 +215,22 @@ const SIGNAL_TONE: Record<RoutineSignalKey, Tone> = {
   completedToday: "success",
 };
 
-const ROUTINE_CARDS: Array<{ key: RoutineSignalKey | "clientsWithoutDelivery"; group: string; title: string; rule: string; tone: Tone }> = [
-  { key: "overdue", group: "Prazo", title: "Atrasadas", rule: "Aberta com vencimento antes de hoje", tone: "error" },
-  { key: "dueToday", group: "Prazo", title: "Vencem hoje", rule: "Aberta com vencimento hoje", tone: "neutral" },
-  { key: "dueTomorrow", group: "Prazo", title: "Vencem amanhã", rule: "Aberta com vencimento amanhã", tone: "neutral" },
-  { key: "unassigned", group: "Travas", title: "Sem responsável", rule: "Aberta sem responsável", tone: "info" },
-  { key: "stalled", group: "Travas", title: "Paradas", rule: "Iniciado/em processo sem atualização há 2+ dias úteis", tone: "warning" },
-  { key: "reviewWaiting", group: "Travas", title: "Revisão esperando", rule: "Em revisão há 1 dia ou mais", tone: "warning" },
-  { key: "postponed", group: "Travas", title: "Adiadas mais de 3 vezes", rule: "Vencimento alterado 4 vezes ou mais", tone: "warning" },
-  { key: "robotStandBy", group: "Fila", title: "Stand by do robô", rule: "[ROBÔ] em stand by criada há 3+ dias", tone: "warning" },
-  { key: "noDueDate", group: "Fila", title: "Sem data", rule: "Aberta sem vencimento", tone: "neutral" },
-  { key: "clientsWithoutDelivery", group: "Clientes", title: "Clientes sem entrega", rule: "Cliente ativo sem conclusão há 3+ dias", tone: "error" },
-  { key: "completedToday", group: "Entregas", title: "Concluídas hoje", rule: "Status concluído com data de hoje", tone: "success" },
+type QueueTab = "all" | "attention" | RoutineSignalKey;
+const FILTER_OPTIONS: Array<{ key: QueueTab; label: string; rule: string }> = [
+  { key: "all", label: "Todas", rule: "Todas as tarefas abertas: tarefas e subtarefas visíveis (status diferente de Concluído)" },
+  { key: "attention", label: "Precisa de atenção", rule: "Atrasadas, paradas, sem responsável, revisão esperando ou adiadas mais de 3 vezes" },
+  { key: "overdue", label: "Atrasadas", rule: "Aberta com vencimento antes de hoje (tarefa ou subtarefa)" },
+  { key: "dueToday", label: "Vencem hoje", rule: "Aberta com vencimento hoje" },
+  { key: "dueTomorrow", label: "Vencem amanhã", rule: "Aberta com vencimento amanhã" },
+  { key: "unassigned", label: "Sem responsável", rule: "Aberta sem responsável" },
+  { key: "stalled", label: "Paradas", rule: "Iniciado/em processo sem atualização há 2+ dias úteis" },
+  { key: "reviewWaiting", label: "Revisão esperando", rule: "Em revisão há 1 dia ou mais" },
+  { key: "postponed", label: "Adiadas mais de 3 vezes", rule: "Vencimento alterado 4 vezes ou mais" },
+  { key: "robotStandBy", label: "Stand by do robô", rule: "[ROBÔ] em stand by criada há 3+ dias" },
+  { key: "noDueDate", label: "Sem data", rule: "Aberta sem vencimento" },
+  { key: "completedToday", label: "Concluídas hoje", rule: "Tarefa (pai) com status Concluído e data de hoje" },
 ];
-
-type QueueTab = "attention" | RoutineSignalKey;
-const QUEUE_TABS: Array<{ key: QueueTab; label: string }> = [
-  { key: "attention", label: "Precisa de atenção" },
-  { key: "overdue", label: "Atrasadas" },
-  { key: "dueToday", label: "Vencem hoje" },
-  { key: "dueTomorrow", label: "Vencem amanhã" },
-  { key: "unassigned", label: "Sem responsável" },
-  { key: "stalled", label: "Paradas" },
-  { key: "reviewWaiting", label: "Revisão esperando" },
-  { key: "postponed", label: "Adiadas mais de 3 vezes" },
-  { key: "robotStandBy", label: "Stand by do robô" },
-  { key: "noDueDate", label: "Sem data" },
-  { key: "completedToday", label: "Concluídas hoje" },
-];
+const CLIENTS_WITHOUT_DELIVERY_RULE = "Cliente ativo sem conclusão de tarefa (pai) há 3+ dias";
 
 const FLOW_STEPS: Array<{ key: FlowStage; label: string }> = [
   { key: "stand_by", label: "Stand by" },
@@ -269,9 +267,9 @@ function StatusBadge({ status }: { status: string }) {
   return <span className="inline-flex items-center whitespace-nowrap rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold capitalize text-slate-700">{status || "—"}</span>;
 }
 
-function SignalBadge({ task }: { task: RoutineTask }) {
+function SignalBadge({ task, emptyLabel = "—" }: { task: RoutineTask; emptyLabel?: string }) {
   const signal = task.signals[0];
-  if (!signal) return <span className="text-xs text-slate-400">—</span>;
+  if (!signal) return <span className="text-xs text-slate-400">{emptyLabel}</span>;
   return <ToneBadge tone={SIGNAL_TONE[signal.key]}>{signal.label}</ToneBadge>;
 }
 
@@ -279,9 +277,41 @@ function assigneeNames(task: RoutineTask) {
   return task.assignees.length ? task.assignees.map((assignee) => assignee.name).join(", ") : "Sem responsável";
 }
 
-function filterQueue(tasks: RoutineTask[], tab: QueueTab) {
-  if (tab === "attention") return tasks.filter((task) => task.attention);
-  return tasks.filter((task) => task.signals.some((signal) => signal.key === tab));
+// Mesmas regras de server/src/services/operationalQueueRows.ts (contagem por item).
+const ATTENTION_KEYS: RoutineSignalKey[] = ["overdue", "stalled", "unassigned", "reviewWaiting", "postponed"];
+function itemMatches(item: RoutineTask, key: QueueTab) {
+  if (!item.counted) return false;
+  if (key === "all") return !item.completed;
+  if (key === "attention") return item.signals.some((signal) => ATTENTION_KEYS.includes(signal.key));
+  return item.signals.some((signal) => signal.key === key);
+}
+function rowItems(row: RoutineTask) {
+  return [row, ...(row.children || [])];
+}
+function rowMatches(row: RoutineTask, key: QueueTab) {
+  return rowItems(row).some((item) => itemMatches(item, key));
+}
+interface QueueRowView {
+  row: RoutineTask;
+  /** Subtarefas destacadas (com o sinal do filtro ou achadas pela busca). */
+  highlighted: Set<string>;
+}
+/** Com busca: procura em todas as tarefas abertas (ignora o filtro). */
+function buildQueueRows(rows: RoutineTask[], key: QueueTab, search: string): QueueRowView[] {
+  const term = search.trim().toLowerCase();
+  if (term) {
+    const hit = (item: RoutineTask) => item.name.toLowerCase().includes(term) || item.taskId.toLowerCase().includes(term);
+    return rows
+      .map((row) => ({ row, parentHit: hit(row), childHits: (row.children || []).filter(hit).map((child) => child.taskId) }))
+      .filter((result) => result.parentHit || result.childHits.length)
+      .map((result) => ({ row: result.row, highlighted: new Set(result.childHits) }));
+  }
+  return rows
+    .filter((row) => rowMatches(row, key))
+    .map((row) => ({
+      row,
+      highlighted: new Set(key === "all" ? [] : (row.children || []).filter((child) => itemMatches(child, key)).map((child) => child.taskId)),
+    }));
 }
 
 interface TaskCommentsResponse {
@@ -401,6 +431,7 @@ function TaskComments({ taskId, clickUpEvents }: { taskId: string; clickUpEvents
 function TaskDetailDrawer({ task, onClose, clickUpEvents }: { task: RoutineTask | null; onClose: () => void; clickUpEvents: ClickUpEvent[] }) {
   const currentStep = task ? FLOW_STEPS.findIndex((step) => step.key === task.flowStage) : -1;
   const rows: Array<[string, string]> = task ? [
+    ...(task.parentId ? [["Tarefa pai", task.parentName || task.parentId] as [string, string]] : []),
     ["Cliente", task.clientName],
     ["Lista", task.listName || "—"],
     ["Responsável", assigneeNames(task)],
@@ -408,7 +439,7 @@ function TaskDetailDrawer({ task, onClose, clickUpEvents }: { task: RoutineTask 
     ["Vencimento", task.dueDate ? formatShortDate(task.dueDate) : "Sem data"],
     ["Vencimento alterado", `${task.dueDateChanges} ${task.dueDateChanges === 1 ? "vez" : "vezes"}`],
     ["Última atualização", formatDateTime(task.updatedAt)],
-    ["Subtarefas", task.subtasks.total ? `${task.subtasks.done} de ${task.subtasks.total} concluídas` : "Nenhuma"],
+    ...(task.parentId ? [] : [["Subtarefas", task.subtasks.total ? `${task.subtasks.done} de ${task.subtasks.total} concluídas` : "Nenhuma"] as [string, string]]),
   ] : [];
   return (
     <Sheet open={Boolean(task)} onOpenChange={(open) => { if (!open) onClose(); }}>
@@ -416,7 +447,7 @@ function TaskDetailDrawer({ task, onClose, clickUpEvents }: { task: RoutineTask 
         {task && (
           <div className="space-y-5 p-6">
             <SheetHeader className="space-y-3 pr-6 text-left">
-              <SheetTitle className="text-base">Detalhe da tarefa</SheetTitle>
+              <SheetTitle className="text-base">{task.parentId ? "Detalhe da subtarefa" : "Detalhe da tarefa"}</SheetTitle>
               <SheetDescription asChild>
                 <div>
                   <p className="break-words text-sm font-semibold text-slate-900">{task.name}</p>
@@ -479,6 +510,9 @@ function InternalTasksDashboard() {
   const [search, setSearch] = useState("");
   const [clientFilterOpen, setClientFilterOpen] = useState(false);
   const [queueTab, setQueueTab] = useState<QueueTab>("attention");
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [expandedOverrides, setExpandedOverrides] = useState<Record<string, boolean>>({});
   const [queuePage, setQueuePage] = useState(0);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [clock, setClock] = useState(() => Date.now());
@@ -524,10 +558,10 @@ function InternalTasksDashboard() {
   });
 
   const routineQuery = useQuery<OperationalRoutine>({
-    queryKey: ["operational-control", "routine", "v1", assigneeId, ownerId, listKind],
+    queryKey: ["operational-control", "routine", "v2", assigneeId, ownerId, listKind],
     queryFn: async () => {
       const response = await apiGet("/api/clickup/operational-routine", filterParams) as OperationalRoutine;
-      if (response?.responseVersion !== 1 || !Array.isArray(response.tasks)) {
+      if (response?.responseVersion !== 2 || !Array.isArray(response.tasks)) {
         throw new Error("O backend precisa ser atualizado para carregar a rotina do dia.");
       }
       return response;
@@ -547,35 +581,31 @@ function InternalTasksDashboard() {
   const routine = routineQuery.data;
   const selectedClient = data?.clients.find((client) => client.ownerId === ownerId);
 
-  const searchedTasks = useMemo(() => {
-    const term = search.trim().toLowerCase();
-    const tasks = routine?.tasks || [];
-    if (!term) return tasks;
-    return tasks.filter((task) => task.name.toLowerCase().includes(term) || task.taskId.toLowerCase().includes(term));
-  }, [routine?.tasks, search]);
-  const queueTasks = useMemo(() => filterQueue(searchedTasks, queueTab), [searchedTasks, queueTab]);
-  const pageCount = Math.max(1, Math.ceil(queueTasks.length / QUEUE_PAGE_SIZE));
+  const queueRows = useMemo(() => buildQueueRows(routine?.tasks || [], queueTab, search), [routine?.tasks, queueTab, search]);
+  const searching = Boolean(search.trim());
+  const itemsShown = queueRows.reduce((total, view) => total + (searching
+    ? 1 + view.highlighted.size
+    : rowItems(view.row).filter((item) => itemMatches(item, queueTab)).length), 0);
+  const pageCount = Math.max(1, Math.ceil(queueRows.length / QUEUE_PAGE_SIZE));
   const currentPage = Math.min(queuePage, pageCount - 1);
-  const pageTasks = queueTasks.slice(currentPage * QUEUE_PAGE_SIZE, (currentPage + 1) * QUEUE_PAGE_SIZE);
-  const selectedTask = (routine?.tasks || []).find((task) => task.taskId === selectedTaskId) || null;
+  const pageRows = queueRows.slice(currentPage * QUEUE_PAGE_SIZE, (currentPage + 1) * QUEUE_PAGE_SIZE);
+  const allItems = useMemo(() => (routine?.tasks || []).flatMap(rowItems), [routine?.tasks]);
+  const selectedTask = allItems.find((task) => task.taskId === selectedTaskId) || null;
+  const isExpanded = (view: QueueRowView) => expandedOverrides[view.row.taskId] ?? view.highlighted.size > 0;
+  const toggleExpanded = (view: QueueRowView) => setExpandedOverrides((current) => ({ ...current, [view.row.taskId]: !isExpanded(view) }));
 
-  useEffect(() => { setQueuePage(0); }, [queueTab, search, assigneeId, ownerId, listKind]);
+  useEffect(() => { setQueuePage(0); setExpandedOverrides({}); }, [queueTab, search, assigneeId, ownerId, listKind]);
 
-  const selectRoutineCard = (key: RoutineSignalKey | "clientsWithoutDelivery") => {
+  const selectFilter = (key: QueueTab | "clientsWithoutDelivery") => {
+    setFilterOpen(false);
     if (key === "clientsWithoutDelivery") {
       clientsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
       return;
     }
-    // Clicar no cartão ativo volta para o padrão "Precisa de atenção".
-    setQueueTab((current) => current === key ? "attention" : key);
-    queueRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    setQueueTab(key);
   };
-
-  const routineCount = (key: RoutineSignalKey | "clientsWithoutDelivery") => {
-    if (!routine) return 0;
-    if (key === "clientsWithoutDelivery") return routine.counts.clientsWithoutDelivery;
-    return search.trim() ? filterQueue(searchedTasks, key).length : routine.counts[key];
-  };
+  const filterCount = (key: QueueTab) => Number(routine?.counts[key] || 0);
+  const activeFilter = FILTER_OPTIONS.find((option) => option.key === queueTab) || FILTER_OPTIONS[1];
 
   return (
     <div className="space-y-5">
@@ -673,68 +703,76 @@ function InternalTasksDashboard() {
         <Card className="border-red-200 bg-red-50"><CardContent className="p-5 text-sm text-red-700">{(routineQuery.error as Error).message}</CardContent></Card>
       ) : routine ? (
         <>
-          <section className="space-y-3">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="text-sm font-semibold text-slate-900">Rotina do dia</h2>
-              <p className="text-xs text-slate-500">
-                Datas no horário de Brasília · dia útil = segunda a sexta · aberta = status diferente de Concluído
-                {routine.dueDateHistorySince && <> · alterações de vencimento registradas desde {new Date(routine.dueDateHistorySince).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}</>}
-              </p>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-6">
-              {ROUTINE_CARDS.map((card) => {
-                const active = card.key !== "clientsWithoutDelivery" && card.key === queueTab;
-                return (
-                  <button
-                    key={card.key}
-                    type="button"
-                    aria-pressed={card.key === "clientsWithoutDelivery" ? undefined : active}
-                    onClick={() => selectRoutineCard(card.key)}
-                    className={cn(
-                      "rounded-lg border bg-card text-left text-card-foreground shadow-sm transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                      active ? "border-blue-600 bg-blue-50/60 ring-2 ring-blue-600 hover:bg-blue-50" : "border-slate-200",
-                    )}
-                  >
-                    <div className="flex min-h-[112px] flex-col justify-between gap-2 p-4">
-                      <ToneBadge tone={card.tone} className="self-start px-2 py-0.5 text-[11px] uppercase tracking-wide">{card.group}</ToneBadge>
-                      <div>
-                        <p className="text-3xl font-bold tracking-tight text-slate-950">{routineCount(card.key).toLocaleString("pt-BR")}</p>
-                        <p className="text-sm font-medium text-slate-700">{card.title}</p>
-                        <p className="mt-0.5 text-[11px] leading-4 text-slate-400">{card.rule}</p>
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-
           <div ref={queueRef} className="scroll-mt-20">
             <Card className="min-w-0 border-slate-200 shadow-sm">
               <CardHeader className="space-y-3">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                  <CardTitle className="shrink-0 pt-2 text-base">Fila de tarefas</CardTitle>
-                  <div className="w-full space-y-1 sm:w-auto sm:min-w-[280px] sm:max-w-sm">
+                <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+                  <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center">
+                    <CardTitle className="shrink-0 text-base">Fila de tarefas</CardTitle>
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <Popover open={filterOpen} onOpenChange={setFilterOpen}>
+                        <PopoverTrigger asChild>
+                          <Button variant="outline" role="combobox" aria-expanded={filterOpen} aria-label="Filtro da rotina do dia" className="flex h-10 w-full min-w-0 justify-between bg-background px-3 font-normal sm:w-[280px]">
+                            <span className="flex min-w-0 items-center gap-2">
+                              <span className="truncate">{activeFilter.label}</span>
+                              <span className="text-xs font-bold text-slate-500">{filterCount(activeFilter.key).toLocaleString("pt-BR")}</span>
+                            </span>
+                            <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                          </Button>
+                        </PopoverTrigger>
+                        <PopoverContent className="w-[300px] p-0" align="start">
+                          <Command>
+                            <CommandInput placeholder="Buscar filtro..." />
+                            <CommandList>
+                              <CommandEmpty>Nenhum filtro encontrado.</CommandEmpty>
+                              <CommandGroup heading="Rotina do dia">
+                                {FILTER_OPTIONS.map((option) => (
+                                  <CommandItem key={option.key} value={option.label} onSelect={() => selectFilter(option.key)}>
+                                    <Check className={cn("mr-2 h-4 w-4", queueTab === option.key ? "opacity-100" : "opacity-0")} />
+                                    <span className="flex-1">{option.label}</span>
+                                    <span className={cn("ml-3 text-xs font-bold", option.key === "overdue" && filterCount(option.key) > 0 ? "text-red-600" : "text-slate-500")}>{filterCount(option.key).toLocaleString("pt-BR")}</span>
+                                  </CommandItem>
+                                ))}
+                              </CommandGroup>
+                              <CommandGroup heading="Clientes">
+                                <CommandItem value="Clientes sem entrega" onSelect={() => selectFilter("clientsWithoutDelivery")}>
+                                  <span className="ml-6 flex-1">Clientes sem entrega</span>
+                                  <span className="ml-3 text-xs font-bold text-slate-500">{Number(routine.counts.clientsWithoutDelivery || 0).toLocaleString("pt-BR")}</span>
+                                </CommandItem>
+                              </CommandGroup>
+                            </CommandList>
+                          </Command>
+                        </PopoverContent>
+                      </Popover>
+                      <Button type="button" variant="ghost" size="icon" className="h-10 w-10 shrink-0 text-slate-500" aria-label="O que significa cada filtro" onClick={() => setHelpOpen(true)}>
+                        <HelpCircle className="h-5 w-5" />
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="w-full space-y-1 lg:w-auto lg:min-w-[300px] lg:max-w-sm">
                     <div className="relative">
                       <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                      <Input aria-label="Buscar tarefa por nome ou ID" className="pl-9" placeholder="Buscar tarefa por nome ou ID" value={search} onChange={(event) => setSearch(event.target.value)} />
+                      <Input aria-label="Buscar tarefa por nome ou ID" className="pl-9" placeholder="Buscar em todas as tarefas (nome ou ID)" value={search} onChange={(event) => setSearch(event.target.value)} />
                     </div>
-                    <p className="text-xs text-slate-500 sm:text-right">Ordenadas por gravidade</p>
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 text-sm" aria-live="polite">
                   <span className="text-slate-500">Mostrando:</span>
-                  <span className="font-semibold text-slate-900">{QUEUE_TABS.find((tab) => tab.key === queueTab)?.label}</span>
-                  <span className="text-slate-500">· {queueTasks.length.toLocaleString("pt-BR")} {queueTasks.length === 1 ? "tarefa" : "tarefas"}</span>
-                  {queueTab !== "attention" && (
-                    <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setQueueTab("attention")}>
-                      <X className="mr-1 h-3.5 w-3.5" />Limpar filtro
+                  <span className="font-semibold text-slate-900">{searching ? `Busca em todas as tarefas abertas` : activeFilter.label}</span>
+                  <span className="text-slate-500">· {queueRows.length.toLocaleString("pt-BR")} {queueRows.length === 1 ? "tarefa" : "tarefas"}{!searching && itemsShown !== queueRows.length ? ` (${itemsShown.toLocaleString("pt-BR")} itens com subtarefas)` : ""} · ordenadas por gravidade</span>
+                  {(searching || queueTab !== "attention") && (
+                    <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => { setSearch(""); setQueueTab("attention"); }}>
+                      <X className="mr-1 h-3.5 w-3.5" />Limpar
                     </Button>
                   )}
                 </div>
+                <p className="text-[11px] text-slate-400">
+                  Datas no horário de Brasília · dia útil = segunda a sexta · aberta = status diferente de Concluído · subtarefas do robô e de tarefas concluídas ficam ocultas
+                  {routine.dueDateHistorySince && <> · alterações de vencimento registradas desde {new Date(routine.dueDateHistorySince).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}</>}
+                </p>
               </CardHeader>
               <CardContent>
-                {pageTasks.length ? (
+                {pageRows.length ? (
                   <>
                     <div className="max-h-[640px] overflow-auto">
                       <table className="w-full min-w-[980px] text-left text-sm">
@@ -751,30 +789,79 @@ function InternalTasksDashboard() {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
-                          {pageTasks.map((task) => (
-                            <tr
-                              key={task.taskId}
-                              tabIndex={0}
-                              aria-label={`Abrir detalhe da tarefa ${task.name}`}
-                              onClick={() => setSelectedTaskId(task.taskId)}
-                              onKeyDown={(event) => {
-                                if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelectedTaskId(task.taskId); }
-                              }}
-                              className={cn("cursor-pointer hover:bg-slate-50 focus-visible:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring", selectedTaskId === task.taskId && "bg-blue-50/60")}
-                            >
-                              <td className="max-w-[280px] py-3 pr-3">
-                                <p className="truncate font-semibold text-slate-900" title={task.name}>{task.name}</p>
-                                <p className="truncate text-xs text-slate-400">{task.listName || "—"} · <span className="font-mono">{task.taskId}</span></p>
-                              </td>
-                              <td className="py-3 pr-3 text-slate-600">{task.clientName}</td>
-                              <td className="py-3 pr-3"><StatusBadge status={task.status} /></td>
-                              <td className="max-w-[180px] truncate py-3 pr-3 text-slate-600" title={assigneeNames(task)}>{assigneeNames(task)}</td>
-                              <td className="whitespace-nowrap py-3 pr-3 text-slate-500">{formatShortDate(task.dateCreated)}</td>
-                              <td className="whitespace-nowrap py-3 pr-3 text-slate-500">{task.dueDate ? formatShortDate(task.dueDate) : "Sem data"}</td>
-                              <td className="whitespace-nowrap py-3 pr-3 text-slate-500">{formatShortDate(task.updatedAt)}</td>
-                              <td className="py-3"><SignalBadge task={task} /></td>
-                            </tr>
-                          ))}
+                          {pageRows.flatMap((view) => {
+                            const task = view.row;
+                            const children = task.children || [];
+                            const expanded = children.length > 0 && isExpanded(view);
+                            const open = (item: RoutineTask) => setSelectedTaskId(item.taskId);
+                            const rowProps = (item: RoutineTask) => ({
+                              tabIndex: 0,
+                              onClick: () => open(item),
+                              onKeyDown: (event: React.KeyboardEvent) => {
+                                if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(item); }
+                              },
+                            });
+                            const parentRow = (
+                              <tr
+                                key={task.taskId}
+                                aria-label={`Abrir detalhe da tarefa ${task.name}`}
+                                {...rowProps(task)}
+                                className={cn("cursor-pointer hover:bg-slate-50 focus-visible:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring", selectedTaskId === task.taskId && "bg-blue-50/60")}
+                              >
+                                <td className="max-w-[300px] py-3 pr-3">
+                                  <p className="truncate font-semibold text-slate-900" title={task.name}>{task.name}</p>
+                                  <p className="truncate text-xs text-slate-400">{task.listName || "—"} · <span className="font-mono">{task.taskId}</span></p>
+                                  {children.length > 0 && (
+                                    <button
+                                      type="button"
+                                      aria-expanded={expanded}
+                                      onClick={(event) => { event.stopPropagation(); toggleExpanded(view); }}
+                                      onKeyDown={(event) => event.stopPropagation()}
+                                      className="mt-1 inline-flex items-center gap-1 rounded px-1 py-0.5 text-xs font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                    >
+                                      {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                                      {children.length} {children.length === 1 ? "subtarefa" : "subtarefas"}
+                                    </button>
+                                  )}
+                                </td>
+                                <td className="py-3 pr-3 text-slate-600">{task.clientName}</td>
+                                <td className="py-3 pr-3"><StatusBadge status={task.status} /></td>
+                                <td className="max-w-[180px] truncate py-3 pr-3 text-slate-600" title={assigneeNames(task)}>{assigneeNames(task)}</td>
+                                <td className="whitespace-nowrap py-3 pr-3 text-slate-500">{formatShortDate(task.dateCreated)}</td>
+                                <td className="whitespace-nowrap py-3 pr-3 text-slate-500">{task.dueDate ? formatShortDate(task.dueDate) : "Sem data"}</td>
+                                <td className="whitespace-nowrap py-3 pr-3 text-slate-500">{formatShortDate(task.updatedAt)}</td>
+                                <td className="py-3"><SignalBadge task={task} emptyLabel={searching ? "sem sinal" : "—"} /></td>
+                              </tr>
+                            );
+                            if (!expanded) return [parentRow];
+                            return [parentRow, ...children.map((child) => {
+                              const highlighted = view.highlighted.has(child.taskId);
+                              return (
+                                <tr
+                                  key={child.taskId}
+                                  aria-label={`Abrir detalhe da subtarefa ${child.name}`}
+                                  {...rowProps(child)}
+                                  className={cn("cursor-pointer bg-slate-50/60 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring", selectedTaskId === child.taskId && "bg-blue-50/60", highlighted && "bg-amber-50/50")}
+                                >
+                                  <td className="max-w-[300px] py-2.5 pl-6 pr-3">
+                                    <p className="flex items-center gap-2 truncate font-medium text-slate-800" title={child.name}>
+                                      <span className="text-slate-300">└</span>
+                                      <span className="truncate">{child.name}</span>
+                                      {highlighted && <ToneBadge tone="warning" className="px-1.5 py-0 text-[10px]">{searching ? "encontrada" : "no filtro"}</ToneBadge>}
+                                    </p>
+                                    <p className="truncate pl-5 text-xs text-slate-400">Subtarefa · <span className="font-mono">{child.taskId}</span></p>
+                                  </td>
+                                  <td className="py-2.5 pr-3 text-slate-500">{child.clientName}</td>
+                                  <td className="py-2.5 pr-3"><StatusBadge status={child.status} /></td>
+                                  <td className="max-w-[180px] truncate py-2.5 pr-3 text-slate-600" title={assigneeNames(child)}>{assigneeNames(child)}</td>
+                                  <td className="whitespace-nowrap py-2.5 pr-3 text-slate-500">{formatShortDate(child.dateCreated)}</td>
+                                  <td className="whitespace-nowrap py-2.5 pr-3 text-slate-500">{child.dueDate ? formatShortDate(child.dueDate) : "Sem data"}</td>
+                                  <td className="whitespace-nowrap py-2.5 pr-3 text-slate-500">{formatShortDate(child.updatedAt)}</td>
+                                  <td className="py-2.5"><SignalBadge task={child} emptyLabel={searching ? "sem sinal" : "—"} /></td>
+                                </tr>
+                              );
+                            })];
+                          })}
                         </tbody>
                       </table>
                     </div>
@@ -788,10 +875,26 @@ function InternalTasksDashboard() {
                       </div>
                     )}
                   </>
-                ) : <div className="py-12 text-center text-sm text-slate-400">Nenhuma tarefa neste filtro.</div>}
+                ) : <div className="py-12 text-center text-sm text-slate-400">{searching ? "Nenhuma tarefa aberta encontrada com esse nome ou ID." : "Nenhuma tarefa neste filtro."}</div>}
               </CardContent>
             </Card>
             <TaskDetailDrawer task={selectedTask} onClose={() => setSelectedTaskId(null)} clickUpEvents={clickUpEvents} />
+            <Dialog open={helpOpen} onOpenChange={setHelpOpen}>
+              <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
+                <DialogHeader>
+                  <DialogTitle>Filtros da rotina do dia</DialogTitle>
+                  <DialogDescription>Datas no horário de Brasília; dia útil = segunda a sexta. Aberta = status diferente de Concluído. A contagem é por item: tarefa e cada subtarefa contam separado.</DialogDescription>
+                </DialogHeader>
+                <dl className="divide-y divide-slate-100 text-sm">
+                  {[...FILTER_OPTIONS.map((option) => [option.label, option.rule]), ["Clientes sem entrega", CLIENTS_WITHOUT_DELIVERY_RULE]].map(([label, rule]) => (
+                    <div key={label} className="py-2.5">
+                      <dt className="font-semibold text-slate-900">{label}</dt>
+                      <dd className="mt-0.5 text-slate-500">{rule}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </DialogContent>
+            </Dialog>
           </div>
 
           <div className="grid gap-5 xl:grid-cols-2">
