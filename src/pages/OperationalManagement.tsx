@@ -485,7 +485,7 @@ function CapacityDashboardView() {
 
 interface SettingsResponse {
   configured: boolean;
-  types: Array<{ optionId: string; name: string; minutes: number | null; role: string | null; updatedByName: string | null; updatedAt: string | null; volumeMonth: number }>;
+  types: Array<{ optionId: string; name: string; minutes: number | null; role: string | null; updatedByName: string | null; updatedAt: string | null; volumeMonth: number; openNow?: number }>;
   members: Array<{ memberId: string; name: string; email: string | null; active: boolean; role: string | null; weeklyHours: number; deliveryPct: number }>;
   fixed: Array<{ id: string; name: string; role: string; minutesPerClientWeek: number }>;
   roles: string[];
@@ -584,7 +584,7 @@ function CapacitySettingsView() {
           <div className="overflow-x-auto">
             <table className="w-full min-w-[820px] text-left text-sm">
               <thead className="border-b text-xs uppercase tracking-wide text-slate-400">
-                <tr><th className="pb-3 pr-3">Tipo de entrega</th><th className="pb-3 pr-3">Tempo médio</th><th className="pb-3 pr-3">Função que faz</th><th className="pb-3 pr-3 text-right">Volume no mês</th><th className="pb-3">Alterado por</th></tr>
+                <tr><th className="pb-3 pr-3">Tipo de entrega</th><th className="pb-3 pr-3">Tempo médio</th><th className="pb-3 pr-3">Função que faz</th><th className="pb-3 pr-3 text-right">Volume no mês</th><th className="pb-3 pr-3 text-right">Em aberto</th><th className="pb-3">Alterado por</th></tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {types.map((type, index) => (
@@ -608,13 +608,14 @@ function CapacitySettingsView() {
                       </select>
                     </td>
                     <td className="py-3 pr-3 text-right text-slate-600">{type.volumeMonth.toLocaleString("pt-BR")}</td>
+                    <td className="py-3 pr-3 text-right text-slate-600">{(type.openNow ?? 0).toLocaleString("pt-BR")}</td>
                     <td className="py-3 text-xs text-slate-500">{type.updatedByName ? `${type.updatedByName}, ${formatDateTime(type.updatedAt ? new Date(type.updatedAt).getTime() : null)}` : "—"}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          <p className="mt-3 text-xs text-slate-500">Volume no mês = itens criados nos últimos 30 dias (subtarefas com tipo contam no lugar do pai).</p>
+          <p className="mt-3 text-xs text-slate-500">Volume no mês = ocorrências dos últimos 30 dias: tarefas criadas e cada repetição das recorrentes (subtarefas com tipo contam no lugar do pai). Em aberto = itens abertos hoje.</p>
         </CardContent>
       </Card>
 

@@ -7,7 +7,7 @@ import axios from "axios";
 import { supabase } from "../config/supabase";
 import { redis } from "../config/redis";
 import { QUEUE_NAMESPACE } from "../queues/queueNames";
-import { KNOWN_DELIVERY_OPTIONS, deliveryTypeFieldId } from "../config/clickupDeliveryType";
+import { deliveryTypeFieldId } from "../config/clickupDeliveryType";
 import { deliveryOptionFromTaskData, isMissingTableError } from "./capacityRules";
 import { ClickUpService } from "./clickupService";
 import { OperationalControlService, TaskRow } from "./operationalControlService";
@@ -18,8 +18,12 @@ import {
     CapacityTask,
     FixedActivity,
     TypeConfig,
+    CountableItem,
+    LiveDeliveryOption,
     LoadPeriod,
     countableItems,
+    burstDays,
+    occurrencesInWindow,
     monthlyCapacity,
     resolvePeriod,
     resolveDeliveryType,
@@ -27,17 +31,19 @@ import {
 } from "./capacityRules";
 
 export const DEFAULT_ROLES = ["Operador de contas", "Criação e pesquisa", "Ads", "Liderança e suporte", "Comercial"];
-const OPTIONS_CACHE_KEY = `${QUEUE_NAMESPACE}:ops-capacity:delivery-options`;
-const OPTIONS_CACHE_TTL = 6 * 60 * 60;
+const OPTIONS_CACHE_KEY = `${QUEUE_NAMESPACE}:ops-capacity:delivery-options:v2`;
+const OPTIONS_LAST_KNOWN_KEY = `${QUEUE_NAMESPACE}:ops-capacity:delivery-options:last-known`;
+const OPTIONS_CACHE_TTL = 10 * 60; // cache curto: opções novas aparecem em até 10 min
+const OPTIONS_LAST_KNOWN_TTL = 30 * 24 * 60 * 60;
 const DETAIL_COLUMNS = "task_id, list_id, list_name, name, status, status_type, date_created, date_done, due_date, assignee_ids, is_market_research, task_data";
 
-export interface DeliveryOption { id: string; name: string; color: string | null }
+export interface DeliveryOption { id: string; name: string; color: string | null; orderindex: number | null }
 
 export class CapacityTablesMissingError extends Error {
     constructor() { super("As tabelas da Gestão operacional ainda não foram criadas neste banco."); }
 }
 
-function toCapacityTask(row: TaskRow, ownerByList: Map<string, { ownerId: string; listName?: string }>): CapacityTask {
+function toCapacityTask(row: TaskRow, ownerByList: Map<string, { ownerId: string; listName?: string }>, options: LiveDeliveryOption[]): CapacityTask {
     const client = ownerByList.get(String(row.list_id));
     return {
         taskId: String(row.task_id),
@@ -46,7 +52,7 @@ function toCapacityTask(row: TaskRow, ownerByList: Map<string, { ownerId: string
         listName: String(client?.listName || row.list_name || row.task_data?.list?.name || ""),
         tags: (row.task_data?.tags || []).map((tag: any) => String(tag?.name || "")),
         isMarketResearch: row.is_market_research === true,
-        deliveryOptionId: deliveryOptionFromTaskData(row.task_data),
+        deliveryOptionId: deliveryOptionFromTaskData(row.task_data, options),
         assigneeIds: (row.assignee_ids || []).map(String),
         dueDate: row.due_date || null,
         dateCreated: row.date_created || null,
@@ -64,11 +70,14 @@ interface CapacityConfig {
 }
 
 export class OperationalCapacityService {
+    /**
+     * Opções VIVAS do campo "Tipo de entrega" (id, nome, orderindex) lidas do
+     * ClickUp com cache curto. Se o ClickUp falhar, usa a última lista boa
+     * (Redis, 30 dias); sem nenhuma, devolve vazio (nunca uma lista fixa).
+     */
     static async deliveryOptions(listId: string | null): Promise<DeliveryOption[]> {
-        try {
-            const cached = await redis.get(OPTIONS_CACHE_KEY).catch(() => null);
-            if (cached) return JSON.parse(cached);
-        } catch { /* cache indisponível */ }
+        const cached = await redis.get(OPTIONS_CACHE_KEY).catch(() => null);
+        if (cached) return JSON.parse(cached);
         try {
             if (!listId) throw new Error("sem lista");
             const key = process.env.CHAVE_CLICKUP?.replace(/['"\r\n]+/g, "").trim() || "";
@@ -76,14 +85,80 @@ export class OperationalCapacityService {
             const field = (response.data?.fields || []).find((item: any) => String(item?.id) === deliveryTypeFieldId());
             const options: DeliveryOption[] = (field?.type_config?.options || [])
                 .sort((a: any, b: any) => Number(a.orderindex) - Number(b.orderindex))
-                .map((option: any) => ({ id: String(option.id), name: String(option.name || option.label || ""), color: option.color || null }));
+                .map((option: any) => ({
+                    id: String(option.id), name: String(option.name || option.label || ""), color: option.color || null,
+                    orderindex: Number.isFinite(Number(option.orderindex)) ? Number(option.orderindex) : null,
+                }));
             if (!options.length) throw new Error("campo sem opções");
             await redis.set(OPTIONS_CACHE_KEY, JSON.stringify(options), "EX", OPTIONS_CACHE_TTL).catch(() => undefined);
+            await redis.set(OPTIONS_LAST_KNOWN_KEY, JSON.stringify(options), "EX", OPTIONS_LAST_KNOWN_TTL).catch(() => undefined);
             return options;
         } catch (error: any) {
-            console.warn(`[OperationalCapacity] Opções do "Tipo de entrega" indisponíveis no ClickUp (${error?.response?.status ? `HTTP ${error.response.status}` : error?.message}); usando o catálogo conhecido.`);
-            return KNOWN_DELIVERY_OPTIONS;
+            const lastKnown = await redis.get(OPTIONS_LAST_KNOWN_KEY).catch(() => null);
+            console.warn(`[OperationalCapacity] Opções do "Tipo de entrega" indisponíveis no ClickUp (${error?.response?.status ? `HTTP ${error.response.status}` : error?.message}); ${lastKnown ? "usando a última lista lida" : "sem lista de opções"}.`);
+            return lastKnown ? JSON.parse(lastKnown) : [];
         }
+    }
+
+    /**
+     * Itens do mês com peso (ocorrências nos últimos 30 dias): tarefas criadas
+     * na janela + tarefas recorrentes (rajadas de status no webhook), com a
+     * mesma regra sem dobra pai/subtarefa.
+     */
+    static async monthItems(listIds: string[], clientByList: Map<string, any>, options: LiveDeliveryOption[], now: number): Promise<CountableItem[]> {
+        if (!listIds.length) return [];
+        const windowStart = now - 30 * 86_400_000;
+        const createdParents = await OperationalControlService.readTasksInLists(listIds, DETAIL_COLUMNS, (query) => query.gte("date_created", windowStart));
+        // Histórico de status (60 dias) para reconhecer recorrentes e contar ocorrências.
+        const statusEvents = await this.readStatusEvents(now - 60 * 86_400_000);
+        // Candidatas a recorrente: rajadas em 3+ dias (a regra completa, com "aberta", vem depois).
+        const recurringIds = [...statusEvents.entries()].filter(([, times]) => burstDays(times).length >= 3).map(([taskId]) => taskId);
+        const knownIds = new Set(createdParents.map((row) => String(row.task_id)));
+        const recurringRows = (await this.readTasksByIds(recurringIds.filter((id) => !knownIds.has(id))))
+            .filter((row) => !row.parent_id && clientByList.has(String(row.list_id)));
+        const parents = [...createdParents, ...recurringRows];
+        const children = await this.readChildren(parents.filter((task) => !isRobotParent(task)).map((task) => String(task.task_id)), false);
+        const byParent = new Map<string, CapacityTask[]>();
+        for (const child of children) byParent.set(String(child.parent_id), [...(byParent.get(String(child.parent_id)) || []), toCapacityTask(child, clientByList, options)]);
+        const weightByRoot = new Map(parents.map((row) => [String(row.task_id), occurrencesInWindow({
+            dateCreated: row.date_created || null,
+            dueDate: row.due_date || null,
+            open: isOpenTask(row),
+            statusEventTimes: statusEvents.get(String(row.task_id)) || [],
+            windowStart,
+            windowEnd: now,
+        }).weight]));
+        return countableItems(parents.map((row) => toCapacityTask(row, clientByList, options)), byParent)
+            .map((item) => ({ ...item, weight: weightByRoot.get(item.task.parentId || item.task.taskId) ?? 0 }))
+            .filter((item) => (item.weight || 0) > 0);
+    }
+
+    private static async readStatusEvents(since: number): Promise<Map<string, number[]>> {
+        const events = new Map<string, number[]>();
+        for (let from = 0; ; from += 1000) {
+            const { data, error } = await supabase.from("clickup_webhook_events").select("id, task_id, received_at")
+                .eq("event_type", "taskStatusUpdated").gte("received_at", new Date(since).toISOString())
+                .order("id").range(from, from + 999);
+            if (error) throw error;
+            for (const row of (data || []) as any[]) {
+                if (!row.task_id) continue;
+                const taskId = String(row.task_id);
+                events.set(taskId, [...(events.get(taskId) || []), Date.parse(String(row.received_at))]);
+            }
+            if ((data || []).length < 1000) break;
+        }
+        return events;
+    }
+
+    private static async readTasksByIds(taskIds: string[]): Promise<TaskRow[]> {
+        const rows: TaskRow[] = [];
+        for (let index = 0; index < taskIds.length; index += 150) {
+            const { data, error } = await supabase.from("clickup_tasks").select(`${DETAIL_COLUMNS}, parent_id`)
+                .in("task_id", taskIds.slice(index, index + 150)).is("deleted_at", null);
+            if (error) throw error;
+            rows.push(...((data || []) as unknown as TaskRow[]));
+        }
+        return rows;
     }
 
     static async loadConfig(options: DeliveryOption[]): Promise<CapacityConfig> {
@@ -105,6 +180,8 @@ export class OperationalCapacityService {
         const failed = results.find((result) => result.error);
         if (failed?.error) throw failed.error;
         const timeById = new Map((types.data || []).map((row: any) => [String(row.option_id), row]));
+        // Sem a lista viva do ClickUp (falha e sem cache), mostra os tipos já cadastrados.
+        if (!options.length) options = (types.data || []).map((row: any) => ({ id: String(row.option_id), name: String(row.option_name), color: null, orderindex: null }));
         const roles = (settings.data || []).find((row: any) => row.key === "roles")?.value;
         return {
             configured: true,
@@ -151,7 +228,7 @@ export class OperationalCapacityService {
 
     static async dashboard(periodInput: { period?: string; from?: string; to?: string } = {}, now = Date.now()) {
         const period = resolvePeriod(periodInput.period, now, { from: periodInput.from, to: periodInput.to });
-        const scope = `capacity:v3:${new Date(now).toISOString().slice(0, 13)}:${period.kind}:${period.fromKey}:${period.toKey}`;
+        const scope = `capacity:v4:${new Date(now).toISOString().slice(0, 13)}:${period.kind}:${period.fromKey}:${period.toKey}`;
         return OperationalControlService.cached(scope, () => this.buildDashboard(now, period));
     }
 
@@ -168,17 +245,13 @@ export class OperationalCapacityService {
             return { ...base, needsSetup: true, people: [], roles: [], summary: null, week: null };
         }
 
-        const since = now - 30 * 86_400_000;
-        const [openParentsRaw, createdParentsRaw] = listIds.length ? await Promise.all([
+        const [openParentsRaw, createdItems] = listIds.length ? await Promise.all([
             OperationalControlService.readTasksInLists(listIds, DETAIL_COLUMNS, (query) => query.not("status", "ilike", "conclu_do")),
-            OperationalControlService.readTasksInLists(listIds, DETAIL_COLUMNS, (query) => query.gte("date_created", since)),
-        ]) : [[], []];
+            this.monthItems(listIds, directory.clientByList, options, now),
+        ]) : [[], [] as CountableItem[]];
         const openParents = openParentsRaw.filter((task) => isOpenTask(task));
-        const [openChildren, createdChildren] = await Promise.all([
-            this.readChildren(openParents.filter((task) => !isRobotParent(task)).map((task) => String(task.task_id)), true),
-            this.readChildren(createdParentsRaw.filter((task) => !isRobotParent(task)).map((task) => String(task.task_id)), false),
-        ]);
-        const toTask = (row: TaskRow) => toCapacityTask(row, directory.clientByList);
+        const openChildren = await this.readChildren(openParents.filter((task) => !isRobotParent(task)).map((task) => String(task.task_id)), true);
+        const toTask = (row: TaskRow) => toCapacityTask(row, directory.clientByList, options);
         const group = (rows: TaskRow[]) => {
             const map = new Map<string, TaskRow[]>();
             for (const row of rows) map.set(String(row.parent_id), [...(map.get(String(row.parent_id)) || []), row]);
@@ -188,11 +261,6 @@ export class OperationalCapacityService {
         const openItems = countableItems(
             openParents.map(toTask),
             new Map(openParents.map((parent) => [String(parent.task_id), visibleChildren(parent, openByParent.get(String(parent.task_id)) || []).map(toTask)])),
-        );
-        const createdByParent = group(createdChildren);
-        const createdItems = countableItems(
-            createdParentsRaw.map(toTask),
-            new Map(createdParentsRaw.filter((parent) => !isRobotParent(parent)).map((parent) => [String(parent.task_id), (createdByParent.get(String(parent.task_id)) || []).map(toTask)])),
         );
 
         const rowById = new Map([...openParents, ...openChildren].map((row) => [String(row.task_id), row]));
@@ -243,33 +311,41 @@ export class OperationalCapacityService {
         };
     }
 
-    /** Volume no mês por tipo (itens criados nos últimos 30 dias, mesma regra sem dobra). */
-    private static async monthlyVolume(listIds: string[], clientByList: Map<string, any>): Promise<Record<string, number>> {
-        if (!listIds.length) return {};
-        const since = Date.now() - 30 * 86_400_000;
-        const parents = await OperationalControlService.readTasksInLists(listIds, DETAIL_COLUMNS, (query) => query.gte("date_created", since));
-        const children = await this.readChildren(parents.filter((task) => !isRobotParent(task)).map((task) => String(task.task_id)), false);
-        const byParent = new Map<string, CapacityTask[]>();
-        for (const child of children) byParent.set(String(child.parent_id), [...(byParent.get(String(child.parent_id)) || []), toCapacityTask(child, clientByList)]);
+    /** Volume no mês (ocorrências nos últimos 30 dias) e itens em aberto por tipo. */
+    static async typeCounts(listIds: string[], clientByList: Map<string, any>, options: LiveDeliveryOption[], now = Date.now()) {
         const volume: Record<string, number> = {};
-        for (const { type } of countableItems(parents.map((row) => toCapacityTask(row, clientByList)), byParent)) {
-            volume[type.typeId] = (volume[type.typeId] || 0) + 1;
+        const open: Record<string, number> = {};
+        if (!listIds.length) return { volume, open };
+        for (const item of await this.monthItems(listIds, clientByList, options, now)) {
+            volume[item.type.typeId] = (volume[item.type.typeId] || 0) + (item.weight || 0);
         }
-        return volume;
+        const openParents = (await OperationalControlService.readTasksInLists(listIds, DETAIL_COLUMNS, (query) => query.not("status", "ilike", "conclu_do"))).filter((task) => isOpenTask(task));
+        const openChildren = await this.readChildren(openParents.filter((task) => !isRobotParent(task)).map((task) => String(task.task_id)), true);
+        const byParent = new Map<string, TaskRow[]>();
+        for (const child of openChildren) byParent.set(String(child.parent_id), [...(byParent.get(String(child.parent_id)) || []), child]);
+        const items = countableItems(
+            openParents.map((row) => toCapacityTask(row, clientByList, options)),
+            new Map(openParents.map((parent) => [String(parent.task_id), visibleChildren(parent, byParent.get(String(parent.task_id)) || []).map((row) => toCapacityTask(row, clientByList, options))])),
+        );
+        for (const item of items) open[item.type.typeId] = (open[item.type.typeId] || 0) + 1;
+        return { volume, open };
     }
 
     static async settings() {
         const directory = await OperationalControlService.activeClientDirectory();
         const listIds = [...directory.clientByList.keys()];
         const options = await this.deliveryOptions(listIds[0] || null);
-        const [config, volume, clickupMembers] = await Promise.all([
+        const [config, counts, clickupMembers] = await Promise.all([
             this.loadConfig(options),
-            this.monthlyVolume(listIds, directory.clientByList).catch(() => ({} as Record<string, number>)),
+            this.typeCounts(listIds, directory.clientByList, options).catch((error) => {
+                console.warn("[OperationalCapacity] Falha ao contar volume por tipo:", error?.message);
+                return { volume: {} as Record<string, number>, open: {} as Record<string, number> };
+            }),
             ClickUpService.getWorkspaceMembers().catch(() => []),
         ]);
         return {
             ...config,
-            types: config.types.map((type) => ({ ...type, volumeMonth: volume[type.optionId] || 0 })),
+            types: config.types.map((type) => ({ ...type, volumeMonth: counts.volume[type.optionId] || 0, openNow: counts.open[type.optionId] || 0 })),
             clickupMembers: clickupMembers.map((member) => ({ id: String(member.id), name: member.username, email: member.email })),
         };
     }

@@ -25,7 +25,7 @@
  *   por cliente novo). "Cabem mais N" = menor valor; gargalo = essa função.
  */
 import { DELIVERY_OPTION_IDS, deliveryTypeFieldId } from "../config/clickupDeliveryType";
-import { addDays, businessDaysInRange, normalizeText, saoPauloDateKey } from "./operationalRoutineRules";
+import { addDays, businessDaysInRange, calendarDaysBetween, normalizeText, saoPauloDateKey } from "./operationalRoutineRules";
 
 export interface CapacityTask {
     taskId: string;
@@ -76,7 +76,7 @@ export function splitAmongAssignees(minutes: number, assigneeIds: string[]): Rec
     return Object.fromEntries(assigneeIds.map((id) => [id, share]));
 }
 
-export interface CountableItem { task: CapacityTask; type: ResolvedType }
+export interface CountableItem { task: CapacityTask; type: ResolvedType; weight?: number }
 
 /**
  * Evita contar em dobro: se o pai tem subtarefa com tipo (campo ou convenção),
@@ -94,12 +94,13 @@ export function countableItems(parents: CapacityTask[], childrenByParent: Map<st
 }
 
 /** Fim da semana corrente (domingo 23:59:59.999, São Paulo, UTC-3). */
+/** Semana do ClickUp: domingo a sábado (fuso de São Paulo). */
 export function endOfWeekSaoPaulo(now: number): { fromKey: string; toKey: string; endTimestamp: number } {
     const today = saoPauloDateKey(now);
     const weekday = new Date(`${today}T12:00:00Z`).getUTCDay(); // 0 = domingo
-    const monday = addDays(today, weekday === 0 ? -6 : 1 - weekday);
-    const sunday = addDays(monday, 6);
-    return { fromKey: monday, toKey: sunday, endTimestamp: Date.parse(`${sunday}T23:59:59.999-03:00`) };
+    const sunday = addDays(today, -weekday);
+    const saturday = addDays(sunday, 6);
+    return { fromKey: sunday, toKey: saturday, endTimestamp: Date.parse(`${saturday}T23:59:59.999-03:00`) };
 }
 
 /** Semanas do mês = dias úteis do mês (seg–sex, sem feriados) ÷ 5. Ex.: nov/2026 = 21 ÷ 5 = 4,2. */
@@ -110,8 +111,8 @@ const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * Janela do período (fuso de São Paulo):
- * - this_week (padrão): segunda a domingo da semana atual + itens atrasados;
- * - next_week: segunda a domingo da semana seguinte;
+ * - this_week (padrão): domingo a sábado da semana atual (igual ao ClickUp) + atrasados;
+ * - next_week: domingo a sábado da semana seguinte;
  * - last_7_days: hoje e os 6 dias anteriores;
  * - custom: datas escolhidas (até 366 dias).
  * Só "Esta semana" soma os atrasados.
@@ -278,11 +279,12 @@ export function monthlyCapacity(input: {
     const weeks = weeksInMonth(input.now);
     const typeById = new Map(input.types.map((type) => [type.optionId, type]));
     const committedByRole = new Map<string, number>();
-    for (const { type } of input.createdItems) {
-        const config = typeById.get(type.typeId);
-        const minutes = config ? minutesForType(type.typeId, { [type.typeId]: config.minutes }) : null;
+    for (const item of input.createdItems) {
+        const config = typeById.get(item.type.typeId);
+        const minutes = config ? minutesForType(item.type.typeId, { [item.type.typeId]: config.minutes }) : null;
         if (!config?.role || minutes === null) continue;
-        committedByRole.set(config.role, (committedByRole.get(config.role) || 0) + minutes);
+        const weight = item.weight ?? 1; // ocorrências no mês (recorrentes podem valer mais de 1)
+        committedByRole.set(config.role, (committedByRole.get(config.role) || 0) + minutes * weight);
     }
     const roles = input.roles.map((role) => {
         const people = input.members.filter((member) => member.active && member.role === role);
@@ -304,13 +306,91 @@ export function isMissingTableError(error: any): boolean {
 }
 
 /** option_id do "Tipo de entrega" de uma tarefa (o read model guarda o orderindex). */
-export function deliveryOptionFromTaskData(taskData: any, fieldId = deliveryTypeFieldId()): string | null {
-    const field = (taskData?.custom_fields || []).find((item: any) => String(item?.id) === fieldId);
-    if (!field || field.value === undefined || field.value === null || field.value === "") return null;
-    const options: any[] = field.type_config?.options || [];
+export interface LiveDeliveryOption { id: string; name: string; orderindex: number | null }
+
+/**
+ * option_id do "Tipo de entrega" de uma tarefa. O read model antigo guarda o
+ * campo compactado ({ name, value }), sem id nem type_config, com o valor como
+ * orderindex. Ordem: option_id já persistido → valor que já é option_id →
+ * orderindex mapeado pela lista VIVA de opções do campo (nunca lista fixa).
+ */
+export function deliveryOptionFromTaskData(taskData: any, options: LiveDeliveryOption[] = [], fieldId = deliveryTypeFieldId()): string | null {
+    const fields: any[] = taskData?.custom_fields || [];
+    const field = fields.find((item) => String(item?.id || "") === fieldId)
+        || fields.find((item) => !item?.id && normalizeText(item?.name) === "tipo de entrega");
+    if (!field) return null;
+    if (field.option_id) return String(field.option_id);
     const value = field.value;
-    const match = options.find((option) => String(option?.id) === String(value))
-        || options.find((option) => Number(option?.orderindex) === Number(value));
-    return match?.id ? String(match.id) : (typeof value === "string" && value.length > 8 ? value : null);
+    if (value === undefined || value === null || value === "") return null;
+    const embedded: any[] = field.type_config?.options || [];
+    const byId = [...options, ...embedded].find((option) => String(option?.id) === String(value));
+    if (byId) return String(byId.id);
+    if (Number.isFinite(Number(value))) {
+        const index = Number(value);
+        const match = embedded.find((option) => Number(option?.orderindex) === index)
+            || options.find((option) => option.orderindex !== null && Number(option.orderindex) === index);
+        if (match?.id) return String(match.id);
+    }
+    return typeof value === "string" && value.length > 8 ? value : null;
 }
 
+
+/**
+ * Tarefas recorrentes (ClickUp "reabrir a mesma tarefa"): a cada ciclo o
+ * ClickUp conclui e reabre a tarefa em seguida, o que chega pelo webhook como
+ * 2+ taskStatusUpdated em poucos segundos ("rajada"; eventos a até 60 s).
+ * Para não confundir com automações de status (ex.: anúncio que muda de etapa
+ * quando a subtarefa fecha), só é recorrente a tarefa ABERTA com rajadas em 3
+ * ou mais dias diferentes, espaçados de pelo menos 5 dias, no histórico de 60
+ * dias. Cada dia com rajada dentro da janela = 1 ocorrência.
+ * Limitação: depende do webhook (histórico desde 09/09/2026); recorrência
+ * mensal (menos de 3 ciclos em 60 dias) não é reconhecida; recorrência que
+ * cria uma tarefa NOVA a cada ciclo já conta pela data de criação.
+ */
+export const RECURRENCE_BURST_GAP_MS = 60_000;
+export const RECURRENCE_MIN_CYCLES = 3;
+export const RECURRENCE_MIN_SPACING_DAYS = 5;
+
+export function recurrenceBursts(statusEventTimes: number[]): number[] {
+    const times = [...statusEventTimes].filter(Number.isFinite).sort((a, b) => a - b);
+    const bursts: number[] = [];
+    let start = 0;
+    for (let index = 1; index <= times.length; index += 1) {
+        if (index === times.length || times[index] - times[index - 1] > RECURRENCE_BURST_GAP_MS) {
+            if (index - start >= 2) bursts.push(times[start]);
+            start = index;
+        }
+    }
+    return bursts;
+}
+
+/** Dias (SP) com rajada de status. */
+export function burstDays(statusEventTimes: number[]): string[] {
+    return [...new Set(recurrenceBursts(statusEventTimes).map((time) => saoPauloDateKey(time)))].sort();
+}
+
+export function isRecurringPattern(statusEventTimes: number[], open: boolean): boolean {
+    if (!open) return false;
+    const spaced: string[] = [];
+    for (const day of burstDays(statusEventTimes)) {
+        if (!spaced.length || calendarDaysBetween(spaced[spaced.length - 1], day) >= RECURRENCE_MIN_SPACING_DAYS) spaced.push(day);
+    }
+    return spaced.length >= RECURRENCE_MIN_CYCLES;
+}
+
+/**
+ * Peso de uma tarefa (raiz) no mês: recorrente = dias com rajada dentro da
+ * janela + 1 se o ciclo atual aberto venceu dentro da janela; não recorrente =
+ * 1 se foi criada na janela.
+ */
+export function occurrencesInWindow(input: { dateCreated: number | null; dueDate: number | null; open: boolean; statusEventTimes: number[]; windowStart: number; windowEnd: number }): { weight: number; recurring: boolean } {
+    if (isRecurringPattern(input.statusEventTimes, input.open)) {
+        const fromKey = saoPauloDateKey(input.windowStart);
+        const toKey = saoPauloDateKey(input.windowEnd);
+        const inWindow = burstDays(input.statusEventTimes).filter((day) => day >= fromKey && day <= toKey).length;
+        const currentDue = input.dueDate && input.dueDate >= input.windowStart && input.dueDate <= input.windowEnd ? 1 : 0;
+        return { weight: inWindow + currentDue, recurring: true };
+    }
+    const created = Number(input.dateCreated) >= input.windowStart && Number(input.dateCreated) <= input.windowEnd ? 1 : 0;
+    return { weight: created, recurring: false };
+}

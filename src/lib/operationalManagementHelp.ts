@@ -15,8 +15,8 @@ export const DASHBOARD_HELP: HelpSection[] = [
   {
     title: "Período",
     items: [
-      "Esta semana (padrão): de segunda a domingo da semana atual, somando também os itens atrasados.",
-      "Próxima semana: de segunda a domingo da semana seguinte. Atrasados não entram.",
+      "Esta semana (padrão): de domingo a sábado da semana atual (igual ao ClickUp), somando também os itens atrasados.",
+      "Próxima semana: de domingo a sábado da semana seguinte. Atrasados não entram.",
       "Últimos 7 dias: hoje e os 6 dias anteriores, pelos itens com vencimento nesse intervalo (olhar para trás). Atrasados não entram.",
       "Personalizado: as datas que você escolher. Atrasados não entram.",
       "Horas disponíveis no período = horas na semana ÷ 5 × dias úteis (segunda a sexta) do período × % para entrega. Uma semana cheia dá as horas semanais.",
@@ -26,6 +26,7 @@ export const DASHBOARD_HELP: HelpSection[] = [
   {
     title: "Como a carga de cada pessoa é calculada",
     items: [
+      "Na carga do período, a tarefa recorrente conta pelo vencimento atual, como as demais.",
       "1) O painel descobre o tipo da tarefa: primeiro o campo \"Tipo de entrega\" do ClickUp; se estiver vazio, pelas regras do time (lista Demanda Anúncio = Criação de anúncio; subtarefa com \"imagem\" no nome = Gerar imagem; tag pesquisa de mercado; [Conversão]; [ROBÔ] = Correção do robô; [PUBLICIDADE]); se nada servir, Outro.",
       "2) Usa o tempo médio cadastrado para o tipo em Configurações.",
       "3) Com mais de um responsável, o tempo é dividido igualmente entre eles.",
@@ -40,7 +41,7 @@ export const DASHBOARD_HELP: HelpSection[] = [
     title: "Tabela \"Quantos clientes cabem, por função\" (mensal)",
     items: [
       "Disponível: horas de entrega das pessoas da função × semanas do mês (semanas = dias úteis do mês ÷ 5; novembro/2026 = 21 ÷ 5 = 4,2).",
-      "Comprometido: horas dos itens criados nos últimos 30 dias (inclusive concluídos), pelo tempo do tipo e pela função que faz o tipo, mais o trabalho fixo do mês.",
+      "Comprometido: horas das ocorrências dos últimos 30 dias (tarefas criadas no período, inclusive concluídas, e cada repetição de tarefa recorrente), pelo tempo do tipo e pela função que faz o tipo, mais o trabalho fixo do mês.",
       "Folga: disponível − comprometido.",
       "Por cliente novo: comprometido ÷ número de clientes ativos (quanto um cliente médio pesa).",
       "Cabem: folga ÷ por cliente novo, arredondado para baixo.",
@@ -48,7 +49,11 @@ export const DASHBOARD_HELP: HelpSection[] = [
   },
   {
     title: "Volume no mês (Configurações)",
-    items: ["Quantos itens de cada tipo foram criados nos últimos 30 dias (subtarefas com tipo contam no lugar do pai). Ajuda a ver quais tempos mais pesam na conta."],
+    items: [
+      "Quantas ocorrências de cada tipo houve nos últimos 30 dias: tarefas criadas no período e, nas recorrentes, cada vez que repetiram (subtarefas com tipo contam no lugar do pai). Ajuda a ver quais tempos mais pesam na conta.",
+      "Recorrente: o painel reconhece pela repetição registrada no ClickUp (a tarefa é concluída e reaberta sozinha). Esse histórico existe desde 09/09/2026.",
+      "Em aberto: itens abertos hoje de cada tipo (mesma regra da carga).",
+    ],
   },
   {
     title: "Blocos de baixo",

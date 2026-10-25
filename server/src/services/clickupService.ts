@@ -160,10 +160,17 @@ export class ClickUpService {
                 username: assignee.username,
                 email: assignee.email,
             })),
-            custom_fields: (task.custom_fields || []).map((field: any) => ({
-                name: field.name,
-                value: field.value,
-            })),
+            custom_fields: (task.custom_fields || []).map((field: any) => {
+                const compact: any = { id: field.id, name: field.name, value: field.value };
+                // Lista suspensa: o valor vem como orderindex; guarda também o option_id
+                // resolvido pelas opções vivas do próprio campo (não depende de lista fixa).
+                if (field.type === "drop_down" && field.value !== undefined && field.value !== null && field.value !== "") {
+                    const option = (field.type_config?.options || []).find((item: any) =>
+                        String(item?.id) === String(field.value) || Number(item?.orderindex) === Number(field.value));
+                    if (option?.id) compact.option_id = String(option.id);
+                }
+                return compact;
+            }),
             list: task.list ? {
                 id: task.list.id,
                 name: task.list.name,

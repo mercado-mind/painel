@@ -24,7 +24,7 @@ const ROBOT = "d71bc76f-39b8-4b51-8b19-46a4f441910b";
 const RESEARCH = "0efc20be-43be-4640-b855-13560086e7ce";
 const OTHER = "becc348a-71f1-4c80-be61-01b6d3c4c8bf";
 const PROMO = "eb7d23c7-3684-4c4c-87cf-f686ff4d6d9f";
-// Quarta 28/10/2026 10h em São Paulo; semana vai até domingo 01/11.
+// Quarta 28/10/2026 10h em São Paulo; semana (domingo a sábado) vai de 25/10 a 31/10.
 const NOW = Date.UTC(2026, 9, 28, 13, 0);
 const day = (d: number, m = 10) => Date.UTC(2026, m - 1, d, 15, 0);
 
@@ -103,7 +103,8 @@ test("tipo sem tempo e item sem prazo ficam fora da conta, com motivo separado",
     assert.deepEqual(outItems.map((item) => [item.taskId, item.reason]), [["promo", "typeWithoutTime"], ["sem-prazo", "noDueDate"], ["sem-dono", "unassigned"]]);
     const vitor = load.people.find((person) => person.memberId === "vitor")!;
     assert.equal(vitor.lines.find((line) => line.typeId === AD)!.tasks, 2); // ok + atrasada; a de 03/11 fica fora da semana
-    assert.equal(load.week.toKey, "2026-11-01");
+    assert.equal(load.week.fromKey, "2026-10-25");
+    assert.equal(load.week.toKey, "2026-10-31");
 });
 
 test("carga inclui trabalho fixo rateado e % sobre horas de entrega", () => {
@@ -131,7 +132,8 @@ test("mês por função: cabem = piso(folga ÷ por cliente novo); gargalo = meno
     assert.equal(creative.committedHours, 24);
     assert.equal(result.bottleneck, [ops, creative].sort((a, b) => (a.fits as number) - (b.fits as number))[0].role);
     assert.equal(result.roles.find((role) => role.role === "Ads")!.fits, null); // sem pessoas
-    assert.equal(endOfWeekSaoPaulo(Date.UTC(2026, 10, 2, 3, 0)).fromKey, "2026-11-02"); // segunda 00h SP
+    assert.equal(endOfWeekSaoPaulo(Date.UTC(2026, 10, 2, 3, 0)).fromKey, "2026-11-01"); // segunda 02/11 → semana começa domingo 01/11
+    assert.equal(endOfWeekSaoPaulo(Date.UTC(2026, 10, 1, 3, 0)).fromKey, "2026-11-01"); // domingo 00h SP é o 1º dia
 });
 
 test("robô: subtarefas MLB não entram; tarefa [ROBÔ] entra como Correção do robô", () => {
@@ -224,9 +226,11 @@ const SUNDAY = Date.UTC(2026, 9, 25, 14, 0); // domingo 25/10/2026, 11h SP
 
 test("períodos: janelas no fuso de SP (inclusive domingo e virada de mês)", () => {
     const thisWeek = resolvePeriod("this_week", SUNDAY);
-    assert.deepEqual([thisWeek.fromKey, thisWeek.toKey, thisWeek.includeOverdue, thisWeek.businessDays], ["2026-10-19", "2026-10-25", true, 5]);
+    assert.deepEqual([thisWeek.fromKey, thisWeek.toKey, thisWeek.includeOverdue, thisWeek.businessDays], ["2026-10-25", "2026-10-31", true, 5]); // domingo a sábado
     const nextWeek = resolvePeriod("next_week", SUNDAY);
-    assert.deepEqual([nextWeek.fromKey, nextWeek.toKey, nextWeek.includeOverdue, nextWeek.businessDays], ["2026-10-26", "2026-11-01", false, 5]); // vira o mês
+    assert.deepEqual([nextWeek.fromKey, nextWeek.toKey, nextWeek.includeOverdue, nextWeek.businessDays], ["2026-11-01", "2026-11-07", false, 5]); // vira o mês
+    const saturday = resolvePeriod("this_week", Date.UTC(2026, 9, 31, 20, 0));
+    assert.deepEqual([saturday.fromKey, saturday.toKey], ["2026-10-25", "2026-10-31"]);
     const last7 = resolvePeriod("last_7_days", SUNDAY);
     assert.deepEqual([last7.fromKey, last7.toKey, last7.includeOverdue, last7.businessDays], ["2026-10-19", "2026-10-25", false, 5]);
     const midweek = resolvePeriod("last_7_days", Date.UTC(2026, 9, 28, 14));
@@ -254,8 +258,9 @@ test("atrasados só entram em 'Esta semana'; próxima semana pega o que vence l�
         const load = weeklyLoad({ items, types: TYPES, members: MEMBERS, fixed: [], clients: CLIENTS, now: SUNDAY, period: resolvePeriod(kind, SUNDAY, extra) });
         return load.people.find((person) => person.memberId === "gui")!.lines.reduce((total, line) => total + line.tasks, 0);
     };
-    assert.equal(guiTasks("this_week"), 2); // atrasada + hoje
-    assert.equal(guiTasks("next_week"), 20); // o caso do Guilherme
+    // Domingo 25/10: "Esta semana" (25–31/10) já inclui as 20 do Guilherme de 27/10 + hoje + atrasada.
+    assert.equal(guiTasks("this_week"), 22);
+    assert.equal(guiTasks("next_week"), 0);
     assert.equal(guiTasks("last_7_days"), 1); // só a de hoje (sem atrasados extras)
     assert.equal(guiTasks("custom", { from: "2026-10-01", to: "2026-10-31" }), 22);
     const fixed = [{ id: "f", name: "Fixo", role: "Operador de contas", minutesPerClientWeek: 10 }];
@@ -277,4 +282,59 @@ test("ajuda (?) do dashboard e das configurações cobre os pontos pedidos", asy
     assert.ok(page.includes('aria-label="Como ler este dashboard"'));
     assert.ok(page.includes('aria-label="O que significa cada campo"'));
     assert.ok(page.includes("não muda com o período"));
+});
+
+// Lista viva do campo (como o ClickUp devolve hoje).
+const LIVE = [
+    ["19ec5e42-984d-421c-aebc-d75621d3af1a", "Criação de anúncio"], ["0efc20be-43be-4640-b855-13560086e7ce", "Pesquisa de mercado"],
+    ["c745a39e-825e-492b-842b-61543e5284b0", "Conversão"], ["d71bc76f-39b8-4b51-8b19-46a4f441910b", "Correção do robô"],
+    ["cd1b1819-1163-43aa-9eae-727f8125a63d", "Publicidade"], ["4229d7f6-b729-4489-b347-88e79f05b5fe", "Precificação"],
+    ["eb7d23c7-3684-4c4c-87cf-f686ff4d6d9f", "Promoção"], ["becc348a-71f1-4c80-be61-01b6d3c4c8bf", "Outro"],
+    ["387c8c72-2af5-4b36-84b7-9723ea312f41", "Ajustes no anúncio"], ["43462913-c5a7-4fd5-a5ab-15fd880ddf55", "Gerar imagem"],
+    ["30d899ad-3365-42e8-a912-712fdb7be58a", "Relatorio Semanal"],
+].map(([id, name], orderindex) => ({ id, name, orderindex }));
+
+test("bug do Promoção: read model compactado ({name, value: orderindex}) resolve pela lista viva", () => {
+    // Forma real gravada no banco para "Facilitta E-Shop - Promoções" / "AJUSTE PROMO".
+    const compact = { custom_fields: [{ name: "Link de referência" }, { name: "Tipo de entrega", value: 6 }] };
+    assert.equal(deliveryOptionFromTaskData(compact), null); // sem a lista viva não dá para saber
+    assert.equal(deliveryOptionFromTaskData(compact, LIVE), PROMO);
+    assert.equal(deliveryOptionFromTaskData({ custom_fields: [{ name: "Tipo de entrega", value: 8 }] }, LIVE), "387c8c72-2af5-4b36-84b7-9723ea312f41"); // tipo novo
+    assert.equal(deliveryOptionFromTaskData({ custom_fields: [{ name: "Tipo de entrega", value: 0 }] }, LIVE), AD); // orderindex 0 não é "vazio"
+    // Formato novo do sync: id + option_id persistido.
+    assert.equal(deliveryOptionFromTaskData({ custom_fields: [{ id: "29cf8521-5f59-49e1-955e-a0d246e2022a", name: "Tipo de entrega", value: 6, option_id: PROMO }] }), PROMO);
+    assert.equal(deliveryOptionFromTaskData({ custom_fields: [{ name: "Tipo de entrega" }] }, LIVE), null);
+    const clickup = readFileSync(new URL("../src/services/clickupService.ts", import.meta.url), "utf8");
+    assert.ok(clickup.includes("if (option?.id) compact.option_id = String(option.id);"));
+    const service = readFileSync(new URL("../src/services/operationalCapacityService.ts", import.meta.url), "utf8");
+    assert.equal(service.includes("KNOWN_DELIVERY_OPTIONS"), false); // nunca lista fixa
+});
+
+import { isRecurringPattern, occurrencesInWindow, recurrenceBursts } from "../src/services/capacityRules";
+
+test("recorrentes: tarefa aberta com rajadas (concluída + reaberta) em 3+ dias espaçados; cada dia = 1 ocorrência", () => {
+    const at = (iso: string) => Date.parse(iso);
+    // Eventos reais de "Revisão semanal de central de promoção" (86aj1wnh3).
+    const events = ["2026-09-21T12:27:33Z", "2026-09-21T12:27:34Z", "2026-09-21T12:27:36Z", "2026-09-28T11:45:26Z", "2026-09-28T11:45:26.5Z",
+        "2026-10-05T17:11:09Z", "2026-10-05T17:11:10Z", "2026-10-14T16:29:57Z", "2026-10-14T16:29:58Z", "2026-10-20T12:39:57Z", "2026-10-20T12:39:57.9Z"].map(at);
+    assert.equal(recurrenceBursts(events).length, 5);
+    assert.equal(recurrenceBursts([at("2026-10-01T10:00:00Z"), at("2026-10-03T10:00:00Z")]).length, 0); // mudanças manuais isoladas
+    assert.equal(isRecurringPattern(events, true), true);
+    assert.equal(isRecurringPattern(events, false), false); // concluída de vez não é recorrente
+    // Anúncio com automação de status em 2 dias (falso positivo evitado).
+    const adBursts = [at("2026-10-10T10:00:00Z"), at("2026-10-10T10:00:01Z"), at("2026-10-12T10:00:00Z"), at("2026-10-12T10:00:01Z")];
+    assert.equal(isRecurringPattern(adBursts, true), false);
+    const window = { windowStart: at("2026-09-25T03:00:00Z"), windowEnd: at("2026-10-25T03:00:00Z") };
+    const recurring = occurrencesInWindow({ dateCreated: at("2026-06-15T12:00:00Z"), dueDate: at("2026-10-26T07:00:00Z"), open: true, statusEventTimes: events, ...window });
+    assert.deepEqual(recurring, { weight: 4, recurring: true }); // 28/09, 05/10, 14/10, 20/10 (criada em junho não importa)
+    const overdueCycle = occurrencesInWindow({ dateCreated: at("2026-06-15T12:00:00Z"), dueDate: at("2026-10-21T07:00:00Z"), open: true, statusEventTimes: events, ...window });
+    assert.equal(overdueCycle.weight, 5); // + o ciclo atual aberto que venceu na janela
+    assert.deepEqual(occurrencesInWindow({ dateCreated: at("2026-10-20T12:00:00Z"), dueDate: null, open: true, statusEventTimes: adBursts, ...window }), { weight: 1, recurring: false });
+    assert.deepEqual(occurrencesInWindow({ dateCreated: at("2026-08-20T12:00:00Z"), dueDate: null, open: true, statusEventTimes: [], ...window }), { weight: 0, recurring: false });
+});
+
+test("comprometido do mês multiplica pelo número de ocorrências", () => {
+    const weekly = { task: task("rec", { name: "Revisão semanal", deliveryOptionId: PROMO }), type: { typeId: AD, source: "campo" as const }, weight: 4 };
+    const result = monthlyCapacity({ roles: ["Operador de contas"], members: MEMBERS, createdItems: [weekly], types: TYPES, fixed: [], clients: CLIENTS, now: NOW });
+    assert.equal(result.roles[0].committedHours, 4 * 40 / 60);
 });
