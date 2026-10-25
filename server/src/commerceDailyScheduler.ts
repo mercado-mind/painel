@@ -2,11 +2,15 @@ import './config/env';
 import { Queue, Worker } from 'bullmq';
 import { redis, redisConnection } from './config/redis';
 import { dispatchCommerceDaily } from './commerceDailyDispatcher';
+import { runWeeklyItemSnapshot } from './weeklyItemSnapshot';
 import { COMMERCE_DAILY_SCHEDULER_QUEUE } from './queues/queueNames';
 import { nextCommerceSchedule, previousLocalDate } from './utils/commerceDaily';
 
 const schedulerQueue = new Queue(COMMERCE_DAILY_SCHEDULER_QUEUE, { connection: redisConnection });
 const schedulerId = 'commerce-daily-1027-sao-paulo-v1';
+// Fase 2 do relatório semanal: segunda e terça 02:30, antes das tarefas das 14h.
+const weeklySnapshotSchedulerId = 'weekly-item-snapshot-mon-tue-0230-sao-paulo-v1';
+const weeklySnapshotEnabled = process.env.WEEKLY_ITEM_SNAPSHOT_ENABLED === 'true';
 
 async function registerSchedule() {
     await schedulerQueue.upsertJobScheduler(
@@ -17,9 +21,25 @@ async function registerSchedule() {
         } },
     );
     console.log('[COMMERCE-SCHEDULER] Agenda diária registrada para 10:27 America/Sao_Paulo.');
+    if (!weeklySnapshotEnabled) {
+        await schedulerQueue.removeJobScheduler(weeklySnapshotSchedulerId);
+        return;
+    }
+    await schedulerQueue.upsertJobScheduler(
+        weeklySnapshotSchedulerId,
+        { pattern: '30 2 * * 1,2', tz: 'America/Sao_Paulo', startDate: new Date(Date.now() + 60_000) },
+        { name: 'weekly-item-snapshot', data: {}, opts: {
+            attempts: 3, backoff: { type: 'exponential', delay: 300_000 },
+        } },
+    );
+    console.log('[COMMERCE-SCHEDULER] Foto semanal por item registrada para seg/ter 02:30 America/Sao_Paulo.');
 }
 
 const worker = new Worker<{ metricDate?: string }>(COMMERCE_DAILY_SCHEDULER_QUEUE, async job => {
+    if (job.name === 'weekly-item-snapshot') {
+        if (await runWeeklyItemSnapshot()) throw new Error('Foto semanal por item incompleta (ver RESUMO).');
+        return;
+    }
     const metricDate = job.data.metricDate || previousLocalDate();
     if (!job.data.metricDate) await job.updateData({ metricDate });
     const count = await dispatchCommerceDaily(metricDate);
