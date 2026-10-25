@@ -192,7 +192,7 @@ test("comentário do webhook avisa a tela pelo canal clickup-events (sem texto d
     const commentBranch = source.slice(source.indexOf("if (COMMENT_EVENTS.has(job.event))"), source.indexOf('if (job.event === "taskDeleted")'));
     assert.ok(commentBranch.includes("this.broadcast(job.event, job.taskId, null)"));
     assert.ok(commentBranch.indexOf("handleWebhook") < commentBranch.indexOf("this.broadcast("));
-    const front = readFileSync(new URL("../../src/pages/OperationalControl.tsx", import.meta.url), "utf8");
+    const front = readFileSync(new URL("../../src/components/operational/OperationalQueue.tsx", import.meta.url), "utf8");
     assert.ok(front.includes('invalidateQueries({ queryKey: ["task-comments", taskId] })'));
     for (const file of ["../src/worker.ts", "../src/commerceDailyWorker.ts"]) {
         assert.ok(readFileSync(new URL(file, import.meta.url), "utf8").includes("scheduleCommentWebhookSetupOnBoot()"), file);

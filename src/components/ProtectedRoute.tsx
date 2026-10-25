@@ -5,9 +5,11 @@ import { Loader2 } from "lucide-react";
 interface ProtectedRouteProps {
   children: React.ReactNode;
   allowedRoles?: ("admin" | "funcionario" | "cliente" | "cliente_saas" | "aluno_white_label" | "cliente_white_label")[];
+  /** Só admin ativo (user_roles.role = admin e is_active = true); sem exceções. */
+  adminOnly?: boolean;
 }
 
-const ProtectedRoute = ({ children, allowedRoles }: ProtectedRouteProps) => {
+const ProtectedRoute = ({ children, allowedRoles, adminOnly }: ProtectedRouteProps) => {
   const { user, role, roleData, loading } = useAuth();
   const location = useLocation();
 
@@ -25,6 +27,11 @@ const ProtectedRoute = ({ children, allowedRoles }: ProtectedRouteProps) => {
   // Se não estiver logado, redireciona para a LP
   if (!user) {
     return <Navigate to="/" replace />;
+  }
+
+  // Guard só de admin (não é o de staff): qualquer outro role, sem role ou admin inativo é negado.
+  if (adminOnly && !(role === "admin" && roleData?.is_active !== false)) {
+    return <Navigate to="/anuncios" replace />;
   }
 
   const isMarketResearchOnly =

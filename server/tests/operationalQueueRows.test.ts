@@ -88,6 +88,6 @@ test("rotina: subtarefas lidas só dos pais não-robô; entregas e clientes cont
     assert.ok(service.includes("const itemCounts = countsByItem(rows);"));
     // "Clientes sem entrega" e cards de entregas continuam em tarefas-pai.
     assert.ok(service.includes("for (const task of completedRows)"));
-    const readTasksInLists = service.slice(service.indexOf("private static async readTasksInLists"), service.indexOf("private static async firstDueDateEventAt"));
+    const readTasksInLists = service.slice(service.indexOf("static async readTasksInLists"), service.indexOf("private static async firstDueDateEventAt"));
     assert.ok(readTasksInLists.includes('query = query.is("parent_id", null)'));
 });

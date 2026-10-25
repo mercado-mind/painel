@@ -41,7 +41,7 @@ interface DirectoryClient {
     listName?: string;
 }
 
-interface TaskRow {
+export interface TaskRow {
     task_id: string;
     name?: string | null;
     list_id: string;
@@ -100,7 +100,7 @@ export class OperationalControlService {
     private static readonly CACHE_VERSION_KEY = `${QUEUE_NAMESPACE}:operational-control:version`;
     private static readonly CACHE_TTL_SECONDS = 6 * 60 * 60;
 
-    private static async cached<T>(scope: string, loader: () => Promise<T>): Promise<T> {
+    static async cached<T>(scope: string, loader: () => Promise<T>): Promise<T> {
         let key: string | null = null;
         try {
             const version = await redis.get(this.CACHE_VERSION_KEY) || "0";
@@ -142,7 +142,7 @@ export class OperationalControlService {
         return rows;
     }
 
-    private static async activeClientDirectory() {
+    static async activeClientDirectory() {
         const [{ data: clients, error: clientsError }, { data: folders, error: foldersError }] = await Promise.all([
             supabase.from("ml_tokens").select("owner_id, client_name, list_id").not("list_id", "is", null),
             supabase.from("clickup_folders").select("folder_id, folder_data"),
@@ -366,7 +366,7 @@ export class OperationalControlService {
         return this.cached(scope, () => this.buildRoutine(filters, Date.now()));
     }
 
-    private static async readTasksInLists(
+    static async readTasksInLists(
         listIds: string[],
         columns: string,
         configure: (query: any) => any,
@@ -395,7 +395,7 @@ export class OperationalControlService {
     }
 
     /** Subtarefas abertas dos pais informados (robô já excluído por quem chama). */
-    private static async readOpenSubtasks(parentIds: string[], columns: string): Promise<TaskRow[]> {
+    static async readOpenSubtasks(parentIds: string[], columns: string): Promise<TaskRow[]> {
         const rows: TaskRow[] = [];
         for (let index = 0; index < parentIds.length; index += 150) {
             const chunk = parentIds.slice(index, index + 150);

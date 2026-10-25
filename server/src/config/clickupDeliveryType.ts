@@ -56,3 +56,26 @@ export function withoutDeliveryType<T extends Record<string, any>>(payload: T, e
     if (rest.length) copy.custom_fields = rest; else delete copy.custom_fields;
     return copy;
 }
+
+/**
+ * Catálogo conhecido das opções do "Tipo de entrega" (fallback quando a API do
+ * ClickUp não responde; a fonte normal é a leitura do campo com cache).
+ */
+export const KNOWN_DELIVERY_OPTIONS: Array<{ id: string; name: string; color: string | null }> = [
+    { id: DELIVERY_TYPE_DEFAULTS.options.adCreation, name: "Criação de anúncio", color: null },
+    { id: DELIVERY_TYPE_DEFAULTS.options.imageGeneration, name: "Gerar imagem", color: null },
+    { id: DELIVERY_TYPE_DEFAULTS.options.marketResearch, name: "Pesquisa de mercado", color: null },
+    { id: "c745a39e-825e-492b-842b-61543e5284b0", name: "Conversão", color: null },
+    { id: DELIVERY_TYPE_DEFAULTS.options.robotFix, name: "Correção do robô", color: null },
+    { id: "cd1b1819-1163-43aa-9eae-727f8125a63d", name: "Publicidade", color: null },
+    { id: "4229d7f6-b729-4489-b347-88e79f05b5fe", name: "Precificação", color: null },
+    { id: "eb7d23c7-3684-4c4c-87cf-f686ff4d6d9f", name: "Promoção", color: null },
+    { id: "becc348a-71f1-4c80-be61-01b6d3c4c8bf", name: "Outro", color: null },
+];
+
+export const DELIVERY_OPTION_IDS = {
+    ...DELIVERY_TYPE_DEFAULTS.options,
+    conversion: "c745a39e-825e-492b-842b-61543e5284b0",
+    advertising: "cd1b1819-1163-43aa-9eae-727f8125a63d",
+    other: "becc348a-71f1-4c80-be61-01b6d3c4c8bf",
+} as const;

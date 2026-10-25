@@ -59,7 +59,8 @@ export class ClickUpController {
 
     async getOperationalRoutine(req: AuthenticatedRequest, res: Response) {
         try {
-            if (req.user?.role !== "funcionario") {
+            // Admin também lê (Gestão operacional reutiliza a fila e os comentários).
+            if (req.user?.role !== "funcionario" && req.user?.role !== "admin") {
                 return res.status(403).json({ error: "Acesso exclusivo para funcionários" });
             }
             const assigneeId = req.query.assignee_id ? String(req.query.assignee_id) : undefined;
@@ -82,7 +83,8 @@ export class ClickUpController {
 
     private async respondTaskComments(req: AuthenticatedRequest, res: Response, force: boolean) {
         try {
-            if (req.user?.role !== "funcionario") {
+            // Admin também lê (Gestão operacional reutiliza a fila e os comentários).
+            if (req.user?.role !== "funcionario" && req.user?.role !== "admin") {
                 return res.status(403).json({ error: "Acesso exclusivo para funcionários" });
             }
             const taskId = String(req.params.taskId || "").trim();

@@ -17,6 +17,7 @@ import {
   Bell,
   Terminal,
   BriefcaseBusiness,
+  Gauge,
   ChevronDown
 } from "lucide-react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
@@ -37,6 +38,7 @@ import { cn } from "@/lib/utils";
 import { AccountSwitcher } from "./AccountSwitcher";
 import { useAccountSelection } from "@/hooks/useAccountSelection";
 import { Button } from "./ui/button";
+import { OPERATIONAL_MANAGEMENT_TITLE } from "@/lib/operationalManagement";
 
 type UserRole = "admin" | "funcionario" | "cliente" | "cliente_saas" | "aluno_white_label" | "cliente_white_label" | null;
 
@@ -46,6 +48,17 @@ const allItems = [
   { title: "Gestão de Usuários", url: "/admin", icon: Users, value: "admin_users", roles: ["admin"] },
   { title: "Observabilidade", url: "/admin-logs", icon: Terminal, value: "admin_logs", roles: ["admin"] },
   { title: "Comunicados", url: "/admin-announcements", icon: Megaphone, value: "admin_announcements", roles: ["admin"] },
+  {
+    title: OPERATIONAL_MANAGEMENT_TITLE,
+    url: "/gestao-operacional/dashboard",
+    icon: Gauge,
+    value: "operational_management",
+    roles: ["admin"],
+    children: [
+      { title: "Dashboard", url: "/gestao-operacional/dashboard", value: "operational_management_dashboard" },
+      { title: "Configurações", url: "/gestao-operacional/configuracoes", value: "operational_management_settings" },
+    ],
+  },
 
   // White Label Aluno (O Gestor)
   { title: "Dashboard", url: "/white-label/dashboard", icon: LayoutDashboard, value: "wl_dashboard", roles: ["aluno_white_label"] },
@@ -94,7 +107,11 @@ export function AppSidebar() {
   const searchParams = new URLSearchParams(location.search);
   const currentTab = searchParams.get("tab") || "operador";
   const { selectedOwnerId, setSelectedAccount } = useAccountSelection();
-  const [operationalOpen, setOperationalOpen] = useState(() => location.pathname.startsWith("/controle-operacional"));
+  // Abas com subitens (Controle Operacional, Gestão operacional): aberta se a rota for dela.
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => ({
+    operational_control: location.pathname.startsWith("/controle-operacional"),
+    operational_management: location.pathname.startsWith("/gestao-operacional"),
+  }));
 
   const [activeRole, setActiveRole] = useState<UserRole>(() => {
     try {
@@ -124,6 +141,8 @@ export function AppSidebar() {
 
   const items = allItems.filter(item => {
     if (!activeRole || !item.roles.includes(activeRole)) return false;
+    // Gestão operacional: só admin ativo.
+    if (item.value === "operational_management" && (activeRole !== "admin" || roleData?.is_active === false)) return false;
 
     if (isMarketResearchOnly) {
       return ["pricing", "dashboard", "settings"].includes(item.value);
@@ -155,6 +174,7 @@ export function AppSidebar() {
     if (value === "wl_settings") return location.pathname === "/white-label/settings";
     if (value === "promotions_center") return location.pathname === "/central-promocoes";
     if (value === "operational_control") return location.pathname.startsWith("/controle-operacional");
+    if (value === "operational_management") return location.pathname.startsWith("/gestao-operacional");
     return currentTab === value;
   };
 
@@ -213,14 +233,15 @@ export function AppSidebar() {
             <SidebarMenu className="gap-1">
               {items.map((item) => {
                 const active = isActive(item.value);
-                if (item.value === "operational_control") {
+                if (item.children?.length) {
+                  const groupOpen = Boolean(openGroups[item.value]);
                   return (
                     <SidebarMenuItem key={item.title}>
                       <SidebarMenuButton
                         isActive={active}
                         onClick={() => {
                           if (isCollapsed) navigate(item.url);
-                          else setOperationalOpen((open) => !open);
+                          else setOpenGroups((current) => ({ ...current, [item.value]: !current[item.value] }));
                         }}
                         className={cn(
                           "flex items-center gap-3 rounded-xl px-3 py-4 transition-all duration-200",
@@ -229,9 +250,9 @@ export function AppSidebar() {
                       >
                         <item.icon className={cn("h-5 w-5", active ? "text-primary" : "text-slate-300")} />
                         {!isCollapsed && <span className="flex-1 text-left font-bold text-[13px] tracking-tight">{item.title}</span>}
-                        {!isCollapsed && <ChevronDown className={cn("h-4 w-4 transition-transform", operationalOpen && "rotate-180")} />}
+                        {!isCollapsed && <ChevronDown className={cn("h-4 w-4 transition-transform", groupOpen && "rotate-180")} />}
                       </SidebarMenuButton>
-                      {!isCollapsed && operationalOpen && (
+                      {!isCollapsed && groupOpen && (
                         <div className="ml-5 mt-1 space-y-1 border-l border-white/10 pl-3">
                           {item.children?.map((child) => (
                             <NavLink

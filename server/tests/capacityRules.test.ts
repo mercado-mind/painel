@@ -1,0 +1,176 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readFileSync } from "node:fs";
+import {
+    countableItems,
+    endOfWeekSaoPaulo,
+    minutesForType,
+    monthlyCapacity,
+    resolveDeliveryType,
+    splitAmongAssignees,
+    weeklyLoad,
+    type CapacityMember,
+    type CapacityTask,
+    type TypeConfig,
+} from "../src/services/capacityRules";
+import { deliveryOptionFromTaskData, isMissingTableError } from "../src/services/capacityRules";
+import { requireAdmin } from "../src/middlewares/requireAdmin";
+
+const AD = "19ec5e42-984d-421c-aebc-d75621d3af1a";
+const IMG = "43462913-c5a7-4fd5-a5ab-15fd880ddf55";
+const ROBOT = "d71bc76f-39b8-4b51-8b19-46a4f441910b";
+const RESEARCH = "0efc20be-43be-4640-b855-13560086e7ce";
+const OTHER = "becc348a-71f1-4c80-be61-01b6d3c4c8bf";
+const PROMO = "eb7d23c7-3684-4c4c-87cf-f686ff4d6d9f";
+// Quarta 28/10/2026 10h em São Paulo; semana vai até domingo 01/11.
+const NOW = Date.UTC(2026, 9, 28, 13, 0);
+const day = (d: number, m = 10) => Date.UTC(2026, m - 1, d, 15, 0);
+
+const task = (id: string, overrides: Partial<CapacityTask> = {}): CapacityTask => ({
+    taskId: id, parentId: null, name: "Cliente - tarefa", listName: "Demandas Gerais", tags: [], isMarketResearch: false,
+    deliveryOptionId: null, assigneeIds: ["vitor"], dueDate: day(29), dateCreated: day(20), ownerId: "o1", ...overrides,
+});
+
+const TYPES: TypeConfig[] = [
+    { optionId: AD, name: "Criação de anúncio", minutes: 40, role: "Operador de contas" },
+    { optionId: IMG, name: "Gerar imagem", minutes: 60, role: "Criação e pesquisa" },
+    { optionId: ROBOT, name: "Correção do robô", minutes: 30, role: "Operador de contas" },
+    { optionId: RESEARCH, name: "Pesquisa de mercado", minutes: 120, role: "Criação e pesquisa" },
+    { optionId: OTHER, name: "Outro", minutes: 60, role: "Operador de contas" },
+    { optionId: PROMO, name: "Promoção", minutes: null, role: "Operador de contas" },
+];
+const MEMBERS: CapacityMember[] = [
+    { memberId: "vitor", name: "Vitor", active: true, role: "Operador de contas", weeklyHours: 40, deliveryPct: 75 },
+    { memberId: "gui", name: "Guilherme", active: true, role: "Operador de contas", weeklyHours: 40, deliveryPct: 75 },
+    { memberId: "gabriel", name: "Gabriel", active: true, role: "Criação e pesquisa", weeklyHours: 40, deliveryPct: 75 },
+    { memberId: "caua", name: "Cauã", active: false, role: "Liderança e suporte", weeklyHours: 40, deliveryPct: 0 },
+];
+const CLIENTS = { active: 24, withAds: 10 };
+
+test("tipo: 1º campo, depois convenções, senão Outro", () => {
+    assert.deepEqual(resolveDeliveryType(task("a", { deliveryOptionId: PROMO, name: "[ROBÔ] x" })), { typeId: PROMO, source: "campo" });
+    assert.equal(resolveDeliveryType(task("b", { listName: "Demanda Anúncio" })).typeId, AD);
+    assert.equal(resolveDeliveryType(task("c", { parentId: "b", name: "Criação de imagem", listName: "Demanda Anúncio" })).typeId, IMG);
+    assert.equal(resolveDeliveryType(task("d", { tags: ["pesquisa de mercado"] })).typeId, RESEARCH);
+    assert.equal(resolveDeliveryType(task("e", { name: "[ROBÔ] Fotos" })).typeId, ROBOT);
+    assert.equal(resolveDeliveryType(task("f", { name: "[Conversão] Loja" })).typeId, "c745a39e-825e-492b-842b-61543e5284b0");
+    assert.equal(resolveDeliveryType(task("g", { name: "[PUBLICIDADE] Agenda" })).typeId, "cd1b1819-1163-43aa-9eae-727f8125a63d");
+    assert.deepEqual(resolveDeliveryType(task("h")), { typeId: OTHER, source: "outro" });
+});
+
+test("o read model guarda o orderindex: converte para option_id pelo type_config", () => {
+    const taskData = { custom_fields: [{ id: "29cf8521-5f59-49e1-955e-a0d246e2022a", value: 9, type_config: { options: [{ id: AD, orderindex: 0 }, { id: IMG, orderindex: 9 }] } }] };
+    assert.equal(deliveryOptionFromTaskData(taskData), IMG);
+    assert.equal(deliveryOptionFromTaskData({ custom_fields: [] }), null);
+});
+
+test("sem dobra: pai com subtarefas com tipo conta só as subtarefas; senão conta o pai", () => {
+    const parent = task("p", { listName: "Demanda Anúncio", name: "Cliente - Criação de anúncio - Kit" });
+    const image = task("s1", { parentId: "p", name: "Criação de imagem", listName: "Demanda Anúncio", assigneeIds: ["gabriel"] });
+    const ad = task("s2", { parentId: "p", name: "Criação de anúncio", listName: "Demanda Anúncio" });
+    const items = countableItems([parent], new Map([["p", [image, ad]]]));
+    assert.deepEqual(items.map((item) => [item.task.taskId, item.type.typeId]), [["s1", IMG], ["s2", AD]]);
+    const general = task("g1");
+    const untypedChild = task("g1-s", { parentId: "g1", name: "ajuste" });
+    assert.deepEqual(countableItems([general], new Map([["g1", [untypedChild]]])).map((item) => item.task.taskId), ["g1"]);
+});
+
+test("vários responsáveis: tempo dividido igualmente", () => {
+    assert.deepEqual(splitAmongAssignees(60, ["vitor", "gui"]), { vitor: 30, gui: 30 });
+    assert.deepEqual(splitAmongAssignees(60, []), {});
+    const load = weeklyLoad({ items: countableItems([task("x", { listName: "Demanda Anúncio", assigneeIds: ["vitor", "gui"] })], new Map()), types: TYPES, members: MEMBERS, fixed: [], clients: CLIENTS, now: NOW });
+    const vitor = load.people.find((person) => person.memberId === "vitor")!;
+    assert.equal(vitor.lines[0].hours, 20 / 60); // 40 min ÷ 2
+    assert.equal(vitor.lines[0].minutesEach, 40);
+});
+
+test("tipo sem tempo e item sem prazo ficam fora da conta, com motivo separado", () => {
+    assert.equal(minutesForType(PROMO, { [PROMO]: null }), null);
+    assert.equal(minutesForType("desconhecido", { [OTHER]: 60 }), null); // não usa o tempo de "Outro"
+    const items = countableItems([
+        task("promo", { deliveryOptionId: PROMO }),
+        task("sem-prazo", { dueDate: null }),
+        task("sem-dono", { assigneeIds: [] }),
+        task("ok", { listName: "Demanda Anúncio" }),
+        task("semana-que-vem", { listName: "Demanda Anúncio", dueDate: day(3, 11) }),
+        task("atrasada", { listName: "Demanda Anúncio", dueDate: day(10) }),
+    ], new Map());
+    const load = weeklyLoad({ items, types: TYPES, members: MEMBERS, fixed: [], clients: CLIENTS, now: NOW });
+    assert.deepEqual(load.outOfScope, { total: 3, noDueDate: 1, typeWithoutTime: 1, unassigned: 1 });
+    const vitor = load.people.find((person) => person.memberId === "vitor")!;
+    assert.equal(vitor.lines.find((line) => line.typeId === AD)!.tasks, 2); // ok + atrasada; a de 03/11 fica fora da semana
+    assert.equal(load.week.toKey, "2026-11-01");
+});
+
+test("carga inclui trabalho fixo rateado e % sobre horas de entrega", () => {
+    const fixed = [{ id: "f1", name: "Gestão diária", role: "Operador de contas", scope: "all_active" as const, minutesPerClientWeek: 10 }];
+    const load = weeklyLoad({ items: [], types: TYPES, members: MEMBERS, fixed, clients: CLIENTS, now: NOW });
+    const vitor = load.people.find((person) => person.memberId === "vitor")!;
+    assert.equal(vitor.fixedHours, 24 * 10 / 2 / 60); // 24 clientes × 10 min ÷ 2 pessoas
+    assert.equal(vitor.availableHours, 30);
+    assert.equal(vitor.pct, Math.round((2 / 30) * 100));
+    assert.equal(load.people.some((person) => person.memberId === "caua"), false); // fora da conta
+});
+
+test("mês por função: cabem = piso(folga ÷ por cliente novo); gargalo = menor", () => {
+    const created = countableItems(Array.from({ length: 48 }, (_, i) => task(`c${i}`, { listName: "Demanda Anúncio" })), new Map());
+    const research = countableItems(Array.from({ length: 12 }, (_, i) => task(`r${i}`, { tags: ["pesquisa de mercado"] })), new Map());
+    const result = monthlyCapacity({ roles: ["Operador de contas", "Criação e pesquisa", "Ads"], members: MEMBERS, createdItems: [...created, ...research], types: TYPES, fixed: [], clients: CLIENTS, now: NOW });
+    const ops = result.roles.find((role) => role.role === "Operador de contas")!;
+    assert.equal(ops.committedHours, 48 * 40 / 60); // 32 h
+    assert.equal(Math.round(ops.availableHours * 100) / 100, Math.round(60 * (31 / 7) * 100) / 100);
+    assert.equal(ops.perClientHours, 32 / 24);
+    assert.equal(ops.fits, Math.floor((ops.availableHours - 32) / (32 / 24)));
+    const creative = result.roles.find((role) => role.role === "Criação e pesquisa")!;
+    assert.equal(creative.committedHours, 24);
+    assert.equal(result.bottleneck, [ops, creative].sort((a, b) => (a.fits as number) - (b.fits as number))[0].role);
+    assert.equal(result.roles.find((role) => role.role === "Ads")!.fits, null); // sem pessoas
+    assert.equal(endOfWeekSaoPaulo(Date.UTC(2026, 10, 2, 3, 0)).fromKey, "2026-11-02"); // segunda 00h SP
+});
+
+test("robô: subtarefas MLB não entram; tarefa [ROBÔ] entra como Correção do robô", () => {
+    const robot = task("rb", { name: "[ROBÔ] Fotos com fundo" });
+    // Quem chama já não passa subtarefas de pai [ROBÔ] (visibleChildren); o pai conta.
+    const items = countableItems([robot], new Map());
+    assert.deepEqual(items.map((item) => item.type.typeId), [ROBOT]);
+    const service = readFileSync(new URL("../src/services/operationalCapacityService.ts", import.meta.url), "utf8");
+    assert.ok(service.includes("openParents.filter((task) => !isRobotParent(task))"));
+    const front = readFileSync(new URL("../../src/components/operational/OperationalQueue.tsx", import.meta.url), "utf8");
+    assert.ok(front.includes("if (!options.includeRobot && isRobot(row)) continue;"));
+});
+
+test("Gestão operacional: 403 para quem não é admin, em todos os endpoints", () => {
+    const run = (role?: string, isActive = true) => {
+        let status = 200; let nextCalled = false;
+        const res: any = { status(code: number) { status = code; return this; }, json() { return this; } };
+        requireAdmin({ user: role ? { id: "u", role, isActive } : undefined } as any, res, () => { nextCalled = true; });
+        return { status, nextCalled };
+    };
+    for (const role of ["cliente", "cliente_saas", "aluno_white_label", "funcionario", "cliente_white_label"]) {
+        assert.deepEqual(run(role), { status: 403, nextCalled: false }, role);
+    }
+    assert.deepEqual(run(undefined), { status: 403, nextCalled: false });
+    assert.deepEqual(run("admin", false), { status: 403, nextCalled: false }); // admin inativo
+    assert.deepEqual(run("admin"), { status: 200, nextCalled: true });
+    const auth = readFileSync(new URL("../src/middlewares/authMiddleware.ts", import.meta.url), "utf8");
+    assert.ok(auth.includes("isActive: roleData ? roleData.is_active === true : false"));
+    const routes = readFileSync(new URL("../src/routes/operationalCapacityRoutes.ts", import.meta.url), "utf8");
+    assert.ok(routes.indexOf("requireAdmin") < routes.indexOf('router.get("/dashboard"'));
+    const app = readFileSync(new URL("../../src/App.tsx", import.meta.url), "utf8");
+    assert.ok(app.includes('<Route path="/gestao-operacional/dashboard" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly>'));
+    assert.ok(app.includes('<Route path="/gestao-operacional/configuracoes" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly>'));
+    const guard = readFileSync(new URL("../../src/components/ProtectedRoute.tsx", import.meta.url), "utf8");
+    assert.ok(guard.includes('if (adminOnly && !(role === "admin" && roleData?.is_active !== false))'));
+    const sidebar = readFileSync(new URL("../../src/components/AppSidebar.tsx", import.meta.url), "utf8");
+    assert.ok(/value: "operational_management",\s*roles: \["admin"\]/.test(sidebar));
+    assert.ok(sidebar.includes('item.value === "operational_management" && (activeRole !== "admin" || roleData?.is_active === false)'));
+});
+
+test("sem as tabelas novas a tela não quebra (configured=false)", () => {
+    assert.equal(isMissingTableError({ code: "42P01" }), true);
+    assert.equal(isMissingTableError({ code: "PGRST205", message: "Could not find the table 'public.ops_capacity_members'" }), true);
+    assert.equal(isMissingTableError({ code: "23505" }), false);
+    const migration = readFileSync(new URL("../../supabase/migrations/20261025090000_add_operational_capacity.sql", import.meta.url), "utf8");
+    assert.equal(/\b(drop|alter table public\.(?!ops_)|truncate|delete|update)\b/i.test(migration.replace(/--.*$/gm, "")), false);
+    assert.equal((migration.match(/create table if not exists/g) || []).length, 5);
+});
