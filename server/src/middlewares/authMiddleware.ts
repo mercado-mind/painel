@@ -35,7 +35,7 @@ export interface AuthenticatedRequest extends Request {
         id: string;
         email?: string;
         role?: string;
-        /** user_roles.is_active (false quando não há linha em user_roles). */
+        /** user_roles.is_active !== false (coluna nullable, default true); false sem linha em user_roles. */
         isActive?: boolean;
     };
     token?: string;
@@ -79,7 +79,7 @@ export const authenticateUser = async (req: AuthenticatedRequest, res: Response,
             id: user.id,
             email: user.email,
             role: roleData?.role || user.role,
-            isActive: roleData ? roleData.is_active === true : false,
+            isActive: roleData ? roleData.is_active !== false : false,
         };
         req.token = token;
 

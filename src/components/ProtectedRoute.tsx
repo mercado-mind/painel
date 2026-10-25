@@ -1,6 +1,7 @@
 import { Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { Loader2 } from "lucide-react";
+import { isActiveAdmin } from "@/lib/routeAccess";
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
@@ -30,7 +31,7 @@ const ProtectedRoute = ({ children, allowedRoles, adminOnly }: ProtectedRoutePro
   }
 
   // Guard só de admin (não é o de staff): qualquer outro role, sem role ou admin inativo é negado.
-  if (adminOnly && !(role === "admin" && roleData?.is_active !== false)) {
+  if (adminOnly && !isActiveAdmin(role, roleData)) {
     return <Navigate to="/anuncios" replace />;
   }
 

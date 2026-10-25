@@ -39,6 +39,7 @@ import { AccountSwitcher } from "./AccountSwitcher";
 import { useAccountSelection } from "@/hooks/useAccountSelection";
 import { Button } from "./ui/button";
 import { OPERATIONAL_MANAGEMENT_TITLE } from "@/lib/operationalManagement";
+import { isActiveAdmin } from "@/lib/routeAccess";
 
 type UserRole = "admin" | "funcionario" | "cliente" | "cliente_saas" | "aluno_white_label" | "cliente_white_label" | null;
 
@@ -142,7 +143,7 @@ export function AppSidebar() {
   const items = allItems.filter(item => {
     if (!activeRole || !item.roles.includes(activeRole)) return false;
     // Gestão operacional: só admin ativo.
-    if (item.value === "operational_management" && (activeRole !== "admin" || roleData?.is_active === false)) return false;
+    if (item.value === "operational_management" && !isActiveAdmin(activeRole, roleData)) return false;
 
     if (isMarketResearchOnly) {
       return ["pricing", "dashboard", "settings"].includes(item.value);

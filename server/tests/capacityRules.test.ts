@@ -153,17 +153,17 @@ test("Gestão operacional: 403 para quem não é admin, em todos os endpoints", 
     assert.deepEqual(run("admin", false), { status: 403, nextCalled: false }); // admin inativo
     assert.deepEqual(run("admin"), { status: 200, nextCalled: true });
     const auth = readFileSync(new URL("../src/middlewares/authMiddleware.ts", import.meta.url), "utf8");
-    assert.ok(auth.includes("isActive: roleData ? roleData.is_active === true : false"));
+    assert.ok(auth.includes("isActive: roleData ? roleData.is_active !== false : false"));
     const routes = readFileSync(new URL("../src/routes/operationalCapacityRoutes.ts", import.meta.url), "utf8");
     assert.ok(routes.indexOf("requireAdmin") < routes.indexOf('router.get("/dashboard"'));
     const app = readFileSync(new URL("../../src/App.tsx", import.meta.url), "utf8");
     assert.ok(app.includes('<Route path="/gestao-operacional/dashboard" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly>'));
     assert.ok(app.includes('<Route path="/gestao-operacional/configuracoes" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly>'));
     const guard = readFileSync(new URL("../../src/components/ProtectedRoute.tsx", import.meta.url), "utf8");
-    assert.ok(guard.includes('if (adminOnly && !(role === "admin" && roleData?.is_active !== false))'));
+    assert.ok(guard.includes("if (adminOnly && !isActiveAdmin(role, roleData))"));
     const sidebar = readFileSync(new URL("../../src/components/AppSidebar.tsx", import.meta.url), "utf8");
     assert.ok(/value: "operational_management",\s*roles: \["admin"\]/.test(sidebar));
-    assert.ok(sidebar.includes('item.value === "operational_management" && (activeRole !== "admin" || roleData?.is_active === false)'));
+    assert.ok(sidebar.includes('item.value === "operational_management" && !isActiveAdmin(activeRole, roleData)'));
 });
 
 test("sem as tabelas novas a tela não quebra (configured=false)", () => {

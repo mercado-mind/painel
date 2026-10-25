@@ -3,8 +3,9 @@ import type { AuthenticatedRequest } from "./authMiddleware";
 
 /**
  * Guard SÓ de admin (não é o guard de staff do Controle operacional):
- * libera apenas user_roles.role = 'admin' com user_roles.is_active = true,
- * lidos no servidor pelo authenticateUser. Qualquer outro role
+ * libera apenas user_roles.role = 'admin' com is_active diferente de false
+ * (coluna nullable, default true; null = ativo, como no resto do painel e na
+ * regra do front em src/lib/routeAccess.ts), lidos no servidor pelo authenticateUser. Qualquer outro role
  * (cliente, cliente_saas, aluno_white_label, cliente_white_label,
  * funcionario) ou admin inativo recebe 403.
  */

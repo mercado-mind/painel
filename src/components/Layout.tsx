@@ -4,6 +4,7 @@ import { useAuth, isCliente } from "@/hooks/useAuth";
 import { useLocation, useNavigate } from "react-router-dom";
 import { cn } from "@/lib/utils";
 import { OnboardingQualificationModal } from "./OnboardingQualificationModal";
+import { isAdminAllowedPath } from "@/lib/routeAccess";
 
 // Lazy loading components that are only used inside the dashboard
 const AppSidebar = lazy(() => import("./AppSidebar").then(module => ({ default: module.AppSidebar })));
@@ -46,8 +47,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
             // 1. Admin redirection logic
             if (role === 'admin') {
-                const adminAllowedPaths = ["/admin", "/admin-dashboard", "/admin-announcements", "/admin-logs", "/log", "/settings", "/estudio-pro"];
-                const isAdminAllowed = adminAllowedPaths.includes(currentPath);
+                // Inclui /gestao-operacional/* (sem isso o admin era jogado de volta para /admin-dashboard).
+                const isAdminAllowed = isAdminAllowedPath(currentPath);
 
                 if (!isAdminAllowed && !isNoSidebarPath) {
                     console.log("Admin tentando acessar rota restrita, redirecionando para seu dashboard");

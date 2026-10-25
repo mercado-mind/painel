@@ -1,0 +1,52 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readFileSync } from "node:fs";
+import { isActiveAdmin as frontIsActiveAdmin, isAdminAllowedPath } from "../../src/lib/routeAccess";
+import { isActiveAdmin as backIsActiveAdmin, requireAdmin } from "../src/middlewares/requireAdmin";
+
+// Bug da homologação (456b809): o Layout mandava o admin de /gestao-operacional/* para /admin-dashboard.
+test("Layout deixa o admin ficar em /gestao-operacional/* (não redireciona)", () => {
+    assert.equal(isAdminAllowedPath("/gestao-operacional/dashboard"), true);
+    assert.equal(isAdminAllowedPath("/gestao-operacional/configuracoes"), true);
+    assert.equal(isAdminAllowedPath("/admin-dashboard"), true);
+    assert.equal(isAdminAllowedPath("/controle-operacional/tarefas-internas"), false);
+    assert.equal(isAdminAllowedPath("/gestao-operacional"), false);
+    const layout = readFileSync(new URL("../../src/components/Layout.tsx", import.meta.url), "utf8");
+    assert.ok(layout.includes("const isAdminAllowed = isAdminAllowedPath(currentPath);"));
+});
+
+/** Mesma tradução do authenticateUser: linha de user_roles → req.user.isActive. */
+const backUser = (row: { role: string; is_active: boolean | null } | null) => ({
+    id: "u", role: row?.role, isActive: row ? row.is_active !== false : false,
+});
+
+test("front e back usam a mesma regra de admin ativo (null = ativo, false = inativo)", () => {
+    for (const [isActive, expected] of [[true, true], [null, true], [false, false]] as const) {
+        assert.equal(frontIsActiveAdmin("admin", { is_active: isActive }), expected, `front ${isActive}`);
+        assert.equal(backIsActiveAdmin(backUser({ role: "admin", is_active: isActive }) as any), expected, `back ${isActive}`);
+    }
+    for (const role of ["funcionario", "cliente", "cliente_saas", "aluno_white_label"]) {
+        assert.equal(frontIsActiveAdmin(role, { is_active: true }), false, role);
+        assert.equal(backIsActiveAdmin(backUser({ role, is_active: true }) as any), false, role);
+    }
+    assert.equal(frontIsActiveAdmin(null, null), false);
+    assert.equal(backIsActiveAdmin(backUser(null) as any), false);
+    const auth = readFileSync(new URL("../src/middlewares/authMiddleware.ts", import.meta.url), "utf8");
+    assert.ok(auth.includes("isActive: roleData ? roleData.is_active !== false : false"));
+});
+
+test("admin com is_active null recebe 200 nos endpoints da Gestão operacional", () => {
+    let status = 200; let passed = false;
+    const res: any = { status(code: number) { status = code; return this; }, json() { return this; } };
+    requireAdmin({ user: backUser({ role: "admin", is_active: null }) } as any, res, () => { passed = true; });
+    assert.deepEqual({ status, passed }, { status: 200, passed: true });
+});
+
+test("erro/403 dos endpoints não tira o usuário da página", () => {
+    const api = readFileSync(new URL("../../src/lib/api.ts", import.meta.url), "utf8");
+    // Só 401 avisa sessão expirada; 403 vira erro exibido na própria tela.
+    assert.ok(api.includes("if (response.status === 401) notifyExpiredSession();"));
+    assert.equal(/status === 403[^\n]*(navigate|location)/.test(api), false);
+    const page = readFileSync(new URL("../../src/pages/OperationalManagement.tsx", import.meta.url), "utf8");
+    assert.equal(/navigate\(|window\.location/.test(page), false);
+});
