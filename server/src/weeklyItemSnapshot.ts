@@ -26,10 +26,6 @@ async function upsertChunks(table: string, rows: Record<string, unknown>[], onCo
 async function saveAbcWindow(ownerId: string, accessToken: string, mlUserId: string, window: WeeklyWindow) {
     const report = await MLMetricsService.getABCReport(accessToken, mlUserId, window.periodStart, window.periodEnd);
     const now = new Date().toISOString();
-    // Reprocessar a mesma janela substitui a foto anterior (item que saiu não fica para trás).
-    const { error } = await supabase.from('ml_item_abc_weekly').delete()
-        .eq('owner_id', ownerId).eq('period_end', window.periodEnd);
-    if (error) throw error;
     await upsertChunks('ml_item_abc_weekly', report.rows.map(row => ({
         owner_id: ownerId, period_start: window.periodStart, period_end: window.periodEnd,
         item_id: row.item_id, title: row.title, revenue: row.revenue, orders: row.orders, units: row.units,
@@ -37,6 +33,10 @@ async function saveAbcWindow(ownerId: string, accessToken: string, mlUserId: str
         cumulative_share: Math.round(row.cumulative_share * 10_000) / 10_000,
         ranking: row.ranking, curve: row.curve, collected_at: now,
     })), 'owner_id,period_end,item_id');
+    // Só depois de gravar, remove o item que saiu da janela: a tabela nunca fica vazia no meio.
+    const { error } = await supabase.from('ml_item_abc_weekly').delete()
+        .eq('owner_id', ownerId).eq('period_end', window.periodEnd).lt('collected_at', now);
+    if (error) throw error;
     return report.rows.length;
 }
 
@@ -63,10 +63,10 @@ async function savePromotions(ownerId: string, accessToken: string, snapshotDate
             });
         }
     }
-    const { error } = await supabase.from('ml_item_promotion_weekly').delete()
-        .eq('owner_id', ownerId).eq('snapshot_date', snapshotDate);
-    if (error) throw error;
     await upsertChunks('ml_item_promotion_weekly', rows, 'owner_id,snapshot_date,item_id,promotion_id');
+    const { error } = await supabase.from('ml_item_promotion_weekly').delete()
+        .eq('owner_id', ownerId).eq('snapshot_date', snapshotDate).lt('collected_at', now);
+    if (error) throw error;
     return rows.length;
 }
 
