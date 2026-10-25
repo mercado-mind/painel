@@ -3,7 +3,8 @@ import { redis } from './config/redis';
 import { dispatchCommerceDaily } from './commerceDailyDispatcher';
 import { closeCommerceDailyQueue } from './queues/commerceDailyQueue';
 import { ClickUpReconciliationService } from './services/clickupReconciliationService';
-import { isSundayInSaoPaulo } from './utils/dailyAutomation';
+import { isSundayInSaoPaulo, isWeeklySnapshotDayInSaoPaulo } from './utils/dailyAutomation';
+import { runWeeklyItemSnapshot } from './weeklyItemSnapshot';
 
 async function main(): Promise<number> {
     const failures: Array<{ task: string; error: string }> = [];
@@ -37,6 +38,18 @@ async function main(): Promise<number> {
     } catch (error: any) {
         failures.push({ task: 'clickup', error: error?.message || String(error) });
         console.error('[DAILY-AUTOMATION] Falha fatal na reconciliação ClickUp:', error);
+    }
+
+    // Desligável com WEEKLY_ITEM_SNAPSHOT_ENABLED=false, sem novo deploy.
+    if (isWeeklySnapshotDayInSaoPaulo() && process.env.WEEKLY_ITEM_SNAPSHOT_ENABLED !== 'false') {
+        try {
+            if (await runWeeklyItemSnapshot()) {
+                failures.push({ task: 'weekly-snapshot', error: 'Foto semanal por item incompleta (ver RESUMO).' });
+            }
+        } catch (error: any) {
+            failures.push({ task: 'weekly-snapshot', error: error?.message || String(error) });
+            console.error('[DAILY-AUTOMATION] Falha na foto semanal por item:', error);
+        }
     }
 
     console.log('[DAILY-AUTOMATION] Resumo:', JSON.stringify({ status: failures.length ? 'failed' : 'completed', failures }));
