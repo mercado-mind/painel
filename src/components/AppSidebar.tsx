@@ -90,6 +90,19 @@ const allItems = [
     ],
   },
 
+  {
+    title: "Marketing",
+    url: "/marketing/overview",
+    icon: Megaphone,
+    value: "marketing",
+    roles: ["admin"],
+    children: [
+      { title: "Visão geral", url: "/marketing/overview", value: "marketing_overview" },
+      { title: "Meta Ads", url: "/marketing/ads", value: "marketing_ads" },
+      { title: "Instagram", url: "/marketing/instagram", value: "marketing_instagram" },
+    ],
+  },
+
   // White Label Aluno (O Gestor)
   { title: "Dashboard", url: "/white-label/dashboard", icon: LayoutDashboard, value: "wl_dashboard", roles: ["aluno_white_label"] },
   { title: "Anúncios", url: "/white-label/ads", icon: Package, value: "wl_ads", roles: ["aluno_white_label"] },
@@ -142,6 +155,7 @@ export function AppSidebar() {
     operational_control: location.pathname.startsWith("/controle-operacional"),
     operational_management: location.pathname.startsWith("/gestao-operacional"),
     finance: location.pathname.startsWith("/financeiro"),
+    marketing: location.pathname.startsWith("/marketing"),
     legal: location.pathname.startsWith("/juridico"),
   }));
 
@@ -207,6 +221,7 @@ export function AppSidebar() {
     if (value === "promotions_center") return location.pathname === "/central-promocoes";
     if (value === "operational_control") return location.pathname.startsWith("/controle-operacional");
     if (value === "operational_management") return location.pathname.startsWith("/gestao-operacional");
+    if (value === "marketing") return location.pathname.startsWith("/marketing");
     if (value === "finance") return location.pathname.startsWith("/financeiro");
     if (value === "legal") return location.pathname.startsWith("/juridico");
     return currentTab === value;
