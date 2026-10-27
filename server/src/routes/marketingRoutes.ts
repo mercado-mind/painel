@@ -150,4 +150,48 @@ router.get("/overview", async (req, res) => {
     diagnostics: { adAccountsFound: accountList.length, instagramProfilesFound: profiles.length, instagramUsernames: profiles.map((p) => p.username),
       instagramHint: profiles.length === 0 ? "Defina META_INSTAGRAM_ACCOUNT_ID no backend se o token não permitir descoberta automática." : null } });
 });
+/** Diagnóstico de esquema do CRM: nunca devolve informações pessoais ou valores de campos. */
+router.get("/crm-diagnostics", async (_req, res) => {
+  const key = process.env.DATACRAZY_API_KEY?.trim();
+  if (!key) return res.status(503).json({ configured: false, error: "DATACRAZY_API_KEY ausente no backend." });
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    let response: Response;
+    try {
+      response = await fetch("https://api.g1.datacrazy.io/api/v1/leads?take=5&skip=0", {
+        headers: { Authorization: `Bearer ${key}`, Accept: "application/json" },
+        signal: controller.signal,
+      });
+    } finally { clearTimeout(timer); }
+    if (!response.ok) return res.status(502).json({
+      configured: true, connected: false, upstreamStatus: response.status,
+      error: response.status === 401 || response.status === 403 ? "Credencial não autorizada pelo Datacrazy." : "Falha na consulta do Datacrazy.",
+    });
+    const payload = await response.json() as { data?: unknown[]; count?: number };
+    const rows = Array.isArray(payload.data) ? payload.data.slice(0, 5) : [];
+    const keys = new Set<string>();
+    const fieldPaths = new Set<string>();
+    const visit = (value: unknown, prefix: string, depth: number) => {
+      if (!value || typeof value !== "object" || depth > 3) return;
+      for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+        const path = prefix ? `${prefix}.${key}` : key;
+        if (/utm|campaign|content|term|source|referral|tracking|medium/i.test(key)) fieldPaths.add(path);
+        if (child && typeof child === "object") visit(Array.isArray(child) ? child[0] : child, path, depth + 1);
+      }
+    };
+    rows.forEach((item) => {
+      if (item && typeof item === "object") Object.keys(item).forEach((key) => keys.add(key));
+      visit(item, "", 0);
+    });
+    return res.json({ configured: true, connected: true, sampleSize: rows.length,
+      totalReported: typeof payload.count === "number" ? payload.count : null,
+      fieldNames: [...keys].sort(), attributionPaths: [...fieldPaths].sort(),
+      message: "Somente nomes dos campos; nenhuma informação de lead é retornada." });
+  } catch (err) {
+    console.error("[Marketing] Datacrazy diagnostics:", err instanceof Error ? err.name : "unknown");
+    return res.status(502).json({ configured: true, connected: false, error: "Não foi possível consultar o Datacrazy." });
+  }
+});
+
 export default router;
