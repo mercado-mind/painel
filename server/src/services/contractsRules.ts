@@ -103,26 +103,65 @@ export function isActiveOn(contract: Contract, day: string): boolean {
     return contract.status === "ativo" && contract.startDate <= day && contract.endDate >= day;
 }
 
+export interface RenewalProjection {
+    days: number;
+    count: number;
+    ticketMedio: number;
+    estimated: number;
+    prepaidNotRenewed: Array<{ id: Contract["id"]; storeName: string; endDate: string; value: number }>;
+    items: Array<{ id: Contract["id"]; storeName: string; billing: Billing; endDate: string; value: number }>;
+}
+
 export interface ContractsSummary {
     activeCount: number;
     activeByBilling: Record<Billing, number>;
+    /** MRR = só os mensais ativos no dia (pré-pago NÃO é espalhado em meses). */
     mrr: number;
-    mrrByBilling: Record<Billing, number>;
+    /** Pré-pagos que começaram no mês do dia: caixa realizado (até o Asaas entrar, pela data de início). */
+    prepaidCashMonth: number;
     endingIn: { d30: number; d60: number; d90: number };
+    projection: RenewalProjection[];
     renewalWindow: Array<{ id: Contract["id"]; storeName: string; endDate: string; value: number }>;
 }
 
-/** KPIs: contratos ativos no dia, MRR e quem vence em 30/60/90 dias. */
+/** Já foi renovado = existe outro contrato apontando para ele. */
+export function renewedIds(contracts: Contract[]): Set<string> {
+    return new Set(contracts.filter((c) => c.previousContractId !== null && c.previousContractId !== undefined).map((c) => String(c.previousContractId)));
+}
+
+/**
+ * Projeção de renovação: contratos ativos que vencem nos próximos N dias e
+ * ainda não foram renovados; estimativa = quantidade × ticket médio (valor
+ * médio desses contratos). Destaca os pré-pagos ainda não renovados.
+ */
+export function renewalProjection(contracts: Contract[], day: string, days: number): RenewalProjection {
+    const renewed = renewedIds(contracts);
+    const ending = contracts.filter((c) => isActiveOn(c, day) && c.endDate <= addDays(day, days) && !renewed.has(String(c.id)))
+        .sort((a, b) => a.endDate.localeCompare(b.endDate));
+    const values = ending.map((c) => contractTotal(c));
+    const ticketMedio = values.length ? round2(values.reduce((t, v) => t + v, 0) / values.length) : 0;
+    return {
+        days,
+        count: ending.length,
+        ticketMedio,
+        estimated: round2(ticketMedio * ending.length),
+        prepaidNotRenewed: ending.filter((c) => c.billing === "pre_pago").map((c) => ({ id: c.id, storeName: c.storeName, endDate: c.endDate, value: contractTotal(c) })),
+        items: ending.map((c) => ({ id: c.id, storeName: c.storeName, billing: c.billing, endDate: c.endDate, value: contractTotal(c) })),
+    };
+}
+
+/** KPIs: ativos no dia, MRR (só mensais), caixa de pré-pago do mês e projeção de renovação. */
 export function summarizeContracts(contracts: Contract[], day: string, window?: { from: string; to: string }): ContractsSummary {
     const active = contracts.filter((contract) => isActiveOn(contract, day));
-    const sum = (list: Contract[]) => round2(list.reduce((total, contract) => total + monthlyRecurring(contract), 0));
+    const monthKey = day.slice(0, 7);
     const within = (days: number) => active.filter((contract) => contract.endDate <= addDays(day, days)).length;
     return {
         activeCount: active.length,
         activeByBilling: { pre_pago: active.filter((c) => c.billing === "pre_pago").length, mensal: active.filter((c) => c.billing === "mensal").length },
-        mrr: sum(active),
-        mrrByBilling: { pre_pago: sum(active.filter((c) => c.billing === "pre_pago")), mensal: sum(active.filter((c) => c.billing === "mensal")) },
+        mrr: round2(active.filter((c) => c.billing === "mensal").reduce((t, c) => t + (c.monthlyValue || 0), 0)),
+        prepaidCashMonth: round2(contracts.filter((c) => c.billing === "pre_pago" && c.status !== "cancelado" && c.startDate.startsWith(monthKey)).reduce((t, c) => t + contractTotal(c), 0)),
         endingIn: { d30: within(30), d60: within(60), d90: within(90) },
+        projection: [30, 60, 90].map((days) => renewalProjection(contracts, day, days)),
         renewalWindow: window
             ? active.filter((c) => c.endDate >= window.from && c.endDate <= window.to)
                 .sort((a, b) => a.endDate.localeCompare(b.endDate))

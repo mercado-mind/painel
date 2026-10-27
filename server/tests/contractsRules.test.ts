@@ -62,7 +62,13 @@ test("resumo: só ativos no dia; renovado/cancelado fora; janela de renovação 
     ];
     const s = summarizeContracts(list, "2026-10-28", { from: "2026-11-18", to: "2026-12-14" });
     assert.equal(s.activeCount, 2);
-    assert.equal(s.mrr, 4216.67);
+    assert.equal(s.mrr, 2000); // só mensais; pré-pago não vira MRR
+    assert.equal(s.prepaidCashMonth, 0);
+    const p90 = s.projection.find((p) => p.days === 90)!;
+    assert.deepEqual(p90.items.map((i) => i.storeName), ["Gabilan"]); // Due Master já renovado não entra
+    assert.equal(p90.ticketMedio, 6650);
+    assert.equal(p90.estimated, 6650);
+    assert.deepEqual(p90.prepaidNotRenewed.map((i) => i.storeName), ["Gabilan"]);
     assert.deepEqual(s.renewalWindow.map((r) => r.storeName), ["Gabilan"]);
     assert.equal(s.endingIn.d30, 1);
 });

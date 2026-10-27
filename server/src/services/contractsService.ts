@@ -95,7 +95,7 @@ export class ContractsService {
                     ...contract,
                     payerName: contract.payerId ? payerName.get(String(contract.payerId)) || null : null,
                     total: contractTotal(contract),
-                    mrr: monthlyRecurring(contract),
+                    mrr: contract.billing === "mensal" ? monthlyRecurring(contract) : 0,
                     plan: receiptPlan(contract),
                     received: paid(list),
                     receipts: list,
