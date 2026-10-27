@@ -5,6 +5,7 @@
  */
 import { supabase } from "../config/supabase";
 import { AsaasService } from "./asaasService";
+import { AutentiqueDocument, AutentiqueService } from "./autentiqueService";
 import { isMissingTableError } from "./capacityRules";
 import {
     AsaasPayment,
@@ -14,17 +15,23 @@ import {
     monthlyRecurring,
     onlyDigits,
     receiptFromAsaas,
+    FORMAT_LABEL,
+    addDays,
+    daysUntil,
+    isActiveOn,
     receiptPlan,
+    renewalView,
     summarizeContracts,
+    validateContract,
 } from "./contractsRules";
 
 export class ContractsTablesMissingError extends Error {
     constructor() { super("As tabelas de contratos ainda não foram criadas neste banco."); }
 }
 
-const CONTRACT_COLUMNS = "id, ml_token_id, store_name, payer_id, billing, kind, origin, total_value, monthly_value, months, setup_fee, notes, start_date, end_date, previous_contract_id, status, cancelled_at, cancel_reason";
+const CONTRACT_COLUMNS = "id, autentique_document_id, ml_token_id, store_name, payer_id, billing, kind, origin, total_value, monthly_value, months, setup_fee, notes, start_date, end_date, previous_contract_id, status, cancelled_at, cancel_reason";
 
-type ContractRow = Contract & { payerId: string | null; mlTokenId: string | null; origin: string; notes: string | null };
+type ContractRow = Contract & { payerId: string | null; mlTokenId: string | null; origin: string; notes: string | null; autentiqueDocumentId: string | null };
 
 function toContract(row: any): ContractRow {
     return {
@@ -46,6 +53,7 @@ function toContract(row: any): ContractRow {
         cancelReason: row.cancel_reason,
         payerId: row.payer_id,
         mlTokenId: row.ml_token_id,
+        autentiqueDocumentId: row.autentique_document_id || null,
     };
 }
 
@@ -102,6 +110,105 @@ export class ContractsService {
                 };
             }),
         };
+    }
+
+    /**
+     * Tela "Contratos" (sem financeiro): ativos, próximos vencimentos,
+     * renovações e situação de assinatura (Autentique).
+     */
+    static async screen(day = todaySaoPaulo()) {
+        const contracts = await this.loadContracts();
+        const [{ data: stores, error: storesError }, documents] = await Promise.all([
+            supabase.from("ml_tokens").select("id, client_name").not("client_name", "is", null).order("client_name"),
+            AutentiqueService.documents().catch((error) => {
+                console.warn("[Contracts] Autentique indisponível:", error?.message);
+                return null;
+            }),
+        ]);
+        if (storesError) throw storesError;
+        const connected = AutentiqueService.connected() && documents !== null;
+        const docById = new Map<string, AutentiqueDocument>((documents || []).map((doc) => [doc.id, doc]));
+        const signature = (contract: ContractRow) => {
+            if (!connected) return { status: "nao_conectado" as const, signers: [] };
+            const doc = contract.autentiqueDocumentId ? docById.get(contract.autentiqueDocumentId) : undefined;
+            return doc ? { status: doc.status, signers: doc.signers, documentName: doc.name } : { status: "sem_documento" as const, signers: [] };
+        };
+        const active = contracts.filter((c) => isActiveOn(c, day)).sort((a, b) => a.endDate.localeCompare(b.endDate));
+        const renewals = renewalView(contracts, day);
+        const linked = new Set(contracts.map((c) => c.autentiqueDocumentId).filter(Boolean));
+        return {
+            day,
+            autentique: { connected, unlinkedPending: (documents || []).filter((d) => d.status === "aguardando" && !linked.has(d.id)).map((d) => ({ id: d.id, name: d.name })) },
+            counters: {
+                active: active.length,
+                endingIn30: active.filter((c) => c.endDate <= addDays(day, 30)).length,
+                renewedClients: renewals.renewedClients,
+                awaitingSignature: connected ? contracts.filter((c) => c.status === "ativo" && signature(c).status === "aguardando").length : null,
+            },
+            upcoming: active.slice(0, 5).map((c) => ({ id: c.id, storeName: c.storeName, endDate: c.endDate, daysRemaining: daysUntil(day, c.endDate) })),
+            active: active.map((c) => ({
+                id: c.id, storeName: c.storeName, mlTokenId: c.mlTokenId, format: FORMAT_LABEL[c.billing], kind: c.kind,
+                startDate: c.startDate, endDate: c.endDate, daysRemaining: daysUntil(day, c.endDate), signature: signature(c),
+            })),
+            renewals,
+            contracts: contracts.map((c) => ({
+                id: c.id, storeName: c.storeName, mlTokenId: c.mlTokenId, format: FORMAT_LABEL[c.billing], kind: c.kind, status: c.status,
+                value: c.billing === "pre_pago" ? c.totalValue : c.monthlyValue, startDate: c.startDate, endDate: c.endDate,
+                previousContractId: c.previousContractId ?? null, notes: c.notes, autentiqueDocumentId: c.autentiqueDocumentId,
+                cancelledAt: c.cancelledAt ?? null, cancelReason: c.cancelReason ?? null,
+            })),
+            stores: (stores || []).map((store: any) => ({ id: String(store.id), name: String(store.client_name) })),
+        };
+    }
+
+    /** Cadastro/edição (formato TCV = pré-pago, MRR = mensal). Valor: TCV = total; MRR = mensalidade. */
+    static async save(body: any, user: string | null, id?: string) {
+        const billing = body?.format === "TCV" ? "pre_pago" : body?.format === "MRR" ? "mensal" : null;
+        const value = Number(body?.value);
+        const months = body?.startDate && body?.endDate ? Math.max(1, Math.round(daysUntil(String(body.startDate), String(body.endDate)) / 30.4)) : null;
+        const { data: store } = body?.mlTokenId
+            ? await supabase.from("ml_tokens").select("id, client_name").eq("id", String(body.mlTokenId)).maybeSingle()
+            : { data: null };
+        const candidate = {
+            storeName: String(body?.storeName || store?.client_name || ""),
+            billing: billing as any,
+            kind: body?.kind === "renovacao" ? "renovacao" : "novo",
+            totalValue: billing === "pre_pago" ? value : null,
+            monthlyValue: billing === "mensal" ? value : null,
+            startDate: body?.startDate, endDate: body?.endDate,
+            previousContractId: body?.kind === "renovacao" ? body?.previousContractId : null,
+        } as Partial<Contract>;
+        const errors = validateContract(candidate);
+        if (errors.length) return { errors };
+        const row: any = {
+            ml_token_id: store?.id || null, store_name: candidate.storeName, billing, kind: candidate.kind,
+            total_value: candidate.totalValue, monthly_value: billing === "mensal" ? value : (months ? Math.round((value / months) * 100) / 100 : null),
+            months, start_date: candidate.startDate, end_date: candidate.endDate,
+            previous_contract_id: candidate.previousContractId || null, notes: body?.notes ? String(body.notes) : null,
+            autentique_document_id: body?.autentiqueDocumentId ? String(body.autentiqueDocumentId) : null,
+            updated_at: new Date().toISOString(),
+        };
+        if (id) {
+            const { error } = await supabase.from("contracts").update(row).eq("id", id);
+            if (error) throw error;
+            return { id };
+        }
+        const { data, error } = await supabase.from("contracts").insert({ ...row, created_by: user }).select("id").single();
+        if (error) throw error;
+        if (candidate.previousContractId) {
+            await supabase.from("contracts").update({ status: "renovado", updated_at: new Date().toISOString() }).eq("id", candidate.previousContractId).eq("status", "ativo");
+        }
+        return { id: data?.id };
+    }
+
+    /** Cancelar = situação + data + motivo (nunca exclui). */
+    static async cancel(id: string, body: any) {
+        const date = String(body?.date || "");
+        const reason = String(body?.reason || "").trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !reason) return { errors: ["Informe a data e o motivo do cancelamento."] };
+        const { error } = await supabase.from("contracts").update({ status: "cancelado", cancelled_at: date, cancel_reason: reason, updated_at: new Date().toISOString() }).eq("id", id);
+        if (error) throw error;
+        return { id };
     }
 
     /** Busca paginada (somente GET) no Asaas. */

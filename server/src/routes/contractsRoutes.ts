@@ -19,6 +19,32 @@ router.get("/overview", async (_req, res) => {
     }
 });
 
+router.get("/screen", async (_req, res) => {
+    try {
+        return res.json(await ContractsService.screen());
+    } catch (error: any) {
+        if (error instanceof ContractsTablesMissingError) return res.status(409).json({ error: error.message, needsMigration: true });
+        console.error("[Contracts] Erro na tela:", error?.message || error);
+        return res.status(500).json({ error: "Erro ao carregar os contratos" });
+    }
+});
+
+const who = (req: any) => req.user?.email || null;
+const send = (res: any, result: any) => (result?.errors ? res.status(400).json({ error: result.errors.join(" ") }) : res.json(result));
+
+router.post("/", async (req, res) => {
+    try { return send(res, await ContractsService.save(req.body, who(req))); }
+    catch (error: any) { console.error("[Contracts] Erro ao cadastrar:", error?.message); return res.status(500).json({ error: "Erro ao salvar o contrato" }); }
+});
+router.put("/:id", async (req, res) => {
+    try { return send(res, await ContractsService.save(req.body, who(req), String(req.params.id))); }
+    catch (error: any) { console.error("[Contracts] Erro ao editar:", error?.message); return res.status(500).json({ error: "Erro ao salvar o contrato" }); }
+});
+router.post("/:id/cancel", async (req, res) => {
+    try { return send(res, await ContractsService.cancel(String(req.params.id), req.body)); }
+    catch (error: any) { console.error("[Contracts] Erro ao cancelar:", error?.message); return res.status(500).json({ error: "Erro ao cancelar o contrato" }); }
+});
+
 // Sincronização somente leitura com o Asaas (GET clientes e cobranças). dryRun=1 não grava.
 router.post("/sync-asaas", async (req, res) => {
     const from = String(req.body?.from || "");

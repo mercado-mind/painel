@@ -265,3 +265,40 @@ export function matchReceiptToContract<T extends Contract & { payerId?: string |
     const byValue = candidates.filter((c) => Math.abs((c.billing === "mensal" ? (c.monthlyValue || 0) : contractTotal(c)) - receipt.amount) < 0.01);
     return byValue.length === 1 ? byValue[0] : null;
 }
+
+// ---------- Tela "Contratos" (sem financeiro) ----------
+
+export type SignatureStatus = "assinado" | "aguardando" | "recusado" | "sem_documento" | "nao_conectado";
+
+export const FORMAT_LABEL: Record<Billing, "TCV" | "MRR"> = { pre_pago: "TCV", mensal: "MRR" };
+
+export function daysUntil(day: string, target: string): number {
+    return Math.round((Date.parse(`${target}T12:00:00Z`) - Date.parse(`${day}T12:00:00Z`)) / 86_400_000);
+}
+
+/**
+ * Renovações: "renovado" = contrato que tem um sucessor (renovação apontando
+ * para ele); "não renovado" = já terminou ou termina em até 30 dias sem
+ * sucessor (cancelados ficam fora). Taxa = renovados ÷ (renovados + terminados sem renovação).
+ */
+export function renewalView<T extends Contract>(contracts: T[], day: string) {
+    const byId = new Map(contracts.map((c) => [String(c.id), c]));
+    const renewals = contracts.filter((c) => c.kind === "renovacao" && c.previousContractId != null && byId.has(String(c.previousContractId)));
+    const renewed = renewedIds(contracts);
+    const renewedList = renewals.map((next) => {
+        const previous = byId.get(String(next.previousContractId))!;
+        return { storeName: next.storeName, previousId: previous.id, previousEnd: previous.endDate, contractId: next.id, start: next.startDate, end: next.endDate, format: FORMAT_LABEL[next.billing] };
+    }).sort((a, b) => b.start.localeCompare(a.start));
+    const notRenewed = contracts
+        .filter((c) => c.status !== "cancelado" && !renewed.has(String(c.id)) && c.endDate <= addDays(day, 30))
+        .map((c) => ({ storeName: c.storeName, contractId: c.id, end: c.endDate, format: FORMAT_LABEL[c.billing], ended: c.endDate < day, daysLeft: daysUntil(day, c.endDate) }))
+        .sort((a, b) => a.end.localeCompare(b.end));
+    const endedWithout = notRenewed.filter((c) => c.ended).length;
+    const base = renewedList.length + endedWithout;
+    return {
+        renewed: renewedList,
+        notRenewed,
+        renewedClients: new Set(renewedList.map((r) => r.storeName)).size,
+        renewalRate: base ? Math.round((renewedList.length / base) * 100) : null,
+    };
+}

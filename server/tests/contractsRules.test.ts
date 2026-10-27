@@ -103,3 +103,22 @@ test("migração: fim obrigatório, sem DELETE, RLS e só backend; sync do Asaas
     const routes = readFileSync(new URL("../src/routes/contractsRoutes.ts", import.meta.url), "utf8");
     assert.match(routes, /requireAdmin/);
 });
+
+test("tela de contratos: TCV/MRR, renovados × não renovados e taxa de renovação", async () => {
+    const { renewalView, FORMAT_LABEL } = await import("../src/services/contractsRules");
+    const { documentStatus } = await import("../src/services/autentiqueService");
+    assert.deepEqual(FORMAT_LABEL, { pre_pago: "TCV", mensal: "MRR" });
+    const list: Contract[] = [
+        c({ id: 11, storeName: "Giovanna", billing: "pre_pago", totalValue: 7200, months: 3, startDate: "2026-07-07", endDate: "2026-10-07", status: "renovado" }),
+        c({ id: 12, storeName: "Giovanna", billing: "mensal", kind: "renovacao", previousContractId: 11, monthlyValue: 2500, startDate: "2026-10-07", endDate: "2027-04-07" }),
+        c({ id: 20, storeName: "Mari Rosene", billing: "pre_pago", totalValue: 3600, months: 3, startDate: "2026-07-10", endDate: "2026-10-10", status: "encerrado" }),
+        c({ id: 21, storeName: "Gabilan", billing: "pre_pago", totalValue: 6650, months: 3, startDate: "2026-08-19", endDate: "2026-11-19" }),
+        c({ id: 22, storeName: "Promed", billing: "mensal", monthlyValue: 2300, startDate: "2026-09-25", endDate: "2027-03-25" }),
+    ];
+    const v = renewalView(list, "2026-10-28");
+    assert.deepEqual(v.renewed.map((r) => [r.storeName, r.previousEnd, r.format]), [["Giovanna", "2026-10-07", "MRR"]]);
+    assert.deepEqual(v.notRenewed.map((r) => [r.storeName, r.ended]), [["Mari Rosene", true], ["Gabilan", false]]);
+    assert.equal(v.renewalRate, 50); // 1 renovado ÷ (1 + 1 terminado sem renovação)
+    assert.equal(documentStatus([{ name: "a", email: null, signed: true, rejected: false, viewed: true }, { name: "b", email: null, signed: false, rejected: false, viewed: false }]), "aguardando");
+    assert.equal(documentStatus([{ name: "a", email: null, signed: true, rejected: false, viewed: true }]), "assinado");
+});
