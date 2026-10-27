@@ -30,7 +30,8 @@ interface Overview {
     activeCount: number;
     activeByBilling: { pre_pago: number; mensal: number };
     mrr: number;
-    mrrByBilling: { pre_pago: number; mensal: number };
+    prepaidCashMonth: number;
+    projection: Array<{ days: number; count: number; ticketMedio: number; estimated: number; prepaidNotRenewed: Array<{ id: number; storeName: string; endDate: string; value: number }>; items: Array<{ id: number; storeName: string; billing: string; endDate: string; value: number }> }>;
     endingIn: { d30: number; d60: number; d90: number };
     renewalWindow: Array<{ id: number; storeName: string; endDate: string; value: number }>;
   };
@@ -64,6 +65,8 @@ function Kpi({ label, value, hint }: { label: string; value: string; hint?: stri
 /** Central · Contratos (somente admin): contratos por loja, MRR e janela de renovação. */
 export default function Contracts() {
   const [search, setSearch] = useState("");
+  const [projectionDays, setProjectionDays] = useState(30);
+  const [openId, setOpenId] = useState<number | null>(null);
   const query = useQuery<Overview>({
     queryKey: ["contracts", "overview", "v1"],
     queryFn: () => apiGet("/api/contracts/overview") as Promise<Overview>,
@@ -81,27 +84,44 @@ export default function Contracts() {
     return <Card className="border-amber-200 bg-amber-50"><CardContent className="p-5 text-sm text-amber-800">{(query.error as Error)?.message || "Erro ao carregar os contratos."}</CardContent></Card>;
   }
   const { summary, month } = query.data;
+  const selectedProjection = summary.projection.find((p) => p.days === projectionDays);
+  const byId = new Map(query.data.contracts.map((c) => [c.id, c]));
 
   return (
     <div className="space-y-5 p-4 md:p-6">
       <h1 className="text-lg font-bold text-slate-900">Central · Contratos</h1>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Kpi label="MRR" value={brl(summary.mrr)} hint={`Mensal ${brl(summary.mrrByBilling.mensal)} · Pré-pago ${brl(summary.mrrByBilling.pre_pago)} (total ÷ meses)`} />
+        <Kpi label="MRR (mensais ativos)" value={brl(summary.mrr)} hint={`${summary.activeByBilling.mensal} contratos mensais. Pré-pago não entra no MRR.`} />
         <Kpi label="Contratos ativos" value={String(summary.activeCount)} hint={`${summary.activeByBilling.pre_pago} pré-pagos · ${summary.activeByBilling.mensal} mensais`} />
-        <Kpi label="Vencem em 30 / 60 / 90 dias" value={`${summary.endingIn.d30} / ${summary.endingIn.d60} / ${summary.endingIn.d90}`} />
+        <Kpi label={`Pré-pago no mês (${month.key})`} value={brl(summary.prepaidCashMonth)} hint="Receita realizada: entra só no mês em que foi paga." />
         <Kpi label={`Recebido no mês (${month.key})`} value={brl(month.received)} hint={`A receber ${brl(month.pending)} · Vencido ${brl(month.overdue)}${query.data.unlinkedReceipts ? ` · ${query.data.unlinkedReceipts} sem contrato` : ""}`} />
       </div>
 
       <Card className="border-slate-200 shadow-sm">
-        <CardHeader><CardTitle className="text-base">Janela de renovação (18/11 a 14/12)</CardTitle></CardHeader>
-        <CardContent>
-          {summary.renewalWindow.length ? (
+        <CardHeader>
+          <CardTitle className="text-base">Projeção de renovação</CardTitle>
+          <p className="text-xs text-slate-500">Contratos que vencem e ainda não foram renovados. Estimativa = quantidade × ticket médio desses contratos.</p>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-3">
+            {summary.projection.map((p) => (
+              <button key={p.days} type="button" onClick={() => setProjectionDays(p.days)} className={cn("rounded-lg border p-3 text-left", projectionDays === p.days ? "border-blue-400 bg-blue-50" : "border-slate-200")}>
+                <p className="text-xs font-medium uppercase text-slate-500">Próximos {p.days} dias</p>
+                <p className="mt-1 text-xl font-bold text-slate-900">{brl(p.estimated)}</p>
+                <p className="text-xs text-slate-500">{p.count} contratos × ticket médio {brl(p.ticketMedio)}</p>
+              </button>
+            ))}
+          </div>
+          {selectedProjection && (selectedProjection.items.length ? (
             <ul className="divide-y divide-slate-100 text-sm">
-              {summary.renewalWindow.map((item) => (
-                <li key={item.id} className="flex justify-between py-2"><span className="font-medium text-slate-900">{item.storeName}</span><span className="text-slate-600">{date(item.endDate)} · {brl(item.value)}</span></li>
+              {selectedProjection.items.map((item) => (
+                <li key={item.id} className="flex justify-between gap-2 py-2">
+                  <span className="font-medium text-slate-900">{item.storeName} <span className="text-xs font-normal text-slate-500">{BILLING[item.billing]}{item.billing === "pre_pago" ? " · não renovado" : ""}</span></span>
+                  <span className="text-slate-600">{date(item.endDate)} · {brl(item.value)}</span>
+                </li>
               ))}
             </ul>
-          ) : <p className="text-sm text-slate-400">Nenhum contrato vence nessa janela.</p>}
+          ) : <p className="text-sm text-slate-400">Nenhum contrato vence nesse prazo.</p>)}
         </CardContent>
       </Card>
 
@@ -114,26 +134,42 @@ export default function Contracts() {
           <div className="overflow-x-auto">
             <table className="w-full min-w-[900px] text-left text-sm">
               <thead className="border-b text-xs uppercase tracking-wide text-slate-400">
-                <tr><th className="pb-3 pr-3">Loja</th><th className="pb-3 pr-3">Pagador</th><th className="pb-3 pr-3">Formato</th><th className="pb-3 pr-3">Tipo</th><th className="pb-3 pr-3">Período</th><th className="pb-3 pr-3 text-right">Valor</th><th className="pb-3 pr-3 text-right">MRR</th><th className="pb-3 pr-3 text-right">Recebido</th><th className="pb-3">Situação</th></tr>
+                <tr><th className="pb-3 pr-3">Loja</th><th className="pb-3 pr-3">Pagador</th><th className="pb-3 pr-3">Formato</th><th className="pb-3 pr-3">Período</th><th className="pb-3 pr-3 text-right">Valor</th><th className="pb-3 pr-3 text-right">Mensalidade</th><th className="pb-3 pr-3 text-right">Recebido</th><th className="pb-3">Situação</th></tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {rows.map((c) => (
-                  <tr key={c.id}>
-                    <td className="py-3 pr-3 font-semibold text-slate-900">{c.storeName}</td>
-                    <td className="py-3 pr-3 text-slate-600">{c.payerName || "—"}</td>
-                    <td className="py-3 pr-3">{BILLING[c.billing]}{c.billing === "mensal" ? ` · ${c.plan.length}x` : ""}{c.setupFee ? ` (implantação ${brl(c.setupFee)})` : ""}{c.notes && <span className="block text-xs text-slate-500">{c.notes}</span>}</td>
-                    <td className="py-3 pr-3 capitalize">{c.kind}{c.previousContractId ? ` (de #${c.previousContractId})` : ""}</td>
-                    <td className="py-3 pr-3 text-slate-600">{date(c.startDate)} a {date(c.endDate)}</td>
-                    <td className="py-3 pr-3 text-right">{brl(c.total)}</td>
-                    <td className="py-3 pr-3 text-right">{brl(c.mrr)}</td>
-                    <td className="py-3 pr-3 text-right">{brl(c.received)}</td>
-                    <td className="py-3"><span className={cn("rounded-full px-2 py-0.5 text-xs font-medium", STATUS_TONE[c.status] || "bg-slate-100")}>{c.status}</span></td>
-                  </tr>
-                ))}
+                {rows.map((c) => {
+                  const previous = c.previousContractId ? byId.get(c.previousContractId) : undefined;
+                  const open = openId === c.id;
+                  return [
+                    <tr key={c.id} className="cursor-pointer hover:bg-slate-50" onClick={() => setOpenId(open ? null : c.id)}>
+                      <td className="py-3 pr-3 font-semibold text-slate-900">{c.storeName}</td>
+                      <td className="py-3 pr-3 text-slate-600">{c.payerName || "—"}</td>
+                      <td className="py-3 pr-3">
+                        {c.kind === "renovacao" && <span className="mr-1 rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700">Renovação</span>}
+                        {BILLING[c.billing]}{c.billing === "mensal" ? ` · ${c.plan.length} parcelas` : ""}
+                      </td>
+                      <td className="py-3 pr-3 text-slate-600">{date(c.startDate)} a {date(c.endDate)}</td>
+                      <td className="py-3 pr-3 text-right">{brl(c.total)}</td>
+                      <td className="py-3 pr-3 text-right">{c.billing === "mensal" ? brl(c.mrr) : "—"}</td>
+                      <td className="py-3 pr-3 text-right">{brl(c.received)}</td>
+                      <td className="py-3"><span className={cn("rounded-full px-2 py-0.5 text-xs font-medium", STATUS_TONE[c.status] || "bg-slate-100")}>{c.status}</span></td>
+                    </tr>,
+                    open && (
+                      <tr key={`${c.id}-d`} className="bg-slate-50">
+                        <td colSpan={8} className="px-3 py-3 text-xs text-slate-600">
+                          {previous && <p>Renova o contrato de {BILLING[previous.billing].toLowerCase()} de {date(previous.startDate)} a {date(previous.endDate)} ({brl(previous.total)}).</p>}
+                          {c.setupFee ? <p>Taxa de implantação: {brl(c.setupFee)}.</p> : null}
+                          <p>Recebimentos previstos: {c.plan.map((p) => `${date(p.dueDate)} ${brl(p.amount)}`).join(" · ")}</p>
+                          {c.notes && <p>Observação: {c.notes}</p>}
+                        </td>
+                      </tr>
+                    ),
+                  ];
+                })}
               </tbody>
             </table>
           </div>
-          <p className="mt-3 text-xs text-slate-500">Pré-pago = pagamento único adiantado; mensal = projeto com prazo pago em parcelas. MRR do pré-pago = valor ÷ meses. Contratos não são excluídos: cancelar exige data e motivo.</p>
+          <p className="mt-3 text-xs text-slate-500">Clique na linha para ver detalhes (contrato anterior, parcelas e observações). Pré-pago = pagamento único adiantado; mensal = projeto com prazo pago em parcelas. Contratos não são excluídos: cancelar exige data e motivo.</p>
         </CardContent>
       </Card>
     </div>
