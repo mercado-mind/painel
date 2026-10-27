@@ -57,6 +57,7 @@ const allItems = [
     roles: ["admin"],
     children: [
       { title: "Dashboard", url: "/gestao-operacional/dashboard", value: "operational_management_dashboard" },
+      { title: "Contratos", url: "/gestao-operacional/contratos", value: "operational_management_contracts" },
       { title: "Configurações", url: "/gestao-operacional/configuracoes", value: "operational_management_settings" },
     ],
   },
