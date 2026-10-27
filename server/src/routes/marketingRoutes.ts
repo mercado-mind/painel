@@ -9,7 +9,6 @@ router.use((req, res, next) => requireAdmin(req as AuthenticatedRequest, res, ne
 const GRAPH_VERSION = "v24.0";
 type Row = Record<string, any>;
 const numeric = (value: unknown) => Number(value || 0);
-const leadActions = ["lead", "onsite_conversion.lead_grouped", "offsite_conversion.fb_pixel_lead"];
 const outcomes = ["lead", "onsite_conversion.lead_grouped", "offsite_conversion.fb_pixel_lead", "onsite_conversion.messaging_conversation_started_7d", "onsite_conversion.total_messaging_connection", "link_click", "purchase"];
 function resultFor(actions: Row[] = []) {
   // Prioritiza leads. Outros objetivos são identificados explicitamente pelo tipo de ação.
@@ -40,6 +39,9 @@ async function collect(path: string, token: string, params: Record<string, strin
 }
 async function discoverInstagram(token: string, warnings: string[]) {
   const profiles = new Map<string, { id: string; username: string }>();
+  const configured = process.env.META_INSTAGRAM_ACCOUNT_ID?.trim();
+  // Se o ID foi configurado, consultar somente o perfil do Kaue com o token do Instagram.
+  if (configured) return [{ id: configured, username: configured }];
   // Token de Instagram Login pode responder /me diretamente e não oferecer /me/accounts.
   try {
     const me = await graph("me", token, { fields: "id,username" });
@@ -55,13 +57,12 @@ async function discoverInstagram(token: string, warnings: string[]) {
     if (profiles.size === 0) warnings.push("Instagram: não foi possível descobrir o perfil por /me ou pelas Páginas vinculadas. Confira as permissões e o vínculo com a Página.");
   }
   // IDs de Instagram e contas de anúncio opcionais, sem nunca colocar o token no navegador.
-  const configured = process.env.META_INSTAGRAM_ACCOUNT_ID?.trim();
-  if (configured && !profiles.has(configured)) profiles.set(configured, { id: configured, username: configured });
   return [...profiles.values()];
 }
 router.get("/overview", async (req, res) => {
-  const token = process.env.INST_API_KEY_KAUE?.trim();
-  if (!token) return res.status(503).json({ error: "Integração Meta não configurada no backend." });
+  const adsToken = process.env.INST_API_KEY_KAUE?.trim();
+  const instagramToken = process.env.ACESS_TOKEN_INST?.trim();
+  if (!adsToken && !instagramToken) return res.status(503).json({ error: "Integrações Meta Ads e Instagram não configuradas no backend." });
   const today = new Date().toISOString().slice(0, 10);
   const days = Number(req.query.days || 30);
   let since: string;
@@ -87,13 +88,14 @@ router.get("/overview", async (req, res) => {
   const range = JSON.stringify({ since, until });
   const metrics = "spend,actions,impressions,clicks";
   let accountList: Row[] = [];
-  try {
-    accountList = await collect("me/adaccounts", token, { fields: "id,name,currency" }, 5);
+  if (adsToken) try {
+    accountList = await collect("me/adaccounts", adsToken, { fields: "id,name,currency" }, 5);
   } catch (error) {
     warnings.push("Meta Ads: não foi possível descobrir contas de anúncios. Verifique ads_read e o acesso da credencial.");
     console.error("[Marketing] Descoberta Ads:", error instanceof Error ? error.message : error);
   }
-  const configuredAds = process.env.META_AD_ACCOUNT_ID?.trim();
+  if (!adsToken) warnings.push("Meta Ads: INST_API_KEY_KAUE não configurada.");
+  const configuredAds = adsToken ? process.env.META_AD_ACCOUNT_ID?.trim() : undefined;
   if (configuredAds && !accountList.some((a) => a.id === configuredAds || a.id === `act_${configuredAds}`)) {
     accountList.push({ id: configuredAds.startsWith("act_") ? configuredAds : `act_${configuredAds}`, name: "Conta configurada", currency: "BRL" });
   }
@@ -101,13 +103,13 @@ router.get("/overview", async (req, res) => {
     const accountId = String(account.id);
     try {
       const [summary, campaignRows, adsetRows, adRows, campaignInsights, setInsights, adInsights] = await Promise.all([
-        collect(`${accountId}/insights`, token, { fields: metrics, time_range: range, level: "account" }, 2),
-        collect(`${accountId}/campaigns`, token, { fields: "id,name,effective_status,status,daily_budget,lifetime_budget" }),
-        collect(`${accountId}/adsets`, token, { fields: "id,name,campaign_id,effective_status,status,daily_budget,lifetime_budget" }),
-        collect(`${accountId}/ads`, token, { fields: "id,name,adset_id,campaign_id,effective_status,status" }),
-        collect(`${accountId}/insights`, token, { fields: "campaign_id," + metrics, level: "campaign", time_range: range }),
-        collect(`${accountId}/insights`, token, { fields: "adset_id," + metrics, level: "adset", time_range: range }),
-        collect(`${accountId}/insights`, token, { fields: "ad_id," + metrics, level: "ad", time_range: range }),
+        collect(`${accountId}/insights`, adsToken!, { fields: metrics, time_range: range, level: "account" }, 2),
+        collect(`${accountId}/campaigns`, adsToken!, { fields: "id,name,effective_status,status,daily_budget,lifetime_budget" }),
+        collect(`${accountId}/adsets`, adsToken!, { fields: "id,name,campaign_id,effective_status,status,daily_budget,lifetime_budget" }),
+        collect(`${accountId}/ads`, adsToken!, { fields: "id,name,adset_id,campaign_id,effective_status,status" }),
+        collect(`${accountId}/insights`, adsToken!, { fields: "campaign_id," + metrics, level: "campaign", time_range: range }),
+        collect(`${accountId}/insights`, adsToken!, { fields: "adset_id," + metrics, level: "adset", time_range: range }),
+        collect(`${accountId}/insights`, adsToken!, { fields: "ad_id," + metrics, level: "ad", time_range: range }),
       ]);
       const summarize = (row?: Row) => {
         const spend = numeric(row?.spend);
@@ -131,10 +133,11 @@ router.get("/overview", async (req, res) => {
       warnings.push(`Não foi possível consultar todas as métricas da conta ${account.name}.`);
     }
   }
-  const profiles = await discoverInstagram(token, warnings);
+  const profiles = instagramToken ? await discoverInstagram(instagramToken, warnings) : [];
+  if (!instagramToken) warnings.push("Instagram: ACESS_TOKEN_INST não configurado.");
   for (const profile of profiles) {
     try {
-      const media = await collect(`${profile.id}/media`, token, { fields: "id,caption,media_type,timestamp,permalink,like_count,comments_count" }, 20);
+      const media = await collect(`${profile.id}/media`, instagramToken!, { fields: "id,caption,media_type,timestamp,permalink,like_count,comments_count" }, 20);
       const posts = media.filter((m) => m.timestamp && m.timestamp.slice(0, 10) >= since && m.timestamp.slice(0, 10) <= until);
       instagram.push({ id: profile.id, username: profile.username, posts: posts.map((post) => ({ id: post.id, caption: post.caption || "",
         type: post.media_type, date: post.timestamp, permalink: post.permalink, likes: numeric(post.like_count), comments: numeric(post.comments_count) })) });
