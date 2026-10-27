@@ -7,84 +7,144 @@ router.use(authenticateUser);
 router.use((req, res, next) => requireAdmin(req as AuthenticatedRequest, res, next));
 
 const GRAPH_VERSION = "v24.0";
+type Row = Record<string, any>;
+const numeric = (value: unknown) => Number(value || 0);
+const leadActions = ["lead", "onsite_conversion.lead_grouped", "offsite_conversion.fb_pixel_lead"];
+const outcomes = ["lead", "onsite_conversion.lead_grouped", "offsite_conversion.fb_pixel_lead", "onsite_conversion.messaging_conversation_started_7d", "onsite_conversion.total_messaging_connection", "link_click", "purchase"];
+function resultFor(actions: Row[] = []) {
+  // Prioritiza leads. Outros objetivos são identificados explicitamente pelo tipo de ação.
+  for (const type of outcomes) {
+    const action = actions.find((item) => item.action_type === type);
+    if (action) return { count: numeric(action.value), type };
+  }
+  return { count: 0, type: null };
+}
 async function graph(path: string, token: string, params: Record<string, string> = {}) {
   const url = new URL(`https://graph.facebook.com/${GRAPH_VERSION}/${path}`);
-  Object.entries(params).forEach(([key, value]) => url.searchParams.set(key, value));
+  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
   const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-  const data = await response.json();
-  if (!response.ok || data.error) throw new Error(data.error?.message || "Falha na Meta Graph API");
-  return data;
+  const payload = await response.json();
+  if (!response.ok || payload.error) throw new Error(`Meta ${payload.error?.code || response.status}: ${payload.error?.message || "Falha na consulta"}`);
+  return payload;
 }
-
-async function collect(path: string, token: string, params: Record<string, string>, maxPages = 10): Promise<any[]> {
-  const values: any[] = [];
+async function collect(path: string, token: string, params: Record<string, string>, maxPages = 20): Promise<Row[]> {
+  const items: Row[] = [];
   let after: string | undefined;
   for (let page = 0; page < maxPages; page++) {
-    const result = await graph(path, token, { ...params, limit: "100", ...(after ? { after } : {}) });
-    values.push(...(result.data || []));
-    after = result.paging?.cursors?.after;
-    if (!result.paging?.next || !after) break;
+    const data = await graph(path, token, { limit: "100", ...params, ...(after ? { after } : {}) });
+    items.push(...(data.data || []));
+    if (!data.paging?.next || !data.paging?.cursors?.after || data.paging.cursors.after === after) break;
+    after = data.paging.cursors.after;
   }
-  return values;
+  return items;
 }
-
+async function discoverInstagram(token: string, warnings: string[]) {
+  const profiles = new Map<string, { id: string; username: string }>();
+  // Token de Instagram Login pode responder /me diretamente e não oferecer /me/accounts.
+  try {
+    const me = await graph("me", token, { fields: "id,username" });
+    if (me.username && me.id) profiles.set(String(me.id), { id: String(me.id), username: me.username });
+  } catch { /* token pode ser de Facebook Login */ }
+  try {
+    const pages = await collect("me/accounts", token, { fields: "id,name,instagram_business_account{id,username},connected_instagram_account{id,username}" }, 5);
+    for (const page of pages) {
+      const ig = page.instagram_business_account || page.connected_instagram_account;
+      if (ig?.id) profiles.set(String(ig.id), { id: String(ig.id), username: ig.username || String(ig.id) });
+    }
+  } catch (err) {
+    if (profiles.size === 0) warnings.push("Instagram: não foi possível descobrir o perfil por /me ou pelas Páginas vinculadas. Confira as permissões e o vínculo com a Página.");
+  }
+  // IDs de Instagram e contas de anúncio opcionais, sem nunca colocar o token no navegador.
+  const configured = process.env.META_INSTAGRAM_ACCOUNT_ID?.trim();
+  if (configured && !profiles.has(configured)) profiles.set(configured, { id: configured, username: configured });
+  return [...profiles.values()];
+}
 router.get("/overview", async (req, res) => {
   const token = process.env.INST_API_KEY_KAUE?.trim();
-  if (!token) return res.status(503).json({ error: "INST_API_KEY_KAUE não configurada." });
+  if (!token) return res.status(503).json({ error: "Integração Meta não configurada no backend." });
+  const today = new Date().toISOString().slice(0, 10);
   const days = Number(req.query.days || 30);
-  if (![7, 30, 90].includes(days)) return res.status(400).json({ error: "Período inválido." });
-  const now = new Date();
-  const since = new Date(now);
-  since.setUTCDate(since.getUTCDate() - days + 1);
-  const begin = since.toISOString().slice(0, 10);
-  const end = now.toISOString().slice(0, 10);
-  const errors: string[] = [];
-  const accounts: Array<{ id: string; name: string; currency: string; spend: number; leads: number }> = [];
-  const ads: any[] = [];
-  const instagram: any[] = [];
-
-  const [accountsResult, pagesResult] = await Promise.allSettled([
-    collect("me/adaccounts", token, { fields: "id,name,currency" }, 5),
-    collect("me/accounts", token, { fields: "id,name,instagram_business_account{id,username}" }, 5),
-  ]);
-  if (accountsResult.status === "rejected") errors.push("Sem acesso às contas de anúncio: verifique ads_read e vínculo com a conta.");
-  if (pagesResult.status === "rejected") errors.push("Sem acesso às páginas e Instagram: verifique as permissões e vínculos.");
-
-  for (const account of accountsResult.status === "fulfilled" ? accountsResult.value : []) {
+  let since: string;
+  let until: string;
+  if (req.query.since || req.query.until) {
+    since = String(req.query.since || "");
+    until = String(req.query.until || "");
+  } else {
+    if (![7, 15, 30].includes(days)) return res.status(400).json({ error: "Período inválido." });
+    const first = new Date();
+    first.setUTCDate(first.getUTCDate() - days + 1);
+    since = first.toISOString().slice(0, 10);
+    until = today;
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(since) || !/^\d{4}-\d{2}-\d{2}$/.test(until) || since > until || until > today ||
+      (Date.parse(until) - Date.parse(since)) / 86400000 > 366) return res.status(400).json({ error: "Intervalo de datas inválido." });
+  const warnings: string[] = [];
+  const accounts: Row[] = [];
+  const campaigns: Row[] = [];
+  const adsets: Row[] = [];
+  const ads: Row[] = [];
+  const instagram: Row[] = [];
+  const range = JSON.stringify({ since, until });
+  const metrics = "spend,actions,impressions,clicks";
+  let accountList: Row[] = [];
+  try {
+    accountList = await collect("me/adaccounts", token, { fields: "id,name,currency" }, 5);
+  } catch (error) {
+    warnings.push("Meta Ads: não foi possível descobrir contas de anúncios. Verifique ads_read e o acesso da credencial.");
+    console.error("[Marketing] Descoberta Ads:", error instanceof Error ? error.message : error);
+  }
+  const configuredAds = process.env.META_AD_ACCOUNT_ID?.trim();
+  if (configuredAds && !accountList.some((a) => a.id === configuredAds || a.id === `act_${configuredAds}`)) {
+    accountList.push({ id: configuredAds.startsWith("act_") ? configuredAds : `act_${configuredAds}`, name: "Conta configurada", currency: "BRL" });
+  }
+  for (const account of accountList) {
+    const accountId = String(account.id);
     try {
-      const range = JSON.stringify({ since: begin, until: end });
-      const [insights, accountAds] = await Promise.all([
-        collect(`${account.id}/insights`, token, { fields: "spend,actions", time_range: range, level: "account" }, 2),
-        collect(`${account.id}/ads`, token, { fields: "id,name,status,effective_status,campaign{name}", limit: "100" }, 10),
+      const [summary, campaignRows, adsetRows, adRows, campaignInsights, setInsights, adInsights] = await Promise.all([
+        collect(`${accountId}/insights`, token, { fields: metrics, time_range: range, level: "account" }, 2),
+        collect(`${accountId}/campaigns`, token, { fields: "id,name,effective_status,status,daily_budget,lifetime_budget" }),
+        collect(`${accountId}/adsets`, token, { fields: "id,name,campaign_id,effective_status,status,daily_budget,lifetime_budget" }),
+        collect(`${accountId}/ads`, token, { fields: "id,name,adset_id,campaign_id,effective_status,status" }),
+        collect(`${accountId}/insights`, token, { fields: "campaign_id," + metrics, level: "campaign", time_range: range }),
+        collect(`${accountId}/insights`, token, { fields: "adset_id," + metrics, level: "adset", time_range: range }),
+        collect(`${accountId}/insights`, token, { fields: "ad_id," + metrics, level: "ad", time_range: range }),
       ]);
-      const spend = insights.reduce((sum, row) => sum + Number(row.spend || 0), 0);
-      const leadTypes = new Set(["lead", "onsite_conversion.lead_grouped", "offsite_conversion.fb_pixel_lead"]);
-      const leads = insights.flatMap((row) => row.actions || []).filter((action: any) => leadTypes.has(action.action_type)).reduce((sum: number, action: any) => sum + Number(action.value || 0), 0);
-      accounts.push({ id: account.id, name: account.name, currency: account.currency || "BRL", spend, leads });
-      ads.push(...accountAds.map((ad) => ({ id: ad.id, name: ad.name, account: account.name, status: ad.effective_status || ad.status, campaign: ad.campaign?.name || "—" })));
+      const summarize = (row?: Row) => {
+        const spend = numeric(row?.spend);
+        const result = resultFor(row?.actions || []);
+        return { spend, results: result.count, resultType: result.type, costPerResult: result.count > 0 ? spend / result.count : null,
+          impressions: numeric(row?.impressions), clicks: numeric(row?.clicks) };
+      };
+      const index = (rows: Row[], key: string) => new Map(rows.map((item) => [String(item[key]), item]));
+      const ci = index(campaignInsights, "campaign_id"), si = index(setInsights, "adset_id"), ai = index(adInsights, "ad_id");
+      const base = { accountId, account: account.name, currency: account.currency || "BRL" };
+      const aggregate = summary.reduce((acc, item) => ({ spend: acc.spend + numeric(item.spend), actions: [...acc.actions, ...(item.actions || [])] }), { spend: 0, actions: [] as Row[] });
+      accounts.push({ ...base, ...summarize(aggregate) });
+      campaigns.push(...campaignRows.map((item) => ({ ...base, id: item.id, name: item.name, status: item.effective_status || item.status,
+        budget: item.daily_budget ? numeric(item.daily_budget) / 100 : null, ...summarize(ci.get(String(item.id))) })));
+      adsets.push(...adsetRows.map((item) => ({ ...base, id: item.id, campaignId: item.campaign_id, name: item.name, status: item.effective_status || item.status,
+        budget: item.daily_budget ? numeric(item.daily_budget) / 100 : null, ...summarize(si.get(String(item.id))) })));
+      ads.push(...adRows.map((item) => ({ ...base, id: item.id, campaignId: item.campaign_id, adsetId: item.adset_id, name: item.name,
+        status: item.effective_status || item.status, ...summarize(ai.get(String(item.id))) })));
     } catch (error) {
-      console.error("[Marketing] Falha conta de anúncios:", account.id, error instanceof Error ? error.message : error);
-      errors.push(`Falha ao consultar conta ${account.name}.`);
+      console.error("[Marketing] Conta de Ads:", accountId, error instanceof Error ? error.message : error);
+      warnings.push(`Não foi possível consultar todas as métricas da conta ${account.name}.`);
     }
   }
-  const seen = new Set<string>();
-  for (const page of pagesResult.status === "fulfilled" ? pagesResult.value : []) {
-    const ig = page.instagram_business_account;
-    if (!ig?.id || seen.has(ig.id)) continue;
-    seen.add(ig.id);
+  const profiles = await discoverInstagram(token, warnings);
+  for (const profile of profiles) {
     try {
-      const media = await collect(`${ig.id}/media`, token, { fields: "id,caption,media_type,timestamp,permalink,like_count,comments_count" }, 10);
-      const posts = media.filter((post) => post.timestamp?.slice(0, 10) >= begin && post.timestamp?.slice(0, 10) <= end);
-      instagram.push({ id: ig.id, username: ig.username || ig.id, posts: posts.map((post) => ({
-        id: post.id, caption: post.caption || "", type: post.media_type, date: post.timestamp,
-        permalink: post.permalink, likes: post.like_count || 0, comments: post.comments_count || 0,
-      })) });
+      const media = await collect(`${profile.id}/media`, token, { fields: "id,caption,media_type,timestamp,permalink,like_count,comments_count" }, 20);
+      const posts = media.filter((m) => m.timestamp && m.timestamp.slice(0, 10) >= since && m.timestamp.slice(0, 10) <= until);
+      instagram.push({ id: profile.id, username: profile.username, posts: posts.map((post) => ({ id: post.id, caption: post.caption || "",
+        type: post.media_type, date: post.timestamp, permalink: post.permalink, likes: numeric(post.like_count), comments: numeric(post.comments_count) })) });
     } catch (error) {
-      console.error("[Marketing] Falha Instagram:", ig.id, error instanceof Error ? error.message : error);
-      errors.push(`Falha ao consultar @${ig.username || ig.id}.`);
+      console.error("[Marketing] Instagram:", profile.id, error instanceof Error ? error.message : error);
+      warnings.push(`Instagram @${profile.username}: publicações indisponíveis. Verifique acesso de leitura e conta profissional.`);
     }
   }
-  res.json({ accounts, ads, instagram, errors, period: days, complete: errors.length === 0 });
+  res.json({ since, until, accounts, campaigns, adsets, ads, instagram, errors: warnings,
+    diagnostics: { adAccountsFound: accountList.length, instagramProfilesFound: profiles.length, instagramUsernames: profiles.map((p) => p.username),
+      instagramHint: profiles.length === 0 ? "Defina META_INSTAGRAM_ACCOUNT_ID no backend se o token não permitir descoberta automática." : null } });
 });
-
 export default router;
