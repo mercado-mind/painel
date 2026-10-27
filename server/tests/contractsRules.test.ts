@@ -36,6 +36,15 @@ test("mensal = parcelas até o fim (Giovanna/GHIO R$ 2.500 de 07/10/2026 a 07/04
     assert.equal(addMonths("2026-01-31", 1), "2026-02-28");
 });
 
+test("Aromaco: mensal de 6 meses com taxa de implantação R$ 4.500 + 5 × R$ 2.590 (MRR = parcela)", () => {
+    const aromaco = c({ billing: "mensal", monthlyValue: 2590, setupFee: 4500, months: 6, startDate: "2026-09-14", endDate: "2027-03-14" });
+    const plan = receiptPlan(aromaco);
+    assert.deepEqual(plan.map((p) => [p.dueDate, p.amount]), [["2026-09-14", 4500], ["2026-10-14", 2590], ["2026-11-14", 2590], ["2026-12-14", 2590], ["2027-01-14", 2590], ["2027-02-14", 2590]]);
+    assert.equal(contractTotal(aromaco), 4500 + 5 * 2590);
+    assert.equal(monthlyRecurring(aromaco), 2590);
+    assert.match(validateContract({ storeName: "X", billing: "pre_pago", totalValue: 1, setupFee: 10, startDate: "2026-01-01", endDate: "2026-04-01" }).join(" "), /implantação/);
+});
+
 test("regras de cadastro: fim obrigatório nos dois formatos, renovação com anterior, cancelamento com data e motivo", () => {
     assert.match(validateContract({ storeName: "X", billing: "mensal", monthlyValue: 1500, startDate: "2026-10-03" }).join(" "), /data de fim/);
     assert.match(validateContract({ storeName: "X", billing: "pre_pago", startDate: "2026-10-03", endDate: "2027-01-03" }).join(" "), /valor total/);

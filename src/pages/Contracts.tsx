@@ -19,6 +19,8 @@ interface ContractItem {
   mrr: number;
   received: number;
   previousContractId: number | null;
+  setupFee: number | null;
+  notes: string | null;
   plan: Array<{ dueDate: string; amount: number; installment: number; of: number }>;
 }
 
@@ -119,7 +121,7 @@ export default function Contracts() {
                   <tr key={c.id}>
                     <td className="py-3 pr-3 font-semibold text-slate-900">{c.storeName}</td>
                     <td className="py-3 pr-3 text-slate-600">{c.payerName || "—"}</td>
-                    <td className="py-3 pr-3">{BILLING[c.billing]}{c.billing === "mensal" ? ` · ${c.plan.length}x` : ""}</td>
+                    <td className="py-3 pr-3">{BILLING[c.billing]}{c.billing === "mensal" ? ` · ${c.plan.length}x` : ""}{c.setupFee ? ` (implantação ${brl(c.setupFee)})` : ""}{c.notes && <span className="block text-xs text-slate-500">{c.notes}</span>}</td>
                     <td className="py-3 pr-3 capitalize">{c.kind}{c.previousContractId ? ` (de #${c.previousContractId})` : ""}</td>
                     <td className="py-3 pr-3 text-slate-600">{date(c.startDate)} a {date(c.endDate)}</td>
                     <td className="py-3 pr-3 text-right">{brl(c.total)}</td>

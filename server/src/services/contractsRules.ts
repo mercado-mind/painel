@@ -18,6 +18,8 @@ export interface Contract {
     totalValue: number | null;
     monthlyValue: number | null;
     months: number | null;
+    /** Taxa de implantação do mensal: 1º pagamento; as parcelas começam no mês seguinte. */
+    setupFee?: number | null;
     startDate: string; // YYYY-MM-DD
     endDate: string;   // YYYY-MM-DD
     status: ContractStatus;
@@ -57,7 +59,7 @@ const round2 = (value: number) => Math.round(value * 100) / 100;
 /** Valor total do contrato: pré-pago = pacote; mensal = parcela × meses. */
 export function contractTotal(contract: Contract): number {
     if (contract.billing === "pre_pago") return round2(contract.totalValue || 0);
-    return round2((contract.monthlyValue || 0) * contractMonths(contract));
+    return round2(receiptPlan(contract).reduce((total, item) => total + item.amount, 0));
 }
 
 /** MRR do contrato: mensal = parcela; pré-pago = total ÷ meses (receita mensal equivalente). */
@@ -70,12 +72,15 @@ export function monthlyRecurring(contract: Contract): number {
 export function receiptPlan(contract: Contract): PlannedReceipt[] {
     if (contract.billing === "pre_pago") return [{ dueDate: contract.startDate, amount: contractTotal(contract), installment: 1, of: 1 }];
     const months = contractMonths(contract);
-    return Array.from({ length: months }, (_, index) => ({
-        dueDate: addMonths(contract.startDate, index),
-        amount: round2(contract.monthlyValue || 0),
-        installment: index + 1,
-        of: months,
-    }));
+    const setup = Number(contract.setupFee || 0) > 0 ? round2(Number(contract.setupFee)) : 0;
+    // Com taxa de implantação: 1º pagamento = taxa; depois (meses − 1) parcelas.
+    const installments = setup ? months - 1 : months;
+    const offset = setup ? 1 : 0;
+    const plan: PlannedReceipt[] = setup ? [{ dueDate: contract.startDate, amount: setup, installment: 1, of: months }] : [];
+    for (let index = 0; index < installments; index += 1) {
+        plan.push({ dueDate: addMonths(contract.startDate, index + offset), amount: round2(contract.monthlyValue || 0), installment: index + 1 + offset, of: months });
+    }
+    return plan;
 }
 
 /** Erros de cadastro (mesmas regras das constraints do banco, para a tela avisar antes). */
@@ -90,6 +95,7 @@ export function validateContract(contract: Partial<Contract>): string[] {
     if (contract.billing === "mensal" && !(Number(contract.monthlyValue) > 0)) errors.push("Mensal precisa do valor da parcela.");
     if (contract.kind === "renovacao" && !contract.previousContractId) errors.push("Renovação precisa apontar o contrato anterior.");
     if (contract.status === "cancelado" && (!contract.cancelledAt || !contract.cancelReason)) errors.push("Cancelamento exige data e motivo.");
+    if (contract.setupFee && contract.billing !== "mensal") errors.push("Taxa de implantação só existe no mensal.");
     return errors;
 }
 

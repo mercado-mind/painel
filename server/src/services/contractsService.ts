@@ -22,9 +22,9 @@ export class ContractsTablesMissingError extends Error {
     constructor() { super("As tabelas de contratos ainda não foram criadas neste banco."); }
 }
 
-const CONTRACT_COLUMNS = "id, ml_token_id, store_name, payer_id, billing, kind, origin, total_value, monthly_value, months, start_date, end_date, previous_contract_id, status, cancelled_at, cancel_reason";
+const CONTRACT_COLUMNS = "id, ml_token_id, store_name, payer_id, billing, kind, origin, total_value, monthly_value, months, setup_fee, notes, start_date, end_date, previous_contract_id, status, cancelled_at, cancel_reason";
 
-type ContractRow = Contract & { payerId: string | null; mlTokenId: string | null; origin: string };
+type ContractRow = Contract & { payerId: string | null; mlTokenId: string | null; origin: string; notes: string | null };
 
 function toContract(row: any): ContractRow {
     return {
@@ -36,6 +36,8 @@ function toContract(row: any): ContractRow {
         totalValue: row.total_value === null ? null : Number(row.total_value),
         monthlyValue: row.monthly_value === null ? null : Number(row.monthly_value),
         months: row.months,
+        setupFee: row.setup_fee === null || row.setup_fee === undefined ? null : Number(row.setup_fee),
+        notes: row.notes || null,
         startDate: row.start_date,
         endDate: row.end_date,
         status: row.status,

@@ -52,6 +52,8 @@ create table if not exists public.contracts (
     total_value numeric(12,2),                         -- pré-pago: valor do pacote
     monthly_value numeric(12,2),                       -- mensal: mensalidade; pré-pago: total ÷ meses
     months integer,                                   -- duração em meses (parcelas do mensal)
+    setup_fee numeric(12,2),                          -- taxa de implantação (1º pagamento; as parcelas começam no mês seguinte)
+    notes text,
     start_date date not null,
     end_date date not null,
     previous_contract_id bigint references public.contracts(id),
@@ -63,6 +65,7 @@ create table if not exists public.contracts (
     created_by text,
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now(),
+    constraint contracts_setup_fee check (setup_fee is null or (setup_fee > 0 and billing = 'mensal')),
     constraint contracts_dates check (end_date is null or end_date >= start_date),
     constraint contracts_renewal_needs_previous check (kind <> 'renovacao' or previous_contract_id is not null),
     constraint contracts_cancel_fields check (status <> 'cancelado' or (cancelled_at is not null and coalesce(cancel_reason,'') <> '')),
