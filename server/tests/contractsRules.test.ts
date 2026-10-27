@@ -117,8 +117,63 @@ test("tela de contratos: TCV/MRR, renovados × não renovados e taxa de renovaç
     ];
     const v = renewalView(list, "2026-10-28");
     assert.deepEqual(v.renewed.map((r) => [r.storeName, r.previousEnd, r.format]), [["Giovanna", "2026-10-07", "MRR"]]);
-    assert.deepEqual(v.notRenewed.map((r) => [r.storeName, r.ended]), [["Mari Rosene", true], ["Gabilan", false]]);
-    assert.equal(v.renewalRate, 50); // 1 renovado ÷ (1 + 1 terminado sem renovação)
+    assert.deepEqual(v.notRenewed.map((r) => [r.storeName, r.ended]), [["Mari Rosene", true]]);
+    assert.deepEqual(v.pending.map((r) => r.storeName), ["Gabilan"]); // termina em 30 dias: a decidir, não conta
+    assert.equal(v.renewalRate, 50); // 1 renovado ÷ 2 decididos
+    assert.equal(v.renewed[0].renewalNumber, 1);
     assert.equal(documentStatus([{ name: "a", email: null, signed: true, rejected: false, viewed: true }, { name: "b", email: null, signed: false, rejected: false, viewed: false }]), "aguardando");
     assert.equal(documentStatus([{ name: "a", email: null, signed: true, rejected: false, viewed: true }]), "assinado");
+});
+
+test("renovação explícita: em negociação não conta; 'não renovado' manual entra; contagem de renovações na cadeia", async () => {
+    const { renewalView, renewalNumber } = await import("../src/services/contractsRules");
+    const list: Contract[] = [
+        c({ id: 1, storeName: "GSA", billing: "pre_pago", totalValue: 4500, months: 3, startDate: "2026-02-25", endDate: "2026-05-25", status: "renovado" }),
+        c({ id: 2, storeName: "GSA", billing: "pre_pago", kind: "renovacao", previousContractId: 1, totalValue: 4500, months: 3, startDate: "2026-05-25", endDate: "2026-08-25", status: "renovado" }),
+        c({ id: 3, storeName: "GSA", billing: "pre_pago", kind: "renovacao", previousContractId: 2, totalValue: 4500, months: 3, startDate: "2026-09-04", endDate: "2026-12-04" }),
+        c({ id: 4, storeName: "Aerton", billing: "pre_pago", totalValue: 6507, months: 3, startDate: "2026-07-20", endDate: "2026-10-20", renewalOutcome: "em_negociacao" }),
+        c({ id: 5, storeName: "Amo", billing: "pre_pago", totalValue: 7530, months: 3, startDate: "2026-08-21", endDate: "2026-11-21", renewalOutcome: "nao_renovado", renewalOutcomeReason: "sem verba" }),
+    ];
+    const byId = new Map(list.map((x) => [String(x.id), x]));
+    assert.equal(renewalNumber(list[2], byId), 2);
+    const v = renewalView(list, "2026-10-28");
+    assert.deepEqual(v.renewed.map((r) => r.renewalNumber).sort(), [1, 2]);
+    assert.deepEqual(v.negotiating.map((r) => r.storeName), ["Aerton"]); // venceu, mas em negociação: fora da taxa
+    assert.deepEqual(v.notRenewed.map((r) => [r.storeName, r.reason, r.marked]), [["Amo", "sem verba", true]]);
+    assert.equal(v.decided, 3);
+    assert.equal(v.renewalRate, 67);
+    assert.equal(v.renewedClients, 1);
+});
+
+test("financeiro: DRE caixa e competência, TCV distribuído, MRR/ticket e a receber", async () => {
+    const f = await import("../src/services/financeRules");
+    const entries = [
+        { entryDate: "2026-10-05", amount: 1500, contractModel: "MRR", clientName: "Decor" },
+        { entryDate: "2026-10-01", amount: 9000, contractModel: "TCV", clientName: "X", months: 3 },
+        { entryDate: "0026-10-22", amount: 2000, contractModel: "MRR", clientName: "data errada" },
+    ];
+    const expenses = [
+        { referenceMonth: "2026-10-01", dueDate: "2026-10-20", paidAt: "2026-10-20", plannedValue: 1000, actualValue: null, status: "pago" as const, costClass: "operacao" as const, category: "Folha", description: "a" },
+        { referenceMonth: "2026-10-01", dueDate: "2026-10-30", paidAt: null, plannedValue: 500, actualValue: null, status: "pendente" as const, costClass: "crescimento" as const, category: "Tráfego", description: "b" },
+        { referenceMonth: "2026-10-01", dueDate: "2026-10-15", paidAt: "2026-10-15", plannedValue: 2800, actualValue: 1400, status: "pago" as const, costClass: "crescimento" as const, category: "Prestação", description: "c" },
+    ];
+    const caixa = f.buildDre({ month: "2026-10", regime: "caixa", entries, expenses, taxRate: 0.06 });
+    assert.equal(caixa.gross, 10500);
+    assert.equal(caixa.taxes, 630);
+    assert.equal(caixa.operational, 1000);
+    assert.equal(caixa.growth, 1400); // realizado vale mais que o previsto; pendente fora do caixa
+    assert.equal(caixa.profit, 10500 - 630 - 1000 - 1400);
+    const comp = f.buildDre({ month: "2026-10", regime: "competencia", entries, expenses, taxRate: 0.06 });
+    assert.equal(comp.gross, 1500 + 3000); // TCV 9000 ÷ 3
+    assert.equal(comp.growth, 1900); // pendente conta na competência
+    assert.equal(f.buildDre({ month: "2026-12", regime: "competencia", entries, expenses: [], taxRate: 0.06 }).gross, 3000);
+    const contracts: Contract[] = [
+        c({ id: 1, billing: "mensal", monthlyValue: 2000, startDate: "2026-10-22", endDate: "2027-04-22" }),
+        c({ id: 2, billing: "mensal", monthlyValue: 1000, startDate: "2026-09-01", endDate: "2026-12-01" }),
+        c({ id: 3, billing: "pre_pago", totalValue: 7500, months: 3, startDate: "2026-08-24", endDate: "2026-11-24" }),
+    ];
+    assert.deepEqual(f.mrrKpis(contracts, "2026-10-28"), { mrr: 3000, activeMensal: 2, ticket: 1500 });
+    const r = f.receivables(contracts, "2026-10-28", [{ dueDate: "2026-11-10", amount: 300, status: "pendente" }, { dueDate: "2026-10-01", amount: 99, status: "vencido" }]);
+    assert.deepEqual(r.months.map((m) => [m.month, m.scheduled, m.asaas]), [["2026-10", 0, 0], ["2026-11", 3000, 300], ["2026-12", 2000, 0]]);
+    assert.equal(r.overdue, 99);
 });

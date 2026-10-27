@@ -26,6 +26,9 @@ export interface Contract {
     previousContractId?: number | string | null;
     cancelledAt?: string | null;
     cancelReason?: string | null;
+    /** Desfecho explícito: em negociação ou não renovado (churn, com motivo). */
+    renewalOutcome?: "em_negociacao" | "nao_renovado" | null;
+    renewalOutcomeReason?: string | null;
 }
 
 export interface PlannedReceipt { dueDate: string; amount: number; installment: number; of: number }
@@ -276,29 +279,72 @@ export function daysUntil(day: string, target: string): number {
     return Math.round((Date.parse(`${target}T12:00:00Z`) - Date.parse(`${day}T12:00:00Z`)) / 86_400_000);
 }
 
+/** Quantas renovações há na cadeia até este contrato (0 = contrato original). */
+export function renewalNumber<T extends Contract>(contract: T, byId: Map<string, T>): number {
+    let count = 0;
+    let current: T | undefined = contract;
+    const seen = new Set<string>();
+    while (current && current.previousContractId != null && !seen.has(String(current.id))) {
+        seen.add(String(current.id));
+        count += 1;
+        current = byId.get(String(current.previousContractId));
+    }
+    return count;
+}
+
 /**
- * Renovações: "renovado" = contrato que tem um sucessor (renovação apontando
- * para ele); "não renovado" = já terminou ou termina em até 30 dias sem
- * sucessor (cancelados ficam fora). Taxa = renovados ÷ (renovados + terminados sem renovação).
+ * Renovações (decisão explícita, sem "falsa sensação"):
+ *  - renovado: existe contrato sucessor apontando para ele;
+ *  - não renovado: marcado como "não renovado" (motivo) OU já passou do fim
+ *    sem sucessor e sem estar "em negociação";
+ *  - em negociação: marcado assim e ainda sem sucessor (não conta como renovado);
+ *  - a decidir: termina em até 30 dias, sem sucessor nem desfecho.
+ * Taxa = renovados ÷ decididos (só contratos cujo fim já passou ou que têm desfecho).
  */
 export function renewalView<T extends Contract>(contracts: T[], day: string) {
     const byId = new Map(contracts.map((c) => [String(c.id), c]));
-    const renewals = contracts.filter((c) => c.kind === "renovacao" && c.previousContractId != null && byId.has(String(c.previousContractId)));
-    const renewed = renewedIds(contracts);
-    const renewedList = renewals.map((next) => {
-        const previous = byId.get(String(next.previousContractId))!;
-        return { storeName: next.storeName, previousId: previous.id, previousEnd: previous.endDate, contractId: next.id, start: next.startDate, end: next.endDate, format: FORMAT_LABEL[next.billing] };
-    }).sort((a, b) => b.start.localeCompare(a.start));
-    const notRenewed = contracts
-        .filter((c) => c.status !== "cancelado" && !renewed.has(String(c.id)) && c.endDate <= addDays(day, 30))
-        .map((c) => ({ storeName: c.storeName, contractId: c.id, end: c.endDate, format: FORMAT_LABEL[c.billing], ended: c.endDate < day, daysLeft: daysUntil(day, c.endDate) }))
-        .sort((a, b) => a.end.localeCompare(b.end));
-    const endedWithout = notRenewed.filter((c) => c.ended).length;
-    const base = renewedList.length + endedWithout;
+    const successorOf = new Map<string, T>();
+    for (const c of contracts) if (c.previousContractId != null && byId.has(String(c.previousContractId))) successorOf.set(String(c.previousContractId), c);
+    const renewedList: Array<{ storeName: string; previousId: Contract["id"]; previousEnd: string; contractId: Contract["id"]; start: string; end: string; format: "TCV" | "MRR"; renewalNumber: number }> = [];
+    const notRenewed: Array<{ storeName: string; contractId: Contract["id"]; end: string; format: "TCV" | "MRR"; ended: boolean; daysLeft: number; reason: string | null; marked: boolean }> = [];
+    const negotiating: Array<{ storeName: string; contractId: Contract["id"]; end: string; format: "TCV" | "MRR"; daysLeft: number; reason: string | null }> = [];
+    const pending: Array<{ storeName: string; contractId: Contract["id"]; end: string; format: "TCV" | "MRR"; daysLeft: number }> = [];
+    let decided = 0;
+    let renewedDecided = 0;
+    for (const c of contracts) {
+        if (c.status === "cancelado") continue;
+        const next = successorOf.get(String(c.id));
+        const base = { storeName: c.storeName, contractId: c.id, end: c.endDate, format: FORMAT_LABEL[c.billing] };
+        if (next) {
+            renewedList.push({ storeName: next.storeName, previousId: c.id, previousEnd: c.endDate, contractId: next.id, start: next.startDate, end: next.endDate, format: FORMAT_LABEL[next.billing], renewalNumber: renewalNumber(next, byId) });
+            decided += 1;
+            renewedDecided += 1;
+            continue;
+        }
+        const ended = c.endDate < day;
+        if (c.renewalOutcome === "nao_renovado" || (ended && c.renewalOutcome !== "em_negociacao")) {
+            notRenewed.push({ ...base, ended, daysLeft: daysUntil(day, c.endDate), reason: c.renewalOutcomeReason || null, marked: c.renewalOutcome === "nao_renovado" });
+            decided += 1;
+        } else if (c.renewalOutcome === "em_negociacao") {
+            negotiating.push({ ...base, daysLeft: daysUntil(day, c.endDate), reason: c.renewalOutcomeReason || null });
+        } else if (c.endDate <= addDays(day, 30)) {
+            pending.push({ ...base, daysLeft: daysUntil(day, c.endDate) });
+        }
+    }
+    renewedList.sort((a, b) => b.start.localeCompare(a.start));
+    notRenewed.sort((a, b) => a.end.localeCompare(b.end));
+    negotiating.sort((a, b) => a.end.localeCompare(b.end));
+    pending.sort((a, b) => a.end.localeCompare(b.end));
+    const timesByStore = new Map<string, number>();
+    for (const r of renewedList) timesByStore.set(r.storeName, Math.max(timesByStore.get(r.storeName) || 0, r.renewalNumber));
     return {
         renewed: renewedList,
         notRenewed,
-        renewedClients: new Set(renewedList.map((r) => r.storeName)).size,
-        renewalRate: base ? Math.round((renewedList.length / base) * 100) : null,
+        negotiating,
+        pending,
+        renewedClients: timesByStore.size,
+        decided,
+        renewedDecided,
+        renewalRate: decided ? Math.round((renewedDecided / decided) * 100) : null,
     };
 }

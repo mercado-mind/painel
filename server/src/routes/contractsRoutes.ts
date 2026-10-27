@@ -45,6 +45,11 @@ router.post("/:id/cancel", async (req, res) => {
     catch (error: any) { console.error("[Contracts] Erro ao cancelar:", error?.message); return res.status(500).json({ error: "Erro ao cancelar o contrato" }); }
 });
 
+router.post("/:id/renewal-outcome", async (req, res) => {
+    try { return send(res, await ContractsService.setRenewalOutcome(String(req.params.id), req.body)); }
+    catch (error: any) { console.error("[Contracts] Erro no desfecho da renovação:", error?.message); return res.status(500).json({ error: "Erro ao salvar" }); }
+});
+
 // Sincronização somente leitura com o Asaas (GET clientes e cobranças). dryRun=1 não grava.
 router.post("/sync-asaas", async (req, res) => {
     const from = String(req.body?.from || "");

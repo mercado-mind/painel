@@ -58,6 +58,7 @@ const allItems = [
     children: [
       { title: "Dashboard", url: "/gestao-operacional/dashboard", value: "operational_management_dashboard" },
       { title: "Contratos", url: "/gestao-operacional/contratos", value: "operational_management_contracts" },
+      { title: "Financeiro", url: "/gestao-operacional/financeiro", value: "operational_management_finance" },
       { title: "Configurações", url: "/gestao-operacional/configuracoes", value: "operational_management_settings" },
     ],
   },

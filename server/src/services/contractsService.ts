@@ -20,6 +20,7 @@ import {
     daysUntil,
     isActiveOn,
     receiptPlan,
+    renewalNumber,
     renewalView,
     summarizeContracts,
     validateContract,
@@ -29,7 +30,7 @@ export class ContractsTablesMissingError extends Error {
     constructor() { super("As tabelas de contratos ainda não foram criadas neste banco."); }
 }
 
-const CONTRACT_COLUMNS = "id, autentique_document_id, ml_token_id, store_name, payer_id, billing, kind, origin, total_value, monthly_value, months, setup_fee, notes, start_date, end_date, previous_contract_id, status, cancelled_at, cancel_reason";
+const CONTRACT_COLUMNS = "id, autentique_document_id, ml_token_id, store_name, payer_id, billing, kind, origin, total_value, monthly_value, months, setup_fee, notes, start_date, end_date, previous_contract_id, status, cancelled_at, cancel_reason, renewal_outcome, renewal_outcome_reason";
 
 type ContractRow = Contract & { payerId: string | null; mlTokenId: string | null; origin: string; notes: string | null; autentiqueDocumentId: string | null };
 
@@ -51,6 +52,8 @@ function toContract(row: any): ContractRow {
         previousContractId: row.previous_contract_id,
         cancelledAt: row.cancelled_at,
         cancelReason: row.cancel_reason,
+        renewalOutcome: row.renewal_outcome || null,
+        renewalOutcomeReason: row.renewal_outcome_reason || null,
         payerId: row.payer_id,
         mlTokenId: row.ml_token_id,
         autentiqueDocumentId: row.autentique_document_id || null,
@@ -134,6 +137,7 @@ export class ContractsService {
             return doc ? { status: doc.status, signers: doc.signers, documentName: doc.name } : { status: "sem_documento" as const, signers: [] };
         };
         const active = contracts.filter((c) => isActiveOn(c, day)).sort((a, b) => a.endDate.localeCompare(b.endDate));
+        const byId = new Map(contracts.map((c) => [String(c.id), c]));
         const renewals = renewalView(contracts, day);
         const linked = new Set(contracts.map((c) => c.autentiqueDocumentId).filter(Boolean));
         return {
@@ -149,6 +153,7 @@ export class ContractsService {
             active: active.map((c) => ({
                 id: c.id, storeName: c.storeName, mlTokenId: c.mlTokenId, format: FORMAT_LABEL[c.billing], kind: c.kind,
                 startDate: c.startDate, endDate: c.endDate, daysRemaining: daysUntil(day, c.endDate), signature: signature(c),
+                renewalNumber: renewalNumber(c, byId), renewalOutcome: c.renewalOutcome || null,
             })),
             renewals,
             contracts: contracts.map((c) => ({
@@ -156,6 +161,7 @@ export class ContractsService {
                 value: c.billing === "pre_pago" ? c.totalValue : c.monthlyValue, startDate: c.startDate, endDate: c.endDate,
                 previousContractId: c.previousContractId ?? null, notes: c.notes, autentiqueDocumentId: c.autentiqueDocumentId,
                 cancelledAt: c.cancelledAt ?? null, cancelReason: c.cancelReason ?? null,
+                renewalNumber: renewalNumber(c, byId), renewalOutcome: c.renewalOutcome || null, renewalOutcomeReason: c.renewalOutcomeReason || null,
             })),
             stores: (stores || []).map((store: any) => ({ id: String(store.id), name: String(store.client_name) })),
         };
@@ -209,6 +215,19 @@ export class ContractsService {
         const { error } = await supabase.from("contracts").update({ status: "cancelado", cancelled_at: date, cancel_reason: reason, updated_at: new Date().toISOString() }).eq("id", id);
         if (error) throw error;
         return { id };
+    }
+
+    /** Desfecho da renovação: "em_negociacao", "nao_renovado" (exige motivo) ou limpar (null). */
+    static async setRenewalOutcome(id: string, body: any) {
+        const outcome = body?.outcome === "em_negociacao" || body?.outcome === "nao_renovado" ? body.outcome : null;
+        const reason = String(body?.reason || "").trim() || null;
+        if (outcome === "nao_renovado" && !reason) return { errors: ["Informe o motivo de não ter renovado."] };
+        const { error } = await supabase.from("contracts").update({
+            renewal_outcome: outcome, renewal_outcome_reason: outcome ? reason : null,
+            renewal_outcome_at: outcome ? todaySaoPaulo() : null, updated_at: new Date().toISOString(),
+        }).eq("id", id);
+        if (error) throw error;
+        return { id, outcome };
     }
 
     /** Busca paginada (somente GET) no Asaas. */

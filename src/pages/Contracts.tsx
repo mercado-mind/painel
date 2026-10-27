@@ -21,6 +21,7 @@ interface ContractRow {
   id: number; storeName: string; mlTokenId: string | null; format: Format; kind: string; status: string; value: number | null;
   startDate: string; endDate: string; previousContractId: number | null; notes: string | null; autentiqueDocumentId: string | null;
   cancelledAt: string | null; cancelReason: string | null;
+  renewalNumber: number; renewalOutcome: string | null; renewalOutcomeReason: string | null;
 }
 
 interface Screen {
@@ -28,11 +29,15 @@ interface Screen {
   autentique: { connected: boolean; unlinkedPending: Array<{ id: string; name: string }> };
   counters: { active: number; endingIn30: number; renewedClients: number; awaitingSignature: number | null };
   upcoming: Array<{ id: number; storeName: string; endDate: string; daysRemaining: number }>;
-  active: Array<{ id: number; storeName: string; format: Format; kind: string; startDate: string; endDate: string; daysRemaining: number; signature: Signature }>;
+  active: Array<{ id: number; storeName: string; format: Format; kind: string; startDate: string; endDate: string; daysRemaining: number; signature: Signature; renewalNumber: number; renewalOutcome: string | null }>;
   renewals: {
-    renewed: Array<{ storeName: string; previousEnd: string; contractId: number; start: string; end: string; format: Format }>;
-    notRenewed: Array<{ storeName: string; contractId: number; end: string; format: Format; ended: boolean; daysLeft: number }>;
+    renewed: Array<{ storeName: string; previousEnd: string; contractId: number; start: string; end: string; format: Format; renewalNumber: number }>;
+    notRenewed: Array<{ storeName: string; contractId: number; end: string; format: Format; ended: boolean; daysLeft: number; reason: string | null; marked: boolean }>;
+    negotiating: Array<{ storeName: string; contractId: number; end: string; format: Format; daysLeft: number; reason: string | null }>;
+    pending: Array<{ storeName: string; contractId: number; end: string; format: Format; daysLeft: number }>;
     renewedClients: number;
+    decided: number;
+    renewedDecided: number;
     renewalRate: number | null;
   };
   contracts: ContractRow[];
@@ -47,6 +52,7 @@ const SIGNATURE: Record<Signature["status"], { label: string; tone: string }> = 
   sem_documento: { label: "Sem documento", tone: "bg-slate-100 text-slate-600" },
   nao_conectado: { label: "Autentique não conectado", tone: "bg-slate-100 text-slate-500" },
 };
+const ordinal = (n: number) => `${n}ª renovação`;
 const selectClass = "flex h-9 w-full rounded-md border border-input bg-background px-2 text-sm";
 
 function Counter({ label, value }: { label: string; value: string | number }) {
@@ -71,6 +77,7 @@ export default function Contracts() {
   const [form, setForm] = useState<FormState | null>(null);
   const [cancelling, setCancelling] = useState<{ id: number; name: string; date: string; reason: string } | null>(null);
   const [saving, setSaving] = useState(false);
+  const [churn, setChurn] = useState<{ id: number; name: string; reason: string } | null>(null);
   const data = query.data;
   const byId = useMemo(() => new Map((data?.contracts || []).map((c) => [c.id, c])), [data]);
 
@@ -104,6 +111,9 @@ export default function Contracts() {
     const ok = await run(() => (form.id ? apiPut(`/api/contracts/${form.id}`, body) : apiPost("/api/contracts", body)), form.id ? "Contrato atualizado" : "Contrato cadastrado");
     if (ok) setForm(null);
   };
+
+  const setOutcome = (id: number, outcome: string | null, reason?: string) =>
+    run(() => apiPost(`/api/contracts/${id}/renewal-outcome`, { outcome, reason }), outcome === "nao_renovado" ? "Marcado como não renovado" : outcome ? "Marcado como em negociação" : "Desfecho removido");
 
   if (query.isLoading) return <div className="flex min-h-[360px] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-blue-600" /></div>;
   if (query.isError || !data) return <Card className="m-4 border-amber-200 bg-amber-50"><CardContent className="p-5 text-sm text-amber-800">{(query.error as Error)?.message || "Erro ao carregar os contratos."}</CardContent></Card>;
@@ -144,7 +154,7 @@ export default function Contracts() {
                   <tbody className="divide-y divide-slate-100">
                     {data.active.map((c) => (
                       <tr key={c.id}>
-                        <td className="py-3 pr-3 font-semibold text-slate-900">{c.storeName}{c.kind === "renovacao" && <Badge variant="outline" className="ml-2">Renovação</Badge>}</td>
+                        <td className="py-3 pr-3 font-semibold text-slate-900">{c.storeName}{c.renewalNumber > 0 && <Badge variant="outline" className="ml-2">{ordinal(c.renewalNumber)}</Badge>}{c.renewalOutcome === "em_negociacao" && <Badge variant="outline" className="ml-2 border-amber-300 text-amber-700">Em negociação</Badge>}</td>
                         <td className="py-3 pr-3">{c.format}</td>
                         <td className="py-3 pr-3">{date(c.startDate)}</td>
                         <td className="py-3 pr-3">{date(c.endDate)}</td>
@@ -161,11 +171,13 @@ export default function Contracts() {
         </TabsContent>
 
         <TabsContent value="renovacoes" className="space-y-5">
-          <div className="grid gap-3 sm:grid-cols-3">
-            <Counter label="Renovados" value={data.renewals.renewed.length} />
-            <Counter label="Não renovados" value={data.renewals.notRenewed.length} />
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Counter label="Taxa de renovação" value={data.renewals.renewalRate === null ? "—" : `${data.renewals.renewalRate}%`} />
+            <Counter label="Renovaram" value={`${data.renewals.renewedDecided} de ${data.renewals.decided}`} />
+            <Counter label="Em negociação" value={data.renewals.negotiating.length} />
+            <Counter label="A decidir (30 dias)" value={data.renewals.pending.length} />
           </div>
+          <p className="text-xs text-slate-500">A taxa só considera contratos já decididos: os que renovaram e os que terminaram sem renovar (ou foram marcados como não renovados). Em negociação e a decidir não entram ainda.</p>
           <div className="grid gap-5 lg:grid-cols-2">
             <Card className="border-slate-200 shadow-sm">
               <CardHeader><CardTitle className="text-base">Renovados</CardTitle></CardHeader>
@@ -174,7 +186,7 @@ export default function Contracts() {
                   <ul className="divide-y divide-slate-100 text-sm">
                     {data.renewals.renewed.map((r) => (
                       <li key={r.contractId} className="py-2">
-                        <p className="font-medium text-slate-900">{r.storeName}</p>
+                        <p className="font-medium text-slate-900">{r.storeName} <Badge variant="outline" className="ml-1">{ordinal(r.renewalNumber)}</Badge></p>
                         <p className="text-xs text-slate-500">Terminou em {date(r.previousEnd)} → novo contrato {r.format} de {date(r.start)} a {date(r.end)}</p>
                       </li>
                     ))}
@@ -183,18 +195,58 @@ export default function Contracts() {
               </CardContent>
             </Card>
             <Card className="border-slate-200 shadow-sm">
-              <CardHeader><CardTitle className="text-base">Não renovados</CardTitle><p className="text-xs text-slate-500">Terminaram ou terminam em até 30 dias sem um novo contrato.</p></CardHeader>
+              <CardHeader><CardTitle className="text-base">Não renovados</CardTitle><p className="text-xs text-slate-500">Terminaram sem novo contrato, ou foram marcados como não renovados.</p></CardHeader>
               <CardContent>
                 {data.renewals.notRenewed.length ? (
                   <ul className="divide-y divide-slate-100 text-sm">
                     {data.renewals.notRenewed.map((r) => (
-                      <li key={r.contractId} className="flex items-center justify-between gap-2 py-2">
-                        <span className="font-medium text-slate-900">{r.storeName} <span className="text-xs font-normal text-slate-500">{r.format}</span></span>
-                        <span className="text-xs text-slate-600">{date(r.end)} · {r.ended ? "terminou" : `${r.daysLeft} dias`}</span>
+                      <li key={r.contractId} className="py-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium text-slate-900">{r.storeName} <span className="text-xs font-normal text-slate-500">{r.format}</span></span>
+                          <span className="text-xs text-slate-600">{date(r.end)} · {r.ended ? "terminou" : `${r.daysLeft} dias`}</span>
+                        </div>
+                        {r.reason && <p className="text-xs text-slate-500">Motivo: {r.reason}</p>}
+                        {r.marked && <button type="button" className="text-xs text-blue-600 hover:underline" onClick={() => setOutcome(r.contractId, null)}>Desfazer</button>}
                       </li>
                     ))}
                   </ul>
                 ) : <p className="text-sm text-slate-400">Nenhum contrato nessa situação.</p>}
+              </CardContent>
+            </Card>
+            <Card className="border-slate-200 shadow-sm">
+              <CardHeader><CardTitle className="text-base">Em negociação</CardTitle><p className="text-xs text-slate-500">Ainda não renovaram; não contam como renovados.</p></CardHeader>
+              <CardContent>
+                {data.renewals.negotiating.length ? (
+                  <ul className="divide-y divide-slate-100 text-sm">
+                    {data.renewals.negotiating.map((r) => (
+                      <li key={r.contractId} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                        <span className="font-medium text-slate-900">{r.storeName} <span className="text-xs font-normal text-slate-500">{r.format} · {date(r.end)}</span></span>
+                        <span className="flex gap-2">
+                          <Button type="button" size="sm" variant="outline" onClick={() => setChurn({ id: r.contractId, name: r.storeName, reason: "" })}>Não renovou</Button>
+                          <Button type="button" size="sm" variant="ghost" onClick={() => setOutcome(r.contractId, null)}>Tirar</Button>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : <p className="text-sm text-slate-400">Nenhum contrato em negociação.</p>}
+              </CardContent>
+            </Card>
+            <Card className="border-slate-200 shadow-sm">
+              <CardHeader><CardTitle className="text-base">A decidir</CardTitle><p className="text-xs text-slate-500">Terminam em até 30 dias, sem novo contrato. Para renovar, cadastre o novo contrato como "Renovação".</p></CardHeader>
+              <CardContent>
+                {data.renewals.pending.length ? (
+                  <ul className="divide-y divide-slate-100 text-sm">
+                    {data.renewals.pending.map((r) => (
+                      <li key={r.contractId} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                        <span className="font-medium text-slate-900">{r.storeName} <span className="text-xs font-normal text-slate-500">{r.format} · {date(r.end)} · {r.daysLeft} dias</span></span>
+                        <span className="flex gap-2">
+                          <Button type="button" size="sm" variant="outline" onClick={() => setOutcome(r.contractId, "em_negociacao")}>Em negociação</Button>
+                          <Button type="button" size="sm" variant="outline" onClick={() => setChurn({ id: r.contractId, name: r.storeName, reason: "" })}>Não renovou</Button>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : <p className="text-sm text-slate-400">Nada a decidir nos próximos 30 dias.</p>}
               </CardContent>
             </Card>
           </div>
@@ -209,6 +261,18 @@ export default function Contracts() {
           </DialogHeader>
           {form && (
             <div className="space-y-3">
+              {form.id && (() => {
+                const store = byId.get(form.id)?.storeName;
+                const history = data.contracts.filter((c) => c.storeName === store).sort((a, b) => a.startDate.localeCompare(b.startDate));
+                return history.length > 1 ? (
+                  <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
+                    <p className="mb-1 font-semibold text-slate-800">Histórico do cliente</p>
+                    <ol className="space-y-1">
+                      {history.map((h) => <li key={h.id}>{date(h.startDate)} a {date(h.endDate)} · {h.format}{h.renewalNumber ? ` · ${ordinal(h.renewalNumber)}` : " · contrato inicial"} · {h.status}</li>)}
+                    </ol>
+                  </div>
+                ) : null;
+              })()}
               <div><Label htmlFor="c-store">Cliente</Label>
                 <select id="c-store" className={selectClass} value={form.mlTokenId} onChange={(e) => setForm({ ...form, mlTokenId: e.target.value })}>
                   <option value="">{form.id ? byId.get(form.id)?.storeName || "Escolha" : "Escolha o cliente"}</option>
@@ -242,6 +306,21 @@ export default function Contracts() {
                 ) : <span />}
                 <Button type="button" onClick={submit} disabled={saving}>{saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Salvar</Button>
               </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={churn !== null} onOpenChange={(open) => !open && setChurn(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Não renovou · {churn?.name}</DialogTitle>
+            <DialogDescription>Fica registrado como não renovado (churn) e entra na taxa de renovação.</DialogDescription>
+          </DialogHeader>
+          {churn && (
+            <div className="space-y-3">
+              <div><Label htmlFor="ch-reason">Motivo</Label><Textarea id="ch-reason" value={churn.reason} onChange={(e) => setChurn({ ...churn, reason: e.target.value })} /></div>
+              <div className="flex justify-end"><Button type="button" disabled={saving || !churn.reason.trim()} onClick={async () => { if (await setOutcome(churn.id, "nao_renovado", churn.reason)) setChurn(null); }}>Confirmar</Button></div>
             </div>
           )}
         </DialogContent>
