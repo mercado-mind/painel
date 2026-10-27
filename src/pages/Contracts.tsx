@@ -100,7 +100,7 @@ export default function Contracts() {
       <Card className="border-slate-200 shadow-sm">
         <CardHeader>
           <CardTitle className="text-base">Projeção de renovação</CardTitle>
-          <p className="text-xs text-slate-500">Contratos que vencem e ainda não foram renovados. Estimativa = quantidade × ticket médio desses contratos.</p>
+          <p className="text-xs text-slate-500">Contratos que vencem e ainda não foram renovados. Estimativa = quantidade × ticket médio (MRR ÷ contratos mensais ativos).</p>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-3">
@@ -109,6 +109,7 @@ export default function Contracts() {
                 <p className="text-xs font-medium uppercase text-slate-500">Próximos {p.days} dias</p>
                 <p className="mt-1 text-xl font-bold text-slate-900">{brl(p.estimated)}</p>
                 <p className="text-xs text-slate-500">{p.count} contratos × ticket médio {brl(p.ticketMedio)}</p>
+                <p className="text-[11px] text-slate-400">ticket médio = MRR {brl(summary.mrr)} ÷ {summary.activeByBilling.mensal} mensais ativos</p>
               </button>
             ))}
           </div>

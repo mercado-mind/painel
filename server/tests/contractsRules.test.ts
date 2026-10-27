@@ -66,8 +66,8 @@ test("resumo: só ativos no dia; renovado/cancelado fora; janela de renovação 
     assert.equal(s.prepaidCashMonth, 0);
     const p90 = s.projection.find((p) => p.days === 90)!;
     assert.deepEqual(p90.items.map((i) => i.storeName), ["Gabilan"]); // Due Master já renovado não entra
-    assert.equal(p90.ticketMedio, 6650);
-    assert.equal(p90.estimated, 6650);
+    assert.equal(p90.ticketMedio, 2000); // MRR 2000 ÷ 1 mensal ativo
+    assert.equal(p90.estimated, 2000);
     assert.deepEqual(p90.prepaidNotRenewed.map((i) => i.storeName), ["Gabilan"]);
     assert.deepEqual(s.renewalWindow.map((r) => r.storeName), ["Gabilan"]);
     assert.equal(s.endingIn.d30, 1);

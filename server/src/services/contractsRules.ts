@@ -131,15 +131,15 @@ export function renewedIds(contracts: Contract[]): Set<string> {
 
 /**
  * Projeção de renovação: contratos ativos que vencem nos próximos N dias e
- * ainda não foram renovados; estimativa = quantidade × ticket médio (valor
- * médio desses contratos). Destaca os pré-pagos ainda não renovados.
+ * ainda não foram renovados; estimativa = quantidade × ticket médio
+ * (MRR ÷ contratos mensais ativos). Destaca os pré-pagos ainda não renovados.
  */
-export function renewalProjection(contracts: Contract[], day: string, days: number): RenewalProjection {
+export function renewalProjection(contracts: Contract[], day: string, days: number, ticket?: number): RenewalProjection {
     const renewed = renewedIds(contracts);
     const ending = contracts.filter((c) => isActiveOn(c, day) && c.endDate <= addDays(day, days) && !renewed.has(String(c.id)))
         .sort((a, b) => a.endDate.localeCompare(b.endDate));
-    const values = ending.map((c) => contractTotal(c));
-    const ticketMedio = values.length ? round2(values.reduce((t, v) => t + v, 0) / values.length) : 0;
+    // Ticket médio (Pedro): MRR ÷ contratos mensais ativos.
+    const ticketMedio = round2(ticket ?? mensalTicket(contracts, day));
     return {
         days,
         count: ending.length,
@@ -148,6 +148,12 @@ export function renewalProjection(contracts: Contract[], day: string, days: numb
         prepaidNotRenewed: ending.filter((c) => c.billing === "pre_pago").map((c) => ({ id: c.id, storeName: c.storeName, endDate: c.endDate, value: contractTotal(c) })),
         items: ending.map((c) => ({ id: c.id, storeName: c.storeName, billing: c.billing, endDate: c.endDate, value: contractTotal(c) })),
     };
+}
+
+/** Ticket médio = MRR (mensais ativos) ÷ número de contratos mensais ativos. */
+export function mensalTicket(contracts: Contract[], day: string): number {
+    const mensais = contracts.filter((c) => c.billing === "mensal" && isActiveOn(c, day));
+    return mensais.length ? mensais.reduce((t, c) => t + (c.monthlyValue || 0), 0) / mensais.length : 0;
 }
 
 /** KPIs: ativos no dia, MRR (só mensais), caixa de pré-pago do mês e projeção de renovação. */
