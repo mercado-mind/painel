@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { MarketResearchController } from "../controllers/marketResearchController";
 import { AsaasController } from "../controllers/asaasController";
+import { ContractsService } from "../services/contractsService";
 import { HotmartWebhookController } from "../controllers/hotmartWebhookController";
 import { ClickUpWebhookController } from "../controllers/clickupWebhookController";
 import { EmailService } from "../services/emailService";
@@ -23,6 +24,17 @@ const KIWIFY_SUPABASE_PUBLISHABLE_KEY =
 router.post("/callback", (req, res) => marketController.receiveMarketResearch(req, res));
 router.post("/pricing-callback", (req, res) => marketController.receivePricing(req, res));
 router.post("/asaas-checkout", (req, res) => asaasController.handleWebhook(req, res));
+// Central · Contratos: cobranças do Asaas (somente grava no painel; nunca escreve no Asaas).
+router.post("/asaas-contratos", async (req, res) => {
+  const expected = process.env.ASAAS_CONTRACTS_WEBHOOK_TOKEN;
+  if (!expected || req.headers["asaas-access-token"] !== expected) return res.status(401).json({ error: "token inválido" });
+  try {
+    return res.json(await ContractsService.handleAsaasWebhook(req.body));
+  } catch (error: any) {
+    console.error("[Contracts] Falha no webhook do Asaas:", error?.message || error);
+    return res.status(500).json({ error: "falha ao gravar" });
+  }
+});
 router.post("/hotmart-callback", (req, res) => hotmartWebhookController.handleWebhook(req, res));
 router.post("/clickup-callback", (req, res) => clickupWebhookController.handleWebhook(req, res));
 

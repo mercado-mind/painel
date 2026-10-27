@@ -60,6 +60,8 @@ export interface HealthData {
     experienceColor: string;
     experienceValue: number;
     experienceSummary: string;
+    // false quando o ML não devolveu a experiência: o cache mantém a última cor conhecida.
+    hasExperience?: boolean;
 }
 
 type RobotAccountContext = {
@@ -563,7 +565,7 @@ export class MLRobotService {
                 ));
 
                 const expRes = await Promise.all(chunk.map(itemId =>
-                    MLApiClient.get(`https://api.mercadolibre.com/reputation/items/${itemId}/purchase_experience/integrators`, {
+                    MLApiClient.get(`https://api.mercadolibre.com/reputation/items/${itemId}/purchase_experience/integrators?locale=pt_BR`, {
                         headers: { Authorization: `Bearer ${accessToken}` }
                     }).then(r => ({ itemId, exp: r.data })).catch(err => {
                         if (err.response?.status === 400 || err.response?.status === 404) return null;
@@ -599,7 +601,8 @@ export class MLRobotService {
                         healthPendingTitles: allPendingTitles,
                         experienceColor: expData?.reputation?.color || 'gray',
                         experienceValue: expData?.reputation?.value || 0,
-                        experienceSummary: expData?.metrics_details?.problems?.[0]?.level_three?.title?.text || expData?.title?.text || 'Sem problemas identificados'
+                        experienceSummary: expData?.metrics_details?.problems?.[0]?.level_three?.title?.text || expData?.title?.text || 'Sem problemas identificados',
+                        hasExperience: Boolean(expData)
                     });
 
                     if (pendingVars.length > 0 && (performance.score || 0) < thresholds.health) {
@@ -810,7 +813,7 @@ export class MLRobotService {
 
                 // Novo: Consultar Experiência de Compra em paralelo para esses mesmos itens
                 const expRes = await Promise.all(chunk.map(itemId =>
-                    MLApiClient.get(`https://api.mercadolibre.com/reputation/items/${itemId}/purchase_experience/integrators`, {
+                    MLApiClient.get(`https://api.mercadolibre.com/reputation/items/${itemId}/purchase_experience/integrators?locale=pt_BR`, {
                         headers: { Authorization: `Bearer ${accessToken}` }
                     }).then(r => ({ itemId, exp: r.data })).catch(err => {
                         if (err.response?.status === 400 || err.response?.status === 404) return null;
@@ -854,7 +857,8 @@ export class MLRobotService {
                         healthPendingTitles: allPendingTitles,
                         experienceColor: expData?.reputation?.color || 'gray',
                         experienceValue: expData?.reputation?.value || 0,
-                        experienceSummary: expData?.metrics_details?.problems?.[0]?.level_three?.title?.text || expData?.title?.text || 'Sem problemas identificados'
+                        experienceSummary: expData?.metrics_details?.problems?.[0]?.level_three?.title?.text || expData?.title?.text || 'Sem problemas identificados',
+                        hasExperience: Boolean(expData)
                     });
 
                     // Lógica de Alerta de Qualidade: Respeitar threshold de saúde
@@ -1087,23 +1091,31 @@ export class MLRobotService {
 
     private static async updateHealthCache(ownerId: string, items: HealthData[]) {
         try {
-            const rows = items.map(item => ({
+            const now = new Date().toISOString();
+            const healthRow = (item: HealthData) => ({
                 item_id: item.itemId,
                 owner_id: ownerId,
                 health_score: item.healthScore,
                 health_level: item.healthLevel,
                 health_pending_titles: item.healthPendingTitles,
+                last_updated: now
+            });
+            const withExperience = items.filter(item => item.hasExperience !== false).map(item => ({
+                ...healthRow(item),
                 experience_color: item.experienceColor,
                 experience_value: item.experienceValue,
                 experience_summary: item.experienceSummary,
-                last_updated: new Date().toISOString()
             }));
+            // Sem resposta de experiência, atualiza só a saúde e não apaga a cor já gravada.
+            const healthOnly = items.filter(item => item.hasExperience === false).map(healthRow);
 
-            const { error } = await supabase
-                .from('ml_item_health_cache')
-                .upsert(rows, { onConflict: 'item_id, owner_id' });
-
-            if (error) console.error("[RobotCache] Erro ao salvar health cache:", error.message);
+            for (const rows of [withExperience, healthOnly]) {
+                if (!rows.length) continue;
+                const { error } = await supabase
+                    .from('ml_item_health_cache')
+                    .upsert(rows, { onConflict: 'item_id, owner_id' });
+                if (error) console.error("[RobotCache] Erro ao salvar health cache:", error.message);
+            }
         } catch (err) {
             console.error("[RobotCache] Erro fatal no cache:", err);
         }

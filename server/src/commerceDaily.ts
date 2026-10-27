@@ -40,7 +40,7 @@ async function collectStableDay(accessToken: string, mlUserId: string, metricDat
     throw new Error('O retorno do Mercado Livre permaneceu instavel apos tres validacoes.');
 }
 
-async function eligibleAccounts(ownerId?: string) {
+export async function eligibleAccounts(ownerId?: string) {
     let tokensQuery = supabase.from('ml_tokens')
         .select('owner_id,ml_user_id,client_name,plano,is_robot_active,updated_at')
         .eq('is_robot_active', true).order('updated_at', { ascending: false });
