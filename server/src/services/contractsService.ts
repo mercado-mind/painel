@@ -262,10 +262,12 @@ export class ContractsService {
                 ids.add(String(customer.id));
                 customerUpdates.set(String(payer.id), ids);
             }
+            const customerName = new Map(customers.map((customer: any) => [String(customer.id), String(customer.name || "")]));
             const payments: AsaasPayment[] = await this.asaasList("/payments", { "dueDate[ge]": range.from, "dueDate[le]": range.to });
             const contracts = await this.loadContracts();
             const rows = payments.map((payment) => {
                 const receipt = receiptFromAsaas(payment, payerByCustomer.get(String(payment.customer)) || null);
+                receipt.description = customerName.get(String(payment.customer)) || receipt.description;
                 const contract = matchReceiptToContract(receipt, contracts);
                 return { ...receipt, contract_id: contract ? contract.id : null, raw: payment, updated_at: new Date().toISOString() };
             });

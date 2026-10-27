@@ -17,6 +17,8 @@ export interface Expense {
     referenceMonth: string | null; dueDate: string | null; paidAt: string | null;
     plannedValue: number | null; actualValue: number | null; status: "pago" | "pendente" | "cancelado";
     costClass: CostClass; category: string | null; description: string | null;
+    /** Variável = despesa avulsa ou pagamento sem custo fixo cadastrado. */
+    variable?: boolean;
 }
 
 const round2 = (v: number) => Math.round(v * 100) / 100;
@@ -127,4 +129,50 @@ export function receivables(contracts: Contract[], day: string, asaasOpen: Array
     }
     for (const row of rows) row.total = round2(row.scheduled + row.asaas);
     return { months: rows, overdue };
+}
+
+/** Custos do mês no caixa: total pago e só os variáveis. */
+export function monthCosts(expenses: Expense[], month: string) {
+    const paid = expenses.filter((e) => e.status === "pago" && expenseCashMonth(e) === month);
+    const total = round2(paid.reduce((t, e) => t + expenseValue(e), 0));
+    const variableRows = paid.filter((e) => e.variable);
+    const variable = round2(variableRows.reduce((t, e) => t + expenseValue(e), 0));
+    const variableCategories = [...new Set(variableRows.map((e) => e.category || "Sem categoria"))].sort();
+    return { total, variable, variableCategories };
+}
+
+/**
+ * A receber pelo Asaas: "em aberto" = cobranças pendentes que vencem de hoje em
+ * diante (por mês); "vencidos" = cobranças vencidas (ou pendentes com data passada).
+ */
+export function asaasReceivables(rows: Array<{ dueDate: string | null; amount: number; status: string; client: string | null }>, day: string, horizonMonths = 3) {
+    const months = Array.from({ length: horizonMonths }, (_, i) => addMonths(`${day.slice(0, 7)}-01`, i).slice(0, 7));
+    const open = months.map((month) => ({ month, amount: 0, count: 0 }));
+    const overdueList: Array<{ client: string | null; dueDate: string | null; amount: number }> = [];
+    const openList: Array<{ client: string | null; dueDate: string | null; amount: number }> = [];
+    for (const r of rows) {
+        if (r.status !== "pendente" && r.status !== "vencido") continue;
+        if (r.status === "vencido" || (r.dueDate && r.dueDate < day)) { overdueList.push({ client: r.client, dueDate: r.dueDate, amount: r.amount }); continue; }
+        const slot = open.find((m) => m.month === monthOf(r.dueDate));
+        if (slot) { slot.amount = round2(slot.amount + r.amount); slot.count += 1; }
+        openList.push({ client: r.client, dueDate: r.dueDate, amount: r.amount });
+    }
+    overdueList.sort((a, b) => String(a.dueDate).localeCompare(String(b.dueDate)));
+    openList.sort((a, b) => String(a.dueDate).localeCompare(String(b.dueDate)));
+    return {
+        open,
+        openList,
+        overdue: round2(overdueList.reduce((t, r) => t + r.amount, 0)),
+        overdueList,
+    };
+}
+
+/** Projeção de renovação do mês seguinte: contratos que terminam nele (sem sucessor) × ticket médio. */
+export function nextMonthRenewalProjection(contracts: Contract[], day: string, ticket: number) {
+    const next = addMonths(`${day.slice(0, 7)}-01`, 1).slice(0, 7);
+    const successors = new Set(contracts.filter((c) => c.previousContractId != null).map((c) => String(c.previousContractId)));
+    const list = contracts.filter((c) => c.status === "ativo" && monthOf(c.endDate) === next && !successors.has(String(c.id)))
+        .sort((a, b) => a.endDate.localeCompare(b.endDate))
+        .map((c) => ({ storeName: c.storeName, endDate: c.endDate }));
+    return { month: next, count: list.length, ticket: round2(ticket), estimated: round2(list.length * ticket), list };
 }

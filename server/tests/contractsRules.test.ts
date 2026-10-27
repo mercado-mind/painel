@@ -177,3 +177,30 @@ test("financeiro: DRE caixa e competência, TCV distribuído, MRR/ticket e a rec
     assert.deepEqual(r.months.map((m) => [m.month, m.scheduled, m.asaas]), [["2026-10", 0, 0], ["2026-11", 3000, 300], ["2026-12", 2000, 0]]);
     assert.equal(r.overdue, 99);
 });
+
+test("financeiro: custo total × variável, a receber do Asaas (em aberto × vencidos) e renovação do mês seguinte", async () => {
+    const f = await import("../src/services/financeRules");
+    const base = { referenceMonth: "2026-10-01", dueDate: "2026-10-20", paidAt: "2026-10-20", actualValue: null, costClass: "operacao" as const, category: "Folha", description: "x" };
+    const costs = f.monthCosts([
+        { ...base, plannedValue: 1000, status: "pago" as const, variable: false },
+        { ...base, plannedValue: 300, status: "pago" as const, variable: true, category: "Transporte SP" },
+        { ...base, plannedValue: 500, status: "pendente" as const, variable: true },
+    ], "2026-10");
+    assert.deepEqual(costs, { total: 1300, variable: 300, variableCategories: ["Transporte SP"] });
+    const r = f.asaasReceivables([
+        { dueDate: "2026-10-30", amount: 2300, status: "pendente", client: "A" },
+        { dueDate: "2026-11-05", amount: 1500, status: "pendente", client: "B" },
+        { dueDate: "2026-10-10", amount: 2300, status: "vencido", client: "C" },
+        { dueDate: "2026-10-20", amount: 100, status: "pendente", client: "D" }, // pendente com data passada = vencido
+        { dueDate: "2026-10-01", amount: 999, status: "recebido", client: "E" },
+    ], "2026-10-28");
+    assert.deepEqual(r.open.map((m) => [m.month, m.amount, m.count]), [["2026-10", 2300, 1], ["2026-11", 1500, 1], ["2026-12", 0, 0]]);
+    assert.equal(r.overdue, 2400);
+    const contracts: Contract[] = [
+        c({ id: 1, storeName: "Gabilan", billing: "pre_pago", totalValue: 6650, months: 3, startDate: "2026-08-19", endDate: "2026-11-19" }),
+        c({ id: 2, storeName: "Due", billing: "pre_pago", totalValue: 7500, months: 3, startDate: "2026-08-22", endDate: "2026-11-22" }),
+        c({ id: 3, storeName: "Due", billing: "mensal", kind: "renovacao", previousContractId: 2, monthlyValue: 2000, startDate: "2026-11-22", endDate: "2027-05-22" }),
+    ];
+    const p = f.nextMonthRenewalProjection(contracts, "2026-10-28", 2286.47);
+    assert.deepEqual([p.month, p.count, p.estimated, p.list.map((x) => x.storeName)], ["2026-11", 1, 2286.47, ["Gabilan"]]);
+});

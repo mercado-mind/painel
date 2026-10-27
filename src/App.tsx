@@ -4,7 +4,7 @@ import { Toaster as Sonner } from "@/components/ui/sonner";
 import { AuthProvider } from "./hooks/useAuth";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import ProtectedRoute from "./components/ProtectedRoute";
 import { Layout } from "./components/Layout";
 
@@ -93,8 +93,10 @@ const App = () => (
                 <Route path="/admin-announcements" element={<ProtectedRoute allowedRoles={["admin"]}><AdminAnnouncements /></ProtectedRoute>} />
                 <Route path="/admin-logs" element={<ProtectedRoute allowedRoles={["admin"]}><AdminLogs /></ProtectedRoute>} />
                 <Route path="/gestao-operacional/dashboard" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><OperationalManagement /></ProtectedRoute>} />
-                <Route path="/gestao-operacional/financeiro" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><Finance /></ProtectedRoute>} />
-                <Route path="/gestao-operacional/contratos" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><Contracts /></ProtectedRoute>} />
+                <Route path="/financeiro/:view" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><Finance /></ProtectedRoute>} />
+                <Route path="/juridico/:view" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><Contracts /></ProtectedRoute>} />
+                <Route path="/gestao-operacional/financeiro" element={<Navigate to="/financeiro/dre" replace />} />
+                <Route path="/gestao-operacional/contratos" element={<Navigate to="/juridico/contratos" replace />} />
                 <Route path="/gestao-operacional/configuracoes" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><OperationalManagement /></ProtectedRoute>} />
                 <Route path="/white-label" element={<ProtectedRoute allowedRoles={["admin", "aluno_white_label"]}><WhiteLabelAdmin /></ProtectedRoute>} />
                 <Route path="/white-label/:tab" element={<ProtectedRoute allowedRoles={["admin", "aluno_white_label"]}><WhiteLabelAdmin /></ProtectedRoute>} />

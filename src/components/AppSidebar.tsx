@@ -5,6 +5,7 @@ import {
   ScrollText,
   LayoutDashboard,
   DollarSign,
+  FileSignature,
   BarChart3,
   Home,
   ClipboardList,
@@ -57,9 +58,33 @@ const allItems = [
     roles: ["admin"],
     children: [
       { title: "Dashboard", url: "/gestao-operacional/dashboard", value: "operational_management_dashboard" },
-      { title: "Contratos", url: "/gestao-operacional/contratos", value: "operational_management_contracts" },
-      { title: "Financeiro", url: "/gestao-operacional/financeiro", value: "operational_management_finance" },
       { title: "Configurações", url: "/gestao-operacional/configuracoes", value: "operational_management_settings" },
+    ],
+  },
+  // Central (somente admin): uma seção por área. Próximas: Comercial, Tráfego.
+  {
+    title: "Financeiro",
+    url: "/financeiro/dre",
+    icon: DollarSign,
+    value: "finance",
+    roles: ["admin"],
+    children: [
+      { title: "DRE", url: "/financeiro/dre", value: "finance_dre" },
+      { title: "Entradas e saídas", url: "/financeiro/entradas-saidas", value: "finance_cash" },
+      { title: "A receber", url: "/financeiro/a-receber", value: "finance_receivables" },
+    ],
+  },
+  {
+    title: "Jurídico",
+    url: "/juridico/contratos",
+    icon: FileSignature,
+    value: "legal",
+    roles: ["admin"],
+    children: [
+      { title: "Contratos", url: "/juridico/contratos", value: "legal_contracts" },
+      { title: "Ativos", url: "/juridico/ativos", value: "legal_active" },
+      { title: "Renovações", url: "/juridico/renovacoes", value: "legal_renewals" },
+      { title: "Em negociação", url: "/juridico/em-negociacao", value: "legal_negotiating" },
     ],
   },
 
@@ -114,6 +139,8 @@ export function AppSidebar() {
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => ({
     operational_control: location.pathname.startsWith("/controle-operacional"),
     operational_management: location.pathname.startsWith("/gestao-operacional"),
+    finance: location.pathname.startsWith("/financeiro"),
+    legal: location.pathname.startsWith("/juridico"),
   }));
 
   const [activeRole, setActiveRole] = useState<UserRole>(() => {
@@ -178,6 +205,8 @@ export function AppSidebar() {
     if (value === "promotions_center") return location.pathname === "/central-promocoes";
     if (value === "operational_control") return location.pathname.startsWith("/controle-operacional");
     if (value === "operational_management") return location.pathname.startsWith("/gestao-operacional");
+    if (value === "finance") return location.pathname.startsWith("/financeiro");
+    if (value === "legal") return location.pathname.startsWith("/juridico");
     return currentTab === value;
   };
 

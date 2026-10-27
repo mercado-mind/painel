@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Pencil, Plus } from "lucide-react";
 import { apiGet, apiPost, apiPut } from "@/lib/api";
@@ -8,7 +9,6 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { UpcomingExpirations } from "@/components/contracts/UpcomingExpirations";
 import { useToast } from "@/hooks/use-toast";
@@ -53,14 +53,15 @@ const SIGNATURE: Record<Signature["status"], { label: string; tone: string }> = 
   nao_conectado: { label: "Autentique não conectado", tone: "bg-slate-100 text-slate-500" },
 };
 const ordinal = (n: number) => `${n}ª renovação`;
+const VIEW_TITLE: Record<string, string> = { contratos: "Contratos", ativos: "Ativos", renovacoes: "Renovações", "em-negociacao": "Em negociação" };
 const selectClass = "flex h-9 w-full rounded-md border border-input bg-background px-2 text-sm";
 
 function Counter({ label, value }: { label: string; value: string | number }) {
   return (
-    <Card className="border-slate-200 shadow-sm">
+    <Card className="min-w-0 border-slate-200 shadow-sm">
       <CardContent className="p-4">
         <p className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</p>
-        <p className="mt-1 text-2xl font-bold text-slate-900">{value}</p>
+        <p className="mt-1 whitespace-nowrap font-bold leading-tight text-slate-900 [font-size:clamp(1.05rem,1.6vw,1.5rem)]">{value}</p>
       </CardContent>
     </Card>
   );
@@ -71,6 +72,7 @@ const EMPTY: FormState = { mlTokenId: "", format: "MRR", value: "", startDate: "
 
 /** Central · Contratos (somente admin): ativos, renovações, cadastro e assinatura. Sem financeiro. */
 export default function Contracts() {
+  const { view = "contratos" } = useParams();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const query = useQuery<Screen>({ queryKey: ["contracts", "screen", "v1"], queryFn: () => apiGet("/api/contracts/screen") as Promise<Screen>, staleTime: 60_000 });
@@ -123,28 +125,23 @@ export default function Contracts() {
   return (
     <div className="space-y-5 p-4 md:p-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-lg font-bold text-slate-900">Central · Contratos</h1>
+        <h1 className="text-lg font-bold text-slate-900">Jurídico · {VIEW_TITLE[view] || "Contratos"}</h1>
         <Button type="button" onClick={() => setForm({ ...EMPTY })}><Plus className="mr-1 h-4 w-4" />Novo contrato</Button>
       </div>
 
-      <Tabs defaultValue="ativos">
-        <TabsList>
-          <TabsTrigger value="ativos">Ativos</TabsTrigger>
-          <TabsTrigger value="renovacoes">Renovações</TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="ativos" className="space-y-5">
+      {view === "ativos" && (
+        <div className="space-y-5">
           <UpcomingExpirations
             items={data.upcoming.map((u) => ({ key: String(u.id), name: u.storeName, endDate: new Date(`${u.endDate}T12:00:00`), daysRemaining: u.daysRemaining }))}
             onSelect={(key) => openEdit(Number(key))}
           />
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(170px,1fr))]">
             <Counter label="Ativos" value={data.counters.active} />
             <Counter label="Vencem em 30 dias" value={data.counters.endingIn30} />
             <Counter label="Clientes que renovaram" value={data.counters.renewedClients} />
             <Counter label="Aguardando assinatura" value={data.counters.awaitingSignature === null ? "Autentique não conectado" : data.counters.awaitingSignature} />
           </div>
-          <Card className="border-slate-200 shadow-sm">
+          <Card className="min-w-0 border-slate-200 shadow-sm">
             <CardContent className="pt-5">
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[760px] text-left text-sm">
@@ -168,10 +165,12 @@ export default function Contracts() {
               </div>
             </CardContent>
           </Card>
-        </TabsContent>
+        </div>
+      )}
 
-        <TabsContent value="renovacoes" className="space-y-5">
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      {view === "renovacoes" && (
+        <div className="space-y-5">
+          <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(170px,1fr))]">
             <Counter label="Taxa de renovação" value={data.renewals.renewalRate === null ? "—" : `${data.renewals.renewalRate}%`} />
             <Counter label="Renovaram" value={`${data.renewals.renewedDecided} de ${data.renewals.decided}`} />
             <Counter label="Em negociação" value={data.renewals.negotiating.length} />
@@ -179,7 +178,7 @@ export default function Contracts() {
           </div>
           <p className="text-xs text-slate-500">A taxa só considera contratos já decididos: os que renovaram e os que terminaram sem renovar (ou foram marcados como não renovados). Em negociação e a decidir não entram ainda.</p>
           <div className="grid gap-5 lg:grid-cols-2">
-            <Card className="border-slate-200 shadow-sm">
+            <Card className="min-w-0 border-slate-200 shadow-sm">
               <CardHeader><CardTitle className="text-base">Renovados</CardTitle></CardHeader>
               <CardContent>
                 {data.renewals.renewed.length ? (
@@ -194,7 +193,7 @@ export default function Contracts() {
                 ) : <p className="text-sm text-slate-400">Nenhuma renovação registrada.</p>}
               </CardContent>
             </Card>
-            <Card className="border-slate-200 shadow-sm">
+            <Card className="min-w-0 border-slate-200 shadow-sm">
               <CardHeader><CardTitle className="text-base">Não renovados</CardTitle><p className="text-xs text-slate-500">Terminaram sem novo contrato, ou foram marcados como não renovados.</p></CardHeader>
               <CardContent>
                 {data.renewals.notRenewed.length ? (
@@ -213,25 +212,7 @@ export default function Contracts() {
                 ) : <p className="text-sm text-slate-400">Nenhum contrato nessa situação.</p>}
               </CardContent>
             </Card>
-            <Card className="border-slate-200 shadow-sm">
-              <CardHeader><CardTitle className="text-base">Em negociação</CardTitle><p className="text-xs text-slate-500">Ainda não renovaram; não contam como renovados.</p></CardHeader>
-              <CardContent>
-                {data.renewals.negotiating.length ? (
-                  <ul className="divide-y divide-slate-100 text-sm">
-                    {data.renewals.negotiating.map((r) => (
-                      <li key={r.contractId} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                        <span className="font-medium text-slate-900">{r.storeName} <span className="text-xs font-normal text-slate-500">{r.format} · {date(r.end)}</span></span>
-                        <span className="flex gap-2">
-                          <Button type="button" size="sm" variant="outline" onClick={() => setChurn({ id: r.contractId, name: r.storeName, reason: "" })}>Não renovou</Button>
-                          <Button type="button" size="sm" variant="ghost" onClick={() => setOutcome(r.contractId, null)}>Tirar</Button>
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : <p className="text-sm text-slate-400">Nenhum contrato em negociação.</p>}
-              </CardContent>
-            </Card>
-            <Card className="border-slate-200 shadow-sm">
+            <Card className="min-w-0 border-slate-200 shadow-sm">
               <CardHeader><CardTitle className="text-base">A decidir</CardTitle><p className="text-xs text-slate-500">Terminam em até 30 dias, sem novo contrato. Para renovar, cadastre o novo contrato como "Renovação".</p></CardHeader>
               <CardContent>
                 {data.renewals.pending.length ? (
@@ -250,8 +231,56 @@ export default function Contracts() {
               </CardContent>
             </Card>
           </div>
-        </TabsContent>
-      </Tabs>
+        </div>
+      )}
+
+      {view === "em-negociacao" && (
+        <div className="grid gap-5 lg:grid-cols-2">
+            <Card className="min-w-0 border-slate-200 shadow-sm">
+              <CardHeader><CardTitle className="text-base">Em negociação</CardTitle><p className="text-xs text-slate-500">Ainda não renovaram; não contam como renovados.</p></CardHeader>
+              <CardContent>
+                {data.renewals.negotiating.length ? (
+                  <ul className="divide-y divide-slate-100 text-sm">
+                    {data.renewals.negotiating.map((r) => (
+                      <li key={r.contractId} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                        <span className="font-medium text-slate-900">{r.storeName} <span className="text-xs font-normal text-slate-500">{r.format} · {date(r.end)}</span></span>
+                        <span className="flex gap-2">
+                          <Button type="button" size="sm" variant="outline" onClick={() => setChurn({ id: r.contractId, name: r.storeName, reason: "" })}>Não renovou</Button>
+                          <Button type="button" size="sm" variant="ghost" onClick={() => setOutcome(r.contractId, null)}>Tirar</Button>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : <p className="text-sm text-slate-400">Nenhum contrato em negociação.</p>}
+              </CardContent>
+            </Card>
+        </div>
+      )}
+
+      {view === "contratos" && (
+        <Card className="min-w-0 border-slate-200 shadow-sm">
+          <CardContent className="overflow-x-auto pt-5">
+            <table className="w-full min-w-[760px] text-left text-sm">
+              <thead className="border-b text-xs uppercase tracking-wide text-slate-400">
+                <tr><th className="pb-3 pr-3">Cliente</th><th className="pb-3 pr-3">Formato</th><th className="pb-3 pr-3">Tipo</th><th className="pb-3 pr-3">Início</th><th className="pb-3 pr-3">Fim</th><th className="pb-3 pr-3">Situação</th><th className="pb-3" /></tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {[...data.contracts].sort((a, b) => a.storeName.localeCompare(b.storeName, "pt-BR") || a.startDate.localeCompare(b.startDate)).map((c) => (
+                  <tr key={c.id}>
+                    <td className="py-3 pr-3 font-semibold text-slate-900">{c.storeName}</td>
+                    <td className="py-3 pr-3">{c.format}</td>
+                    <td className="py-3 pr-3">{c.renewalNumber ? ordinal(c.renewalNumber) : "Contrato inicial"}</td>
+                    <td className="py-3 pr-3">{date(c.startDate)}</td>
+                    <td className="py-3 pr-3">{date(c.endDate)}</td>
+                    <td className="py-3 pr-3 capitalize">{c.status}{c.renewalOutcome === "em_negociacao" ? " · em negociação" : c.renewalOutcome === "nao_renovado" ? " · não renovado" : ""}</td>
+                    <td className="py-3 text-right"><Button type="button" variant="ghost" size="icon" aria-label={`Editar contrato de ${c.storeName}`} onClick={() => openEdit(c.id)}><Pencil className="h-4 w-4" /></Button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </CardContent>
+        </Card>
+      )}
 
       <Dialog open={form !== null} onOpenChange={(open) => !open && setForm(null)}>
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">

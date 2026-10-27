@@ -50,3 +50,9 @@ test("erro/403 dos endpoints não tira o usuário da página", () => {
     const page = readFileSync(new URL("../../src/pages/OperationalManagement.tsx", import.meta.url), "utf8");
     assert.equal(/navigate\(|window\.location/.test(page), false);
 });
+
+test("Financeiro e Jurídico são seções próprias liberadas só por prefixo", () => {
+    assert.equal(isAdminAllowedPath("/financeiro/dre"), true);
+    assert.equal(isAdminAllowedPath("/juridico/renovacoes"), true);
+    assert.equal(isAdminAllowedPath("/financeiro"), false);
+});

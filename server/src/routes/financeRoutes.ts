@@ -2,7 +2,7 @@ import { Router } from "express";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { requireAdmin } from "../middlewares/requireAdmin";
 import { FinanceService, FinanceTablesMissingError } from "../services/financeService";
-import { ContractsTablesMissingError } from "../services/contractsService";
+import { ContractsService, ContractsTablesMissingError } from "../services/contractsService";
 
 const router = Router();
 
@@ -12,11 +12,28 @@ router.use((req, res, next) => requireAdmin(req as AuthenticatedRequest, res, ne
 
 router.get("/overview", async (req, res) => {
     try {
-        return res.json(await FinanceService.overview({ month: req.query.month as string, regime: req.query.regime as string }));
+        return res.json(await FinanceService.overview({ month: req.query.month as string }));
     } catch (error: any) {
         if (error instanceof FinanceTablesMissingError || error instanceof ContractsTablesMissingError) return res.status(409).json({ error: error.message, needsMigration: true });
         console.error("[Finance] Erro na visão:", error?.message || error);
         return res.status(500).json({ error: "Erro ao carregar o financeiro" });
+    }
+});
+
+// Sincronizar Asaas agora (somente leitura no Asaas; grava recebimentos no painel).
+router.post("/asaas-sync", async (_req, res) => {
+    if (!process.env.ASAAS_API_KEY?.trim()) return res.status(400).json({ error: "ASAAS_API_KEY não está configurada neste ambiente." });
+    const day = new Date(Date.now() - 3 * 3_600_000);
+    const from = new Date(day.getTime() - 120 * 86_400_000).toISOString().slice(0, 10);
+    const to = new Date(day.getTime() + 180 * 86_400_000).toISOString().slice(0, 10);
+    try {
+        const result = await ContractsService.syncAsaas({ from, to });
+        return res.json({ ...result, from, to });
+    } catch (error: any) {
+        const status = error?.response?.status;
+        const detail = status === 401 ? "Chave do Asaas recusada (401): confira se é a chave de produção e se está completa." : status ? `Asaas respondeu HTTP ${status}` : error?.message;
+        console.error("[Finance] Falha no sync do Asaas:", detail);
+        return res.status(502).json({ error: detail || "Falha ao ler o Asaas" });
     }
 });
 
