@@ -1,11 +1,13 @@
 import { useState, Fragment } from "react";
 import { useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, RefreshCw, Loader2 } from "lucide-react";
+import { ChevronDown, ChevronRight, RefreshCw, Loader2, Stethoscope } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
+type CrmDiagnostic = { configured: boolean; connected: boolean; sampleSize?: number; totalReported?: number | null; fieldNames?: string[]; attributionPaths?: string[]; message?: string; error?: string; upstreamStatus?: number };
 type Metric = { id: string; name: string; accountId: string; account: string; currency: string; status: string; spend: number; results: number; resultType: string | null; costPerResult: number | null; impressions: number; clicks: number; budget?: number | null; campaignId?: string; adsetId?: string };
 type Post = { id: string; caption: string; type: string; date: string; permalink: string; likes: number; comments: number };
 type Overview = { accounts: Metric[]; campaigns: Metric[]; adsets: Metric[]; ads: Metric[]; instagram: Array<{ id: string; username: string; posts: Post[] }>; errors: string[]; diagnostics: { adAccountsFound: number; instagramProfilesFound: number; instagramUsernames: string[]; instagramHint: string | null } };
@@ -24,6 +26,22 @@ export default function Marketing() {
   const [until, setUntil] = useState(dateString(new Date()));
   const [activeOnly, setActiveOnly] = useState(true);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [crmDialogOpen, setCrmDialogOpen] = useState(false);
+  const [crmDiagnostics, setCrmDiagnostics] = useState<CrmDiagnostic | null>(null);
+  const [crmLoading, setCrmLoading] = useState(false);
+  const [crmError, setCrmError] = useState<string | null>(null);
+  const diagnoseCrm = async () => {
+    setCrmDialogOpen(true);
+    setCrmLoading(true);
+    setCrmError(null);
+    setCrmDiagnostics(null);
+    try {
+      const result = await apiGet("/api/marketing/crm-diagnostics") as CrmDiagnostic;
+      setCrmDiagnostics(result);
+    } catch (error) {
+      setCrmError(error instanceof Error ? error.message : "Falha ao consultar Datacrazy.");
+    } finally { setCrmLoading(false); }
+  };
   const custom = period === "custom";
   const validRange = !custom || (Boolean(since && until) && since <= until);
   const query = useQuery<Overview>({
@@ -60,6 +78,23 @@ export default function Marketing() {
     <td className="px-3 py-3 text-right whitespace-nowrap">{item.budget == null ? "—" : money(item.budget, item.currency) + "/dia"}</td>
   </tr>;
   return <div className="space-y-5 p-4 md:p-6">
+    <Dialog open={crmDialogOpen} onOpenChange={setCrmDialogOpen}>
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">
+        <DialogHeader><DialogTitle>Diagnóstico · Datacrazy</DialogTitle><DialogDescription>Verificação de conexão e campos de atribuição. Nenhum dado pessoal é exibido.</DialogDescription></DialogHeader>
+        {crmLoading && <div className="flex items-center gap-2 py-6 text-sm text-slate-500"><Loader2 className="h-5 w-5 animate-spin" />Consultando CRM...</div>}
+        {crmError && <p role="alert" className="rounded-md bg-amber-50 p-3 text-sm text-amber-800">{crmError}</p>}
+        {crmDiagnostics && <div className="space-y-4 text-sm">
+          <p className={crmDiagnostics.connected ? "font-semibold text-emerald-700" : "font-semibold text-amber-700"}>{crmDiagnostics.connected ? "Conexão confirmada" : "Conexão não confirmada"}</p>
+          {crmDiagnostics.error && <p role="alert" className="rounded-md bg-amber-50 p-3 text-amber-800">{crmDiagnostics.error}</p>}
+          {crmDiagnostics.connected && <>
+            <p className="text-slate-600">Registros examinados: <strong>{crmDiagnostics.sampleSize ?? 0}</strong>{crmDiagnostics.totalReported != null ? ` · Total informado pela API: ${crmDiagnostics.totalReported}` : ""}</p>
+            <section><h3 className="font-semibold text-slate-800">Campos de atribuição encontrados</h3><div className="mt-2 flex flex-wrap gap-2">{crmDiagnostics.attributionPaths?.length ? crmDiagnostics.attributionPaths.map((path) => <code key={path} className="rounded bg-slate-100 px-2 py-1 text-xs">{path}</code>) : <p className="text-slate-500">Nenhum campo de atribuição detectado nesta amostra.</p>}</div></section>
+            <section><h3 className="font-semibold text-slate-800">Nomes dos campos disponíveis</h3><div className="mt-2 max-h-48 overflow-y-auto rounded-md border border-slate-200 p-3"><p className="break-words text-xs text-slate-600">{crmDiagnostics.fieldNames?.join(" · ") || "Nenhum campo retornado."}</p></div></section>
+          </>}
+          <Button variant="outline" size="sm" onClick={diagnoseCrm} disabled={crmLoading}><RefreshCw className="mr-2 h-4 w-4" />Testar novamente</Button>
+        </div>}
+      </DialogContent>
+    </Dialog>
     <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-lg font-bold text-slate-900">Marketing · {LABELS[view] || "Visão geral"}</h1>
       <div className="flex flex-wrap items-center gap-2">
         <select className="h-9 rounded-md border border-slate-200 bg-white px-3 text-sm" aria-label="Período" value={period} onChange={(e) => setPeriod(e.target.value)}>
@@ -67,6 +102,7 @@ export default function Marketing() {
         </select>
         {custom && <><input type="date" aria-label="Data inicial" className="h-9 rounded-md border border-slate-200 bg-white px-2 text-sm" value={since} max={until} onChange={(e) => setSince(e.target.value)} />
           <input type="date" aria-label="Data final" className="h-9 rounded-md border border-slate-200 bg-white px-2 text-sm" value={until} min={since} max={dateString(new Date())} onChange={(e) => setUntil(e.target.value)} /></>}
+        <Button variant="outline" size="sm" onClick={diagnoseCrm}><Stethoscope className="mr-2 h-4 w-4" />Diagnosticar CRM</Button>
         <Button variant="outline" size="sm" onClick={() => query.refetch()} disabled={query.isFetching || !validRange}><RefreshCw className="mr-2 h-4 w-4" />Atualizar</Button>
       </div>
     </div>
