@@ -9,6 +9,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { CostsView, PaymentsView } from "@/components/finance/PaymentsCostsViews";
 
 interface Overview {
   month: string;
@@ -50,7 +51,7 @@ function Kpi({ label, value, hint, tone }: { label: string; value: string; hint?
 }
 
 const PIE_COLORS = ["#2563eb", "#16a34a", "#f59e0b", "#dc2626", "#7c3aed", "#0891b2", "#db2777", "#65a30d", "#ea580c", "#475569"];
-const VIEWS: Record<string, string> = { dre: "DRE", "entradas-saidas": "Entradas e saídas", "a-receber": "A receber" };
+const VIEWS: Record<string, string> = { dre: "DRE", "entradas-saidas": "Entradas e saídas", "a-receber": "A receber", custos: "Custos", pagamentos: "Pagamentos" };
 const dateTime = (iso: string | null) => (iso ? new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—");
 
 /** Central · Financeiro (somente admin, regime de caixa): DRE, entradas e saídas, a receber. */
@@ -99,11 +100,14 @@ export default function Finance() {
             <Kpi label="Ticket médio" value={brl(data.kpis.ticket)} hint="MRR ÷ contratos MRR ativos" />
             <Kpi label="A receber (este mês)" value={brl(data.kpis.receivableThisMonth)} hint={data.kpis.overdue ? `Vencidos: ${brl(data.kpis.overdue)}` : "Cobranças em aberto no Asaas"} />
             <Kpi label="Custo total do mês" value={brl(data.kpis.totalCost)} hint="Tudo o que foi pago no mês" />
-            <Kpi label="Custo variável" value={brl(data.kpis.variableCost)} hint="Despesas avulsas + pagamentos fora dos custos fixos" />
+            <Kpi label="Custo variável" value={brl(data.kpis.variableCost)} hint="Saída do caixa: fonte Caixa, pago no mês" />
             <Kpi label="Lucro líquido" value={brl(data.kpis.profit)} tone={data.kpis.profit < 0 ? "text-red-600" : "text-emerald-700"} />
             <Kpi label="Margem" value={data.kpis.margin === null ? "—" : `${data.kpis.margin}%`} hint="Lucro líquido ÷ receita bruta" />
             <Kpi label={`Renovação ${monthName(next.month)}`} value={brl(next.estimated)} hint={`${next.count} contratos × ${brl(next.ticket)}`} />
           </div>
+
+          {view === "custos" && <CostsView month={month} />}
+          {view === "pagamentos" && <PaymentsView month={month} />}
 
           {view === "dre" && (
             <div className="space-y-5">

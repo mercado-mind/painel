@@ -20,6 +20,24 @@ router.get("/overview", async (req, res) => {
     }
 });
 
+const send = (res: any, result: any) => (result?.errors ? res.status(400).json({ error: result.errors.join(" ") }) : res.json(result));
+const wrap = (label: string, fn: (req: any) => Promise<any>) => async (req: any, res: any) => {
+    try { return send(res, await fn(req)); }
+    catch (error: any) {
+        if (error instanceof FinanceTablesMissingError) return res.status(409).json({ error: error.message, needsMigration: true });
+        console.error(`[Finance] ${label}:`, error?.message || error);
+        return res.status(500).json({ error: `Erro: ${label}` });
+    }
+};
+
+router.get("/payments", wrap("pagamentos", (req) => FinanceService.payments(req.query.month)));
+router.post("/payments/:id/pay", wrap("dar baixa", (req) => FinanceService.pay(String(req.params.id), req.body)));
+router.get("/costs", wrap("custos", (req) => FinanceService.costs(req.query.month)));
+router.post("/fixed-costs", wrap("salvar custo fixo", (req) => FinanceService.saveFixedCost(req.body)));
+router.put("/fixed-costs/:id", wrap("salvar custo fixo", (req) => FinanceService.saveFixedCost(req.body, String(req.params.id))));
+router.post("/one-off", wrap("salvar gasto avulso", (req) => FinanceService.saveOneOff(req.body)));
+router.put("/one-off/:id", wrap("salvar gasto avulso", (req) => FinanceService.saveOneOff(req.body, String(req.params.id))));
+
 // Sincronizar Asaas agora (somente leitura no Asaas; grava recebimentos no painel).
 router.post("/asaas-sync", async (_req, res) => {
     if (!process.env.ASAAS_API_KEY?.trim()) return res.status(400).json({ error: "ASAAS_API_KEY não está configurada neste ambiente." });

@@ -72,6 +72,8 @@ const allItems = [
       { title: "DRE", url: "/financeiro/dre", value: "finance_dre" },
       { title: "Entradas e saídas", url: "/financeiro/entradas-saidas", value: "finance_cash" },
       { title: "A receber", url: "/financeiro/a-receber", value: "finance_receivables" },
+      { title: "Custos", url: "/financeiro/custos", value: "finance_costs" },
+      { title: "Pagamentos", url: "/financeiro/pagamentos", value: "finance_payments" },
     ],
   },
   {

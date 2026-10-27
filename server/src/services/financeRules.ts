@@ -17,7 +17,9 @@ export interface Expense {
     referenceMonth: string | null; dueDate: string | null; paidAt: string | null;
     plannedValue: number | null; actualValue: number | null; status: "pago" | "pendente" | "cancelado";
     costClass: CostClass; category: string | null; description: string | null;
-    /** Variável = despesa avulsa ou pagamento sem custo fixo cadastrado. */
+    /** Fonte do dinheiro (como no financeiro antigo): "Caixa operacional" ou "Caixa" (saída do caixa = variável). */
+    fundingSource?: string | null;
+    /** Variável = fonte "Caixa" (regra do Pedro). */
     variable?: boolean;
 }
 
@@ -175,4 +177,54 @@ export function nextMonthRenewalProjection(contracts: Contract[], day: string, t
         .sort((a, b) => a.endDate.localeCompare(b.endDate))
         .map((c) => ({ storeName: c.storeName, endDate: c.endDate }));
     return { month: next, count: list.length, ticket: round2(ticket), estimated: round2(list.length * ticket), list };
+}
+
+// ---------- Pagamentos e Custos (mesmas contas do financeiro antigo) ----------
+
+export const isCashSource = (e: Pick<Expense, "fundingSource">) => String(e.fundingSource || "").trim() === "Caixa";
+
+/** Mês do lançamento na aba Pagamentos: vencimento; se for "Caixa" e pago, a data de pagamento. */
+export function paymentListMonth(e: Expense): string | null {
+    if (isCashSource(e) && e.status === "pago") {
+        const paid = monthOf(e.paidAt);
+        if (paid && paid >= "2000-01") return paid;
+    }
+    return monthOf(e.dueDate) || monthOf(e.referenceMonth);
+}
+
+/** Pagamentos do mês: previsto, pago e em aberto (pendente ou vencido). */
+export function paymentsSummary(expenses: Expense[], month: string) {
+    const rows = expenses.filter((e) => e.status !== "cancelado" && paymentListMonth(e) === month);
+    const planned = round2(rows.reduce((t, e) => t + expenseValue(e), 0));
+    const paid = round2(rows.filter((e) => e.status === "pago").reduce((t, e) => t + expenseValue(e), 0));
+    return { count: rows.length, planned, paid, open: round2(planned - paid) };
+}
+
+/**
+ * Custos do mês: operacionais = lançamentos (pagos ou não) com fonte diferente de "Caixa";
+ * saída do caixa (variável) = lançamentos pagos com fonte "Caixa".
+ */
+export function costsSummary(expenses: Expense[], month: string) {
+    const rows = expenses.filter((e) => e.status !== "cancelado" && paymentListMonth(e) === month);
+    const operational = round2(rows.filter((e) => !isCashSource(e)).reduce((t, e) => t + expenseValue(e), 0));
+    const cashOutflow = round2(rows.filter((e) => isCashSource(e) && e.status === "pago").reduce((t, e) => t + expenseValue(e), 0));
+    const cashPending = round2(rows.filter((e) => isCashSource(e) && e.status !== "pago").reduce((t, e) => t + expenseValue(e), 0));
+    return { operational, cashOutflow, cashPending };
+}
+
+export interface FixedCost { id: number | string; status: string; startMonth: string | null; endMonth: string | null; dueDay: number | null; monthlyValue: number }
+
+/** Custo fixo vigente no mês (ativo, começou e não terminou). */
+export function fixedCostActiveIn(cost: FixedCost, month: string): boolean {
+    const start = monthOf(cost.startMonth);
+    const end = monthOf(cost.endMonth);
+    return cost.status === "Ativo" && (!start || start <= month) && (!end || end >= month);
+}
+
+/** Vencimento do custo fixo no mês (dia limitado ao fim do mês). */
+export function dueDateForMonth(month: string, dueDay: number | null): string {
+    const [y, m] = month.split("-").map(Number);
+    const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const day = Math.min(Math.max(1, dueDay || 1), last);
+    return `${month}-${String(day).padStart(2, "0")}`;
 }

@@ -204,3 +204,22 @@ test("financeiro: custo total × variável, a receber do Asaas (em aberto × ven
     const p = f.nextMonthRenewalProjection(contracts, "2026-10-28", 2286.47);
     assert.deepEqual([p.month, p.count, p.estimated, p.list.map((x) => x.storeName)], ["2026-11", 1, 2286.47, ["Gabilan"]]);
 });
+
+test("pagamentos e custos como no financeiro antigo: previsto/pago/aberto, operacional × saída do caixa, cadastros vigentes", async () => {
+    const f = await import("../src/services/financeRules");
+    const e = (o: Record<string, unknown>) => ({ referenceMonth: "2026-10-01", dueDate: "2026-10-20", paidAt: null, plannedValue: 0, actualValue: null, status: "pendente" as const, costClass: "operacao" as const, category: null, description: null, fundingSource: "Caixa operacional", ...o });
+    const rows = [
+        e({ plannedValue: 1000, actualValue: 900, status: "pago", paidAt: "2026-10-20" }),
+        e({ plannedValue: 500 }),
+        e({ plannedValue: 300, actualValue: 300, status: "pago", paidAt: "2026-10-02", dueDate: "2026-10-02", fundingSource: "Caixa" }),
+        e({ plannedValue: 200, actualValue: 200, status: "pago", paidAt: "2026-11-03", dueDate: "2026-10-30", fundingSource: "Caixa" }), // Caixa pago entra pelo mês do pagamento
+    ] as Parameters<typeof f.paymentsSummary>[0];
+    assert.deepEqual(f.paymentsSummary(rows, "2026-10"), { count: 3, planned: 1700, paid: 1200, open: 500 });
+    assert.deepEqual(f.costsSummary(rows, "2026-10"), { operational: 1400, cashOutflow: 300, cashPending: 0 });
+    assert.equal(f.costsSummary(rows, "2026-11").cashOutflow, 200);
+    const fc = { id: 1, status: "Ativo", startMonth: "2026-06-01", endMonth: "2026-09-01", dueDay: 31, monthlyValue: 10 };
+    assert.equal(f.fixedCostActiveIn(fc, "2026-09"), true);
+    assert.equal(f.fixedCostActiveIn(fc, "2026-10"), false);
+    assert.equal(f.fixedCostActiveIn({ ...fc, status: "Inativo" }, "2026-07"), false);
+    assert.equal(f.dueDateForMonth("2026-02", 31), "2026-02-28");
+});
