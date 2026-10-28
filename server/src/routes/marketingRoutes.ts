@@ -31,18 +31,30 @@ async function refreshAvailableIn(tab: Tab): Promise<number> {
 }
 
 async function ensureFunds(force = false) {
-  const saved = await marketingStore.snapshot("funds:accounts");
+  const saved = await marketingStore.snapshot(FUNDS_KEY);
   const stale = !saved || Date.now() - Date.parse(String(saved.fetchedAt)) > FUNDS_TTL_MS;
   const token = process.env.INST_API_KEY_KAUE?.trim();
   if ((!stale && !force) || !token) return saved;
-  const run = await marketingStore.claim("funds:accounts");
+  const run = await marketingStore.claim(FUNDS_KEY);
   if (!run) return saved;
   try {
     const payload = await fetchMetaAccountFunds(token, process.env.META_AD_ACCOUNT_ID?.trim(), metaGraph);
-    await marketingStore.saveSnapshot(run, "funds:accounts", "funds", payload, payload.complete);
-    return await marketingStore.snapshot("funds:accounts");
+    await marketingStore.saveSnapshot(run, FUNDS_KEY, "funds", payload, payload.complete);
+    return await marketingStore.snapshot(FUNDS_KEY);
   } catch { await marketingStore.fail(run).catch(() => {}); return saved; }
 }
+
+// v2: invalida as cópias salvas antes da correção de 28/10.
+const FUNDS_KEY = "funds:accounts:v2";
+const followerHistory = {
+  async save(profileId: string, day: string, followers: number) {
+    await supabase.from("marketing_instagram_followers").upsert({ profile_id: profileId, day, followers, fetched_at: new Date().toISOString() }, { onConflict: "profile_id,day" });
+  },
+  async read(profileId: string, since: string, until: string) {
+    const { data } = await supabase.from("marketing_instagram_followers").select("day, followers").eq("profile_id", profileId).gte("day", since).lte("day", until).order("day");
+    return (data || []).map((r: any) => ({ day: String(r.day), followers: Number(r.followers) }));
+  },
+};
 
 /** Números da conta do Instagram por período, guardados no banco (hoje: 15 min; passado: 1 dia). */
 async function igAccount(period: Period, profiles: Array<{ id: string; username: string }>, force: boolean) {
@@ -51,14 +63,14 @@ async function igAccount(period: Period, profiles: Array<{ id: string; username:
   const today = new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0, 10);
   const ttl = period.until >= today ? 15 * 60_000 : 24 * 3_600_000;
   for (const profile of profiles) {
-    const key = `ig-account:${profile.id}:${period.since}:${period.until}`;
+    const key = `ig-account:v2:${profile.id}:${period.since}:${period.until}`;
     try {
       const saved = await marketingStore.snapshot(key);
       const fresh = saved && Date.now() - Date.parse(String(saved.fetchedAt)) < ttl;
       if ((fresh && !force) || !token) { if (saved) out.push({ ...(saved.payload as object), username: profile.username }); continue; }
       const run = await marketingStore.claim(key);
       if (!run) { if (saved) out.push({ ...(saved.payload as object), username: profile.username }); continue; }
-      const stats = await instagramAccountStats(profile.id, token, period);
+      const stats = await instagramAccountStats(profile.id, token, period, followerHistory);
       await marketingStore.saveSnapshot(run, key, "overview", { profileId: profile.id, ...stats }, true, period);
       out.push({ profileId: profile.id, username: profile.username, ...stats });
     } catch { /* mantém o que tiver */ }

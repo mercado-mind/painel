@@ -9,7 +9,7 @@ import MarketingLeads from "@/components/marketing/MarketingLeads";
 import MarketingAccountFunds from "@/components/marketing/MarketingAccountFunds";
 
 type Metric = { id: string; name: string; accountId: string; account: string; currency: string; status: string; spend: number; results: number; resultType: string | null; costPerResult: number | null; impressions: number; clicks: number; budget?: number | null; campaignId?: string; adsetId?: string };
-type IgAccount = { profileId: string; username: string; followers: number | null; profileViews: number | null; views: number | null; reach: number | null; gained: number | null; lost: number | null; net: number | null; unavailable: Record<string, string> };
+type IgAccount = { profileId: string; username: string; followers: number | null; profileViews: number | null; profileViewsMetric?: string; followsSource?: string | null; views: number | null; reach: number | null; gained: number | null; lost: number | null; net: number | null; unavailable: Record<string, string> };
 type Post = { id: string; caption: string; type: string; format?: string; date: string; permalink: string; likes: number; comments: number };
 type Overview = { updatedAt?: string | null; refreshAvailableIn?: number; accounts: Metric[]; campaigns: Metric[]; adsets: Metric[]; ads: Metric[]; instagram: Array<{ id: string; username: string; posts: Post[] }>; instagramAccount?: IgAccount[]; errors: string[]; diagnostics: { adAccountsFound: number; instagramProfilesFound: number; instagramUsernames: string[]; instagramHint: string | null } };
 const money = (v: number, cur = "BRL") => new Intl.NumberFormat("pt-BR", { style: "currency", currency: cur }).format(v);
@@ -114,8 +114,8 @@ function MarketingOverview() {
           <Kpi title="Seguidores hoje" value={acc.followers === null ? "—" : int(acc.followers)} hint={acc.followers === null ? acc.unavailable.followers || NA : `@${acc.username}`} />
           <Kpi title="Ganhamos" value={acc.gained === null ? "—" : `+${int(acc.gained)}`} hint={acc.gained === null ? acc.unavailable.follows || NA : "Novos seguidores no período"} />
           <Kpi title="Perdemos" value={acc.lost === null ? "—" : `−${int(acc.lost)}`} hint={acc.lost === null ? acc.unavailable.follows || NA : "Deixaram de seguir no período"} />
-          <Kpi title="Saldo de seguidores" value={acc.net === null ? "—" : `${acc.net >= 0 ? "+" : "−"}${int(Math.abs(acc.net))}`} hint={acc.net === null ? NA : "Ganhos − perdas"} />
-          <Kpi title="Visualizações do perfil" value={acc.profileViews === null ? "—" : int(acc.profileViews)} hint={acc.profileViews === null ? acc.unavailable.profileViews || NA : "Visitas ao perfil no período"} />
+          <Kpi title="Saldo de seguidores" value={acc.net === null ? "—" : `${acc.net >= 0 ? "+" : "−"}${int(Math.abs(acc.net))}`} hint={acc.net === null ? acc.unavailable.follows || NA : acc.followsSource === "historico" ? "Pelo histórico diário do painel" : "Ganhos − perdas"} />
+          <Kpi title={acc.profileViewsMetric === "profile_links_taps" ? "Toques nos links do perfil" : "Visualizações do perfil"} value={acc.profileViews === null ? "—" : int(acc.profileViews)} hint={acc.profileViews === null ? acc.unavailable.profileViews || NA : acc.profileViewsMetric === "profile_links_taps" ? "A Meta não entrega mais visitas ao perfil; mostramos toques nos links" : "Visitas ao perfil no período"} />
           <Kpi title="Visualizações totais" value={acc.views === null ? "—" : int(acc.views)} hint={acc.views === null ? acc.unavailable.views || NA : "Views de todo o conteúdo"} />
         </div>)}
       </div>}

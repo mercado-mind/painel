@@ -40,12 +40,11 @@ export function aggregateDaily(rows: Array<{ entity_id: string; spend: number; i
 
 /** Graph do Meta passando pelo limitador (usado pelo saldo da conta). */
 export async function metaGraph(path: string, token: string, params: Record<string, string>, _signal?: AbortSignal): Promise<any> {
-    const r: any = await graphGet("meta_ads", path, token, params);
-    if (r.status !== 200) throw new MarketingMetaError(r.code ?? r.status);
-    return r.value;
+    // rateLimiter.run devolve o corpo da resposta (não {status, value}); erros já chegam como exceção.
+    return graphGet("meta_ads", path, token, params);
 }
 
-async function graphGet(provider: Provider, path: string, token: string, params: Record<string, string>) {
+async function graphGet(provider: Provider, path: string, token: string, params: Record<string, string>): Promise<any> {
     const url = new URL(`${GRAPH}/${path}`);
     url.search = new URLSearchParams(params).toString();
     const key = `${path}?${url.search}`;
@@ -444,42 +443,56 @@ function totalValue(data: Row[], metric: string, breakdownKey?: string): number 
     return out;
 }
 
-/** Números da conta do Instagram no período (visualizações do perfil, seguidores). Janelas de até 30 dias. */
-export async function instagramAccountStats(profileId: string, token: string, period: Period) {
+const metaReason = (error: unknown, fallback: string) =>
+    error instanceof MarketingMetaError ? `${error.message} (código Meta ${error.code})` : error instanceof RateLimitedError ? "Limite de consultas da Meta atingido; tente em alguns minutos." : fallback;
+
+/** Números da conta do Instagram no período. A API devolve o corpo direto (sem {status, value}). Janelas de até 30 dias. */
+export async function instagramAccountStats(profileId: string, token: string, period: Period, history?: { save(profileId: string, day: string, followers: number): Promise<void>; read(profileId: string, since: string, until: string): Promise<Array<{ day: string; followers: number }>> }) {
     const unavailable: Record<string, string> = {};
-    const out = { followers: null as number | null, profileViews: null as number | null, views: null as number | null, reach: null as number | null,
-        gained: null as number | null, lost: null as number | null, net: null as number | null };
-    try { const me = await graphGet("instagram", profileId, token, { fields: "followers_count" }); out.followers = me?.value?.followers_count ?? null; }
-    catch { unavailable.followers = "A API não devolveu o total de seguidores."; }
+    const out = { followers: null as number | null, profileViews: null as number | null, profileViewsMetric: "profile_views" as string, views: null as number | null, reach: null as number | null,
+        gained: null as number | null, lost: null as number | null, net: null as number | null, followsSource: null as string | null };
+    try {
+        const me = await graphGet("instagram", profileId, token, { fields: "followers_count" });
+        out.followers = Number.isFinite(Number(me?.followers_count)) ? Number(me.followers_count) : null;
+        if (out.followers === null) unavailable.followers = "A Meta não devolveu followers_count.";
+        else if (history) await history.save(profileId, saoPauloDay(Date.now()), out.followers).catch(() => {});
+    } catch (error) { unavailable.followers = metaReason(error, "Falha ao ler o total de seguidores."); }
     const windows: Array<[string, string]> = [];
     for (let d = period.since; d <= period.until;) {
         const end = [addDaysIso(d, 29), period.until].sort()[0];
         windows.push([d, end]); d = addDaysIso(end, 1);
     }
     const ts = (day: string, endOfDay = false) => String(Math.floor(Date.parse(`${day}T${endOfDay ? "23:59:59" : "00:00:00"}-03:00`) / 1000));
-    let pv = 0, views = 0, reach = 0, gained = 0, lost = 0, pvOk = true, viewsOk = true, reachOk = true, followOk = true;
-    for (const [a, b] of windows) {
-        const base = { period: "day", metric_type: "total_value", since: ts(a), until: ts(b, true) };
-        try {
-            const r = await graphGet("instagram", `${profileId}/insights`, token, { ...base, metric: "profile_views,views,reach" });
-            const data: Row[] = r?.value?.data || [];
-            const p1 = totalValue(data, "profile_views"), p2 = totalValue(data, "views"), p3 = totalValue(data, "reach");
-            if (p1 === null) pvOk = false; else pv += p1 as number;
-            if (p2 === null) viewsOk = false; else views += p2 as number;
-            if (p3 === null) reachOk = false; else reach += p3 as number;
-            if (r?.status !== 200) { pvOk = viewsOk = reachOk = false; }
-        } catch { pvOk = viewsOk = reachOk = false; }
-        try {
-            const r = await graphGet("instagram", `${profileId}/insights`, token, { ...base, metric: "follows_and_unfollows", breakdown: "follow_type" });
-            const f = totalValue(r?.value?.data || [], "follows_and_unfollows", "follow_type") as Record<string, number> | null;
-            if (!f || r?.status !== 200) followOk = false; else { gained += num(f.FOLLOWER); lost += num(f.NON_FOLLOWER); }
-        } catch { followOk = false; }
+    /** Soma uma métrica total_value em todas as janelas; null + motivo se a Meta não entregar. */
+    const sum = async (metric: string, breakdown?: string): Promise<{ value: number | Record<string, number> | null; reason?: string }> => {
+        let total = 0; const parts: Record<string, number> = {};
+        for (const [a, b] of windows) {
+            try {
+                const body = await graphGet("instagram", `${profileId}/insights`, token, { metric, period: "day", metric_type: "total_value", since: ts(a), until: ts(b, true), ...(breakdown ? { breakdown } : {}) });
+                const v = totalValue(body?.data || [], metric, breakdown);
+                if (v === null) return { value: null, reason: "A Meta devolveu vazio para este período (pode atrasar até 48h)." };
+                if (typeof v === "number") total += v; else for (const [k, n] of Object.entries(v)) parts[k] = (parts[k] || 0) + n;
+            } catch (error) { return { value: null, reason: metaReason(error, `Falha ao ler ${metric}.`) }; }
+        }
+        return { value: breakdown ? parts : total };
+    };
+    const views = await sum("views");
+    if (views.value === null) unavailable.views = views.reason!; else out.views = views.value as number;
+    const reach = await sum("reach");
+    if (reach.value !== null) out.reach = reach.value as number;
+    let pv = await sum("profile_views");
+    if (pv.value === null) { const taps = await sum("profile_links_taps"); if (taps.value !== null) { pv = taps; out.profileViewsMetric = "profile_links_taps"; } }
+    if (pv.value === null) unavailable.profileViews = pv.reason!; else out.profileViews = typeof pv.value === "number" ? pv.value : Object.values(pv.value).reduce((t, n) => t + n, 0);
+    const follows = await sum("follows_and_unfollows", "follow_type");
+    if (follows.value !== null) {
+        const f = follows.value as Record<string, number>;
+        out.gained = num(f.FOLLOWER); out.lost = num(f.NON_FOLLOWER); out.net = out.gained - out.lost; out.followsSource = "meta";
+    } else {
+        // Sem a métrica da Meta: usa o histórico diário de seguidores gravado pelo painel.
+        const hist = history ? await history.read(profileId, addDaysIso(period.since, -1), period.until).catch(() => []) : [];
+        if (hist.length >= 2) { out.net = hist[hist.length - 1].followers - hist[0].followers; out.followsSource = "historico"; unavailable.follows = `${follows.reason} Saldo calculado pelo histórico do painel (desde ${hist[0].day}).`; }
+        else unavailable.follows = `${follows.reason} O painel passa a guardar os seguidores por dia; o saldo aparece a partir de amanhã.`;
     }
-    if (pvOk) out.profileViews = pv; else unavailable.profileViews = "A Meta não liberou visualizações do perfil para este período/token.";
-    if (viewsOk) out.views = views; else unavailable.views = "A Meta não liberou visualizações da conta para este período/token.";
-    if (reachOk) out.reach = reach;
-    if (followOk) { out.gained = gained; out.lost = lost; out.net = gained - lost; }
-    else unavailable.follows = "A Meta só entrega ganhos/perdas de seguidores para contas com 100+ seguidores e dos últimos 2 anos; não veio para este período.";
     return { ...out, unavailable };
 }
 
