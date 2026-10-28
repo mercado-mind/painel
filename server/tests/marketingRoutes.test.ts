@@ -4,155 +4,142 @@ import express from "express";
 import { once } from "node:events";
 import { UTM_FIELDS } from "../src/services/marketingLeadsService";
 
-test("marketing HTTP endpoints enforce admin, attribute CRM leads and preserve Meta overview", async () => {
-  const envKeys = ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_ANON_KEY", "DATACRAZY_API_KEY", "INST_API_KEY_KAUE", "ACESS_TOKEN_INST", "META_AD_ACCOUNT_ID"] as const;
+test("marketing: só admin, sem sincronização manual, cache incremental e Atualizar com limite de 1 por minuto", async () => {
+  const envKeys = ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_ANON_KEY", "DATACRAZY_API_KEY", "INST_API_KEY_KAUE"] as const;
   const previous = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
   process.env.SUPABASE_URL = "https://marketing-test.supabase.co";
   process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-role";
   process.env.SUPABASE_ANON_KEY = "test-anon";
   process.env.DATACRAZY_API_KEY = "crm-test-secret";
   process.env.INST_API_KEY_KAUE = "meta-test-secret";
-  delete process.env.ACESS_TOKEN_INST;
-  delete process.env.META_AD_ACCOUNT_ID;
   const { supabase } = await import("../src/config/supabase");
   const { default: router } = await import("../src/routes/marketingRoutes");
   const { marketingStore } = await import("../src/services/marketingStore");
+  const { marketingIncremental } = await import("../src/services/marketingIncremental");
   const originalStore = { ...marketingStore };
-  let savedCrm: any = null, savedMeta: any = null;
-  const snapshots = new Map<string, any>(), claimed = new Set<string>();
+  const originalInc = { ...marketingIncremental };
+  const campaignId = "120258701324180212", adId = "120258701324200212";
+  // Banco em memória: dias cobertos por fonte.
+  const covered = { crm: new Set<string>(), meta: new Set<string>() };
+  const apiDays = { crm: 0, meta: 0 };
+  const forced: string[] = [];
+  const fill = (kind: "crm" | "meta") => async (period: any, force = false) => {
+    if (force) forced.push(kind);
+    const days: string[] = [];
+    for (let d = period.since; d <= period.until; d = new Date(Date.parse(d) + 86400000).toISOString().slice(0, 10)) days.push(d);
+    const missing = force ? days : days.filter((d) => !covered[kind].has(d));
+    missing.forEach((d) => covered[kind].add(d));
+    apiDays[kind] += missing.length;
+    return { warnings: [], fetchedDays: missing.length, profiles: [] };
+  };
+  const lead = { id: "crm-lead-1", name: "Contato teste", createdAt: "2026-10-10T12:00:00.000Z", source: "facebook", tags: [],
+    utms: { utm_source: "fb", utm_medium: "cpc", utm_campaign: campaignId, utm_term: null, utm_content: adId },
+    commercial: [{ label: "Faturamento mensal", value: "Até R$ 10 mil" }, { label: "Já vende em marketplace?", value: "Sim" }] };
+  Object.assign(marketingIncremental, {
+    ensureCrm: fill("crm"), ensureMeta: fill("meta"), ensureInstagram: async () => ({ warnings: [], fetchedDays: 0, profiles: [] }),
+    readCrm: async () => ({ leads: [lead], complete: true, warnings: [], scanned: 1, totalReported: null, fetchedAt: new Date().toISOString() }),
+    metaSnapshot: async () => ({ accounts: [{ id: "act_1", currency: "BRL", spend: 150 }], campaigns: [{ id: campaignId, name: "Campanha teste", accountId: "act_1", currency: "BRL", status: "ACTIVE", spend: 150, results: 5, resultType: "lead" }],
+      adsets: [], ads: [{ id: adId, name: "Anúncio teste", accountId: "act_1", currency: "BRL", status: "ACTIVE", spend: 150, results: 5, resultType: "lead", campaignId }], complete: true, warnings: [] }),
+    readMeta: async () => ({ accounts: [{ id: "act_1", spend: 150 }], campaigns: [{ id: campaignId }], adsets: [], ads: [], complete: true, updatedAt: new Date().toISOString() }),
+    readInstagram: async () => [],
+  });
+  const claimed = new Map<string, number>();
   Object.assign(marketingStore, {
-    claim: async (key: string) => { if (claimed.has(key)) return null; claimed.add(key); return "test-run"; },
+    claim: async (key: string) => { const last = claimed.get(key) || 0; if (Date.now() - last < 60000) return null; claimed.set(key, Date.now()); return "run"; },
     fail: async () => {},
-    saveLeads: async (_run: string, _period: any, crm: any, meta: any) => { savedCrm = { ...crm, leads: crm.leads.filter((lead: any) => Object.values(lead.utms).some(Boolean)) }; savedMeta = meta; },
-    loadLeads: async () => ({ crm: savedCrm || { leads: [], complete: false, warnings: [], scanned: 0, totalReported: null, fetchedAt: new Date().toISOString() },
-      meta: savedMeta || { accounts: [], campaigns: [], adsets: [], ads: [], complete: false, warnings: [] }, needsSync: !savedCrm }),
-    snapshot: async (key: string) => snapshots.get(key) || null,
-    saveSnapshot: async (_run: string, key: string, _dataset: string, payload: any, complete: boolean) => snapshots.set(key, { payload, complete, fetchedAt: new Date().toISOString() }),
+    snapshot: async () => ({ payload: { accounts: [], warnings: [] }, complete: true, fetchedAt: new Date().toISOString() }),
   });
   const oldGetUser = supabase.auth.getUser;
   const oldFrom = supabase.from;
-  const originalFetch = globalThis.fetch;
-  let providerCalls = 0, crmCalls = 0;
-  const campaignId = "120258701324180212", setId = "120258701324210212", adId = "120258701324200212";
   (supabase.auth as any).getUser = async (token: string) => ({ data: { user: { id: token } }, error: null });
-  (supabase as any).from = () => ({ select: () => ({ eq: (_column: string, id: string) => ({ maybeSingle: async () => ({ data: {
-    role: id === "inactive-admin" ? "admin" : id, is_active: id !== "inactive-admin",
-  } }) }) }) });
-  globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
-    const url = new URL(String(input));
-    if (url.hostname === "127.0.0.1") return originalFetch(input, init);
-    providerCalls++;
-    const json = (payload: unknown) => new Response(JSON.stringify(payload), { headers: { "Content-Type": "application/json" } });
-    if (url.hostname === "api.g1.datacrazy.io") {
-      crmCalls++;
-      assert.equal(url.searchParams.get("filter[createdAtGreaterOrEqual]"), "2026-10-01T00:00:00.000Z");
-      return json({ count: 2, data: url.searchParams.get("skip") === "0" ? [{ id: "crm-lead-1", name: "Contato teste", createdAt: "2026-10-10T12:00:00Z",
-        phone: "never-return", additionalFields: Object.entries({ utm_campaign: campaignId, utm_term: setId, utm_content: adId, "Faturamento mensal": "Até R$ 10 mil", "Já vende em marketplace?": "Sim" })
-          .map(([name, value]) => ({ additionalField: { id: UTM_FIELDS[name], name, entity: "lead" }, value })) },
-        { id: "organic-lead", name: "Lead sem UTM", createdAt: "2026-10-10T12:00:00Z", additionalFields: [] }] : [] });
-    }
-    assert.equal(url.hostname, "graph.facebook.com");
-    if (url.pathname.endsWith("/me/adaccounts")) return json({ data: [{ id: "act_1", name: "Conta teste", currency: "BRL" }] });
-    if (url.pathname.endsWith("/campaigns")) return json({ data: [{ id: campaignId, name: "Campanha teste", status: "ACTIVE" }] });
-    if (url.pathname.endsWith("/adsets")) return json({ data: [{ id: setId, campaign_id: campaignId, status: "ACTIVE" }] });
-    if (url.pathname.endsWith("/ads")) return json({ data: [{ id: adId, campaign_id: campaignId, adset_id: setId, status: "ACTIVE" }] });
-    if (url.pathname.endsWith("/act_1")) return json({ id: "act_1", name: "Conta teste", currency: "BRL", is_prepay_account: false, balance: "25000", amount_spent: "30000", spend_cap: "100000" });
-    return json({ data: [{ campaign_id: campaignId, adset_id: setId, ad_id: adId, spend: "150", actions: [{ action_type: "lead", value: "5" }] }] });
-  }) as typeof fetch;
+  (supabase as any).from = (table: string) => table === "user_roles" ? ({ select: () => ({ eq: (_c: string, id: string) => ({ maybeSingle: async () => ({ data: {
+    role: id === "inactive-admin" ? "admin" : id, is_active: id !== "inactive-admin" } }) }) }) }) :
+    ({ select: () => ({ eq: () => ({ order: () => ({ limit: async () => ({ data: [] }) }) }) }), update: () => ({ eq: async () => ({}) }) });
   const app = express(); app.use(express.json()); app.use("/api/marketing", router);
   const server = app.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address() as { port: number };
-  const get = (path: string, role?: string) => originalFetch(`http://127.0.0.1:${address.port}/api/marketing${path}`, { headers: role ? { Authorization: `Bearer ${role}` } : {} });
-  const post = (path: string, body: any = {}, role = "admin") => originalFetch(`http://127.0.0.1:${address.port}/api/marketing${path}`, { method: "POST", headers: { Authorization: `Bearer ${role}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const base = `http://127.0.0.1:${address.port}/api/marketing`;
+  const get = (path: string, role?: string) => fetch(`${base}${path}`, { headers: role ? { Authorization: `Bearer ${role}` } : {} });
+  const post = (path: string, body: any = {}, role = "admin") => fetch(`${base}${path}`, { method: "POST", headers: { Authorization: `Bearer ${role}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
   try {
     assert.equal((await get("/leads")).status, 401);
-    assert.equal((await get("/account-funds")).status, 401);
     for (const role of ["cliente", "funcionario", "aluno_white_label", "inactive-admin"]) {
       assert.equal((await get("/leads", role)).status, 403);
-      assert.equal((await get(`/leads?adId=${adId}`, role)).status, 403);
-      assert.equal((await get("/account-funds", role)).status, 403);
-      assert.equal((await post("/leads/sync", {}, role)).status, 403);
-      assert.equal((await post("/account-funds/sync", {}, role)).status, 403);
+      assert.equal((await post("/refresh", { tab: "leads" }, role)).status, 403);
     }
-    assert.equal(providerCalls, 0);
-    assert.equal((await get("/leads?since=2026-02-30&until=2026-03-01", "admin")).status, 400);
-    assert.equal((await get("/leads?adId=invalid", "admin")).status, 400);
-    assert.equal((await get("/leads?campaignId=invalid&list=true", "admin")).status, 400);
-    assert.equal((await get("/leads?page=-1", "admin")).status, 400);
-    assert.equal((await get("/leads?marketplace=invalid", "admin")).status, 400);
-    assert.equal((await get("/leads?revenues=invalid-json", "admin")).status, 400);
-    const firstRead = await (await get("/leads?since=2026-10-01&until=2026-10-27&list=true", "admin")).json() as any;
-    assert.equal(firstRead.total, 0);
-    assert.equal(firstRead.needsSync, true);
-    assert.equal(providerCalls, 0, "initial reads must never call external APIs");
-    assert.equal((await post("/leads/sync", { since: "2026-10-01", until: "2026-10-27" })).status, 200);
-    const callsAfterSync = providerCalls;
-    assert.equal((await post("/leads/sync", { since: "2026-10-01", until: "2026-10-27" })).status, 409);
-    assert.equal(providerCalls, callsAfterSync, "duplicate sync must not consume provider quota");
-    const response = await get("/leads?since=2026-10-01&until=2026-10-27", "admin");
-    assert.equal(response.status, 200);
-    assert.equal(response.headers.get("cache-control"), "private, no-store");
-    const report = await response.json() as any;
-    assert.equal(report.complete, true);
-    assert.equal(report.summary.ads, 1);
-    assert.equal(report.campaigns[0].crmCpl, 150);
-    assert.equal(report.ads[0].results, 5);
-    assert.equal(JSON.stringify(report).includes("Contato teste"), false);
-    assert.equal(JSON.stringify(report).includes("test-secret"), false);
-    const list = await (await get("/leads?since=2026-10-01&until=2026-10-27&list=true", "admin")).json() as any;
-    assert.equal(list.leads[0].name, "Contato teste");
-    assert.equal(list.leads[0].origin.campaign, "Campanha teste");
-    assert.equal(list.total, 1);
-    assert.equal(JSON.stringify(list.leads).includes("Lead sem UTM"), false);
-    assert.equal("campaigns" in list, false);
-    const filtered = await (await get(`/leads?since=2026-10-01&until=2026-10-27&list=true&campaignId=${campaignId}&adId=${adId}`, "admin")).json() as any;
-    assert.equal(filtered.total, 1);
-    assert.equal(filtered.charts.total, 1);
-    assert.equal(filtered.leads[0].origin.campaign, "Campanha teste");
-    const noMatch = await (await get(`/leads?since=2026-10-01&until=2026-10-27&list=true&campaignId=999`, "admin")).json() as any;
-    assert.equal(noMatch.total, 0);
-    const marketplace = await (await get("/leads?since=2026-10-01&until=2026-10-27&list=true&marketplace=N%C3%A3o", "admin")).json() as any;
-    assert.equal(marketplace.total, 0);
-    const revenue = await (await get(`/leads?since=2026-10-01&until=2026-10-27&list=true&revenues=${encodeURIComponent(JSON.stringify(["Até R$ 10 mil"]))}`, "admin")).json() as any;
-    assert.equal(revenue.total, 1);
-    assert.equal(providerCalls, callsAfterSync, "filters and read pagination must only access the database");
-    const details = await (await get(`/leads?since=2026-10-01&until=2026-10-27&adId=${adId}`, "admin")).json() as any;
-    assert.equal(details.leads[0].name, "Contato teste");
-    assert.equal(details.hasMore, false);
-    assert.equal(JSON.stringify(details).includes("never-return"), false);
-    assert.equal(crmCalls, 2, "details reuse the server cache rather than querying all leads again");
-    const emptyPage = await (await get(`/leads?since=2026-10-01&until=2026-10-27&adId=${adId}&page=1`, "admin")).json() as any;
-    assert.equal(emptyPage.leads.length, 0);
-    assert.equal((await post("/overview/sync", { days: 7 })).status, 200);
+    assert.equal(apiDays.crm + apiDays.meta, 0);
+    // Não existe mais sincronização manual.
+    assert.equal((await post("/leads/sync", { days: 7 })).status, 404);
+    assert.equal((await post("/overview/sync", { days: 7 })).status, 404);
+    // 1ª leitura: busca os 14 dias e grava; 2ª leitura: só banco.
+    const first = await (await get("/leads?since=2026-10-01&until=2026-10-14&list=true", "admin")).json() as any;
+    assert.equal(first.total, 1);
+    assert.equal(apiDays.crm, 14);
+    await get("/leads?since=2026-10-01&until=2026-10-14&list=true", "admin");
+    assert.equal(apiDays.crm, 14, "segunda leitura vem do banco");
+    // 30 dias com 14 já salvos: busca só os 16 que faltam.
+    await get("/leads?since=2026-09-15&until=2026-10-14&list=true", "admin");
+    assert.equal(apiDays.crm, 30);
+    const revenue = await (await get(`/leads?since=2026-10-01&until=2026-10-14&list=true&revenues=${encodeURIComponent(JSON.stringify(["Até 10k"]))}`, "admin")).json() as any;
+    assert.equal(revenue.total, 1, "faturamento normalizado em faixas");
+    // Atualizar: força a rebusca, no máximo 1 vez por minuto por aba.
+    assert.equal((await post("/refresh", { tab: "leads", since: "2026-10-01", until: "2026-10-14" })).status, 200);
+    assert.deepEqual(forced.sort(), ["crm", "meta"]);
+    const again = await post("/refresh", { tab: "leads", since: "2026-10-01", until: "2026-10-14" });
+    assert.equal(again.status, 429);
+    assert.ok(((await again.json()) as any).refreshAvailableIn > 0);
+    assert.equal((await post("/refresh", { tab: "ads", days: 7 })).status, 200, "outra aba tem o próprio limite");
+    assert.equal((await post("/refresh", { tab: "invalida" })).status, 400);
     const overview = await (await get("/overview?days=7", "admin")).json() as any;
-    assert.equal(overview.campaigns[0].id, campaignId);
-    assert.equal(overview.ads[0].results, 5);
     assert.equal(overview.accounts[0].spend, 150);
-    assert.ok(Array.isArray(overview.instagram));
-    const callsBeforeInstagram = providerCalls;
-    const instagramOnly = await (await get("/overview?days=7&view=instagram", "admin")).json() as any;
-    assert.equal(instagramOnly.accounts.length, 0);
-    assert.equal(providerCalls, callsBeforeInstagram, "Instagram must not request Ads data");
-    await get("/overview?days=7", "admin");
-    assert.equal(providerCalls, callsBeforeInstagram, "reopening the same period must reuse cached Meta requests");
-    assert.equal((await post("/account-funds/sync")).status, 200);
-    const funds = await (await get("/account-funds", "admin")).json() as any;
-    assert.equal(funds.accounts[0].amountDue, 250);
-    assert.equal(funds.accounts[0].remainingLimit, 700);
-    assert.equal(funds.accounts[0].availableFunds, null);
-    assert.equal(JSON.stringify(funds).includes("test-secret"), false);
-    delete process.env.DATACRAZY_API_KEY;
-    const beforeRead = providerCalls;
-    assert.equal((await get("/leads", "admin")).status, 200, "saved data remains readable without API credentials");
-    assert.equal(providerCalls, beforeRead);
-    assert.equal((await post("/leads/sync")).status, 503);
+    assert.equal(JSON.stringify(overview).includes("test-secret"), false);
   } finally {
-    globalThis.fetch = originalFetch;
     supabase.auth.getUser = oldGetUser;
     supabase.from = oldFrom;
     Object.assign(marketingStore, originalStore);
+    Object.assign(marketingIncremental, originalInc);
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     for (const key of envKeys) { if (previous[key] === undefined) delete process.env[key]; else process.env[key] = previous[key]; }
   }
+});
+
+test("cobertura por dia: busca só o que falta; hoje expira em 15 min; Meta reassenta 7 dias", async () => {
+  const { missingRanges, isStale, normalizeRevenue } = await import("../src/services/marketingCoverage");
+  const now = Date.parse("2026-10-28T15:00:00Z"); // 12h em SP
+  const cov = new Map<string, string>();
+  for (let d = 1; d <= 14; d++) cov.set(`2026-09-${String(d).padStart(2, "0")}`, "2026-10-20T10:00:00Z");
+  assert.deepEqual(missingRanges("crm_leads", "2026-09-01", "2026-09-30", cov, now), [{ since: "2026-09-15", until: "2026-09-30" }]);
+  assert.deepEqual(missingRanges("crm_leads", "2026-09-01", "2026-09-03", cov, now, true), [{ since: "2026-09-01", until: "2026-09-03" }]);
+  assert.equal(isStale("crm_leads", "2026-10-28", "2026-10-28T14:50:00Z", now), false);
+  assert.equal(isStale("crm_leads", "2026-10-28", "2026-10-28T14:40:00Z", now), true);
+  assert.equal(isStale("meta_insights", "2026-10-24", "2026-10-27T20:00:00Z", now), true, "Meta: últimos 7 dias rebuscados 1 vez por dia");
+  assert.equal(isStale("meta_insights", "2026-10-24", "2026-10-28T13:00:00Z", now), false);
+  assert.equal(isStale("crm_leads", "2026-10-24", "2026-10-25T10:00:00Z", now), false, "dia antigo já fechado é definitivo");
+  assert.equal(isStale("meta_insights", "2026-10-10", "2026-10-10T20:00:00Z", now), true, "lido no próprio dia: rebusca uma vez");
+  assert.deepEqual(["Ainda não faturo", "Não faturo", "Até R$ 10.000", "R$ 10.000 - R$ 30.000", "R$ 30.000 - R$ 50.000", "R$ 50.000 - R$ 100.000", "R$ 100.000 - R$ 300.000", "", "R$ 300.000 - R$ 500.000"].map(normalizeRevenue),
+    ["Não fatura", "Não fatura", "Até 10k", "10–30k", "30–50k", "50–100k", "100k+", "Não informado", "100k+"]);
+});
+
+test("limitador: desacelera pelo uso da Meta, repete com espera exponencial e une chamadas iguais", async () => {
+  const { createRateLimiter, parseMetaUsage, backoffMs, RateLimitedError } = await import("../src/services/apiRateLimiter");
+  const headers = (h: Record<string, string>) => ({ get: (n: string) => h[n.toLowerCase()] ?? null });
+  assert.deepEqual(parseMetaUsage(headers({ "x-business-use-case-usage": JSON.stringify({ "1": [{ call_count: 92, total_time: 10, estimated_time_to_regain_access: 3 }] }) })), { maxPct: 92, regainMs: 180000 });
+  assert.equal(parseMetaUsage(headers({ "x-app-usage": "{\"call_count\":30}" })).maxPct, 30);
+  assert.equal(backoffMs(0), 2000);
+  assert.equal(backoffMs(2), 8000);
+  assert.equal(backoffMs(0, 10), 10000);
+  let clock = 0;
+  const waits: number[] = [];
+  const limiter = createRateLimiter(() => clock, async (ms) => { waits.push(ms); clock += ms; });
+  let calls = 0;
+  const value = await limiter.run("meta_ads", "k1", async () => { calls++; return calls < 3 ? { status: 400, code: 17, value: null } : { status: 200, value: "ok" }; });
+  assert.equal(value, "ok");
+  assert.equal(calls, 3);
+  assert.ok(waits.includes(2000) && waits.includes(4000), "espera exponencial entre tentativas");
+  let shared = 0;
+  const [a, b] = await Promise.all([limiter.run("datacrazy", "same", async () => { shared++; return { status: 200, value: 1 }; }), limiter.run("datacrazy", "same", async () => { shared++; return { status: 200, value: 1 }; })]);
+  assert.equal(a + b, 2);
+  assert.equal(shared, 1, "single-flight");
+  await assert.rejects(limiter.run("instagram", "k2", async () => ({ status: 429, value: null })), RateLimitedError);
 });

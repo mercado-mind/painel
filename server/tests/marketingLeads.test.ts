@@ -244,7 +244,7 @@ test("campaign/ad filters are exact, intersect, and charts count every matching 
   assert.equal(result.total, 30);
   assert.equal(result.leads.length, 25);
   assert.equal(result.charts.total, 30);
-  assert.deepEqual(result.charts.revenue, [{ name: "Até R$ 10 mil", value: 20 }, { name: "R$ 10 a 50 mil", value: 10 }]);
+  assert.deepEqual(result.charts.revenue, [{ name: "Até 10k", value: 20 }, { name: "10–30k", value: 10 }]); // faixas normalizadas e em ordem
   assert.deepEqual(result.charts.marketplace, [{ name: "Sim", value: 18 }, { name: "Não", value: 12 }]);
   assert.equal(listMarketingLeads(crm, meta(), 1, "", "all", campaignId, adId).charts.total, 30);
   assert.equal(listMarketingLeads(crm, meta(), 0, "", "all", campaignId, "888").total, 0);
@@ -277,7 +277,7 @@ test("marketplace and multiple revenue checkbox selections combine before counts
     raw("c", { "Faturamento mensal": "Acima de R$ 50 mil", "Já vende em marketplace?": "Sim" }),
     raw("d", { "Faturamento mensal": "Até R$ 10 mil", "Já vende em marketplace?": "Não" }),
   ]);
-  const list = listMarketingLeads(crm, meta(), 0, "", "all", "", "", "Sim", ["Até R$ 10 mil", "R$ 10 a 50 mil"]);
+  const list = listMarketingLeads(crm, meta(), 0, "", "all", "", "", "Sim", ["Até 10k", "10–30k"]);
   assert.equal(list.total, 2);
   assert.equal(list.charts.total, 2);
   assert.deepEqual(list.charts.marketplace, [{ name: "Sim", value: 2 }]);

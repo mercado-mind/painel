@@ -14,18 +14,14 @@ Migração: `supabase/migrations/20261028135815_marketing_persistent_storage.sql
 
 As três tabelas têm RLS e acesso somente por `service_role`. `anon` e `authenticated` não têm permissões. As rotas continuam exigindo ADMIN ativo; as funções SQL são `SECURITY INVOKER`, com `search_path` fixo e execução revogada para clientes. Há índices por período, campanha, anúncio, faturamento e situação de marketplace.
 
-## Leitura e sincronização
+## Leitura e cache incremental (28/10)
 
-- **GET** `/api/marketing/leads`, `/overview` e `/account-funds` leem somente o banco. Abrir páginas, atualizar a leitura, filtrar e paginar não consulta Meta ou Datacrazy.
-- **POST** `/api/marketing/leads/sync` importa o período informado em `{days:7|15|30}` ou `{since,until}`. Meta e CRM são consultados somente nessa ação, e o resultado é salvo atomicamente.
-- **POST** `/api/marketing/overview/sync` importa o período e a visão `{view:"overview"|"ads"|"instagram"}`.
-- **POST** `/api/marketing/account-funds/sync` consulta e salva as informações financeiras da conta de anúncios.
-
-**Primeiro uso:** as tabelas foram criadas sem importar contatos reais. Selecione o período na homologação e clique em **Sincronizar APIs**. Depois, use **Atualizar leitura** para reler o banco. Não existe sincronização automática ou agendamento oculto.
-
-Leases no banco duram cinco minutos, com intervalo mínimo de um minuto entre sincronizações do mesmo recurso. Falhas e consultas parciais não apagam os leads previamente salvos. Somente uma consulta CRM completa pode desativar registros ausentes do período, mantendo-os no banco. Snapshots parciais preservam entidades já conhecidas e são marcados como parciais.
-
-O backend pagina a leitura persistida em lotes de mil linhas, evitando o limite padrão da Data API. Há limite explícito de 50 mil leads por leitura; acima disso a consulta é marcada como parcial. Janelas CRM completas podem cobrir períodos menores, e nomes do catálogo Meta são reaproveitados entre períodos sem reutilizar investimento ou resultados de outro intervalo.
+- Não há mais "Sincronizar APIs". Cada GET (`/leads`, `/overview`, `/account-funds`) verifica em `marketing_coverage` quais dias do período já estão no banco, busca na API **só os dias que faltam**, grava e responde do banco.
+- Política de atualização: **hoje** é rebuscado se a leitura tiver mais de 15 min; **Meta, últimos 7 dias** são rebuscados uma vez por dia (a Meta ajusta resultados); **CRM e Instagram, ontem** uma vez por dia; dias mais antigos são definitivos. Saldo da conta Meta: no máximo a cada 60 min.
+- **POST** `/api/marketing/refresh {tab, período}`: botão "Atualizar" de cada aba (overview, ads, instagram, leads, funds). Rebusca o período inteiro, no máximo **1 vez por minuto por aba** (controlado no servidor; a resposta traz `refreshAvailableIn`).
+- Tabelas: `marketing_coverage`, `marketing_meta_entities`, `marketing_meta_daily` (métricas diárias, `time_increment=1`), `marketing_instagram_posts` e `marketing_leads`. Migração `20261028200000_marketing_incremental_cache.sql`.
+- Limite de taxa central (`apiRateLimiter.ts`): fila por provedor (Meta Ads, Instagram, DataCrazy 60/min), leitura dos cabeçalhos `X-Business-Use-Case-Usage`/`X-App-Usage`/`X-Ad-Account-Usage` com desaceleração e pausa, nova tentativa com espera exponencial em 429/4/17/32/613/80000+, chamadas iguais unificadas (single-flight) e trava no banco (`marketing_claim_fill`) para não buscar o mesmo período duas vezes. Execuções registradas em `integration_runs`.
+- Faturamento normalizado em faixas: Não fatura · Até 10k · 10–30k · 30–50k · 50–100k · 100k+ · Não informado.
 
 ## Filtros e visualização
 

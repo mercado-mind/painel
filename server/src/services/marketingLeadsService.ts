@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
+import { normalizeRevenue, REVENUE_BUCKETS, type RevenueBucket } from "./marketingCoverage";
 
 type Row = Record<string, any>;
 export type Period = { since: string; until: string };
@@ -43,7 +44,7 @@ export function parseMarketingPeriod(query: Row, now = new Date()): Period {
     until = typeof query.until === "string" ? query.until : "";
   } else {
     const days = Number(query.days ?? 30);
-    if (![7, 15, 30].includes(days)) throw new Error("Período inválido.");
+    if (![7, 14, 15, 30, 90].includes(days)) throw new Error("Período inválido.");
     since = new Date(now.getTime() - (days - 1) * 86400000).toISOString().slice(0, 10);
     until = today;
   }
@@ -84,7 +85,7 @@ export function normalizeCrmLead(row: Row): CommercialLead | null {
 }
 
 export function leadCommercialProfile(lead: CommercialLead) {
-  const revenue = lead.commercial.find((field) => /faturamento|quanto.*fatura|receita.*mensal/.test(fold(field.label)))?.value || "Não informado";
+  const revenue = normalizeRevenue(lead.commercial.find((field) => /faturamento|quanto.*fatura|receita.*mensal/.test(fold(field.label)))?.value || "Não informado");
   // Do not mistake marketplace goals ("quer vender?") for current sales activity.
   const field = lead.commercial.find((item) => {
     const label = fold(item.label);
@@ -110,7 +111,7 @@ export function listMarketingLeads(crm: CrmSnapshot, meta: MetaSnapshot, page: n
   const optionsFor = (key: "utm_campaign" | "utm_content", names: Map<string, string>, rows = candidates) =>
     [...new Set(rows.map((lead) => lead.utms[key]).filter((id): id is string => Boolean(id)))].map((id) => ({ id, name: names.get(id) || id })).sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
   const filters = { campaigns: optionsFor("utm_campaign", campaigns), ads: optionsFor("utm_content", ads, campaignId ? candidates.filter((lead) => lead.utms.utm_campaign === campaignId) : candidates),
-    revenues: [...new Set(candidates.map((lead) => lead.profile.revenue))].sort((a, b) => a.localeCompare(b, "pt-BR")) };
+    revenues: [...new Set(candidates.map((lead) => lead.profile.revenue))].sort((a, b) => REVENUE_BUCKETS.indexOf(a as RevenueBucket) - REVENUE_BUCKETS.indexOf(b as RevenueBucket)) };
   const rows = candidates.filter((lead) => (!campaignId || lead.utms.utm_campaign === campaignId) && (!adId || lead.utms.utm_content === adId) &&
     (marketplace === "all" || lead.profile.marketplace === marketplace) && (!revenues.length || revenues.includes(lead.profile.revenue)) &&
     (source === "all" || (source === "matched" ? Boolean(lead.origin.ad) : !lead.origin.ad)) &&
@@ -120,7 +121,8 @@ export function listMarketingLeads(crm: CrmSnapshot, meta: MetaSnapshot, page: n
   const distribution = (key: "revenue" | "marketplace") => {
     const counts = new Map<string, number>();
     for (const lead of rows) counts.set(lead.profile[key], (counts.get(lead.profile[key]) || 0) + 1);
-    return [...counts].map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value || a.name.localeCompare(b.name));
+    const order = (name: string) => (key === "revenue" ? REVENUE_BUCKETS.indexOf(name as RevenueBucket) : 0);
+    return [...counts].map(([name, value]) => ({ name, value })).sort((a, b) => (key === "revenue" ? order(a.name) - order(b.name) : b.value - a.value || a.name.localeCompare(b.name)));
   };
   // The filtered metric denominator must match the filtered investment level.
   const scoped = adId ? meta.ads.find((item) => item.id === adId) : campaignId ? meta.campaigns.find((item) => item.id === campaignId) : null;
