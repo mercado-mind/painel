@@ -57,3 +57,35 @@ test("comercial: leitura dos dados do DataCrazy", () => {
   assert.equal(b.lead_id, "L");
   assert.equal(b.attendant_name, "Henrique");
 });
+
+import { findLeadId, listOf, messageRow, phoneKey, leadRow } from "../src/services/comercialSync";
+
+// Formatos reais do DataCrazy (28/10), com nomes e telefones mascarados.
+const REAL_CONVERSATION = { name: "LEAD TESTE", isGroup: false, lastMessageDate: "2026-10-28T19:53:42.000Z", finished: false, id: "6ae1ef78733d67b28aa083ee",
+  contactName: "LEAD TESTE", contactPhone: "5522900001111", contactId: "5522900001111", instanceId: "6adfbc11139c51880dd7a26f", attendants: [{ id: "6a70fcf31d2408daea6e355f" }] };
+const REAL_MESSAGES = [
+  { id: "m3", conversationId: "6ae1ef78733d67b28aa083ee", createdAt: "2026-10-28T19:40:33.000Z", body: "Quero saber o valor", received: true, status: "RECEIVED", edited: false, deleted: false, isInternal: false, attachments: [], reactions: [] },
+  { id: "m2", conversationId: "6ae1ef78733d67b28aa083ee", createdAt: "2026-10-28T13:20:00.000Z", body: "Oi! Aqui é da Mercado Mind", received: false, status: "RECEIVED", edited: false, deleted: false, isInternal: false, attachments: [], reactions: [] },
+  { id: "m1", conversationId: "6ae1ef78733d67b28aa083ee", createdAt: "2026-10-28T12:50:00.000Z", body: "Olá, vim através do site", received: true, status: "RECEIVED", edited: false, deleted: false, isInternal: false, attachments: [], reactions: [] },
+];
+const REAL_LEAD = { id: "059a9648-69dd-493f-a032-c83a4ca2ed5c", createdAt: "2026-10-28T12:49:36.256Z", name: "LEAD TESTE", phone: "+5522900001111", rawPhone: "5522900001111",
+  source: "quiz-mercado-mind", contacts: [{ platform: "WHATSAPP", contactId: "5522900001111" }], tags: [{ name: "Lead Site" }], additionalFields: [] };
+
+test("comercial: liga conversa ao lead pelo telefone quando a API não traz o ID do lead", () => {
+  assert.equal(phoneKey("+55 22 90000-1111"), phoneKey("552200001111")); // com e sem o 9 extra
+  const lead = leadRow(REAL_LEAD)!;
+  assert.equal(lead.phone_key, phoneKey("5522900001111"));
+  assert.equal(findLeadId({ ...REAL_CONVERSATION, contact: { externalId: lead.id } }, new Set([lead.id])), lead.id);
+  assert.equal(findLeadId(REAL_CONVERSATION, new Set([lead.id])), null); // sem ID: o sync usa o telefone
+});
+
+test("comercial: lê mensagens reais (array direto ou {data}), direção pelo received e ignora a mensagem do site", () => {
+  assert.equal(listOf(REAL_MESSAGES).length, 3);
+  assert.equal(listOf({ count: 3, data: REAL_MESSAGES }).length, 3);
+  assert.equal(listOf({ messages: REAL_MESSAGES }).length, 3);
+  const rows = REAL_MESSAGES.map((m) => messageRow(m, "c", "L")!);
+  assert.deepEqual(rows.map((r) => [r.inbound, r.auto_site]), [[true, false], [false, false], [true, true]]);
+  const o = overview({ since: "2026-10-28", until: "2026-10-28" }, [{ id: "L", name: "x", created_at: REAL_LEAD.createdAt, campaign: null, ad: null, revenue: null }], [], [], rows);
+  assert.equal(o.funnel.steps[1].count, 1); // respondeu de verdade (19:40), não só a mensagem do site
+  assert.equal(o.speedToLeadMinutes, 30);
+});

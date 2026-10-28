@@ -65,23 +65,72 @@ export function leadRow(raw: Row) {
         id: lead.id, name: lead.name, created_at: lead.createdAt, source: lead.source, tags: lead.tags,
         campaign: lead.utms.utm_campaign || pick(/campanha/), ad: lead.utms.utm_content || pick(/anuncio/),
         revenue: profile.revenue, marketplace: profile.marketplace, synced_at: new Date().toISOString(),
+        phone_key: phoneKey(raw.rawPhone) || phoneKey(raw.phone) || (Array.isArray(raw.contacts) ? raw.contacts.map((c: Row) => phoneKey(c?.contactId)).find(Boolean) : null) || null,
     };
 }
 
+let deadline = Infinity;
 async function dcGet(path: string, params: Record<string, string>, key: string): Promise<Row> {
+    if (Date.now() > deadline) throw new Error("tempo da rodada esgotado; continua na próxima");
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 25_000);
+    const timer = setTimeout(() => controller.abort(), 100_000);
     try {
-        await paceCrmRequest(controller.signal); // ~55 chamadas/min, abaixo do limite de 60 do DataCrazy
         const url = new URL(`${BASE}/${path}`);
         url.search = new URLSearchParams(params).toString();
-        const res = await fetch(url, { headers: { Authorization: `Bearer ${key}`, Accept: "application/json" }, signal: controller.signal });
+        let res: Response | null = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+            await paceCrmRequest(controller.signal); // fila única do DataCrazy (~1 chamada por segundo)
+            await new Promise((r) => setTimeout(r, 400)); // folga extra: ~40/min, longe do limite de 60
+            res = await fetch(url, { headers: { Authorization: `Bearer ${key}`, Accept: "application/json" }, signal: controller.signal });
+            if (res.status !== 429 || attempt === 1) break;
+            const wait = Math.min(65, Number(res.headers.get("retry-after")) || 61);
+            await new Promise((r) => setTimeout(r, wait * 1000)); // limite atingido: espera a janela de 1 minuto e tenta uma vez
+        }
+        res = res!;
         if (!res.ok) throw new Error(res.status === 429 ? "DataCrazy: limite de consultas atingido." : res.status === 401 || res.status === 403 ? "DataCrazy: credencial não autorizada." : `DataCrazy: erro ${res.status} em ${path.split("/")[0]}.`);
         return await res.json() as Row;
     } finally { clearTimeout(timer); }
 }
 
-const listOf = (payload: Row): Row[] => (Array.isArray(payload) ? payload : Array.isArray(payload?.data) ? payload.data : []);
+/** Lista de uma resposta: array direto, `data`, `data.data` ou a primeira propriedade que for array. */
+export function listOf(payload: Row): Row[] {
+    if (Array.isArray(payload)) return payload;
+    if (Array.isArray(payload?.data)) return payload.data;
+    if (Array.isArray(payload?.data?.data)) return payload.data.data;
+    for (const key of ["messages", "items", "results", "conversations"]) if (Array.isArray(payload?.[key])) return payload[key];
+    const anyArray = payload && typeof payload === "object" ? Object.values(payload).find(Array.isArray) : null;
+    return (anyArray as Row[]) || [];
+}
+
+/** Procura, em qualquer campo da conversa, um ID de lead que já conhecemos (o nome do campo varia na API). */
+export function findLeadId(conv: Row, knownLeadIds: Set<string>, depth = 0): string | null {
+    const direct = conv?.leadId ?? conv?.lead?.id ?? conv?.contact?.leadId ?? conv?.contact?.externalId ?? conv?.contact?.lead?.id ?? conv?.externalId;
+    if (direct && knownLeadIds.has(String(direct))) return String(direct);
+    if (depth > 3 || !conv || typeof conv !== "object") return direct ? String(direct) : null;
+    for (const v of Object.values(conv)) {
+        if (typeof v === "string" && knownLeadIds.has(v)) return v;
+        if (v && typeof v === "object" && !Array.isArray(v)) { const found = findLeadId(v as Row, knownLeadIds, depth + 1); if (found && knownLeadIds.has(found)) return found; }
+        if (Array.isArray(v)) for (const item of v.slice(0, 10)) if (item && typeof item === "object") { const found = findLeadId(item, knownLeadIds, depth + 1); if (found && knownLeadIds.has(found)) return found; }
+    }
+    return direct ? String(direct) : null;
+}
+
+/** Telefone só com dígitos, sem 55 e sem o 9 extra, para casar conversa e lead quando não há ID. */
+export function phoneKey(raw: unknown): string | null {
+    let d = String(raw ?? "").replace(/\D/g, "");
+    if (d.startsWith("55") && d.length >= 12) d = d.slice(2);
+    if (d.length === 11 && d[2] === "9") d = d.slice(0, 2) + d.slice(3);
+    return d.length >= 10 ? d : null;
+}
+
+/** Mensagem da API → linha salva (direção pelo `received`; `fromMe` como alternativa). */
+export function messageRow(m: Row, conversationId: string, leadId: string | null) {
+    const id = m?.id ?? m?._id ?? m?.messageId;
+    const createdAt = m?.createdAt ?? m?.timestamp ?? m?.date;
+    if (!id || !createdAt || m.isInternal || m.deleted) return null;
+    const inbound = typeof m.received === "boolean" ? m.received : typeof m.fromMe === "boolean" ? !m.fromMe : m.direction === "inbound";
+    return { id: String(id), conversation_id: conversationId, lead_id: leadId, created_at: new Date(createdAt).toISOString(), inbound, auto_site: inbound && isSiteAutoMessage(m.body ?? m.text) };
+}
 const check = (error: unknown) => { if (error) throw new Error("Não foi possível gravar os dados do Comercial."); };
 async function upsert(table: string, rows: Row[], onConflict: string) {
     for (let i = 0; i < rows.length; i += 500) { const { error } = await supabase.from(table).upsert(rows.slice(i, i + 500), { onConflict }); check(error); }
@@ -91,7 +140,10 @@ const spToday = () => new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0
 
 async function syncLeads(key: string) {
     const { data: last } = await supabase.from("crm_leads").select("created_at").order("created_at", { ascending: false }).limit(1);
-    const since = last?.[0]?.created_at ? new Date(Math.min(Date.parse(last[0].created_at), Date.now() - 7 * 86_400_000)).toISOString() : isoDaysAgo(FIRST_RUN_DAYS);
+    // Leads sem a chave de telefone (salvos antes de 28/10) são relidos uma vez, para ligar as conversas.
+    const { data: noPhone } = await supabase.from("crm_leads").select("created_at").is("phone_key", null).gte("created_at", isoDaysAgo(FIRST_RUN_DAYS)).order("created_at", { ascending: true }).limit(1);
+    const candidates = [Date.now() - 7 * 86_400_000, last?.[0]?.created_at ? Date.parse(last[0].created_at) : Date.parse(isoDaysAgo(FIRST_RUN_DAYS)), noPhone?.[0]?.created_at ? Date.parse(noPhone[0].created_at) : Infinity];
+    const since = new Date(Math.min(...candidates)).toISOString();
     const rows: Row[] = [];
     for (let skip = 0; skip <= 10_000; skip += 100) {
         const page = listOf(await dcGet("leads", { "complete[additionalFields]": "true", take: "100", skip: String(skip), "filter[createdAtGreaterOrEqual]": since }, key));
@@ -133,43 +185,60 @@ async function syncBusinesses(key: string) {
     return { businesses: fresh.length, events: events.length, leadsBackfilled: extra.length };
 }
 
+export const COEX_SINCE = "2026-10-27T00:00:00.000Z"; // backfill: desde o início do Coex
+
 /** Conversas Coex com mensagem nova desde a última rodada, e as mensagens novas delas. */
-async function syncConversations(key: string) {
+async function syncConversations(key: string, diag: Row) {
     const { data: cfg } = await supabase.from("crm_config").select("value").eq("key", "conversations_watermark").maybeSingle();
-    const watermark = cfg?.value?.at ? String(cfg.value.at) : "2026-10-26T00:00:00.000Z"; // Coex começou em 26/10
-    const changed: Row[] = [];
-    let newest = watermark;
-    for (let skip = 0; skip <= 10_000; skip += 50) {
-        const page = listOf(await dcGet("conversations", { take: "50", skip: String(skip), "filter[instances]": COEX_INSTANCE_ID }, key));
-        const recent = page.filter((c) => String(c.lastMessageDate || "") > watermark);
-        changed.push(...recent);
-        for (const c of recent) if (String(c.lastMessageDate) > newest) newest = String(c.lastMessageDate);
-        if (page.length < 50 || recent.length < page.length) break; // lista vem da mais recente para a mais antiga
+    const watermark = cfg?.value?.at ? String(cfg.value.at) : COEX_SINCE;
+    const { data: leadRows } = await supabase.from("crm_leads").select("id, phone_key");
+    const known = new Set((leadRows || []).map((r: Row) => String(r.id)));
+    const byPhone = new Map((leadRows || []).filter((r: Row) => r.phone_key).map((r: Row) => [String(r.phone_key), String(r.id)]));
+    // Conversas que já salvamos mas sem nenhuma mensagem gravada: refaz (corrige rodadas antigas).
+    const { data: savedConvs } = await supabase.from("crm_conversations").select("id, lead_id, messages_synced_until");
+    const { data: withMsgs } = await supabase.from("crm_messages").select("conversation_id");
+    const hasMsgs = new Set((withMsgs || []).map((r: Row) => String(r.conversation_id)));
+    const savedMap = new Map((savedConvs || []).map((r: Row) => [String(r.id), r]));
+    const all: Row[] = [];
+    for (let skip = 0, page = 0; page < 20; skip += 50, page++) {
+        const list = listOf(await dcGet("conversations", { take: "50", skip: String(skip), "filter[instances]": COEX_INSTANCE_ID }, key));
+        if (page === 0 && list[0]) { diag.conversationKeys = Object.keys(list[0]).slice(0, 40); diag.contactKeys = list[0].contact ? Object.keys(list[0].contact).slice(0, 40) : null; }
+        all.push(...list);
+        if (list.length < 50) break;
     }
-    let messages = 0;
+    const coex = all.filter((c) => !c.instanceId && !c.instance?.id ? true : String(c.instanceId ?? c.instance?.id) === COEX_INSTANCE_ID);
+    diag.conversationsListed = all.length; diag.conversationsCoex = coex.length;
+    const changed = coex.filter((c) => String(c.lastMessageDate || "") > watermark || !hasMsgs.has(String(c.id)));
+    let newest = watermark, messages = 0, linked = 0;
     for (const c of changed) {
         const id = String(c.id);
-        const leadId = String(c.leadId ?? c.lead?.id ?? c.contact?.leadId ?? c.contact?.lead?.id ?? "") || null;
-        const { data: prev } = await supabase.from("crm_conversations").select("messages_synced_until").eq("id", id).maybeSingle();
-        const until = prev?.messages_synced_until ? String(prev.messages_synced_until) : "";
+        const convPhone = phoneKey(c.contactPhone ?? c.contactId ?? c.contact?.phone ?? c.contact?.contactId ?? c.contact?.id);
+        const found = findLeadId(c, known);
+        const leadId = found && known.has(found) ? found : (convPhone && byPhone.get(convPhone)) || found;
+        if (leadId && known.has(leadId)) linked++;
+        const prev = savedMap.get(id);
+        const until = prev?.messages_synced_until && hasMsgs.has(id) ? String(prev.messages_synced_until) : COEX_SINCE;
         const rows: Row[] = [];
-        for (let skip = 0; skip <= 2000; skip += 50) {
-            const page = listOf(await dcGet(`conversations/${id}/messages`, { take: "50", skip: String(skip) }, key));
-            const fresh = page.filter((m) => m?.id && String(m.createdAt || "") > until);
-            rows.push(...fresh.filter((m) => !m.isInternal && !m.deleted).map((m) => ({
-                id: String(m.id), conversation_id: id, lead_id: leadId, created_at: m.createdAt,
-                // Classifica pelo campo `received` (o `status` vem RECEIVED até para mensagens enviadas pelo CRM).
-                inbound: m.received === true, auto_site: m.received === true && isSiteAutoMessage(m.body),
-            })));
-            if (page.length < 50 || fresh.length < page.length) break;
+        let pageItems = 0;
+        for (let skip = 0, page = 0; page < 40; skip += 50, page++) {
+            const payload = await dcGet(`conversations/${id}/messages`, { take: "50", skip: String(skip) }, key);
+            const list = listOf(payload);
+            if (page === 0 && !diag.messageKeys) { diag.messagePayloadKeys = Array.isArray(payload) ? "array" : Object.keys(payload || {}).slice(0, 20); diag.messageKeys = list[0] ? Object.keys(list[0]).slice(0, 40) : null; }
+            pageItems += list.length;
+            const fresh = list.map((m) => messageRow(m, id, leadId)).filter((m): m is NonNullable<typeof m> => !!m && m.created_at > until);
+            rows.push(...fresh);
+            if (list.length < 50 || fresh.length < list.length) break; // mensagens vêm da mais nova para a mais antiga
         }
         await upsert("crm_messages", rows, "id");
+        if (leadId) await supabase.from("crm_messages").update({ lead_id: leadId }).eq("conversation_id", id).is("lead_id", null);
         messages += rows.length;
-        await upsert("crm_conversations", [{ id, lead_id: leadId, instance_id: COEX_INSTANCE_ID, last_message_at: c.lastMessageDate ?? null,
-            messages_synced_until: c.lastMessageDate ?? until ?? null, synced_at: new Date().toISOString() }], "id");
+        const last = c.lastMessageDate ?? null;
+        await upsert("crm_conversations", [{ id, lead_id: leadId, instance_id: COEX_INSTANCE_ID, last_message_at: last,
+            messages_synced_until: pageItems ? (last ?? until) : null, synced_at: new Date().toISOString() }], "id");
+        if (last && String(last) > newest) newest = String(last);
     }
     await upsert("crm_config", [{ key: "conversations_watermark", value: { at: newest }, updated_at: new Date().toISOString() }], "key");
-    return { conversations: changed.length, messages };
+    return { conversations: changed.length, linkedToLead: linked, messages };
 }
 
 async function logRun(kind: string, ok: boolean, read: number, written: number, error?: string) {
@@ -185,9 +254,13 @@ export async function runComercialSync(trigger: "cron" | "refresh") {
     if (!run) return { ok: false, skipped: "Outra sincronização do Comercial já está rodando." };
     const result: Row = { trigger };
     const errors: string[] = [];
-    for (const [name, step] of [["leads", syncLeads], ["businesses", syncBusinesses], ["conversations", syncConversations]] as const) {
-        try { result[name] = await step(key); } catch (e: any) { errors.push(e?.message || `Falha em ${name}.`); }
+    const diag: Row = {};
+    // No botão Atualizar (função do Vercel) a rodada tem até ~4 min; o que faltar segue na próxima. No worker, sem pressa.
+    deadline = Date.now() + (trigger === "refresh" ? 240_000 : 45 * 60_000);
+    for (const [name, step] of [["leads", syncLeads], ["businesses", syncBusinesses], ["conversations", (k: string) => syncConversations(k, diag)]] as const) {
+        try { result[name] = await step(key); } catch (e: any) { errors.push(`${name}: ${e?.message || "falha"}`); }
     }
+    result.shape = diag; // só nomes de campos (sem dados), para diagnosticar a API
     const ok = errors.length === 0;
     await supabase.from("marketing_sync_runs").update({ status: ok ? "complete" : "partial", finished_at: new Date().toISOString(), diagnostics: { ...result, errors } }).eq("id", run);
     const written = Number(result.leads || 0) + Number(result.businesses?.businesses || 0) + Number(result.conversations?.messages || 0);
