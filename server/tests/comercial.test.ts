@@ -89,3 +89,20 @@ test("comercial: lê mensagens reais (array direto ou {data}), direção pelo re
   assert.equal(o.funnel.steps[1].count, 1); // respondeu de verdade (19:40), não só a mensagem do site
   assert.equal(o.speedToLeadMinutes, 30);
 });
+
+test("comercial: estado da conversa (última mensagem) e gráfico só com os leads do período", () => {
+  const leads = [lead("a", "2026-10-28T12:00:00Z"), lead("b", "2026-10-28T12:00:00Z"), lead("c", "2026-10-28T12:00:00Z")];
+  const msgs: Message[] = [
+    { lead_id: "a", created_at: "2026-10-28T12:10:00Z", inbound: false, auto_site: false }, // só nós falamos → aguardando lead
+    { lead_id: "b", created_at: "2026-10-28T12:05:00Z", inbound: false, auto_site: false },
+    { lead_id: "b", created_at: "2026-10-28T12:30:00Z", inbound: true, auto_site: false }, // lead falou por último → aguardando nós
+    { lead_id: "velho", created_at: "2026-10-28T13:00:00Z", inbound: false, auto_site: false }, // conversa de fora do período
+    { lead_id: null, created_at: "2026-10-28T13:00:00Z", inbound: true, auto_site: false },
+  ];
+  const a = activity({ since: "2026-10-28", until: "2026-10-28" }, leads, [], msgs);
+  const st = Object.fromEntries(a.leads.map((l) => [l.id, l.state]));
+  assert.deepEqual(st, { a: "aguardando_lead", b: "aguardando_nos", c: "sem_conversa" });
+  assert.deepEqual(a.messagesPerDay, [{ day: "2026-10-28", inbound: 1, outbound: 2 }]);
+  assert.deepEqual(a.messagesPerDayAll, [{ day: "2026-10-28", inbound: 2, outbound: 3 }]);
+  assert.equal(a.awaitingUs, 1);
+});

@@ -6,6 +6,8 @@ export type StageEvent = { business_id: string; lead_id: string | null; from_sta
 export type Message = { lead_id: string | null; created_at: string; inbound: boolean; auto_site: boolean };
 export type Period = { since: Day; until: Day };
 
+export type ConversationState = "aguardando_lead" | "aguardando_nos" | "sem_conversa";
+export const NO_REPLY_DAYS = 3;
 export const RESPONSE_TRACKING_SINCE = "2026-10-27";
 const MEETING = ["Reunião agendada", "Proposta enviada", "Fechado", "No-show"];
 const ATTENDED = ["Proposta enviada", "Fechado"];
@@ -39,7 +41,7 @@ export function indexByLead(businesses: Business[], events: StageEvent[], messag
 }
 type Index = ReturnType<typeof indexByLead>;
 
-function leadFacts(lead: Lead, ix: Index) {
+export function leadFacts(lead: Lead, ix: Index) {
     const st = ix.stages.get(lead.id) || new Set<string>();
     const deals = ix.byLead.get(lead.id) || [];
     const won = deals.some(isWon);
@@ -50,10 +52,16 @@ function leadFacts(lead: Lead, ix: Index) {
     const responded = ms.some((m) => m.inbound && !m.auto_site);
     const firstOut = ms.find((m) => !m.inbound);
     const owner = (deals.find((d) => d.pipeline_name === "Em contato") || deals[0])?.attendant_name || "Sem responsável";
+    // Estado da conversa pela última mensagem (a automática do site não conta).
+    const real = ms.filter((m) => !m.auto_site);
+    const lastMsg = real[real.length - 1];
+    const state: ConversationState = !ms.length ? "sem_conversa" : !lastMsg ? "aguardando_nos" : lastMsg.inbound ? "aguardando_nos" : "aguardando_lead";
+    const waitingSince = state === "sem_conversa" ? null : (lastMsg ?? ms[ms.length - 1]).created_at;
     return {
         meeting, attended, won, responded, hasConversation: ms.length > 0, owner,
         speedMinutes: firstOut ? Math.round((Date.parse(firstOut.created_at) - created) / 60_000) : null,
         inbound: ms.filter((m) => m.inbound && !m.auto_site).length, outbound: ms.filter((m) => !m.inbound).length,
+        state, waitingSince, lastDirection: lastMsg ? (lastMsg.inbound ? "lead" : "nos") : null, firstContactAt: ms.find((m) => !m.inbound)?.created_at ?? null,
     };
 }
 
@@ -92,7 +100,16 @@ export function overview(p: Period, leads: Lead[], businesses: Business[], event
         const row = daily.get(d) || { day: d, leads: 0, meetings: 0, won: 0 };
         row.leads++; if (f.meeting) row.meetings++; if (f.won) row.won++; daily.set(d, row);
     }
+    // Não responderam: leads do período com conversa e sem nenhuma resposta do lead.
+    const facts = cohort.map((l) => leadFacts(l, ix));
+    const withConv = facts.filter((f) => f.hasConversation);
+    const notResponded = withConv.filter((f) => !f.responded).length;
+    // Parados +3 dias sem retorno: última mensagem foi nossa há mais de 3 dias e o lead não respondeu depois (qualquer data de entrada).
+    const nowMs = Date.now();
+    const waitingLead3d = leads.map((l) => leadFacts(l, ix)).filter((f) => f.state === "aguardando_lead" && f.waitingSince && nowMs - Date.parse(f.waitingSince) > NO_REPLY_DAYS * 86_400_000).length;
+    const awaitingUs = leads.map((l) => leadFacts(l, ix)).filter((f) => f.state === "aguardando_nos").length;
     return {
+        notResponded, notRespondedPct: pct(notResponded, withConv.length), withConversation: withConv.length, waitingLead3d, awaitingUs,
         funnel, cycleDays: cycles.length ? Math.round(median(cycles)! * 10) / 10 : null, cycleBase: cycles.length,
         speedToLeadMinutes: median(speeds), speedBase: speeds.length, under5min: pct(speeds.filter((s) => s <= 5).length, speeds.length),
         daily: [...daily.values()].sort((a, b) => a.day.localeCompare(b.day)),
@@ -148,10 +165,17 @@ export function activity(p: Period, leads: Lead[], businesses: Business[], messa
     const ix = indexByLead(businesses, [], messages);
     const cohort = leads.filter((l) => inPeriod(l.created_at, p)).sort((a, b) => b.created_at.localeCompare(a.created_at));
     const list = cohort.map((l) => ({ id: l.id, name: l.name, createdAt: l.created_at, ...leadFacts(l, ix) }));
+    const cohortIds = new Set(cohort.map((l) => l.id));
     const speeds = list.map((x) => x.speedMinutes).filter((v): v is number => v !== null && v >= 0);
     const perDay = new Map<string, { day: string; inbound: number; outbound: number }>();
+    const perDayAll = new Map<string, { day: string; inbound: number; outbound: number }>();
+    // Padrão: só mensagens com os leads do período (bate com a tabela). "Todas" = todas as conversas do Coex.
     for (const m of messages) if (inPeriod(m.created_at, p) && !m.auto_site) {
-        const d = spDay(m.created_at), r = perDay.get(d) || { day: d, inbound: 0, outbound: 0 };
+        const d = spDay(m.created_at);
+        const all = perDayAll.get(d) || { day: d, inbound: 0, outbound: 0 };
+        if (m.inbound) all.inbound++; else all.outbound++; perDayAll.set(d, all);
+        if (!m.lead_id || !cohortIds.has(m.lead_id)) continue;
+        const r = perDay.get(d) || { day: d, inbound: 0, outbound: 0 };
         if (m.inbound) r.inbound++; else r.outbound++; perDay.set(d, r);
     }
     return {
@@ -159,6 +183,8 @@ export function activity(p: Period, leads: Lead[], businesses: Business[], messa
         responded: list.filter((x) => x.responded).length, notResponded: list.filter((x) => x.hasConversation && !x.responded).length,
         noConversation: list.filter((x) => !x.hasConversation).length, leads: list,
         messagesPerDay: [...perDay.values()].sort((a, b) => a.day.localeCompare(b.day)),
+        messagesPerDayAll: [...perDayAll.values()].sort((a, b) => a.day.localeCompare(b.day)),
+        awaitingUs: list.filter((x) => x.state === "aguardando_nos").length, awaitingLead: list.filter((x) => x.state === "aguardando_lead").length,
     };
 }
 

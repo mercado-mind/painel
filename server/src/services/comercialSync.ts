@@ -65,6 +65,7 @@ export function leadRow(raw: Row) {
         id: lead.id, name: lead.name, created_at: lead.createdAt, source: lead.source, tags: lead.tags,
         campaign: lead.utms.utm_campaign || pick(/campanha/), ad: lead.utms.utm_content || pick(/anuncio/),
         revenue: profile.revenue, marketplace: profile.marketplace, synced_at: new Date().toISOString(),
+        commercial: lead.commercial, phone_masked: maskPhone(raw.rawPhone ?? raw.phone),
         phone_key: phoneKey(raw.rawPhone) || phoneKey(raw.phone) || (Array.isArray(raw.contacts) ? raw.contacts.map((c: Row) => phoneKey(c?.contactId)).find(Boolean) : null) || null,
     };
 }
@@ -123,6 +124,12 @@ export function phoneKey(raw: unknown): string | null {
     return d.length >= 10 ? d : null;
 }
 
+/** Telefone mascarado: só os 4 últimos dígitos. */
+export function maskPhone(raw: unknown): string | null {
+    const d = String(raw ?? "").replace(/\D/g, "");
+    return d.length >= 8 ? `•••• ${d.slice(-4)}` : null;
+}
+
 /** Mensagem da API → linha salva (direção pelo `received`; `fromMe` como alternativa). */
 export function messageRow(m: Row, conversationId: string, leadId: string | null) {
     const id = m?.id ?? m?._id ?? m?.messageId;
@@ -141,7 +148,7 @@ const spToday = () => new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0
 async function syncLeads(key: string) {
     const { data: last } = await supabase.from("crm_leads").select("created_at").order("created_at", { ascending: false }).limit(1);
     // Leads sem a chave de telefone (salvos antes de 28/10) são relidos uma vez, para ligar as conversas.
-    const { data: noPhone } = await supabase.from("crm_leads").select("created_at").is("phone_key", null).gte("created_at", isoDaysAgo(FIRST_RUN_DAYS)).order("created_at", { ascending: true }).limit(1);
+    const { data: noPhone } = await supabase.from("crm_leads").select("created_at").or("phone_key.is.null,phone_masked.is.null").gte("created_at", isoDaysAgo(FIRST_RUN_DAYS)).order("created_at", { ascending: true }).limit(1);
     const candidates = [Date.now() - 7 * 86_400_000, last?.[0]?.created_at ? Date.parse(last[0].created_at) : Date.parse(isoDaysAgo(FIRST_RUN_DAYS)), noPhone?.[0]?.created_at ? Date.parse(noPhone[0].created_at) : Infinity];
     const since = new Date(Math.min(...candidates)).toISOString();
     const rows: Row[] = [];
@@ -233,7 +240,11 @@ async function syncConversations(key: string, diag: Row) {
         if (leadId) await supabase.from("crm_messages").update({ lead_id: leadId }).eq("conversation_id", id).is("lead_id", null);
         messages += rows.length;
         const last = c.lastMessageDate ?? null;
-        await upsert("crm_conversations", [{ id, lead_id: leadId, instance_id: COEX_INSTANCE_ID, last_message_at: last,
+        const { data: lastIn } = await supabase.from("crm_messages").select("created_at").eq("conversation_id", id).eq("inbound", true).eq("auto_site", false).order("created_at", { ascending: false }).limit(1);
+        const { data: lastOut } = await supabase.from("crm_messages").select("created_at").eq("conversation_id", id).eq("inbound", false).order("created_at", { ascending: false }).limit(1);
+        const inAt = lastIn?.[0]?.created_at ?? null, outAt = lastOut?.[0]?.created_at ?? null;
+        const direction = !inAt && !outAt ? null : !outAt || (inAt && inAt > outAt) ? "lead" : "nos";
+        await upsert("crm_conversations", [{ id, lead_id: leadId, instance_id: COEX_INSTANCE_ID, last_message_at: last, last_message_direction: direction, last_inbound_at: inAt, last_outbound_at: outAt,
             messages_synced_until: pageItems ? (last ?? until) : null, synced_at: new Date().toISOString() }], "id");
         if (last && String(last) > newest) newest = String(last);
     }

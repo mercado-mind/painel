@@ -5,7 +5,7 @@ import { supabase } from "../config/supabase";
 import { parseMarketingPeriod, type Period } from "../services/marketingLeadsService";
 import { assertMarketingDevelopment } from "../services/marketingStore";
 import { lastComercialSync, runComercialSync } from "../services/comercialSync";
-import { DEFAULT_STALL_LIMITS, RESPONSE_TRACKING_SINCE, activity, funnelByOwner, losses, origin, overview, stalled } from "../services/comercialMetrics";
+import { DEFAULT_STALL_LIMITS, RESPONSE_TRACKING_SINCE, indexByLead, leadFacts, activity, funnelByOwner, losses, origin, overview, stalled } from "../services/comercialMetrics";
 
 /** Comercial (somente admin, somente leitura do CRM). */
 const router = Router();
@@ -63,7 +63,10 @@ function withPeriod(handler: (p: Period, req: any) => Promise<unknown>) {
     };
 }
 
-router.get("/overview", withPeriod(async (p) => { const d = await loadAll(); return overview(p, d.leads, d.businesses, d.events, d.messages); }));
+router.get("/overview", withPeriod(async (p) => {
+    const d = await loadAll();
+    return { ...overview(p, d.leads, d.businesses, d.events, d.messages), stalledDeals: stalled(d.businesses, await stallLimits()).filter((b) => b.days > 3).length };
+}));
 router.get("/funnel", withPeriod(async (p) => { const d = await loadAll(); return funnelByOwner(p, d.leads, d.businesses, d.events, d.messages); }));
 router.get("/activity", withPeriod(async (p) => { const d = await loadAll(); return activity(p, d.leads, d.businesses, d.messages); }));
 router.get("/losses", withPeriod(async (p) => { const d = await loadAll(); return losses(p, d.businesses, d.events); }));
@@ -81,10 +84,36 @@ router.get("/origin", withPeriod(async (p, req) => {
 router.get("/stalled", async (_req, res) => {
     try {
         const d = await loadAll(), limits = await stallLimits();
-        const urlTemplate = process.env.DATACRAZY_BUSINESS_URL?.trim() || "https://crm.datacrazy.io/business/{id}";
-        return res.json({ limits, rows: stalled(d.businesses, limits).map((b) => ({ ...b, url: urlTemplate.replace("{id}", b.id) })), ...(await meta()) });
+        return res.json({ limits, rows: stalled(d.businesses, limits).map((b) => ({ ...b, url: businessUrl(b.id) })), ...(await meta()) });
     } catch { return res.status(503).json({ error: "Não foi possível ler os dados do Comercial agora." }); }
 });
+const leadUrl = (id: string) => (process.env.DATACRAZY_LEAD_URL?.trim() || "https://crm.datacrazy.io/leads/{id}").replace("{id}", id);
+const businessUrl = (id: string) => (process.env.DATACRAZY_BUSINESS_URL?.trim() || "https://crm.datacrazy.io/business/{id}").replace("{id}", id);
+
+/** Gaveta do lead: tudo o que temos dele (sem documentos; telefone mascarado). */
+router.get("/lead/:id", async (req, res) => {
+    const id = String(req.params.id);
+    if (!/^[\w-]{6,64}$/.test(id)) return res.status(400).json({ error: "Lead inválido." });
+    try {
+        assertMarketingDevelopment();
+        const [{ data: lead }, { data: deals }, { data: msgs }, { data: convs }] = await Promise.all([
+            supabase.from("crm_leads").select("id, name, created_at, source, tags, campaign, ad, revenue, marketplace, commercial, phone_masked").eq("id", id).maybeSingle(),
+            supabase.from("crm_businesses").select("id, lead_id, lead_name, pipeline_name, stage_name, status, total, attendant_name, loss_reason, last_moved_at").eq("lead_id", id),
+            supabase.from("crm_messages").select("lead_id, created_at, inbound, auto_site").eq("lead_id", id).order("created_at"),
+            supabase.from("crm_conversations").select("id, last_message_at, last_message_direction").eq("lead_id", id),
+        ]);
+        if (!lead) return res.status(404).json({ error: "Lead não encontrado no painel." });
+        const ix = indexByLead((deals || []) as any, [], (msgs || []) as any);
+        const facts = leadFacts(lead as any, ix);
+        const now = Date.now();
+        return res.json({
+            lead, url: leadUrl(id), facts, conversations: convs || [],
+            messages: { total: (msgs || []).length, lastAt: (msgs || []).at(-1)?.created_at ?? null },
+            deals: (deals || []).map((d: any) => ({ ...d, url: businessUrl(d.id), daysInStage: d.last_moved_at ? Math.floor((now - Date.parse(d.last_moved_at)) / 86_400_000) : null })),
+        });
+    } catch { return res.status(503).json({ error: "Não foi possível ler o lead agora." }); }
+});
+
 /** Limites de dias parados por etapa (configuráveis). */
 router.put("/stall-limits", async (req, res) => {
     const body = req.body || {};
