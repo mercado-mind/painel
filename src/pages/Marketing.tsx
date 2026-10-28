@@ -1,11 +1,12 @@
 import { useState, Fragment } from "react";
-import { useParams } from "react-router-dom";
+import { NavLink, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, RefreshCw, Loader2, Stethoscope } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import MarketingLeads from "@/components/marketing/MarketingLeads";
 
 type CrmDiagnostic = { configured: boolean; connected: boolean; sampleSize?: number; totalReported?: number | null; fieldNames?: string[]; attributionPaths?: string[]; message?: string; error?: string; upstreamStatus?: number };
 type Metric = { id: string; name: string; accountId: string; account: string; currency: string; status: string; spend: number; results: number; resultType: string | null; costPerResult: number | null; impressions: number; clicks: number; budget?: number | null; campaignId?: string; adsetId?: string };
@@ -20,6 +21,16 @@ function Kpi({ title, value, hint }: { title: string; value: string; hint?: stri
   return <Card className="border-slate-200 shadow-sm"><CardContent className="p-4"><p className="text-xs font-medium uppercase tracking-wide text-slate-500">{title}</p><p className="mt-1 text-xl font-bold text-slate-900">{value}</p>{hint && <p className="mt-1 text-xs text-slate-500">{hint}</p>}</CardContent></Card>;
 }
 export default function Marketing() {
+  const { view = "overview" } = useParams();
+  return <div className="min-w-0">
+    <nav aria-label="Seções de Marketing" className="flex gap-1 overflow-x-auto border-b border-slate-200 px-4 pt-3 md:px-6">
+      {[["overview", "Visão geral"], ["ads", "Meta Ads"], ["instagram", "Instagram"], ["leads", "Leads"]].map(([path, label]) =>
+        <NavLink key={path} to={`/marketing/${path}`} className={({ isActive }) => `flex min-h-11 shrink-0 items-center border-b-2 px-4 text-sm font-medium ${isActive ? "border-blue-600 text-blue-700" : "border-transparent text-slate-600 hover:text-slate-900"}`}>{label}</NavLink>)}
+    </nav>
+    {view === "leads" ? <MarketingLeads /> : <MarketingOverview />}
+  </div>;
+}
+function MarketingOverview() {
   const { view = "overview" } = useParams();
   const [period, setPeriod] = useState("30");
   const [since, setSince] = useState(dateString(new Date(Date.now() - 29 * 86400000)));
@@ -46,7 +57,7 @@ export default function Marketing() {
   const validRange = !custom || (Boolean(since && until) && since <= until);
   const query = useQuery<Overview>({
     queryKey: ["marketing", "overview", period, custom ? since : "", custom ? until : ""],
-    queryFn: () => apiGet("/api/marketing/overview", custom ? { since, until } : { days: Number(period) }) as Promise<Overview>,
+    queryFn: () => apiGet("/api/marketing/overview", custom ? { since, until } : { days: period }) as Promise<Overview>,
     enabled: validRange,
     staleTime: 60_000,
   });

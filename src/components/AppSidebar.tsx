@@ -100,6 +100,7 @@ const allItems = [
       { title: "Visão geral", url: "/marketing/overview", value: "marketing_overview" },
       { title: "Meta Ads", url: "/marketing/ads", value: "marketing_ads" },
       { title: "Instagram", url: "/marketing/instagram", value: "marketing_instagram" },
+      { title: "Leads", url: "/marketing/leads", value: "marketing_leads" },
     ],
   },
 
