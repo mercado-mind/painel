@@ -344,7 +344,7 @@ async function runWorker() {
     // Workers persistentes do Railway permanecem aguardando novos jobs.
     // O encerramento por ociosidade continua exclusivo dos workers efêmeros.
     if (metricsWorker || metricsBackfillWorker || workerType === 'health' || workerType === 'listings'
-        || workerType === 'background' || workerType === 'pricing' || workerType === 'marketing') return;
+        || workerType === 'background' || workerType === 'marketing' || workerType === 'pricing') return;
 
     let idleTimeout: NodeJS.Timeout;
     const heartbeatInterval = isRobotDailyRun || Boolean(metricsDailyWorker)
