@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2, Pencil, Plus } from "lucide-react";
-import { apiGet, apiPost, apiPut } from "@/lib/api";
+import { Loader2, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { apiDelete, apiGet, apiPost, apiPut } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
 const brl = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const date = (d: string | null) => (d ? d.slice(0, 10).split("-").reverse().join("/") : "—");
 const CLASS: Record<string, string> = { operacao: "Operação", crescimento: "Crescimento", protecao: "Proteção" };
-const selectClass = "flex h-9 w-full rounded-md border border-input bg-background px-2 text-sm";
+export const selectClass = "flex h-9 w-full rounded-md border border-input bg-background px-2 text-sm";
 const value = (r: { actualValue: number | null; plannedValue: number | null }) => Number(r.actualValue ?? r.plannedValue ?? 0);
 
 interface ExpenseRow {
@@ -42,7 +42,23 @@ export function Card3({ items }: { items: Array<[string, string, string]> }) {
   );
 }
 
-function useSaver() {
+export const PAYMENT_METHODS = ["Pix", "Cartão empresa"];
+const norm = (t: unknown) => String(t ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+/** Busca por nome (sem acento, sem maiúscula). */
+export const matches = (q: string, ...fields: unknown[]) => !q.trim() || fields.some((f) => norm(f).includes(norm(q.trim())));
+export function SearchBox({ value, onChange, placeholder = "Buscar por nome" }: { value: string; onChange: (v: string) => void; placeholder?: string }) {
+  return (
+    <div className="relative w-full sm:w-64">
+      <Search className="pointer-events-none absolute left-2 top-2.5 h-4 w-4 text-slate-400" />
+      <Input aria-label={placeholder} className="h-9 pl-8" placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} />
+    </div>
+  );
+}
+export const methodSelect = (v: string, onChange: (v: string) => void) => (
+  <div><Label>Forma de pagamento</Label><select className={selectClass} value={PAYMENT_METHODS.includes(v) ? v : ""} onChange={(e) => onChange(e.target.value)}><option value="">—</option>{PAYMENT_METHODS.map((m) => <option key={m}>{m}</option>)}</select></div>
+);
+
+export function useSaver() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [saving, setSaving] = useState(false);
@@ -65,15 +81,20 @@ function useSaver() {
 
 /** Financeiro › Pagamentos: previsto, pago e em aberto do mês, com "dar baixa". */
 export function PaymentsView({ month }: { month: string }) {
-  const query = useQuery<{ summary: { count: number; planned: number; paid: number; open: number }; rows: ExpenseRow[] }>({
+  type Resp = { summary: { count: number; planned: number; paid: number; open: number }; rows: ExpenseRow[]; attention?: { overdue: ExpenseRow[]; dueSoon: ExpenseRow[] } };
+  const query = useQuery<Resp>({
     queryKey: ["finance", "payments", month],
-    queryFn: () => apiGet("/api/finance/payments", { month }) as Promise<{ summary: { count: number; planned: number; paid: number; open: number }; rows: ExpenseRow[] }>,
+    queryFn: () => apiGet("/api/finance/payments", { month }) as Promise<Resp>,
   });
+  const [q, setQ] = useState("");
+  const [editing, setEditing] = useState<{ id: number; name: string; value: string; dueDate: string } | null>(null);
   const { saving, run } = useSaver();
   const [paying, setPaying] = useState<{ id: number; name: string; paidAt: string; value: string } | null>(null);
   if (query.isLoading) return <div className="flex min-h-[200px] items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-blue-600" /></div>;
   if (!query.data) return <p className="text-sm text-red-600">{(query.error as Error)?.message || "Erro ao carregar os pagamentos."}</p>;
-  const { summary, rows } = query.data;
+  const { summary } = query.data;
+  const rows = query.data.rows.filter((r) => matches(q, r.description, r.category));
+  const attention = [...(query.data.attention?.overdue || []), ...(query.data.attention?.dueSoon || [])];
   const today = new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0, 10);
   return (
     <div className="space-y-5">
@@ -82,8 +103,19 @@ export function PaymentsView({ month }: { month: string }) {
         ["Pago", brl(summary.paid), "Baixado no período"],
         ["Em aberto", brl(summary.open), "Pendente ou vencido"],
       ]} />
+      {attention.length > 0 && (
+        <Card className="min-w-0 border-amber-200 bg-amber-50/40 shadow-sm">
+          <CardHeader className="pb-2"><CardTitle className="text-base">Atenção: vencidos e vencendo nos próximos 7 dias</CardTitle></CardHeader>
+          <CardContent>
+            <ul className="divide-y divide-amber-100 text-sm">
+              {attention.map((r) => <li key={r.id} className="flex justify-between gap-2 py-2"><span className="min-w-0 truncate">{r.description}</span><span className={cn("whitespace-nowrap", (r.dueDate || "") < today ? "text-red-600" : "text-slate-600")}>{date(r.dueDate)} · {brl(value(r))}</span></li>)}
+            </ul>
+          </CardContent>
+        </Card>
+      )}
       <Card className="min-w-0 border-slate-200 shadow-sm">
-        <CardContent className="overflow-x-auto pt-5">
+        <CardHeader className="pb-2"><SearchBox value={q} onChange={setQ} /></CardHeader>
+        <CardContent className="overflow-x-auto">
           <table className="w-full min-w-[820px] text-left text-sm">
             <thead className="border-b text-xs uppercase tracking-wide text-slate-400">
               <tr><th className="pb-3 pr-3">Vencimento</th><th className="pb-3 pr-3">Descrição</th><th className="pb-3 pr-3">Categoria</th><th className="pb-3 pr-3">Fonte</th><th className="pb-3 pr-3">Origem</th><th className="pb-3 pr-3 text-right">Valor</th><th className="pb-3 pr-3">Situação</th><th className="pb-3" /></tr>
@@ -100,7 +132,10 @@ export function PaymentsView({ month }: { month: string }) {
                     <td className="py-2 pr-3">{r.source === "custo_fixo" ? "Custo fixo" : "Custo avulso"}</td>
                     <td className="whitespace-nowrap py-2 pr-3 text-right">{brl(value(r))}</td>
                     <td className="py-2 pr-3"><Badge variant={r.status === "pago" ? "outline" : overdue ? "destructive" : "secondary"}>{r.status === "pago" ? `Pago ${date(r.paidAt)}` : overdue ? "Vencido" : "Pendente"}</Badge></td>
-                    <td className="py-2 text-right">{r.status !== "pago" && <Button type="button" size="sm" variant="outline" onClick={() => setPaying({ id: r.id, name: r.description || "", paidAt: today, value: String(value(r)) })}>Dar baixa</Button>}</td>
+                    <td className="whitespace-nowrap py-2 text-right">{r.status !== "pago" && <>
+                      <Button type="button" variant="ghost" size="icon" aria-label={`Editar valor de ${r.description}`} title="Editar valor só deste mês" onClick={() => setEditing({ id: r.id, name: r.description || "", value: String(value(r)), dueDate: (r.dueDate || "").slice(0, 10) })}><Pencil className="h-4 w-4" /></Button>
+                      <Button type="button" size="sm" variant="outline" onClick={() => setPaying({ id: r.id, name: r.description || "", paidAt: today, value: String(value(r)) })}>Dar baixa</Button>
+                    </>}</td>
                   </tr>
                 );
               })}
@@ -116,6 +151,18 @@ export function PaymentsView({ month }: { month: string }) {
               <div><Label htmlFor="pay-date">Data do pagamento</Label><Input id="pay-date" type="date" value={paying.paidAt} onChange={(e) => setPaying({ ...paying, paidAt: e.target.value })} /></div>
               <div><Label htmlFor="pay-value">Valor pago (R$)</Label><Input id="pay-value" type="number" step="0.01" value={paying.value} onChange={(e) => setPaying({ ...paying, value: e.target.value })} /></div>
               <div className="flex justify-end"><Button type="button" disabled={saving} onClick={async () => { if (await run(() => apiPost(`/api/finance/payments/${paying.id}/pay`, { paidAt: paying.paidAt, value: Number(paying.value) }), "Baixa registrada")) setPaying(null); }}>Confirmar</Button></div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+      <Dialog open={editing !== null} onOpenChange={(open) => !open && setEditing(null)}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader><DialogTitle>Editar · {editing?.name}</DialogTitle><DialogDescription>Muda só este lançamento. O custo fixo continua igual.</DialogDescription></DialogHeader>
+          {editing && (
+            <div className="space-y-3">
+              <div><Label htmlFor="ed-value">Valor (R$)</Label><Input id="ed-value" type="number" step="0.01" value={editing.value} onChange={(e) => setEditing({ ...editing, value: e.target.value })} /></div>
+              <div><Label htmlFor="ed-due">Vencimento</Label><Input id="ed-due" type="date" value={editing.dueDate} onChange={(e) => setEditing({ ...editing, dueDate: e.target.value })} /></div>
+              <div className="flex justify-end"><Button type="button" disabled={saving} onClick={async () => { if (await run(() => apiPut(`/api/finance/payments/${editing.id}`, { value: Number(editing.value), dueDate: editing.dueDate }), "Lançamento atualizado")) setEditing(null); }}>Salvar</Button></div>
             </div>
           )}
         </DialogContent>
@@ -136,9 +183,16 @@ export function CostsView({ month }: { month: string }) {
   const { saving, run } = useSaver();
   const [fixedForm, setFixedForm] = useState<FixedForm | null>(null);
   const [oneOffForm, setOneOffForm] = useState<OneOffForm | null>(null);
+  const [q, setQ] = useState("");
   if (query.isLoading) return <div className="flex min-h-[200px] items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-blue-600" /></div>;
   if (!query.data) return <p className="text-sm text-red-600">{(query.error as Error)?.message || "Erro ao carregar os custos."}</p>;
-  const { summary, fixed, oneOff } = query.data;
+  const { summary } = query.data;
+  const fixed = query.data.fixed.filter((c) => matches(q, c.description, c.category));
+  const oneOff = query.data.oneOff.filter((e) => matches(q, e.description, e.category));
+  const remove = async (url: string, name: string, warn: string) => {
+    if (!window.confirm(`Excluir "${name}"? ${warn}`)) return;
+    await run(() => apiDelete(url), "Excluído");
+  };
 
   const saveFixed = async () => {
     if (!fixedForm) return;
@@ -169,6 +223,7 @@ export function CostsView({ month }: { month: string }) {
         ["Saída do caixa", brl(summary.cashOutflow), "Variável: fonte Caixa, pago no mês"],
         ["Cadastros ativos", String(summary.activeFixed), `Custos fixos vigentes no mês (de ${summary.totalFixed})`],
       ]} />
+      <SearchBox value={q} onChange={setQ} />
       <p className="text-xs text-slate-500">Custos fixos geram cobranças mensais em Pagamentos; custos avulsos são contabilizados uma única vez.</p>
 
       <Card className="min-w-0 border-slate-200 shadow-sm">
@@ -192,7 +247,7 @@ export function CostsView({ month }: { month: string }) {
                   <td className="py-2 pr-3">{c.dueDay}</td>
                   <td className="whitespace-nowrap py-2 pr-3">{(c.startMonth || "").slice(0, 7)} → {c.endMonth ? c.endMonth.slice(0, 7) : "sem fim"}</td>
                   <td className="py-2 pr-3">{c.status}</td>
-                  <td className="py-2 text-right"><Button type="button" variant="ghost" size="icon" aria-label={`Editar ${c.description}`} onClick={() => setFixedForm({ id: c.id, description: c.description, category: c.category || "", costClass: c.costClass, monthlyValue: String(c.monthlyValue), paymentMethod: c.paymentMethod || "", dueDay: String(c.dueDay || ""), startMonth: (c.startMonth || "").slice(0, 7), endMonth: (c.endMonth || "").slice(0, 7), status: c.status, fundingSource: c.fundingSource, notes: c.notes || "" })}><Pencil className="h-4 w-4" /></Button></td>
+                  <td className="whitespace-nowrap py-2 text-right"><Button type="button" variant="ghost" size="icon" aria-label={`Editar ${c.description}`} onClick={() => setFixedForm({ id: c.id, description: c.description, category: c.category || "", costClass: c.costClass, monthlyValue: String(c.monthlyValue), paymentMethod: c.paymentMethod || "", dueDay: String(c.dueDay || ""), startMonth: (c.startMonth || "").slice(0, 7), endMonth: (c.endMonth || "").slice(0, 7), status: c.status, fundingSource: c.fundingSource, notes: c.notes || "" })}><Pencil className="h-4 w-4" /></Button><Button type="button" variant="ghost" size="icon" aria-label={`Excluir ${c.description}`} onClick={() => remove(`/api/finance/fixed-costs/${c.id}`, c.description, "Os lançamentos pendentes dele somem; os já pagos continuam.")}><Trash2 className="h-4 w-4 text-red-600" /></Button></td>
                 </tr>
               ))}
             </tbody>
@@ -219,7 +274,7 @@ export function CostsView({ month }: { month: string }) {
                   <td className="py-2 pr-3">{e.fundingSource}</td>
                   <td className="whitespace-nowrap py-2 pr-3 text-right">{brl(value(e))}</td>
                   <td className="py-2 pr-3">{e.status}</td>
-                  <td className="py-2 text-right"><Button type="button" variant="ghost" size="icon" aria-label={`Editar ${e.description}`} onClick={() => setOneOffForm({ id: e.id, date: (e.dueDate || "").slice(0, 10), description: e.description || "", category: e.category || "", costClass: e.costClass, value: String(value(e)), status: e.status, paymentMethod: e.paymentMethod || "", fundingSource: e.fundingSource || "Caixa operacional", notes: e.notes || "" })}><Pencil className="h-4 w-4" /></Button></td>
+                  <td className="whitespace-nowrap py-2 text-right"><Button type="button" variant="ghost" size="icon" aria-label={`Editar ${e.description}`} onClick={() => setOneOffForm({ id: e.id, date: (e.dueDate || "").slice(0, 10), description: e.description || "", category: e.category || "", costClass: e.costClass, value: String(value(e)), status: e.status, paymentMethod: e.paymentMethod || "", fundingSource: e.fundingSource || "Caixa operacional", notes: e.notes || "" })}><Pencil className="h-4 w-4" /></Button><Button type="button" variant="ghost" size="icon" aria-label={`Excluir ${e.description}`} onClick={() => remove(`/api/finance/one-off/${e.id}`, e.description || "gasto", "")}><Trash2 className="h-4 w-4 text-red-600" /></Button></td>
                 </tr>
               ))}
             </tbody>
@@ -239,7 +294,7 @@ export function CostsView({ month }: { month: string }) {
               {fField("dueDay", "Dia de vencimento", "number")}
               {fField("startMonth", "Início", "month")}
               {fField("endMonth", "Fim (opcional)", "month")}
-              {fField("paymentMethod", "Forma de pagamento")}
+              {methodSelect(fixedForm.paymentMethod, (v) => setFixedForm({ ...fixedForm, paymentMethod: v }))}
               {sourceSelect(fixedForm.fundingSource, (v) => setFixedForm({ ...fixedForm, fundingSource: v }))}
               <div><Label>Situação</Label><select className={selectClass} value={fixedForm.status} onChange={(e) => setFixedForm({ ...fixedForm, status: e.target.value })}><option>Ativo</option><option>Inativo</option></select></div>
               <div className="sm:col-span-2">{fField("notes", "Observação")}</div>
@@ -261,7 +316,7 @@ export function CostsView({ month }: { month: string }) {
               {classSelect(oneOffForm.costClass, (v) => setOneOffForm({ ...oneOffForm, costClass: v }))}
               {sourceSelect(oneOffForm.fundingSource, (v) => setOneOffForm({ ...oneOffForm, fundingSource: v }))}
               <div><Label>Situação</Label><select className={selectClass} value={oneOffForm.status} onChange={(e) => setOneOffForm({ ...oneOffForm, status: e.target.value })}><option value="pago">Pago</option><option value="pendente">Pendente</option></select></div>
-              {oField("paymentMethod", "Forma de pagamento")}
+              {methodSelect(oneOffForm.paymentMethod, (v) => setOneOffForm({ ...oneOffForm, paymentMethod: v }))}
               {oField("notes", "Observação")}
               <div className="flex justify-end sm:col-span-2"><Button type="button" disabled={saving} onClick={saveOneOff}>Salvar</Button></div>
             </div>

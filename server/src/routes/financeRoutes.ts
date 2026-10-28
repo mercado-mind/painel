@@ -30,6 +30,12 @@ const wrap = (label: string, fn: (req: any) => Promise<any>) => async (req: any,
     }
 };
 
+router.put("/payments/:id", wrap("editar lançamento", (req) => FinanceService.updatePayment(String(req.params.id), req.body)));
+router.delete("/fixed-costs/:id", wrap("excluir custo", (req) => FinanceService.deleteFixedCost(String(req.params.id))));
+router.delete("/one-off/:id", wrap("excluir gasto", (req) => FinanceService.deleteOneOff(String(req.params.id))));
+router.get("/entries", wrap("entradas", (req) => FinanceService.entries(req.query.month)));
+router.post("/entries", wrap("salvar entrada", (req) => FinanceService.createEntry({ ...req.body, createdBy: req.user?.email || null })));
+router.get("/central", wrap("central", (req) => FinanceService.central(req.query.month)));
 router.get("/payments", wrap("pagamentos", (req) => FinanceService.payments(req.query.month)));
 router.post("/payments/:id/pay", wrap("dar baixa", (req) => FinanceService.pay(String(req.params.id), req.body)));
 router.get("/costs", wrap("custos", (req) => FinanceService.costs(req.query.month)));

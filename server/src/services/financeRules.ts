@@ -147,8 +147,9 @@ export function monthCosts(expenses: Expense[], month: string) {
  * A receber pelo Asaas: "em aberto" = cobranças pendentes que vencem de hoje em
  * diante (por mês); "vencidos" = cobranças vencidas (ou pendentes com data passada).
  */
-export function asaasReceivables(rows: Array<{ dueDate: string | null; amount: number; status: string; client: string | null }>, day: string, horizonMonths = 3) {
-    const months = Array.from({ length: horizonMonths }, (_, i) => addMonths(`${day.slice(0, 7)}-01`, i).slice(0, 7));
+export function asaasReceivables(rows: Array<{ dueDate: string | null; amount: number; status: string; client: string | null }>, day: string, selectedMonth?: string, horizonMonths = 3) {
+    // Com mês escolhido: "em aberto" mostra só esse mês (Pedro, 28/10); o mês seguinte se vê pelo filtro.
+    const months = selectedMonth ? [selectedMonth] : Array.from({ length: horizonMonths }, (_, i) => addMonths(`${day.slice(0, 7)}-01`, i).slice(0, 7));
     const open = months.map((month) => ({ month, amount: 0, count: 0 }));
     const overdueList: Array<{ client: string | null; dueDate: string | null; amount: number }> = [];
     const openList: Array<{ client: string | null; dueDate: string | null; amount: number }> = [];
@@ -156,7 +157,8 @@ export function asaasReceivables(rows: Array<{ dueDate: string | null; amount: n
         if (r.status !== "pendente" && r.status !== "vencido") continue;
         if (r.status === "vencido" || (r.dueDate && r.dueDate < day)) { overdueList.push({ client: r.client, dueDate: r.dueDate, amount: r.amount }); continue; }
         const slot = open.find((m) => m.month === monthOf(r.dueDate));
-        if (slot) { slot.amount = round2(slot.amount + r.amount); slot.count += 1; }
+        if (!slot) continue;
+        slot.amount = round2(slot.amount + r.amount); slot.count += 1;
         openList.push({ client: r.client, dueDate: r.dueDate, amount: r.amount });
     }
     overdueList.sort((a, b) => String(a.dueDate).localeCompare(String(b.dueDate)));

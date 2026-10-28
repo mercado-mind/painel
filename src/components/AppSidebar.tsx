@@ -64,11 +64,12 @@ const allItems = [
   // Central (somente admin): uma seção por área. Próximas: Comercial, Tráfego.
   {
     title: "Financeiro",
-    url: "/financeiro/dre",
+    url: "/financeiro/central",
     icon: DollarSign,
     value: "finance",
     roles: ["admin"],
     children: [
+      { title: "Central", url: "/financeiro/central", value: "finance_central" },
       { title: "DRE", url: "/financeiro/dre", value: "finance_dre" },
       { title: "Entradas e saídas", url: "/financeiro/entradas-saidas", value: "finance_cash" },
       { title: "A receber", url: "/financeiro/a-receber", value: "finance_receivables" },

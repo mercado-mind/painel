@@ -38,6 +38,13 @@ export function aggregateDaily(rows: Array<{ entity_id: string; spend: number; i
     return out;
 }
 
+/** Graph do Meta passando pelo limitador (usado pelo saldo da conta). */
+export async function metaGraph(path: string, token: string, params: Record<string, string>, _signal?: AbortSignal): Promise<any> {
+    const r: any = await graphGet("meta_ads", path, token, params);
+    if (r.status !== 200) throw new MarketingMetaError(r.code ?? r.status);
+    return r.value;
+}
+
 async function graphGet(provider: Provider, path: string, token: string, params: Record<string, string>) {
     const url = new URL(`${GRAPH}/${path}`);
     url.search = new URLSearchParams(params).toString();

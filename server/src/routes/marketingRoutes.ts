@@ -4,7 +4,7 @@ import { requireAdmin } from "../middlewares/requireAdmin";
 import { attributeCrmLeads, parseMarketingPeriod, listMarketingLeads, type Period } from "../services/marketingLeadsService";
 import { fetchMetaAccountFunds } from "../services/marketingFundsService";
 import { marketingStore } from "../services/marketingStore";
-import { marketingIncremental } from "../services/marketingIncremental";
+import { marketingIncremental, metaGraph } from "../services/marketingIncremental";
 import { supabase } from "../config/supabase";
 
 const router = Router();
@@ -38,7 +38,7 @@ async function ensureFunds(force = false) {
   const run = await marketingStore.claim("funds:accounts");
   if (!run) return saved;
   try {
-    const payload = await fetchMetaAccountFunds(token, process.env.META_AD_ACCOUNT_ID?.trim());
+    const payload = await fetchMetaAccountFunds(token, process.env.META_AD_ACCOUNT_ID?.trim(), metaGraph);
     await marketingStore.saveSnapshot(run, "funds:accounts", "funds", payload, payload.complete);
     return await marketingStore.snapshot("funds:accounts");
   } catch { await marketingStore.fail(run).catch(() => {}); return saved; }
