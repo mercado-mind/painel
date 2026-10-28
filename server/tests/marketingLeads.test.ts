@@ -270,6 +270,23 @@ test("unanswered commercial fields stay unknown and marketplace goals are not cu
   assert.equal(report.filteredMetrics.crmCpl, null);
 });
 
+test("marketplace and multiple revenue checkbox selections combine before counts, charts and pagination", () => {
+  const crm = snapshot([
+    raw("a", { "Faturamento mensal": "Até R$ 10 mil", "Já vende em marketplace?": "Sim" }),
+    raw("b", { "Faturamento mensal": "R$ 10 a 50 mil", "Já vende em marketplace?": "Sim" }),
+    raw("c", { "Faturamento mensal": "Acima de R$ 50 mil", "Já vende em marketplace?": "Sim" }),
+    raw("d", { "Faturamento mensal": "Até R$ 10 mil", "Já vende em marketplace?": "Não" }),
+  ]);
+  const list = listMarketingLeads(crm, meta(), 0, "", "all", "", "", "Sim", ["Até R$ 10 mil", "R$ 10 a 50 mil"]);
+  assert.equal(list.total, 2);
+  assert.equal(list.charts.total, 2);
+  assert.deepEqual(list.charts.marketplace, [{ name: "Sim", value: 2 }]);
+  assert.equal(list.filters.revenues.length, 3, "other available checkbox choices remain selectable");
+  assert.equal(list.filteredMetrics.crmCpl, null);
+  assert.equal(listMarketingLeads(crm, meta(), 0, "", "all", "", "", "Não", []).total, 1);
+  assert.equal(listMarketingLeads(crm, meta(), 0, "", "all", "", "", "all", []).total, 4);
+});
+
 test("lead arrival is formatted in Brasilia even across a UTC date boundary", () => {
   assert.match(brasiliaDateTime("2026-10-28T01:15:00.000Z"), /27\/10\/2026.*22:15/);
 });

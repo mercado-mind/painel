@@ -97,7 +97,7 @@ export function leadCommercialProfile(lead: CommercialLead) {
   return { revenue, marketplace };
 }
 
-export function listMarketingLeads(crm: CrmSnapshot, meta: MetaSnapshot, page: number, search = "", source = "all", campaignId = "", adId = "") {
+export function listMarketingLeads(crm: CrmSnapshot, meta: MetaSnapshot, page: number, search = "", source = "all", campaignId = "", adId = "", marketplace = "all", revenues: string[] = []) {
   const campaigns = new Map(meta.campaigns.map((item) => [item.id, item.name]));
   const adsets = new Map(meta.adsets.map((item) => [item.id, item.name]));
   const ads = new Map(meta.ads.map((item) => [item.id, item.name]));
@@ -109,8 +109,10 @@ export function listMarketingLeads(crm: CrmSnapshot, meta: MetaSnapshot, page: n
   } }));
   const optionsFor = (key: "utm_campaign" | "utm_content", names: Map<string, string>, rows = candidates) =>
     [...new Set(rows.map((lead) => lead.utms[key]).filter((id): id is string => Boolean(id)))].map((id) => ({ id, name: names.get(id) || id })).sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
-  const filters = { campaigns: optionsFor("utm_campaign", campaigns), ads: optionsFor("utm_content", ads, campaignId ? candidates.filter((lead) => lead.utms.utm_campaign === campaignId) : candidates) };
+  const filters = { campaigns: optionsFor("utm_campaign", campaigns), ads: optionsFor("utm_content", ads, campaignId ? candidates.filter((lead) => lead.utms.utm_campaign === campaignId) : candidates),
+    revenues: [...new Set(candidates.map((lead) => lead.profile.revenue))].sort((a, b) => a.localeCompare(b, "pt-BR")) };
   const rows = candidates.filter((lead) => (!campaignId || lead.utms.utm_campaign === campaignId) && (!adId || lead.utms.utm_content === adId) &&
+    (marketplace === "all" || lead.profile.marketplace === marketplace) && (!revenues.length || revenues.includes(lead.profile.revenue)) &&
     (source === "all" || (source === "matched" ? Boolean(lead.origin.ad) : !lead.origin.ad)) &&
     (!query || fold([lead.name, lead.source, ...lead.tags, ...Object.values(lead.origin), ...lead.commercial.map((field) => field.value)].filter(Boolean).join(" ")).includes(query)))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
@@ -127,7 +129,7 @@ export function listMarketingLeads(crm: CrmSnapshot, meta: MetaSnapshot, page: n
   return { leads: rows.slice(page * pageSize, (page + 1) * pageSize), page, pageSize, total: rows.length, hasMore: (page + 1) * pageSize < rows.length,
     filters, charts: { revenue: distribution("revenue"), marketplace: distribution("marketplace"), total: rows.length, complete: crm.complete },
     filteredMetrics: { leads: rows.length, spend: scopedSpend, currency: scoped?.currency || null,
-      crmCpl: calculateCpl(scopedSpend ?? NaN, rows.length, complete && !search) } };
+      crmCpl: calculateCpl(scopedSpend ?? NaN, rows.length, complete && !search && marketplace === "all" && !revenues.length) } };
 }
 
 /** Documented filters: https://docs.datacrazy.io/api-reference/leads/buscar-leads */

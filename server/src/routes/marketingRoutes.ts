@@ -1,71 +1,126 @@
 import { Router } from "express";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { requireAdmin } from "../middlewares/requireAdmin";
-import { attributeCrmLeads, createMarketingCache, credentialKey, fetchCrmLeads, paceCrmRequest, parseMarketingPeriod, listMarketingLeads } from "../services/marketingLeadsService";
+import { attributeCrmLeads, createMarketingCache, credentialKey, fetchCrmLeads, paceCrmRequest, parseMarketingPeriod, listMarketingLeads, type Period } from "../services/marketingLeadsService";
 import { fetchMetaAttribution } from "../services/marketingMetaAttributionService";
 import { marketingGraph, MarketingMetaError } from "../services/marketingGraphService";
 import { fetchMetaAccountFunds } from "../services/marketingFundsService";
+import { marketingStore, periodKey } from "../services/marketingStore";
 
 const router = Router();
 router.use(authenticateUser);
 router.use((req, res, next) => requireAdmin(req as AuthenticatedRequest, res, next));
-
+router.use((_req, res, next) => { res.setHeader("Cache-Control", "private, no-store"); next(); });
 const crmCache = createMarketingCache<Awaited<ReturnType<typeof fetchCrmLeads>>>();
 const metaCache = createMarketingCache<Awaited<ReturnType<typeof fetchMetaAttribution>>>(300000);
 const fundsCache = createMarketingCache<Awaited<ReturnType<typeof fetchMetaAccountFunds>>>(300000);
+const readError = (res: any) => res.status(503).json({ error: "Não foi possível ler os dados salvos no banco de desenvolvimento." });
+const syncError = (res: any) => res.status(503).json({ error: "Não foi possível concluir a sincronização. Os dados já salvos foram preservados." });
 
 router.get("/account-funds", async (_req, res) => {
-  res.setHeader("Cache-Control", "private, no-store");
+  try {
+    const saved = await marketingStore.snapshot("funds:accounts");
+    return res.json(saved ? { ...saved.payload as object, source: "database", needsSync: false, savedAt: saved.fetchedAt } :
+      { accounts: [], warnings: [], note: "Nenhuma consulta financeira sincronizada.", fetchedAt: null, needsSync: true, source: "database" });
+  } catch { return readError(res); }
+});
+router.post("/account-funds/sync", async (_req, res) => {
   const token = process.env.INST_API_KEY_KAUE?.trim();
   if (!token) return res.status(503).json({ error: "Integração Meta Ads não configurada no backend." });
   const account = process.env.META_AD_ACCOUNT_ID?.trim();
-  try { return res.json(await fundsCache(`${credentialKey(token)}:${account || ""}`, () => fetchMetaAccountFunds(token, account))); }
-  catch { return res.status(503).json({ error: "Não foi possível consultar os valores da Meta agora." }); }
+  let run: string | null = null;
+  try {
+    run = await marketingStore.claim("funds:accounts");
+    if (!run) return res.status(409).json({ error: "Sincronização em andamento ou recente. Aguarde um minuto." });
+    const payload = await fundsCache(`${credentialKey(token)}:${account || ""}`, () => fetchMetaAccountFunds(token, account));
+    await marketingStore.saveSnapshot(run, "funds:accounts", "funds", payload, payload.complete);
+    return res.json({ ...payload, source: "database", needsSync: false });
+  } catch { if (run) await marketingStore.fail(run).catch(() => {}); return syncError(res); }
 });
 
-// All CRM endpoints inherit authenticateUser + requireAdmin above.
-router.get("/leads", async (req, res) => {
-  res.setHeader("Cache-Control", "private, no-store");
-  let period: ReturnType<typeof parseMarketingPeriod>;
-  try { period = parseMarketingPeriod(req.query); }
+router.post("/leads/sync", async (req, res) => {
+  let period: Period;
+  try { period = parseMarketingPeriod(req.body || req.query); }
   catch { return res.status(400).json({ error: "Selecione um período válido de até 366 dias." }); }
   const key = process.env.DATACRAZY_API_KEY?.trim();
   if (!key) return res.status(503).json({ error: "Integração Datacrazy não configurada no backend." });
-  const adId = req.query.adId;
-  const campaignId = req.query.campaignId;
-  const page = Number(req.query.page ?? 0);
+  const token = process.env.INST_API_KEY_KAUE?.trim();
+  const account = process.env.META_AD_ACCOUNT_ID?.trim();
+  let run: string | null = null;
+  try {
+    run = await marketingStore.claim(periodKey("leads", period));
+    if (!run) return res.status(409).json({ error: "Sincronização em andamento ou recente. Aguarde um minuto." });
+    const range = `${period.since}:${period.until}`;
+    const [crm, meta] = await Promise.all([
+      crmCache(`${credentialKey(key)}:${range}`, () => fetchCrmLeads(period, key, { beforeRequest: paceCrmRequest })),
+      token ? metaCache(`${credentialKey(token)}:${account || ""}:${range}`, () => fetchMetaAttribution(period, token, account)) :
+        Promise.resolve({ accounts: [], campaigns: [], adsets: [], ads: [], complete: false, warnings: ["Integração Meta Ads não configurada."] }),
+    ]);
+    await marketingStore.saveLeads(run, period, crm, meta);
+    return res.json({ complete: crm.complete && meta.complete, warnings: [...crm.warnings, ...meta.warnings], fetchedAt: crm.fetchedAt, source: "database" });
+  } catch { if (run) await marketingStore.fail(run).catch(() => {}); return syncError(res); }
+});
+
+router.get("/leads", async (req, res) => {
+  let period: Period;
+  try { period = parseMarketingPeriod(req.query); }
+  catch { return res.status(400).json({ error: "Selecione um período válido de até 366 dias." }); }
+  const adId = req.query.adId, campaignId = req.query.campaignId, page = Number(req.query.page ?? 0);
   if (adId !== undefined && (typeof adId !== "string" || !/^\d{1,40}$/.test(adId))) return res.status(400).json({ error: "Identificador de anúncio inválido." });
   if (campaignId !== undefined && (typeof campaignId !== "string" || !/^\d{1,40}$/.test(campaignId))) return res.status(400).json({ error: "Identificador de campanha inválido." });
   if (!Number.isInteger(page) || page < 0 || page > 10000) return res.status(400).json({ error: "Página inválida." });
   const search = typeof req.query.search === "string" ? req.query.search.slice(0, 120) : "";
-  const source = req.query.source ?? "all";
+  const source = req.query.source ?? "all", marketplace = req.query.marketplace ?? "all";
   if (!["all", "matched", "unmatched"].includes(String(source))) return res.status(400).json({ error: "Filtro de origem inválido." });
-  const range = `${period.since}:${period.until}`;
+  if (!["all", "Sim", "Não", "Não informado"].includes(String(marketplace))) return res.status(400).json({ error: "Filtro de marketplace inválido." });
+  let revenues: string[] = [];
   try {
-    const getCrm = () => crmCache(`${credentialKey(key)}:${range}`, () => fetchCrmLeads(period, key, { beforeRequest: paceCrmRequest }));
-    if (typeof adId === "string" && req.query.list !== "true") {
-      const crm = await getCrm();
-      const matching = crm.leads.filter((lead) => lead.utms.utm_content === adId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-      const pageSize = 25;
-      return res.json({ ...period, leads: matching.slice(page * pageSize, (page + 1) * pageSize), page, pageSize,
-        total: matching.length, hasMore: (page + 1) * pageSize < matching.length, complete: crm.complete,
-        fetchedAt: crm.fetchedAt, warnings: crm.warnings });
+    if (req.query.revenues !== undefined) {
+      if (typeof req.query.revenues !== "string") throw new Error();
+      revenues = JSON.parse(req.query.revenues);
+      if (!Array.isArray(revenues) || revenues.length > 100 || revenues.some((value) => typeof value !== "string" || value.length > 500)) throw new Error();
     }
-    const token = process.env.INST_API_KEY_KAUE?.trim();
-    const account = process.env.META_AD_ACCOUNT_ID?.trim();
-    const [crm, meta] = await Promise.all([getCrm(), token ?
-      metaCache(`${credentialKey(token)}:${account || ""}:${range}`, () => fetchMetaAttribution(period, token, account)) :
-      Promise.resolve({ campaigns: [], adsets: [], ads: [], accounts: [], complete: false, warnings: ["Integração Meta Ads não configurada no backend."] })]);
+  } catch { return res.status(400).json({ error: "Filtro de faturamento inválido." }); }
+  try {
+    const { crm, meta, needsSync } = await marketingStore.loadLeads(period);
     const report = attributeCrmLeads(crm, meta);
-    if (req.query.list === "true") {
-      return res.json({ ...period, ...listMarketingLeads(crm, meta, page, search, String(source), typeof campaignId === "string" ? campaignId : "", typeof adId === "string" ? adId : ""), summary: report.summary,
-        complete: report.complete, crmComplete: crm.complete, metaComplete: meta.complete, warnings: report.warnings, fetchedAt: crm.fetchedAt });
+    if (typeof adId === "string" && req.query.list !== "true") {
+      const matching = crm.leads.filter((lead) => lead.utms.utm_content === adId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      return res.json({ ...period, leads: matching.slice(page * 25, (page + 1) * 25), page, pageSize: 25, total: matching.length,
+        hasMore: (page + 1) * 25 < matching.length, complete: crm.complete, warnings: crm.warnings, fetchedAt: crm.fetchedAt, needsSync, source: "database" });
     }
-    return res.json({ ...period, ...report });
-  } catch {
-    // Do not log provider payloads, request headers, lead details or credentials.
-    return res.status(503).json({ error: "Não foi possível consultar os leads agora. Aguarde e tente novamente." });
-  }
+    if (req.query.list === "true") return res.json({ ...period,
+      ...listMarketingLeads(crm, meta, page, search, String(source), typeof campaignId === "string" ? campaignId : "", typeof adId === "string" ? adId : "", String(marketplace), revenues),
+      summary: report.summary, complete: crm.complete, crmComplete: crm.complete, metaComplete: meta.complete, warnings: report.warnings, fetchedAt: crm.fetchedAt, needsSync, source: "database" });
+    return res.json({ ...period, ...report, needsSync, source: "database" });
+  } catch { return readError(res); }
+});
+
+router.get("/overview", async (req, res) => {
+  let period: Period;
+  const view = String(req.query.view || "overview");
+  if (!["overview", "ads", "instagram"].includes(view)) return res.status(400).json({ error: "Visão inválida." });
+  try { period = parseMarketingPeriod(req.query); } catch { return res.status(400).json({ error: "Período inválido." }); }
+  try {
+    const saved = await marketingStore.snapshot(periodKey(`overview:${view}`, period));
+    return res.json(saved ? { ...saved.payload as object, source: "database", needsSync: false, fetchedAt: saved.fetchedAt } :
+      { ...period, accounts: [], campaigns: [], adsets: [], ads: [], instagram: [], errors: [], diagnostics: { adAccountsFound: 0, instagramProfilesFound: 0, instagramUsernames: [], instagramHint: null }, needsSync: true, source: "database" });
+  } catch { return readError(res); }
+});
+router.post("/overview/sync", async (req, res) => {
+  let period: Period;
+  const input = req.body || req.query, view = String(input.view || "overview");
+  if (!["overview", "ads", "instagram"].includes(view)) return res.status(400).json({ error: "Visão inválida." });
+  try { period = parseMarketingPeriod(input); } catch { return res.status(400).json({ error: "Período inválido." }); }
+  let run: string | null = null;
+  try {
+    const key = periodKey(`overview:${view}`, period);
+    run = await marketingStore.claim(key);
+    if (!run) return res.status(409).json({ error: "Sincronização em andamento ou recente. Aguarde um minuto." });
+    const payload = await fetchOverview(period, view);
+    await marketingStore.saveSnapshot(run, key, "overview", payload, !payload.errors.length, period);
+    return res.json({ ...payload, needsSync: false, source: "database" });
+  } catch { if (run) await marketingStore.fail(run).catch(() => {}); return syncError(res); }
 });
 
 const GRAPH_VERSION = "v24.0";
@@ -116,29 +171,13 @@ async function discoverInstagram(token: string, warnings: string[]) {
   // IDs de Instagram e contas de anúncio opcionais, sem nunca colocar o token no navegador.
   return [...profiles.values()];
 }
-router.get("/overview", async (req, res) => {
-  res.setHeader("Cache-Control", "private, no-store");
-  const wantsAds = req.query.view !== "instagram";
-  const wantsInstagram = req.query.view !== "ads";
+async function fetchOverview(period: Period, view: string) {
+  const wantsAds = view !== "instagram";
+  const wantsInstagram = view !== "ads";
   const adsToken = process.env.INST_API_KEY_KAUE?.trim();
   const instagramToken = process.env.ACESS_TOKEN_INST?.trim();
-  if (!adsToken && !instagramToken) return res.status(503).json({ error: "Integrações Meta Ads e Instagram não configuradas no backend." });
-  const today = new Date().toISOString().slice(0, 10);
-  const days = Number(req.query.days || 30);
-  let since: string;
-  let until: string;
-  if (req.query.since || req.query.until) {
-    since = String(req.query.since || "");
-    until = String(req.query.until || "");
-  } else {
-    if (![7, 15, 30].includes(days)) return res.status(400).json({ error: "Período inválido." });
-    const first = new Date();
-    first.setUTCDate(first.getUTCDate() - days + 1);
-    since = first.toISOString().slice(0, 10);
-    until = today;
-  }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(since) || !/^\d{4}-\d{2}-\d{2}$/.test(until) || since > until || until > today ||
-      (Date.parse(until) - Date.parse(since)) / 86400000 > 366) return res.status(400).json({ error: "Intervalo de datas inválido." });
+  if (!adsToken && !instagramToken) throw new Error("Meta integration not configured");
+  const { since, until } = period;
   const warnings: string[] = [];
   const accounts: Row[] = [];
   const campaigns: Row[] = [];
@@ -206,52 +245,8 @@ router.get("/overview", async (req, res) => {
       warnings.push(`Instagram @${profile.username}: publicações indisponíveis. Verifique acesso de leitura e conta profissional.`);
     }
   }
-  res.json({ since, until, accounts, campaigns, adsets, ads, instagram, errors: warnings,
+  return { since, until, accounts, campaigns, adsets, ads, instagram, errors: warnings,
     diagnostics: { adAccountsFound: accountList.length, instagramProfilesFound: profiles.length, instagramUsernames: profiles.map((p) => p.username),
-      instagramHint: profiles.length === 0 ? "Defina META_INSTAGRAM_ACCOUNT_ID no backend se o token não permitir descoberta automática." : null } });
-});
-/** Diagnóstico de esquema do CRM: nunca devolve informações pessoais ou valores de campos. */
-router.get("/crm-diagnostics", async (_req, res) => {
-  const key = process.env.DATACRAZY_API_KEY?.trim();
-  if (!key) return res.status(503).json({ configured: false, error: "DATACRAZY_API_KEY ausente no backend." });
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 12000);
-    let response: Response;
-    try {
-      response = await fetch("https://api.g1.datacrazy.io/api/v1/leads?take=5&skip=0", {
-        headers: { Authorization: `Bearer ${key}`, Accept: "application/json" },
-        signal: controller.signal,
-      });
-    } finally { clearTimeout(timer); }
-    if (!response.ok) return res.status(502).json({
-      configured: true, connected: false, upstreamStatus: response.status,
-      error: response.status === 401 || response.status === 403 ? "Credencial não autorizada pelo Datacrazy." : "Falha na consulta do Datacrazy.",
-    });
-    const payload = await response.json() as { data?: unknown[]; count?: number };
-    const rows = Array.isArray(payload.data) ? payload.data.slice(0, 5) : [];
-    const keys = new Set<string>();
-    const fieldPaths = new Set<string>();
-    const visit = (value: unknown, prefix: string, depth: number) => {
-      if (!value || typeof value !== "object" || depth > 3) return;
-      for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-        const path = prefix ? `${prefix}.${key}` : key;
-        if (/utm|campaign|content|term|source|referral|tracking|medium/i.test(key)) fieldPaths.add(path);
-        if (child && typeof child === "object") visit(Array.isArray(child) ? child[0] : child, path, depth + 1);
-      }
-    };
-    rows.forEach((item) => {
-      if (item && typeof item === "object") Object.keys(item).forEach((key) => keys.add(key));
-      visit(item, "", 0);
-    });
-    return res.json({ configured: true, connected: true, sampleSize: rows.length,
-      totalReported: typeof payload.count === "number" ? payload.count : null,
-      fieldNames: [...keys].sort(), attributionPaths: [...fieldPaths].sort(),
-      message: "Somente nomes dos campos; nenhuma informação de lead é retornada." });
-  } catch (err) {
-    console.error("[Marketing] Datacrazy diagnostics:", err instanceof Error ? err.name : "unknown");
-    return res.status(502).json({ configured: true, connected: false, error: "Não foi possível consultar o Datacrazy." });
-  }
-});
-
+      instagramHint: profiles.length === 0 ? "Defina META_INSTAGRAM_ACCOUNT_ID no backend se o token não permitir descoberta automática." : null } };
+}
 export default router;

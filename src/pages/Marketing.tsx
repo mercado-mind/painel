@@ -1,8 +1,8 @@
 import { useState, Fragment } from "react";
 import { useParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, RefreshCw, Loader2 } from "lucide-react";
-import { apiGet } from "@/lib/api";
+import { apiPost, apiRequest } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import MarketingLeads from "@/components/marketing/MarketingLeads";
@@ -10,7 +10,7 @@ import MarketingAccountFunds from "@/components/marketing/MarketingAccountFunds"
 
 type Metric = { id: string; name: string; accountId: string; account: string; currency: string; status: string; spend: number; results: number; resultType: string | null; costPerResult: number | null; impressions: number; clicks: number; budget?: number | null; campaignId?: string; adsetId?: string };
 type Post = { id: string; caption: string; type: string; date: string; permalink: string; likes: number; comments: number };
-type Overview = { accounts: Metric[]; campaigns: Metric[]; adsets: Metric[]; ads: Metric[]; instagram: Array<{ id: string; username: string; posts: Post[] }>; errors: string[]; diagnostics: { adAccountsFound: number; instagramProfilesFound: number; instagramUsernames: string[]; instagramHint: string | null } };
+type Overview = { needsSync?: boolean; fetchedAt?: string; accounts: Metric[]; campaigns: Metric[]; adsets: Metric[]; ads: Metric[]; instagram: Array<{ id: string; username: string; posts: Post[] }>; errors: string[]; diagnostics: { adAccountsFound: number; instagramProfilesFound: number; instagramUsernames: string[]; instagramHint: string | null } };
 const money = (v: number, cur = "BRL") => new Intl.NumberFormat("pt-BR", { style: "currency", currency: cur }).format(v);
 const int = (v: number) => new Intl.NumberFormat("pt-BR").format(v);
 const dateString = (date: Date) => date.toISOString().slice(0, 10);
@@ -25,6 +25,7 @@ export default function Marketing() {
 }
 
 function MarketingOverview() {
+  const queryClient = useQueryClient();
   const { view = "overview" } = useParams();
   const [period, setPeriod] = useState("30");
   const [since, setSince] = useState(dateString(new Date(Date.now() - 29 * 86400000)));
@@ -36,12 +37,14 @@ function MarketingOverview() {
   const validRange = !custom || (Boolean(appliedRange.since && appliedRange.until) && appliedRange.since <= appliedRange.until);
   const query = useQuery<Overview>({
     queryKey: ["marketing", "overview", view, period, custom ? appliedRange.since : "", custom ? appliedRange.until : ""],
-    queryFn: () => apiGet("/api/marketing/overview", { ...(custom ? appliedRange : { days: period }), view }) as Promise<Overview>,
+    queryFn: () => apiRequest(`/api/marketing/overview?${new URLSearchParams({ ...(custom ? appliedRange : { days: period }), view })}`, { noCache: true }) as Promise<Overview>,
     enabled: validRange,
     staleTime: 300_000,
     retry: false,
     refetchOnWindowFocus: false,
   });
+  const sync = useMutation({ mutationFn: () => apiPost("/api/marketing/overview/sync", { ...(custom ? appliedRange : { days: period }), view }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["marketing", "overview"] }) });
   const data = query.data;
   const filtered = (items: Metric[]) => activeOnly ? items.filter((item) => item.status === "ACTIVE") : items;
   const campaigns = filtered(data?.campaigns || []);
@@ -78,10 +81,13 @@ function MarketingOverview() {
         {custom && <><input type="date" aria-label="Data inicial" className="h-9 rounded-md border border-slate-200 bg-white px-2 text-sm" value={since} max={until} onChange={(e) => setSince(e.target.value)} />
           <input type="date" aria-label="Data final" className="h-9 rounded-md border border-slate-200 bg-white px-2 text-sm" value={until} min={since} max={dateString(new Date())} onChange={(e) => setUntil(e.target.value)} /><Button variant="outline" size="sm" disabled={!since || !until || since > until} onClick={() => setAppliedRange({ since, until })}>Aplicar período</Button></>}
         <Button variant="outline" size="sm" onClick={() => query.refetch()} disabled={query.isFetching || !validRange}><RefreshCw className="mr-2 h-4 w-4" />Atualizar</Button>
+        <Button size="sm" onClick={() => sync.mutate()} disabled={sync.isPending || !validRange}>{sync.isPending ? "Sincronizando..." : "Sincronizar APIs"}</Button>
       </div>
     </div>
     {query.isLoading && <div className="flex min-h-[250px] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-blue-600" /></div>}
     {query.isError && <Card className="border-amber-200 bg-amber-50"><CardContent className="p-5 text-sm text-amber-800">{(query.error as Error).message}</CardContent></Card>}
+    {sync.isError && <p role="alert" className="text-sm text-amber-800">{sync.error.message}</p>}
+    {data?.needsSync && <p className="rounded-lg bg-blue-50 p-4 text-sm text-blue-900">Não há uma consulta salva para este período. Use Sincronizar APIs para importar os dados para o banco de desenvolvimento.</p>}
     {custom && !validRange && <p className="text-sm text-red-600">Selecione um intervalo de datas válido.</p>}
     {data && <div className="space-y-5">
       {data.errors.length > 0 && <Card className="border-amber-200 bg-amber-50"><CardContent className="space-y-1 p-4 text-sm text-amber-800">{data.errors.map((warning, index) => <p key={index}>{warning}</p>)}</CardContent></Card>}
