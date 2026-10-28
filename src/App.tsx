@@ -29,6 +29,7 @@ const OperationalManagement = lazy(() => import("./pages/OperationalManagement")
 const Contracts = lazy(() => import("./pages/Contracts"));
 const Finance = lazy(() => import("./pages/Finance"));
 const Marketing = lazy(() => import("./pages/Marketing"));
+const Comercial = lazy(() => import("./pages/Comercial"));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const ClientePricing = lazy(() => import("./pages/ClientePricing"));
 const ClienteOverview = lazy(() => import("./pages/ClienteOverview"));
@@ -95,6 +96,8 @@ const App = () => (
                 <Route path="/admin-logs" element={<ProtectedRoute allowedRoles={["admin"]}><AdminLogs /></ProtectedRoute>} />
                 <Route path="/gestao-operacional/dashboard" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><OperationalManagement /></ProtectedRoute>} />
                 <Route path="/marketing/:view" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><Marketing /></ProtectedRoute>} />
+                <Route path="/comercial/:view" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><Comercial /></ProtectedRoute>} />
+                <Route path="/comercial" element={<Navigate to="/comercial/visao-geral" replace />} />
                 <Route path="/financeiro/:view" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><Finance /></ProtectedRoute>} />
                 <Route path="/juridico/:view" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><Contracts /></ProtectedRoute>} />
                 <Route path="/gestao-operacional/financeiro" element={<Navigate to="/financeiro/dre" replace />} />

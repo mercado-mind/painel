@@ -1,6 +1,8 @@
 import dotenv from "dotenv";
 import { Worker } from "bullmq";
 import { redis, redisConnection } from "./config/redis";
+import { COMERCIAL_SYNC_QUEUE, registerComercialSchedule } from "./queues/comercialQueue";
+import { runComercialSync } from "./services/comercialSync";
 import { getClientQueue, getPerformanceBatchQueue, getPricingQueue, getPricingImportQueue } from "./queues/robotQueue";
 import { MLRobotService } from "./services/mlRobotService";
 import { MLPriceService } from "./services/mlPriceService";
@@ -280,6 +282,17 @@ async function runWorker() {
             }
         });
         console.log("[WORKER] Fila persistente de PROMOTION_TRANSFER ativa.");
+
+        // Comercial: sincroniza o DataCrazy (só leitura) de hora em hora. Só roda no banco de desenvolvimento
+        // (runComercialSync recusa outro banco). Desligue com COMERCIAL_SYNC_ENABLED=false.
+        if (process.env.COMERCIAL_SYNC_ENABLED !== "false") {
+            manageWorker(new Worker(COMERCIAL_SYNC_QUEUE, async () => {
+                const result = await runComercialSync("cron");
+                console.log("[COMERCIAL-SYNC]", JSON.stringify({ ok: result.ok, skipped: (result as any).skipped || null, errors: (result as any).errors || [] }));
+            }, { connection: redisConnection, concurrency: 1 }));
+            registerComercialSchedule().then(() => console.log("[WORKER] Agenda do Comercial registrada (de hora em hora, minuto 7)."))
+                .catch((error: any) => console.error("[WORKER] Falha ao registrar a agenda do Comercial:", error.message));
+        }
     }
 
     if (workerType === "pricing" || workerType === "all") {

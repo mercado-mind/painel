@@ -14,6 +14,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Megaphone,
+  Handshake,
   LifeBuoy,
   Bell,
   Terminal,
@@ -104,6 +105,21 @@ const allItems = [
       { title: "Leads", url: "/marketing/leads", value: "marketing_leads" },
     ],
   },
+  {
+    title: "Comercial",
+    url: "/comercial/visao-geral",
+    icon: Handshake,
+    value: "comercial",
+    roles: ["admin"],
+    children: [
+      { title: "Visão geral", url: "/comercial/visao-geral", value: "comercial_overview" },
+      { title: "Funil", url: "/comercial/funil", value: "comercial_funnel" },
+      { title: "Parados", url: "/comercial/parados", value: "comercial_stalled" },
+      { title: "Origem", url: "/comercial/origem", value: "comercial_origin" },
+      { title: "Atividade/SDR", url: "/comercial/atividade", value: "comercial_activity" },
+      { title: "Perdas", url: "/comercial/perdas", value: "comercial_losses" },
+    ],
+  },
 
   // White Label Aluno (O Gestor)
   { title: "Dashboard", url: "/white-label/dashboard", icon: LayoutDashboard, value: "wl_dashboard", roles: ["aluno_white_label"] },
@@ -158,6 +174,7 @@ export function AppSidebar() {
     operational_management: location.pathname.startsWith("/gestao-operacional"),
     finance: location.pathname.startsWith("/financeiro"),
     marketing: location.pathname.startsWith("/marketing"),
+    comercial: location.pathname.startsWith("/comercial"),
     legal: location.pathname.startsWith("/juridico"),
   }));
 
@@ -224,6 +241,7 @@ export function AppSidebar() {
     if (value === "operational_control") return location.pathname.startsWith("/controle-operacional");
     if (value === "operational_management") return location.pathname.startsWith("/gestao-operacional");
     if (value === "marketing") return location.pathname.startsWith("/marketing");
+    if (value === "comercial") return location.pathname.startsWith("/comercial");
     if (value === "finance") return location.pathname.startsWith("/financeiro");
     if (value === "legal") return location.pathname.startsWith("/juridico");
     return currentTab === value;

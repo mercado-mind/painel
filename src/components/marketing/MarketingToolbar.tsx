@@ -32,7 +32,7 @@ export function UpdatedAgo({ at }: { at: string | null | undefined }) {
 }
 
 /** Botão "Atualizar" da aba: 1 vez por minuto (o servidor confere), com contagem regressiva. */
-export function RefreshButton({ tab, range, availableIn }: { tab: string; range?: RangeState; availableIn?: number }) {
+export function RefreshButton({ tab, range, availableIn, endpoint = "/api/marketing/refresh", queryKey = "marketing" }: { tab: string; range?: RangeState; availableIn?: number; endpoint?: string; queryKey?: string }) {
   const queryClient = useQueryClient();
   const [until, setUntil] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -44,9 +44,9 @@ export function RefreshButton({ tab, range, availableIn }: { tab: string; range?
   const refresh = async () => {
     setBusy(true); setError(null);
     try {
-      const result = await apiPost("/api/marketing/refresh", { tab, ...(range ? rangeParams(range) : {}) }) as { refreshAvailableIn?: number };
+      const result = await apiPost(endpoint, { tab, ...(range ? rangeParams(range) : {}) }) as { refreshAvailableIn?: number };
       setUntil(Date.now() + (result.refreshAvailableIn || 60) * 1000);
-      await queryClient.invalidateQueries({ queryKey: ["marketing"] });
+      await queryClient.invalidateQueries({ queryKey: [queryKey] });
     } catch (e: unknown) {
       const message = e instanceof Error ? e.message : "Não foi possível atualizar.";
       const seconds = Number(/(\d+)\s*s/.exec(message)?.[1]);

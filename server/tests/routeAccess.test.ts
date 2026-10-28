@@ -56,6 +56,7 @@ test("Financeiro, Jurídico e Marketing são seções próprias liberadas só po
     assert.equal(isAdminAllowedPath("/juridico/renovacoes"), true);
     assert.equal(isAdminAllowedPath("/financeiro"), false);
     assert.equal(isAdminAllowedPath("/marketing/overview"), true);
+    assert.equal(isAdminAllowedPath("/comercial/visao-geral"), true);
     assert.equal(isAdminAllowedPath("/marketing/ads"), true);
     assert.equal(isAdminAllowedPath("/marketing/instagram"), true);
     assert.equal(isAdminAllowedPath("/marketing"), false);

@@ -5,7 +5,7 @@
 
 /** Rotas que o admin pode abrir (as demais o Layout manda para /admin-dashboard). */
 export const ADMIN_ALLOWED_PATHS = ["/admin", "/admin-dashboard", "/admin-announcements", "/admin-logs", "/log", "/settings", "/estudio-pro"];
-export const ADMIN_ALLOWED_PREFIXES = ["/gestao-operacional/", "/financeiro/", "/juridico/", "/marketing/"];
+export const ADMIN_ALLOWED_PREFIXES = ["/gestao-operacional/", "/financeiro/", "/juridico/", "/marketing/", "/comercial/"];
 
 export function isAdminAllowedPath(path: string): boolean {
   return ADMIN_ALLOWED_PATHS.includes(path) || ADMIN_ALLOWED_PREFIXES.some((prefix) => path.startsWith(prefix));
