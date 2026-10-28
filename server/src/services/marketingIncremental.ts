@@ -156,11 +156,12 @@ export const marketingIncremental = {
     /** Garante métricas diárias da Meta no período (busca só os dias que faltam). */
     async ensureMeta(period: Period, force = false) {
         assertMarketingDevelopment();
+        // Na API (Vercel) só enfileira: as chaves ficam só no worker.
+        if (marketingQueueMode()) return queuedFill("meta", "meta_insights", period, force, await savedScopes("meta"));
         const token = process.env.INST_API_KEY_KAUE?.trim();
         if (!token) return { warnings: ["Meta Ads: INST_API_KEY_KAUE não configurada."], fetchedDays: 0 };
         const warnings: string[] = [];
         let fetchedDays = 0;
-        if (marketingQueueMode()) return queuedFill("meta", "meta_insights", period, force, await savedScopes("meta"));
         const accounts = await metaAccounts(token, force);
         for (const account of accounts.slice(0, 20)) {
             const accountId = String(account.id);
@@ -266,9 +267,9 @@ export const marketingIncremental = {
     /** Garante os leads do CRM no período (só os dias que faltam). */
     async ensureCrm(period: Period, force = false) {
         assertMarketingDevelopment();
+        if (marketingQueueMode()) return queuedFill("crm", "crm_leads", period, force, ["all"]);
         const key = process.env.DATACRAZY_API_KEY?.trim();
         if (!key) return { warnings: ["DataCrazy: DATACRAZY_API_KEY não configurada."], fetchedDays: 0 };
-        if (marketingQueueMode()) return queuedFill("crm", "crm_leads", period, force, ["all"]);
         const coverage = await readCoverage("crm_leads", "all", period.since, period.until);
         const ranges = missingRanges("crm_leads", period.since, period.until, coverage, Date.now(), force);
         if (!ranges.length) return { warnings: [], fetchedDays: 0 };
@@ -338,13 +339,13 @@ export const marketingIncremental = {
     /** Garante as publicações do Instagram no período. */
     async ensureInstagram(period: Period, force = false) {
         assertMarketingDevelopment();
-        const token = process.env.ACESS_TOKEN_INST?.trim();
-        if (!token) return { warnings: ["Instagram: ACESS_TOKEN_INST não configurado."], fetchedDays: 0, profiles: [] as Array<{ id: string; username: string }> };
         if (marketingQueueMode()) {
             const profiles = await savedInstagramProfiles();
             const r = await queuedFill("instagram", "instagram_media", period, force, profiles.map((p) => p.id));
             return { ...r, profiles };
         }
+        const token = process.env.ACESS_TOKEN_INST?.trim();
+        if (!token) return { warnings: ["Instagram: ACESS_TOKEN_INST não configurado."], fetchedDays: 0, profiles: [] as Array<{ id: string; username: string }> };
         const warnings: string[] = [];
         const profiles = await this.instagramProfiles(token);
         let fetchedDays = 0;

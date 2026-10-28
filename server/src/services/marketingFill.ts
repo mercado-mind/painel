@@ -14,8 +14,9 @@ export async function ensureFunds(force = false) {
   const saved = await marketingStore.snapshot(FUNDS_KEY);
   const stale = !saved || Date.now() - Date.parse(String(saved.fetchedAt)) > FUNDS_TTL_MS;
   const token = process.env.INST_API_KEY_KAUE?.trim();
-  if ((!stale && !force) || !token) return saved;
+  if (!stale && !force) return saved;
   if (marketingQueueMode()) { await enqueueMarketingFill({ kind: "funds", force }).catch(() => {}); return saved; }
+  if (!token) return saved;
   const run = await marketingStore.claim(FUNDS_KEY);
   if (!run) return saved;
   try {
@@ -48,12 +49,13 @@ export async function igAccount(period: Period, profiles: Array<{ id: string; us
     try {
       const saved = await marketingStore.snapshot(key);
       const fresh = saved && Date.now() - Date.parse(String(saved.fetchedAt)) < ttl;
-      if ((fresh && !force) || !token) { if (saved) out.push({ ...(saved.payload as object), username: profile.username }); continue; }
+      if (fresh && !force) { if (saved) out.push({ ...(saved.payload as object), username: profile.username }); continue; }
       if (marketingQueueMode()) {
         await enqueueMarketingFill({ kind: "igaccount", since: period.since, until: period.until, force }).catch(() => {});
         if (saved) out.push({ ...(saved.payload as object), username: profile.username });
         continue;
       }
+      if (!token) { if (saved) out.push({ ...(saved.payload as object), username: profile.username }); continue; }
       const run = await marketingStore.claim(key);
       if (!run) { if (saved) out.push({ ...(saved.payload as object), username: profile.username }); continue; }
       const stats = await instagramAccountStats(profile.id, token, period, followerHistory);
