@@ -183,7 +183,6 @@ export function activity(p: Period, leads: Lead[], businesses: Business[], messa
         responded: list.filter((x) => x.responded).length, notResponded: list.filter((x) => x.hasConversation && !x.responded).length,
         noConversation: list.filter((x) => !x.hasConversation).length, leads: list,
         messagesPerDay: [...perDay.values()].sort((a, b) => a.day.localeCompare(b.day)),
-        messagesPerDayAll: [...perDayAll.values()].sort((a, b) => a.day.localeCompare(b.day)),
         awaitingUs: list.filter((x) => x.state === "aguardando_nos").length, awaitingLead: list.filter((x) => x.state === "aguardando_lead").length,
     };
 }

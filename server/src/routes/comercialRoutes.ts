@@ -4,7 +4,8 @@ import { requireAdmin } from "../middlewares/requireAdmin";
 import { supabase } from "../config/supabase";
 import { parseMarketingPeriod, type Period } from "../services/marketingLeadsService";
 import { assertMarketingDevelopment } from "../services/marketingStore";
-import { lastComercialSync, runComercialSync } from "../services/comercialSync";
+import { DEFAULT_INTERNAL_PHONES, lastComercialSync, phoneKey } from "../services/comercialSync";
+import { getComercialSyncQueue } from "../queues/comercialQueue";
 import { DEFAULT_STALL_LIMITS, RESPONSE_TRACKING_SINCE, indexByLead, leadFacts, activity, funnelByOwner, losses, origin, overview, stalled } from "../services/comercialMetrics";
 
 /** Comercial (somente admin, somente leitura do CRM). */
@@ -34,13 +35,23 @@ async function readAll(table: string, columns: string, apply?: (q: any) => any) 
 const loadAll = async () => {
     assertMarketingDevelopment();
     const [leads, businesses, events, messages] = await Promise.all([
-        readAll("crm_leads", "id, name, created_at, campaign, ad, revenue"),
+        readAll("crm_leads", "id, name, created_at, campaign, ad, revenue, phone_key"),
         readAll("crm_businesses", "id, lead_id, lead_name, pipeline_name, stage_name, status, total, attendant_name, loss_reason, last_moved_at"),
         readAll("crm_stage_events", "business_id, lead_id, from_stage, to_stage, to_status, observed_at"),
         readAll("crm_messages", "lead_id, created_at, inbound, auto_site"),
     ]);
-    return { leads, businesses, events, messages };
+    // Só leads reais do CRM: tira conversas sem lead ligado (clientes, número errado) e números internos (Pedro, time).
+    const internal = await internalPhoneKeys();
+    const realLeads = leads.filter((l: any) => !l.phone_key || !internal.has(l.phone_key));
+    const ids = new Set(realLeads.map((l: any) => String(l.id)));
+    return { leads: realLeads, businesses, events, messages: messages.filter((m: any) => m.lead_id && ids.has(String(m.lead_id))) };
 };
+/** Números internos que não contam (lista no banco + variável COMERCIAL_INTERNAL_PHONES). */
+async function internalPhoneKeys(): Promise<Set<string>> {
+    const { data } = await supabase.from("crm_config").select("value").eq("key", "internal_phones").maybeSingle();
+    const list = [...(Array.isArray(data?.value) ? data!.value : []), ...(process.env.COMERCIAL_INTERNAL_PHONES || "").split(","), ...DEFAULT_INTERNAL_PHONES];
+    return new Set(list.map((p) => phoneKey(p)).filter((k): k is string => !!k));
+}
 async function stallLimits(): Promise<Record<string, number>> {
     const { data } = await supabase.from("crm_config").select("value").eq("key", "stall_limits").maybeSingle();
     return { ...DEFAULT_STALL_LIMITS, ...(data?.value || {}) };
@@ -126,15 +137,16 @@ router.put("/stall-limits", async (req, res) => {
         return res.json({ limits: { ...DEFAULT_STALL_LIMITS, ...clean } });
     } catch { return res.status(503).json({ error: "Não foi possível salvar os limites." }); }
 });
-/** "Atualizar": roda a sincronização agora (no máximo 1 por minuto, controlado no banco). */
+/** "Atualizar": só coloca um pedido na fila do worker do Railway (quem chama o DataCrazy é só o worker). Máx. 1 por minuto. */
 router.post("/refresh", async (_req, res) => {
     const wait = await refreshAvailableIn().catch(() => 0);
     if (wait > 0) return res.status(429).json({ error: `Atualização recente. Tente de novo em ${wait} s.`, refreshAvailableIn: wait });
     try {
-        const result = await runComercialSync("refresh");
-        if (!result.ok && "skipped" in result) return res.status(429).json({ error: result.skipped, refreshAvailableIn: 60 });
-        return res.json({ ok: result.ok, refreshAvailableIn: 60, errors: (result as any).errors || [] });
-    } catch { return res.status(503).json({ error: "Não foi possível atualizar agora. Os dados já salvos foram preservados." }); }
+        assertMarketingDevelopment();
+        // Um pedido por minuto (jobId do minuto): cliques repetidos não enfileiram de novo.
+        await getComercialSyncQueue().add("comercial-refresh", { trigger: "refresh" }, { jobId: `comercial-refresh-${Math.floor(Date.now() / 60_000)}`, removeOnComplete: 50, removeOnFail: 50 });
+        return res.status(202).json({ ok: true, queued: true, refreshAvailableIn: 60, message: "Atualização na fila. Os números novos aparecem em 1 a 3 minutos." });
+    } catch { return res.status(503).json({ error: "Não foi possível pedir a atualização agora. Os dados já salvos foram preservados." }); }
 });
 
 export default router;

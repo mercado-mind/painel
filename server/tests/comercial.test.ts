@@ -103,6 +103,21 @@ test("comercial: estado da conversa (última mensagem) e gráfico só com os lea
   const st = Object.fromEntries(a.leads.map((l) => [l.id, l.state]));
   assert.deepEqual(st, { a: "aguardando_lead", b: "aguardando_nos", c: "sem_conversa" });
   assert.deepEqual(a.messagesPerDay, [{ day: "2026-10-28", inbound: 1, outbound: 2 }]);
-  assert.deepEqual(a.messagesPerDayAll, [{ day: "2026-10-28", inbound: 2, outbound: 3 }]);
   assert.equal(a.awaitingUs, 1);
+});
+
+import { acquireDataCrazySlot, DATACRAZY_GLOBAL_PER_MINUTE } from "../src/services/datacrazyLimiter";
+
+test("datacrazy: contador global por minuto segura a chamada além do teto", async () => {
+  const store = new Map<string, number>();
+  const counter = { status: "ready", incr: async (k: string) => { store.set(k, (store.get(k) || 0) + 1); return store.get(k)!; }, expire: async () => 1 };
+  let t = 120_000; // início de um minuto
+  for (let i = 0; i < DATACRAZY_GLOBAL_PER_MINUTE; i++) await acquireDataCrazySlot(undefined, counter, () => t);
+  const ac = new AbortController();
+  const blocked = acquireDataCrazySlot(ac.signal, counter, () => t);
+  setTimeout(() => ac.abort(new Error("aguardando o próximo minuto")), 20);
+  await assert.rejects(blocked, /próximo minuto/);
+  assert.equal(store.get("datacrazy:rate:2"), DATACRAZY_GLOBAL_PER_MINUTE + 1);
+  t = 180_000;
+  await acquireDataCrazySlot(undefined, counter, () => t); // minuto novo: libera
 });

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { acquireDataCrazySlot } from "./datacrazyLimiter";
 import { setTimeout as delay } from "node:timers/promises";
 import { normalizeRevenue, REVENUE_BUCKETS, type RevenueBucket } from "./marketingCoverage";
 
@@ -269,7 +270,7 @@ export function createMarketingCache<T>(ttlMs = 60000, maxEntries = 8) {
 }
 export const credentialKey = (key: string) => createHash("sha256").update(key).digest("hex");
 
-// A single queue per process keeps this route below the documented 60 requests/minute.
+// Ritmo local por processo + contador global no Redis (datacrazyLimiter) para todos os processos juntos.
 let crmQueue = Promise.resolve();
 let nextCrmRequest = 0;
 export function paceCrmRequest(signal?: AbortSignal) {
@@ -278,6 +279,7 @@ export function paceCrmRequest(signal?: AbortSignal) {
     if (wait) await delay(wait, undefined, { signal });
     signal?.throwIfAborted();
     nextCrmRequest = Date.now() + 1100;
+    await acquireDataCrazySlot(signal); // contador global (Vercel + Railway) no Redis
   });
   crmQueue = next.catch(() => {});
   return next;

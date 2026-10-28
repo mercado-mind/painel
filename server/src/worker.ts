@@ -286,8 +286,8 @@ async function runWorker() {
         // Comercial: sincroniza o DataCrazy (só leitura) de hora em hora. Só roda no banco de desenvolvimento
         // (runComercialSync recusa outro banco). Desligue com COMERCIAL_SYNC_ENABLED=false.
         if (process.env.COMERCIAL_SYNC_ENABLED !== "false") {
-            manageWorker(new Worker(COMERCIAL_SYNC_QUEUE, async () => {
-                const result = await runComercialSync("cron");
+            manageWorker(new Worker(COMERCIAL_SYNC_QUEUE, async (job: any) => {
+                const result = await runComercialSync(job?.data?.trigger === "refresh" ? "refresh" : "cron");
                 console.log("[COMERCIAL-SYNC]", JSON.stringify({ ok: result.ok, skipped: (result as any).skipped || null, errors: (result as any).errors || [] }));
             }, { connection: redisConnection, concurrency: 1 }));
             registerComercialSchedule().then(() => console.log("[WORKER] Agenda do Comercial registrada (de hora em hora, minuto 7)."))

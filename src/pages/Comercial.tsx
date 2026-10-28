@@ -54,7 +54,7 @@ function useComercial<T>(path: string, params: Record<string, string> = {}) {
   return useQuery<T & Base>({
     queryKey: ["comercial", path, params],
     queryFn: () => apiRequest(`/api/comercial/${path}?${new URLSearchParams(params)}`, { noCache: true }) as Promise<T & Base>,
-    staleTime: 60_000, retry: false, refetchOnWindowFocus: false,
+    staleTime: 60_000, refetchInterval: 60_000, retry: false, refetchOnWindowFocus: false,
   });
 }
 
@@ -206,12 +206,11 @@ function OriginView({ params, onMeta }: ViewProps) {
 function ActivityView({ params, onMeta }: ViewProps) {
   type Row = { id: string; name: string | null; createdAt: string; owner: string; responded: boolean; hasConversation: boolean; speedMinutes: number | null; inbound: number; outbound: number; state: State; waitingSince: string | null; lastDirection: "lead" | "nos" | null };
   const q = useComercial<{ speedMedian: number | null; under5min: number | null; responded: number; notResponded: number; noConversation: number; awaitingUs: number; awaitingLead: number;
-    messagesPerDay: Array<{ day: string; inbound: number; outbound: number }>; messagesPerDayAll: Array<{ day: string; inbound: number; outbound: number }>; leads: Row[] }>("activity", params);
+    messagesPerDay: Array<{ day: string; inbound: number; outbound: number }>; leads: Row[] }>("activity", params);
   useMeta(q, onMeta);
   const [search, setSearch] = useSearchParams();
   const filter = search.get("filtro") || "todos";
   const setFilter = (f: string) => { const next = new URLSearchParams(search); if (f === "todos") next.delete("filtro"); else next.set("filtro", f); setSearch(next, { replace: true }); };
-  const [scope, setScope] = useState<"periodo" | "todas">("periodo");
   const [openLead, setOpenLead] = useState<string | null>(null);
   if (q.isLoading) return <Loading />;
   if (!q.data) return <ErrorBox error={q.error} />;
@@ -227,7 +226,7 @@ function ActivityView({ params, onMeta }: ViewProps) {
   ];
   const active = FILTERS.find((f) => f[0] === filter) || FILTERS[0];
   const rows = d.leads.filter(active[2]);
-  const series = scope === "todas" ? d.messagesPerDayAll : d.messagesPerDay;
+  const series = d.messagesPerDay;
   return <div className="space-y-5">
     <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(160px,1fr))]">
       <Kpi help="com.speed" title="Speed to lead" value={duration(d.speedMedian)} sub={`Mediana · ${pctTxt(d.under5min)} em até 5 min`} />
@@ -237,7 +236,7 @@ function ActivityView({ params, onMeta }: ViewProps) {
       <Kpi help="com.awaitingUs" title="Aguardando nós" value={int(d.awaitingUs)} tone={d.awaitingUs ? "text-red-600" : undefined} sub="Lead falou por último" />
     </div>
     <Card className="min-w-0 border-slate-200 shadow-sm"><CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0 pb-1"><CardTitle className="flex items-center gap-1 text-sm">Mensagens por dia (WhatsApp Coex)<HelpButton title="Mensagens por dia (WhatsApp Coex)" help={HELP["com.messages"]} /></CardTitle>
-        <div role="group" aria-label="Quais conversas" className="inline-flex rounded-md border border-slate-200 bg-white p-0.5">{([["periodo", "Leads do período"], ["todas", "Todas as conversas"]] as const).map(([v, t]) => <button key={v} type="button" onClick={() => setScope(v)} className={cn("h-7 rounded px-2.5 text-xs", scope === v ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100")}>{t}</button>)}</div></CardHeader>
+        <span className="text-xs text-slate-500">Só conversas com os leads do período</span></CardHeader>
       <CardContent className="h-56">{series.length ? <ResponsiveContainer width="100%" height="100%"><BarChart data={series.map((x) => ({ ...x, name: short(x.day) }))} margin={{ top: 5, right: 5, left: 0, bottom: 0 }}>
         <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" /><XAxis dataKey="name" tick={tick} minTickGap={16} /><YAxis tick={tick} width={30} allowDecimals={false} /><Tooltip /><Legend wrapperStyle={{ fontSize: 12 }} />
         <Bar dataKey="outbound" name="Enviadas por nós" fill={C.outbound} radius={[3, 3, 0, 0]} /><Bar dataKey="inbound" name="Recebidas" fill={C.inbound} radius={[3, 3, 0, 0]} />

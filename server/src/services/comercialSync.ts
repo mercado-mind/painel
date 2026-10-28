@@ -192,6 +192,9 @@ async function syncBusinesses(key: string) {
     return { businesses: fresh.length, events: events.length, leadsBackfilled: extra.length };
 }
 
+/** Números internos (não são leads): Pedro. Mais números via crm_config "internal_phones" ou COMERCIAL_INTERNAL_PHONES. */
+export const DEFAULT_INTERNAL_PHONES = ["5516992253558"];
+
 export const COEX_SINCE = "2026-10-27T00:00:00.000Z"; // backfill: desde o início do Coex
 
 /** Conversas Coex com mensagem nova desde a última rodada, e as mensagens novas delas. */
@@ -215,7 +218,9 @@ async function syncConversations(key: string, diag: Row) {
     }
     const coex = all.filter((c) => !c.instanceId && !c.instance?.id ? true : String(c.instanceId ?? c.instance?.id) === COEX_INSTANCE_ID);
     diag.conversationsListed = all.length; diag.conversationsCoex = coex.length;
-    const changed = coex.filter((c) => String(c.lastMessageDate || "") > watermark || !hasMsgs.has(String(c.id)));
+    const internal = new Set([...DEFAULT_INTERNAL_PHONES, ...(process.env.COMERCIAL_INTERNAL_PHONES || "").split(","), ...(((await supabase.from("crm_config").select("value").eq("key", "internal_phones").maybeSingle()).data?.value as string[]) || [])]
+        .map((p) => phoneKey(p)).filter(Boolean));
+    const changed = coex.filter((c) => !internal.has(phoneKey(c.contactPhone ?? c.contactId ?? c.contact?.phone ?? c.contact?.contactId ?? c.contact?.id) || "")).filter((c) => String(c.lastMessageDate || "") > watermark || !hasMsgs.has(String(c.id)));
     let newest = watermark, messages = 0, linked = 0;
     for (const c of changed) {
         const id = String(c.id);
@@ -267,7 +272,7 @@ export async function runComercialSync(trigger: "cron" | "refresh") {
     const errors: string[] = [];
     const diag: Row = {};
     // No botão Atualizar (função do Vercel) a rodada tem até ~4 min; o que faltar segue na próxima. No worker, sem pressa.
-    deadline = Date.now() + (trigger === "refresh" ? 240_000 : 45 * 60_000);
+    deadline = Date.now() + 45 * 60_000; // roda só no worker do Railway (sem limite de tempo do Vercel)
     for (const [name, step] of [["leads", syncLeads], ["businesses", syncBusinesses], ["conversations", (k: string) => syncConversations(k, diag)]] as const) {
         try { result[name] = await step(key); } catch (e: any) { errors.push(`${name}: ${e?.message || "falha"}`); }
     }
