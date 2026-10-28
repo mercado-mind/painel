@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { attributeCrmLeads, calculateCpl, createMarketingCache, crmUrl, fetchCrmLeads, normalizeCrmLead, paceCrmRequest, parseMarketingPeriod, UTM_FIELDS, listMarketingLeads } from "../src/services/marketingLeadsService";
+import { attributeCrmLeads, calculateCpl, createMarketingCache, crmUrl, fetchCrmLeads, normalizeCrmLead, paceCrmRequest, parseMarketingPeriod, UTM_FIELDS, listMarketingLeads, leadCommercialProfile } from "../src/services/marketingLeadsService";
+import { normalizeMetaFunds, fetchMetaAccountFunds } from "../src/services/marketingFundsService";
+import { brasiliaDateTime } from "../../src/lib/marketingLeadDisplay";
 import { createMarketingGraphClient } from "../src/services/marketingGraphService";
 import type { CrmSnapshot, MetaSnapshot } from "../src/services/marketingLeadsService";
 import { fetchMetaAttribution } from "../src/services/marketingMetaAttributionService";
@@ -229,4 +231,71 @@ test("Meta error 17 stops further requests for that token until cooldown expires
   now += 301000;
   await client("act_1/insights", "test-key");
   assert.equal(calls, 2);
+});
+
+test("campaign/ad filters are exact, intersect, and charts count every matching page", () => {
+  const rows = Array.from({ length: 30 }, (_, i) => raw(`lead-${i}`, {
+    "Faturamento mensal": i < 20 ? "Até R$ 10 mil" : "R$ 10 a 50 mil",
+    "Já vende em marketplace?": i < 18 ? "Sim" : "Não",
+  }));
+  rows.push(raw("different", { utm_campaign: "999", utm_content: "888", "Faturamento mensal": "Acima de R$ 50 mil" }));
+  const crm = snapshot(rows);
+  const result = listMarketingLeads(crm, meta(), 0, "", "all", campaignId, adId);
+  assert.equal(result.total, 30);
+  assert.equal(result.leads.length, 25);
+  assert.equal(result.charts.total, 30);
+  assert.deepEqual(result.charts.revenue, [{ name: "Até R$ 10 mil", value: 20 }, { name: "R$ 10 a 50 mil", value: 10 }]);
+  assert.deepEqual(result.charts.marketplace, [{ name: "Sim", value: 18 }, { name: "Não", value: 12 }]);
+  assert.equal(listMarketingLeads(crm, meta(), 1, "", "all", campaignId, adId).charts.total, 30);
+  assert.equal(listMarketingLeads(crm, meta(), 0, "", "all", campaignId, "888").total, 0);
+  assert.equal(listMarketingLeads(crm, meta(), 0, "", "all", `${campaignId}0`).total, 0);
+  assert.equal(result.filters.campaigns.length, 2);
+  assert.deepEqual(result.filters.ads.map((item) => item.id), [adId]);
+  assert.equal(result.filteredMetrics.spend, 100);
+  assert.equal(result.filteredMetrics.crmCpl, 100 / 30);
+  assert.equal(listMarketingLeads(crm, meta(), 0, "Contato", "all", campaignId).filteredMetrics.crmCpl, null);
+});
+
+test("unanswered commercial fields stay unknown and marketplace goals are not current sales", () => {
+  const lead = normalizeCrmLead(raw())!;
+  lead.commercial = [{ label: "Qual seu objetivo no marketplace?", value: "Quero vender" }, { label: "Quer vender no marketplace?", value: "Sim" }];
+  assert.deepEqual(leadCommercialProfile(lead), { revenue: "Não informado", marketplace: "Não informado" });
+  lead.commercial.push({ label: "Você já vende no Mercado Livre?", value: "Ainda não" });
+  assert.equal(leadCommercialProfile(lead).marketplace, "Não");
+  lead.commercial[2].value = "Sim, no Mercado Livre";
+  assert.equal(leadCommercialProfile(lead).marketplace, "Sim");
+  const report = listMarketingLeads({ ...snapshot(), leads: [lead], complete: false }, meta(), 0);
+  assert.equal(report.charts.complete, false);
+  assert.equal(report.charts.revenue[0].name, "Não informado");
+  assert.equal(report.filteredMetrics.crmCpl, null);
+});
+
+test("lead arrival is formatted in Brasilia even across a UTC date boundary", () => {
+  assert.match(brasiliaDateTime("2026-10-28T01:15:00.000Z"), /27\/10\/2026.*22:15/);
+});
+
+test("Meta billing balance is never presented as cash or prepaid funds", () => {
+  const prepaid = normalizeMetaFunds({ id: "act_1", currency: "BRL", is_prepay_account: true, balance: "50000", amount_spent: "30000", spend_cap: "100000" });
+  assert.equal(prepaid.availableFunds, null);
+  assert.equal(prepaid.amountDue, null);
+  assert.equal(prepaid.remainingLimit, 700);
+  const postpaid = normalizeMetaFunds({ currency: "BRL", is_prepay_account: false, balance: "12345", spend_cap: "0" });
+  assert.equal(postpaid.amountDue, 123.45);
+  assert.equal(postpaid.availableFunds, null);
+  assert.equal(postpaid.remainingLimit, null);
+  const missing = normalizeMetaFunds({ balance: "10000" });
+  assert.equal(missing.amountDue, null);
+  assert.equal(missing.spendCap, null);
+  assert.equal(normalizeMetaFunds({ currency: "BRL", is_prepay_account: false, balance: "invalid" }).amountDue, null);
+});
+
+test("financial query returns only minimized account amounts and safe provider errors", async () => {
+  const result = await fetchMetaAccountFunds("fake-secret", undefined, async (path) => path === "me/adaccounts" ? { data: [{ id: "act_1" }] } :
+    { id: "act_1", name: "Conta teste", currency: "BRL", is_prepay_account: false, balance: "5000", funding_source_details: { display_string: "sensitive-card-data" } });
+  assert.equal(result.accounts[0].amountDue, 50);
+  assert.equal(result.complete, true);
+  assert.equal(JSON.stringify(result).includes("sensitive-card-data"), false);
+  const failed = await fetchMetaAccountFunds("fake-secret", undefined, async () => { throw new Error("fake-secret"); });
+  assert.equal(failed.complete, false);
+  assert.equal(JSON.stringify(failed).includes("fake-secret"), false);
 });

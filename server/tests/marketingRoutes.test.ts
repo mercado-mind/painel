@@ -43,6 +43,7 @@ test("marketing HTTP endpoints enforce admin, attribute CRM leads and preserve M
     if (url.pathname.endsWith("/campaigns")) return json({ data: [{ id: campaignId, name: "Campanha teste", status: "ACTIVE" }] });
     if (url.pathname.endsWith("/adsets")) return json({ data: [{ id: setId, campaign_id: campaignId, status: "ACTIVE" }] });
     if (url.pathname.endsWith("/ads")) return json({ data: [{ id: adId, campaign_id: campaignId, adset_id: setId, status: "ACTIVE" }] });
+    if (url.pathname.endsWith("/act_1")) return json({ id: "act_1", name: "Conta teste", currency: "BRL", is_prepay_account: false, balance: "25000", amount_spent: "30000", spend_cap: "100000" });
     return json({ data: [{ campaign_id: campaignId, adset_id: setId, ad_id: adId, spend: "150", actions: [{ action_type: "lead", value: "5" }] }] });
   }) as typeof fetch;
   const app = express(); app.use("/api/marketing", router);
@@ -52,13 +53,16 @@ test("marketing HTTP endpoints enforce admin, attribute CRM leads and preserve M
   const get = (path: string, role?: string) => originalFetch(`http://127.0.0.1:${address.port}/api/marketing${path}`, { headers: role ? { Authorization: `Bearer ${role}` } : {} });
   try {
     assert.equal((await get("/leads")).status, 401);
+    assert.equal((await get("/account-funds")).status, 401);
     for (const role of ["cliente", "funcionario", "aluno_white_label", "inactive-admin"]) {
       assert.equal((await get("/leads", role)).status, 403);
       assert.equal((await get(`/leads?adId=${adId}`, role)).status, 403);
+      assert.equal((await get("/account-funds", role)).status, 403);
     }
     assert.equal(providerCalls, 0);
     assert.equal((await get("/leads?since=2026-02-30&until=2026-03-01", "admin")).status, 400);
     assert.equal((await get("/leads?adId=invalid", "admin")).status, 400);
+    assert.equal((await get("/leads?campaignId=invalid&list=true", "admin")).status, 400);
     assert.equal((await get("/leads?page=-1", "admin")).status, 400);
     const response = await get("/leads?since=2026-10-01&until=2026-10-27", "admin");
     assert.equal(response.status, 200);
@@ -76,6 +80,12 @@ test("marketing HTTP endpoints enforce admin, attribute CRM leads and preserve M
     assert.equal(list.total, 1);
     assert.equal(JSON.stringify(list.leads).includes("Lead sem UTM"), false);
     assert.equal("campaigns" in list, false);
+    const filtered = await (await get(`/leads?since=2026-10-01&until=2026-10-27&list=true&campaignId=${campaignId}&adId=${adId}`, "admin")).json() as any;
+    assert.equal(filtered.total, 1);
+    assert.equal(filtered.charts.total, 1);
+    assert.equal(filtered.leads[0].origin.campaign, "Campanha teste");
+    const noMatch = await (await get(`/leads?since=2026-10-01&until=2026-10-27&list=true&campaignId=999`, "admin")).json() as any;
+    assert.equal(noMatch.total, 0);
     const details = await (await get(`/leads?since=2026-10-01&until=2026-10-27&adId=${adId}`, "admin")).json() as any;
     assert.equal(details.leads[0].name, "Contato teste");
     assert.equal(details.hasMore, false);
@@ -94,6 +104,11 @@ test("marketing HTTP endpoints enforce admin, attribute CRM leads and preserve M
     assert.equal(providerCalls, callsBeforeInstagram, "Instagram must not request Ads data");
     await get("/overview?days=7", "admin");
     assert.equal(providerCalls, callsBeforeInstagram, "reopening the same period must reuse cached Meta requests");
+    const funds = await (await get("/account-funds", "admin")).json() as any;
+    assert.equal(funds.accounts[0].amountDue, 250);
+    assert.equal(funds.accounts[0].remainingLimit, 700);
+    assert.equal(funds.accounts[0].availableFunds, null);
+    assert.equal(JSON.stringify(funds).includes("test-secret"), false);
     delete process.env.DATACRAZY_API_KEY;
     assert.equal((await get("/leads", "admin")).status, 503);
   } finally {

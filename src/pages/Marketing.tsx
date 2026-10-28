@@ -6,6 +6,7 @@ import { apiGet } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import MarketingLeads from "@/components/marketing/MarketingLeads";
+import MarketingAccountFunds from "@/components/marketing/MarketingAccountFunds";
 
 type Metric = { id: string; name: string; accountId: string; account: string; currency: string; status: string; spend: number; results: number; resultType: string | null; costPerResult: number | null; impressions: number; clicks: number; budget?: number | null; campaignId?: string; adsetId?: string };
 type Post = { id: string; caption: string; type: string; date: string; permalink: string; likes: number; comments: number };
@@ -115,5 +116,6 @@ function MarketingOverview() {
         </tbody></table>{posts.length === 0 && <p className="py-6 text-center text-sm text-slate-500">Nenhuma publicação encontrada no período.</p>}
       </CardContent></Card>}
     </div>}
+    {(view === "overview" || view === "ads") && <MarketingAccountFunds />}
   </div>;
 }

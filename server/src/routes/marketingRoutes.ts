@@ -4,6 +4,7 @@ import { requireAdmin } from "../middlewares/requireAdmin";
 import { attributeCrmLeads, createMarketingCache, credentialKey, fetchCrmLeads, paceCrmRequest, parseMarketingPeriod, listMarketingLeads } from "../services/marketingLeadsService";
 import { fetchMetaAttribution } from "../services/marketingMetaAttributionService";
 import { marketingGraph, MarketingMetaError } from "../services/marketingGraphService";
+import { fetchMetaAccountFunds } from "../services/marketingFundsService";
 
 const router = Router();
 router.use(authenticateUser);
@@ -11,6 +12,16 @@ router.use((req, res, next) => requireAdmin(req as AuthenticatedRequest, res, ne
 
 const crmCache = createMarketingCache<Awaited<ReturnType<typeof fetchCrmLeads>>>();
 const metaCache = createMarketingCache<Awaited<ReturnType<typeof fetchMetaAttribution>>>(300000);
+const fundsCache = createMarketingCache<Awaited<ReturnType<typeof fetchMetaAccountFunds>>>(300000);
+
+router.get("/account-funds", async (_req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
+  const token = process.env.INST_API_KEY_KAUE?.trim();
+  if (!token) return res.status(503).json({ error: "Integração Meta Ads não configurada no backend." });
+  const account = process.env.META_AD_ACCOUNT_ID?.trim();
+  try { return res.json(await fundsCache(`${credentialKey(token)}:${account || ""}`, () => fetchMetaAccountFunds(token, account))); }
+  catch { return res.status(503).json({ error: "Não foi possível consultar os valores da Meta agora." }); }
+});
 
 // All CRM endpoints inherit authenticateUser + requireAdmin above.
 router.get("/leads", async (req, res) => {
@@ -21,8 +32,10 @@ router.get("/leads", async (req, res) => {
   const key = process.env.DATACRAZY_API_KEY?.trim();
   if (!key) return res.status(503).json({ error: "Integração Datacrazy não configurada no backend." });
   const adId = req.query.adId;
+  const campaignId = req.query.campaignId;
   const page = Number(req.query.page ?? 0);
   if (adId !== undefined && (typeof adId !== "string" || !/^\d{1,40}$/.test(adId))) return res.status(400).json({ error: "Identificador de anúncio inválido." });
+  if (campaignId !== undefined && (typeof campaignId !== "string" || !/^\d{1,40}$/.test(campaignId))) return res.status(400).json({ error: "Identificador de campanha inválido." });
   if (!Number.isInteger(page) || page < 0 || page > 10000) return res.status(400).json({ error: "Página inválida." });
   const search = typeof req.query.search === "string" ? req.query.search.slice(0, 120) : "";
   const source = req.query.source ?? "all";
@@ -30,7 +43,7 @@ router.get("/leads", async (req, res) => {
   const range = `${period.since}:${period.until}`;
   try {
     const getCrm = () => crmCache(`${credentialKey(key)}:${range}`, () => fetchCrmLeads(period, key, { beforeRequest: paceCrmRequest }));
-    if (typeof adId === "string") {
+    if (typeof adId === "string" && req.query.list !== "true") {
       const crm = await getCrm();
       const matching = crm.leads.filter((lead) => lead.utms.utm_content === adId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
       const pageSize = 25;
@@ -45,7 +58,7 @@ router.get("/leads", async (req, res) => {
       Promise.resolve({ campaigns: [], adsets: [], ads: [], accounts: [], complete: false, warnings: ["Integração Meta Ads não configurada no backend."] })]);
     const report = attributeCrmLeads(crm, meta);
     if (req.query.list === "true") {
-      return res.json({ ...period, ...listMarketingLeads(crm, meta, page, search, String(source)), summary: report.summary,
+      return res.json({ ...period, ...listMarketingLeads(crm, meta, page, search, String(source), typeof campaignId === "string" ? campaignId : "", typeof adId === "string" ? adId : ""), summary: report.summary,
         complete: report.complete, crmComplete: crm.complete, metaComplete: meta.complete, warnings: report.warnings, fetchedAt: crm.fetchedAt });
     }
     return res.json({ ...period, ...report });

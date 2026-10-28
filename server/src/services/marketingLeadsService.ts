@@ -83,20 +83,51 @@ export function normalizeCrmLead(row: Row): CommercialLead | null {
     commercial: commercial.slice(0, 20) };
 }
 
-export function listMarketingLeads(crm: CrmSnapshot, meta: MetaSnapshot, page: number, search = "", source = "all") {
+export function leadCommercialProfile(lead: CommercialLead) {
+  const revenue = lead.commercial.find((field) => /faturamento|quanto.*fatura|receita.*mensal/.test(fold(field.label)))?.value || "Não informado";
+  // Do not mistake marketplace goals ("quer vender?") for current sales activity.
+  const field = lead.commercial.find((item) => {
+    const label = fold(item.label);
+    return /marketplace|mercado livre|shopee|amazon/.test(label) && /vende|vendendo|vendas|atua/.test(label) &&
+      !/quer|deseja|pretende|objetivo|gostaria/.test(label);
+  });
+  const answer = field ? fold(field.value).trim() : "";
+  const marketplace = !answer ? "Não informado" : /^(nao|nunca|ainda nao|nao vendo|nao vende)\b/.test(answer) ? "Não" :
+    /^(sim|ja vendo|ja vende|vendo|vende)\b/.test(answer) || /^(mercado livre|shopee|amazon|magalu)(\b|,)/.test(answer) ? "Sim" : "Não informado";
+  return { revenue, marketplace };
+}
+
+export function listMarketingLeads(crm: CrmSnapshot, meta: MetaSnapshot, page: number, search = "", source = "all", campaignId = "", adId = "") {
   const campaigns = new Map(meta.campaigns.map((item) => [item.id, item.name]));
   const adsets = new Map(meta.adsets.map((item) => [item.id, item.name]));
   const ads = new Map(meta.ads.map((item) => [item.id, item.name]));
   const query = fold(search.trim());
-  const rows = crm.leads.filter((lead) => Object.values(lead.utms).some(Boolean)).map((lead) => ({ ...lead, origin: {
+  const candidates = crm.leads.filter((lead) => Object.values(lead.utms).some(Boolean)).map((lead) => ({ ...lead, profile: leadCommercialProfile(lead), origin: {
     campaign: lead.utms.utm_campaign ? campaigns.get(lead.utms.utm_campaign) || null : null,
     adset: lead.utms.utm_term ? adsets.get(lead.utms.utm_term) || null : null,
     ad: lead.utms.utm_content ? ads.get(lead.utms.utm_content) || null : null,
-  } })).filter((lead) => (source === "all" || (source === "matched" ? Boolean(lead.origin.ad) : !lead.origin.ad)) &&
+  } }));
+  const optionsFor = (key: "utm_campaign" | "utm_content", names: Map<string, string>, rows = candidates) =>
+    [...new Set(rows.map((lead) => lead.utms[key]).filter((id): id is string => Boolean(id)))].map((id) => ({ id, name: names.get(id) || id })).sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+  const filters = { campaigns: optionsFor("utm_campaign", campaigns), ads: optionsFor("utm_content", ads, campaignId ? candidates.filter((lead) => lead.utms.utm_campaign === campaignId) : candidates) };
+  const rows = candidates.filter((lead) => (!campaignId || lead.utms.utm_campaign === campaignId) && (!adId || lead.utms.utm_content === adId) &&
+    (source === "all" || (source === "matched" ? Boolean(lead.origin.ad) : !lead.origin.ad)) &&
     (!query || fold([lead.name, lead.source, ...lead.tags, ...Object.values(lead.origin), ...lead.commercial.map((field) => field.value)].filter(Boolean).join(" ")).includes(query)))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
   const pageSize = 25;
-  return { leads: rows.slice(page * pageSize, (page + 1) * pageSize), page, pageSize, total: rows.length, hasMore: (page + 1) * pageSize < rows.length };
+  const distribution = (key: "revenue" | "marketplace") => {
+    const counts = new Map<string, number>();
+    for (const lead of rows) counts.set(lead.profile[key], (counts.get(lead.profile[key]) || 0) + 1);
+    return [...counts].map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value || a.name.localeCompare(b.name));
+  };
+  // The filtered metric denominator must match the filtered investment level.
+  const scoped = adId ? meta.ads.find((item) => item.id === adId) : campaignId ? meta.campaigns.find((item) => item.id === campaignId) : null;
+  const complete = crm.complete && meta.complete;
+  const scopedSpend = scoped?.spend ?? null;
+  return { leads: rows.slice(page * pageSize, (page + 1) * pageSize), page, pageSize, total: rows.length, hasMore: (page + 1) * pageSize < rows.length,
+    filters, charts: { revenue: distribution("revenue"), marketplace: distribution("marketplace"), total: rows.length, complete: crm.complete },
+    filteredMetrics: { leads: rows.length, spend: scopedSpend, currency: scoped?.currency || null,
+      crmCpl: calculateCpl(scopedSpend ?? NaN, rows.length, complete && !search) } };
 }
 
 /** Documented filters: https://docs.datacrazy.io/api-reference/leads/buscar-leads */
