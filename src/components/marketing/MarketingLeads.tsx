@@ -38,7 +38,7 @@ export default function MarketingLeads() {
   const query = useQuery<LeadPage>({
     queryKey: ["marketing", "lead-list", range, page, appliedSearch, campaignId, adId, marketplace, revenues],
     queryFn: () => apiRequest(`/api/marketing/leads?${new URLSearchParams({ ...range, list: "true", page: String(page), search: appliedSearch, marketplace, revenues: JSON.stringify(revenues), ...(campaignId ? { campaignId } : {}), ...(adId ? { adId } : {}) })}`, { noCache: true }),
-    enabled: validRange, staleTime: 60000, gcTime: 0, retry: false, refetchOnWindowFocus: false,
+    enabled: validRange, staleTime: 60000, refetchInterval: 60_000, gcTime: 0, retry: false, refetchOnWindowFocus: false,
   });
   const data = query.data;
   useEffect(() => { if (data?.filters) setSavedOptions(data.filters); }, [data?.filters]);

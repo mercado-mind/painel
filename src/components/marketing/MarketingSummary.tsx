@@ -64,7 +64,7 @@ export default function MarketingSummary() {
   const query = useQuery<Summary>({
     queryKey: ["marketing", "summary", params],
     queryFn: () => apiRequest(`/api/marketing/summary?${new URLSearchParams(params)}`, { noCache: true }) as Promise<Summary>,
-    staleTime: 300_000, retry: false, refetchOnWindowFocus: false,
+    staleTime: 300_000, refetchInterval: 60_000, retry: false, refetchOnWindowFocus: false,
   });
   const d = query.data;
   const k = d?.kpis;

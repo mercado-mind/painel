@@ -9,7 +9,7 @@ type Funds = { accounts: Array<{ id: string; name: string; currency: string | nu
 const fmt = (v: number, cur: string) => new Intl.NumberFormat("pt-BR", { style: "currency", currency: cur }).format(v);
 export default function MarketingAccountFunds() {
   const query = useQuery<Funds>({ queryKey: ["marketing", "account-funds"], queryFn: () => apiRequest("/api/marketing/account-funds", { noCache: true }),
-    staleTime: 300000, retry: false, refetchOnWindowFocus: false });
+    staleTime: 300000, refetchInterval: 60_000, retry: false, refetchOnWindowFocus: false });
   return <section className="rounded-xl border border-slate-200 bg-white p-4 md:p-5">
     <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="flex items-center gap-2 text-sm font-semibold text-slate-900"><Wallet aria-hidden="true" className="h-4 w-4 text-slate-500" />Fundos disponíveis · Meta Ads<HelpButton title="Fundos disponíveis" help={HELP["mkt.funds"]} /></h2><p className="mt-1 text-xs text-slate-500">Saldo pré-pago confirmado, quando disponibilizado pela Meta.</p></div>
       <div className="flex items-center gap-2"><UpdatedAgo at={query.data?.updatedAt} /><RefreshButton tab="funds" availableIn={query.data?.refreshAvailableIn} /></div>

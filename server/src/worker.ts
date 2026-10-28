@@ -3,6 +3,8 @@ import { Worker } from "bullmq";
 import { redis, redisConnection } from "./config/redis";
 import { COMERCIAL_SYNC_QUEUE, registerComercialSchedule } from "./queues/comercialQueue";
 import { runComercialSync } from "./services/comercialSync";
+import { MARKETING_FILL_QUEUE } from "./queues/marketingQueue";
+import { runMarketingFill } from "./services/marketingFillJob";
 import { getClientQueue, getPerformanceBatchQueue, getPricingQueue, getPricingImportQueue } from "./queues/robotQueue";
 import { MLRobotService } from "./services/mlRobotService";
 import { MLPriceService } from "./services/mlPriceService";
@@ -289,6 +291,10 @@ async function runWorker() {
             manageWorker(new Worker(COMERCIAL_SYNC_QUEUE, async (job: any) => {
                 const result = await runComercialSync(job?.data?.trigger === "refresh" ? "refresh" : "cron");
                 console.log("[COMERCIAL-SYNC]", JSON.stringify({ ok: result.ok, skipped: (result as any).skipped || null, errors: (result as any).errors || [] }));
+            }, { connection: redisConnection, concurrency: 1 }));
+            // Marketing: só o worker chama Meta (Ads/Instagram) e DataCrazy; a API só enfileira. Uma busca por vez.
+            manageWorker(new Worker(MARKETING_FILL_QUEUE, async (job: any) => {
+                await runMarketingFill(job.data);
             }, { connection: redisConnection, concurrency: 1 }));
             registerComercialSchedule().then(() => console.log("[WORKER] Agenda do Comercial registrada (de hora em hora, minuto 7)."))
                 .catch((error: any) => console.error("[WORKER] Falha ao registrar a agenda do Comercial:", error.message));

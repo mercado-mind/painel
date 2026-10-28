@@ -41,7 +41,7 @@ function MarketingOverview() {
     queryKey: ["marketing", "overview", view, rangeParams(rangeState)],
     queryFn: () => apiRequest(`/api/marketing/overview?${new URLSearchParams({ ...rangeParams(rangeState), view })}`, { noCache: true }) as Promise<Overview>,
     enabled: validRange,
-    staleTime: 300_000,
+    staleTime: 300_000, refetchInterval: 60_000,
     retry: false,
     refetchOnWindowFocus: false,
   });

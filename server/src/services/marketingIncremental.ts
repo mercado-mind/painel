@@ -10,6 +10,7 @@ import { CoverageSource, daysBetween, missingRanges, saoPauloDay } from "./marke
 import { MarketingMetaError } from "./marketingGraphService";
 import { fetchCrmLeads, leadCommercialProfile, paceCrmRequest, type CommercialLead, type CrmSnapshot, type MetaMetric, type MetaSnapshot, type Period } from "./marketingLeadsService";
 import { assertMarketingDevelopment } from "./marketingStore";
+import { QUEUED_WARNING, enqueueMarketingFill, marketingQueueMode, type MarketingFillKind } from "../queues/marketingQueue";
 
 type Row = Record<string, any>;
 const GRAPH = "https://graph.facebook.com/v24.0";
@@ -159,6 +160,7 @@ export const marketingIncremental = {
         if (!token) return { warnings: ["Meta Ads: INST_API_KEY_KAUE não configurada."], fetchedDays: 0 };
         const warnings: string[] = [];
         let fetchedDays = 0;
+        if (marketingQueueMode()) return queuedFill("meta", "meta_insights", period, force, await savedScopes("meta"));
         const accounts = await metaAccounts(token, force);
         for (const account of accounts.slice(0, 20)) {
             const accountId = String(account.id);
@@ -266,6 +268,7 @@ export const marketingIncremental = {
         assertMarketingDevelopment();
         const key = process.env.DATACRAZY_API_KEY?.trim();
         if (!key) return { warnings: ["DataCrazy: DATACRAZY_API_KEY não configurada."], fetchedDays: 0 };
+        if (marketingQueueMode()) return queuedFill("crm", "crm_leads", period, force, ["all"]);
         const coverage = await readCoverage("crm_leads", "all", period.since, period.until);
         const ranges = missingRanges("crm_leads", period.since, period.until, coverage, Date.now(), force);
         if (!ranges.length) return { warnings: [], fetchedDays: 0 };
@@ -337,6 +340,11 @@ export const marketingIncremental = {
         assertMarketingDevelopment();
         const token = process.env.ACESS_TOKEN_INST?.trim();
         if (!token) return { warnings: ["Instagram: ACESS_TOKEN_INST não configurado."], fetchedDays: 0, profiles: [] as Array<{ id: string; username: string }> };
+        if (marketingQueueMode()) {
+            const profiles = await savedInstagramProfiles();
+            const r = await queuedFill("instagram", "instagram_media", period, force, profiles.map((p) => p.id));
+            return { ...r, profiles };
+        }
         const warnings: string[] = [];
         const profiles = await this.instagramProfiles(token);
         let fetchedDays = 0;
@@ -515,6 +523,32 @@ export async function instagramAccountStats(profileId: string, token: string, pe
 }
 
 function addDaysIso(day: string, n: number) { const d = new Date(`${day}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+
+/** Modo fila (Vercel): vê no banco se falta algum dia; se faltar (ou "Atualizar"), pede ao worker e responde com o que já tem. */
+async function queuedFill(kind: MarketingFillKind, source: CoverageSource, period: Period, force: boolean, scopes: string[]) {
+    let needed = force || !scopes.length;
+    for (const scope of scopes) {
+        if (needed) break;
+        const coverage = await readCoverage(source, scope, period.since, period.until);
+        needed = missingRanges(source, period.since, period.until, coverage, Date.now(), false).length > 0;
+    }
+    if (!needed) return { warnings: [] as string[], fetchedDays: 0 };
+    try { await enqueueMarketingFill({ kind, since: period.since, until: period.until, force }); return { warnings: [QUEUED_WARNING], fetchedDays: 0, queued: true }; }
+    catch { return { warnings: ["Não foi possível pedir dados novos agora; mostrando o que já está salvo."], fetchedDays: 0 }; }
+}
+async function savedScopes(kind: "meta"): Promise<string[]> {
+    const { data } = await supabase.from("marketing_meta_entities").select("id").eq("level", "account");
+    return kind === "meta" ? (data || []).map((r: Row) => String(r.id)) : [];
+}
+/** Perfis do Instagram já conhecidos (sem chamar a API). */
+async function savedInstagramProfiles(): Promise<Array<{ id: string; username: string }>> {
+    const configured = process.env.META_INSTAGRAM_ACCOUNT_ID?.trim();
+    if (configured) return [{ id: configured, username: configured }];
+    const { data } = await supabase.from("marketing_instagram_posts").select("profile_id, username").order("posted_at", { ascending: false }).limit(200);
+    const seen = new Map<string, string>();
+    for (const r of data || []) if (!seen.has(String(r.profile_id))) seen.set(String(r.profile_id), String(r.username || r.profile_id));
+    return [...seen].map(([id, username]) => ({ id, username }));
+}
 
 function saoPauloNextDay(day: string) {
     const d = new Date(`${day}T12:00:00Z`);

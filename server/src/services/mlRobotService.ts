@@ -1347,6 +1347,11 @@ export class MLRobotService {
         isGestao: boolean,
         descriptionsMap?: Map<string, string>
     ) {
+        // Modo de teste: só conta o que encontraria (sem criar tarefas no ClickUp nem gravar em ml_robot_tasks).
+        if (process.env.ROBOT_DRY_RUN === "true") {
+            console.log(`[ROBOT-DRY-RUN] ${JSON.stringify({ ownerId, check: errorType, items: itemIds.length })}`);
+            return;
+        }
         try {
             // ============================================
             // CLICKUP: Só para Gestão (plano = 'Gestão')
