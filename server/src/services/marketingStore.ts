@@ -3,8 +3,13 @@ import { DEVELOPMENT_SUPABASE_REF, detectSupabaseProject } from "../config/supab
 import { leadCommercialProfile, type CommercialLead, type CrmSnapshot, type MetaSnapshot, type Period } from "./marketingLeadsService";
 
 type Database = Pick<typeof supabase, "from" | "rpc">;
+/**
+ * Marketing/Comercial gravam só no banco de desenvolvimento, a não ser que a produção seja liberada
+ * explicitamente com MARKETING_PERSISTENCE_ENABLED=true (aprovação do Pedro, 29/10).
+ */
 export function assertMarketingDevelopment() {
   if (detectSupabaseProject() === "test") return;
+  if (process.env.MARKETING_PERSISTENCE_ENABLED === "true") return;
   let host = "";
   try { host = new URL(process.env.SUPABASE_URL || "").hostname; } catch { /* fail closed */ }
   if (host !== `${DEVELOPMENT_SUPABASE_REF}.supabase.co`) throw new Error("A persistência de Marketing está habilitada somente no banco de desenvolvimento.");

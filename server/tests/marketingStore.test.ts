@@ -28,7 +28,12 @@ test("development storage guard rejects the production URL even with a mismatche
     assert.throws(() => assertMarketingDevelopment(), /desenvolvimento/);
     process.env.SUPABASE_URL = "https://xixiqxoxrhgmwarczrfb.supabase.co";
     assert.doesNotThrow(() => assertMarketingDevelopment());
+    // Produção liberada só com a chave explícita.
+    process.env.SUPABASE_URL = "https://dhgvskszxuhtbjldbkel.supabase.co";
+    process.env.MARKETING_PERSISTENCE_ENABLED = "true";
+    assert.doesNotThrow(() => assertMarketingDevelopment());
   } finally {
+    delete process.env.MARKETING_PERSISTENCE_ENABLED;
     if (saved.url === undefined) delete process.env.SUPABASE_URL; else process.env.SUPABASE_URL = saved.url;
     if (saved.nodeEnv === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = saved.nodeEnv;
   }
