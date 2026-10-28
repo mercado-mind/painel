@@ -33,9 +33,10 @@ test("marketing HTTP endpoints enforce admin, attribute CRM leads and preserve M
     if (url.hostname === "api.g1.datacrazy.io") {
       crmCalls++;
       assert.equal(url.searchParams.get("filter[createdAtGreaterOrEqual]"), "2026-10-01T00:00:00.000Z");
-      return json({ count: 1, data: url.searchParams.get("skip") === "0" ? [{ id: "crm-lead-1", name: "Contato teste", createdAt: "2026-10-10T12:00:00Z",
+      return json({ count: 2, data: url.searchParams.get("skip") === "0" ? [{ id: "crm-lead-1", name: "Contato teste", createdAt: "2026-10-10T12:00:00Z",
         phone: "never-return", additionalFields: Object.entries({ utm_campaign: campaignId, utm_term: setId, utm_content: adId })
-          .map(([name, value]) => ({ additionalField: { id: UTM_FIELDS[name], name, entity: "lead" }, value })) }] : [] });
+          .map(([name, value]) => ({ additionalField: { id: UTM_FIELDS[name], name, entity: "lead" }, value })) },
+        { id: "organic-lead", name: "Lead sem UTM", createdAt: "2026-10-10T12:00:00Z", additionalFields: [] }] : [] });
     }
     assert.equal(url.hostname, "graph.facebook.com");
     if (url.pathname.endsWith("/me/adaccounts")) return json({ data: [{ id: "act_1", name: "Conta teste", currency: "BRL" }] });
@@ -69,6 +70,12 @@ test("marketing HTTP endpoints enforce admin, attribute CRM leads and preserve M
     assert.equal(report.ads[0].results, 5);
     assert.equal(JSON.stringify(report).includes("Contato teste"), false);
     assert.equal(JSON.stringify(report).includes("test-secret"), false);
+    const list = await (await get("/leads?since=2026-10-01&until=2026-10-27&list=true", "admin")).json() as any;
+    assert.equal(list.leads[0].name, "Contato teste");
+    assert.equal(list.leads[0].origin.campaign, "Campanha teste");
+    assert.equal(list.total, 1);
+    assert.equal(JSON.stringify(list.leads).includes("Lead sem UTM"), false);
+    assert.equal("campaigns" in list, false);
     const details = await (await get(`/leads?since=2026-10-01&until=2026-10-27&adId=${adId}`, "admin")).json() as any;
     assert.equal(details.leads[0].name, "Contato teste");
     assert.equal(details.hasMore, false);
@@ -81,6 +88,12 @@ test("marketing HTTP endpoints enforce admin, attribute CRM leads and preserve M
     assert.equal(overview.ads[0].results, 5);
     assert.equal(overview.accounts[0].spend, 150);
     assert.ok(Array.isArray(overview.instagram));
+    const callsBeforeInstagram = providerCalls;
+    const instagramOnly = await (await get("/overview?days=7&view=instagram", "admin")).json() as any;
+    assert.equal(instagramOnly.accounts.length, 0);
+    assert.equal(providerCalls, callsBeforeInstagram, "Instagram must not request Ads data");
+    await get("/overview?days=7", "admin");
+    assert.equal(providerCalls, callsBeforeInstagram, "reopening the same period must reuse cached Meta requests");
     delete process.env.DATACRAZY_API_KEY;
     assert.equal((await get("/leads", "admin")).status, 503);
   } finally {

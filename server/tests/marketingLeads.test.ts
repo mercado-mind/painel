@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { attributeCrmLeads, calculateCpl, createMarketingCache, crmUrl, fetchCrmLeads, normalizeCrmLead, paceCrmRequest, parseMarketingPeriod, UTM_FIELDS } from "../src/services/marketingLeadsService";
+import { attributeCrmLeads, calculateCpl, createMarketingCache, crmUrl, fetchCrmLeads, normalizeCrmLead, paceCrmRequest, parseMarketingPeriod, UTM_FIELDS, listMarketingLeads } from "../src/services/marketingLeadsService";
+import { createMarketingGraphClient } from "../src/services/marketingGraphService";
 import type { CrmSnapshot, MetaSnapshot } from "../src/services/marketingLeadsService";
 import { fetchMetaAttribution } from "../src/services/marketingMetaAttributionService";
 
@@ -194,4 +195,38 @@ test("Meta errors and repeated pagination mark attribution incomplete", async ()
   assert.equal(JSON.stringify(failed).includes("secret-token"), false);
   const repeated = await fetchMetaAttribution(period, "test-key", undefined, (async () => json({ data: [], paging: { next: "next", cursors: { after: "same" } } })) as typeof fetch);
   assert.equal(repeated.complete, false);
+});
+
+test("flat lead list excludes missing and blank UTMs, retains unmatched UTMs, and exposes form answers without clicks", () => {
+  const crm = snapshot([raw("matched"), raw("unknown", { utm_campaign: "unknown", utm_content: "unknown" }),
+    raw("blank", { utm_source: " ", utm_medium: "", utm_campaign: null, utm_term: null, utm_content: null }),
+    raw("organic", { utm_source: null, utm_medium: null, utm_campaign: null, utm_term: null, utm_content: null })]);
+  const list = listMarketingLeads(crm, meta(), 0);
+  assert.equal(list.total, 2);
+  assert.equal(list.leads.find((lead) => lead.id === "matched")?.origin.ad, "Anúncio teste");
+  assert.equal(list.leads.find((lead) => lead.id === "unknown")?.origin.ad, null);
+  assert.equal(listMarketingLeads(crm, meta(), 0, "unknown").total, 0);
+  assert.equal(listMarketingLeads(crm, meta(), 0, "Contato").total, 2);
+  assert.equal(listMarketingLeads(crm, meta(), 1).leads.length, 0);
+  assert.equal(listMarketingLeads(crm, meta(), 0, "", "matched").total, 1);
+});
+
+test("shared Meta reads deduplicate concurrent requests and normalize field order", async () => {
+  let calls = 0;
+  const client = createMarketingGraphClient((async () => { calls++; return json({ data: [{ id: "1" }] }); }) as typeof fetch);
+  const [first, second] = await Promise.all([client("me/adaccounts", "test-key", { fields: "id,name" }), client("me/adaccounts", "test-key", { fields: "name,id" })]);
+  assert.deepEqual(first, second);
+  await client("me/adaccounts", "test-key", { fields: "id,name" });
+  assert.equal(calls, 1);
+});
+
+test("Meta error 17 stops further requests for that token until cooldown expires", async () => {
+  let calls = 0, now = Date.now();
+  const client = createMarketingGraphClient((async () => { calls++; return calls === 1 ? json({ error: { code: 17, message: "secret-token" } }, 400) : json({ data: [] }); }) as typeof fetch, () => now);
+  await assert.rejects(client("me/adaccounts", "test-key"), /limitou temporariamente/);
+  await assert.rejects(client("act_1/insights", "test-key"), /limitou temporariamente/);
+  assert.equal(calls, 1);
+  now += 301000;
+  await client("act_1/insights", "test-key");
+  assert.equal(calls, 2);
 });

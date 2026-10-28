@@ -1,11 +1,12 @@
 import type { MetaMetric, MetaSnapshot, Period } from "./marketingLeadsService";
+import { marketingGraph, MarketingMetaError } from "./marketingGraphService";
 
 type Row = Record<string, any>;
 const outcomeTypes = ["lead", "onsite_conversion.lead_grouped", "offsite_conversion.fb_pixel_lead", "onsite_conversion.messaging_conversation_started_7d", "onsite_conversion.total_messaging_connection", "link_click", "purchase"];
 const number = (value: unknown) => Number.isFinite(Number(value)) ? Number(value) : 0;
 
 /** Separate from /overview so CRM failures cannot interrupt Meta Ads or Instagram. */
-export async function fetchMetaAttribution(period: Period, token: string, configuredAccount?: string, fetcher: typeof fetch = fetch): Promise<MetaSnapshot> {
+export async function fetchMetaAttribution(period: Period, token: string, configuredAccount?: string, fetcher?: typeof fetch): Promise<MetaSnapshot> {
   const result: MetaSnapshot = { campaigns: [], adsets: [], ads: [], accounts: [], complete: true, warnings: [] };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 25000);
@@ -17,9 +18,13 @@ export async function fetchMetaAttribution(period: Period, token: string, config
     for (let page = 0; page < 20; page++) {
       const url = new URL(`https://graph.facebook.com/v24.0/${path}`);
       url.search = new URLSearchParams({ limit: "100", ...params, ...(after ? { after } : {}) }).toString();
-      const response = await fetcher(url, { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal });
-      const data = await response.json() as Row;
-      if (!response.ok || data.error || !Array.isArray(data.data)) throw new Error("Meta indisponível");
+      let data: Row;
+      if (fetcher) {
+        const response = await fetcher(url, { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal });
+        data = await response.json() as Row;
+        if (!response.ok || data.error) throw new Error("Meta indisponível");
+      } else data = await marketingGraph(path, token, Object.fromEntries(url.searchParams), controller.signal);
+      if (!Array.isArray(data.data)) throw new Error("Meta indisponível");
       rows.push(...data.data);
       if (!data.paging?.next) return rows;
       after = data.paging?.cursors?.after;
@@ -32,7 +37,7 @@ export async function fetchMetaAttribution(period: Period, token: string, config
   try {
     let accounts: Row[] = [];
     try { accounts = await collect("me/adaccounts", { fields: "id,name,currency" }); }
-    catch { warn("Não foi possível confirmar todas as contas da Meta."); }
+    catch (error) { warn(error instanceof MarketingMetaError ? error.message : "Não foi possível confirmar todas as contas da Meta."); }
     if (configuredAccount) {
       const id = configuredAccount.startsWith("act_") ? configuredAccount : `act_${configuredAccount}`;
       if (!accounts.some((row) => row.id === id)) accounts.push({ id });
@@ -41,11 +46,11 @@ export async function fetchMetaAttribution(period: Period, token: string, config
     for (const account of accounts.slice(0, 20)) {
       try {
         const time_range = JSON.stringify(period);
-        const metrics = "spend,actions";
+        const metrics = "spend,actions,impressions,clicks";
         const [accountInsights, campaignRows, setRows, adRows, campaignInsights, setInsights, adInsights] = await Promise.all([
           collect(`${account.id}/insights`, { fields: metrics, level: "account", time_range }),
-          collect(`${account.id}/campaigns`, { fields: "id,name,effective_status,status" }),
-          collect(`${account.id}/adsets`, { fields: "id,name,campaign_id,effective_status,status" }),
+          collect(`${account.id}/campaigns`, { fields: "id,name,effective_status,status,daily_budget,lifetime_budget" }),
+          collect(`${account.id}/adsets`, { fields: "id,name,campaign_id,effective_status,status,daily_budget,lifetime_budget" }),
           collect(`${account.id}/ads`, { fields: "id,name,campaign_id,adset_id,effective_status,status" }),
           collect(`${account.id}/insights`, { fields: `campaign_id,campaign_name,${metrics}`, level: "campaign", time_range }),
           collect(`${account.id}/insights`, { fields: `campaign_id,adset_id,adset_name,${metrics}`, level: "adset", time_range }),
@@ -69,7 +74,7 @@ export async function fetchMetaAttribution(period: Period, token: string, config
         result.campaigns.push(...merge(campaignRows, campaignInsights, "campaign"));
         result.adsets.push(...merge(setRows, setInsights, "adset"));
         result.ads.push(...merge(adRows, adInsights, "ad"));
-      } catch { warn("Não foi possível concluir as métricas e o catálogo de uma conta Meta."); }
+      } catch (error) { warn(error instanceof MarketingMetaError ? error.message : "Não foi possível concluir as métricas e o catálogo de uma conta Meta."); }
     }
     if (accounts.length > 20) warn("A consulta foi limitada a 20 contas Meta.");
   } finally { clearTimeout(timer); }

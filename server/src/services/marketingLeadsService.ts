@@ -72,7 +72,7 @@ export function normalizeCrmLead(row: Row): CommercialLead | null {
     if (utm) {
       // Meta IDs must remain exact strings; unsafe numeric values cannot be recovered.
       utms[utm] = text(field.value);
-    } else if (value && /faturamento|invest.*(public|anuncio|mensal)|modelo.*operacao|objetivo|marketplace|contrat.*servic|servic.*anterio/.test(fold(name))) {
+    } else if (value && name && !/cpf|cnpj|document|telefone|celular|e.?mail|senha|password|token|endereco|\brg\b/.test(fold(name))) {
       commercial.push({ label: name.slice(0, 120), value: value.slice(0, 500) });
     }
   }
@@ -80,7 +80,23 @@ export function normalizeCrmLead(row: Row): CommercialLead | null {
   return { id, name: (text(row.name) || text(row.displayName) || "Lead sem nome").slice(0, 160), createdAt,
     source: (text(row.source) || utms.utm_source)?.slice(0, 100) || null, utms,
     tags: tags.map((tag: Row) => text(tag?.name ?? tag?.tag?.name)).filter((tag): tag is string => Boolean(tag)).slice(0, 20),
-    commercial: commercial.slice(0, 10) };
+    commercial: commercial.slice(0, 20) };
+}
+
+export function listMarketingLeads(crm: CrmSnapshot, meta: MetaSnapshot, page: number, search = "", source = "all") {
+  const campaigns = new Map(meta.campaigns.map((item) => [item.id, item.name]));
+  const adsets = new Map(meta.adsets.map((item) => [item.id, item.name]));
+  const ads = new Map(meta.ads.map((item) => [item.id, item.name]));
+  const query = fold(search.trim());
+  const rows = crm.leads.filter((lead) => Object.values(lead.utms).some(Boolean)).map((lead) => ({ ...lead, origin: {
+    campaign: lead.utms.utm_campaign ? campaigns.get(lead.utms.utm_campaign) || null : null,
+    adset: lead.utms.utm_term ? adsets.get(lead.utms.utm_term) || null : null,
+    ad: lead.utms.utm_content ? ads.get(lead.utms.utm_content) || null : null,
+  } })).filter((lead) => (source === "all" || (source === "matched" ? Boolean(lead.origin.ad) : !lead.origin.ad)) &&
+    (!query || fold([lead.name, lead.source, ...lead.tags, ...Object.values(lead.origin), ...lead.commercial.map((field) => field.value)].filter(Boolean).join(" ")).includes(query)))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
+  const pageSize = 25;
+  return { leads: rows.slice(page * pageSize, (page + 1) * pageSize), page, pageSize, total: rows.length, hasMore: (page + 1) * pageSize < rows.length };
 }
 
 /** Documented filters: https://docs.datacrazy.io/api-reference/leads/buscar-leads */

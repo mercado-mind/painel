@@ -1,15 +1,16 @@
 import { Router } from "express";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { requireAdmin } from "../middlewares/requireAdmin";
-import { attributeCrmLeads, createMarketingCache, credentialKey, fetchCrmLeads, paceCrmRequest, parseMarketingPeriod } from "../services/marketingLeadsService";
+import { attributeCrmLeads, createMarketingCache, credentialKey, fetchCrmLeads, paceCrmRequest, parseMarketingPeriod, listMarketingLeads } from "../services/marketingLeadsService";
 import { fetchMetaAttribution } from "../services/marketingMetaAttributionService";
+import { marketingGraph, MarketingMetaError } from "../services/marketingGraphService";
 
 const router = Router();
 router.use(authenticateUser);
 router.use((req, res, next) => requireAdmin(req as AuthenticatedRequest, res, next));
 
 const crmCache = createMarketingCache<Awaited<ReturnType<typeof fetchCrmLeads>>>();
-const metaCache = createMarketingCache<Awaited<ReturnType<typeof fetchMetaAttribution>>>();
+const metaCache = createMarketingCache<Awaited<ReturnType<typeof fetchMetaAttribution>>>(300000);
 
 // All CRM endpoints inherit authenticateUser + requireAdmin above.
 router.get("/leads", async (req, res) => {
@@ -23,6 +24,9 @@ router.get("/leads", async (req, res) => {
   const page = Number(req.query.page ?? 0);
   if (adId !== undefined && (typeof adId !== "string" || !/^\d{1,40}$/.test(adId))) return res.status(400).json({ error: "Identificador de anúncio inválido." });
   if (!Number.isInteger(page) || page < 0 || page > 10000) return res.status(400).json({ error: "Página inválida." });
+  const search = typeof req.query.search === "string" ? req.query.search.slice(0, 120) : "";
+  const source = req.query.source ?? "all";
+  if (!["all", "matched", "unmatched"].includes(String(source))) return res.status(400).json({ error: "Filtro de origem inválido." });
   const range = `${period.since}:${period.until}`;
   try {
     const getCrm = () => crmCache(`${credentialKey(key)}:${range}`, () => fetchCrmLeads(period, key, { beforeRequest: paceCrmRequest }));
@@ -39,7 +43,12 @@ router.get("/leads", async (req, res) => {
     const [crm, meta] = await Promise.all([getCrm(), token ?
       metaCache(`${credentialKey(token)}:${account || ""}:${range}`, () => fetchMetaAttribution(period, token, account)) :
       Promise.resolve({ campaigns: [], adsets: [], ads: [], accounts: [], complete: false, warnings: ["Integração Meta Ads não configurada no backend."] })]);
-    return res.json({ ...period, ...attributeCrmLeads(crm, meta) });
+    const report = attributeCrmLeads(crm, meta);
+    if (req.query.list === "true") {
+      return res.json({ ...period, ...listMarketingLeads(crm, meta, page, search, String(source)), summary: report.summary,
+        complete: report.complete, crmComplete: crm.complete, metaComplete: meta.complete, warnings: report.warnings, fetchedAt: crm.fetchedAt });
+    }
+    return res.json({ ...period, ...report });
   } catch {
     // Do not log provider payloads, request headers, lead details or credentials.
     return res.status(503).json({ error: "Não foi possível consultar os leads agora. Aguarde e tente novamente." });
@@ -59,12 +68,7 @@ function resultFor(actions: Row[] = []) {
   return { count: 0, type: null };
 }
 async function graph(path: string, token: string, params: Record<string, string> = {}) {
-  const url = new URL(`https://graph.facebook.com/${GRAPH_VERSION}/${path}`);
-  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
-  const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-  const payload = await response.json();
-  if (!response.ok || payload.error) throw new Error(`Meta ${payload.error?.code || response.status}: ${payload.error?.message || "Falha na consulta"}`);
-  return payload;
+  return marketingGraph(path, token, params);
 }
 async function collect(path: string, token: string, params: Record<string, string>, maxPages = 20): Promise<Row[]> {
   const items: Row[] = [];
@@ -100,6 +104,9 @@ async function discoverInstagram(token: string, warnings: string[]) {
   return [...profiles.values()];
 }
 router.get("/overview", async (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
+  const wantsAds = req.query.view !== "instagram";
+  const wantsInstagram = req.query.view !== "ads";
   const adsToken = process.env.INST_API_KEY_KAUE?.trim();
   const instagramToken = process.env.ACESS_TOKEN_INST?.trim();
   if (!adsToken && !instagramToken) return res.status(503).json({ error: "Integrações Meta Ads e Instagram não configuradas no backend." });
@@ -128,14 +135,14 @@ router.get("/overview", async (req, res) => {
   const range = JSON.stringify({ since, until });
   const metrics = "spend,actions,impressions,clicks";
   let accountList: Row[] = [];
-  if (adsToken) try {
+  if (adsToken && wantsAds) try {
     accountList = await collect("me/adaccounts", adsToken, { fields: "id,name,currency" }, 5);
   } catch (error) {
-    warnings.push("Meta Ads: não foi possível descobrir contas de anúncios. Verifique ads_read e o acesso da credencial.");
+    warnings.push(error instanceof MarketingMetaError ? error.message : "Meta Ads: não foi possível descobrir contas de anúncios. Verifique ads_read e o acesso da credencial.");
     console.error("[Marketing] Descoberta Ads:", error instanceof Error ? error.message : error);
   }
-  if (!adsToken) warnings.push("Meta Ads: INST_API_KEY_KAUE não configurada.");
-  const configuredAds = adsToken ? process.env.META_AD_ACCOUNT_ID?.trim() : undefined;
+  if (!adsToken && wantsAds) warnings.push("Meta Ads: INST_API_KEY_KAUE não configurada.");
+  const configuredAds = adsToken && wantsAds ? process.env.META_AD_ACCOUNT_ID?.trim() : undefined;
   if (configuredAds && !accountList.some((a) => a.id === configuredAds || a.id === `act_${configuredAds}`)) {
     accountList.push({ id: configuredAds.startsWith("act_") ? configuredAds : `act_${configuredAds}`, name: "Conta configurada", currency: "BRL" });
   }
@@ -147,9 +154,9 @@ router.get("/overview", async (req, res) => {
         collect(`${accountId}/campaigns`, adsToken!, { fields: "id,name,effective_status,status,daily_budget,lifetime_budget" }),
         collect(`${accountId}/adsets`, adsToken!, { fields: "id,name,campaign_id,effective_status,status,daily_budget,lifetime_budget" }),
         collect(`${accountId}/ads`, adsToken!, { fields: "id,name,adset_id,campaign_id,effective_status,status" }),
-        collect(`${accountId}/insights`, adsToken!, { fields: "campaign_id," + metrics, level: "campaign", time_range: range }),
-        collect(`${accountId}/insights`, adsToken!, { fields: "adset_id," + metrics, level: "adset", time_range: range }),
-        collect(`${accountId}/insights`, adsToken!, { fields: "ad_id," + metrics, level: "ad", time_range: range }),
+        collect(`${accountId}/insights`, adsToken!, { fields: "campaign_id,campaign_name," + metrics, level: "campaign", time_range: range }),
+        collect(`${accountId}/insights`, adsToken!, { fields: "campaign_id,adset_id,adset_name," + metrics, level: "adset", time_range: range }),
+        collect(`${accountId}/insights`, adsToken!, { fields: "campaign_id,adset_id,ad_id,ad_name," + metrics, level: "ad", time_range: range }),
       ]);
       const summarize = (row?: Row) => {
         const spend = numeric(row?.spend);
@@ -170,11 +177,11 @@ router.get("/overview", async (req, res) => {
         status: item.effective_status || item.status, ...summarize(ai.get(String(item.id))) })));
     } catch (error) {
       console.error("[Marketing] Conta de Ads:", accountId, error instanceof Error ? error.message : error);
-      warnings.push(`Não foi possível consultar todas as métricas da conta ${account.name}.`);
+      warnings.push(error instanceof MarketingMetaError ? error.message : `Não foi possível consultar todas as métricas da conta ${account.name}.`);
     }
   }
-  const profiles = instagramToken ? await discoverInstagram(instagramToken, warnings) : [];
-  if (!instagramToken) warnings.push("Instagram: ACESS_TOKEN_INST não configurado.");
+  const profiles = instagramToken && wantsInstagram ? await discoverInstagram(instagramToken, warnings) : [];
+  if (!instagramToken && wantsInstagram) warnings.push("Instagram: ACESS_TOKEN_INST não configurado.");
   for (const profile of profiles) {
     try {
       const media = await collect(`${profile.id}/media`, instagramToken!, { fields: "id,caption,media_type,timestamp,permalink,like_count,comments_count" }, 20);
