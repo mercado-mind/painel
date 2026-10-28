@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { HelpButton } from "@/components/HelpDialog";
+import { HELP } from "@/lib/sectionHelp";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { apiDelete, apiGet, apiPost, apiPut } from "@/lib/api";
@@ -26,13 +28,13 @@ interface FixedRow {
   startMonth: string | null; endMonth: string | null; status: string; fundingSource: string; notes: string | null;
 }
 
-export function Card3({ items }: { items: Array<[string, string, string]> }) {
+export function Card3({ items }: { items: Array<[string, string, string, string?]> }) {
   return (
     <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(180px,1fr))]">
-      {items.map(([label, v, hint]) => (
+      {items.map(([label, v, hint, help]) => (
         <Card key={label} className="min-w-0 border-slate-200 shadow-sm">
           <CardContent className="p-4">
-            <p className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</p>
+            <div className="flex items-start justify-between gap-1"><p className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</p><HelpButton title={label} help={help ? HELP[help] : undefined} className="-mr-2 -mt-1" /></div>
             <p className="mt-1 whitespace-nowrap font-bold leading-tight text-slate-900 [font-size:clamp(1.05rem,1.6vw,1.5rem)]">{v}</p>
             <p className="mt-1 text-xs text-slate-500">{hint}</p>
           </CardContent>
@@ -99,13 +101,13 @@ export function PaymentsView({ month }: { month: string }) {
   return (
     <div className="space-y-5">
       <Card3 items={[
-        ["Previsto", brl(summary.planned), `${summary.count} lançamento(s)`],
-        ["Pago", brl(summary.paid), "Baixado no período"],
-        ["Em aberto", brl(summary.open), "Pendente ou vencido"],
+        ["Previsto", brl(summary.planned), `${summary.count} lançamento(s)`, "fin.pay.planned"],
+        ["Pago", brl(summary.paid), "Baixado no período", "fin.pay.paid"],
+        ["Em aberto", brl(summary.open), "Pendente ou vencido", "fin.pay.open"],
       ]} />
       {attention.length > 0 && (
         <Card className="min-w-0 border-amber-200 bg-amber-50/40 shadow-sm">
-          <CardHeader className="pb-2"><CardTitle className="text-base">Atenção: vencidos e vencendo nos próximos 7 dias</CardTitle></CardHeader>
+          <CardHeader className="pb-2"><CardTitle className="flex items-center gap-1 text-base">Atenção: vencidos e vencendo nos próximos 7 dias<HelpButton title="Atenção" help={HELP["fin.pay.attention"]} /></CardTitle></CardHeader>
           <CardContent>
             <ul className="divide-y divide-amber-100 text-sm">
               {attention.map((r) => <li key={r.id} className="flex justify-between gap-2 py-2"><span className="min-w-0 truncate">{r.description}</span><span className={cn("whitespace-nowrap", (r.dueDate || "") < today ? "text-red-600" : "text-slate-600")}>{date(r.dueDate)} · {brl(value(r))}</span></li>)}
@@ -219,9 +221,9 @@ export function CostsView({ month }: { month: string }) {
   return (
     <div className="space-y-5">
       <Card3 items={[
-        ["Custos operacionais", brl(summary.operational), "Caixa operacional"],
-        ["Saída do caixa", brl(summary.cashOutflow), "Variável: fonte Caixa, pago no mês"],
-        ["Cadastros ativos", String(summary.activeFixed), `Custos fixos vigentes no mês (de ${summary.totalFixed})`],
+        ["Custos operacionais", brl(summary.operational), "Caixa operacional", "fin.costs.operational"],
+        ["Saída do caixa", brl(summary.cashOutflow), "Variável: fonte Caixa, pago no mês", "fin.costs.cash"],
+        ["Cadastros ativos", String(summary.activeFixed), `Custos fixos vigentes no mês (de ${summary.totalFixed})`, "fin.costs.active"],
       ]} />
       <SearchBox value={q} onChange={setQ} />
       <p className="text-xs text-slate-500">Custos fixos geram cobranças mensais em Pagamentos; custos avulsos são contabilizados uma única vez.</p>

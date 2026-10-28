@@ -1,4 +1,6 @@
 import { Fragment, useState } from "react";
+import { HelpButton } from "@/components/HelpDialog";
+import { HELP } from "@/lib/sectionHelp";
 import { useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Loader2, RefreshCw } from "lucide-react";
@@ -41,11 +43,11 @@ const monthName = (m: string) => new Date(`${m}-15T12:00:00`).toLocaleDateString
 const date = (d: string | null) => (d ? d.split("-").reverse().join("/") : "—");
 const CLASS: Record<string, string> = { operacao: "Operação", crescimento: "Crescimento", protecao: "Proteção" };
 
-function Kpi({ label, value, hint, tone }: { label: string; value: string; hint?: string; tone?: string }) {
+function Kpi({ label, value, hint, tone, help }: { label: string; value: string; hint?: string; tone?: string; help?: string }) {
   return (
     <Card className="min-w-0 border-slate-200 shadow-sm">
       <CardContent className="p-4">
-        <p className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</p>
+        <div className="flex items-start justify-between gap-1"><p className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</p><HelpButton title={label} help={help ? HELP[help] : undefined} className="-mr-2 -mt-1" /></div>
         <p className={cn("mt-1 whitespace-nowrap font-bold leading-tight text-slate-900 [font-size:clamp(1.05rem,1.6vw,1.5rem)]", tone)}>{value}</p>
         {hint && <p className="mt-1 text-xs text-slate-500">{hint}</p>}
       </CardContent>
@@ -101,20 +103,20 @@ export default function Finance() {
       {data && next && (
         <>
           {view === "central" && <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(170px,1fr))]">
-            <Kpi label="MRR" value={brl(data.kpis.mrr)} hint={`${data.kpis.activeMensal} contratos MRR ativos`} />
-            <Kpi label="Ticket médio" value={brl(data.kpis.ticket)} hint="MRR ÷ contratos MRR ativos" />
-            <Kpi label="A receber (este mês)" value={brl(data.kpis.receivableThisMonth)} hint={data.kpis.overdue ? `Vencidos: ${brl(data.kpis.overdue)}` : "Cobranças em aberto no Asaas"} />
-            <Kpi label="Custo total do mês" value={brl(data.kpis.totalCost)} hint="Tudo o que foi pago no mês" />
-            <Kpi label="Custo variável" value={brl(data.kpis.variableCost)} hint="Saída do caixa: fonte Caixa, pago no mês" />
-            <Kpi label="Lucro líquido" value={brl(data.kpis.profit)} tone={data.kpis.profit < 0 ? "text-red-600" : "text-emerald-700"} />
-            <Kpi label="Margem" value={data.kpis.margin === null ? "—" : `${data.kpis.margin}%`} hint="Lucro líquido ÷ receita bruta" />
-            <Kpi label={`Renovação ${monthName(next.month)}`} value={brl(next.estimated)} hint={`${next.count} contratos × ${brl(next.ticket)}`} />
+            <Kpi help="fin.mrr" label="MRR" value={brl(data.kpis.mrr)} hint={`${data.kpis.activeMensal} contratos MRR ativos`} />
+            <Kpi help="fin.ticket" label="Ticket médio" value={brl(data.kpis.ticket)} hint="MRR ÷ contratos MRR ativos" />
+            <Kpi help="fin.receivable" label="A receber (este mês)" value={brl(data.kpis.receivableThisMonth)} hint={data.kpis.overdue ? `Vencidos: ${brl(data.kpis.overdue)}` : "Cobranças em aberto no Asaas"} />
+            <Kpi help="fin.totalCost" label="Custo total do mês" value={brl(data.kpis.totalCost)} hint="Tudo o que foi pago no mês" />
+            <Kpi help="fin.variableCost" label="Custo variável" value={brl(data.kpis.variableCost)} hint="Saída do caixa: fonte Caixa, pago no mês" />
+            <Kpi help="fin.profit" label="Lucro líquido" value={brl(data.kpis.profit)} tone={data.kpis.profit < 0 ? "text-red-600" : "text-emerald-700"} />
+            <Kpi help="fin.margin" label="Margem" value={data.kpis.margin === null ? "—" : `${data.kpis.margin}%`} hint="Lucro líquido ÷ receita bruta" />
+            <Kpi help="fin.renewal" label={`Renovação ${monthName(next.month)}`} value={brl(next.estimated)} hint={`${next.count} contratos × ${brl(next.ticket)}`} />
           </div>}
 
           {view === "central" && (
             <div className="grid gap-5 lg:grid-cols-2">
               <Card className="min-w-0 border-slate-200 shadow-sm">
-                <CardHeader><CardTitle className="text-base">Entradas × saídas pagas</CardTitle></CardHeader>
+                <CardHeader><CardTitle className="flex items-center gap-1 text-base">Entradas × saídas pagas<HelpButton title="Entradas × saídas pagas" help={HELP["fin.chart.cash"]} /></CardTitle></CardHeader>
                 <CardContent className="h-64">
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={data.cash.map((m) => ({ ...m, name: monthName(m.month) }))}>
@@ -126,7 +128,7 @@ export default function Finance() {
                 </CardContent>
               </Card>
               <Card className="min-w-0 border-slate-200 shadow-sm">
-                <CardHeader><CardTitle className="text-base">Receita bruta e lucro líquido</CardTitle></CardHeader>
+                <CardHeader><CardTitle className="flex items-center gap-1 text-base">Receita bruta e lucro líquido<HelpButton title="Receita bruta e lucro líquido" help={HELP["fin.chart.dre"]} /></CardTitle></CardHeader>
                 <CardContent className="h-64">
                   <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={data.dreByMonth.map((m) => ({ ...m, name: monthName(m.month) }))}>
@@ -146,7 +148,7 @@ export default function Finance() {
           {view === "dre" && (
             <div className="space-y-5">
                 <Card className="min-w-0 border-slate-200 shadow-sm">
-                  <CardHeader><CardTitle className="text-base">DRE de {monthName(data.month)}</CardTitle><p className="text-xs text-slate-500">Clique numa linha para ver cada entrada e saída com a data.</p></CardHeader>
+                  <CardHeader><CardTitle className="flex items-center gap-1 text-base">DRE de {monthName(data.month)}<HelpButton title="DRE" help={HELP["fin.dre"]} /></CardTitle><p className="text-xs text-slate-500">Clique numa linha para ver cada entrada e saída com a data.</p></CardHeader>
                   <CardContent className="overflow-x-auto">
                     <table className="w-full min-w-[420px] text-sm">
                       <tbody className="divide-y divide-slate-100">
@@ -182,7 +184,7 @@ export default function Finance() {
             <div className="space-y-5">
               <div className="grid gap-5 lg:grid-cols-2">
                 <Card className="min-w-0 border-slate-200 shadow-sm">
-                  <CardHeader><CardTitle className="text-base">Gastos por categoria</CardTitle></CardHeader>
+                  <CardHeader><CardTitle className="flex items-center gap-1 text-base">Gastos por categoria<HelpButton title="Gastos por categoria" help={HELP["fin.byCategory"]} /></CardTitle></CardHeader>
                   <CardContent>
                     {pieData.length ? (
                       <div className="grid items-center gap-4 sm:grid-cols-2">
@@ -211,13 +213,13 @@ export default function Finance() {
               </div>
               <div className="grid gap-5 lg:grid-cols-2">
                 <Card className="min-w-0 border-slate-200 shadow-sm">
-                  <CardHeader><CardTitle className="text-base">Projeção de renovação · {monthName(next.month)}</CardTitle><p className="text-xs text-slate-500">{next.count} contratos terminam × ticket médio {brl(next.ticket)} = {brl(next.estimated)}</p></CardHeader>
+                  <CardHeader><CardTitle className="flex items-center gap-1 text-base">Projeção de renovação · {monthName(next.month)}<HelpButton title="Projeção de renovação" help={HELP["fin.projection"]} /></CardTitle><p className="text-xs text-slate-500">{next.count} contratos terminam × ticket médio {brl(next.ticket)} = {brl(next.estimated)}</p></CardHeader>
                   <CardContent>
                     {next.list.length ? <ul className="divide-y divide-slate-100 text-sm">{next.list.map((c) => <li key={`${c.storeName}-${c.endDate}`} className="flex justify-between py-2"><span>{c.storeName}</span><span className="text-slate-500">{date(c.endDate)}</span></li>)}</ul> : <p className="text-sm text-slate-400">Nenhum contrato termina no mês seguinte.</p>}
                   </CardContent>
                 </Card>
                 <Card className="min-w-0 border-slate-200 shadow-sm">
-                  <CardHeader><CardTitle className="text-base">Últimos 6 meses</CardTitle></CardHeader>
+                  <CardHeader><CardTitle className="flex items-center gap-1 text-base">Últimos 6 meses<HelpButton title="Últimos 6 meses" help={HELP["fin.last6"]} /></CardTitle></CardHeader>
                   <CardContent className="overflow-x-auto">
                     <table className="w-full min-w-[520px] text-sm">
                       <thead className="border-b text-xs uppercase tracking-wide text-slate-400"><tr><th className="pb-2 text-left">Mês</th><th className="pb-2 text-right">Receita bruta</th><th className="pb-2 text-right">Custo operacional</th><th className="pb-2 text-right">Lucro líquido</th><th className="pb-2 text-right">Margem</th></tr></thead>
@@ -240,7 +242,7 @@ export default function Finance() {
                 <div className="flex gap-2"><ManualEntryButton invoices={data.openInvoices || []} /><ManualExitButton month={month} /></div>
               </div>
               <Card className="min-w-0 border-slate-200 shadow-sm">
-                <CardHeader><CardTitle className="text-base">Entradas e saídas por mês</CardTitle></CardHeader>
+                <CardHeader><CardTitle className="flex items-center gap-1 text-base">Entradas e saídas por mês<HelpButton title="Entradas e saídas por mês" help={HELP["fin.cashByMonth"]} /></CardTitle></CardHeader>
                 <CardContent className="overflow-x-auto">
                   <table className="w-full min-w-[560px] text-sm">
                     <thead className="border-b text-xs uppercase tracking-wide text-slate-400"><tr><th className="pb-2 text-left">Mês</th><th className="pb-2 text-right">Entradas</th><th className="pb-2 text-right">Saídas pagas</th><th className="pb-2 text-right">Saldo</th><th className="pb-2 text-right">Saídas pendentes</th></tr></thead>
@@ -254,7 +256,7 @@ export default function Finance() {
               </Card>
               <div className="grid gap-5 lg:grid-cols-2">
                 <Card className="min-w-0 border-slate-200 shadow-sm">
-                  <CardHeader><CardTitle className="text-base">Entradas de {monthName(data.month)}</CardTitle></CardHeader>
+                  <CardHeader><CardTitle className="flex items-center gap-1 text-base">Entradas de {monthName(data.month)}<HelpButton title="Entradas do mês" help={HELP["fin.entries"]} /></CardTitle></CardHeader>
                   <CardContent>
                     <ul className="divide-y divide-slate-100 text-sm">
                       {data.entriesOfMonth.filter((e) => matches(q, e.client)).map((e, i) => <li key={i} className="flex justify-between gap-2 py-2"><span className="min-w-0">{date(e.date)} · {e.client} <span className="text-xs text-slate-500">{e.model}{e.manual ? " · manual" : ""}</span></span><span className="whitespace-nowrap">{brl(e.amount)}</span></li>)}
@@ -262,7 +264,7 @@ export default function Finance() {
                   </CardContent>
                 </Card>
                 <Card className="min-w-0 border-slate-200 shadow-sm">
-                  <CardHeader><CardTitle className="text-base">Saídas de {monthName(data.month)}</CardTitle></CardHeader>
+                  <CardHeader><CardTitle className="flex items-center gap-1 text-base">Saídas de {monthName(data.month)}<HelpButton title="Saídas do mês" help={HELP["fin.exits"]} /></CardTitle></CardHeader>
                   <CardContent>
                     <ul className="divide-y divide-slate-100 text-sm">
                       {data.expensesOfMonth.filter((e) => matches(q, e.description, e.category)).map((e, i) => <li key={i} className="flex justify-between gap-2 py-2"><span className="min-w-0">{e.description} <span className="text-xs text-slate-500">{CLASS[e.costClass]} · {e.status}</span></span><span className="whitespace-nowrap">{brl(e.value)}</span></li>)}
@@ -289,7 +291,7 @@ export default function Finance() {
                 </CardContent>
               </Card>
               <Card className="min-w-0 border-amber-200 bg-amber-50/40 shadow-sm">
-                <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0"><CardTitle className="text-base">Faturas vencendo nos próximos 7 dias</CardTitle><ManualEntryButton invoices={data.openInvoices || []} /></CardHeader>
+                <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0"><CardTitle className="flex items-center gap-1 text-base">Faturas vencendo nos próximos 7 dias<HelpButton title="Faturas vencendo nos próximos 7 dias" help={HELP["fin.dueSoon"]} /></CardTitle><ManualEntryButton invoices={data.openInvoices || []} /></CardHeader>
                 <CardContent>
                   {data.receivables.dueSoon?.length ? (
                     <ul className="divide-y divide-amber-100 text-sm">{data.receivables.dueSoon.map((r, i) => <li key={i} className="flex justify-between gap-2 py-2"><span className="min-w-0 truncate">{r.client || "—"}</span><span className="whitespace-nowrap text-slate-600">{date(r.dueDate)} · {brl(r.amount)}</span></li>)}</ul>
@@ -298,7 +300,7 @@ export default function Finance() {
               </Card>
               <div className="grid gap-5 lg:grid-cols-2">
                 <Card className="min-w-0 border-slate-200 shadow-sm">
-                  <CardHeader><CardTitle className="text-base">Em aberto (a vencer) · {monthName(data.month)}</CardTitle></CardHeader>
+                  <CardHeader><CardTitle className="flex items-center gap-1 text-base">Em aberto (a vencer) · {monthName(data.month)}<HelpButton title="Em aberto (a vencer)" help={HELP["fin.open"]} /></CardTitle></CardHeader>
                   <CardContent className="space-y-3">
                     <div className="grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(120px,1fr))]">
                       {data.receivables.open.map((m) => <div key={m.month} className="rounded-md border border-slate-200 p-2"><p className="text-xs text-slate-500">{monthName(m.month)} · {m.count}</p><p className="whitespace-nowrap font-semibold">{brl(m.amount)}</p></div>)}
@@ -309,7 +311,7 @@ export default function Finance() {
                   </CardContent>
                 </Card>
                 <Card className="min-w-0 border-slate-200 shadow-sm">
-                  <CardHeader><CardTitle className="text-base">Vencidos · {brl(data.receivables.overdue)}</CardTitle></CardHeader>
+                  <CardHeader><CardTitle className="flex items-center gap-1 text-base">Vencidos · {brl(data.receivables.overdue)}<HelpButton title="Vencidos" help={HELP["fin.overdue"]} /></CardTitle></CardHeader>
                   <CardContent>
                     {data.receivables.overdueList.length ? (
                       <ul className="divide-y divide-slate-100 text-sm">

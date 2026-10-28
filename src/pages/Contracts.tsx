@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react";
+import { HelpButton } from "@/components/HelpDialog";
+import { HELP } from "@/lib/sectionHelp";
 import { useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Pencil, Plus } from "lucide-react";
@@ -56,11 +58,11 @@ const ordinal = (n: number) => `${n}ª renovação`;
 const VIEW_TITLE: Record<string, string> = { contratos: "Contratos", ativos: "Ativos", renovacoes: "Renovações", "em-negociacao": "Em negociação" };
 const selectClass = "flex h-9 w-full rounded-md border border-input bg-background px-2 text-sm";
 
-function Counter({ label, value }: { label: string; value: string | number }) {
+function Counter({ label, value, help }: { label: string; value: string | number; help?: string }) {
   return (
     <Card className="min-w-0 border-slate-200 shadow-sm">
       <CardContent className="p-4">
-        <p className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</p>
+        <div className="flex items-start justify-between gap-1"><p className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</p><HelpButton title={label} help={help ? HELP[help] : undefined} className="-mr-2 -mt-1" /></div>
         <p className="mt-1 whitespace-nowrap font-bold leading-tight text-slate-900 [font-size:clamp(1.05rem,1.6vw,1.5rem)]">{value}</p>
       </CardContent>
     </Card>
@@ -136,10 +138,10 @@ export default function Contracts() {
             onSelect={(key) => openEdit(Number(key))}
           />
           <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(170px,1fr))]">
-            <Counter label="Ativos" value={data.counters.active} />
-            <Counter label="Vencem em 30 dias" value={data.counters.endingIn30} />
-            <Counter label="Clientes que renovaram" value={data.counters.renewedClients} />
-            <Counter label="Aguardando assinatura" value={data.counters.awaitingSignature === null ? "Autentique não conectado" : data.counters.awaitingSignature} />
+            <Counter help="jur.active" label="Ativos" value={data.counters.active} />
+            <Counter help="jur.ending30" label="Vencem em 30 dias" value={data.counters.endingIn30} />
+            <Counter help="jur.renewedClients" label="Clientes que renovaram" value={data.counters.renewedClients} />
+            <Counter help="jur.awaiting" label="Aguardando assinatura" value={data.counters.awaitingSignature === null ? "Autentique não conectado" : data.counters.awaitingSignature} />
           </div>
           <Card className="min-w-0 border-slate-200 shadow-sm">
             <CardContent className="pt-5">
@@ -171,15 +173,15 @@ export default function Contracts() {
       {view === "renovacoes" && (
         <div className="space-y-5">
           <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(170px,1fr))]">
-            <Counter label="Taxa de renovação" value={data.renewals.renewalRate === null ? "—" : `${data.renewals.renewalRate}%`} />
-            <Counter label="Renovaram" value={`${data.renewals.renewedDecided} de ${data.renewals.decided}`} />
-            <Counter label="Em negociação" value={data.renewals.negotiating.length} />
-            <Counter label="A decidir (30 dias)" value={data.renewals.pending.length} />
+            <Counter help="jur.renewalRate" label="Taxa de renovação" value={data.renewals.renewalRate === null ? "—" : `${data.renewals.renewalRate}%`} />
+            <Counter help="jur.renewedOf" label="Renovaram" value={`${data.renewals.renewedDecided} de ${data.renewals.decided}`} />
+            <Counter help="jur.negotiating" label="Em negociação" value={data.renewals.negotiating.length} />
+            <Counter help="jur.pending" label="A decidir (30 dias)" value={data.renewals.pending.length} />
           </div>
           <p className="text-xs text-slate-500">A taxa só considera contratos já decididos: os que renovaram e os que terminaram sem renovar (ou foram marcados como não renovados). Em negociação e a decidir não entram ainda.</p>
           <div className="grid gap-5 lg:grid-cols-2">
             <Card className="min-w-0 border-slate-200 shadow-sm">
-              <CardHeader><CardTitle className="text-base">Renovados</CardTitle></CardHeader>
+              <CardHeader><CardTitle className="flex items-center gap-1 text-base">Renovados<HelpButton title="Renovados" help={HELP["jur.renewedList"]} /></CardTitle></CardHeader>
               <CardContent>
                 {data.renewals.renewed.length ? (
                   <ul className="divide-y divide-slate-100 text-sm">
@@ -194,7 +196,7 @@ export default function Contracts() {
               </CardContent>
             </Card>
             <Card className="min-w-0 border-slate-200 shadow-sm">
-              <CardHeader><CardTitle className="text-base">Não renovados</CardTitle><p className="text-xs text-slate-500">Terminaram sem novo contrato, ou foram marcados como não renovados.</p></CardHeader>
+              <CardHeader><CardTitle className="flex items-center gap-1 text-base">Não renovados<HelpButton title="Não renovados" help={HELP["jur.notRenewedList"]} /></CardTitle><p className="text-xs text-slate-500">Terminaram sem novo contrato, ou foram marcados como não renovados.</p></CardHeader>
               <CardContent>
                 {data.renewals.notRenewed.length ? (
                   <ul className="divide-y divide-slate-100 text-sm">
@@ -213,7 +215,7 @@ export default function Contracts() {
               </CardContent>
             </Card>
             <Card className="min-w-0 border-slate-200 shadow-sm">
-              <CardHeader><CardTitle className="text-base">A decidir</CardTitle><p className="text-xs text-slate-500">Terminam em até 30 dias, sem novo contrato. Para renovar, cadastre o novo contrato como "Renovação".</p></CardHeader>
+              <CardHeader><CardTitle className="flex items-center gap-1 text-base">A decidir<HelpButton title="A decidir" help={HELP["jur.pending"]} /></CardTitle><p className="text-xs text-slate-500">Terminam em até 30 dias, sem novo contrato. Para renovar, cadastre o novo contrato como "Renovação".</p></CardHeader>
               <CardContent>
                 {data.renewals.pending.length ? (
                   <ul className="divide-y divide-slate-100 text-sm">
@@ -237,7 +239,7 @@ export default function Contracts() {
       {view === "em-negociacao" && (
         <div className="grid gap-5 lg:grid-cols-2">
             <Card className="min-w-0 border-slate-200 shadow-sm">
-              <CardHeader><CardTitle className="text-base">Em negociação</CardTitle><p className="text-xs text-slate-500">Ainda não renovaram; não contam como renovados.</p></CardHeader>
+              <CardHeader><CardTitle className="flex items-center gap-1 text-base">Em negociação<HelpButton title="Em negociação" help={HELP["jur.negotiating"]} /></CardTitle><p className="text-xs text-slate-500">Ainda não renovaram; não contam como renovados.</p></CardHeader>
               <CardContent>
                 {data.renewals.negotiating.length ? (
                   <ul className="divide-y divide-slate-100 text-sm">

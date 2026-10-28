@@ -14,6 +14,7 @@ import { useClickUpEvents } from "@/hooks/useClickUpEvents";
 import { useToast } from "@/hooks/use-toast";
 import { OPERATIONAL_MANAGEMENT_TITLE } from "@/lib/operationalManagement";
 import { groupOutOfScope, type OutOfScopeTask } from "@/lib/outOfScope";
+import { HelpDialog } from "@/components/HelpDialog";
 import { DASHBOARD_HELP, EXTRA_LISTS_HELP, SETTINGS_HELP, type HelpSection } from "@/lib/operationalManagementHelp";
 import { CompletionsChartCard, type CompletionsData } from "@/components/operational/CompletionsChartCard";
 import {
@@ -78,28 +79,6 @@ const PERIOD_OPTIONS: Array<{ value: PeriodKind; label: string }> = [
   { value: "custom", label: "Personalizado" },
 ];
 
-function HelpDialog({ open, onOpenChange, title, description, sections }: { open: boolean; onOpenChange: (open: boolean) => void; title: string; description: string; sections: HelpSection[] }) {
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
-        </DialogHeader>
-        <div className="space-y-4 text-sm">
-          {sections.map((section) => (
-            <section key={section.title}>
-              <h3 className="font-semibold text-slate-900">{section.title}</h3>
-              <ul className="mt-1 list-disc space-y-1 pl-5 text-slate-600">
-                {section.items.map((item) => <li key={item}>{item}</li>)}
-              </ul>
-            </section>
-          ))}
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
-}
 
 const hours = (value: number) => `${value.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} h`;
 const keyToDate = (key: string) => key.split("-").reverse().slice(0, 2).join("/");

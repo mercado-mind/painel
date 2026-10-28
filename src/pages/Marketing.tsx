@@ -1,4 +1,6 @@
 import { useState, Fragment } from "react";
+import { HelpButton } from "@/components/HelpDialog";
+import { HELP } from "@/lib/sectionHelp";
 import { useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Loader2 } from "lucide-react";
@@ -21,8 +23,8 @@ const FORMATS: Array<[string, string]> = [["story", "Stories"], ["reels", "Reels
 const FORMAT_NAME: Record<string, string> = Object.fromEntries(FORMATS);
 const NA = "não disponível pela API";
 const LABELS: Record<string, string> = { overview: "Visão geral", ads: "Meta Ads", instagram: "Instagram" };
-function Kpi({ title, value, hint }: { title: string; value: string; hint?: string }) {
-  return <Card className="border-slate-200 shadow-sm"><CardContent className="p-4"><p className="text-xs font-medium uppercase tracking-wide text-slate-500">{title}</p><p className="mt-1 text-xl font-bold text-slate-900">{value}</p>{hint && <p className="mt-1 text-xs text-slate-500">{hint}</p>}</CardContent></Card>;
+function Kpi({ title, value, hint, help }: { title: string; value: string; hint?: string; help?: string }) {
+  return <Card className="border-slate-200 shadow-sm"><CardContent className="p-4"><div className="flex items-start justify-between gap-1"><p className="text-xs font-medium uppercase tracking-wide text-slate-500">{title}</p><HelpButton title={title} help={help ? HELP[help] : undefined} className="-mr-2 -mt-1" /></div><p className="mt-1 text-xl font-bold text-slate-900">{value}</p>{hint && <p className="mt-1 text-xs text-slate-500">{hint}</p>}</CardContent></Card>;
 }
 export default function Marketing() {
   const { view = "overview" } = useParams();
@@ -86,14 +88,14 @@ function MarketingOverview() {
       {data.errors.length > 0 && <Card className="border-amber-200 bg-amber-50"><CardContent className="space-y-1 p-4 text-sm text-amber-800">{data.errors.map((warning, index) => <p key={index}>{warning}</p>)}</CardContent></Card>}
       {view === "ads" && <>
         <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(170px,1fr))]">
-          <Kpi title="Investimento no período" value={mixedCurrency ? "Moedas diferentes" : money(totalSpend, currencyCode)} hint="Todas as contas acessíveis" />
-          <Kpi title="Leads no período" value={int(totalResults)} hint="Ações de lead reportadas pela Meta" />
-          <Kpi title="Custo por lead" value={totalResults && !mixedCurrency ? money(totalSpend / totalResults, currencyCode) : "—"} hint="Investimento total ÷ leads" />
-          <Kpi title="Campanhas ativas" value={int((data.campaigns || []).filter((x) => x.status === "ACTIVE").length)} />
-          <Kpi title="Anúncios ativos" value={int((data.ads || []).filter((x) => x.status === "ACTIVE").length)} />
+          <Kpi help="mkt.spend" title="Investimento no período" value={mixedCurrency ? "Moedas diferentes" : money(totalSpend, currencyCode)} hint="Todas as contas acessíveis" />
+          <Kpi help="mkt.metaLeads" title="Leads no período" value={int(totalResults)} hint="Ações de lead reportadas pela Meta" />
+          <Kpi help="mkt.cpl" title="Custo por lead" value={totalResults && !mixedCurrency ? money(totalSpend / totalResults, currencyCode) : "—"} hint="Investimento total ÷ leads" />
+          <Kpi help="mkt.campaigns" title="Campanhas ativas" value={int((data.campaigns || []).filter((x) => x.status === "ACTIVE").length)} />
+          <Kpi help="mkt.campaigns" title="Anúncios ativos" value={int((data.ads || []).filter((x) => x.status === "ACTIVE").length)} />
         </div>
         <Card className="border-slate-200 shadow-sm"><CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
-          <div><CardTitle className="text-base">Campanhas e desempenho</CardTitle><p className="mt-1 text-xs text-slate-500">Clique na campanha para abrir conjuntos e depois anúncios. Valores do período selecionado.</p></div>
+          <div><CardTitle className="flex items-center gap-1 text-base">Campanhas e desempenho<HelpButton title="Campanhas e desempenho" help={HELP["mkt.campaigns"]} /></CardTitle><p className="mt-1 text-xs text-slate-500">Clique na campanha para abrir conjuntos e depois anúncios. Valores do período selecionado.</p></div>
           <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" className="h-4 w-4 accent-blue-600" checked={activeOnly} onChange={(e) => setActiveOnly(e.target.checked)} /> Somente ativos</label>
         </CardHeader><CardContent className="overflow-x-auto">
           <table className="w-full min-w-[760px] text-sm"><thead><tr className="border-b bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500"><th className="py-3 pl-3">Campanha / conjunto / anúncio</th><th className="px-3 text-right">Investimento</th><th className="px-3 text-right">Resultados</th><th className="px-3 text-right">Custo por resultado</th><th className="px-3 text-right">Orçamento diário</th></tr></thead><tbody>
@@ -109,18 +111,18 @@ function MarketingOverview() {
       </>}
       {view === "instagram" && <div className="space-y-3">
         <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(150px,1fr))]">
-          {FORMATS.map(([k, name]) => <Kpi key={k} title={name} value={int(posts.filter((p) => (p.format || "foto") === k).length)} hint={k === "story" ? "Gravados enquanto estão no ar (24h)" : "Publicados no período"} />)}
+          {FORMATS.map(([k, name]) => <Kpi key={k} help="mkt.ig.format" title={name} value={int(posts.filter((p) => (p.format || "foto") === k).length)} hint={k === "story" ? "Gravados enquanto estão no ar (24h)" : "Publicados no período"} />)}
         </div>
         {(data.instagramAccount || []).map((acc) => <div key={acc.profileId} className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(150px,1fr))]">
-          <Kpi title="Seguidores hoje" value={acc.followers === null ? "—" : int(acc.followers)} hint={acc.followers === null ? acc.unavailable.followers || NA : `@${acc.username}`} />
-          <Kpi title="Ganhamos" value={acc.gained === null ? "—" : `+${int(acc.gained)}`} hint={acc.gained === null ? acc.unavailable.follows || NA : "Novos seguidores no período"} />
-          <Kpi title="Perdemos" value={acc.lost === null ? "—" : `−${int(acc.lost)}`} hint={acc.lost === null ? acc.unavailable.follows || NA : "Deixaram de seguir no período"} />
-          <Kpi title="Saldo de seguidores" value={acc.net === null ? "—" : `${acc.net >= 0 ? "+" : "−"}${int(Math.abs(acc.net))}`} hint={acc.net === null ? acc.unavailable.follows || NA : acc.followsSource === "historico" ? "Pelo histórico diário do painel" : "Ganhos − perdas"} />
-          <Kpi title={acc.profileViewsMetric === "profile_links_taps" ? "Toques nos links do perfil" : "Visualizações do perfil"} value={acc.profileViews === null ? "—" : int(acc.profileViews)} hint={acc.profileViews === null ? acc.unavailable.profileViews || NA : acc.profileViewsMetric === "profile_links_taps" ? "A Meta não entrega mais visitas ao perfil; mostramos toques nos links" : "Visitas ao perfil no período"} />
-          <Kpi title="Visualizações totais" value={acc.views === null ? "—" : int(acc.views)} hint={acc.views === null ? acc.unavailable.views || NA : "Views de todo o conteúdo"} />
+          <Kpi help="mkt.ig.account" title="Seguidores hoje" value={acc.followers === null ? "—" : int(acc.followers)} hint={acc.followers === null ? acc.unavailable.followers || NA : `@${acc.username}`} />
+          <Kpi help="mkt.ig.account" title="Ganhamos" value={acc.gained === null ? "—" : `+${int(acc.gained)}`} hint={acc.gained === null ? acc.unavailable.follows || NA : "Novos seguidores no período"} />
+          <Kpi help="mkt.ig.account" title="Perdemos" value={acc.lost === null ? "—" : `−${int(acc.lost)}`} hint={acc.lost === null ? acc.unavailable.follows || NA : "Deixaram de seguir no período"} />
+          <Kpi help="mkt.followers" title="Saldo de seguidores" value={acc.net === null ? "—" : `${acc.net >= 0 ? "+" : "−"}${int(Math.abs(acc.net))}`} hint={acc.net === null ? acc.unavailable.follows || NA : acc.followsSource === "historico" ? "Pelo histórico diário do painel" : "Ganhos − perdas"} />
+          <Kpi help="mkt.ig.account" title={acc.profileViewsMetric === "profile_links_taps" ? "Toques nos links do perfil" : "Visualizações do perfil"} value={acc.profileViews === null ? "—" : int(acc.profileViews)} hint={acc.profileViews === null ? acc.unavailable.profileViews || NA : acc.profileViewsMetric === "profile_links_taps" ? "A Meta não entrega mais visitas ao perfil; mostramos toques nos links" : "Visitas ao perfil no período"} />
+          <Kpi help="mkt.ig.account" title="Visualizações totais" value={acc.views === null ? "—" : int(acc.views)} hint={acc.views === null ? acc.unavailable.views || NA : "Views de todo o conteúdo"} />
         </div>)}
       </div>}
-      {view === "instagram" && <Card className="border-slate-200 shadow-sm"><CardHeader><CardTitle className="text-base">Instagram · {posts.length} publicações</CardTitle><p className="text-xs text-slate-500">Perfis encontrados: {data.diagnostics.instagramUsernames.join(", ") || "nenhum"}.</p></CardHeader><CardContent className="overflow-x-auto">
+      {view === "instagram" && <Card className="border-slate-200 shadow-sm"><CardHeader><CardTitle className="flex items-center gap-1 text-base">Instagram · {posts.length} publicações<HelpButton title="Publicações do Instagram" help={HELP["mkt.posts"]} /></CardTitle><p className="text-xs text-slate-500">Perfis encontrados: {data.diagnostics.instagramUsernames.join(", ") || "nenhum"}.</p></CardHeader><CardContent className="overflow-x-auto">
         {data.diagnostics.instagramHint && <p className="mb-3 text-sm text-amber-700">{data.diagnostics.instagramHint}</p>}
         <table className="w-full text-sm"><thead><tr className="border-b text-left text-slate-500"><th className="py-2 pr-4">Publicação</th><th className="pr-4">Formato</th><th className="pr-4">Data</th><th className="text-right">Curtidas / comentários</th></tr></thead><tbody>
           {posts.map((post) => <tr className="border-b border-slate-100" key={post.id}><td className="max-w-[320px] truncate py-3 pr-4"><a className="text-blue-700 hover:underline" target="_blank" rel="noopener noreferrer" href={post.permalink}>@{post.username}: {post.caption || "Ver publicação"}</a></td><td className="pr-4">{FORMAT_NAME[post.format || ""] || post.type}</td><td className="pr-4">{new Date(post.date).toLocaleDateString("pt-BR")}</td><td className="text-right">{post.likes} / {post.comments}</td></tr>)}

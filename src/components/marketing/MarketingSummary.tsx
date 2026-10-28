@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { HelpButton } from "@/components/HelpDialog";
+import { HELP } from "@/lib/sectionHelp";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowDownRight, ArrowUpRight, Loader2, Sparkles } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, ComposedChart, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -34,11 +36,11 @@ function Delta({ value, goodWhenUp = true }: { value: number | null; goodWhenUp?
   return <span className={cn("inline-flex items-center text-xs font-medium", good === null ? "text-slate-500" : good ? "text-emerald-600" : "text-red-600")}><Icon className="h-3.5 w-3.5" />{Math.abs(value).toLocaleString("pt-BR")}%</span>;
 }
 
-function KpiCard({ title, value, sub, delta, goodWhenUp }: { title: string; value: string; sub?: string; delta?: number | null; goodWhenUp?: boolean }) {
+function KpiCard({ title, value, sub, delta, goodWhenUp, help }: { title: string; value: string; sub?: string; delta?: number | null; goodWhenUp?: boolean; help?: string }) {
   return (
     <Card className="min-w-0 border-slate-200 shadow-sm">
       <CardContent className="p-4">
-        <p className="text-xs font-medium uppercase tracking-wide text-slate-500">{title}</p>
+        <div className="flex items-start justify-between gap-1"><p className="text-xs font-medium uppercase tracking-wide text-slate-500">{title}</p><HelpButton title={title} help={help ? HELP[help] : undefined} className="-mr-2 -mt-1" /></div>
         <div className="mt-1 flex items-baseline gap-2"><p className="whitespace-nowrap font-bold leading-tight text-slate-900 [font-size:clamp(1.05rem,1.5vw,1.4rem)]">{value}</p>{delta !== undefined && <Delta value={delta ?? null} goodWhenUp={goodWhenUp} />}</div>
         {sub && <p className="mt-1 truncate text-xs text-slate-500" title={sub}>{sub}</p>}
       </CardContent>
@@ -46,10 +48,10 @@ function KpiCard({ title, value, sub, delta, goodWhenUp }: { title: string; valu
   );
 }
 
-function ChartCard({ title, hint, children, empty }: { title: string; hint?: string; children: React.ReactNode; empty?: string | null }) {
+function ChartCard({ title, hint, children, empty, help }: { title: string; hint?: string; children: React.ReactNode; empty?: string | null; help?: string }) {
   return (
     <Card className="min-w-0 border-slate-200 shadow-sm">
-      <CardHeader className="pb-1"><CardTitle className="text-sm">{title}</CardTitle>{hint && <p className="text-xs text-slate-500">{hint}</p>}</CardHeader>
+      <CardHeader className="pb-1"><CardTitle className="flex items-center gap-1 text-sm">{title}<HelpButton title={title} help={help ? HELP[help] : undefined} /></CardTitle>{hint && <p className="text-xs text-slate-500">{hint}</p>}</CardHeader>
       <CardContent className="h-60">{empty ? <p className="flex h-full items-center justify-center text-center text-sm text-slate-400">{empty}</p> : <ResponsiveContainer width="100%" height="100%">{children as React.ReactElement}</ResponsiveContainer>}</CardContent>
     </Card>
   );
@@ -82,13 +84,13 @@ export default function MarketingSummary() {
       {query.isError && <Card className="border-amber-200 bg-amber-50"><CardContent className="p-5 text-sm text-amber-800">{(query.error as Error).message}</CardContent></Card>}
       {d && k && <>
         <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(165px,1fr))]">
-          <KpiCard title="Investido (Meta)" value={money(k.spend.value)} delta={k.spend.delta} goodWhenUp={false} sub="vs. período anterior" />
-          <KpiCard title="Fundos disponíveis" value={funds?.available != null ? money(funds.available) : funds?.remainingLimit != null ? money(funds.remainingLimit) : "—"}
+          <KpiCard help="mkt.spend" title="Investido (Meta)" value={money(k.spend.value)} delta={k.spend.delta} goodWhenUp={false} sub="vs. período anterior" />
+          <KpiCard help="mkt.funds" title="Fundos disponíveis" value={funds?.available != null ? money(funds.available) : funds?.remainingLimit != null ? money(funds.remainingLimit) : "—"}
             sub={funds?.available != null ? "Saldo pré-pago na Meta" : funds?.remainingLimit != null ? "Limite de gastos restante (saldo não informado)" : "Não informado pela Meta"} />
-          <KpiCard title="Leads (CRM)" value={int(k.leads.value)} delta={k.leads.delta} sub="vs. período anterior" />
-          <KpiCard title="Custo por lead" value={money(k.costPerLead.value)} delta={k.costPerLead.delta} goodWhenUp={false} sub={`Por resultado (Meta): ${money(k.costPerResult.value)}`} />
-          <KpiCard title="Seguidores" value={int(k.followers.value)} sub={k.followers.net == null ? "Ganho no período: —" : `${k.followers.net >= 0 ? "+" : "−"}${int(Math.abs(k.followers.net))} no período`} />
-          <KpiCard title="Posts no período" value={int(k.posts.value)} delta={k.posts.delta} sub="Instagram, todos os formatos" />
+          <KpiCard help="mkt.leads" title="Leads (CRM)" value={int(k.leads.value)} delta={k.leads.delta} sub="vs. período anterior" />
+          <KpiCard help="mkt.cpl" title="Custo por lead" value={money(k.costPerLead.value)} delta={k.costPerLead.delta} goodWhenUp={false} sub={`Por resultado (Meta): ${money(k.costPerResult.value)}`} />
+          <KpiCard help="mkt.followers" title="Seguidores" value={int(k.followers.value)} sub={k.followers.net == null ? "Ganho no período: —" : `${k.followers.net >= 0 ? "+" : "−"}${int(Math.abs(k.followers.net))} no período`} />
+          <KpiCard help="mkt.posts" title="Posts no período" value={int(k.posts.value)} delta={k.posts.delta} sub="Instagram, todos os formatos" />
         </div>
 
         {d.highlights.length > 0 && (
@@ -100,7 +102,7 @@ export default function MarketingSummary() {
         )}
 
         <div className="grid gap-5 lg:grid-cols-2">
-          <ChartCard title="Investimento e leads por dia" hint="Barras: investido · linha: leads do CRM" empty={hasSpend ? null : "Sem investimento ou leads no período."}>
+          <ChartCard help="mkt.chart.spendLeads" title="Investimento e leads por dia" hint="Barras: investido · linha: leads do CRM" empty={hasSpend ? null : "Sem investimento ou leads no período."}>
             <ComposedChart data={daily} margin={{ top: 5, right: 5, left: 0, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
               <XAxis dataKey="name" tick={tick} minTickGap={16} />
@@ -112,7 +114,7 @@ export default function MarketingSummary() {
               <Line yAxisId="leads" dataKey="leads" name="Leads" stroke={C.leads} strokeWidth={2} dot={false} />
             </ComposedChart>
           </ChartCard>
-          <ChartCard title="Custo por resultado por dia" hint="Investido ÷ resultados da Meta no dia" empty={daily.some((x) => x.costPerResult !== null) ? null : "Sem resultados da Meta no período."}>
+          <ChartCard help="mkt.chart.cpr" title="Custo por resultado por dia" hint="Investido ÷ resultados da Meta no dia" empty={daily.some((x) => x.costPerResult !== null) ? null : "Sem resultados da Meta no período."}>
             <LineChart data={daily} margin={{ top: 5, right: 5, left: 0, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
               <XAxis dataKey="name" tick={tick} minTickGap={16} /><YAxis tick={tick} width={58} tickFormatter={axisMoney} />
@@ -120,7 +122,7 @@ export default function MarketingSummary() {
               <Line dataKey="costPerResult" name="Custo por resultado" stroke={C.cost} strokeWidth={2} dot={false} connectNulls />
             </LineChart>
           </ChartCard>
-          <ChartCard title="Seguidores ganhos por dia" hint="Instagram" empty={hasFollowers ? null : "A Meta ainda não entregou seguidores por dia. O painel guarda o total diário e o gráfico se completa com o tempo."}>
+          <ChartCard help="mkt.chart.followers" title="Seguidores ganhos por dia" hint="Instagram" empty={hasFollowers ? null : "A Meta ainda não entregou seguidores por dia. O painel guarda o total diário e o gráfico se completa com o tempo."}>
             <BarChart data={daily} margin={{ top: 5, right: 5, left: 0, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
               <XAxis dataKey="name" tick={tick} minTickGap={16} /><YAxis tick={tick} width={34} allowDecimals={false} />
@@ -128,7 +130,7 @@ export default function MarketingSummary() {
               <Bar dataKey="followersGained" name="Seguidores ganhos" fill={C.followers} radius={[3, 3, 0, 0]} />
             </BarChart>
           </ChartCard>
-          <ChartCard title="Posts por dia" hint="Por formato" empty={hasPosts ? null : "Nenhum post no período."}>
+          <ChartCard help="mkt.chart.posts" title="Posts por dia" hint="Por formato" empty={hasPosts ? null : "Nenhum post no período."}>
             <BarChart data={daily} margin={{ top: 5, right: 5, left: 0, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
               <XAxis dataKey="name" tick={tick} minTickGap={16} /><YAxis tick={tick} width={28} allowDecimals={false} />

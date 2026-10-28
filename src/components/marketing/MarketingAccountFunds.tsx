@@ -1,4 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
+import { HelpButton } from "@/components/HelpDialog";
+import { HELP } from "@/lib/sectionHelp";
 import { Wallet } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 import { RefreshButton, UpdatedAgo } from "./MarketingToolbar";
@@ -9,7 +11,7 @@ export default function MarketingAccountFunds() {
   const query = useQuery<Funds>({ queryKey: ["marketing", "account-funds"], queryFn: () => apiRequest("/api/marketing/account-funds", { noCache: true }),
     staleTime: 300000, retry: false, refetchOnWindowFocus: false });
   return <section className="rounded-xl border border-slate-200 bg-white p-4 md:p-5">
-    <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="flex items-center gap-2 text-sm font-semibold text-slate-900"><Wallet aria-hidden="true" className="h-4 w-4 text-slate-500" />Fundos disponíveis · Meta Ads</h2><p className="mt-1 text-xs text-slate-500">Saldo pré-pago confirmado, quando disponibilizado pela Meta.</p></div>
+    <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="flex items-center gap-2 text-sm font-semibold text-slate-900"><Wallet aria-hidden="true" className="h-4 w-4 text-slate-500" />Fundos disponíveis · Meta Ads<HelpButton title="Fundos disponíveis" help={HELP["mkt.funds"]} /></h2><p className="mt-1 text-xs text-slate-500">Saldo pré-pago confirmado, quando disponibilizado pela Meta.</p></div>
       <div className="flex items-center gap-2"><UpdatedAgo at={query.data?.updatedAt} /><RefreshButton tab="funds" availableIn={query.data?.refreshAvailableIn} /></div>
     </div>
     {query.isError && <p role="alert" className="mt-3 text-sm text-amber-800">{query.error?.message}</p>}
@@ -21,7 +23,6 @@ export default function MarketingAccountFunds() {
         {account.remainingLimit != null && account.currency && <p className="mt-1 text-sm text-slate-600">Limite de gastos restante: {fmt(account.remainingLimit, account.currency)} <span className="text-xs text-slate-400">(de {fmt(account.spendCap || 0, account.currency)} — não é dinheiro na conta)</span></p>}
         {account.amountDue != null && account.currency && <p className="mt-1 text-sm text-slate-600">A pagar à Meta: {fmt(account.amountDue, account.currency)}</p>}
       </div>)}
-      <p className="text-xs text-slate-500">Limite de gastos e valores a pagar não são fundos disponíveis e não são usados como saldo.</p>
     </div>}
   </section>;
 }

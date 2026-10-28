@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { HelpButton } from "@/components/HelpDialog";
+import { HELP } from "@/lib/sectionHelp";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Loader2, Search } from "lucide-react";
 import { apiRequest } from "@/lib/api";
@@ -62,7 +64,7 @@ export default function MarketingLeads() {
     {query.isError && <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">{query.error.message}</p>}
     {data && <>
       {!data.complete && !!data.warnings.length && <div role="alert" className="flex gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><AlertTriangle aria-hidden="true" className="h-5 w-5 shrink-0" /><p>{data.warnings.join(" ")}</p></div>}
-      <div className="max-w-sm rounded-lg border border-slate-200 bg-white px-5 py-4"><p className="text-sm text-slate-500">Quantidade de leads</p><p className="mt-1 text-3xl font-semibold tabular-nums text-slate-900">{number(data.total)}</p><p className="mt-1 text-xs text-slate-400">Na seleção atual · todas as páginas</p></div>
+      <div className="max-w-sm rounded-lg border border-slate-200 bg-white px-5 py-4"><div className="flex items-center justify-between gap-1"><p className="text-sm text-slate-500">Quantidade de leads</p><HelpButton title="Quantidade de leads" help={HELP["mkt.leadsCount"]} /></div><p className="mt-1 text-3xl font-semibold tabular-nums text-slate-900">{number(data.total)}</p><p className="mt-1 text-xs text-slate-400">Na seleção atual · todas as páginas</p></div>
     </>}
     <form className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white p-3" onSubmit={(event) => { event.preventDefault(); setAppliedSearch(search.trim()); setPage(0); }}>
       <Search aria-hidden="true" className="ml-1 h-5 w-5 shrink-0 text-slate-400" /><input aria-label="Buscar leads" className="min-h-11 min-w-0 flex-1 bg-transparent text-sm outline-none" placeholder="Buscar por nome, origem, campanha ou resposta..." value={search} onChange={(event) => setSearch(event.target.value)} maxLength={120} />
