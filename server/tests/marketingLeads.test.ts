@@ -312,6 +312,10 @@ test("financial query returns only minimized account amounts and safe provider e
   assert.equal(result.accounts[0].amountDue, 50);
   assert.equal(result.complete, true);
   assert.equal(JSON.stringify(result).includes("sensitive-card-data"), false);
+  const prepaid = await fetchMetaAccountFunds("fake-secret", "1", async () => ({ id: "act_1", name: "Pré-paga", currency: "BRL", is_prepay_account: true, funding_source_details: { display_string: "Saldo disponível (R$1.234,56 BRL)" } }));
+  assert.equal(prepaid.accounts[0].availableFunds, 1234.56);
+  assert.equal(prepaid.complete, true);
+  assert.equal(JSON.stringify(prepaid).includes("R$1.234"), false);
   const failed = await fetchMetaAccountFunds("fake-secret", undefined, async () => { throw new Error("fake-secret"); });
   assert.equal(failed.complete, false);
   assert.equal(JSON.stringify(failed).includes("fake-secret"), false);

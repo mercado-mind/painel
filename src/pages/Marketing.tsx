@@ -9,12 +9,16 @@ import MarketingLeads from "@/components/marketing/MarketingLeads";
 import MarketingAccountFunds from "@/components/marketing/MarketingAccountFunds";
 
 type Metric = { id: string; name: string; accountId: string; account: string; currency: string; status: string; spend: number; results: number; resultType: string | null; costPerResult: number | null; impressions: number; clicks: number; budget?: number | null; campaignId?: string; adsetId?: string };
-type Post = { id: string; caption: string; type: string; date: string; permalink: string; likes: number; comments: number };
-type Overview = { updatedAt?: string | null; refreshAvailableIn?: number; accounts: Metric[]; campaigns: Metric[]; adsets: Metric[]; ads: Metric[]; instagram: Array<{ id: string; username: string; posts: Post[] }>; errors: string[]; diagnostics: { adAccountsFound: number; instagramProfilesFound: number; instagramUsernames: string[]; instagramHint: string | null } };
+type IgAccount = { profileId: string; username: string; followers: number | null; profileViews: number | null; views: number | null; reach: number | null; gained: number | null; lost: number | null; net: number | null; unavailable: Record<string, string> };
+type Post = { id: string; caption: string; type: string; format?: string; date: string; permalink: string; likes: number; comments: number };
+type Overview = { updatedAt?: string | null; refreshAvailableIn?: number; accounts: Metric[]; campaigns: Metric[]; adsets: Metric[]; ads: Metric[]; instagram: Array<{ id: string; username: string; posts: Post[] }>; instagramAccount?: IgAccount[]; errors: string[]; diagnostics: { adAccountsFound: number; instagramProfilesFound: number; instagramUsernames: string[]; instagramHint: string | null } };
 const money = (v: number, cur = "BRL") => new Intl.NumberFormat("pt-BR", { style: "currency", currency: cur }).format(v);
 const int = (v: number) => new Intl.NumberFormat("pt-BR").format(v);
 const dateString = (date: Date) => date.toISOString().slice(0, 10);
 const kind = (type: string | null) => type?.includes("lead") ? "Leads" : type?.includes("messaging") ? "Conversas" : type === "link_click" ? "Cliques no link" : type === "purchase" ? "Compras" : "Resultados";
+const FORMATS: Array<[string, string]> = [["story", "Stories"], ["reels", "Reels"], ["foto", "Foto estática"], ["carrossel", "Carrossel"]];
+const FORMAT_NAME: Record<string, string> = Object.fromEntries(FORMATS);
+const NA = "não disponível pela API";
 const LABELS: Record<string, string> = { overview: "Visão geral", ads: "Meta Ads", instagram: "Instagram" };
 function Kpi({ title, value, hint }: { title: string; value: string; hint?: string }) {
   return <Card className="border-slate-200 shadow-sm"><CardContent className="p-4"><p className="text-xs font-medium uppercase tracking-wide text-slate-500">{title}</p><p className="mt-1 text-xl font-bold text-slate-900">{value}</p>{hint && <p className="mt-1 text-xs text-slate-500">{hint}</p>}</CardContent></Card>;
@@ -102,10 +106,23 @@ function MarketingOverview() {
           </tbody></table>{campaigns.length === 0 && <p className="py-6 text-center text-sm text-slate-500">Nenhuma campanha corresponde ao filtro. Desative "Somente ativos" para consultar as demais.</p>}
         </CardContent></Card>
       </>}
+      {(view === "overview" || view === "instagram") && <div className="space-y-3">
+        <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(150px,1fr))]">
+          {FORMATS.map(([k, name]) => <Kpi key={k} title={name} value={int(posts.filter((p) => (p.format || "foto") === k).length)} hint={k === "story" ? "Gravados enquanto estão no ar (24h)" : "Publicados no período"} />)}
+        </div>
+        {(data.instagramAccount || []).map((acc) => <div key={acc.profileId} className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(150px,1fr))]">
+          <Kpi title="Seguidores hoje" value={acc.followers === null ? "—" : int(acc.followers)} hint={acc.followers === null ? acc.unavailable.followers || NA : `@${acc.username}`} />
+          <Kpi title="Ganhamos" value={acc.gained === null ? "—" : `+${int(acc.gained)}`} hint={acc.gained === null ? acc.unavailable.follows || NA : "Novos seguidores no período"} />
+          <Kpi title="Perdemos" value={acc.lost === null ? "—" : `−${int(acc.lost)}`} hint={acc.lost === null ? acc.unavailable.follows || NA : "Deixaram de seguir no período"} />
+          <Kpi title="Saldo de seguidores" value={acc.net === null ? "—" : `${acc.net >= 0 ? "+" : "−"}${int(Math.abs(acc.net))}`} hint={acc.net === null ? NA : "Ganhos − perdas"} />
+          <Kpi title="Visualizações do perfil" value={acc.profileViews === null ? "—" : int(acc.profileViews)} hint={acc.profileViews === null ? acc.unavailable.profileViews || NA : "Visitas ao perfil no período"} />
+          <Kpi title="Visualizações totais" value={acc.views === null ? "—" : int(acc.views)} hint={acc.views === null ? acc.unavailable.views || NA : "Views de todo o conteúdo"} />
+        </div>)}
+      </div>}
       {(view === "overview" || view === "instagram") && <Card className="border-slate-200 shadow-sm"><CardHeader><CardTitle className="text-base">Instagram · {posts.length} publicações</CardTitle><p className="text-xs text-slate-500">Perfis encontrados: {data.diagnostics.instagramUsernames.join(", ") || "nenhum"}.</p></CardHeader><CardContent className="overflow-x-auto">
         {data.diagnostics.instagramHint && <p className="mb-3 text-sm text-amber-700">{data.diagnostics.instagramHint}</p>}
         <table className="w-full text-sm"><thead><tr className="border-b text-left text-slate-500"><th className="py-2 pr-4">Publicação</th><th className="pr-4">Formato</th><th className="pr-4">Data</th><th className="text-right">Curtidas / comentários</th></tr></thead><tbody>
-          {posts.map((post) => <tr className="border-b border-slate-100" key={post.id}><td className="max-w-[320px] truncate py-3 pr-4"><a className="text-blue-700 hover:underline" target="_blank" rel="noopener noreferrer" href={post.permalink}>@{post.username}: {post.caption || "Ver publicação"}</a></td><td className="pr-4">{post.type}</td><td className="pr-4">{new Date(post.date).toLocaleDateString("pt-BR")}</td><td className="text-right">{post.likes} / {post.comments}</td></tr>)}
+          {posts.map((post) => <tr className="border-b border-slate-100" key={post.id}><td className="max-w-[320px] truncate py-3 pr-4"><a className="text-blue-700 hover:underline" target="_blank" rel="noopener noreferrer" href={post.permalink}>@{post.username}: {post.caption || "Ver publicação"}</a></td><td className="pr-4">{FORMAT_NAME[post.format || ""] || post.type}</td><td className="pr-4">{new Date(post.date).toLocaleDateString("pt-BR")}</td><td className="text-right">{post.likes} / {post.comments}</td></tr>)}
         </tbody></table>{posts.length === 0 && <p className="py-6 text-center text-sm text-slate-500">Nenhuma publicação encontrada no período.</p>}
       </CardContent></Card>}
     </div>}

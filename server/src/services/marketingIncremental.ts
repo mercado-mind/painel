@@ -341,6 +341,7 @@ export const marketingIncremental = {
         const warnings: string[] = [];
         const profiles = await this.instagramProfiles(token);
         let fetchedDays = 0;
+        for (const profile of profiles) await captureStories(profile, token).catch(() => warnings.push(`Instagram @${profile.username}: stories indisponíveis agora.`));
         for (const profile of profiles) {
             const coverage = await readCoverage("instagram_media", profile.id, period.since, period.until);
             const ranges = missingRanges("instagram_media", period.since, period.until, coverage, Date.now(), force);
@@ -350,9 +351,9 @@ export const marketingIncremental = {
             try {
                 const since = Math.floor(Date.parse(`${ranges[0].since}T00:00:00-03:00`) / 1000);
                 const until = Math.floor(Date.parse(`${ranges[ranges.length - 1].until}T23:59:59-03:00`) / 1000);
-                const media = await collect("instagram", `${profile.id}/media`, token, { fields: "id,caption,media_type,timestamp,permalink,like_count,comments_count", since: String(since), until: String(until) }, 20);
+                const media = await collect("instagram", `${profile.id}/media`, token, { fields: "id,caption,media_type,media_product_type,timestamp,permalink,like_count,comments_count", since: String(since), until: String(until) }, 20);
                 const rows = media.filter((m) => m.timestamp).map((m) => ({
-                    id: String(m.id), profile_id: profile.id, username: profile.username, caption: (m.caption || "").slice(0, 2000), media_type: m.media_type || null,
+                    id: String(m.id), profile_id: profile.id, username: profile.username, caption: (m.caption || "").slice(0, 2000), media_type: m.media_type || null, media_product_type: m.media_product_type || null,
                     posted_at: m.timestamp, permalink: m.permalink || null, likes: num(m.like_count), comments: num(m.comments_count), fetched_at: new Date().toISOString(),
                 }));
                 if (rows.length) {
@@ -386,13 +387,13 @@ export const marketingIncremental = {
 
     async readInstagram(period: Period) {
         assertMarketingDevelopment();
-        const { data, error } = await supabase.from("marketing_instagram_posts").select("id, profile_id, username, caption, media_type, posted_at, permalink, likes, comments")
+        const { data, error } = await supabase.from("marketing_instagram_posts").select("id, profile_id, username, caption, media_type, media_product_type, posted_at, permalink, likes, comments")
             .gte("posted_at", `${period.since}T03:00:00.000Z`).lte("posted_at", `${saoPauloNextDay(period.until)}T02:59:59.999Z`).order("posted_at", { ascending: false });
         check(error);
         const byProfile = new Map<string, { id: string; username: string; posts: Row[] }>();
         for (const p of data || []) {
             const entry = byProfile.get(p.profile_id) || { id: p.profile_id, username: p.username || p.profile_id, posts: [] };
-            entry.posts.push({ id: p.id, caption: p.caption || "", type: p.media_type, date: p.posted_at, permalink: p.permalink, likes: p.likes, comments: p.comments });
+            entry.posts.push({ id: p.id, caption: p.caption || "", type: p.media_type, productType: p.media_product_type || null, format: postFormat(p.media_type, p.media_product_type), date: p.posted_at, permalink: p.permalink, likes: p.likes, comments: p.comments });
             byProfile.set(p.profile_id, entry);
         }
         return [...byProfile.values()];
@@ -413,6 +414,76 @@ export const marketingIncremental = {
         return { complete, updatedAt };
     },
 };
+
+/** Formato para os cards: Stories, Reels, Foto estática, Carrossel. */
+export function postFormat(mediaType: string | null, productType: string | null): "story" | "reels" | "foto" | "carrossel" | "video" {
+    if (productType === "STORY") return "story";
+    if (productType === "REELS") return "reels";
+    if (mediaType === "CAROUSEL_ALBUM") return "carrossel";
+    if (mediaType === "VIDEO") return "reels"; // vídeos de feed hoje são publicados como Reels
+    return "foto";
+}
+
+/** Stories só ficam 24h na API: grava os que estão no ar a cada leitura. */
+async function captureStories(profile: { id: string; username: string }, token: string) {
+    const stories = await collect("instagram", `${profile.id}/stories`, token, { fields: "id,caption,media_type,media_product_type,timestamp,permalink" }, 3);
+    const rows = stories.filter((m) => m.timestamp).map((m) => ({
+        id: String(m.id), profile_id: profile.id, username: profile.username, caption: (m.caption || "").slice(0, 2000), media_type: m.media_type || null,
+        media_product_type: "STORY", posted_at: m.timestamp, permalink: m.permalink || null, likes: 0, comments: 0, fetched_at: new Date().toISOString(),
+    }));
+    if (rows.length) { const { error } = await supabase.from("marketing_instagram_posts").upsert(rows, { onConflict: "id" }); check(error); }
+}
+
+/** Soma total_value de um metric (com ou sem breakdown). */
+function totalValue(data: Row[], metric: string, breakdownKey?: string): number | Record<string, number> | null {
+    const m = data.find((d) => d.name === metric);
+    if (!m) return null;
+    if (!breakdownKey) return num(m.total_value?.value);
+    const out: Record<string, number> = {};
+    for (const b of m.total_value?.breakdowns || []) for (const r of b.results || []) out[String(r.dimension_values?.[0])] = num(r.value);
+    return out;
+}
+
+/** Números da conta do Instagram no período (visualizações do perfil, seguidores). Janelas de até 30 dias. */
+export async function instagramAccountStats(profileId: string, token: string, period: Period) {
+    const unavailable: Record<string, string> = {};
+    const out = { followers: null as number | null, profileViews: null as number | null, views: null as number | null, reach: null as number | null,
+        gained: null as number | null, lost: null as number | null, net: null as number | null };
+    try { const me = await graphGet("instagram", profileId, token, { fields: "followers_count" }); out.followers = me?.value?.followers_count ?? null; }
+    catch { unavailable.followers = "A API não devolveu o total de seguidores."; }
+    const windows: Array<[string, string]> = [];
+    for (let d = period.since; d <= period.until;) {
+        const end = [addDaysIso(d, 29), period.until].sort()[0];
+        windows.push([d, end]); d = addDaysIso(end, 1);
+    }
+    const ts = (day: string, endOfDay = false) => String(Math.floor(Date.parse(`${day}T${endOfDay ? "23:59:59" : "00:00:00"}-03:00`) / 1000));
+    let pv = 0, views = 0, reach = 0, gained = 0, lost = 0, pvOk = true, viewsOk = true, reachOk = true, followOk = true;
+    for (const [a, b] of windows) {
+        const base = { period: "day", metric_type: "total_value", since: ts(a), until: ts(b, true) };
+        try {
+            const r = await graphGet("instagram", `${profileId}/insights`, token, { ...base, metric: "profile_views,views,reach" });
+            const data: Row[] = r?.value?.data || [];
+            const p1 = totalValue(data, "profile_views"), p2 = totalValue(data, "views"), p3 = totalValue(data, "reach");
+            if (p1 === null) pvOk = false; else pv += p1 as number;
+            if (p2 === null) viewsOk = false; else views += p2 as number;
+            if (p3 === null) reachOk = false; else reach += p3 as number;
+            if (r?.status !== 200) { pvOk = viewsOk = reachOk = false; }
+        } catch { pvOk = viewsOk = reachOk = false; }
+        try {
+            const r = await graphGet("instagram", `${profileId}/insights`, token, { ...base, metric: "follows_and_unfollows", breakdown: "follow_type" });
+            const f = totalValue(r?.value?.data || [], "follows_and_unfollows", "follow_type") as Record<string, number> | null;
+            if (!f || r?.status !== 200) followOk = false; else { gained += num(f.FOLLOWER); lost += num(f.NON_FOLLOWER); }
+        } catch { followOk = false; }
+    }
+    if (pvOk) out.profileViews = pv; else unavailable.profileViews = "A Meta não liberou visualizações do perfil para este período/token.";
+    if (viewsOk) out.views = views; else unavailable.views = "A Meta não liberou visualizações da conta para este período/token.";
+    if (reachOk) out.reach = reach;
+    if (followOk) { out.gained = gained; out.lost = lost; out.net = gained - lost; }
+    else unavailable.follows = "A Meta só entrega ganhos/perdas de seguidores para contas com 100+ seguidores e dos últimos 2 anos; não veio para este período.";
+    return { ...out, unavailable };
+}
+
+function addDaysIso(day: string, n: number) { const d = new Date(`${day}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
 
 function saoPauloNextDay(day: string) {
     const d = new Date(`${day}T12:00:00Z`);

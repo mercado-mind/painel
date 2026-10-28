@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Loader2, Search } from "lucide-react";
 import { apiRequest } from "@/lib/api";
-import { MultiChips, PeriodPicker, REVENUE_BUCKETS, RefreshButton, SearchSelect, Segmented, UpdatedAgo, rangeParams, today, type RangeState } from "./MarketingToolbar";
+import { FilterButton, PeriodPicker, REVENUE_BUCKETS, RefreshButton, UpdatedAgo, rangeParams, today, type FilterValue, type RangeState } from "./MarketingToolbar";
 import { Button } from "@/components/ui/button";
 import MarketingLeadsTable, { type MarketingLead } from "./MarketingLeadsTable";
 import LeadDistributionCharts, { type LeadDistribution } from "./LeadDistributionCharts";
@@ -25,10 +25,11 @@ export default function MarketingLeads() {
   const [page, setPage] = useState(0);
   const [search, setSearch] = useState("");
   const [appliedSearch, setAppliedSearch] = useState("");
-  const [campaignId, setCampaignId] = useState("");
-  const [adId, setAdId] = useState("");
-  const [marketplace, setMarketplace] = useState("all");
-  const [revenues, setRevenues] = useState<string[]>([]);
+  const [filters, setFilters] = useState<FilterValue>({});
+  const ids = (key: string) => (filters[key] || []).flatMap((v) => v.split(",")).filter(Boolean);
+  const campaignId = ids("campaign").join(","), adId = ids("ad").join(",");
+  const marketplace = (filters.marketplace || []).join(",") || "all";
+  const revenues = filters.revenue || [];
   // Retain only non-personal filter options while a new database query loads.
   const [savedOptions, setSavedOptions] = useState<LeadPage["filters"]>({ campaigns: [], ads: [], revenues: [] });
   const range = rangeParams(rangeState);
@@ -50,11 +51,13 @@ export default function MarketingLeads() {
       </div>
     </header>
     <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white p-2">
-      <PeriodPicker value={rangeState} onChange={(r) => { setRangeState(r); setPage(0); setCampaignId(""); setAdId(""); }} />
-      <SearchSelect label="Campanha" allLabel="Todas" value={campaignId} options={options.campaigns} onChange={(id) => { setCampaignId(id); setAdId(""); setPage(0); }} />
-      <SearchSelect label="Anúncio" allLabel="Todos" value={adId} options={options.ads} onChange={(id) => { setAdId(id); setPage(0); }} />
-      <Segmented label="Vende em marketplace" value={marketplace} options={[["all", "Todos"], ["Sim", "Sim"], ["Não", "Não"], ["Não informado", "N/I"]]} onChange={(v) => { setMarketplace(v); setPage(0); }} />
-      <MultiChips label="Faturamento" options={REVENUE_BUCKETS} value={revenues} onChange={(v) => { setRevenues(v); setPage(0); }} />
+      <FilterButton value={filters} onChange={(v) => { setFilters(v); setPage(0); }} fields={[
+        { key: "campaign", label: "Campanha", options: options.campaigns },
+        { key: "ad", label: "Anúncio", options: options.ads },
+        { key: "revenue", label: "Faturamento", options: REVENUE_BUCKETS.map((r) => ({ id: r, name: r })) },
+        { key: "marketplace", label: "Vende em marketplace", options: [["Sim", "Sim"], ["Não", "Não"], ["Não informado", "Não informado"]].map(([id, name]) => ({ id, name })) },
+      ]} />
+      <div className="ml-auto"><PeriodPicker value={rangeState} onChange={(r) => { setRangeState(r); setPage(0); }} /></div>
     </div>
     {!validRange && <p role="alert" className="text-sm text-red-700">Selecione um período válido.</p>}
     {query.isError && <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">{query.error.message}</p>}

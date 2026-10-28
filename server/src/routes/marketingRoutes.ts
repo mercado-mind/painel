@@ -4,7 +4,7 @@ import { requireAdmin } from "../middlewares/requireAdmin";
 import { attributeCrmLeads, parseMarketingPeriod, listMarketingLeads, type Period } from "../services/marketingLeadsService";
 import { fetchMetaAccountFunds } from "../services/marketingFundsService";
 import { marketingStore } from "../services/marketingStore";
-import { marketingIncremental, metaGraph } from "../services/marketingIncremental";
+import { instagramAccountStats, marketingIncremental, metaGraph } from "../services/marketingIncremental";
 import { supabase } from "../config/supabase";
 
 const router = Router();
@@ -44,6 +44,28 @@ async function ensureFunds(force = false) {
   } catch { await marketingStore.fail(run).catch(() => {}); return saved; }
 }
 
+/** Números da conta do Instagram por período, guardados no banco (hoje: 15 min; passado: 1 dia). */
+async function igAccount(period: Period, profiles: Array<{ id: string; username: string }>, force: boolean) {
+  const token = process.env.ACESS_TOKEN_INST?.trim();
+  const out: any[] = [];
+  const today = new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0, 10);
+  const ttl = period.until >= today ? 15 * 60_000 : 24 * 3_600_000;
+  for (const profile of profiles) {
+    const key = `ig-account:${profile.id}:${period.since}:${period.until}`;
+    try {
+      const saved = await marketingStore.snapshot(key);
+      const fresh = saved && Date.now() - Date.parse(String(saved.fetchedAt)) < ttl;
+      if ((fresh && !force) || !token) { if (saved) out.push({ ...(saved.payload as object), username: profile.username }); continue; }
+      const run = await marketingStore.claim(key);
+      if (!run) { if (saved) out.push({ ...(saved.payload as object), username: profile.username }); continue; }
+      const stats = await instagramAccountStats(profile.id, token, period);
+      await marketingStore.saveSnapshot(run, key, "overview", { profileId: profile.id, ...stats }, true, period);
+      out.push({ profileId: profile.id, username: profile.username, ...stats });
+    } catch { /* mantém o que tiver */ }
+  }
+  return out;
+}
+
 async function overviewPayload(period: Period, view: string, force = false) {
   const wantsAds = view !== "instagram", wantsInstagram = view !== "ads";
   const [metaFill, igFill] = await Promise.all([
@@ -54,8 +76,10 @@ async function overviewPayload(period: Period, view: string, force = false) {
     wantsAds ? marketingIncremental.readMeta(period) : Promise.resolve({ accounts: [], campaigns: [], adsets: [], ads: [], complete: true, updatedAt: null }),
     wantsInstagram ? marketingIncremental.readInstagram(period) : Promise.resolve([]),
   ]);
+  let instagramAccount: any[] = [];
+  if (wantsInstagram) instagramAccount = await igAccount(period, (igFill as any).profiles || [], force);
   const usernames = [...new Set([...(igFill as any).profiles?.map((p: any) => p.username) || [], ...instagram.map((p) => p.username)])];
-  return { ...period, accounts: meta.accounts, campaigns: meta.campaigns, adsets: meta.adsets, ads: meta.ads, instagram,
+  return { ...period, accounts: meta.accounts, campaigns: meta.campaigns, adsets: meta.adsets, ads: meta.ads, instagram, instagramAccount,
     errors: [...metaFill.warnings, ...igFill.warnings], updatedAt: meta.updatedAt || null,
     diagnostics: { adAccountsFound: meta.accounts.length, instagramProfilesFound: usernames.length, instagramUsernames: usernames,
       instagramHint: wantsInstagram && !usernames.length ? "Defina META_INSTAGRAM_ACCOUNT_ID no backend se o token não permitir descoberta automática." : null } };
@@ -74,13 +98,15 @@ router.get("/leads", async (req, res) => {
   try { period = parseMarketingPeriod(req.query); }
   catch { return res.status(400).json({ error: "Selecione um período válido de até 366 dias." }); }
   const adId = req.query.adId, campaignId = req.query.campaignId, page = Number(req.query.page ?? 0);
-  if (adId !== undefined && (typeof adId !== "string" || !/^\d{1,40}$/.test(adId))) return res.status(400).json({ error: "Identificador de anúncio inválido." });
-  if (campaignId !== undefined && (typeof campaignId !== "string" || !/^\d{1,40}$/.test(campaignId))) return res.status(400).json({ error: "Identificador de campanha inválido." });
+  const idList = /^\d{1,40}(,\d{1,40}){0,199}$/;
+  if (adId !== undefined && (typeof adId !== "string" || !idList.test(adId))) return res.status(400).json({ error: "Identificador de anúncio inválido." });
+  if (campaignId !== undefined && (typeof campaignId !== "string" || !idList.test(campaignId))) return res.status(400).json({ error: "Identificador de campanha inválido." });
   if (!Number.isInteger(page) || page < 0 || page > 10000) return res.status(400).json({ error: "Página inválida." });
   const search = typeof req.query.search === "string" ? req.query.search.slice(0, 120) : "";
   const source = req.query.source ?? "all", marketplace = req.query.marketplace ?? "all";
   if (!["all", "matched", "unmatched"].includes(String(source))) return res.status(400).json({ error: "Filtro de origem inválido." });
-  if (!["all", "Sim", "Não", "Não informado"].includes(String(marketplace))) return res.status(400).json({ error: "Filtro de marketplace inválido." });
+  const marketplaces = String(marketplace).split(",");
+  if (!marketplaces.every((m) => ["all", "Sim", "Não", "Não informado"].includes(m))) return res.status(400).json({ error: "Filtro de marketplace inválido." });
   let revenues: string[] = [];
   try {
     if (req.query.revenues !== undefined) {
@@ -96,12 +122,13 @@ router.get("/leads", async (req, res) => {
     const extra = { updatedAt: crm.fetchedAt, refreshAvailableIn: await refreshAvailableIn("leads"), source: "database" };
     const report = attributeCrmLeads(crm, meta);
     if (typeof adId === "string" && req.query.list !== "true") {
-      const matching = crm.leads.filter((lead) => lead.utms.utm_content === adId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      const wanted = adId.split(",");
+      const matching = crm.leads.filter((lead) => wanted.includes(lead.utms.utm_content || "")).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
       return res.json({ ...period, leads: matching.slice(page * 25, (page + 1) * 25), page, pageSize: 25, total: matching.length,
         hasMore: (page + 1) * 25 < matching.length, complete: crm.complete, warnings: crm.warnings, fetchedAt: crm.fetchedAt, ...extra });
     }
     if (req.query.list === "true") return res.json({ ...period,
-      ...listMarketingLeads(crm, meta, page, search, String(source), typeof campaignId === "string" ? campaignId : "", typeof adId === "string" ? adId : "", String(marketplace), revenues),
+      ...listMarketingLeads(crm, meta, page, search, String(source), typeof campaignId === "string" ? campaignId.split(",") : [], typeof adId === "string" ? adId.split(",") : [], marketplaces, revenues),
       summary: report.summary, complete: crm.complete, crmComplete: crm.complete, metaComplete: meta.complete, warnings: report.warnings, fetchedAt: crm.fetchedAt, ...extra });
     return res.json({ ...period, ...report, ...extra });
   } catch { return readError(res); }

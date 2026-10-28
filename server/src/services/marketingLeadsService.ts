@@ -98,7 +98,11 @@ export function leadCommercialProfile(lead: CommercialLead) {
   return { revenue, marketplace };
 }
 
-export function listMarketingLeads(crm: CrmSnapshot, meta: MetaSnapshot, page: number, search = "", source = "all", campaignId = "", adId = "", marketplace = "all", revenues: string[] = []) {
+export function listMarketingLeads(crm: CrmSnapshot, meta: MetaSnapshot, page: number, search = "", source = "all", campaignIn: string | string[] = [], adIn: string | string[] = [], marketplaceIn: string | string[] = "all", revenues: string[] = []) {
+  const list = (v: string | string[]) => (Array.isArray(v) ? v : v ? [v] : []).filter(Boolean);
+  const campaignIds = list(campaignIn), adIds = list(adIn);
+  const marketplaces = list(marketplaceIn).filter((m) => m !== "all");
+  const campaignId = campaignIds.join(","), adId = adIds.join(","), marketplace = marketplaces.length ? marketplaces.join(",") : "all";
   const campaigns = new Map(meta.campaigns.map((item) => [item.id, item.name]));
   const adsets = new Map(meta.adsets.map((item) => [item.id, item.name]));
   const ads = new Map(meta.ads.map((item) => [item.id, item.name]));
@@ -108,12 +112,21 @@ export function listMarketingLeads(crm: CrmSnapshot, meta: MetaSnapshot, page: n
     adset: lead.utms.utm_term ? adsets.get(lead.utms.utm_term) || null : null,
     ad: lead.utms.utm_content ? ads.get(lead.utms.utm_content) || null : null,
   } }));
-  const optionsFor = (key: "utm_campaign" | "utm_content", names: Map<string, string>, rows = candidates) =>
-    [...new Set(rows.map((lead) => lead.utms[key]).filter((id): id is string => Boolean(id)))].map((id) => ({ id, name: names.get(id) || id })).sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
-  const filters = { campaigns: optionsFor("utm_campaign", campaigns), ads: optionsFor("utm_content", ads, campaignId ? candidates.filter((lead) => lead.utms.utm_campaign === campaignId) : candidates),
+  // Nomes repetidos (campanha/anúncio duplicado) viram uma opção só, com todos os IDs.
+  const optionsFor = (key: "utm_campaign" | "utm_content", names: Map<string, string>, rows = candidates) => {
+    const byName = new Map<string, { id: string; name: string; ids: string[] }>();
+    for (const id of new Set(rows.map((lead) => lead.utms[key]).filter((v): v is string => Boolean(v)))) {
+      const name = names.get(id) || id;
+      const k = fold(name.trim());
+      const cur = byName.get(k) || { id, name, ids: [] };
+      cur.ids.push(id); byName.set(k, cur);
+    }
+    return [...byName.values()].map((o) => ({ ...o, id: o.ids.join(",") })).sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+  };
+  const filters = { campaigns: optionsFor("utm_campaign", campaigns), ads: optionsFor("utm_content", ads, campaignIds.length ? candidates.filter((lead) => campaignIds.includes(lead.utms.utm_campaign || "")) : candidates),
     revenues: [...new Set(candidates.map((lead) => lead.profile.revenue))].sort((a, b) => REVENUE_BUCKETS.indexOf(a as RevenueBucket) - REVENUE_BUCKETS.indexOf(b as RevenueBucket)) };
-  const rows = candidates.filter((lead) => (!campaignId || lead.utms.utm_campaign === campaignId) && (!adId || lead.utms.utm_content === adId) &&
-    (marketplace === "all" || lead.profile.marketplace === marketplace) && (!revenues.length || revenues.includes(lead.profile.revenue)) &&
+  const rows = candidates.filter((lead) => (!campaignIds.length || campaignIds.includes(lead.utms.utm_campaign || "")) && (!adIds.length || adIds.includes(lead.utms.utm_content || "")) &&
+    (!marketplaces.length || marketplaces.includes(lead.profile.marketplace)) && (!revenues.length || revenues.includes(lead.profile.revenue)) &&
     (source === "all" || (source === "matched" ? Boolean(lead.origin.ad) : !lead.origin.ad)) &&
     (!query || fold([lead.name, lead.source, ...lead.tags, ...Object.values(lead.origin), ...lead.commercial.map((field) => field.value)].filter(Boolean).join(" ")).includes(query)))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
@@ -125,9 +138,10 @@ export function listMarketingLeads(crm: CrmSnapshot, meta: MetaSnapshot, page: n
     return [...counts].map(([name, value]) => ({ name, value })).sort((a, b) => (key === "revenue" ? order(a.name) - order(b.name) : b.value - a.value || a.name.localeCompare(b.name)));
   };
   // The filtered metric denominator must match the filtered investment level.
-  const scoped = adId ? meta.ads.find((item) => item.id === adId) : campaignId ? meta.campaigns.find((item) => item.id === campaignId) : null;
+  const scopedRows = adIds.length ? meta.ads.filter((item) => adIds.includes(item.id)) : campaignIds.length ? meta.campaigns.filter((item) => campaignIds.includes(item.id)) : [];
+  const scoped = scopedRows[0] || null;
   const complete = crm.complete && meta.complete;
-  const scopedSpend = scoped?.spend ?? null;
+  const scopedSpend = scopedRows.length ? Math.round(scopedRows.reduce((t, r) => t + Number(r.spend || 0), 0) * 100) / 100 : null;
   return { leads: rows.slice(page * pageSize, (page + 1) * pageSize), page, pageSize, total: rows.length, hasMore: (page + 1) * pageSize < rows.length,
     filters, charts: { revenue: distribution("revenue"), marketplace: distribution("marketplace"), total: rows.length, complete: crm.complete },
     filteredMetrics: { leads: rows.length, spend: scopedSpend, currency: scoped?.currency || null,
