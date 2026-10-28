@@ -6,7 +6,6 @@ import { FilterButton, PeriodPicker, REVENUE_BUCKETS, RefreshButton, UpdatedAgo,
 import { Button } from "@/components/ui/button";
 import MarketingLeadsTable, { type MarketingLead } from "./MarketingLeadsTable";
 import LeadDistributionCharts, { type LeadDistribution } from "./LeadDistributionCharts";
-import MarketingAccountFunds from "./MarketingAccountFunds";
 
 type LeadPage = {
   leads: MarketingLead[]; page: number; pageSize: number; total: number; hasMore: boolean;
@@ -79,6 +78,5 @@ export default function MarketingLeads() {
         <div className="flex gap-2"><Button className="min-h-11" variant="outline" disabled={page === 0 || query.isFetching} onClick={() => setPage((value) => value - 1)}>Anterior</Button><Button className="min-h-11" variant="outline" disabled={!data.hasMore || query.isFetching} onClick={() => setPage((value) => value + 1)}>Próxima</Button></div>
       </footer>
     </section>}
-    <MarketingAccountFunds />
   </div>;
 }

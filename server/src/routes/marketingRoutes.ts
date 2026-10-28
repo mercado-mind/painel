@@ -6,6 +6,7 @@ import { fetchMetaAccountFunds } from "../services/marketingFundsService";
 import { marketingStore } from "../services/marketingStore";
 import { instagramAccountStats, marketingIncremental, metaGraph } from "../services/marketingIncremental";
 import { supabase } from "../config/supabase";
+import { buildSummary, previousPeriod } from "../services/marketingSummary";
 
 const router = Router();
 router.use(authenticateUser);
@@ -156,6 +157,44 @@ router.get("/overview", async (req, res) => {
   } catch { return readError(res); }
 });
 
+async function metaDaily(since: string, until: string) {
+  const rows: any[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase.from("marketing_meta_daily").select("day, spend, actions").eq("level", "account").gte("day", since).lte("day", until).range(from, from + 999);
+    if (error) throw error;
+    rows.push(...(data || []).map((r: any) => ({ day: String(r.day), spend: Number(r.spend || 0), actions: r.actions || {} })));
+    if (!data || data.length < 1000) break;
+  }
+  return rows;
+}
+
+/** Visão geral: tudo junto para "bater o olho" (KPIs com variação e séries por dia). */
+router.get("/summary", async (req, res) => {
+  let period: Period;
+  try { period = parseMarketingPeriod(req.query); } catch { return res.status(400).json({ error: "Período inválido." }); }
+  try {
+    const prev = previousPeriod(period.since, period.until);
+    const [overview, crmFill] = await Promise.all([overviewPayload(period, "overview"), marketingIncremental.ensureCrm(period)]);
+    const [meta, metaPrev, crm, crmPrev, postsPrev, fundsSaved] = await Promise.all([
+      metaDaily(period.since, period.until), metaDaily(prev.since, prev.until),
+      marketingIncremental.readCrm(period), marketingIncremental.readCrm(prev),
+      marketingIncremental.readInstagram(prev as Period), ensureFunds(),
+    ]);
+    const posts = (overview.instagram as any[]).flatMap((p) => p.posts);
+    const ig = (overview as any).instagramAccount?.[0] || null;
+    const fundsAcc = (fundsSaved?.payload as any)?.accounts?.[0] || null;
+    const leadCampaigns = (overview.campaigns as any[]).filter((c) => c.resultType?.includes("lead") && c.results >= 3 && c.costPerResult != null).sort((a, b) => a.costPerResult - b.costPerResult);
+    const summary = buildSummary({
+      since: period.since, until: period.until, meta, metaPrev, leads: crm.leads, leadsPrev: crmPrev.leads,
+      posts, postsPrev: (postsPrev as any[]).reduce((t, p) => t + p.posts.length, 0),
+      followers: { current: ig?.followers ?? null, net: ig?.net ?? null, gainedByDay: ig?.gainedByDay ?? null },
+      funds: fundsAcc ? { available: fundsAcc.availableFunds ?? null, remainingLimit: fundsAcc.remainingLimit ?? null, currency: fundsAcc.currency ?? "BRL" } : null,
+      bestCampaign: leadCampaigns[0] ? { name: leadCampaigns[0].name, cpl: leadCampaigns[0].costPerResult } : null,
+    });
+    return res.json({ ...summary, warnings: [...overview.errors, ...crmFill.warnings], updatedAt: overview.updatedAt, source: "database", refreshAvailableIn: await refreshAvailableIn("overview" as Tab) });
+  } catch { return readError(res); }
+});
+
 /** "Atualizar" da aba: rebusca o período inteiro na API, no máximo 1 vez por minuto por aba. */
 router.post("/refresh", async (req, res) => {
   const input = req.body || {};
@@ -174,6 +213,7 @@ router.post("/refresh", async (req, res) => {
     }
     if (tab === "funds") await ensureFunds(true);
     else if (tab === "leads") await Promise.all([marketingIncremental.ensureCrm(period!, true), marketingIncremental.ensureMeta(period!, true)]);
+    else if (tab === "overview") await Promise.all([overviewPayload(period!, tab, true), marketingIncremental.ensureCrm(period!, true)]);
     else await overviewPayload(period!, tab, true);
     await supabase.from("marketing_sync_runs").update({ status: "complete", finished_at: new Date().toISOString() }).eq("id", run);
     return res.json({ ok: true, refreshAvailableIn: 60 });

@@ -476,6 +476,24 @@ export async function instagramAccountStats(profileId: string, token: string, pe
         }
         return { value: breakdown ? parts : total };
     };
+    // Novos seguidores por dia (time_series, últimos 30 dias, contas com 100+ seguidores).
+    const gainedByDay: Record<string, number> = {};
+    let dailyOk = true;
+    for (const [a, b] of windows) {
+        try {
+            const body = await graphGet("instagram", `${profileId}/insights`, token, { metric: "follower_count", period: "day", since: ts(a), until: ts(b, true) });
+            const values = (body?.data || []).find((d: Row) => d.name === "follower_count")?.values || [];
+            if (!values.length) { dailyOk = false; break; }
+            // end_time marca o fim do dia (meia-noite do Pacífico): o valor é do dia anterior.
+            for (const v of values) gainedByDay[addDaysIso(String(v.end_time).slice(0, 10), -1)] = num(v.value);
+        } catch { dailyOk = false; break; }
+    }
+    if (!dailyOk && history) {
+        const hist = await history.read(profileId, addDaysIso(period.since, -1), period.until).catch(() => []);
+        for (let i = 1; i < hist.length; i++) gainedByDay[hist[i].day] = hist[i].followers - hist[i - 1].followers;
+        dailyOk = hist.length >= 2;
+    }
+    (out as any).gainedByDay = dailyOk ? gainedByDay : null;
     const views = await sum("views");
     if (views.value === null) unavailable.views = views.reason!; else out.views = views.value as number;
     const reach = await sum("reach");

@@ -6,6 +6,7 @@ import { apiRequest } from "@/lib/api";
 import { PeriodPicker, RefreshButton, UpdatedAgo, rangeParams, today, type RangeState } from "@/components/marketing/MarketingToolbar";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import MarketingLeads from "@/components/marketing/MarketingLeads";
+import MarketingSummary from "@/components/marketing/MarketingSummary";
 import MarketingAccountFunds from "@/components/marketing/MarketingAccountFunds";
 
 type Metric = { id: string; name: string; accountId: string; account: string; currency: string; status: string; spend: number; results: number; resultType: string | null; costPerResult: number | null; impressions: number; clicks: number; budget?: number | null; campaignId?: string; adsetId?: string };
@@ -25,11 +26,11 @@ function Kpi({ title, value, hint }: { title: string; value: string; hint?: stri
 }
 export default function Marketing() {
   const { view = "overview" } = useParams();
-  return view === "leads" ? <MarketingLeads /> : <MarketingOverview />;
+  return view === "leads" ? <MarketingLeads /> : view === "ads" || view === "instagram" ? <MarketingOverview /> : <MarketingSummary />;
 }
 
 function MarketingOverview() {
-  const { view = "overview" } = useParams();
+  const { view = "ads" } = useParams();
   const [rangeState, setRangeState] = useState<RangeState>(() => ({ preset: "30", since: dateString(new Date(Date.now() - 29 * 86400000)), until: today() }));
   const [activeOnly, setActiveOnly] = useState(true);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -77,19 +78,19 @@ function MarketingOverview() {
         <RefreshButton tab={view} range={rangeState} availableIn={query.data?.refreshAvailableIn} />
       </div>
     </div>
+    {view === "ads" && <MarketingAccountFunds />}
     {query.isLoading && <div className="flex min-h-[250px] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-blue-600" /></div>}
     {query.isError && <Card className="border-amber-200 bg-amber-50"><CardContent className="p-5 text-sm text-amber-800">{(query.error as Error).message}</CardContent></Card>}
     {!validRange && <p className="text-sm text-red-600">Selecione um intervalo de datas válido.</p>}
     {data && <div className="space-y-5">
       {data.errors.length > 0 && <Card className="border-amber-200 bg-amber-50"><CardContent className="space-y-1 p-4 text-sm text-amber-800">{data.errors.map((warning, index) => <p key={index}>{warning}</p>)}</CardContent></Card>}
-      {(view === "overview" || view === "ads") && <>
+      {view === "ads" && <>
         <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(170px,1fr))]">
           <Kpi title="Investimento no período" value={mixedCurrency ? "Moedas diferentes" : money(totalSpend, currencyCode)} hint="Todas as contas acessíveis" />
           <Kpi title="Leads no período" value={int(totalResults)} hint="Ações de lead reportadas pela Meta" />
           <Kpi title="Custo por lead" value={totalResults && !mixedCurrency ? money(totalSpend / totalResults, currencyCode) : "—"} hint="Investimento total ÷ leads" />
           <Kpi title="Campanhas ativas" value={int((data.campaigns || []).filter((x) => x.status === "ACTIVE").length)} />
           <Kpi title="Anúncios ativos" value={int((data.ads || []).filter((x) => x.status === "ACTIVE").length)} />
-          <Kpi title="Posts publicados" value={int(posts.length)} hint="Instagram no período" />
         </div>
         <Card className="border-slate-200 shadow-sm"><CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
           <div><CardTitle className="text-base">Campanhas e desempenho</CardTitle><p className="mt-1 text-xs text-slate-500">Clique na campanha para abrir conjuntos e depois anúncios. Valores do período selecionado.</p></div>
@@ -106,7 +107,7 @@ function MarketingOverview() {
           </tbody></table>{campaigns.length === 0 && <p className="py-6 text-center text-sm text-slate-500">Nenhuma campanha corresponde ao filtro. Desative "Somente ativos" para consultar as demais.</p>}
         </CardContent></Card>
       </>}
-      {(view === "overview" || view === "instagram") && <div className="space-y-3">
+      {view === "instagram" && <div className="space-y-3">
         <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(150px,1fr))]">
           {FORMATS.map(([k, name]) => <Kpi key={k} title={name} value={int(posts.filter((p) => (p.format || "foto") === k).length)} hint={k === "story" ? "Gravados enquanto estão no ar (24h)" : "Publicados no período"} />)}
         </div>
@@ -119,13 +120,12 @@ function MarketingOverview() {
           <Kpi title="Visualizações totais" value={acc.views === null ? "—" : int(acc.views)} hint={acc.views === null ? acc.unavailable.views || NA : "Views de todo o conteúdo"} />
         </div>)}
       </div>}
-      {(view === "overview" || view === "instagram") && <Card className="border-slate-200 shadow-sm"><CardHeader><CardTitle className="text-base">Instagram · {posts.length} publicações</CardTitle><p className="text-xs text-slate-500">Perfis encontrados: {data.diagnostics.instagramUsernames.join(", ") || "nenhum"}.</p></CardHeader><CardContent className="overflow-x-auto">
+      {view === "instagram" && <Card className="border-slate-200 shadow-sm"><CardHeader><CardTitle className="text-base">Instagram · {posts.length} publicações</CardTitle><p className="text-xs text-slate-500">Perfis encontrados: {data.diagnostics.instagramUsernames.join(", ") || "nenhum"}.</p></CardHeader><CardContent className="overflow-x-auto">
         {data.diagnostics.instagramHint && <p className="mb-3 text-sm text-amber-700">{data.diagnostics.instagramHint}</p>}
         <table className="w-full text-sm"><thead><tr className="border-b text-left text-slate-500"><th className="py-2 pr-4">Publicação</th><th className="pr-4">Formato</th><th className="pr-4">Data</th><th className="text-right">Curtidas / comentários</th></tr></thead><tbody>
           {posts.map((post) => <tr className="border-b border-slate-100" key={post.id}><td className="max-w-[320px] truncate py-3 pr-4"><a className="text-blue-700 hover:underline" target="_blank" rel="noopener noreferrer" href={post.permalink}>@{post.username}: {post.caption || "Ver publicação"}</a></td><td className="pr-4">{FORMAT_NAME[post.format || ""] || post.type}</td><td className="pr-4">{new Date(post.date).toLocaleDateString("pt-BR")}</td><td className="text-right">{post.likes} / {post.comments}</td></tr>)}
         </tbody></table>{posts.length === 0 && <p className="py-6 text-center text-sm text-slate-500">Nenhuma publicação encontrada no período.</p>}
       </CardContent></Card>}
     </div>}
-    {(view === "overview" || view === "ads") && <MarketingAccountFunds />}
   </div>;
 }
