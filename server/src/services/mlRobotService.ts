@@ -486,10 +486,11 @@ export class MLRobotService {
     /** Itens cujo preço no ML difere do preço calculado no painel (item_pricing.final_price) acima do limite. */
     static async computePricingDivergence(ownerId: string, accessToken: string): Promise<any[]> {
         const diffAbove = await RobotSettings.num("PRICE_PANEL_VS_ML", "diff_above", 3);
-        const maxItems = await RobotSettings.num("PRICE_PANEL_VS_ML", "max_items", 100);
+        // 0 = todos os anúncios precificados da conta (o antigo teto fixo de 100 era só para limitar chamadas ao ML).
+        const maxItems = await RobotSettings.num("PRICE_PANEL_VS_ML", "max_items", 0);
         const { data: pricingData } = await supabase.from('item_pricing').select('item_id, final_price').eq('owner_id', ownerId);
         const divergences: any[] = [];
-        const itemsToScan = (pricingData || []).slice(0, maxItems);
+        const itemsToScan = maxItems > 0 ? (pricingData || []).slice(0, maxItems) : (pricingData || []);
         for (let i = 0; i < itemsToScan.length; i += 10) {
             const chunk = itemsToScan.slice(i, i + 10);
             const mlPrices = await Promise.all(chunk.map(async (p: any) => {

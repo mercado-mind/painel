@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
 type Check = { key: string; label: string; description: string; ml_query: string | null; enabled: boolean; creates_task: boolean; threshold: Record<string, number> | null; updated_by: string | null; updated_at: string };
 type Resp = { checks: Check[]; lastRun: string | null; lastRunDay: string | null; counts: Record<string, { items: number; accounts: number }> };
 
-const THRESHOLD_LABELS: Record<string, string> = { health_below: "Saúde abaixo de (0 a 1)", diff_above: "Diferença acima de (R$)", max_items: "Máx. de anúncios por conta" };
+const THRESHOLD_LABELS: Record<string, string> = { health_below: "Saúde abaixo de (0 a 1)", diff_above: "Diferença acima de (R$)", max_items: "Máx. de anúncios por conta (0 = todos)" };
 const dateTime = (iso: string | null) => (iso ? new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—");
 
 /** Gestão operacional › Configurações › Robô: o que o robô diário consulta e se cria tarefa. */
