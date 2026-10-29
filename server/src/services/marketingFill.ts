@@ -15,7 +15,7 @@ export async function ensureFunds(force = false) {
   const stale = !saved || Date.now() - Date.parse(String(saved.fetchedAt)) > FUNDS_TTL_MS;
   const token = process.env.INST_API_KEY_KAUE?.trim();
   if (!stale && !force) return saved;
-  if (marketingQueueMode()) { await enqueueMarketingFill({ kind: "funds", force }).catch(() => {}); return saved; }
+  if (marketingQueueMode()) { await enqueueMarketingFill({ kind: "funds", force }).catch((e: any) => console.error(`[MARKETING-QUEUE] Falha ao enfileirar: ${e?.message || e}`)); return saved; }
   if (!token) return saved;
   const run = await marketingStore.claim(FUNDS_KEY);
   if (!run) return saved;
@@ -23,7 +23,7 @@ export async function ensureFunds(force = false) {
     const payload = await fetchMetaAccountFunds(token, process.env.META_AD_ACCOUNT_ID?.trim(), metaGraph);
     await marketingStore.saveSnapshot(run, FUNDS_KEY, "funds", payload, payload.complete);
     return await marketingStore.snapshot(FUNDS_KEY);
-  } catch { await marketingStore.fail(run).catch(() => {}); return saved; }
+  } catch { await marketingStore.fail(run).catch((e: any) => console.error(`[MARKETING-QUEUE] Falha ao enfileirar: ${e?.message || e}`)); return saved; }
 }
 
 // v2: invalida as cópias salvas antes da correção de 28/10.
@@ -51,7 +51,7 @@ export async function igAccount(period: Period, profiles: Array<{ id: string; us
       const fresh = saved && Date.now() - Date.parse(String(saved.fetchedAt)) < ttl;
       if (fresh && !force) { if (saved) out.push({ ...(saved.payload as object), username: profile.username }); continue; }
       if (marketingQueueMode()) {
-        await enqueueMarketingFill({ kind: "igaccount", since: period.since, until: period.until, force }).catch(() => {});
+        await enqueueMarketingFill({ kind: "igaccount", since: period.since, until: period.until, force }).catch((e: any) => console.error(`[MARKETING-QUEUE] Falha ao enfileirar: ${e?.message || e}`));
         if (saved) out.push({ ...(saved.payload as object), username: profile.username });
         continue;
       }

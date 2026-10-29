@@ -17,8 +17,11 @@ export async function getMarketingFillQueue(): Promise<Queue> {
 export const marketingQueueMode = () => process.env.NODE_ENV !== "test" && !process.env.WORKER_TYPE && process.env.MARKETING_FETCH_MODE !== "direct";
 export const QUEUED_WARNING = "Buscando dados novos em segundo plano; a tela atualiza sozinha em 1 a 2 minutos.";
 
+/** ID do pedido na fila. O BullMQ recusa ":" em IDs próprios ("Custom Id cannot contain :"). */
+export const marketingJobId = (job: MarketingFillJob) => ["mkt", job.kind, job.since || "x", job.until || "x", job.force ? "force" : "fill"].join("_");
+
 /** Enfileira uma busca (mesma busca pendente não duplica). */
 export async function enqueueMarketingFill(job: MarketingFillJob) {
-    const jobId = ["mkt", job.kind, job.since || "-", job.until || "-", job.force ? "force" : "fill"].join(":");
+    const jobId = marketingJobId(job);
     await (await getMarketingFillQueue()).add(`marketing-${job.kind}`, job, { jobId, removeOnComplete: true, removeOnFail: true, attempts: 1 });
 }

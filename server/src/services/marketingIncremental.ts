@@ -535,7 +535,10 @@ async function queuedFill(kind: MarketingFillKind, source: CoverageSource, perio
     }
     if (!needed) return { warnings: [] as string[], fetchedDays: 0 };
     try { await enqueueMarketingFill({ kind, since: period.since, until: period.until, force }); return { warnings: [QUEUED_WARNING], fetchedDays: 0, queued: true }; }
-    catch { return { warnings: ["Não foi possível pedir dados novos agora; mostrando o que já está salvo."], fetchedDays: 0 }; }
+    catch (error: any) {
+        console.error(`[MARKETING-QUEUE] Falha ao enfileirar ${kind}: ${error?.message || error}`);
+        return { warnings: ["Não foi possível pedir dados novos agora; mostrando o que já está salvo."], fetchedDays: 0 };
+    }
 }
 async function savedScopes(kind: "meta"): Promise<string[]> {
     const { data } = await supabase.from("marketing_meta_entities").select("id").eq("level", "account");
