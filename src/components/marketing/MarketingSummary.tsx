@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useWarningToasts } from "@/hooks/useWarningToasts";
 import { HelpButton } from "@/components/HelpDialog";
 import { HELP } from "@/lib/sectionHelp";
 import { useQuery } from "@tanstack/react-query";
@@ -64,9 +65,11 @@ export default function MarketingSummary() {
   const query = useQuery<Summary>({
     queryKey: ["marketing", "summary", params],
     queryFn: () => apiRequest(`/api/marketing/summary?${new URLSearchParams(params)}`, { noCache: true }) as Promise<Summary>,
-    staleTime: 300_000, refetchInterval: 60_000, retry: false, refetchOnWindowFocus: false,
+    staleTime: 300_000, refetchInterval: 60_000, placeholderData: (prev) => prev, retry: false, refetchOnWindowFocus: false,
   });
   const d = query.data;
+  useWarningToasts(d?.warnings);
+  useWarningToasts(query.isError && d ? [(query.error as Error)?.message || "Não foi possível atualizar agora; mostrando o que já está salvo."] : []);
   const k = d?.kpis;
   const daily = (d?.daily || []).map((x) => ({ ...x, name: short(x.day) }));
   const funds = k?.funds;
@@ -81,7 +84,7 @@ export default function MarketingSummary() {
         <div className="flex flex-wrap items-center gap-2"><PeriodPicker value={range} onChange={setRange} /><UpdatedAgo at={d?.updatedAt} /><RefreshButton tab="overview" range={range} availableIn={d?.refreshAvailableIn} /></div>
       </div>
       {query.isLoading && <div className="flex min-h-[250px] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-blue-600" /></div>}
-      {query.isError && <Card className="border-amber-200 bg-amber-50"><CardContent className="p-5 text-sm text-amber-800">{(query.error as Error).message}</CardContent></Card>}
+      {query.isError && !d && <Card className="border-amber-200 bg-amber-50"><CardContent className="p-5 text-sm text-amber-800">{(query.error as Error).message}</CardContent></Card>}
       {d && k && <>
         <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(165px,1fr))]">
           <KpiCard help="mkt.spend" title="Investido (Meta)" value={money(k.spend.value)} delta={k.spend.delta} goodWhenUp={false} sub="vs. período anterior" />
@@ -142,7 +145,6 @@ export default function MarketingSummary() {
             </BarChart>
           </ChartCard>
         </div>
-        {d.warnings.length > 0 && <p className="text-xs text-amber-700">{d.warnings.join(" ")}</p>}
       </>}
     </div>
   );

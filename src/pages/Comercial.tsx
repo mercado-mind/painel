@@ -54,7 +54,7 @@ function useComercial<T>(path: string, params: Record<string, string> = {}) {
   return useQuery<T & Base>({
     queryKey: ["comercial", path, params],
     queryFn: () => apiRequest(`/api/comercial/${path}?${new URLSearchParams(params)}`, { noCache: true }) as Promise<T & Base>,
-    staleTime: 60_000, refetchInterval: 60_000, retry: false, refetchOnWindowFocus: false,
+    staleTime: 60_000, refetchInterval: 60_000, placeholderData: (prev) => prev, retry: false, refetchOnWindowFocus: false,
   });
 }
 

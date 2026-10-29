@@ -1,4 +1,5 @@
-import { useState, Fragment } from "react";
+import { useRef, useState, Fragment } from "react";
+import { useWarningToasts } from "@/hooks/useWarningToasts";
 import { HelpButton } from "@/components/HelpDialog";
 import { HELP } from "@/lib/sectionHelp";
 import { useParams } from "react-router-dom";
@@ -41,11 +42,17 @@ function MarketingOverview() {
     queryKey: ["marketing", "overview", view, rangeParams(rangeState)],
     queryFn: () => apiRequest(`/api/marketing/overview?${new URLSearchParams({ ...rangeParams(rangeState), view })}`, { noCache: true }) as Promise<Overview>,
     enabled: validRange,
-    staleTime: 300_000, refetchInterval: 60_000,
+    staleTime: 300_000, refetchInterval: 60_000, placeholderData: (prev) => prev,
     retry: false,
     refetchOnWindowFocus: false,
   });
-  const data = query.data;
+  // Mantém os números na tela enquanto busca dados novos (nada some durante a atualização).
+  const lastIg = useRef<IgAccount[]>([]);
+  const raw = query.data;
+  if (raw?.instagramAccount?.length) lastIg.current = raw.instagramAccount;
+  const data = raw && !raw.instagramAccount?.length && lastIg.current.length ? { ...raw, instagramAccount: lastIg.current } : raw;
+  useWarningToasts(raw?.errors);
+  useWarningToasts(query.isError && raw ? [(query.error as Error)?.message || "Não foi possível atualizar agora; mostrando o que já está salvo."] : []);
   const filtered = (items: Metric[]) => activeOnly ? items.filter((item) => item.status === "ACTIVE") : items;
   const campaigns = filtered(data?.campaigns || []);
   const adsets = filtered(data?.adsets || []);
@@ -82,10 +89,9 @@ function MarketingOverview() {
     </div>
     {view === "ads" && <MarketingAccountFunds />}
     {query.isLoading && <div className="flex min-h-[250px] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-blue-600" /></div>}
-    {query.isError && <Card className="border-amber-200 bg-amber-50"><CardContent className="p-5 text-sm text-amber-800">{(query.error as Error).message}</CardContent></Card>}
+    {query.isError && !data && <Card className="border-amber-200 bg-amber-50"><CardContent className="p-5 text-sm text-amber-800">{(query.error as Error).message}</CardContent></Card>}
     {!validRange && <p className="text-sm text-red-600">Selecione um intervalo de datas válido.</p>}
     {data && <div className="space-y-5">
-      {data.errors.length > 0 && <Card className="border-amber-200 bg-amber-50"><CardContent className="space-y-1 p-4 text-sm text-amber-800">{data.errors.map((warning, index) => <p key={index}>{warning}</p>)}</CardContent></Card>}
       {view === "ads" && <>
         <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(170px,1fr))]">
           <Kpi help="mkt.spend" title="Investimento no período" value={mixedCurrency ? "Moedas diferentes" : money(totalSpend, currencyCode)} hint="Todas as contas acessíveis" />

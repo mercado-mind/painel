@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useWarningToasts } from "@/hooks/useWarningToasts";
 import { HelpButton } from "@/components/HelpDialog";
 import { HELP } from "@/lib/sectionHelp";
 import { useQuery } from "@tanstack/react-query";
@@ -38,9 +39,11 @@ export default function MarketingLeads() {
   const query = useQuery<LeadPage>({
     queryKey: ["marketing", "lead-list", range, page, appliedSearch, campaignId, adId, marketplace, revenues],
     queryFn: () => apiRequest(`/api/marketing/leads?${new URLSearchParams({ ...range, list: "true", page: String(page), search: appliedSearch, marketplace, revenues: JSON.stringify(revenues), ...(campaignId ? { campaignId } : {}), ...(adId ? { adId } : {}) })}`, { noCache: true }),
-    enabled: validRange, staleTime: 60000, refetchInterval: 60_000, gcTime: 0, retry: false, refetchOnWindowFocus: false,
+    enabled: validRange, staleTime: 60000, refetchInterval: 60_000, placeholderData: (prev) => prev, gcTime: 0, retry: false, refetchOnWindowFocus: false,
   });
   const data = query.data;
+  useWarningToasts(data && !data.complete ? data.warnings : []);
+  useWarningToasts(query.isError && data ? [(query.error as Error)?.message || "Não foi possível atualizar agora; mostrando o que já está salvo."] : []);
   useEffect(() => { if (data?.filters) setSavedOptions(data.filters); }, [data?.filters]);
   const options = data?.filters || savedOptions;
   return <div className="min-w-0 space-y-5 p-4 md:p-6">
@@ -61,9 +64,8 @@ export default function MarketingLeads() {
       <div className="ml-auto"><PeriodPicker value={rangeState} onChange={(r) => { setRangeState(r); setPage(0); }} /></div>
     </div>
     {!validRange && <p role="alert" className="text-sm text-red-700">Selecione um período válido.</p>}
-    {query.isError && <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">{query.error.message}</p>}
+    {query.isError && !data && <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">{query.error.message}</p>}
     {data && <>
-      {!data.complete && !!data.warnings.length && <div role="alert" className="flex gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><AlertTriangle aria-hidden="true" className="h-5 w-5 shrink-0" /><p>{data.warnings.join(" ")}</p></div>}
       <div className="max-w-sm rounded-lg border border-slate-200 bg-white px-5 py-4"><div className="flex items-center justify-between gap-1"><p className="text-sm text-slate-500">Quantidade de leads</p><HelpButton title="Quantidade de leads" help={HELP["mkt.leadsCount"]} /></div><p className="mt-1 text-3xl font-semibold tabular-nums text-slate-900">{number(data.total)}</p><p className="mt-1 text-xs text-slate-400">Na seleção atual · todas as páginas</p></div>
     </>}
     <form className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white p-3" onSubmit={(event) => { event.preventDefault(); setAppliedSearch(search.trim()); setPage(0); }}>
