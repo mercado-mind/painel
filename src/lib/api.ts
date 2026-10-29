@@ -172,7 +172,7 @@ export async function apiRequest(endpoint: string, options: RequestInit & { noCa
 
     const promise = executeRequest();
 
-    if (isGet) {
+    if (isGet && !options.noCache) {
         requestCache.set(cacheKey, { promise, timestamp: Date.now() });
         promise.catch(() => {
             if (requestCache.get(cacheKey)?.promise === promise) requestCache.delete(cacheKey);

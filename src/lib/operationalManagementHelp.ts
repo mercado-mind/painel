@@ -26,6 +26,7 @@ export const DASHBOARD_HELP: HelpSection[] = [
   {
     title: "Como a carga de cada pessoa é calculada",
     items: [
+      "Entram as tarefas das pastas dos clientes ativos e das listas internas ligadas em Configurações (ex.: Publicidade – Agenda Semanal).",
       "Na carga do período, a tarefa recorrente conta pelo vencimento atual, como as demais.",
       "1) O painel descobre o tipo da tarefa: primeiro o campo \"Tipo de entrega\" do ClickUp; se estiver vazio, pelas regras do time (lista Demanda Anúncio = Criação de anúncio; subtarefa com \"imagem\" no nome = Gerar imagem; tag pesquisa de mercado; [Conversão]; [ROBÔ] = Correção do robô; [PUBLICIDADE]); se nada servir, Outro.",
       "2) Usa o tempo médio cadastrado para o tipo em Configurações.",
@@ -77,6 +78,33 @@ export const SETTINGS_HELP: HelpSection[] = [
       "% para entrega: quanto dessas horas vai para entregas; o resto é reunião, mensagem, suporte e imprevisto. Horas de entrega = horas × %.",
       "Trabalho fixo: atividades sem tarefa no ClickUp, em minutos por cliente ativo por semana, para uma função.",
       "Funções: a lista usada nos tipos, nos colaboradores e no trabalho fixo.",
+      "Listas internas que entram na conta: listas fora das pastas de clientes ativos (ex.: Publicidade – Agenda Semanal) cujas tarefas também contam na capacidade.",
+    ],
+  },
+];
+
+export const EXTRA_LISTS_HELP: HelpSection[] = [
+  {
+    title: "Para que serve",
+    items: [
+      "A capacidade conta as tarefas das pastas dos clientes ativos. Algumas entregas de cliente ficam em listas internas (ex.: as de Publicidade do Luan ficam em \"Publicidade – Agenda Semanal\"). Ligue a lista para essas tarefas entrarem na conta.",
+      "Lista ligada entra em tudo da capacidade: carga por pessoa no período, Fora da conta, Volume no mês, Em aberto, comprometido do mês por função e \"Cabem mais N\". Valem as mesmas regras: tipo pelo campo ou pelas regras do time, subtarefas no lugar do pai, robô, recorrentes e divisão entre responsáveis.",
+      "Só muda a Gestão operacional. O Controle operacional e os cards de entregas continuam só com as pastas dos clientes.",
+    ],
+  },
+  {
+    title: "Cliente das tarefas",
+    items: [
+      "O painel tenta achar o cliente pelo nome da tarefa (\"[PUBLICIDADE] Amo Make\" → Amo Make), sem diferenciar maiúsculas e acentos; também vale o nome entre parênteses (\"Racco (Sirlei)\" → Sirlei) e o começo do nome (\"Due Master Store\" → Due Master).",
+      "Se não achar, o cliente fica \"Lista interna\". Isso não muda a conta por função: \"Por cliente novo\" continua sendo o comprometido ÷ número de clientes ativos.",
+    ],
+  },
+  {
+    title: "Colunas",
+    items: [
+      "Criadas em 30 dias e Abertas hoje: tarefas (pais) da lista, para ajudar a decidir.",
+      "Na conta: o que a lista soma hoje no Volume no mês e no Em aberto (depois de salvar).",
+      "Toda mudança fica no Histórico de alterações.",
     ],
   },
 ];

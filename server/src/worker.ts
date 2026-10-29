@@ -1,6 +1,10 @@
 import dotenv from "dotenv";
 import { Worker } from "bullmq";
 import { redis, redisConnection } from "./config/redis";
+import { COMERCIAL_SYNC_QUEUE, registerComercialSchedule } from "./queues/comercialQueue";
+import { runComercialSync } from "./services/comercialSync";
+import { MARKETING_FILL_QUEUE } from "./queues/marketingQueue";
+import { runMarketingFill } from "./services/marketingFillJob";
 import { getClientQueue, getPerformanceBatchQueue, getPricingQueue, getPricingImportQueue } from "./queues/robotQueue";
 import { MLRobotService } from "./services/mlRobotService";
 import { MLPriceService } from "./services/mlPriceService";
@@ -280,6 +284,26 @@ async function runWorker() {
             }
         });
         console.log("[WORKER] Fila persistente de PROMOTION_TRANSFER ativa.");
+
+    }
+
+    // Comercial (DataCrazy, de hora em hora) e Marketing (Meta/Instagram/DataCrazy sob demanda).
+    // Roda no worker "background" (homologação) ou num worker só deles: WORKER_TYPE=marketing (produção).
+    if (workerType === "background" || workerType === "all" || workerType === "marketing") {
+        // Comercial: sincroniza o DataCrazy (só leitura) de hora em hora. Em produção exige MARKETING_PERSISTENCE_ENABLED=true
+        // (runComercialSync recusa outro banco). Desligue com COMERCIAL_SYNC_ENABLED=false.
+        if (process.env.COMERCIAL_SYNC_ENABLED !== "false") {
+            manageWorker(new Worker(COMERCIAL_SYNC_QUEUE, async (job: any) => {
+                const result = await runComercialSync(job?.data?.trigger === "refresh" ? "refresh" : "cron");
+                console.log("[COMERCIAL-SYNC]", JSON.stringify({ ok: result.ok, skipped: (result as any).skipped || null, errors: (result as any).errors || [] }));
+            }, { connection: redisConnection, concurrency: 1 }));
+            // Marketing: só o worker chama Meta (Ads/Instagram) e DataCrazy; a API só enfileira. Uma busca por vez.
+            manageWorker(new Worker(MARKETING_FILL_QUEUE, async (job: any) => {
+                await runMarketingFill(job.data);
+            }, { connection: redisConnection, concurrency: 1 }));
+            registerComercialSchedule().then(() => console.log("[WORKER] Agenda do Comercial registrada (de hora em hora, minuto 7)."))
+                .catch((error: any) => console.error("[WORKER] Falha ao registrar a agenda do Comercial:", error.message));
+        }
     }
 
     if (workerType === "pricing" || workerType === "all") {
@@ -320,7 +344,7 @@ async function runWorker() {
     // Workers persistentes do Railway permanecem aguardando novos jobs.
     // O encerramento por ociosidade continua exclusivo dos workers efêmeros.
     if (metricsWorker || metricsBackfillWorker || workerType === 'health' || workerType === 'listings'
-        || workerType === 'background' || workerType === 'pricing') return;
+        || workerType === 'background' || workerType === 'marketing' || workerType === 'pricing') return;
 
     let idleTimeout: NodeJS.Timeout;
     const heartbeatInterval = isRobotDailyRun || Boolean(metricsDailyWorker)

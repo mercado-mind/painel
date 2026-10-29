@@ -40,6 +40,8 @@ export interface CapacityTask {
     dueDate: number | null;
     dateCreated: number | null;
     ownerId: string | null;
+    /** Lista do ClickUp (para separar as listas internas na conferência). */
+    listId?: string;
 }
 
 export type TypeSource = "campo" | "convencao" | "outro";

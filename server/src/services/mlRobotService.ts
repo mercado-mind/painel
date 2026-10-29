@@ -6,6 +6,7 @@ import { getClientQueue, getPerformanceBatchQueue } from "../queues/robotQueue";
 import { LockService } from "../utils/lock";
 import { redis } from "../config/redis";
 import { MLApiClient } from "./mlApiClient";
+import { RobotSettings } from "./robotSettings";
 
 export interface RobotScanResult {
     ownerId: string;
@@ -80,6 +81,10 @@ export class MLRobotService {
     ];
 
     static async dispatcher(): Promise<void> {
+        if (!(await RobotSettings.masterOn())) {
+            console.log("[DISPATCHER] Robô desativado em Gestão operacional › Configurações › Robô. Nada a fazer.");
+            return;
+        }
         console.log("🤖 [DISPATCHER] Iniciando distribuição de tarefas do robô...");
 
         const { data: accounts, error } = await supabase
@@ -247,6 +252,7 @@ export class MLRobotService {
         }
 
         try {
+            if (!(await RobotSettings.masterOn())) { console.log(`[ROBOT] Robô desativado; pulando ${ownerId}.`); return; }
             console.log(`[ROBOT] 🛡️ Iniciando Auditoria Geral para ${ownerId}`);
             const { account, userRole } = await this.getAccountContext(ownerId);
             if (!this.isProcessableAccount(account, userRole)) {
@@ -280,7 +286,7 @@ export class MLRobotService {
         };
 
         // 1. Catálogo
-        try {
+        if (await RobotSettings.on("CATALOG_ELIGIBILITY")) try {
             const catalogItemIds = await fetchAllIds({ tags: 'catalog_listing_eligible' });
             result.catalog.data = { total: catalogItemIds.length, items: catalogItemIds };
             console.log(`[ROBOT] 📦 ${ownerId}: ${catalogItemIds.length} itens elegíveis para catálogo.`);
@@ -290,7 +296,7 @@ export class MLRobotService {
         }
 
         // 2. Moderações
-        try {
+        if (await RobotSettings.on("MODERATION")) try {
             const moderatedIds = await fetchAllIds({ status: 'under_review' });
             const pausedIds = await fetchAllIds({ status: 'paused' });
             const issuesIds = await fetchAllIds({ status: 'active', tags: 'poor_quality_thumbnail' });
@@ -314,7 +320,7 @@ export class MLRobotService {
         }
 
         // 3. Competição
-        try {
+        if (await RobotSettings.on("COMPETITION") || await RobotSettings.on("PRICE_TO_WIN_GAP")) try {
             const inCatalogIds = await fetchAllIds({ catalog_listing: 'true' });
             const sampleIds = inCatalogIds.slice(0, 20);
             const stats = [];
@@ -335,7 +341,7 @@ export class MLRobotService {
         }
 
         // 5. Categoria Incorreta (Domain Discovery)
-        try {
+        if (await RobotSettings.on("INCORRECT_CATEGORY")) try {
             const recentResponse = await MLApiClient.get(
                 `https://api.mercadolibre.com/users/${mlUserId}/items/search`,
                 {
@@ -383,8 +389,9 @@ export class MLRobotService {
             result.categoryCheck.status = 'error';
         }
 
-        // 6. Estoque Parado no FULL (Fulfillment)
-        try {
+        // 6. Estoque Parado no FULL (Fulfillment) — limite de saúde configurável (padrão 30%)
+        const fullHealthBelow = await RobotSettings.num("FULL_INVENTORY_LOW_HEALTH", "health_below", 0.3);
+        if (await RobotSettings.on("FULL_INVENTORY_LOW_HEALTH")) try {
             const fullResponse = await MLApiClient.get(
                 `https://api.mercadolibre.com/users/${mlUserId}/items/search`,
                 {
@@ -409,7 +416,7 @@ export class MLRobotService {
 
                     itemsDetails.data.forEach((item: any) => {
                         const health = item.body.health || 0;
-                        if (health < 0.3) {
+                        if (health < fullHealthBelow) {
                             lowHealthItems.push({
                                 itemId: item.body.id,
                                 title: item.body.title,
@@ -427,6 +434,12 @@ export class MLRobotService {
             result.fullInventory.status = 'error';
         }
 
+        // 7. Preço painel × Mercado Livre (preço calculado no painel vs. preço atual no ML)
+        if (await RobotSettings.on("PRICE_PANEL_VS_ML")) {
+            try { result.pricingCheck.data = await this.computePricingDivergence(ownerId, accessToken); }
+            catch { result.pricingCheck.status = 'error'; }
+        }
+
         const isGestao = this.shouldCreateClickUpTasks(account, userRole);
         const targetListId = isGestao ? await this.getGeraisListId(account?.list_id) : null;
 
@@ -434,7 +447,8 @@ export class MLRobotService {
         await MLRobotService.processRobotLogic(result, targetListId, isGestao || false);
 
         // --- NOVO: Enfileirar lotes de performance para 100% dos anúncios ---
-        try {
+        // Só quando algum check de qualidade/experiência estiver ligado na configuração do robô.
+        if (await RobotSettings.any("QUALITY_UP_PROMOTIONS", "QUALITY_UP_PRICE", "QUALITY_UP_PICTURES", "QUALITY_UP_TECHNICAL_SPECIFICATIONS_MAIN", "QUALITY_UP_GTIN", "PURCHASE_EXPERIENCE_ISSUE")) try {
             const { data: dbItems } = await supabase
                 .from('ml_listings')
                 .select('item_id')
@@ -467,6 +481,29 @@ export class MLRobotService {
     } finally {
         await LockService.release(lockKey);
     }
+    }
+
+    /** Itens cujo preço no ML difere do preço calculado no painel (item_pricing.final_price) acima do limite. */
+    static async computePricingDivergence(ownerId: string, accessToken: string): Promise<any[]> {
+        const diffAbove = await RobotSettings.num("PRICE_PANEL_VS_ML", "diff_above", 3);
+        // 0 = todos os anúncios precificados da conta (o antigo teto fixo de 100 era só para limitar chamadas ao ML).
+        const maxItems = await RobotSettings.num("PRICE_PANEL_VS_ML", "max_items", 0);
+        const { data: pricingData } = await supabase.from('item_pricing').select('item_id, final_price').eq('owner_id', ownerId);
+        const divergences: any[] = [];
+        const itemsToScan = maxItems > 0 ? (pricingData || []).slice(0, maxItems) : (pricingData || []);
+        for (let i = 0; i < itemsToScan.length; i += 10) {
+            const chunk = itemsToScan.slice(i, i + 10);
+            const mlPrices = await Promise.all(chunk.map(async (p: any) => {
+                try {
+                    const priceResponse = await MLApiClient.get(`https://api.mercadolibre.com/items/${p.item_id}/prices`, { headers: { Authorization: `Bearer ${accessToken}` } });
+                    const prices = priceResponse.data?.prices?.map((pr: any) => pr.amount)?.filter((amount: number) => typeof amount === 'number' && amount > 0) || [];
+                    return { itemId: p.item_id, dbPrice: p.final_price, mlPrice: prices.length > 0 ? Math.min(...prices) : null };
+                } catch { return null; }
+            }));
+            mlPrices.forEach((res) => { if (res && res.mlPrice !== null && Math.abs(res.mlPrice - res.dbPrice) > diffAbove) divergences.push(res); });
+            await new Promise(r => setTimeout(r, 300));
+        }
+        return divergences;
     }
 
     static async checkPricingDivergence(ownerId: string): Promise<void> {
@@ -525,6 +562,7 @@ export class MLRobotService {
     }
 
     static async checkPerformanceBatch(ownerId: string, itemIds: string[]): Promise<void> {
+        if (!(await RobotSettings.masterOn())) return;
         const lockKey = `process-client-${ownerId}`;
         const lockAcquired = await LockService.acquire(lockKey, 300);
         
@@ -1156,8 +1194,18 @@ export class MLRobotService {
             await MLRobotService.handleErrorGroup(ownerId, mlUserId, listId, 'MODERATION', 'Moderações/Pausados', moderatedIds, VITOR_ID, isGestao, descMap);
         }
 
+        // 3b. Preço × preço para ganhar o catálogo (nosso preço acima do price_to_win além do limite)
+        if (result.competition.status === 'success' && result.competition.data?.results?.length > 0 && await RobotSettings.on("PRICE_TO_WIN_GAP")) {
+            const gapAbove = await RobotSettings.num("PRICE_TO_WIN_GAP", "diff_above", 0);
+            const gap = result.competition.data.results.filter((r: any) => r.data?.current_price != null && r.data?.price_to_win != null && Number(r.data.current_price) - Number(r.data.price_to_win) > gapAbove);
+            if (gap.length > 0) {
+                const descMap = new Map<string, string>(gap.map((r: any) => [r.itemId, `Preço acima do preço para ganhar o catálogo.\nPreço Atual: R$ ${r.data.current_price}\nPreço para Ganhar: R$ ${r.data.price_to_win}`]));
+                await MLRobotService.handleErrorGroup(ownerId, mlUserId, listId, 'PRICE_TO_WIN_GAP', 'Preço acima do preço para ganhar o catálogo', gap.map((r: any) => r.itemId), VITOR_ID, isGestao, descMap);
+            }
+        }
+
         // 3. Competição (Preço a ganhar)
-        if (result.competition.status === 'success' && result.competition.data?.results?.length > 0) {
+        if (result.competition.status === 'success' && result.competition.data?.results?.length > 0 && await RobotSettings.on("COMPETITION")) {
             const losingItems = result.competition.data.results.filter((r: any) =>
                 r.data?.status !== 'winning' &&
                 r.data?.current_price != null &&
@@ -1336,6 +1384,15 @@ export class MLRobotService {
         }
     }
 
+    /** Guarda o que o robô encontrou (para contagens no painel), uma linha por item, check e dia. */
+    private static async recordFindings(ownerId: string, checkKey: string, label: string, itemIds: string[], descriptions?: Map<string, string>) {
+        if (!itemIds.length) return;
+        const day = new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0, 10);
+        const rows = itemIds.map((itemId) => ({ run_day: day, owner_id: ownerId, check_key: checkKey === 'PRICE_DIVERGENCE' ? 'PRICE_PANEL_VS_ML' : checkKey, item_id: itemId, label, detail: descriptions?.get(itemId)?.slice(0, 500) || null }));
+        const { error } = await supabase.from('robot_check_findings').upsert(rows, { onConflict: 'run_day,owner_id,check_key,item_id' });
+        if (error && !/does not exist|schema cache/i.test(error.message)) console.error('[ROBOT] Falha ao registrar achados:', error.message);
+    }
+
     private static async handleErrorGroup(
         ownerId: string,
         mlUserId: string,
@@ -1347,6 +1404,15 @@ export class MLRobotService {
         isGestao: boolean,
         descriptionsMap?: Map<string, string>
     ) {
+        // Modo de teste: só conta o que encontraria (sem criar tarefas no ClickUp nem gravar em ml_robot_tasks).
+        if (process.env.ROBOT_DRY_RUN === "true") {
+            console.log(`[ROBOT-DRY-RUN] ${JSON.stringify({ ownerId, check: errorType, items: itemIds.length })}`);
+            return;
+        }
+        // Configuração (Gestão operacional › Configurações › Robô): desligado = não registra; sem tarefa = só registra no painel.
+        if (!(await RobotSettings.on(errorType))) return;
+        await MLRobotService.recordFindings(ownerId, errorType, parentTaskName, itemIds, descriptionsMap);
+        if (!(await RobotSettings.createsTask(errorType))) return;
         try {
             // ============================================
             // CLICKUP: Só para Gestão (plano = 'Gestão')

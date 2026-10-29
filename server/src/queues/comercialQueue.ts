@@ -1,0 +1,15 @@
+import { Queue } from "bullmq";
+import { redisConnection } from "../config/redis";
+import { scopedQueueName } from "./queueNames";
+
+/** Sincronização do Comercial (DataCrazy, só leitura), de hora em hora. */
+export const COMERCIAL_SYNC_QUEUE = scopedQueueName("comercial-sync-v1");
+export const COMERCIAL_SYNC_SCHEDULER_ID = "comercial-sync-hourly-v1";
+let queue: Queue | null = null;
+export const getComercialSyncQueue = () => (queue ??= new Queue(COMERCIAL_SYNC_QUEUE, { connection: redisConnection }));
+
+/** Registra a agenda: minuto 7 de cada hora, horário de São Paulo. Idempotente. */
+export async function registerComercialSchedule() {
+    await getComercialSyncQueue().upsertJobScheduler(COMERCIAL_SYNC_SCHEDULER_ID, { pattern: "7 * * * *", tz: "America/Sao_Paulo" },
+        { name: "comercial-sync", data: {}, opts: { attempts: 1, removeOnComplete: 50, removeOnFail: 50 } });
+}

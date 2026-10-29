@@ -4,7 +4,7 @@ import { Toaster as Sonner } from "@/components/ui/sonner";
 import { AuthProvider } from "./hooks/useAuth";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import ProtectedRoute from "./components/ProtectedRoute";
 import { Layout } from "./components/Layout";
 
@@ -26,6 +26,10 @@ const Index = lazy(() => import("./pages/Index"));
 const Login = lazy(() => import("./pages/Login"));
 const Admin = lazy(() => import("./pages/Admin"));
 const OperationalManagement = lazy(() => import("./pages/OperationalManagement"));
+const Contracts = lazy(() => import("./pages/Contracts"));
+const Finance = lazy(() => import("./pages/Finance"));
+const Marketing = lazy(() => import("./pages/Marketing"));
+const Comercial = lazy(() => import("./pages/Comercial"));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const ClientePricing = lazy(() => import("./pages/ClientePricing"));
 const ClienteOverview = lazy(() => import("./pages/ClienteOverview"));
@@ -91,6 +95,13 @@ const App = () => (
                 <Route path="/admin-announcements" element={<ProtectedRoute allowedRoles={["admin"]}><AdminAnnouncements /></ProtectedRoute>} />
                 <Route path="/admin-logs" element={<ProtectedRoute allowedRoles={["admin"]}><AdminLogs /></ProtectedRoute>} />
                 <Route path="/gestao-operacional/dashboard" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><OperationalManagement /></ProtectedRoute>} />
+                <Route path="/marketing/:view" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><Marketing /></ProtectedRoute>} />
+                <Route path="/comercial/:view" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><Comercial /></ProtectedRoute>} />
+                <Route path="/comercial" element={<Navigate to="/comercial/visao-geral" replace />} />
+                <Route path="/financeiro/:view" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><Finance /></ProtectedRoute>} />
+                <Route path="/juridico/:view" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><Contracts /></ProtectedRoute>} />
+                <Route path="/gestao-operacional/financeiro" element={<Navigate to="/financeiro/dre" replace />} />
+                <Route path="/gestao-operacional/contratos" element={<Navigate to="/juridico/contratos" replace />} />
                 <Route path="/gestao-operacional/configuracoes" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><OperationalManagement /></ProtectedRoute>} />
                 <Route path="/white-label" element={<ProtectedRoute allowedRoles={["admin", "aluno_white_label"]}><WhiteLabelAdmin /></ProtectedRoute>} />
                 <Route path="/white-label/:tab" element={<ProtectedRoute allowedRoles={["admin", "aluno_white_label"]}><WhiteLabelAdmin /></ProtectedRoute>} />

@@ -1,0 +1,362 @@
+/**
+ * Financeiro da Central (somente admin): entradas, saídas, DRE e KPIs.
+ * Lê as tabelas fin_* (histórico importado do banco financeiro) + contratos.
+ */
+import { supabase } from "../config/supabase";
+import { isMissingTableError } from "./capacityRules";
+import { ContractsService } from "./contractsService";
+import { addMonths } from "./contractsRules";
+import { expenseCashMonth } from "./financeRules";
+import { Entry, Expense, FixedCost, asaasReceivables, buildDre, cashByMonth, costsSummary, dueDateForMonth, fixedCostActiveIn, monthCosts, mrrKpis, nextMonthRenewalProjection, paymentListMonth, paymentsSummary } from "./financeRules";
+
+export class FinanceTablesMissingError extends Error {
+    constructor() { super("As tabelas do Financeiro ainda não foram criadas neste banco."); }
+}
+
+const today = () => new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0, 10);
+
+async function readAll(table: string, columns: string) {
+    const rows: any[] = [];
+    for (let from = 0; ; from += 1000) {
+        const { data, error } = await supabase.from(table).select(columns).order("id").range(from, from + 999);
+        if (error) {
+            if (isMissingTableError(error)) throw new FinanceTablesMissingError();
+            throw error;
+        }
+        rows.push(...(data || []));
+        if ((data || []).length < 1000) break;
+    }
+    return rows;
+}
+
+const EXPENSE_COLUMNS = "id, source, fixed_cost_id, funding_source, reference_month, due_date, paid_at, planned_value, actual_value, status, cost_class, category, description, payment_method, notes";
+const FIXED_COLUMNS = "id, legacy_id, description, category, cost_class, monthly_value, payment_method, due_day, start_month, end_month, status, funding_source, notes";
+const CLASSES = ["operacao", "crescimento", "protecao"];
+const SOURCES = ["Caixa operacional", "Caixa"];
+export const PAYMENT_METHODS = ["Pix", "Cartão empresa"];
+
+function toExpense(row: any): Expense & { id: number; source: string; paymentMethod: string | null; notes: string | null; fixedCostId: number | null } {
+    return {
+        id: row.id, source: row.source, fixedCostId: row.fixed_cost_id, referenceMonth: row.reference_month, dueDate: row.due_date, paidAt: row.paid_at,
+        plannedValue: row.planned_value === null ? null : Number(row.planned_value), actualValue: row.actual_value === null ? null : Number(row.actual_value),
+        status: row.status, costClass: row.cost_class, category: row.category, description: row.description,
+        fundingSource: row.funding_source, variable: String(row.funding_source || "").trim() === "Caixa",
+        paymentMethod: row.payment_method || null, notes: row.notes || null,
+    };
+}
+
+function toFixed(row: any): FixedCost & Record<string, any> {
+    return {
+        id: row.id, legacyId: row.legacy_id, description: row.description, category: row.category, costClass: row.cost_class,
+        monthlyValue: Number(row.monthly_value || 0), paymentMethod: row.payment_method, dueDay: row.due_day,
+        startMonth: row.start_month, endMonth: row.end_month, status: row.status, fundingSource: row.funding_source || "Caixa operacional", notes: row.notes,
+    };
+}
+
+const addDays = (day: string, n: number) => { const d = new Date(`${day}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+
+/** Lançamentos de cada linha da DRE (caixa): data, descrição e valor. */
+function dreItems(entryRows: any[], expenseRows: any[], month: string) {
+    const exp = expenseRows.map(toExpense).filter((e) => e.status === "pago" && expenseCashMonth(e) === month);
+    const line = (cls: string) => exp.filter((e) => e.costClass === cls)
+        .map((e) => ({ date: e.paidAt && e.paidAt >= "2000" ? e.paidAt : e.dueDate, description: e.description, category: e.category, value: Number(e.actualValue ?? e.plannedValue ?? 0) }))
+        .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    return {
+        gross: entryRows.filter((r) => String(r.entry_date).startsWith(month)).map((r) => ({ date: r.entry_date, description: r.client_name || "Entrada", category: r.contract_model, value: Number(r.amount) }))
+            .sort((a, b) => String(a.date).localeCompare(String(b.date))),
+        operational: line("operacao"), growth: line("crescimento"), protection: line("protecao"),
+    };
+}
+
+const monthParam = (value: unknown) => (/^\d{4}-\d{2}$/.test(String(value || "")) ? String(value) : new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0, 7));
+const num = (value: unknown) => (value === "" || value === null || value === undefined || !Number.isFinite(Number(value)) ? null : Number(value));
+
+export class FinanceService {
+    /**
+     * Gera/atualiza os lançamentos do mês a partir dos custos fixos vigentes
+     * (como o financeiro antigo): não mexe nos já pagos; remove pendentes de
+     * custos que deixaram de valer no mês.
+     */
+    static async renewPayments(month: string) {
+        const [{ data: costs, error: costsError }, { data: existing, error: existingError }] = await Promise.all([
+            supabase.from("fin_fixed_costs").select(FIXED_COLUMNS),
+            supabase.from("fin_expenses").select("id, fixed_cost_id, status, manual_override").eq("reference_month", `${month}-01`).not("fixed_cost_id", "is", null),
+        ]);
+        if (costsError) throw costsError;
+        if (existingError) throw existingError;
+        const byCost = new Map((existing || []).map((row: any) => [Number(row.fixed_cost_id), row]));
+        let created = 0, updated = 0, removed = 0;
+        for (const raw of costs || []) {
+            const cost = toFixed(raw);
+            const current: any = byCost.get(Number(cost.id));
+            if (!fixedCostActiveIn(cost, month)) {
+                if (current && current.status === "pendente") {
+                    const { error } = await supabase.from("fin_expenses").delete().eq("id", current.id);
+                    if (error) throw error;
+                    removed += 1;
+                }
+                continue;
+            }
+            const row = {
+                fixed_cost_id: cost.id, reference_month: `${month}-01`, due_date: dueDateForMonth(month, cost.dueDay),
+                description: cost.description, category: cost.category, cost_class: cost.costClass, planned_value: cost.monthlyValue,
+                payment_method: cost.paymentMethod, funding_source: cost.fundingSource,
+            };
+            if (!current) {
+                const { error } = await supabase.from("fin_expenses").insert({ ...row, source: "custo_fixo", status: "pendente" });
+                if (error) throw error;
+                created += 1;
+            } else if (current.status !== "pago" && !current.manual_override) {
+                const { error } = await supabase.from("fin_expenses").update(row).eq("id", current.id);
+                if (error) throw error;
+                updated += 1;
+            }
+        }
+        return { created, updated, removed };
+    }
+
+    /** Aba Pagamentos: lançamentos do mês (custos fixos + avulsos) e cards previsto/pago/em aberto. */
+    static async payments(monthInput: unknown) {
+        const month = monthParam(monthInput);
+        await this.renewPayments(month);
+        const rows = (await readAll("fin_expenses", EXPENSE_COLUMNS)).map(toExpense);
+        const list = rows.filter((e) => e.status !== "cancelado" && paymentListMonth(e) === month)
+            .sort((a, b) => String(a.dueDate).localeCompare(String(b.dueDate)) || a.id - b.id);
+        const day = today();
+        const soon = addDays(day, 7);
+        const open = rows.filter((e) => e.status === "pendente" && e.dueDate);
+        return {
+            month, summary: paymentsSummary(rows, month), rows: list,
+            attention: {
+                overdue: open.filter((e) => String(e.dueDate) < day).sort((a, b) => String(a.dueDate).localeCompare(String(b.dueDate))),
+                dueSoon: open.filter((e) => String(e.dueDate) >= day && String(e.dueDate) <= soon).sort((a, b) => String(a.dueDate).localeCompare(String(b.dueDate))),
+            },
+        };
+    }
+
+    /** Aba Custos: todos os custos fixos (inclusive inativos), avulsos do mês e cards. */
+    static async costs(monthInput: unknown) {
+        const month = monthParam(monthInput);
+        const [fixedRows, expenseRows] = await Promise.all([readAll("fin_fixed_costs", FIXED_COLUMNS), readAll("fin_expenses", EXPENSE_COLUMNS)]);
+        const fixed = fixedRows.map(toFixed).sort((a, b) => String(a.status).localeCompare(String(b.status)) || String(a.description).localeCompare(String(b.description), "pt-BR"));
+        const expenses = expenseRows.map(toExpense);
+        return {
+            month,
+            summary: { ...costsSummary(expenses, month), activeFixed: fixed.filter((c) => fixedCostActiveIn(c, month)).length, totalFixed: fixed.length },
+            fixed,
+            oneOff: expenses.filter((e) => e.source !== "custo_fixo" && paymentListMonth(e) === month),
+        };
+    }
+
+    static async saveFixedCost(body: any, id?: string) {
+        const row: any = {
+            description: String(body?.description || "").trim(), category: body?.category ? String(body.category) : null,
+            cost_class: CLASSES.includes(body?.costClass) ? body.costClass : "operacao",
+            monthly_value: num(body?.monthlyValue) ?? 0, payment_method: PAYMENT_METHODS.includes(body?.paymentMethod) ? body.paymentMethod : null,
+            due_day: Math.min(31, Math.max(1, num(body?.dueDay) ?? 5)),
+            start_month: /^\d{4}-\d{2}/.test(String(body?.startMonth || "")) ? `${String(body.startMonth).slice(0, 7)}-01` : null,
+            end_month: /^\d{4}-\d{2}/.test(String(body?.endMonth || "")) ? `${String(body.endMonth).slice(0, 7)}-01` : null,
+            status: body?.status === "Inativo" ? "Inativo" : "Ativo",
+            funding_source: SOURCES.includes(body?.fundingSource) ? body.fundingSource : "Caixa operacional",
+            notes: body?.notes || null,
+        };
+        if (!row.description) return { errors: ["Informe a descrição do custo."] };
+        if (!row.start_month) return { errors: ["Informe o mês de início."] };
+        const result = id
+            ? await supabase.from("fin_fixed_costs").update(row).eq("id", id).select("id").single()
+            : await supabase.from("fin_fixed_costs").insert(row).select("id").single();
+        if (result.error) throw result.error;
+        await this.renewPayments(monthParam(body?.month));
+        return { id: result.data?.id };
+    }
+
+    static async saveOneOff(body: any, id?: string) {
+        const date = String(body?.date || "");
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { errors: ["Informe a data do gasto."] };
+        const value = num(body?.value);
+        if (!value || value <= 0) return { errors: ["Informe o valor."] };
+        const status = body?.status === "pago" ? "pago" : "pendente";
+        const row: any = {
+            source: "avulsa", description: String(body?.description || "").trim() || "Gasto avulso", category: body?.category || "Sem categoria",
+            cost_class: CLASSES.includes(body?.costClass) ? body.costClass : "operacao", reference_month: `${date.slice(0, 7)}-01`,
+            due_date: date, paid_at: status === "pago" ? date : null, planned_value: value, actual_value: value, status,
+            payment_method: PAYMENT_METHODS.includes(body?.paymentMethod) ? body.paymentMethod : null, funding_source: SOURCES.includes(body?.fundingSource) ? body.fundingSource : "Caixa operacional",
+            notes: body?.notes || null,
+        };
+        const result = id
+            ? await supabase.from("fin_expenses").update(row).eq("id", id).eq("source", "avulsa").select("id").single()
+            : await supabase.from("fin_expenses").insert(row).select("id").single();
+        if (result.error) throw result.error;
+        return { id: result.data?.id };
+    }
+
+    /** Edita o valor/vencimento de UM lançamento (sem mexer no custo fixo). */
+    static async updatePayment(id: string, body: any) {
+        const value = num(body?.value);
+        if (value === null || value < 0) return { errors: ["Informe o valor."] };
+        const due = /^\d{4}-\d{2}-\d{2}$/.test(String(body?.dueDate || "")) ? String(body.dueDate) : undefined;
+        const { data: row, error: readError } = await supabase.from("fin_expenses").select("status").eq("id", id).single();
+        if (readError) throw readError;
+        const patch: any = { planned_value: value, manual_override: true, ...(due ? { due_date: due } : {}) };
+        if (row?.status !== "pago") patch.actual_value = null;
+        else patch.actual_value = value;
+        const { error } = await supabase.from("fin_expenses").update(patch).eq("id", id);
+        if (error) throw error;
+        return { id };
+    }
+
+    /** Exclui um custo fixo: apaga os lançamentos pendentes dele; os já pagos ficam (sem vínculo). */
+    static async deleteFixedCost(id: string) {
+        const del = await supabase.from("fin_expenses").delete().eq("fixed_cost_id", id).eq("status", "pendente");
+        if (del.error) throw del.error;
+        const unlink = await supabase.from("fin_expenses").update({ fixed_cost_id: null }).eq("fixed_cost_id", id);
+        if (unlink.error) throw unlink.error;
+        const { error } = await supabase.from("fin_fixed_costs").delete().eq("id", id);
+        if (error) throw error;
+        return { id };
+    }
+
+    /** Exclui um gasto avulso. */
+    static async deleteOneOff(id: string) {
+        const { error } = await supabase.from("fin_expenses").delete().eq("id", id).eq("source", "avulsa");
+        if (error) throw error;
+        return { id };
+    }
+
+    /** Entrada manual, opcionalmente ligada a uma cobrança (fatura) do Asaas ou a um contrato. */
+    static async createEntry(body: any) {
+        const date = String(body?.date || "");
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { errors: ["Informe a data da entrada."] };
+        const amount = num(body?.amount);
+        if (!amount || amount <= 0) return { errors: ["Informe o valor."] };
+        let clientName = String(body?.clientName || "").trim() || null;
+        let contractId = num(body?.contractId);
+        const receiptId = num(body?.receiptId);
+        if (receiptId) {
+            const { data: receipt } = await supabase.from("contract_receipts").select("id, contract_id, description").eq("id", receiptId).single();
+            if (!receipt) return { errors: ["Cobrança não encontrada."] };
+            contractId = contractId ?? receipt.contract_id ?? null;
+            clientName = clientName || receipt.description || null;
+        }
+        const { data, error } = await supabase.from("fin_entries").insert({
+            source: "manual", entry_date: date, amount, client_name: clientName, contract_id: contractId, contract_receipt_id: receiptId,
+            contract_model: body?.contractModel === "TCV" ? "TCV" : body?.contractModel === "MRR" ? "MRR" : null,
+            payment_method: PAYMENT_METHODS.includes(body?.paymentMethod) ? body.paymentMethod : null, notes: body?.notes || null, created_by: body?.createdBy || null,
+        }).select("id").single();
+        if (error) throw error;
+        return { id: data?.id };
+    }
+
+    /** Entradas do mês (para a aba Entradas e saídas, com busca na tela). */
+    static async entries(monthInput: unknown) {
+        const month = monthParam(monthInput);
+        const rows = await readAll("fin_entries", "id, source, entry_date, amount, contract_model, client_name, payment_method, notes, contract_receipt_id");
+        return rows.filter((r) => String(r.entry_date).startsWith(month)).sort((a, b) => String(b.entry_date).localeCompare(String(a.entry_date)));
+    }
+
+    /** Dar baixa: marca como pago, com data e valor realizado. */
+    static async pay(id: string, body: any) {
+        const paidAt = /^\d{4}-\d{2}-\d{2}$/.test(String(body?.paidAt || "")) ? String(body.paidAt) : new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0, 10);
+        const value = num(body?.value);
+        const { error } = await supabase.from("fin_expenses").update({ status: "pago", paid_at: paidAt, ...(value !== null ? { actual_value: value } : {}) }).eq("id", id);
+        if (error) throw error;
+        return { id };
+    }
+
+    /** Última sincronização do Asaas (para mostrar na tela). */
+    static async asaasStatus() {
+        const [{ data: runs }, { count }] = await Promise.all([
+            supabase.from("integration_runs").select("kind, started_at, finished_at, ok, rows_read, rows_written, error").eq("integration", "asaas").order("id", { ascending: false }).limit(1),
+            supabase.from("contract_receipts").select("id", { count: "exact", head: true }).eq("source", "asaas"),
+        ]);
+        return { configured: Boolean(process.env.ASAAS_API_KEY?.trim()), lastRun: runs?.[0] || null, receipts: count || 0 };
+    }
+
+    /** Sincroniza o Asaas sozinho se a última leitura tiver mais de 1 hora (falha não derruba a tela). */
+    static async autoSyncAsaas() {
+        if (!process.env.ASAAS_API_KEY?.trim()) return;
+        const { data } = await supabase.from("integration_runs").select("started_at").eq("integration", "asaas").order("id", { ascending: false }).limit(1);
+        const last = data?.[0]?.started_at ? Date.parse(String(data[0].started_at)) : 0;
+        if (Date.now() - last < 60 * 60_000) return;
+        const now = Date.now() - 3 * 3_600_000;
+        const from = new Date(now - 120 * 86_400_000).toISOString().slice(0, 10);
+        const to = new Date(now + 180 * 86_400_000).toISOString().slice(0, 10);
+        await ContractsService.syncAsaas({ from, to }).catch((error) => console.warn("[Finance] Sync automático do Asaas falhou:", error?.response?.status || error?.message));
+    }
+
+    /** Central: KPIs gerais + séries dos últimos meses, num lugar só. */
+    static async central(monthInput: unknown) {
+        const month = monthParam(monthInput);
+        const base: any = await FinanceService.overview({ month });
+        const pay: any = await FinanceService.payments(month);
+        return { month, kpis: base.kpis, dre: { ...base.dre, items: undefined }, dreByMonth: base.dreByMonth, cash: base.cash, receivables: base.receivables, payments: pay.summary, attention: pay.attention };
+    }
+
+    static async overview(params: { month?: string }) {
+        const day = today();
+        const month = /^\d{4}-\d{2}$/.test(String(params.month || "")) ? String(params.month) : day.slice(0, 7);
+        const regime = "caixa" as const; // Pedro: só caixa
+        await this.autoSyncAsaas();
+        const [entryRows, expenseRows, config, contracts, asaasRows, linkedRows, legacy] = await Promise.all([
+            readAll("fin_entries", "id, entry_date, amount, contract_model, client_name, legacy_contract_id, payment_method, source"),
+            readAll("fin_expenses", "id, source, fixed_cost_id, funding_source, reference_month, due_date, paid_at, planned_value, actual_value, status, cost_class, category, description, payment_method"),
+            supabase.from("fin_config").select("key, value"),
+            ContractsService.loadContracts(),
+            supabase.from("contract_receipts").select("id, contract_id, payer_id, due_date, amount, status, description, raw").in("status", ["pendente", "vencido"]),
+            supabase.from("fin_entries").select("contract_receipt_id").not("contract_receipt_id", "is", null),
+            supabase.from("fin_legacy_contracts").select("legacy_id, months"),
+        ]);
+        if (config.error) throw config.error;
+        const taxRate = Number((config.data || []).find((row: any) => row.key === "tax_rate")?.value ?? 0.06);
+        const monthsByLegacy = new Map((legacy.data || []).map((row: any) => [Number(row.legacy_id), Number(row.months || 0)]));
+        const entries: Entry[] = entryRows.map((row) => ({
+            entryDate: String(row.entry_date), amount: Number(row.amount), contractModel: row.contract_model, clientName: row.client_name,
+            months: row.legacy_contract_id ? monthsByLegacy.get(Number(row.legacy_contract_id)) ?? null : null,
+        }));
+        const expenses: Expense[] = expenseRows.map((row) => ({
+            referenceMonth: row.reference_month, dueDate: row.due_date, paidAt: row.paid_at,
+            plannedValue: row.planned_value === null ? null : Number(row.planned_value), actualValue: row.actual_value === null ? null : Number(row.actual_value),
+            status: row.status, costClass: row.cost_class, category: row.category, description: row.description,
+            fundingSource: row.funding_source, variable: String(row.funding_source || "").trim() === "Caixa",
+        }));
+        const { data: payerRows } = await supabase.from("payers").select("id, name");
+        const payerName = new Map((payerRows || []).map((p: any) => [String(p.id), String(p.name)]));
+        const paidByHand = new Set((linkedRows.data || []).map((r: any) => Number(r.contract_receipt_id)));
+        const asaasOpen = (asaasRows.data || []).filter((r: any) => !paidByHand.has(Number(r.id))).map((r: any) => ({
+            id: Number(r.id), dueDate: r.due_date, amount: Number(r.amount), status: r.status,
+            client: (r.payer_id && payerName.get(String(r.payer_id))) || r.description || r.raw?.customer || null,
+        }));
+        const months = Array.from({ length: 6 }, (_, i) => addMonths(`${month}-01`, i - 5).slice(0, 7));
+        const dre = buildDre({ month, regime, entries, expenses, taxRate });
+        const kpis = mrrKpis(contracts, day);
+        const costs = monthCosts(expenses, month);
+        const costCards = costsSummary(expenses, month);
+        const receivables = asaasReceivables(asaasOpen, day, month);
+        const soonLimit = addDays(day, 7);
+        const dueSoon = asaasOpen.filter((r: any) => r.status === "pendente" && r.dueDate && r.dueDate >= day && r.dueDate <= soonLimit)
+            .sort((a: any, b: any) => String(a.dueDate).localeCompare(String(b.dueDate)));
+        return {
+            month, regime, taxRate,
+            asaas: await this.asaasStatus(),
+            kpis: {
+                ...kpis, operationalCost: dre.operational, profit: dre.profit, margin: dre.margin,
+                totalCost: costs.total, variableCost: costCards.cashOutflow, variableCategories: costs.variableCategories,
+                receivableThisMonth: receivables.open[0]?.amount || 0, overdue: receivables.overdue,
+                renewalNextMonth: nextMonthRenewalProjection(contracts, day, kpis.ticket),
+            },
+            receivables: { ...receivables, dueSoon },
+            openInvoices: asaasOpen.map((r: any) => ({ id: r.id, client: r.client, dueDate: r.dueDate, amount: r.amount, status: r.status })),
+            dre: { ...dre, items: dreItems(entryRows, expenseRows, month) },
+            dreByMonth: months.map((m) => {
+                const d = buildDre({ month: m, regime, entries, expenses, taxRate });
+                return { month: m, gross: d.gross, net: d.net, operational: d.operational, profit: d.profit, margin: d.margin };
+            }),
+            cash: cashByMonth(entries, expenses, months),
+            entriesOfMonth: entryRows.filter((r) => String(r.entry_date).startsWith(month)).map((r) => ({ date: r.entry_date, client: r.client_name, amount: Number(r.amount), model: r.contract_model, method: r.payment_method, manual: r.source === "manual" })),
+            expensesOfMonth: expenseRows.filter((r) => String(r.reference_month || "").startsWith(month)).map((r) => ({
+                id: r.id, source: r.source, dueDate: r.due_date, description: r.description, category: r.category, costClass: r.cost_class, status: r.status,
+                value: Number(r.actual_value ?? r.planned_value ?? 0), paidAt: r.paid_at,
+            })),
+        };
+    }
+}

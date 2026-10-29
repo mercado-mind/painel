@@ -5,6 +5,7 @@ import {
   ScrollText,
   LayoutDashboard,
   DollarSign,
+  FileSignature,
   BarChart3,
   Home,
   ClipboardList,
@@ -13,6 +14,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Megaphone,
+  Handshake,
   LifeBuoy,
   Bell,
   Terminal,
@@ -58,6 +60,64 @@ const allItems = [
     children: [
       { title: "Dashboard", url: "/gestao-operacional/dashboard", value: "operational_management_dashboard" },
       { title: "Configurações", url: "/gestao-operacional/configuracoes", value: "operational_management_settings" },
+    ],
+  },
+  // Central (somente admin): uma seção por área. Próximas: Comercial, Tráfego.
+  {
+    title: "Financeiro",
+    url: "/financeiro/central",
+    icon: DollarSign,
+    value: "finance",
+    roles: ["admin"],
+    children: [
+      { title: "Central", url: "/financeiro/central", value: "finance_central" },
+      { title: "DRE", url: "/financeiro/dre", value: "finance_dre" },
+      { title: "Entradas e saídas", url: "/financeiro/entradas-saidas", value: "finance_cash" },
+      { title: "A receber", url: "/financeiro/a-receber", value: "finance_receivables" },
+      { title: "Custos", url: "/financeiro/custos", value: "finance_costs" },
+      { title: "Pagamentos", url: "/financeiro/pagamentos", value: "finance_payments" },
+    ],
+  },
+  {
+    title: "Jurídico",
+    url: "/juridico/contratos",
+    icon: FileSignature,
+    value: "legal",
+    roles: ["admin"],
+    children: [
+      { title: "Contratos", url: "/juridico/contratos", value: "legal_contracts" },
+      { title: "Ativos", url: "/juridico/ativos", value: "legal_active" },
+      { title: "Renovações", url: "/juridico/renovacoes", value: "legal_renewals" },
+      { title: "Em negociação", url: "/juridico/em-negociacao", value: "legal_negotiating" },
+    ],
+  },
+
+  {
+    title: "Marketing",
+    url: "/marketing/overview",
+    icon: Megaphone,
+    value: "marketing",
+    roles: ["admin"],
+    children: [
+      { title: "Visão geral", url: "/marketing/overview", value: "marketing_overview" },
+      { title: "Meta Ads", url: "/marketing/ads", value: "marketing_ads" },
+      { title: "Instagram", url: "/marketing/instagram", value: "marketing_instagram" },
+      { title: "Leads", url: "/marketing/leads", value: "marketing_leads" },
+    ],
+  },
+  {
+    title: "Comercial",
+    url: "/comercial/visao-geral",
+    icon: Handshake,
+    value: "comercial",
+    roles: ["admin"],
+    children: [
+      { title: "Visão geral", url: "/comercial/visao-geral", value: "comercial_overview" },
+      { title: "Funil", url: "/comercial/funil", value: "comercial_funnel" },
+      { title: "Parados", url: "/comercial/parados", value: "comercial_stalled" },
+      { title: "Origem", url: "/comercial/origem", value: "comercial_origin" },
+      { title: "Atividade/SDR", url: "/comercial/atividade", value: "comercial_activity" },
+      { title: "Perdas", url: "/comercial/perdas", value: "comercial_losses" },
     ],
   },
 
@@ -112,6 +172,10 @@ export function AppSidebar() {
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => ({
     operational_control: location.pathname.startsWith("/controle-operacional"),
     operational_management: location.pathname.startsWith("/gestao-operacional"),
+    finance: location.pathname.startsWith("/financeiro"),
+    marketing: location.pathname.startsWith("/marketing"),
+    comercial: location.pathname.startsWith("/comercial"),
+    legal: location.pathname.startsWith("/juridico"),
   }));
 
   const [activeRole, setActiveRole] = useState<UserRole>(() => {
@@ -176,6 +240,10 @@ export function AppSidebar() {
     if (value === "promotions_center") return location.pathname === "/central-promocoes";
     if (value === "operational_control") return location.pathname.startsWith("/controle-operacional");
     if (value === "operational_management") return location.pathname.startsWith("/gestao-operacional");
+    if (value === "marketing") return location.pathname.startsWith("/marketing");
+    if (value === "comercial") return location.pathname.startsWith("/comercial");
+    if (value === "finance") return location.pathname.startsWith("/financeiro");
+    if (value === "legal") return location.pathname.startsWith("/juridico");
     return currentTab === value;
   };
 
