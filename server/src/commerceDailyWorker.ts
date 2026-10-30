@@ -17,6 +17,9 @@ import { CLICKUP_WEBHOOK_QUEUE } from './queues/clickupWebhookQueue';
 import { ClickUpWebhookJob, ClickUpWebhookJobService } from './services/clickupWebhookJobService';
 import { installAxiosObservability, runWithObservabilityContext } from './utils/observability';
 import { scheduleCommentWebhookSetupOnBoot } from './services/clickupWebhookCommentSetupRuntime';
+import { PROMOTION_TRANSFER_QUEUE } from './queues/promotionTransferQueue';
+import { PromotionTransferJobData } from './ml/jobs/promotionTransferJob';
+import { PromotionTransferJobService } from './services/promotionTransferJobService';
 
 interface PricingBatchJob {
     ownerId: string;
@@ -129,6 +132,35 @@ console.log(
     + `${clickupWebhookConcurrency} e limite de ${clickupWebhookRateLimit}/min.`,
 );
 
+// A transferencia de campanhas da Central de Promocoes so roda no worker.ts
+// (modo background), que nao existe em producao. Sem este consumidor os jobs
+// ficavam em "queued" para sempre e o painel nunca concluia a analise.
+const promotionTransferConcurrency = Math.min(
+    4,
+    Math.max(1, Number(process.env.PROMOTION_TRANSFER_CONCURRENCY) || 2),
+);
+const promotionTransferWorker = new Worker<PromotionTransferJobData>(PROMOTION_TRANSFER_QUEUE, async job => {
+    console.log(`[PROMOTION-TRANSFER] Processando ${job.data.transferJobId}.`);
+    await PromotionTransferJobService.process(job.data);
+}, {
+    connection: redisConnection,
+    concurrency: promotionTransferConcurrency,
+    lockDuration: 30 * 60_000,
+});
+
+promotionTransferWorker.on('completed', job => console.log(`[PROMOTION-TRANSFER] ${job.id} concluido.`));
+promotionTransferWorker.on('failed', async (job, error) => {
+    console.error(`[PROMOTION-TRANSFER] ${job?.id} falhou:`, error.message);
+    if (job && job.attemptsMade >= Number(job.opts?.attempts || 1)) {
+        await PromotionTransferJobService.markFailed(job.data.transferJobId, error.message)
+            .catch(persistError => console.error('[PROMOTION-TRANSFER] Falha ao gravar erro:', persistError.message));
+    }
+});
+promotionTransferWorker.on('error', error => console.error('[PROMOTION-TRANSFER] Infraestrutura:', error));
+console.log(
+    `[PROMOTION-TRANSFER] Fila ${PROMOTION_TRANSFER_QUEUE} ativa com concorrencia ${promotionTransferConcurrency}.`,
+);
+
 async function recoverListingJobs() {
     const result = await ListingSyncJobService.recoverPendingJobs();
     if (result.recovered || result.failed) console.log('[LISTINGS-RECOVERY]', result);
@@ -151,6 +183,7 @@ async function shutdown() {
         listingsWorker.close(),
         persistenceWorker.close(),
         clickupWebhookWorker.close(),
+        promotionTransferWorker.close(),
     ]);
     await Promise.all([closeCommerceDailyQueue(), closeListingSyncQueue(), closeListingPersistenceQueue()]);
     redis.disconnect();
