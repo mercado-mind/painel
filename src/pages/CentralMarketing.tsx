@@ -240,31 +240,50 @@ function Dia({ d, cards, hoje }: { d: string; cards: CardMkt[]; hoje: string }) 
 }
 
 function CalendarioView() {
-  const [modo, setModo] = useState<"semana" | "dia">("semana");
+  const [modo, setModo] = useState<"mes" | "semana" | "dia">("semana");
   const [offset, setOffset] = useState(0);
   const hoje = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
   const de = useMemo(() => { const d = new Date(Date.now() - 3 * 3600_000);
-    if (modo === "dia") d.setUTCDate(d.getUTCDate() + offset); else d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7) + offset * 7);
+    if (modo === "dia") d.setUTCDate(d.getUTCDate() + offset);
+    else if (modo === "mes") { d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + offset); d.setUTCDate(1 - ((d.getUTCDay() + 6) % 7)); }
+    else d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7) + offset * 7);
     return d.toISOString().slice(0, 10); }, [offset, modo]);
-  const n = modo === "dia" ? 1 : 7;
+  const n = modo === "dia" ? 1 : modo === "mes" ? 42 : 7;
+  const mesAlvo = modo === "mes" ? new Date(Date.parse(de) + 10 * 86400000).toISOString().slice(0, 7) : "";
   const q = useQuery<{ cards: CardMkt[] }>({ queryKey: ["central-marketing", "semana", de, n], queryFn: () => apiRequest(`/api/central-marketing/semana?de=${de}&dias=${n}`, { noCache: true }) as Promise<{ cards: CardMkt[] }>, retry: false });
   const days = Array.from({ length: n }, (_, i) => new Date(Date.parse(de) + i * 86400000).toISOString().slice(0, 10));
-  const cards = q.data?.cards || [];
+  const cards = (q.data?.cards || []).filter((c) => !mesAlvo || (c.day || "").startsWith(mesAlvo));
   const previstos = cards.filter((c) => c.state !== "standby" && c.state !== "fechado");
   const ok = previstos.filter((c) => c.state !== "revisao").length;
-  const buracos = days.filter((d) => d >= hoje).reduce((s, d) => s + GRADE.filter((h) => !previstos.some((c) => c.day === d && horaDe(c) === h)).length, 0);
+  const buracos = days.filter((d) => d >= hoje && (!mesAlvo || d.startsWith(mesAlvo))).reduce((s, d) => s + GRADE.filter((h) => !previstos.some((c) => c.day === d && horaDe(c) === h)).length, 0);
   const label = (d: string) => `${WEEKDAY[new Date(d + "T12:00:00Z").getUTCDay()]} ${d.slice(8)}/${d.slice(5, 7)}`;
   return <div className="flex flex-col gap-3">
     <div className="flex flex-wrap items-center gap-2">
-      <div className="flex rounded-md border border-slate-200 p-0.5">{(["semana", "dia"] as const).map((m) => <button key={m} onClick={() => { setModo(m); setOffset(0); }} className={`rounded px-3 py-1 text-sm font-semibold ${modo === m ? "bg-blue-700 text-white" : "text-slate-600"}`}>{m === "dia" ? "Dia" : "Semana"}</button>)}</div>
-      <Button size="sm" variant="outline" onClick={() => setOffset(offset - 1)}>Anterior</Button><Button size="sm" variant="outline" onClick={() => setOffset(0)}>{modo === "dia" ? "Hoje" : "Esta semana"}</Button><Button size="sm" variant="outline" onClick={() => setOffset(offset + 1)}>Próximo</Button>
+      <div className="flex rounded-md border border-slate-200 p-0.5">{(["mes", "semana", "dia"] as const).map((m) => <button key={m} onClick={() => { setModo(m); setOffset(0); }} className={`rounded px-3 py-1 text-sm font-semibold ${modo === m ? "bg-blue-700 text-white" : "text-slate-600"}`}>{m === "dia" ? "Dia" : m === "mes" ? "Mês" : "Semana"}</button>)}</div>
+      <Button size="sm" variant="outline" onClick={() => setOffset(offset - 1)}>Anterior</Button><Button size="sm" variant="outline" onClick={() => setOffset(0)}>{modo === "dia" ? "Hoje" : modo === "mes" ? "Este mês" : "Esta semana"}</Button><Button size="sm" variant="outline" onClick={() => setOffset(offset + 1)}>Próximo</Button>
     </div>
     {!q.isLoading && !q.isError && <div className="rounded-lg border border-slate-200 bg-white p-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2"><b className={ok === previstos.length && !buracos ? "text-emerald-700" : "text-slate-900"}>{ok} de {previstos.length} aprovados{buracos ? ` · ${buracos} horário(s) sem post` : ""}</b>
         <span className="flex flex-wrap gap-3 text-xs text-slate-600">{[["bg-emerald-600", "Aprovado"], ["bg-amber-500", "Em revisão"], ["bg-blue-600", "Postado"], ["bg-slate-400", "Stand-by"], ["bg-red-600", "Falta post"]].map(([c, l]) => <span key={l} className="flex items-center gap-1"><i className={`inline-block h-2.5 w-2.5 rounded-sm ${c}`} />{l}</span>)}</span></div>
       <div className="mt-2 h-2 overflow-hidden rounded bg-slate-100"><div className="h-full bg-emerald-600" style={{ width: `${previstos.length ? (ok / (previstos.length + buracos)) * 100 : 0}%` }} /></div>
     </div>}
-    {q.isLoading ? <Loading /> : q.isError ? <Erro e={q.error} /> : modo === "dia" ?
+    {modo === "mes" && <b className="text-lg capitalize">{new Date(mesAlvo + "-15T12:00:00Z").toLocaleDateString("pt-BR", { month: "long", year: "numeric" })}</b>}
+    {q.isLoading ? <Loading /> : q.isError ? <Erro e={q.error} /> : modo === "mes" ?
+      <div className="overflow-x-auto"><div className="grid min-w-[760px] grid-cols-7 gap-1">
+        {["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"].map((w) => <div key={w} className="px-1 text-xs font-semibold text-slate-500">{w}</div>)}
+        {days.map((d) => {
+          const fora = !d.startsWith(mesAlvo);
+          const doDia = cards.filter((c) => c.day === d).sort((a, b) => (a.due || 0) - (b.due || 0));
+          const ativos = doDia.filter((c) => c.state !== "standby" && c.state !== "fechado");
+          const faltam = !fora && d >= hoje ? GRADE.filter((h) => !ativos.some((c) => horaDe(c) === h)).length : 0;
+          return <button key={d} disabled={fora} onClick={() => { setModo("dia"); setOffset(Math.round((Date.parse(d) - Date.parse(hoje)) / 86400000)); }}
+            className={`flex min-h-[96px] flex-col gap-1 rounded-md border p-1.5 text-left ${fora ? "border-transparent bg-slate-50 opacity-40" : d === hoje ? "border-blue-600 bg-white" : "border-slate-200 bg-white hover:border-blue-300"}`}>
+            <span className="text-xs font-bold text-slate-700">{Number(d.slice(8))}</span>
+            {!fora && doDia.map((c) => <span key={c.id} title={`${c.hour || ""} ${c.title}`} className={`truncate rounded border-l-4 px-1 text-[10px] ${COR[c.state][1]}`}>{c.hour} {FORMATO[c.formato]}</span>)}
+            {faltam > 0 && <span className="rounded border-l-4 border-red-600 bg-red-50 px-1 text-[10px] font-semibold text-red-700">{faltam} falta(m)</span>}
+          </button>;
+        })}
+      </div></div> : modo === "dia" ?
       <div className="rounded-lg border border-slate-200 bg-white p-3"><b className="text-sm">{label(de)}</b><span className="ml-2 text-xs font-semibold text-blue-700">{SEMANA[(new Date(de + "T12:00:00Z").getUTCDay() + 6) % 7][1]}</span><div className="mt-2"><Dia d={de} cards={cards} hoje={hoje} /></div></div> :
       <div className="overflow-x-auto"><div className="grid min-w-[980px] grid-cols-7 gap-2">{days.map((d) =>
         <div key={d} className={`flex flex-col gap-2 rounded-lg border bg-white p-2 ${d === hoje ? "border-blue-600" : "border-slate-200"}`}>
