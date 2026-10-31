@@ -1,0 +1,45 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { alertas, aprovarCard, dayStart, estadoDe, formatoDe, listCards, toCard } from "../src/services/centralMarketingService";
+
+const task = (over: any = {}) => ({ id: "86abc123", name: "@kaue.fontana — 31/10 — Carrossel — Flex: quando vale ativar (16h)", status: { status: "revisão" }, tags: [], due_date: String(dayStart("2026-10-31") + 16 * 3600_000), url: "https://app.clickup.com/t/86abc123", attachments: [], ...over });
+
+test("central: lê formato, estado, título e horário do card", () => {
+  const c = toCard(task({ tags: [{ name: "corrigido" }] }));
+  assert.equal(c.formato, "carrossel");
+  assert.equal(c.state, "revisao");
+  assert.equal(c.title, "Flex: quando vale ativar");
+  assert.equal(c.hour, "16h");
+  assert.equal(c.day, "2026-10-31");
+  assert.equal(c.corrigido, true);
+  assert.equal(formatoDe("Cinema em cenas"), "reel");
+  assert.equal(formatoDe("Opinião tweet"), "estatico");
+  assert.equal(estadoDe("aprovado", ["programado"]), "programado");
+  assert.equal(estadoDe("postado", []), "postado");
+});
+
+test("central: alertas de aprovação pendente, atraso e stories", () => {
+  const now = dayStart("2026-10-31") + 15.5 * 3600_000;
+  const cards = [toCard(task()), toCard(task({ id: "86abc124", name: "@kaue.fontana — 31/10 — Opinião tweet — Atrasado (12h)", status: { status: "aprovado" }, due_date: String(dayStart("2026-10-31") + 12 * 3600_000) }))];
+  const a = alertas(cards, { feed: 1, reels: 0, stories: 3, limite: { usado: 45, total: 50 }, erro: null }, now);
+  assert.ok(a.some((x) => x.nivel === "critico" && x.texto.includes("aguarda sua aprovação")));
+  assert.ok(a.some((x) => x.texto.includes("passou do horário")));
+  assert.ok(a.some((x) => x.texto.includes("Stories abaixo da meta: 3 de 10")));
+  assert.ok(a.some((x) => x.texto.includes("Limite de publicação")));
+  assert.equal(a[0].nivel, "critico");
+});
+
+test("central: aprovar só mexe em card da lista do Kaue", async () => {
+  const calls: Array<[string, any]> = [];
+  const fake = async (path: string, init: any = {}) => { calls.push([path, init]); return { list: { id: path.includes("outro") ? "1" : "901318391679" } }; };
+  await aprovarCard("86abc123", fake as any);
+  assert.equal(calls[1][1].method, "PUT");
+  assert.deepEqual(JSON.parse(calls[1][1].body), { status: "aprovado" });
+  await assert.rejects(aprovarCard("../x", fake as any));
+});
+
+test("central: pagina o ClickUp e ordena por horário", async () => {
+  const fake = async () => ({ tasks: [task({ id: "86abc200", due_date: String(dayStart("2026-11-02") + 18 * 3600_000) }), task()] });
+  const cards = await listCards("2026-10-27", 7, fake as any);
+  assert.deepEqual(cards.map((c) => c.id), ["86abc123", "86abc200"]);
+});
