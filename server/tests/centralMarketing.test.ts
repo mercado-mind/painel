@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { etapaVideo, pedirRodada, proximoHorario, planejarPublicacao, trocasPendentes, alertas, aprovarCard, candidatosPago, dayStart, detalhar, mediana, porFormato, selo, trocarHorario, validar, estadoDe, formatoDe, listCards, toCard } from "../src/services/centralMarketingService";
+import { etapaVideo, pedirRodada, proximoHorario, planejarPublicacao, trocasPendentes, alertas, aprovarCard, candidatosPago, dayStart, detalhar, mediana, porFormato, selo, trocarHorario, validar, estadoDe, formatoDe, listCards, toCard, tipoStory, storiesDoDia } from "../src/services/centralMarketingService";
 
 const task = (over: any = {}) => ({ id: "86abc123", name: "@kaue.fontana — 31/10 — Carrossel — Flex: quando vale ativar (16h)", status: { status: "revisão" }, tags: [], due_date: String(dayStart("2026-10-31") + 16 * 3600_000), url: "https://app.clickup.com/t/86abc123", attachments: [], ...over });
 
@@ -161,4 +161,26 @@ test("central hoje: indicadores por semana e stories do resumo (sem inventar)", 
   assert.deepEqual(sem.abaixo, { feed: 6, reels: 6, stories: 0, caixinha: 3 });
   assert.equal(sem.diasCaixinha, 4);
   assert.equal(indicadoresSemanas(indicadoresDias(["2026-10-30"], [], [], {}))[0].abaixo.stories, null);
+});
+
+test("central: stories do dia em ordem, com tipo, vídeo e contagem contra a meta", () => {
+  const d0 = dayStart("2026-10-31");
+  const cards = [
+    toCard(task({ id: "s2", name: "@kaue.fontana — 31/10 — Story caixinha — Pergunte sobre Full (12h)", status: { status: "aprovado" }, due_date: String(d0 + 12 * 3600_000) })),
+    toCard(task({ id: "s1", name: "@kaue.fontana — 31/10 — Story bastidor — Escritório cedo (08h)", status: { status: "revisão" }, due_date: String(d0 + 8 * 3600_000), attachments: [{ extension: "mp4", url: "https://x/v.mp4" }] })),
+    toCard(task({ id: "s3", name: "@kaue.fontana — 31/10 — Story — Notícia do ML (15h)", status: { status: "stand-by" }, due_date: String(d0 + 15 * 3600_000) })),
+    toCard(task()),
+  ];
+  const r = storiesDoDia(cards);
+  assert.deepEqual(r.stories.map((c) => c.id), ["s1", "s2", "s3"]);
+  assert.equal(r.meta, 10);
+  assert.equal(r.previstos, 2);
+  assert.equal(r.aprovados, 1);
+  assert.equal(r.revisao, 1);
+  assert.equal(r.stories[0].tipoStory, "Bastidor");
+  assert.equal(r.stories[0].video, "https://x/v.mp4");
+  assert.equal(r.stories[1].tipoStory, "Caixinha");
+  assert.equal(r.stories[2].tipoStory, "Notícia");
+  assert.equal(tipoStory("Story — sequência do dia"), "Narrativa");
+  assert.equal(cards[3].tipoStory, null);
 });

@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { requireAdmin } from "../middlewares/requireAdmin";
-import { alertas, aprovarCard, candidatosPago, cardDetalhe, coringaLigado, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, resumoIA, etapaVideo, instagramHoje, listCoringas, moverEtapa, planoDoCard, publicadorReal, trocasPendentes, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde } from "../services/centralMarketingService";
+import { alertas, aprovarCard, candidatosPago, cardDetalhe, coringaLigado, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, resumoIA, etapaVideo, instagramHoje, listCoringas, moverEtapa, planoDoCard, publicadorReal, trocasPendentes, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde, storiesDoDia } from "../services/centralMarketingService";
 
 const router = Router();
 router.use(authenticateUser);
@@ -44,6 +44,13 @@ router.get("/semana", async (req, res) => {
     const dias = Math.min(31, Math.max(1, Number(req.query.dias) || 7));
     res.json({ de, dias, cards: await listCards(de, dias) });
   } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler o calendário agora." }); }
+});
+
+router.get("/stories", async (req, res) => {
+  try {
+    const dia = isDay(req.query.dia) ? String(req.query.dia) : localDay(Date.now());
+    res.json({ dia, ...storiesDoDia(await listCards(dia, 1)) });
+  } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler os stories agora." }); }
 });
 
 router.get("/aprovar", async (_req, res) => {

@@ -8,7 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 
 type State = "revisao" | "standby" | "aprovado" | "programado" | "postado" | "fechado";
-type CardMkt = { id: string; name: string; title: string; status: string; state: State; due: number | null; day: string | null; hour: string | null; formato: "reel" | "story" | "carrossel" | "estatico"; url: string; thumb: string | null; corrigido: boolean };
+type CardMkt = { id: string; name: string; title: string; status: string; state: State; due: number | null; day: string | null; hour: string | null; formato: "reel" | "story" | "carrossel" | "estatico"; url: string; thumb: string | null; corrigido: boolean; video?: string | null; tipoStory?: string | null };
 type Ig = { feed: number; reels: number; stories: number; limite: { usado: number; total: number } | null; erro: string | null };
 type Alerta = { nivel: "critico" | "atencao"; texto: string; detalhe: string; cardId?: string; url?: string };
 type Hoje = { dia: string; metas: { feed: number; reels: number; stories: number }; cards: CardMkt[]; aguardando: CardMkt[]; instagram: Ig; alertas: Alerta[]; resumo: string[];
@@ -23,7 +23,7 @@ type Indicadores = { de: string; metas: { feed: number; reels: number; stories: 
 const SINAL: Record<Sinal, [string, string]> = { verde: ["bg-emerald-500", "bateu"], amarelo: ["bg-amber-400", "atrasado"], vermelho: ["bg-red-600", "estourou"], cinza: ["bg-slate-300", "no ritmo"] };
 
 const GROUPS: Array<[string, Array<[string, string]>]> = [
-  ["Operar", [["hoje", "Hoje"], ["aprovar", "Aprovar"], ["calendario", "Calendário"], ["publicacao", "Publicação"], ["alertas", "Alertas"]]],
+  ["Operar", [["hoje", "Hoje"], ["stories", "Stories"], ["aprovar", "Aprovar"], ["calendario", "Calendário"], ["publicacao", "Publicação"], ["alertas", "Alertas"]]],
   ["Produzir", [["producao", "Produção de vídeo"], ["coringas", "Coringas"], ["midia", "Banco de mídia"], ["formatos", "Formatos"], ["caixinhas", "Caixinhas"]]],
   ["Aprender", [["metricas", "Métricas"], ["radar", "Radar"], ["pago", "Orgânico → Pago"]]],
   ["Ajustes", [["rotinas", "Rotinas e metas"], ["automacoes", "Automações"]]],
@@ -182,7 +182,7 @@ function AlertaItem({ a }: { a: Alerta }) {
 }
 
 type Checagem = { regra: string; ok: boolean; detalhe: string };
-type Detalhe = CardMkt & { legenda: string; funil: string | null; pilar: string | null; intencao: string | null; slides: string[]; imagens: string[]; checagens: Checagem[] };
+type Detalhe = CardMkt & { legenda: string; funil: string | null; pilar: string | null; intencao: string | null; slides: string[]; imagens: string[]; videos?: string[]; checagens: Checagem[] };
 
 function Telefone({ d }: { d: Detalhe }) {
   const [i, setI] = useState(0);
@@ -269,6 +269,78 @@ function AprovarView() {
       {aprovados.length ? aprovados.map((c: CardMkt) => <button key={c.id} type="button" onClick={() => setParams({ card: c.id })} className={`w-full rounded-md p-2 text-left text-xs ${c.id === atual ? "bg-blue-50 ring-1 ring-blue-600" : "hover:bg-slate-50"}`}>
         <b className="block">{c.day ? ddmm(c.day) : ""} {c.hour} · {FORMATO[c.formato]}</b><span className="text-slate-600">{c.title}</span></button>) : <p className="text-xs text-slate-500">Nenhum aprovado nos próximos 7 dias.</p>}
     </CardContent></Card>
+  </div>;
+}
+
+// ---- Stories: a sequência do dia em prévia 9:16 (Kaue, 31/10) ----
+type StoriesDia = { dia: string; meta: number; stories: CardMkt[]; previstos: number; aprovados: number; revisao: number };
+const somaDia = (d: string, n: number) => new Date(Date.parse(d + "T12:00:00Z") + n * 86400000).toISOString().slice(0, 10);
+function useDetalhe(id: string | null) {
+  return useQuery<Detalhe>({ queryKey: ["central-marketing", "card", id], queryFn: () => apiRequest(`/api/central-marketing/card/${id}`, { noCache: true }) as Promise<Detalhe>, enabled: Boolean(id), retry: false, staleTime: 60_000 });
+}
+function MidiaStory({ img, video, titulo, grande }: { img: string | null; video: string | null; titulo: string; grande?: boolean }) {
+  if (video) return <video src={video} poster={img || undefined} className="h-full w-full object-cover" muted={!grande} controls={grande} playsInline loop={!grande} preload="metadata" />;
+  if (img) return <img src={img} alt={titulo} loading="lazy" className="h-full w-full object-cover" />;
+  return <div className="flex h-full flex-col justify-end gap-1 bg-blue-700 p-3 text-white"><b className="text-sm leading-tight">{titulo}</b><span className="text-[10px] opacity-70">Sem mídia anexada no card</span></div>;
+}
+function StoryThumb({ c, n, onOpen }: { c: CardMkt; n: number; onOpen: () => void }) {
+  const det = useDetalhe(c.id);
+  const texto = det.data?.legenda || det.data?.slides[0] || "";
+  return <button type="button" onClick={onOpen} className="flex w-[46%] shrink-0 flex-col gap-1.5 text-left sm:w-40">
+    <div className={`relative aspect-[9/16] w-full overflow-hidden rounded-xl border-4 ${COR[c.state][1].split(" ")[0]} bg-slate-100`}>
+      <MidiaStory img={det.data?.imagens[0] || c.thumb} video={det.data?.videos?.[0] || c.video || null} titulo={c.title} />
+      <span className="absolute left-1.5 top-1.5 rounded-full bg-black/65 px-2 py-0.5 text-[11px] font-semibold text-white">{n} · {c.hour || "—"}</span>
+    </div>
+    <span className="flex flex-wrap items-center gap-1 text-[11px]"><b className="rounded bg-slate-900 px-1.5 py-0.5 text-white">{c.tipoStory || "Story"}</b><span className={`rounded border-l-4 px-1.5 py-0.5 ${COR[c.state][1]}`}>{COR[c.state][0]}</span></span>
+    <span className="text-xs font-semibold leading-tight text-slate-800">{c.title}</span>
+    {texto && <span className="line-clamp-3 text-[11px] leading-snug text-slate-500">{texto}</span>}
+  </button>;
+}
+function StoriesView() {
+  const [params, setParams] = useSearchParams();
+  const hoje = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
+  const dia = /^\d{4}-\d{2}-\d{2}$/.test(params.get("dia") || "") ? params.get("dia")! : hoje;
+  const aberto = params.get("story");
+  const ir = (p: Record<string, string>) => setParams(p, { replace: true });
+  const q = useQuery<StoriesDia>({ queryKey: ["central-marketing", "stories", dia], queryFn: () => apiRequest(`/api/central-marketing/stories?dia=${dia}`, { noCache: true }) as Promise<StoriesDia>, retry: false });
+  const det = useDetalhe(aberto);
+  const lista = q.data?.stories || [];
+  const idx = lista.findIndex((c) => c.id === aberto);
+  const label = `${WEEKDAY[new Date(dia + "T12:00:00Z").getUTCDay()]} ${ddmm(dia)}${dia === hoje ? " · hoje" : ""}`;
+  const fechar = () => ir({ dia });
+  return <div className="flex flex-col gap-4">
+    <div className="flex flex-wrap items-center gap-2">
+      <Button variant="outline" size="sm" aria-label="Dia anterior" onClick={() => ir({ dia: somaDia(dia, -1) })}>‹</Button>
+      <span className="min-w-[120px] text-center text-base font-bold">{label}</span>
+      <Button variant="outline" size="sm" aria-label="Dia seguinte" onClick={() => ir({ dia: somaDia(dia, 1) })}>›</Button>
+      {dia !== hoje && <Button variant="ghost" size="sm" onClick={() => ir({})}>Hoje</Button>}
+    </div>
+    {q.isLoading ? <Loading /> : q.isError || !q.data ? <Erro e={q.error} /> : <>
+      <div className="grid grid-cols-2 gap-2 sm:max-w-md">
+        <div className={`rounded-lg p-3 ${q.data.previstos >= q.data.meta ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800"}`}><p className="text-2xl font-bold">{q.data.previstos} de {q.data.meta}</p><p className="text-xs">stories previstos (meta diária)</p></div>
+        <div className="rounded-lg bg-slate-50 p-3"><p className="text-2xl font-bold">{q.data.aprovados}</p><p className="text-xs text-slate-600">aprovados{q.data.revisao ? ` · ${q.data.revisao} aguardam você` : ""}</p></div>
+      </div>
+      {lista.length ? <div className="flex flex-wrap gap-3">{lista.map((c, i) => <StoryThumb key={c.id} c={c} n={i + 1} onOpen={() => ir({ dia, story: c.id })} />)}</div>
+        : <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-600">Nenhum card de story com data para esse dia na lista Gestor fontana.</p>}
+    </>}
+    {aberto && <div className="fixed inset-0 z-50 overflow-y-auto bg-black/70 p-3 sm:p-6" onClick={fechar}>
+      <div className="mx-auto flex max-w-3xl flex-col gap-3 rounded-2xl bg-white p-3 sm:p-5" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between gap-2">
+          <Button variant="outline" size="sm" disabled={idx <= 0} onClick={() => ir({ dia, story: lista[idx - 1].id })}>‹</Button>
+          <span className="text-sm font-semibold">{idx >= 0 ? `Story ${idx + 1} de ${lista.length}` : "Story"}</span>
+          <Button variant="outline" size="sm" disabled={idx < 0 || idx >= lista.length - 1} onClick={() => ir({ dia, story: lista[idx + 1].id })}>›</Button>
+          <Button variant="ghost" size="sm" onClick={fechar}>Fechar</Button>
+        </div>
+        {det.isLoading ? <Loading /> : !det.data ? <Erro e={det.error} /> : <div className="grid gap-4 md:grid-cols-[300px_1fr]">
+          <div className="flex flex-col gap-2">
+            <div className="mx-auto aspect-[9/16] w-full max-w-[300px] overflow-hidden rounded-2xl bg-slate-100"><MidiaStory grande img={det.data.imagens[0] || null} video={det.data.videos?.[0] || null} titulo={det.data.title} /></div>
+            {det.data.imagens.length > 1 && <div className="flex gap-1 overflow-x-auto">{det.data.imagens.slice(1).map((u) => <img key={u} src={u} alt="" className="h-20 rounded" />)}</div>}
+            <p className="whitespace-pre-line text-[13px] leading-snug">{det.data.legenda || det.data.slides.join("\n") || "(sem texto no card)"}</p>
+          </div>
+          <AcoesCard key={det.data.id} d={det.data} onDone={() => { const n = lista[idx + 1]; ir(n ? { dia, story: n.id } : { dia }); }} />
+        </div>}
+      </div>
+    </div>}
   </div>;
 }
 
@@ -376,7 +448,7 @@ function AlertasView() {
 
 export default function CentralMarketing() {
   const { view = "hoje" } = useParams();
-  const sub = { hoje: "O que falta para fechar o dia", aprovar: "Aprove, peça correção ou troque o horário", calendario: "Bata o olho: a semana está toda aprovada?", alertas: "O que precisa de ação agora",
+  const sub = { hoje: "O que falta para fechar o dia", stories: "A sequência de stories do dia, antes de sair", aprovar: "Aprove, peça correção ou troque o horário", calendario: "Bata o olho: a semana está toda aprovada?", alertas: "O que precisa de ação agora",
     producao: "Reels da pauta ao publicado", publicacao: "O que o publicador próprio vai mandar para o Instagram", coringas: "Posts perenes pré-aprovados para cobrir buraco na grade",
     midia: "Fotos e vídeos do Drive com etiqueta e quarentena", radar: "Mercado, concorrentes e mudanças de plataforma", automacoes: "O que roda sozinho e em que modo", formatos: "Como cada formato performou nos últimos 28 dias", caixinhas: "Agenda das caixinhas da semana",
     metricas: "Instagram nos últimos 28 dias", pago: "Posts que merecem verba (você decide)", rotinas: "A semana padrão e as metas" } as Record<string, string>;
@@ -390,7 +462,7 @@ export default function CentralMarketing() {
       <nav className="flex gap-1 overflow-x-auto">{(GROUPS.find(([, t]) => t.some(([v]) => v === view))?.[1] || GROUPS[0][1]).map(([v, l]) =>
         <NavLink key={v} to={`/marketing/central/${v}`} className={({ isActive }) => `whitespace-nowrap border-b-2 px-3 py-1.5 text-sm font-semibold ${isActive ? "border-blue-700 text-blue-700" : "border-transparent text-slate-500 hover:text-slate-900"}`}>{l}</NavLink>)}</nav>
     </div>
-    {{ aprovar: <AprovarView />, calendario: <CalendarioView />, alertas: <AlertasView />, producao: <ProducaoView />, publicacao: <PublicacaoView />, coringas: <CoringasView />, midia: <MidiaView />, radar: <RadarView />, automacoes: <AutomacoesView />, formatos: <FormatosView />, caixinhas: <CaixinhasView />, metricas: <MetricasView />, pago: <PagoView />, rotinas: <RotinasView /> }[view] || <HojeView />}
+    {{ stories: <StoriesView />, aprovar: <AprovarView />, calendario: <CalendarioView />, alertas: <AlertasView />, producao: <ProducaoView />, publicacao: <PublicacaoView />, coringas: <CoringasView />, midia: <MidiaView />, radar: <RadarView />, automacoes: <AutomacoesView />, formatos: <FormatosView />, caixinhas: <CaixinhasView />, metricas: <MetricasView />, pago: <PagoView />, rotinas: <RotinasView /> }[view] || <HojeView />}
   </div>;
 }
 

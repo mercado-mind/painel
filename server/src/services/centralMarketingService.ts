@@ -12,7 +12,7 @@ export type CardState = "revisao" | "standby" | "aprovado" | "programado" | "pos
 export type Formato = "reel" | "story" | "carrossel" | "estatico";
 export type Card = {
   id: string; name: string; title: string; status: string; state: CardState; tags: string[];
-  due: number | null; day: string | null; hour: string | null; formato: Formato; url: string; thumb: string | null; corrigido: boolean;
+  due: number | null; day: string | null; hour: string | null; formato: Formato; url: string; thumb: string | null; corrigido: boolean; video?: string | null; tipoStory?: string | null;
 };
 
 const clickupKey = () => process.env.CHAVE_CLICKUP?.replace(/['"\r\n]+/g, "").trim() || "";
@@ -26,6 +26,19 @@ export function formatoDe(name: string): Formato {
   if (/\bstor(y|ies)\b/.test(n)) return "story";
   if (/carrossel|cards?\b|\[not[ií]cia\]/.test(n)) return "carrossel";
   return "estatico";
+}
+
+// Tipo do story pelo nome do card ("@kaue.fontana — DD/MM — Story caixinha — tema").
+const TIPOS_STORY: Array<[RegExp, string]> = [[/caixinha|pergunta/, "Caixinha"], [/enquete|quiz|vota/, "Enquete"], [/narrativ|hist[oó]ria|sequ[eê]ncia/, "Narrativa"],
+  [/bastidor/, "Bastidor"], [/not[ií]cia|radar/, "Notícia"], [/depoimento|case|prova/, "Prova"], [/repost|compartilh/, "Repost"], [/cta|oferta|link|diagn[oó]stico/, "CTA"], [/opini[aã]o|tweet/, "Opinião"]];
+export function tipoStory(name: string): string {
+  const n = name.toLowerCase();
+  return TIPOS_STORY.find(([re]) => re.test(n))?.[1] || "Story";
+}
+export function storiesDoDia(cards: Card[], meta = METAS.stories) {
+  const stories = cards.filter((c) => c.formato === "story").sort((a, b) => (a.due || 0) - (b.due || 0));
+  const ativos = stories.filter((c) => c.state !== "standby" && c.state !== "fechado");
+  return { meta, stories, previstos: ativos.length, aprovados: ativos.filter((c) => c.state === "aprovado" || c.state === "programado" || c.state === "postado").length, revisao: ativos.filter((c) => c.state === "revisao").length };
 }
 
 export function estadoDe(status: string, tags: string[]): CardState {
@@ -43,12 +56,14 @@ export function toCard(t: any): Card {
   const name = String(t.name || "");
   const hour = name.match(/\((\d{1,2})h(\d{2})?\)\s*$/);
   const img = (t.attachments || []).find((a: any) => /^(png|jpe?g|webp)$/i.test(a.extension || ""));
+  const vid = (t.attachments || []).find((a: any) => /^(mp4|mov)$/i.test(a.extension || ""));
   const parts = name.split(" — ");
   return {
     id: t.id, name, title: parts.length >= 4 ? parts.slice(3).join(" — ").replace(/\s*\(\d{1,2}h\d{0,2}\)\s*$/, "") : name,
     status: t.status?.status || "", state: estadoDe(t.status?.status || "", tags), tags,
     due, day: due ? localDay(due) : null, hour: hour ? `${hour[1].padStart(2, "0")}h${hour[2] || ""}` : null,
     formato: formatoDe(parts[2] || name), url: t.url, thumb: img?.thumbnail_large || img?.url || null, corrigido: tags.includes("corrigido"),
+    video: vid?.url || null, tipoStory: formatoDe(parts[2] || name) === "story" ? tipoStory(parts.length >= 4 ? `${parts[2]} ${parts.slice(3).join(" ")}` : name) : null,
   };
 }
 
@@ -212,7 +227,7 @@ export function candidatosPago(posts: PostMetrica[], now = Date.now()) {
 export const HASHTAGS_BASE = ["#mercadolivre", "#ecommerce", "#marketplace", "#vendasonline"];
 const HASHTAGS_AMPLAS = ["#vendas", "#vendasnainternet", "#empreender", "#negociosonline", "#lojavirtual"];
 export type Checagem = { regra: string; ok: boolean; detalhe: string };
-export type CardDetalhe = Card & { legenda: string; funil: string | null; pilar: string | null; intencao: string | null; slides: string[]; imagens: string[]; checagens: Checagem[]; descricao: string };
+export type CardDetalhe = Card & { legenda: string; funil: string | null; pilar: string | null; intencao: string | null; slides: string[]; imagens: string[]; videos: string[]; checagens: Checagem[]; descricao: string };
 
 export function secao(desc: string, titulo: RegExp, fim: RegExp) {
   const i = desc.search(titulo);
@@ -244,7 +259,7 @@ export function detalhar(t: any): CardDetalhe {
     .sort((a: any, b: any) => String(a.title).localeCompare(String(b.title), "pt-BR", { numeric: true })).map((a: any) => a.url);
   return { ...c, legenda, descricao: desc.slice(0, 6000), funil: desc.match(/Funil:\s*([^·\n]+)/i)?.[1].trim() || null, pilar: desc.match(/Pilar:\s*([^·\n]+)/i)?.[1].trim() || null,
     intencao: desc.match(/Inten[cç][aã]o:\s*([^\n]+)/i)?.[1].trim() || null, slides: ("\n" + slidesTxt).split(/\n\s*\d+\.\s*/).map((s) => s.trim()).filter(Boolean),
-    imagens, checagens: validar(legenda) };
+    imagens, videos: (t.attachments || []).filter((a: any) => /^(mp4|mov)$/i.test(a.extension || "")).map((a: any) => a.url), checagens: validar(legenda) };
 }
 
 export async function cardDetalhe(id: string, fetcher = clickup): Promise<CardDetalhe> {
