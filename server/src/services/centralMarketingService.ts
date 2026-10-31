@@ -12,7 +12,7 @@ export type CardState = "revisao" | "standby" | "aprovado" | "programado" | "pos
 export type Formato = "reel" | "story" | "carrossel" | "estatico";
 export type Card = {
   id: string; name: string; title: string; status: string; state: CardState; tags: string[];
-  due: number | null; day: string | null; hour: string | null; formato: Formato; url: string; thumb: string | null; corrigido: boolean; video?: string | null; tipoStory?: string | null;
+  due: number | null; day: string | null; hour: string | null; formato: Formato; url: string; thumb: string | null; corrigido: boolean; video?: string | null; tipoStory?: string | null; updated?: number;
 };
 
 const clickupKey = () => process.env.CHAVE_CLICKUP?.replace(/['"\r\n]+/g, "").trim() || "";
@@ -66,7 +66,7 @@ export function toCard(t: any): Card {
     status: t.status?.status || "", state: estadoDe(t.status?.status || "", tags), tags,
     due, day: due ? localDay(due) : null, hour: hour ? `${hour[1].padStart(2, "0")}h${hour[2] || ""}` : null,
     formato: formatoDe(parts[2] || name), url: t.url, thumb: img?.thumbnail_large || img?.url || null, corrigido: tags.includes("corrigido"),
-    video: vid?.url || null, tipoStory: formatoDe(parts[2] || name) === "story" ? tipoStory(parts.length >= 4 ? `${parts[2]} ${parts.slice(3).join(" ")}` : name) : null,
+    video: vid?.url || null, updated: Number(t.date_updated || 0), tipoStory: formatoDe(parts[2] || name) === "story" ? tipoStory(parts.length >= 4 ? `${parts[2]} ${parts.slice(3).join(" ")}` : name) : null,
   };
 }
 
@@ -101,7 +101,7 @@ export async function aprovarCard(id: string, fetcher = clickup) {
   const t = await fetcher(`/task/${id}`);
   if (String(t?.list?.id) !== CENTRAL_LIST_ID) throw new Error("Esse card não é da lista do @kaue.fontana.");
   await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ status: "aprovado" }) });
-  cache.clear();
+  cache.clear(); cacheFila = null;
 }
 
 // ---- Instagram (o que realmente saiu hoje) ----
@@ -313,6 +313,92 @@ export async function historicoCard(id: string, fetcher = clickup) {
   return historicoDe(r?.comments || []);
 }
 
+// ---- Fila de aprovação (aba Aprovar): classificação, prioridade e correções em lote ----
+export type Fila = "aprovar" | "corrigidos" | "aguardando" | "agendados" | "publicados";
+export type TipoFila = "feed" | "reels" | "stories" | "caixinhas";
+export type ResumoCorrecao = { correcoes: number; pendente: boolean; ultimoPedido: string | null; ultimaResposta: string | null; respostaEm: number | null; pedidoEm: number | null };
+export type Urgencia = "atrasado" | "vermelho" | "amarelo" | "normal";
+export type ItemFila = Card & ResumoCorrecao & { fila: Fila; tipo: TipoFila; minutos: number | null; urgencia: Urgencia };
+export const FILAS: Fila[] = ["aprovar", "corrigidos", "aguardando", "agendados", "publicados"];
+export const TIPOS_FILA: TipoFila[] = ["feed", "reels", "stories", "caixinhas"];
+
+export function tipoFila(c: Card): TipoFila {
+  if (ehCaixinha(c)) return "caixinhas";
+  return c.formato === "story" ? "stories" : c.formato === "reel" ? "reels" : "feed";
+}
+export function resumoCorrecao(comments: any[]): ResumoCorrecao {
+  const h = historicoDe(comments);
+  const uteis = h.eventos.filter((e) => e.tipo !== "sistema");
+  const ped = [...uteis].reverse().find((e) => e.tipo === "pedido") || null;
+  const resp = [...uteis].reverse().find((e) => e.tipo === "resposta") || null;
+  return { correcoes: h.correcoes, pendente: h.pendente, ultimoPedido: ped?.texto.slice(0, 400) || null, ultimaResposta: resp?.texto.slice(0, 400) || null, respostaEm: resp?.data || null, pedidoEm: ped?.data || null };
+}
+export function urgenciaDe(due: number | null, now = Date.now()): { minutos: number | null; urgencia: Urgencia } {
+  if (!due) return { minutos: null, urgencia: "normal" };
+  const minutos = Math.round((due - now) / 60_000);
+  return { minutos, urgencia: minutos < 0 ? "atrasado" : minutos < 120 ? "vermelho" : minutos < 24 * 60 ? "amarelo" : "normal" };
+}
+// Para aprovar = revisão sem pedido pendente e sem ajuste a conferir; Corrigidos = último comentário útil é o ajuste,
+// depois de um pedido; Aguardando = último comentário útil é pedido; Agendados = aprovado com data futura; Publicados = postado nos últimos 7 dias.
+export function classificar(c: Card, r: ResumoCorrecao | undefined, now = Date.now()): Fila | null {
+  if (c.state === "postado") return c.due && c.due > now - 7 * DAY ? "publicados" : null;
+  if (c.state === "aprovado" || c.state === "programado") return c.due && c.due > now ? "agendados" : null;
+  if (c.state !== "revisao") return null;
+  if (r?.pendente) return "aguardando";
+  if (r && r.correcoes > 0 && r.respostaEm && (!r.pedidoEm || r.respostaEm >= r.pedidoEm)) return "corrigidos";
+  return "aprovar";
+}
+// Ordem: o que vence primeiro no topo (atrasados primeiro, por serem os menores); publicados do mais recente para trás.
+export function ordenarFila(itens: ItemFila[]): ItemFila[] {
+  const vence = (i: ItemFila) => i.due ?? Number.MAX_SAFE_INTEGER;
+  return [...itens].sort((a, b) => a.fila === "publicados" && b.fila === "publicados" ? (b.due || 0) - (a.due || 0) : vence(a) - vence(b) || a.title.localeCompare(b.title));
+}
+export function montarFila(cards: Card[], resumos: Map<string, ResumoCorrecao>, now = Date.now()) {
+  const itens: ItemFila[] = [];
+  for (const c of cards) {
+    const r = resumos.get(c.id);
+    const fila = classificar(c, r, now);
+    if (!fila) continue;
+    const u = fila === "publicados" ? { minutos: null, urgencia: "normal" as Urgencia } : urgenciaDe(c.due, now);
+    itens.push({ ...c, correcoes: 0, pendente: false, ultimoPedido: null, ultimaResposta: null, respostaEm: null, pedidoEm: null, ...(r || {}), fila, tipo: tipoFila(c), ...u });
+  }
+  const contagens = Object.fromEntries(FILAS.map((f) => [f, Object.fromEntries(TIPOS_FILA.map((t) => [t, itens.filter((i) => i.fila === f && i.tipo === t).length]))])) as Record<Fila, Record<TipoFila, number>>;
+  return { itens: ordenarFila(itens), contagens };
+}
+// Comentários por card em lote, com cache por versão do card (date_updated) e poucas chamadas simultâneas (limite do ClickUp).
+const cacheComentarios = new Map<string, { updated: number; until: number; r: ResumoCorrecao }>();
+export function limparCacheComentarios() { cacheComentarios.clear(); }
+export async function resumosCorrecao(cards: Card[], fetcher = clickup, paralelo = 4): Promise<Map<string, ResumoCorrecao>> {
+  const out = new Map<string, ResumoCorrecao>();
+  const falta: Card[] = [];
+  for (const c of cards) {
+    const hit = cacheComentarios.get(c.id);
+    if (hit && hit.updated === (c.updated || 0) && hit.until > Date.now()) out.set(c.id, hit.r); else falta.push(c);
+  }
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(paralelo, falta.length) }, async () => {
+    while (i < falta.length) {
+      const c = falta[i++];
+      try {
+        const r = resumoCorrecao((await fetcher(`/task/${c.id}/comment`))?.comments || []);
+        cacheComentarios.set(c.id, { updated: c.updated || 0, until: Date.now() + 30 * 60_000, r });
+        out.set(c.id, r);
+      } catch { /* sem comentários: segue sem selo */ }
+    }
+  }));
+  return out;
+}
+let cacheFila: { until: number; v: ReturnType<typeof montarFila> & { geradoEm: number } } | null = null;
+export async function filaAprovacao(fetcher = clickup, now = Date.now()) {
+  if (cacheFila && cacheFila.until > Date.now()) return cacheFila.v;
+  const cards = await listCards(localDay(now - 7 * DAY), 22, fetcher);
+  const precisam = cards.filter((c) => c.state === "revisao" || ((c.state === "aprovado" || c.state === "programado") && (c.due || 0) > now));
+  const v = { ...montarFila(cards, await resumosCorrecao(precisam, fetcher), now), geradoEm: now };
+  cacheFila = { until: Date.now() + 45_000, v };
+  return v;
+}
+export function limparCacheFila() { cacheFila = null; }
+
 export async function cardDetalhe(id: string, fetcher = clickup): Promise<CardDetalhe> {
   if (!/^[a-z0-9]{6,12}$/i.test(id)) throw new Error("Card inválido.");
   const t = await fetcher(`/task/${id}?include_markdown_description=true`);
@@ -326,7 +412,7 @@ export async function pedirCorrecao(id: string, texto: string, quem: string, fet
   await cardDetalhe(id, fetcher);
   await fetcher(`/task/${id}/comment`, { method: "POST", body: JSON.stringify({ comment_text: `Correção pedida pela Central de Marketing (${quem}):\n${msg.slice(0, 2000)}`, notify_all: true }) });
   await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ status: "revisão" }) });
-  cache.clear();
+  cache.clear(); cacheFila = null;
 }
 
 export async function trocarHorario(id: string, dia: string, hora: number, fetcher = clickup) {
@@ -338,7 +424,7 @@ export async function trocarHorario(id: string, dia: string, hora: number, fetch
   if (!/\(\d{1,2}h\)\s*$/.test(name)) name = `${name} (${hora}h)`;
   name = name.replace(/^(@[\w.]+ — )\d{2}\/\d{2}( — )/, `$1${dd}$2`);
   await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ due_date: due, due_date_time: true, name }) });
-  cache.clear();
+  cache.clear(); cacheFila = null;
 }
 
 // ---- Leitura contra a mediana de 28 dias (replicar / ajustar / parar) ----
@@ -362,7 +448,7 @@ export async function moverEtapa(id: string, etapa: string, fetcher = clickup) {
   const d = await cardDetalhe(id, fetcher);
   for (const t of [...ETAPAS_VIDEO, "pronto-kaue"]) if (d.tags.includes(t) && t !== etapa) await fetcher(`/task/${id}/tag/${encodeURIComponent(t)}`, { method: "DELETE" });
   await fetcher(`/task/${id}/tag/${encodeURIComponent(etapa)}`, { method: "POST" });
-  cache.clear();
+  cache.clear(); cacheFila = null;
 }
 
 // ---- Coringas: cards com a etiqueta "coringa", pré-aprovados e perenes ----

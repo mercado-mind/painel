@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { requireAdmin } from "../middlewares/requireAdmin";
-import { alertas, aprovarCard, candidatosPago, cardDetalhe, coringaLigado, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, resumoIA, etapaVideo, instagramHoje, listCoringas, moverEtapa, planoDoCard, publicadorReal, trocasPendentes, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde, storiesDoDia, historicoCard, bancoFotos } from "../services/centralMarketingService";
+import { alertas, aprovarCard, candidatosPago, cardDetalhe, coringaLigado, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, resumoIA, etapaVideo, instagramHoje, listCoringas, moverEtapa, planoDoCard, publicadorReal, trocasPendentes, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde, storiesDoDia, historicoCard, bancoFotos, filaAprovacao } from "../services/centralMarketingService";
 
 const router = Router();
 router.use(authenticateUser);
@@ -62,6 +62,22 @@ router.get("/aprovar", async (_req, res) => {
     const aprovados = cards.filter((c) => (c.state === "aprovado" || c.state === "programado") && (c.due || 0) > agora && (c.due || 0) < agora + 7 * 86_400_000);
     res.json({ revisao, aprovados, cards: [...revisao, ...aprovados] });
   } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler a fila de aprovação." }); }
+});
+
+// Fila de trabalho da aba Aprovar: classificação + contagem de correções por card, em lote e com cache curto.
+router.get("/fila", async (_req, res) => {
+  try { res.json(await filaAprovacao()); }
+  catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler a fila." }); }
+});
+
+router.post("/aprovar-lote", async (req, res) => {
+  const ids: string[] = Array.isArray(req.body?.ids) ? req.body.ids.map(String).slice(0, 30) : [];
+  if (!ids.length) return res.status(400).json({ error: "Nenhum card selecionado." });
+  const ok: string[] = [], falhas: Array<{ id: string; erro: string }> = [];
+  for (const id of ids) {
+    try { await aprovarCard(id); ok.push(id); } catch (e: any) { falhas.push({ id, erro: e.message || "falhou" }); }
+  }
+  res.json({ ok, falhas });
 });
 
 router.post("/aprovar/:id", async (req, res) => {

@@ -184,3 +184,66 @@ test("central: stories do dia em ordem, com tipo, vídeo e contagem contra a met
   assert.equal(tipoStory("Story — sequência do dia"), "Narrativa");
   assert.equal(cards[3].tipoStory, null);
 });
+
+// ---- Fila da aba Aprovar ----
+import { classificar, montarFila, ordenarFila, resumoCorrecao, resumosCorrecao, urgenciaDe, tipoFila, limparCacheComentarios } from "../src/services/centralMarketingService";
+const PED = (d: number, t = "troca a foto") => ({ id: `p${d}`, date: String(d), comment_text: `Correção pedida pela Central de Marketing (kaue): ${t}`, user: { username: "kaue" } });
+const RESP = (d: number, t = "Ajuste aplicado: foto trocada") => ({ id: `r${d}`, date: String(d), comment_text: t, user: { username: "bot" } });
+
+test("fila: classifica para aprovar / corrigido / aguardando / agendado / publicado", () => {
+  const now = dayStart("2026-10-31") + 9 * 3600_000;
+  const rev = toCard(task());
+  assert.equal(classificar(rev, undefined, now), "aprovar");
+  assert.equal(classificar(rev, resumoCorrecao([]), now), "aprovar");
+  assert.equal(classificar(rev, resumoCorrecao([PED(1)]), now), "aguardando");
+  const corr = resumoCorrecao([PED(1), RESP(2)]);
+  assert.equal(classificar(rev, corr, now), "corrigidos");
+  assert.equal(corr.correcoes, 1);
+  assert.equal(corr.ultimoPedido, "troca a foto");
+  assert.match(corr.ultimaResposta || "", /foto trocada/);
+  assert.equal(classificar(rev, resumoCorrecao([PED(1), RESP(2), PED(3, "agora o título")]), now), "aguardando");
+  assert.equal(classificar(rev, resumoCorrecao([PED(1), RESP(2), { id: "s", date: "4", comment_text: "Programado no publicador" }]), now), "corrigidos");
+  const apr = toCard(task({ status: { status: "aprovado" } }));
+  assert.equal(classificar(apr, undefined, now), "agendados");
+  assert.equal(classificar(apr, undefined, dayStart("2026-10-31") + 17 * 3600_000), null);
+  const post = toCard(task({ status: { status: "postado" } }));
+  assert.equal(classificar(post, undefined, now), "publicados");
+  assert.equal(classificar(post, undefined, now + 10 * 86_400_000), null);
+  assert.equal(classificar(toCard(task({ status: { status: "stand-by" } })), undefined, now), null);
+});
+
+test("fila: urgência, tipo e ordenação por quem vence primeiro", () => {
+  const now = dayStart("2026-10-31") + 15 * 3600_000;
+  assert.equal(urgenciaDe(now - 60_000, now).urgencia, "atrasado");
+  assert.equal(urgenciaDe(now + 60 * 60_000, now).urgencia, "vermelho");
+  assert.equal(urgenciaDe(now + 5 * 3600_000, now).urgencia, "amarelo");
+  assert.equal(urgenciaDe(now + 30 * 3600_000, now).urgencia, "normal");
+  const mk = (id: string, h: number, extra: any = {}) => toCard(task({ id, due_date: String(dayStart("2026-10-31") + h * 3600_000), ...extra }));
+  const cx = mk("86cx0001", 20, { name: "@kaue.fontana — 31/10 — Story caixinha — Pergunta (20h)" });
+  assert.equal(tipoFila(cx), "caixinhas");
+  assert.equal(tipoFila(mk("86re0001", 18, { name: "@kaue.fontana — 31/10 — Reels — X (18h)" })), "reels");
+  const cards = [mk("86aaa001", 40), mk("86aaa002", 16), mk("86aaa003", 12), cx,
+    mk("86aaa004", 10, { status: { status: "postado" } }), mk("86aaa005", -20, { status: { status: "postado" } })];
+  const { itens, contagens } = montarFila(cards, new Map(), now);
+  const ap = itens.filter((i) => i.fila === "aprovar").map((i) => i.id);
+  assert.deepEqual(ap, ["86aaa003", "86aaa002", "86cx0001", "86aaa001"]);
+  assert.equal(itens.find((i) => i.id === "86aaa003")?.urgencia, "atrasado");
+  assert.equal(itens.find((i) => i.id === "86aaa002")?.urgencia, "vermelho");
+  assert.deepEqual(itens.filter((i) => i.fila === "publicados").map((i) => i.id), ["86aaa004", "86aaa005"]);
+  assert.equal(contagens.aprovar.feed, 3);
+  assert.equal(contagens.aprovar.caixinhas, 1);
+  assert.equal(ordenarFila([]).length, 0);
+});
+
+test("fila: comentários em lote com cache por versão do card", async () => {
+  limparCacheComentarios();
+  let chamadas = 0;
+  const f = async () => { chamadas++; return { comments: [PED(1), RESP(2)] }; };
+  const cards = [toCard(task({ date_updated: "5" })), toCard(task({ id: "86abc999", date_updated: "5" }))];
+  const r = await resumosCorrecao(cards, f as any);
+  assert.equal(r.get("86abc123")?.correcoes, 1);
+  await resumosCorrecao(cards, f as any);
+  assert.equal(chamadas, 2);
+  await resumosCorrecao([toCard(task({ date_updated: "6" }))], f as any);
+  assert.equal(chamadas, 3);
+});

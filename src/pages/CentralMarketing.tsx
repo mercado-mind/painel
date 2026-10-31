@@ -268,32 +268,103 @@ function AcoesCard({ d, onDone }: { d: Detalhe; onDone: () => void }) {
   </div>;
 }
 
+// ---- Aba Aprovar: fila de trabalho (Kaue, 31/10) ----
+type FilaId = "aprovar" | "corrigidos" | "aguardando" | "agendados" | "publicados";
+type TipoFila = "feed" | "reels" | "stories" | "caixinhas";
+type ItemFila = CardMkt & { fila: FilaId; tipo: TipoFila; correcoes: number; pendente: boolean; ultimoPedido: string | null; ultimaResposta: string | null; respostaEm: number | null; minutos: number | null; urgencia: "atrasado" | "vermelho" | "amarelo" | "normal" };
+type FilaResp = { itens: ItemFila[]; contagens: Record<FilaId, Record<TipoFila, number>>; geradoEm: number };
+const FILAS: Array<[FilaId, string]> = [["aprovar", "Para aprovar"], ["corrigidos", "Corrigidos"], ["aguardando", "Aguardando correção"], ["agendados", "Agendados"], ["publicados", "Publicados"]];
+const TIPOS: Array<[TipoFila, string]> = [["feed", "Feed/Carrossel"], ["reels", "Reels"], ["stories", "Stories"], ["caixinhas", "Caixinhas"]];
+const TIPOS_PADRAO: TipoFila[] = ["feed", "reels", "stories"];
+const URG: Record<ItemFila["urgencia"], string> = { atrasado: "bg-red-600 text-white", vermelho: "bg-red-100 text-red-800", amarelo: "bg-amber-100 text-amber-800", normal: "bg-slate-100 text-slate-600" };
+function quandoSai(i: ItemFila) {
+  if (i.fila === "publicados") return i.day ? `saiu ${ddmm(i.day)} ${i.hour || ""}` : "publicado";
+  if (i.minutos === null) return "sem data";
+  const m = i.minutos;
+  if (m < 0) return m > -60 ? `atrasado ${-m} min` : m > -1440 ? `atrasado ${Math.round(-m / 60)}h` : `atrasado ${Math.round(-m / 1440)}d`;
+  if (m < 60) return `sai em ${m} min`;
+  if (m < 12 * 60) return `sai em ${Math.round(m / 60)}h`;
+  const hoje = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
+  const amanha = new Date(Date.now() + 21 * 3600_000).toISOString().slice(0, 10);
+  return i.day === hoje ? `hoje ${i.hour || ""}` : i.day === amanha ? `amanhã ${i.hour || ""}` : `${i.day ? `${WEEKDAY[new Date(i.day + "T12:00:00Z").getUTCDay()]} ${ddmm(i.day)}` : ""} ${i.hour || ""}`;
+}
+function ItemLinha({ i, ativo, marcado, onMarcar, onOpen }: { i: ItemFila; ativo: boolean; marcado?: boolean; onMarcar?: (v: boolean) => void; onOpen: () => void }) {
+  return <div className={`flex items-stretch gap-2 rounded-xl border p-2 ${ativo ? "border-blue-600 bg-blue-50" : i.urgencia === "atrasado" ? "border-red-300 bg-red-50" : "border-slate-200 bg-white"}`}>
+    {onMarcar && <label className="flex items-center px-1"><input type="checkbox" aria-label={`Selecionar ${i.title}`} className="h-5 w-5" checked={!!marcado} onChange={(e) => onMarcar(e.target.checked)} /></label>}
+    <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 items-start gap-3 text-left">
+      <div className={`${i.formato === "story" ? "aspect-[9/16] w-12" : "aspect-[4/5] w-14"} shrink-0 overflow-hidden rounded-md bg-blue-700`}>{i.thumb ? <img src={i.thumb} alt="" loading="lazy" className="h-full w-full object-cover" /> : null}</div>
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-1 text-[11px]">
+          <span className={`rounded-full px-2 py-0.5 font-semibold ${URG[i.urgencia]}`}>{quandoSai(i)}</span>
+          <span className="rounded bg-slate-900 px-1.5 py-0.5 font-semibold text-white">{i.tipo === "caixinhas" ? "Caixinha" : i.formato === "story" ? i.tipoStory || "Story" : FORMATO[i.formato]}</span>
+          <Pill state={i.state} />
+          {i.correcoes > 0 && <span className="rounded-full bg-violet-100 px-2 py-0.5 font-semibold text-violet-800">{i.correcoes} {i.correcoes === 1 ? "correção" : "correções"}</span>}
+          {i.fila === "corrigidos" && <span className="rounded-full bg-emerald-600 px-2 py-0.5 font-semibold text-white">acabou de ser corrigido</span>}
+        </div>
+        <p className="mt-1 line-clamp-2 text-sm font-semibold leading-tight text-slate-900">{i.title}</p>
+        <p className="text-[11px] text-slate-500">{i.day ? ddmm(i.day) : "—"} {i.hour || ""}</p>
+        {i.fila === "corrigidos" && <div className="mt-1 grid gap-1 text-[11px]"><span className="line-clamp-2 rounded bg-amber-50 px-1.5 py-1"><b>Pedido:</b> {i.ultimoPedido}</span><span className="line-clamp-2 rounded bg-emerald-50 px-1.5 py-1"><b>Feito:</b> {i.ultimaResposta}</span></div>}
+        {i.fila === "aguardando" && i.ultimoPedido && <span className="mt-1 line-clamp-2 block rounded bg-amber-50 px-1.5 py-1 text-[11px]"><b>Você pediu:</b> {i.ultimoPedido}</span>}
+      </div>
+    </button>
+  </div>;
+}
 function AprovarView() {
+  const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
-  const lista = useQuery<{ cards: CardMkt[]; revisao?: CardMkt[]; aprovados?: CardMkt[] }>({ queryKey: ["central-marketing", "aprovar"], queryFn: () => apiRequest("/api/central-marketing/aprovar", { noCache: true }) as Promise<{ cards: CardMkt[] }>, retry: false });
-  const revisao = lista.data?.revisao || (lista.data?.cards || []).filter((c) => c.state === "revisao");
-  const aprovados = lista.data?.aprovados || (lista.data?.cards || []).filter((c) => c.state !== "revisao");
-  const cards = [...revisao, ...aprovados];
-  const atual = params.get("card") && cards.some((c) => c.id === params.get("card")) ? params.get("card")! : cards[0]?.id;
-  const det = useQuery<Detalhe>({ queryKey: ["central-marketing", "card", atual], queryFn: () => apiRequest(`/api/central-marketing/card/${atual}`, { noCache: true }) as Promise<Detalhe>, enabled: Boolean(atual), retry: false });
-  if (lista.isLoading) return <Loading />;
-  if (lista.isError) return <Erro e={lista.error} />;
-  if (!cards.length) return <p className="rounded-xl bg-emerald-50 p-5 text-lg font-semibold text-emerald-800">Nada para aprovar agora, e nenhum post aprovado para os próximos 7 dias.</p>;
-  const nRev = revisao.length;
-  const idx = cards.findIndex((c) => c.id === atual);
-  const proximo = () => { const n = cards[idx + 1] || cards[idx - 1]; setParams(n ? { card: n.id } : {}); };
-  return <div className="grid gap-4 lg:grid-cols-[1fr_1.1fr_260px]">
-    <div className="flex flex-col gap-2">{!nRev && <p className="rounded-lg bg-emerald-50 p-3 text-sm font-semibold text-emerald-800">Nada para aprovar agora. Abaixo, os já aprovados dos próximos 7 dias.</p>}<p className="text-sm font-semibold text-slate-600">{idx < nRev ? `Para aprovar · ${idx + 1} de ${nRev}` : `Já aprovado · ${idx - nRev + 1} de ${aprovados.length}`}</p>{det.isLoading ? <Loading /> : det.data ? <Telefone key={det.data.id} d={det.data} /> : <Erro e={det.error} />}</div>
-    <div>{det.data && <AcoesCard key={det.data.id} d={det.data} onDone={proximo} />}</div>
-    <Card className="h-fit"><CardContent className="flex flex-col gap-1 p-4">
-      <p className="text-sm font-bold">Para aprovar ({nRev})</p>
-      {nRev ? revisao.map((c: CardMkt) => <button key={c.id} type="button" onClick={() => setParams({ card: c.id })} className={`w-full rounded-md p-2 text-left text-xs ${c.id === atual ? "bg-blue-50 ring-1 ring-blue-600" : "hover:bg-slate-50"}`}>
-        <b className="block">{c.day ? ddmm(c.day) : ""} {c.hour} · {FORMATO[c.formato]}</b><span className="text-slate-600">{c.title}</span></button>) : <p className="rounded-md bg-emerald-50 p-2 text-sm font-semibold text-emerald-800">Nada para aprovar agora. Tudo em dia.</p>}
-      <p className="mt-3 border-t border-slate-100 pt-3 text-sm font-bold">Já aprovados (próximos 7 dias)</p>
-      <p className="text-[11px] text-slate-500">Ainda dá para pedir correção ou trocar o horário.</p>
-      {aprovados.length ? aprovados.map((c: CardMkt) => <button key={c.id} type="button" onClick={() => setParams({ card: c.id })} className={`w-full rounded-md p-2 text-left text-xs ${c.id === atual ? "bg-blue-50 ring-1 ring-blue-600" : "hover:bg-slate-50"}`}>
-        <b className="block">{c.day ? ddmm(c.day) : ""} {c.hour} · {FORMATO[c.formato]}</b><span className="text-slate-600">{c.title}</span></button>) : <p className="text-xs text-slate-500">Nenhum aprovado nos próximos 7 dias.</p>}
-    </CardContent></Card>
+  const fila = (FILAS.some(([f]) => f === params.get("fila")) ? params.get("fila") : "aprovar") as FilaId;
+  const tipos = (params.get("tipo")?.split(",").filter((t) => TIPOS.some(([x]) => x === t)) as TipoFila[] | undefined)?.length ? params.get("tipo")!.split(",") as TipoFila[] : TIPOS_PADRAO;
+  const atual = params.get("card");
+  const [marcados, setMarcados] = useState<string[]>([]);
+  const q = useQuery<FilaResp>({ queryKey: ["central-marketing", "fila"], queryFn: () => apiRequest("/api/central-marketing/fila", { noCache: true }) as Promise<FilaResp>, retry: false, refetchInterval: 120_000 });
+  const lista = useMemo(() => (q.data?.itens || []).filter((i) => i.fila === fila && tipos.includes(i.tipo)), [q.data, fila, tipos.join(",")]);
+  const ir = (mud: Record<string, string | null>) => setParams((p) => { const n = new URLSearchParams(p); for (const [k, v] of Object.entries(mud)) v === null ? n.delete(k) : n.set(k, v); return n; });
+  const lote = useMutation({ mutationFn: (ids: string[]) => apiRequest("/api/central-marketing/aprovar-lote", { method: "POST", body: JSON.stringify({ ids }) }) as Promise<{ ok: string[]; falhas: Array<{ id: string; erro: string }> }>,
+    onSuccess: (r) => { r.falhas.length ? toast.error(`${r.ok.length} aprovado(s), ${r.falhas.length} falharam`) : toast.success(`${r.ok.length} aprovado(s)`); setMarcados([]); qc.invalidateQueries({ queryKey: ["central-marketing"] }); },
+    onError: (e: Error) => toast.error(e.message || "Não foi possível aprovar") });
+  if (q.isLoading) return <Loading />;
+  if (q.isError || !q.data) return <Erro e={q.error} />;
+  const cont = (f: FilaId) => tipos.reduce((s, t) => s + (q.data!.contagens[f]?.[t] || 0), 0);
+  const idx = lista.findIndex((i) => i.id === atual);
+  const proximo = () => { const n = lista[idx + 1] || lista[idx - 1]; ir({ card: n && n.id !== atual ? n.id : null }); };
+  const loteOk = fila === "aprovar" || fila === "corrigidos";
+  const togTipo = (t: TipoFila) => { const n = tipos.includes(t) ? tipos.filter((x) => x !== t) : [...tipos, t]; ir({ tipo: n.length ? n.join(",") : null, card: null }); setMarcados([]); };
+  const atrasados = lista.filter((i) => i.urgencia === "atrasado").length;
+  return <div className="flex flex-col gap-3">
+    <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1" role="tablist">{FILAS.map(([f, label]) => <button key={f} type="button" role="tab" aria-selected={f === fila}
+      onClick={() => { ir({ fila: f, card: null }); setMarcados([]); }} className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 py-2 text-sm font-semibold ${f === fila ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700"}`}>
+      {label}<span className={`rounded-full px-1.5 text-xs ${f === fila ? "bg-white/20" : f === "corrigidos" && cont(f) ? "bg-emerald-600 text-white" : "bg-white"}`}>{cont(f)}</span></button>)}</div>
+    <div className="flex flex-wrap gap-1.5">{TIPOS.map(([t, label]) => <button key={t} type="button" aria-pressed={tipos.includes(t)} onClick={() => togTipo(t)}
+      className={`rounded-full border px-3 py-1 text-xs font-semibold ${tipos.includes(t) ? "border-blue-700 bg-blue-700 text-white" : "border-slate-300 bg-white text-slate-600"}`}>{label} · {q.data!.contagens[fila]?.[t] || 0}</button>)}</div>
+    {atrasados > 0 && fila !== "publicados" && fila !== "agendados" && <p className="rounded-lg bg-red-600 p-2.5 text-sm font-semibold text-white">{atrasados} já passou do horário e ainda não foi aprovado. Estão no topo.</p>}
+    {loteOk && lista.length > 1 && <div className="flex flex-wrap items-center gap-2 text-sm">
+      <Button size="sm" variant="outline" onClick={() => setMarcados(marcados.length === lista.length ? [] : lista.map((i) => i.id))}>{marcados.length === lista.length ? "Limpar seleção" : "Selecionar todos"}</Button>
+      {marcados.length > 0 && <Button size="sm" disabled={lote.isPending} onClick={() => { if (window.confirm(`Aprovar ${marcados.length} card(s) selecionado(s)? Eles saem no horário marcado.`)) lote.mutate(marcados); }}>{lote.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : `Aprovar ${marcados.length} selecionado(s)`}</Button>}
+    </div>}
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,420px)_1fr]">
+      <div className="flex flex-col gap-2">{lista.length ? lista.map((i) => <ItemLinha key={i.id} i={i} ativo={i.id === atual} onOpen={() => ir({ card: i.id })}
+        marcado={marcados.includes(i.id)} onMarcar={loteOk ? (v) => setMarcados(v ? [...marcados, i.id] : marcados.filter((x) => x !== i.id)) : undefined} />)
+        : <p className="rounded-xl bg-emerald-50 p-4 text-sm font-semibold text-emerald-800">Nada aqui {tipos.length < 4 ? "com esse filtro" : ""}. {fila === "aprovar" ? "Tudo em dia." : ""}</p>}</div>
+      <div className="hidden lg:block">{atual && lista.some((i) => i.id === atual) ? <PainelCard id={atual} onDone={proximo} /> : <p className="rounded-xl border border-dashed border-slate-300 p-6 text-sm text-slate-500">Toque num item para ver a prévia, o histórico de correções e aprovar.</p>}</div>
+    </div>
+    {atual && lista.some((i) => i.id === atual) && <div className="lg:hidden"><CardModalFila id={atual} onClose={() => ir({ card: null })} onDone={proximo} pos={`${idx + 1} de ${lista.length}`} /></div>}
+  </div>;
+}
+function PainelCard({ id, onDone }: { id: string; onDone: () => void }) {
+  const det = useDetalhe(id);
+  if (det.isLoading) return <Loading />;
+  if (!det.data) return <Erro e={det.error} />;
+  return <div className="grid gap-4 xl:grid-cols-[320px_1fr]">
+    {det.data.formato === "story" ? <div className="mx-auto aspect-[9/16] w-full max-w-[300px] overflow-hidden rounded-2xl bg-slate-100"><MidiaStory grande img={det.data.imagens[0] || null} video={det.data.videos?.[0] || null} titulo={det.data.title} /></div> : <Telefone key={det.data.id} d={det.data} />}
+    <AcoesCard key={det.data.id} d={det.data} onDone={onDone} />
+  </div>;
+}
+function CardModalFila({ id, onClose, onDone, pos }: { id: string; onClose: () => void; onDone: () => void; pos: string }) {
+  return <div className="fixed inset-0 z-50 overflow-y-auto bg-black/70 p-2" onClick={onClose}>
+    <div className="mx-auto flex max-w-xl flex-col gap-3 rounded-2xl bg-white p-3" onClick={(e) => e.stopPropagation()}>
+      <div className="flex items-center justify-between"><span className="text-sm font-semibold text-slate-600">{pos}</span><Button variant="ghost" size="sm" onClick={onClose}>Fechar</Button></div>
+      <PainelCard id={id} onDone={onDone} />
+    </div>
   </div>;
 }
 
@@ -508,7 +579,7 @@ function AlertasView() {
 
 export default function CentralMarketing() {
   const { view = "hoje" } = useParams();
-  const sub = { hoje: "O que falta para fechar o dia", stories: "A sequência de stories do dia, antes de sair", aprovar: "Aprove, peça correção ou troque o horário", calendario: "Bata o olho: a semana está toda aprovada?", alertas: "O que precisa de ação agora",
+  const sub = { hoje: "O que falta para fechar o dia", stories: "A sequência de stories do dia, antes de sair", aprovar: "Fila de trabalho: o que vence primeiro no topo", calendario: "Bata o olho: a semana está toda aprovada?", alertas: "O que precisa de ação agora",
     producao: "Reels da pauta ao publicado", publicacao: "O que o publicador próprio vai mandar para o Instagram", coringas: "Posts perenes pré-aprovados para cobrir buraco na grade",
     midia: "Fotos do Drive por categoria: livres, em quarentena e onde cada uma foi usada", radar: "Mercado, concorrentes e mudanças de plataforma", automacoes: "O que roda sozinho e em que modo", formatos: "Como cada formato performou nos últimos 28 dias", caixinhas: "Agenda das caixinhas da semana",
     metricas: "Instagram nos últimos 28 dias", pago: "Posts que merecem verba (você decide)", rotinas: "A semana padrão e as metas" } as Record<string, string>;
