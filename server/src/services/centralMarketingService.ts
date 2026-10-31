@@ -278,3 +278,71 @@ export async function trocarHorario(id: string, dia: string, hora: number, fetch
 // ---- Leitura contra a mediana de 28 dias (replicar / ajustar / parar) ----
 export function mediana(ns: number[]) { const s = [...ns].sort((a, b) => a - b); return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : 0; }
 export function selo(valor: number, med: number): "replicar" | "ajustar" | "parar" { return valor >= med * 1.3 ? "replicar" : valor < med * 0.7 ? "parar" : "ajustar"; }
+
+// ---- Produção de vídeo: etapas por etiqueta no card do ClickUp ----
+export const ETAPAS_VIDEO = ["pauta", "roteiro", "gravado", "edicao", "revisor-interno"] as const;
+export type EtapaVideo = (typeof ETAPAS_VIDEO)[number] | "kaue" | "aprovado" | "agendado" | "publicado";
+export function etapaVideo(c: Card): EtapaVideo {
+  if (c.state === "postado") return "publicado";
+  if (c.state === "programado") return "agendado";
+  if (c.state === "aprovado") return "aprovado";
+  const tag = [...ETAPAS_VIDEO].reverse().find((e) => c.tags.includes(e));
+  if (c.state === "revisao" && (!tag || tag === "revisor-interno") && c.tags.includes("pronto-kaue")) return "kaue";
+  return tag || "pauta";
+}
+
+export async function moverEtapa(id: string, etapa: string, fetcher = clickup) {
+  if (![...ETAPAS_VIDEO, "pronto-kaue"].includes(etapa)) throw new Error("Etapa inválida.");
+  const d = await cardDetalhe(id, fetcher);
+  for (const t of [...ETAPAS_VIDEO, "pronto-kaue"]) if (d.tags.includes(t) && t !== etapa) await fetcher(`/task/${id}/tag/${encodeURIComponent(t)}`, { method: "DELETE" });
+  await fetcher(`/task/${id}/tag/${encodeURIComponent(etapa)}`, { method: "POST" });
+  cache.clear();
+}
+
+// ---- Coringas: cards com a etiqueta "coringa", pré-aprovados e perenes ----
+export function coringaPara(alvo: Card, coringas: Card[]) {
+  const mesmo = coringas.find((c) => c.formato === alvo.formato);
+  return mesmo || coringas[0] || null;
+}
+export type TrocaCoringa = { alvo: Card; coringa: Card | null; minutos: number };
+export function trocasPendentes(cards: Card[], coringas: Card[], now = Date.now()): TrocaCoringa[] {
+  return cards.filter((c) => c.state === "revisao" && c.due && c.due > now && c.due - now <= 30 * 60_000)
+    .map((alvo) => ({ alvo, coringa: coringaPara(alvo, coringas), minutos: Math.round((alvo.due! - now) / 60_000) }));
+}
+export const coringaLigado = () => process.env.CENTRAL_CORINGA_AUTOMATICO === "ligado";
+
+// ---- Publicador próprio (fase de simulação: confere tudo e diz o que faria) ----
+export const publicadorReal = () => process.env.CENTRAL_PUBLICADOR_MODO === "real";
+export type PlanoPublicacao = { cardId: string; titulo: string; tipo: "CAROUSEL" | "IMAGE" | "REELS" | "STORIES"; midias: Array<{ url: string; ok: boolean; motivo?: string }>; legenda: string; problemas: string[]; modo: "simulação" | "real" };
+export function planejarPublicacao(d: CardDetalhe, anexos: Array<{ url: string; extension: string }>): PlanoPublicacao {
+  const midias = anexos.map((a) => {
+    const ext = (a.extension || "").toLowerCase();
+    if (["jpg", "jpeg"].includes(ext)) return { url: a.url, ok: true };
+    if (ext === "mp4" || ext === "mov") return { url: a.url, ok: true };
+    return { url: a.url, ok: false, motivo: ext === "png" ? "PNG: a Meta só aceita JPEG; o gerador precisa exportar em JPEG" : `formato ${ext} não aceito` };
+  });
+  const video = midias.some((m) => /\.(mp4|mov)(\?|$)/i.test(m.url));
+  const tipo = d.formato === "story" ? "STORIES" : video ? "REELS" : midias.length > 1 ? "CAROUSEL" : "IMAGE";
+  const problemas: string[] = [];
+  if (!midias.length) problemas.push("Card sem imagem ou vídeo anexado.");
+  if (midias.some((m) => !m.ok)) problemas.push("Há mídia em formato que a Meta não aceita.");
+  if (tipo === "CAROUSEL" && midias.length > 10) problemas.push("Carrossel com mais de 10 imagens.");
+  if (tipo !== "STORIES" && d.legenda.length < 40) problemas.push("Sem legenda pronta no card.");
+  if (d.legenda.length > 2200) problemas.push("Legenda passa de 2.200 caracteres.");
+  if (d.state !== "aprovado" && d.state !== "programado") problemas.push("O card não está aprovado.");
+  return { cardId: d.id, titulo: d.title, tipo, midias, legenda: d.legenda, problemas, modo: publicadorReal() ? "real" : "simulação" };
+}
+
+export async function planoDoCard(id: string, fetcher = clickup) {
+  const t = await fetcher(`/task/${id}?include_markdown_description=true`);
+  if (String(t?.list?.id) !== CENTRAL_LIST_ID) throw new Error("Esse card não é da lista do @kaue.fontana.");
+  const d = detalhar(t);
+  const anexos = (t.attachments || []).filter((a: any) => /^(png|jpe?g|webp|mp4|mov)$/i.test(a.extension || ""))
+    .sort((a: any, b: any) => String(a.title).localeCompare(String(b.title), "pt-BR", { numeric: true }));
+  return planejarPublicacao(d, anexos);
+}
+
+export async function listCoringas(fetcher = clickup): Promise<Card[]> {
+  const r = await fetcher(`/list/${CENTRAL_LIST_ID}/task?tags[]=coringa&include_closed=false`);
+  return (r?.tasks || []).map(toCard).filter((c: Card) => c.state !== "postado");
+}

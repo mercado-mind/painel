@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { alertas, aprovarCard, candidatosPago, dayStart, detalhar, mediana, porFormato, selo, trocarHorario, validar, estadoDe, formatoDe, listCards, toCard } from "../src/services/centralMarketingService";
+import { etapaVideo, planejarPublicacao, trocasPendentes, alertas, aprovarCard, candidatosPago, dayStart, detalhar, mediana, porFormato, selo, trocarHorario, validar, estadoDe, formatoDe, listCards, toCard } from "../src/services/centralMarketingService";
 
 const task = (over: any = {}) => ({ id: "86abc123", name: "@kaue.fontana — 31/10 — Carrossel — Flex: quando vale ativar (16h)", status: { status: "revisão" }, tags: [], due_date: String(dayStart("2026-10-31") + 16 * 3600_000), url: "https://app.clickup.com/t/86abc123", attachments: [], ...over });
 
@@ -77,4 +77,22 @@ test("central: validador, detalhe do card e troca de horário", async () => {
   assert.equal(mediana([1, 9, 3]), 3);
   assert.equal(selo(14, 10), "replicar");
   assert.equal(selo(6, 10), "parar");
+});
+
+test("central: etapas de vídeo, coringa e plano do publicador", () => {
+  const reel = (over: any) => toCard(task({ name: "@kaue.fontana — 31/10 — Reel — Bastidor (14h)", ...over }));
+  assert.equal(etapaVideo(reel({ tags: [{ name: "gravado" }] })), "gravado");
+  assert.equal(etapaVideo(reel({ tags: [{ name: "pronto-kaue" }] })), "kaue");
+  assert.equal(etapaVideo(reel({ status: { status: "aprovado" }, tags: [{ name: "programado" }] })), "agendado");
+  const now = dayStart("2026-10-31") + 15.6 * 3600_000;
+  const alvo = toCard(task());
+  const coringa = toCard(task({ id: "86cor001", name: "@kaue.fontana — 01/01 — Carrossel — Coringa perene (10h)", status: { status: "aprovado" }, tags: [{ name: "coringa" }] }));
+  const t = trocasPendentes([alvo], [coringa], now);
+  assert.equal(t.length, 1);
+  assert.equal(t[0].coringa?.id, "86cor001");
+  const d = detalhar(task({ status: { status: "aprovado" }, markdown_description: "Legenda pronta\n\nUma legenda com mais de quarenta caracteres, pronta para sair?\n\nFontes: x" }));
+  const p = planejarPublicacao(d, [{ url: "a.png", extension: "png" }, { url: "b.jpg", extension: "jpg" }]);
+  assert.equal(p.tipo, "CAROUSEL");
+  assert.equal(p.modo, "simulação");
+  assert.ok(p.problemas.some((x) => x.includes("não aceita")));
 });
