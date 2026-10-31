@@ -44,7 +44,8 @@ router.get("/aprovar", async (_req, res) => {
   try {
     const hoje = localDay(Date.now());
     const cards = await listCards(hoje, 14);
-    res.json({ cards: cards.filter((c) => c.state === "revisao") });
+    const agora = Date.now();
+    res.json({ cards: [...cards.filter((c) => c.state === "revisao"), ...cards.filter((c) => (c.state === "aprovado" || c.state === "programado") && (c.due || 0) > agora && (c.due || 0) < agora + 7 * 86_400_000)] });
   } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler a fila de aprovação." }); }
 });
 
