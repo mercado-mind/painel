@@ -216,23 +216,79 @@ function AprovarView() {
   </div>;
 }
 
+// Cores do calendário (Kaue, 31/10): aprovado verde, revisão amarelo, postado azul, stand-by cinza, horário vazio vermelho.
+const COR: Record<State, [string, string]> = {
+  aprovado: ["Aprovado", "border-emerald-600 bg-emerald-50"], programado: ["Aprovado", "border-emerald-600 bg-emerald-50"],
+  revisao: ["Em revisão", "border-amber-500 bg-amber-50"], postado: ["Postado", "border-blue-600 bg-blue-50"],
+  standby: ["Stand-by", "border-slate-400 bg-slate-100"], fechado: ["Fechado", "border-slate-300 bg-slate-50"],
+};
+const GRADE = [10, 12, 18];
+const horaDe = (c: CardMkt) => (c.due ? new Date(c.due - 3 * 3600_000).getUTCHours() : null);
+
+function CardCal({ c }: { c: CardMkt }) {
+  return <a href={c.url} target="_blank" rel="noreferrer" className={`block rounded-md border-l-4 p-2 text-xs hover:opacity-80 ${COR[c.state][1]}`}>
+    <b className="block">{c.hour} {FORMATO[c.formato]} · {COR[c.state][0]}</b><span className="text-slate-700">{c.title}</span></a>;
+}
+function Vazio({ hora }: { hora: number }) {
+  return <div className="rounded-md border-l-4 border-red-600 bg-red-50 p-2 text-xs font-semibold text-red-700">{hora}h · Falta post</div>;
+}
+function Dia({ d, cards, hoje }: { d: string; cards: CardMkt[]; hoje: string }) {
+  const ativos = cards.filter((c) => c.state !== "standby" && c.state !== "fechado");
+  const faltam = d >= hoje ? GRADE.filter((h) => !ativos.some((c) => horaDe(c) === h)) : [];
+  const itens: Array<[number, JSX.Element]> = [...cards.map((c) => [horaDe(c) ?? 99, <CardCal key={c.id} c={c} />] as [number, JSX.Element]), ...faltam.map((h) => [h, <Vazio key={`v${h}`} hora={h} />] as [number, JSX.Element])];
+  return <div className="flex flex-col gap-2">{itens.sort((x, y) => x[0] - y[0]).map(([, el]) => el)}{!itens.length && <span className="text-xs text-slate-400">Sem cards</span>}</div>;
+}
+
 function CalendarioView() {
+  const [modo, setModo] = useState<"semana" | "dia">("semana");
   const [offset, setOffset] = useState(0);
-  const de = useMemo(() => { const d = new Date(Date.now() - 3 * 3600_000); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7) + offset * 7); return d.toISOString().slice(0, 10); }, [offset]);
-  const q = useQuery<{ cards: CardMkt[] }>({ queryKey: ["central-marketing", "semana", de], queryFn: () => apiRequest(`/api/central-marketing/semana?de=${de}&dias=7`, { noCache: true }) as Promise<{ cards: CardMkt[] }>, retry: false });
-  const days = Array.from({ length: 7 }, (_, i) => new Date(Date.parse(de) + i * 86400000).toISOString().slice(0, 10));
+  const hoje = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
+  const de = useMemo(() => { const d = new Date(Date.now() - 3 * 3600_000);
+    if (modo === "dia") d.setUTCDate(d.getUTCDate() + offset); else d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7) + offset * 7);
+    return d.toISOString().slice(0, 10); }, [offset, modo]);
+  const n = modo === "dia" ? 1 : 7;
+  const q = useQuery<{ cards: CardMkt[] }>({ queryKey: ["central-marketing", "semana", de, n], queryFn: () => apiRequest(`/api/central-marketing/semana?de=${de}&dias=${n}`, { noCache: true }) as Promise<{ cards: CardMkt[] }>, retry: false });
+  const days = Array.from({ length: n }, (_, i) => new Date(Date.parse(de) + i * 86400000).toISOString().slice(0, 10));
+  const cards = q.data?.cards || [];
+  const previstos = cards.filter((c) => c.state !== "standby" && c.state !== "fechado");
+  const ok = previstos.filter((c) => c.state !== "revisao").length;
+  const buracos = days.filter((d) => d >= hoje).reduce((s, d) => s + GRADE.filter((h) => !previstos.some((c) => c.day === d && horaDe(c) === h)).length, 0);
+  const label = (d: string) => `${WEEKDAY[new Date(d + "T12:00:00Z").getUTCDay()]} ${d.slice(8)}/${d.slice(5, 7)}`;
   return <div className="flex flex-col gap-3">
-    <div className="flex items-center gap-2"><Button size="sm" variant="outline" onClick={() => setOffset(offset - 1)}>Semana anterior</Button><Button size="sm" variant="outline" onClick={() => setOffset(0)}>Esta semana</Button><Button size="sm" variant="outline" onClick={() => setOffset(offset + 1)}>Próxima semana</Button></div>
-    {q.isLoading ? <Loading /> : q.isError ? <Erro e={q.error} /> :
-      <div className="overflow-x-auto"><div className="grid min-w-[980px] grid-cols-7 gap-2">{days.map((d) => {
-        const list = (q.data?.cards || []).filter((c) => c.day === d);
-        return <div key={d} className="flex flex-col gap-2 rounded-lg border border-slate-200 bg-white p-2">
-          <div><b className="text-sm">{WEEKDAY[new Date(d + "T12:00:00Z").getUTCDay()]} {d.slice(8)}/{d.slice(5, 7)}</b><span className="block text-[11px] font-semibold text-blue-700">{SEMANA[(new Date(d + "T12:00:00Z").getUTCDay() + 6) % 7][1]}</span></div>
-          {list.map((c) => <a key={c.id} href={c.url} target="_blank" rel="noreferrer" className={`rounded-md border-l-[3px] bg-slate-50 p-2 text-xs hover:bg-slate-100 ${c.state === "postado" ? "border-emerald-500" : c.state === "revisao" ? "border-amber-500" : c.state === "standby" ? "border-slate-300" : "border-blue-600"}`}>
-            <b className="block">{c.hour} {FORMATO[c.formato]}</b><span className="text-slate-600">{c.title}</span></a>)}
-          {!list.length && <span className="text-xs text-slate-400">Sem cards</span>}
-        </div>;
-      })}</div></div>}
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="flex rounded-md border border-slate-200 p-0.5">{(["semana", "dia"] as const).map((m) => <button key={m} onClick={() => { setModo(m); setOffset(0); }} className={`rounded px-3 py-1 text-sm font-semibold ${modo === m ? "bg-blue-700 text-white" : "text-slate-600"}`}>{m === "dia" ? "Dia" : "Semana"}</button>)}</div>
+      <Button size="sm" variant="outline" onClick={() => setOffset(offset - 1)}>Anterior</Button><Button size="sm" variant="outline" onClick={() => setOffset(0)}>{modo === "dia" ? "Hoje" : "Esta semana"}</Button><Button size="sm" variant="outline" onClick={() => setOffset(offset + 1)}>Próximo</Button>
+    </div>
+    {!q.isLoading && !q.isError && <div className="rounded-lg border border-slate-200 bg-white p-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2"><b className={ok === previstos.length && !buracos ? "text-emerald-700" : "text-slate-900"}>{ok} de {previstos.length} aprovados{buracos ? ` · ${buracos} horário(s) sem post` : ""}</b>
+        <span className="flex flex-wrap gap-3 text-xs text-slate-600">{[["bg-emerald-600", "Aprovado"], ["bg-amber-500", "Em revisão"], ["bg-blue-600", "Postado"], ["bg-slate-400", "Stand-by"], ["bg-red-600", "Falta post"]].map(([c, l]) => <span key={l} className="flex items-center gap-1"><i className={`inline-block h-2.5 w-2.5 rounded-sm ${c}`} />{l}</span>)}</span></div>
+      <div className="mt-2 h-2 overflow-hidden rounded bg-slate-100"><div className="h-full bg-emerald-600" style={{ width: `${previstos.length ? (ok / (previstos.length + buracos)) * 100 : 0}%` }} /></div>
+    </div>}
+    {q.isLoading ? <Loading /> : q.isError ? <Erro e={q.error} /> : modo === "dia" ?
+      <div className="rounded-lg border border-slate-200 bg-white p-3"><b className="text-sm">{label(de)}</b><span className="ml-2 text-xs font-semibold text-blue-700">{SEMANA[(new Date(de + "T12:00:00Z").getUTCDay() + 6) % 7][1]}</span><div className="mt-2"><Dia d={de} cards={cards} hoje={hoje} /></div></div> :
+      <div className="overflow-x-auto"><div className="grid min-w-[980px] grid-cols-7 gap-2">{days.map((d) =>
+        <div key={d} className={`flex flex-col gap-2 rounded-lg border bg-white p-2 ${d === hoje ? "border-blue-600" : "border-slate-200"}`}>
+          <div><b className="text-sm">{label(d)}</b><span className="block text-[11px] font-semibold text-blue-700">{SEMANA[(new Date(d + "T12:00:00Z").getUTCDay() + 6) % 7][1]}</span></div>
+          <Dia d={d} cards={cards.filter((c) => c.day === d)} hoje={hoje} />
+        </div>)}</div></div>}
+  </div>;
+}
+
+type Rodada = { id: string; nome: string; estado: "pedido" | "andamento" | "pronta" | "erro"; criado: number; resumo: string; url: string };
+const RODADA: Record<Rodada["estado"], [string, string]> = { pedido: ["Aguardando o Mac", "text-slate-600"], andamento: ["Em andamento", "text-amber-700"], pronta: ["Pronto para revisar", "text-emerald-700"], erro: ["Deu erro", "text-red-700"] };
+function AtualizarBtn() {
+  const qc = useQueryClient();
+  const q = useQuery<{ rodada: Rodada | null }>({ queryKey: ["central-marketing", "rodada"], queryFn: () => apiRequest(`/api/central-marketing/rodada`, { noCache: true }) as Promise<{ rodada: Rodada | null }>, retry: false,
+    refetchInterval: (query) => { const e = (query.state.data as any)?.rodada?.estado; return e === "pedido" || e === "andamento" ? 30_000 : false; } });
+  const m = useMutation({
+    mutationFn: () => apiRequest(`/api/central-marketing/rodada`, { method: "POST" }) as Promise<{ horarios: Array<{ titulo: string; dia: string; hora: number }>; nova: boolean }>,
+    onSuccess: (r) => { toast.success(`${r.horarios.length ? `${r.horarios.length} aprovado(s) com horário definido. ` : ""}${r.nova ? "Rodada pedida." : "Já há uma rodada em curso."}`); qc.invalidateQueries({ queryKey: ["central-marketing"] }); },
+    onError: (e: Error) => toast.error(e.message || "Não foi possível atualizar"),
+  });
+  const r = q.data?.rodada;
+  return <div className="flex items-center gap-3">
+    {r && <a href={r.url} target="_blank" rel="noreferrer" className={`text-xs font-semibold ${RODADA[r.estado][1]}`} title={r.resumo.slice(0, 400)}>{RODADA[r.estado][0]} · {r.nome.replace("[Rodada] ", "")}</a>}
+    <Button size="sm" disabled={m.isPending || r?.estado === "andamento"} onClick={() => m.mutate()}>{m.isPending || r?.estado === "andamento" ? <Loader2 className="h-4 w-4 animate-spin" /> : "Atualizar"}</Button>
   </div>;
 }
 
@@ -245,12 +301,12 @@ function AlertasView() {
 
 export default function CentralMarketing() {
   const { view = "hoje" } = useParams();
-  const sub = { hoje: "O que falta para fechar o dia", aprovar: "Aprove, peça correção ou troque o horário", calendario: "Cards da lista Gestor fontana por dia", alertas: "O que precisa de ação agora",
+  const sub = { hoje: "O que falta para fechar o dia", aprovar: "Aprove, peça correção ou troque o horário", calendario: "Bata o olho: a semana está toda aprovada?", alertas: "O que precisa de ação agora",
     producao: "Reels da pauta ao publicado", publicacao: "O que o publicador próprio vai mandar para o Instagram", coringas: "Posts perenes pré-aprovados para cobrir buraco na grade",
     midia: "Fotos e vídeos do Drive com etiqueta e quarentena", radar: "Mercado, concorrentes e mudanças de plataforma", automacoes: "O que roda sozinho e em que modo", formatos: "Como cada formato performou nos últimos 28 dias", caixinhas: "Agenda das caixinhas da semana",
     metricas: "Instagram nos últimos 28 dias", pago: "Posts que merecem verba (você decide)", rotinas: "A semana padrão e as metas" } as Record<string, string>;
   return <div className="flex flex-col gap-4 p-4 md:p-6">
-    <div><h1 className="text-2xl font-bold text-slate-900">Central de Marketing · @kaue.fontana</h1><p className="text-sm text-slate-500">{sub[view] || ""}</p></div>
+    <div className="flex flex-wrap items-start justify-between gap-3"><div><h1 className="text-2xl font-bold text-slate-900">Central de Marketing · @kaue.fontana</h1><p className="text-sm text-slate-500">{sub[view] || ""}</p></div><AtualizarBtn /></div>
     <div className="flex flex-col gap-2 border-b border-slate-200 pb-2">
       <div className="flex gap-1 overflow-x-auto">{GROUPS.map(([g, tabs]) => {
         const on = tabs.some(([v]) => v === view);
