@@ -165,7 +165,8 @@ function AcoesCard({ d, onDone }: { d: Detalhe; onDone: () => void }) {
     <div className="grid grid-cols-3 gap-2">
       <Button variant="outline" onClick={() => setModo(modo === "corrigir" ? "" : "corrigir")}>Pedir correção</Button>
       <Button variant="outline" onClick={() => setModo(modo === "horario" ? "" : "horario")}>Trocar horário</Button>
-      <Button disabled={aprovar.isPending} onClick={() => aprovar.mutate()}>{aprovar.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Aprovar"}</Button>
+      {d.state === "revisao" ? <Button disabled={aprovar.isPending} onClick={() => aprovar.mutate()}>{aprovar.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Aprovar"}</Button>
+        : <span className="grid place-items-center rounded-md bg-emerald-50 text-sm font-semibold text-emerald-800">{d.state === "programado" ? "Já agendado" : "Já aprovado"}</span>}
     </div>
     {modo === "corrigir" && <div className="flex flex-col gap-2 rounded-lg border border-slate-200 p-3">
       <label htmlFor="corr" className="text-sm font-semibold">O que precisa mudar?</label>
@@ -199,15 +200,16 @@ function AprovarView() {
   const det = useQuery<Detalhe>({ queryKey: ["central-marketing", "card", atual], queryFn: () => apiRequest(`/api/central-marketing/card/${atual}`, { noCache: true }) as Promise<Detalhe>, enabled: Boolean(atual), retry: false });
   if (lista.isLoading) return <Loading />;
   if (lista.isError) return <Erro e={lista.error} />;
-  if (!cards.length) return <p className="text-slate-500">Nada aguardando sua aprovação nos próximos 14 dias.</p>;
+  if (!cards.length) return <p className="text-slate-500">Nada aguardando sua aprovação e nenhum post agendado para os próximos 7 dias.</p>;
+  const nRev = cards.filter((c) => c.state === "revisao").length;
   const idx = cards.findIndex((c) => c.id === atual);
   const proximo = () => { const n = cards[idx + 1] || cards[idx - 1]; setParams(n ? { card: n.id } : {}); };
   return <div className="grid gap-4 lg:grid-cols-[1fr_1.1fr_260px]">
     <div className="flex flex-col gap-2"><p className="text-sm font-semibold text-slate-600">Card {idx + 1} de {cards.length}</p>{det.isLoading ? <Loading /> : det.data ? <Telefone key={det.data.id} d={det.data} /> : <Erro e={det.error} />}</div>
     <div>{det.data && <AcoesCard key={det.data.id} d={det.data} onDone={proximo} />}</div>
-    <Card className="h-fit"><CardHeader className="pb-2"><CardTitle className="text-base">Fila de aprovação</CardTitle></CardHeader><CardContent className="flex flex-col gap-1">
-      {cards.map((c) => <button key={c.id} type="button" onClick={() => setParams({ card: c.id })} className={`rounded-md p-2 text-left text-xs ${c.id === atual ? "bg-blue-50 ring-1 ring-blue-600" : "hover:bg-slate-50"}`}>
-        <b className="block">{c.day ? ddmm(c.day) : ""} {c.hour} · {FORMATO[c.formato]}</b><span className="text-slate-600">{c.title}</span></button>)}
+    <Card className="h-fit"><CardHeader className="pb-2"><CardTitle className="text-base">Fila</CardTitle><p className="text-xs text-slate-500">{nRev ? `${nRev} aguardando você` : "Nada aguardando você"} · depois, os já aprovados dos próximos 7 dias (dá para pedir correção)</p></CardHeader><CardContent className="flex flex-col gap-1">
+      {cards.map((c, k) => <div key={c.id}>{k === nRev && <p className="mb-1 mt-2 border-t border-slate-100 pt-2 text-[11px] font-semibold text-slate-500">Já aprovados</p>}{(c => <button key={c.id} type="button" onClick={() => setParams({ card: c.id })} className={`w-full rounded-md p-2 text-left text-xs ${c.id === atual ? "bg-blue-50 ring-1 ring-blue-600" : "hover:bg-slate-50"}`}>
+        <b className="block">{c.day ? ddmm(c.day) : ""} {c.hour} · {FORMATO[c.formato]}</b><span className="text-slate-600">{c.title}</span></button>)(c)}</div>)}
     </CardContent></Card>
   </div>;
 }
@@ -241,7 +243,7 @@ function AlertasView() {
 
 export default function CentralMarketing() {
   const { view = "hoje" } = useParams();
-  const sub = { hoje: "O que falta para fechar o dia", aprovar: "Cards em revisão nos próximos 14 dias", calendario: "Cards da lista Gestor fontana por dia", alertas: "O que precisa de ação agora",
+  const sub = { hoje: "O que falta para fechar o dia", aprovar: "Aprove, peça correção ou troque o horário", calendario: "Cards da lista Gestor fontana por dia", alertas: "O que precisa de ação agora",
     producao: "Reels da pauta ao publicado", formatos: "Como cada formato performou nos últimos 28 dias", caixinhas: "Agenda das caixinhas da semana",
     metricas: "Instagram nos últimos 28 dias", pago: "Posts que merecem verba (você decide)", rotinas: "A semana padrão e as metas" } as Record<string, string>;
   return <div className="flex flex-col gap-4 p-4 md:p-6">
