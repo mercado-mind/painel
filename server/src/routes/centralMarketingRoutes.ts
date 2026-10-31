@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { requireAdmin } from "../middlewares/requireAdmin";
-import { alertas, aprovarCard, candidatosPago, cardDetalhe, instagramHoje, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario } from "../services/centralMarketingService";
+import { alertas, aprovarCard, candidatosPago, cardDetalhe, coringaLigado, etapaVideo, instagramHoje, listCoringas, moverEtapa, planoDoCard, publicadorReal, trocasPendentes, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario } from "../services/centralMarketingService";
 
 const router = Router();
 router.use(authenticateUser);
@@ -73,7 +73,7 @@ router.get("/producao", async (_req, res) => {
     const hoje = localDay(Date.now()), de = localDay(Date.now() - 7 * 86_400_000);
     const [cards, m] = await Promise.all([listCards(de, 22), metricas()]);
     const semana = Date.now() - 7 * 86_400_000;
-    res.json({ hoje, cards: cards.filter((c) => c.formato === "reel"), reelsSemana: m.posts.filter((p) => p.tipo === "reel" && Date.parse(p.data) > semana).length, metaSemana: METAS.reels * 7 });
+    res.json({ hoje, cards: cards.filter((c) => c.formato === "reel").map((c) => ({ ...c, etapa: etapaVideo(c) })), reelsSemana: m.posts.filter((p) => p.tipo === "reel" && Date.parse(p.data) > semana).length, metaSemana: METAS.reels * 7 });
   } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler a produção." }); }
 });
 
@@ -93,6 +93,30 @@ router.post("/corrigir/:id", async (req, res) => {
 router.post("/horario/:id", async (req, res) => {
   try { await trocarHorario(req.params.id, String(req.body?.dia || ""), Number(req.body?.hora)); res.json({ ok: true }); }
   catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível trocar o horário." }); }
+});
+
+router.post("/etapa/:id", async (req, res) => {
+  try { await moverEtapa(req.params.id, String(req.body?.etapa || "")); res.json({ ok: true }); }
+  catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível mudar a etapa." }); }
+});
+
+router.get("/coringas", async (_req, res) => {
+  try {
+    const hoje = localDay(Date.now());
+    const [coringas, cards] = await Promise.all([listCoringas(), listCards(hoje, 1)]);
+    res.json({ ligado: coringaLigado(), coringas, trocas: trocasPendentes(cards, coringas) });
+  } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler os coringas." }); }
+});
+
+router.get("/publicador", async (_req, res) => {
+  try {
+    const hoje = localDay(Date.now());
+    const cards = (await listCards(hoje, 2)).filter((c) => (c.state === "aprovado" || c.state === "programado") && (c.due || 0) > Date.now());
+    const planos = [];
+    for (const c of cards.slice(0, 8)) planos.push({ ...(await planoDoCard(c.id).catch((e) => ({ cardId: c.id, titulo: c.title, problemas: [e.message], midias: [], tipo: "IMAGE", legenda: "", modo: "simulação" }))), day: c.day, hour: c.hour });
+    const ig = await instagramHoje(hoje);
+    res.json({ modo: publicadorReal() ? "real" : "simulação", limite: ig.limite, planos });
+  } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler o publicador." }); }
 });
 
 export default router;

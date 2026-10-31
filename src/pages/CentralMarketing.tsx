@@ -15,10 +15,10 @@ type Hoje = { dia: string; metas: { feed: number; reels: number; stories: number
   melhorOntem: (Post & { mediana: number; selo: "replicar" | "ajustar" | "parar" }) | null };
 
 const GROUPS: Array<[string, Array<[string, string]>]> = [
-  ["Operar", [["hoje", "Hoje"], ["aprovar", "Aprovar"], ["calendario", "Calendário"], ["alertas", "Alertas"]]],
-  ["Produzir", [["producao", "Produção de vídeo"], ["formatos", "Formatos"], ["caixinhas", "Caixinhas"]]],
-  ["Aprender", [["metricas", "Métricas"], ["pago", "Orgânico → Pago"]]],
-  ["Ajustes", [["rotinas", "Rotinas e metas"]]],
+  ["Operar", [["hoje", "Hoje"], ["aprovar", "Aprovar"], ["calendario", "Calendário"], ["publicacao", "Publicação"], ["alertas", "Alertas"]]],
+  ["Produzir", [["producao", "Produção de vídeo"], ["coringas", "Coringas"], ["midia", "Banco de mídia"], ["formatos", "Formatos"], ["caixinhas", "Caixinhas"]]],
+  ["Aprender", [["metricas", "Métricas"], ["radar", "Radar"], ["pago", "Orgânico → Pago"]]],
+  ["Ajustes", [["rotinas", "Rotinas e metas"], ["automacoes", "Automações"]]],
 ];
 type Post = { id: string; data: string; tipo: "carrossel" | "reel" | "foto"; legenda: string; link: string; thumb: string | null; alcance: number; views: number; salvos: number; compart: number; coment: number; curtidas: number; salvosMil: number; enviosMil: number; forca?: number; selo?: "replicar" | "ajustar" | "parar" };
 type Formato28 = { tipo: Post["tipo"]; posts: number; alcanceMedio: number; salvosMil: number; enviosMil: number; leitura: "acima" | "na média" | "abaixo" };
@@ -244,7 +244,8 @@ function AlertasView() {
 export default function CentralMarketing() {
   const { view = "hoje" } = useParams();
   const sub = { hoje: "O que falta para fechar o dia", aprovar: "Aprove, peça correção ou troque o horário", calendario: "Cards da lista Gestor fontana por dia", alertas: "O que precisa de ação agora",
-    producao: "Reels da pauta ao publicado", formatos: "Como cada formato performou nos últimos 28 dias", caixinhas: "Agenda das caixinhas da semana",
+    producao: "Reels da pauta ao publicado", publicacao: "O que o publicador próprio vai mandar para o Instagram", coringas: "Posts perenes pré-aprovados para cobrir buraco na grade",
+    midia: "Fotos e vídeos do Drive com etiqueta e quarentena", radar: "Mercado, concorrentes e mudanças de plataforma", automacoes: "O que roda sozinho e em que modo", formatos: "Como cada formato performou nos últimos 28 dias", caixinhas: "Agenda das caixinhas da semana",
     metricas: "Instagram nos últimos 28 dias", pago: "Posts que merecem verba (você decide)", rotinas: "A semana padrão e as metas" } as Record<string, string>;
   return <div className="flex flex-col gap-4 p-4 md:p-6">
     <div><h1 className="text-2xl font-bold text-slate-900">Central de Marketing · @kaue.fontana</h1><p className="text-sm text-slate-500">{sub[view] || ""}</p></div>
@@ -256,7 +257,7 @@ export default function CentralMarketing() {
       <nav className="flex gap-1 overflow-x-auto">{(GROUPS.find(([, t]) => t.some(([v]) => v === view))?.[1] || GROUPS[0][1]).map(([v, l]) =>
         <NavLink key={v} to={`/marketing/central/${v}`} className={({ isActive }) => `whitespace-nowrap border-b-2 px-3 py-1.5 text-sm font-semibold ${isActive ? "border-blue-700 text-blue-700" : "border-transparent text-slate-500 hover:text-slate-900"}`}>{l}</NavLink>)}</nav>
     </div>
-    {{ aprovar: <AprovarView />, calendario: <CalendarioView />, alertas: <AlertasView />, producao: <ProducaoView />, formatos: <FormatosView />, caixinhas: <CaixinhasView />, metricas: <MetricasView />, pago: <PagoView />, rotinas: <RotinasView /> }[view] || <HojeView />}
+    {{ aprovar: <AprovarView />, calendario: <CalendarioView />, alertas: <AlertasView />, producao: <ProducaoView />, publicacao: <PublicacaoView />, coringas: <CoringasView />, midia: <MidiaView />, radar: <RadarView />, automacoes: <AutomacoesView />, formatos: <FormatosView />, caixinhas: <CaixinhasView />, metricas: <MetricasView />, pago: <PagoView />, rotinas: <RotinasView /> }[view] || <HojeView />}
   </div>;
 }
 
@@ -329,22 +330,90 @@ function PagoView() {
     </div>)}</CardContent></Card>;
 }
 
-const ETAPAS: Array<[State, string]> = [["revisao", "Aguarda o Kaue"], ["standby", "Stand-by"], ["aprovado", "Aprovado"], ["programado", "Agendado"], ["postado", "Publicado"]];
+const ETAPAS_V: Array<[string, string]> = [["pauta", "Pauta"], ["roteiro", "Roteiro"], ["gravado", "Gravado"], ["edicao", "Edição"], ["revisor-interno", "Revisor interno"], ["kaue", "Kaue"], ["aprovado", "Aprovado"], ["agendado", "Agendado"], ["publicado", "Publicado"]];
+const MOVER = ["pauta", "roteiro", "gravado", "edicao", "revisor-interno", "pronto-kaue"];
 function ProducaoView() {
-  const q = useQuery<{ cards: CardMkt[]; reelsSemana: number; metaSemana: number }>({ queryKey: ["central-marketing", "producao"], queryFn: () => apiRequest("/api/central-marketing/producao", { noCache: true }) as Promise<any>, retry: false });
+  const qc = useQueryClient();
+  const q = useQuery<{ cards: Array<CardMkt & { etapa: string }>; reelsSemana: number; metaSemana: number }>({ queryKey: ["central-marketing", "producao"], queryFn: () => apiRequest("/api/central-marketing/producao", { noCache: true }) as Promise<any>, retry: false });
+  const mover = useMutation({ mutationFn: ({ id, etapa }: { id: string; etapa: string }) => apiRequest(`/api/central-marketing/etapa/${id}`, { method: "POST", body: JSON.stringify({ etapa }) }),
+    onSuccess: () => { toast.success("Etapa atualizada no ClickUp"); qc.invalidateQueries({ queryKey: ["central-marketing", "producao"] }); }, onError: (e: Error) => toast.error(e.message) });
   if (q.isLoading) return <Loading />;
   if (q.isError || !q.data) return <Erro e={q.error} />;
   const { cards, reelsSemana, metaSemana } = q.data;
+  const proxima = (etapa: string) => { const i = MOVER.indexOf(etapa === "kaue" ? "pronto-kaue" : etapa); return i >= 0 && i < MOVER.length - 1 ? MOVER[i + 1] : null; };
   return <div className="flex flex-col gap-4">
-    <div className="grid gap-3 sm:grid-cols-3"><Kpi label="Reels publicados (7 dias)" value={`${reelsSemana} / ${metaSemana}`} hint="meta de 2 por dia" /><Kpi label="Reels na pauta" value={nf(cards.filter((c) => c.state !== "postado").length)} hint="próximos 14 dias" /><Kpi label="Aguardando o Kaue" value={nf(cards.filter((c) => c.state === "revisao").length)} /></div>
-    <div className="overflow-x-auto"><div className="grid min-w-[900px] grid-cols-5 gap-2">{ETAPAS.map(([st, nome]) => {
-      const list = cards.filter((c) => c.state === st);
-      return <div key={st} className="flex flex-col gap-2 rounded-lg border border-slate-200 bg-white p-2"><div className="flex justify-between text-sm font-semibold"><span>{nome}</span><span className="text-slate-500">{list.length}</span></div>
-        {list.map((c) => <a key={c.id} href={c.url} target="_blank" rel="noreferrer" className="rounded-md bg-slate-50 p-2 text-xs hover:bg-slate-100"><b className="block">{c.day ? ddmm(c.day) : ""} {c.hour}</b>{c.title}</a>)}
-        {!list.length && <span className="text-xs text-slate-400">Vazio</span>}</div>;
+    <div className="grid gap-3 sm:grid-cols-3"><Kpi label="Reels publicados (7 dias)" value={`${reelsSemana} / ${metaSemana}`} hint="meta de 2 por dia" /><Kpi label="Reels em produção" value={nf(cards.filter((c) => !["publicado", "agendado", "aprovado"].includes(c.etapa)).length)} /><Kpi label="Com o Kaue" value={nf(cards.filter((c) => c.etapa === "kaue").length)} hint="limite de 3" /></div>
+    <div className="overflow-x-auto"><div className="grid min-w-[1300px] grid-cols-9 gap-2">{ETAPAS_V.map(([et, nome]) => {
+      const list = cards.filter((c) => c.etapa === et);
+      const limite = et === "kaue" && list.length >= 3;
+      return <div key={et} className={`flex flex-col gap-2 rounded-lg border bg-white p-2 ${limite ? "border-red-400" : "border-slate-200"}`}><div className="flex justify-between text-sm font-semibold"><span>{nome}</span><span className="text-slate-500">{list.length}{et === "kaue" ? " / 3" : ""}</span></div>
+        {list.map((c) => { const prox = proxima(c.etapa); return <div key={c.id} className="flex flex-col gap-1 rounded-md bg-slate-50 p-2 text-xs">
+          <a href={c.url} target="_blank" rel="noreferrer" className="hover:text-blue-700"><b className="block">{c.day ? ddmm(c.day) : ""} {c.hour}</b>{c.title}</a>
+          {prox && <button type="button" disabled={mover.isPending} onClick={() => mover.mutate({ id: c.id, etapa: prox })} className="w-fit rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px] font-semibold hover:border-blue-600">Avançar → {ETAPAS_V.find(([k]) => k === (prox === "pronto-kaue" ? "kaue" : prox))?.[1]}</button>}
+        </div>; })}
+        {!list.length && <span className="text-xs text-slate-400">Vazio</span>}{limite && <span className="text-[11px] font-semibold text-red-700">No limite: gargalo é a revisão</span>}</div>;
     })}</div></div>
-    <p className="text-xs text-slate-500">Reels são os cards da lista Gestor fontana com formato de vídeo (Reel, Cinema em cenas). Gravação e edição ainda não têm etapa própria no ClickUp.</p>
+    <p className="text-xs text-slate-500">As etapas até o Kaue ficam como etiquetas no card do ClickUp (pauta, roteiro, gravado, edicao, revisor-interno, pronto-kaue). Aprovado, agendado e publicado vêm do status do card.</p>
   </div>;
+}
+
+type Plano = { cardId: string; titulo: string; tipo: string; midias: Array<{ url: string; ok: boolean; motivo?: string }>; problemas: string[]; day?: string; hour?: string };
+function PublicacaoView() {
+  const q = useQuery<{ modo: string; limite: { usado: number; total: number } | null; planos: Plano[] }>({ queryKey: ["central-marketing", "publicador"], queryFn: () => apiRequest("/api/central-marketing/publicador", { noCache: true }) as Promise<any>, retry: false });
+  if (q.isLoading) return <Loading />;
+  if (q.isError || !q.data) return <Erro e={q.error} />;
+  const { modo, limite, planos } = q.data;
+  return <div className="flex flex-col gap-4">
+    <div className="grid gap-3 sm:grid-cols-3"><Kpi label="Modo do publicador" value={modo === "real" ? "Publicando" : "Simulação"} hint={modo === "real" ? "publica no horário do card" : "confere tudo e não publica; o Metricool segue publicando"} />
+      <Kpi label="Limite da Meta (24h)" value={limite ? `${limite.usado} / ${limite.total}` : "—"} /><Kpi label="Prontos para sair" value={`${planos.filter((p) => !p.problemas.length).length} / ${planos.length}`} hint="hoje e amanhã" /></div>
+    <Card><CardHeader className="pb-2"><CardTitle className="text-base">Próximas publicações</CardTitle></CardHeader><CardContent>
+      {planos.length ? planos.map((p) => <div key={p.cardId} className="grid grid-cols-[72px_1fr_auto] items-start gap-3 border-t border-slate-100 py-3 first:border-t-0">
+        <span className="text-sm font-semibold text-slate-500">{p.day ? ddmm(p.day) : ""} {p.hour}</span>
+        <div className="min-w-0"><p className="font-medium">{p.titulo}</p><p className="text-xs text-slate-500">{p.tipo === "CAROUSEL" ? "Carrossel" : p.tipo === "REELS" ? "Reel" : p.tipo === "STORIES" ? "Story" : "Imagem"} · {p.midias.length} mídia(s)</p>
+          {p.problemas.map((x) => <p key={x} className="text-xs text-amber-700">! {x}</p>)}</div>
+        <span className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold ${p.problemas.length ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-800"}`}>{p.problemas.length ? "Precisa ajuste" : "Pronto"}</span>
+      </div>) : <p className="text-sm text-slate-500">Nada aprovado para hoje e amanhã.</p>}
+    </CardContent></Card>
+  </div>;
+}
+
+function CoringasView() {
+  const q = useQuery<{ ligado: boolean; coringas: CardMkt[]; trocas: Array<{ alvo: CardMkt; coringa: CardMkt | null; minutos: number }> }>({ queryKey: ["central-marketing", "coringas"], queryFn: () => apiRequest("/api/central-marketing/coringas", { noCache: true }) as Promise<any>, retry: false });
+  if (q.isLoading) return <Loading />;
+  if (q.isError || !q.data) return <Erro e={q.error} />;
+  const { ligado, coringas, trocas } = q.data;
+  return <div className="flex flex-col gap-4">
+    <div className="grid gap-3 sm:grid-cols-3"><Kpi label="Troca automática" value={ligado ? "Ligada" : "Desligada"} hint="a 30 min do horário, se o card não foi aprovado" /><Kpi label="Coringas no banco" value={nf(coringas.length)} hint="mínimo recomendado: 5" /><Kpi label="Trocas agora" value={nf(trocas.length)} /></div>
+    {trocas.map((t) => <p key={t.alvo.id} className="rounded-lg bg-amber-50 p-3 text-sm">"{t.alvo.title}" sai em {t.minutos} min sem aprovação. {t.coringa ? <>Coringa: <b>{t.coringa.title}</b>{ligado ? "" : " (troca desligada; só aviso)"}</> : "Sem coringa disponível."}</p>)}
+    <Card><CardHeader className="pb-2"><CardTitle className="text-base">Banco de coringas</CardTitle><p className="text-sm text-slate-500">Cards da lista com a etiqueta "coringa": perenes, já validados e pré-aprovados por você.</p></CardHeader><CardContent>
+      {coringas.length ? coringas.map((c) => <Row key={c.id} c={c} />) : <p className="text-sm text-slate-500">Nenhum coringa ainda. Para criar, coloque a etiqueta "coringa" num card perene aprovado no ClickUp.</p>}
+    </CardContent></Card>
+  </div>;
+}
+
+function Ligar({ titulo, texto, itens }: { titulo: string; texto: string; itens: string[] }) {
+  return <Card><CardHeader className="pb-2"><CardTitle className="flex items-center justify-between text-base">{titulo}<span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600">Falta ligar a fonte</span></CardTitle></CardHeader>
+    <CardContent className="flex flex-col gap-2 text-sm"><p className="text-slate-600">{texto}</p><ul className="list-disc pl-5 text-slate-600">{itens.map((i) => <li key={i}>{i}</li>)}</ul></CardContent></Card>;
+}
+function MidiaView() {
+  return <Ligar titulo="Banco de mídia" texto="Mostra as fotos e vídeos da pasta do Drive com etiqueta (pessoa, cenário, uso, era, área livre, autorização) e aplica a quarentena de 3 posts sem repetir foto. Aponta para o Drive, sem copiar arquivos."
+    itens={["Acesso de leitura ao Drive para o painel (a chave Google atual só lê planilhas).", "Definir a pasta oficial de fotos do Kaue e da equipe.", "Planilha de etiquetas (uma linha por foto) para o curador preencher."]} />;
+}
+function RadarView() {
+  return <Ligar titulo="Radar" texto="Oportunidades da varredura de segunda do Vigia de Mercado, cada uma com Virar pauta, Guardar ou Descartar com motivo."
+    itens={["A varredura de segunda passa a criar um card por oportunidade numa lista \"Radar\" do ClickUp.", "O painel lê essa lista e os botões mudam o status do card.", "Virar pauta cria o card na lista Gestor fontana em revisão."]} />;
+}
+function AutomacoesView() {
+  const q = useQuery<{ ligado: boolean }>({ queryKey: ["central-marketing", "coringas"], queryFn: () => apiRequest("/api/central-marketing/coringas", { noCache: true }) as Promise<any>, retry: false });
+  const p = useQuery<{ modo: string }>({ queryKey: ["central-marketing", "publicador"], queryFn: () => apiRequest("/api/central-marketing/publicador", { noCache: true }) as Promise<any>, retry: false });
+  const linhas: Array<[string, string, string]> = [
+    ["Publicador próprio", p.data?.modo === "real" ? "Publicando" : "Simulação", "Troca o Metricool. Só vira real com sua aprovação e depois de desligar o Metricool, para não sair post duplicado."],
+    ["Troca pelo coringa", q.data?.ligado ? "Ligada" : "Desligada", "A 30 min do horário, card não aprovado é trocado por um coringa pré-aprovado, e você é avisado."],
+    ["Resumo do dia com IA (08h)", "A ligar", "Hoje o resumo do Hoje é montado com os números. A versão com IA sai da rotina das 08h e grava o texto no ClickUp para o painel ler."],
+    ["Alertas no celular (Pushover)", "A ligar", "Os 5 alertas do plano, pelo formatador padrão."],
+  ];
+  return <Card><CardContent className="overflow-x-auto p-4"><table className="w-full min-w-[620px] text-sm"><thead><tr className="border-b text-left text-xs text-slate-500"><th className="py-2">Automação</th><th>Estado</th><th>O que faz</th></tr></thead>
+    <tbody>{linhas.map(([n, e, t]) => <tr key={n} className="border-b border-slate-100 align-top"><td className="py-2 font-semibold">{n}</td><td className="whitespace-nowrap pr-3">{e}</td><td className="text-slate-600">{t}</td></tr>)}</tbody></table></CardContent></Card>;
 }
 
 const CAIXINHAS: Array<[number, string, string]> = [[1, "Segunda", "Caixinha aberta; o Kaue responde ao vivo"], [5, "Sexta", "Caixinha de dúvidas de publicidade"], [6, "Sábado", "Repost das melhores respostas com fundo novo"], [0, "Domingo", "Caixinha automática"]];
