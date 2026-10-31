@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { requireAdmin } from "../middlewares/requireAdmin";
-import { alertas, aprovarCard, candidatosPago, cardDetalhe, coringaLigado, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, resumoIA, etapaVideo, instagramHoje, listCoringas, moverEtapa, planoDoCard, publicadorReal, trocasPendentes, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario } from "../services/centralMarketingService";
+import { alertas, aprovarCard, candidatosPago, cardDetalhe, coringaLigado, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, resumoIA, etapaVideo, instagramHoje, listCoringas, moverEtapa, planoDoCard, publicadorReal, trocasPendentes, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde } from "../services/centralMarketingService";
 
 const router = Router();
 router.use(authenticateUser);
@@ -13,12 +13,18 @@ const isDay = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.tes
 router.get("/hoje", async (_req, res) => {
   try {
     const hoje = localDay(Date.now()), ontem = localDay(Date.now() - 86_400_000);
-    const [cards, proximos, ig, m, ia] = await Promise.all([listCards(hoje, 1), listCards(hoje, 4), instagramHoje(hoje), metricas().catch(() => null), resumoIA(hoje).catch(() => null)]);
+    const seg = segundaDe(hoje);
+    const [cards, proximos, ig, m, ia, daSemana, hist] = await Promise.all([listCards(hoje, 1), listCards(hoje, 14), instagramHoje(hoje), metricas().catch(() => null), resumoIA(hoje).catch(() => null),
+      listCards(seg, 7).catch(() => [] as Awaited<ReturnType<typeof listCards>>), storiesHistorico().catch(() => ({} as Record<string, number>))]);
     const posts = m?.posts || [];
     const med = mediana(posts.map((p) => p.alcance));
     const doOntem = posts.filter((p) => localDay(Date.parse(p.data)) === ontem).sort((a, b) => b.alcance - a.alcance)[0] || null;
     const melhorOntem = doOntem ? { ...doOntem, mediana: med, selo: selo(doOntem.alcance, med) } : null;
-    const aguardando = proximos.filter((c) => c.state === "revisao");
+    const esperando = proximos.filter((c) => c.state === "revisao");
+    const aguardando = esperando.filter((c) => (c.day || "") < localDay(Date.now() + 4 * 86_400_000));
+    const semaforo = semaforoHoje(ig, cards);
+    const semana = indicadoresDias(diasDesde(seg, 7), daSemana, posts, hist).map((d) => d.dia > hoje ? { ...d, cumprido: null }
+      : d.dia === hoje ? { ...d, cumprido: semaforo.filter((x) => x.chave !== "stories").every((x) => x.sinal === "verde") } : d);
     const al = alertas(cards, ig);
     for (const p of posts.filter((p) => Date.parse(p.data) > Date.now() - 3 * 86_400_000 && med && p.alcance >= med * 1.3).slice(0, 2))
       al.push({ nivel: "atencao", texto: `Oportunidade: post ${Math.round((p.alcance / med - 1) * 100)}% acima da mediana`, detalhe: `"${p.legenda.slice(0, 60)}" — replicar o formato ou avaliar impulsionar.`, url: p.link });
@@ -28,7 +34,7 @@ router.get("/hoje", async (_req, res) => {
       aguardando.length ? `Ação: ${aguardando.length} card(s) aguardando sua aprovação nos próximos dias.` : "Fato: nada aguardando sua aprovação.",
       al[0] ? `Alerta: ${al[0].texto}.` : "Fato: nenhum alerta agora.",
     ];
-    res.json({ dia: hoje, metas: METAS, cards, aguardando, instagram: ig, alertas: al, melhorOntem, resumo, resumoIA: ia });
+    res.json({ dia: hoje, metas: METAS, cards, aguardando, esperando: esperando.length, semaforo, proximo: proximoPost(proximos), semana, instagram: ig, alertas: al, melhorOntem, resumo, resumoIA: ia });
   } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler a Central agora." }); }
 });
 
@@ -45,13 +51,25 @@ router.get("/aprovar", async (_req, res) => {
     const hoje = localDay(Date.now());
     const cards = await listCards(hoje, 14);
     const agora = Date.now();
-    res.json({ cards: [...cards.filter((c) => c.state === "revisao"), ...cards.filter((c) => (c.state === "aprovado" || c.state === "programado") && (c.due || 0) > agora && (c.due || 0) < agora + 7 * 86_400_000)] });
+    const revisao = cards.filter((c) => c.state === "revisao");
+    const aprovados = cards.filter((c) => (c.state === "aprovado" || c.state === "programado") && (c.due || 0) > agora && (c.due || 0) < agora + 7 * 86_400_000);
+    res.json({ revisao, aprovados, cards: [...revisao, ...aprovados] });
   } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler a fila de aprovação." }); }
 });
 
 router.post("/aprovar/:id", async (req, res) => {
   try { await aprovarCard(req.params.id); res.json({ ok: true }); }
   catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível aprovar." }); }
+});
+
+// Indicadores das últimas 4 semanas (seg a dom), só dias já fechados (até ontem).
+router.get("/indicadores", async (_req, res) => {
+  try {
+    const hoje = localDay(Date.now()), de = localDay(Date.parse(`${segundaDe(hoje)}T15:00:00Z`) - 21 * 86_400_000);
+    const [cards, m, hist] = await Promise.all([listCards(de, 28), metricas(), storiesHistorico().catch(() => ({} as Record<string, number>))]);
+    const dias = indicadoresDias(diasDesde(de, 28).filter((d) => d < hoje), cards, m.posts, hist);
+    res.json({ de, metas: METAS, dias, semanas: indicadoresSemanas(dias), storiesComHistorico: dias.some((d) => d.stories !== null), erroInstagram: m.erro });
+  } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler os indicadores." }); }
 });
 
 router.get("/metricas", async (_req, res) => {

@@ -429,3 +429,87 @@ export async function pedirRodada(quem: string, fetcher = clickup, now = Date.no
   const t = await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: nome, description: `Pedida pela Central de Marketing (${quem}).`, tags: ["rodada", "rodada-pedido"] }) });
   return { rodada: toRodada({ name: nome, ...t, tags: [{ name: "rodada" }, { name: "rodada-pedido" }], date_created: t?.date_created || now }), nova: true };
 }
+
+// ---- Aba Hoje em 10 segundos: semáforo das metas, próximo post, semana e indicadores de 4 semanas ----
+// Caixinha só seg/sex/sáb/dom (getUTCDay do dia local). Conta cards com etiqueta "caixinha" postados no dia.
+export const DIAS_CAIXINHA = [1, 5, 6, 0];
+export const META_CAIXINHA = 1;
+export const temCaixinha = (dia: string) => DIAS_CAIXINHA.includes(new Date(`${dia}T12:00:00Z`).getUTCDay());
+export type Sinal = "verde" | "amarelo" | "vermelho" | "cinza";
+export type Semaforo = { chave: "feed" | "reels" | "stories" | "caixinha"; label: string; feito: number | null; meta: number; sinal: Sinal };
+
+// Ritmo esperado: a meta é distribuída entre 08h e 22h; abaixo do ritmo = amarelo; passou das 22h sem bater = vermelho.
+export function sinalMeta(feito: number | null, meta: number, now = Date.now()): Sinal {
+  if (feito === null) return "cinza";
+  if (feito >= meta) return "verde";
+  const h = (now + TZ_OFFSET) % DAY / 3600_000;
+  if (h >= 22) return "vermelho";
+  const esperado = Math.floor(meta * Math.max(0, Math.min(1, (h - 8) / 14)));
+  return feito < esperado ? "amarelo" : "cinza";
+}
+
+export function caixinhasNoDia(cards: Card[], dia: string) { return cards.filter((c) => c.day === dia && c.tags.includes("caixinha") && c.state === "postado").length; }
+
+export function semaforoHoje(ig: IgHoje, cards: Card[], now = Date.now()): Semaforo[] {
+  const hoje = localDay(now), erro = Boolean(ig.erro);
+  const out: Semaforo[] = [
+    { chave: "feed", label: "Feed", feito: erro ? null : ig.feed, meta: METAS.feed, sinal: sinalMeta(erro ? null : ig.feed, METAS.feed, now) },
+    { chave: "reels", label: "Reels", feito: erro ? null : ig.reels, meta: METAS.reels, sinal: sinalMeta(erro ? null : ig.reels, METAS.reels, now) },
+    { chave: "stories", label: "Stories", feito: erro ? null : ig.stories, meta: METAS.stories, sinal: sinalMeta(erro ? null : ig.stories, METAS.stories, now) },
+  ];
+  if (temCaixinha(hoje)) { const n = caixinhasNoDia(cards, hoje); out.push({ chave: "caixinha", label: "Caixinha", feito: n, meta: META_CAIXINHA, sinal: sinalMeta(n, META_CAIXINHA, now) }); }
+  return out;
+}
+
+export function proximoPost(cards: Card[], now = Date.now()) {
+  const c = cards.filter((c) => c.due && c.due > now && c.state !== "standby" && c.state !== "fechado" && c.state !== "postado").sort((a, b) => a.due! - b.due!)[0];
+  if (!c) return null;
+  const minutos = Math.round((c.due! - now) / 60_000);
+  return { ...c, minutos, alerta: minutos < 120 && c.state === "revisao" };
+}
+
+// Stories do histórico: as tarefas "Resumo do dia" (etiqueta resumo) trazem "N de 10 stories" ou "Stories: N".
+export function storiesDoResumo(desc: string): number | null {
+  const m = desc.match(/(\d+)\s+de\s+\d+\s+stories/i) || desc.match(/stories\s*:\s*(\d+)/i);
+  return m ? Number(m[1]) : null;
+}
+export async function storiesHistorico(fetcher = clickup): Promise<Record<string, number>> {
+  const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=resumo&include_markdown_description=true&include_closed=true`);
+  const out: Record<string, number> = {};
+  for (const t of r?.tasks || []) {
+    const nome = String(t.name || ""), iso = nome.match(/\d{4}-\d{2}-\d{2}/)?.[0];
+    const br = nome.match(/(\d{2})\/(\d{2})(?:\/(\d{4}))?/);
+    const dia = iso || (br ? `${br[3] || localDay(Number(t.date_created) || Date.now()).slice(0, 4)}-${br[2]}-${br[1]}` : null);
+    const n = storiesDoResumo(String(t.markdown_description || t.description || ""));
+    if (dia && n !== null) out[dia] = n;
+  }
+  return out;
+}
+
+export type DiaInd = { dia: string; previstos: number; feed: number; reels: number; stories: number | null; caixinha: number | null; cumprido: boolean };
+export type SemanaInd = { inicio: string; dias: number; semPost: number; previstos: number; publicados: number;
+  abaixo: { feed: number; reels: number; stories: number | null; caixinha: number }; diasCaixinha: number };
+
+// Previsto = cards do ClickUp (fora stand-by/fechado); publicado = posts do Instagram (metricas); stories = histórico do resumo.
+export function indicadoresDias(dias: string[], cards: Card[], posts: PostMetrica[], stories: Record<string, number>): DiaInd[] {
+  return dias.map((dia) => {
+    const ps = posts.filter((p) => localDay(Date.parse(p.data)) === dia);
+    const feed = ps.filter((p) => p.tipo !== "reel").length, reels = ps.filter((p) => p.tipo === "reel").length;
+    const caixinha = temCaixinha(dia) ? caixinhasNoDia(cards, dia) : null;
+    return { dia, previstos: cards.filter((c) => c.day === dia && c.state !== "standby" && c.state !== "fechado").length, feed, reels,
+      stories: dia in stories ? stories[dia] : null, caixinha, cumprido: feed >= METAS.feed && reels >= METAS.reels && (caixinha === null || caixinha >= META_CAIXINHA) };
+  });
+}
+export function indicadoresSemanas(dias: DiaInd[]): SemanaInd[] {
+  const out: SemanaInd[] = [];
+  for (let i = 0; i < dias.length; i += 7) {
+    const ds = dias.slice(i, i + 7), comStories = ds.filter((d) => d.stories !== null), comCx = ds.filter((d) => d.caixinha !== null);
+    out.push({ inicio: ds[0].dia, dias: ds.length, semPost: ds.filter((d) => !d.feed && !d.reels).length, previstos: ds.reduce((s, d) => s + d.previstos, 0), publicados: ds.reduce((s, d) => s + d.feed + d.reels, 0),
+      abaixo: { feed: ds.filter((d) => d.feed < METAS.feed).length, reels: ds.filter((d) => d.reels < METAS.reels).length,
+        stories: comStories.length ? comStories.filter((d) => d.stories! < METAS.stories).length : null, caixinha: comCx.filter((d) => d.caixinha! < META_CAIXINHA).length }, diasCaixinha: comCx.length });
+  }
+  return out;
+}
+// Segunda-feira da semana do dia (local).
+export function segundaDe(dia: string) { const d = new Date(`${dia}T12:00:00Z`); return localDay(dayStart(dia) + 12 * 3600_000 - ((d.getUTCDay() + 6) % 7) * DAY); }
+export const diasDesde = (de: string, n: number) => Array.from({ length: n }, (_, i) => localDay(dayStart(de) + i * DAY + 12 * 3600_000));

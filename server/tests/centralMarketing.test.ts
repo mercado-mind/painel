@@ -117,3 +117,48 @@ test("central: rodada não duplica pedido em curso e respeita 10 min", async () 
   assert.deepEqual(posts[0].tags, ["rodada", "rodada-pedido"]);
   assert.equal(r2.rodada.nome, "[Rodada] 31/10 12:00");
 });
+
+test("central hoje: semáforo por meta, caixinha só nos dias certos e próximo post", async () => {
+  const { sinalMeta, semaforoHoje, proximoPost, temCaixinha } = await import("../src/services/centralMarketingService");
+  const h = (hora: number) => dayStart("2026-10-31") + hora * 3600_000;
+  assert.equal(sinalMeta(4, 4, h(10)), "verde");
+  assert.equal(sinalMeta(0, 4, h(16)), "amarelo");
+  assert.equal(sinalMeta(1, 4, h(9)), "cinza");
+  assert.equal(sinalMeta(3, 4, h(22.5)), "vermelho");
+  assert.equal(sinalMeta(null, 4, h(12)), "cinza");
+  assert.equal(temCaixinha("2026-10-31"), true); // sábado
+  assert.equal(temCaixinha("2026-10-28"), false); // quarta
+  const cx = toCard(task({ id: "86cx0001", status: { status: "postado" }, tags: [{ name: "caixinha" }] }));
+  const s = semaforoHoje({ feed: 4, reels: 0, stories: 2, limite: null, erro: null }, [cx], h(20));
+  assert.deepEqual(s.map((x) => [x.chave, x.sinal]), [["feed", "verde"], ["reels", "amarelo"], ["stories", "amarelo"], ["caixinha", "verde"]]);
+  assert.equal(semaforoHoje({ feed: 0, reels: 0, stories: 0, limite: null, erro: null }, [], dayStart("2026-10-28") + 12 * 3600_000).length, 3);
+  const p = proximoPost([toCard(task())], h(15));
+  assert.equal(p?.alerta, true);
+  assert.equal(p?.minutos, 60);
+  assert.equal(proximoPost([toCard(task({ status: { status: "aprovado" } }))], h(10))?.alerta, false);
+});
+
+test("central hoje: indicadores por semana e stories do resumo (sem inventar)", async () => {
+  const { indicadoresDias, indicadoresSemanas, storiesDoResumo, storiesHistorico, diasDesde, segundaDe } = await import("../src/services/centralMarketingService");
+  assert.equal(segundaDe("2026-10-31"), "2026-10-26");
+  assert.equal(storiesDoResumo("Fato: hoje saíram 2 de 4 no feed, 1 de 2 reels e 7 de 10 stories."), 7);
+  assert.equal(storiesDoResumo("Sem número"), null);
+  const calls: any[] = [];
+  const fake = async (path: string, init: any = {}) => { calls.push([path, init]); return { tasks: [{ name: "Resumo do dia 2026-10-27", markdown_description: "Stories: 12" }, { name: "Resumo do dia 2026-10-28", markdown_description: "nada" }] }; };
+  const hist = await storiesHistorico(fake as any);
+  assert.deepEqual(hist, { "2026-10-27": 12 });
+  assert.ok(calls.every(([, i]) => !i.method));
+  const post = (dia: string, tipo: string) => ({ id: dia + tipo, data: `${dia}T15:00:00Z`, tipo, legenda: "", link: "", thumb: null, alcance: 0, views: 0, salvos: 0, compart: 0, coment: 0, curtidas: 0, salvosMil: 0, enviosMil: 0 });
+  const posts = [...["c", "c", "c", "c"].map(() => post("2026-10-26", "carrossel")), post("2026-10-26", "reel"), post("2026-10-26", "reel"), post("2026-10-27", "foto")];
+  const cards = [toCard(task({ due_date: String(dayStart("2026-10-26") + 10 * 3600_000), status: { status: "postado" }, tags: [{ name: "caixinha" }] })), toCard(task({ id: "86x2", due_date: String(dayStart("2026-10-28") + 10 * 3600_000) }))];
+  const dias = indicadoresDias(diasDesde("2026-10-26", 7), cards, posts as any, hist);
+  assert.equal(dias[0].cumprido, true);
+  assert.equal(dias[1].stories, 12);
+  assert.equal(dias[2].stories, null);
+  assert.equal(dias[2].previstos, 1);
+  const [sem] = indicadoresSemanas(dias);
+  assert.equal(sem.semPost, 5);
+  assert.deepEqual(sem.abaixo, { feed: 6, reels: 6, stories: 0, caixinha: 3 });
+  assert.equal(sem.diasCaixinha, 4);
+  assert.equal(indicadoresSemanas(indicadoresDias(["2026-10-30"], [], [], {}))[0].abaixo.stories, null);
+});
