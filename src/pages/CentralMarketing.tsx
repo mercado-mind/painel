@@ -24,7 +24,7 @@ const SINAL: Record<Sinal, [string, string]> = { verde: ["bg-emerald-500", "bate
 
 const GROUPS: Array<[string, Array<[string, string]>]> = [
   ["Operar", [["hoje", "Hoje"], ["stories", "Stories"], ["aprovar", "Aprovar"], ["calendario", "Calendário"], ["publicacao", "Publicação"], ["alertas", "Alertas"]]],
-  ["Produzir", [["producao", "Produção de vídeo"], ["coringas", "Coringas"], ["midia", "Banco de mídia"], ["formatos", "Formatos"], ["caixinhas", "Caixinhas"]]],
+  ["Produzir", [["producao", "Produção de vídeo"], ["coringas", "Coringas"], ["midia", "Banco de fotos"], ["formatos", "Formatos"], ["caixinhas", "Caixinhas"]]],
   ["Aprender", [["metricas", "Métricas"], ["radar", "Radar"], ["pago", "Orgânico → Pago"]]],
   ["Ajustes", [["rotinas", "Rotinas e metas"], ["automacoes", "Automações"]]],
 ];
@@ -182,7 +182,7 @@ function AlertaItem({ a }: { a: Alerta }) {
 }
 
 type Checagem = { regra: string; ok: boolean; detalhe: string };
-type Detalhe = CardMkt & { legenda: string; funil: string | null; pilar: string | null; intencao: string | null; slides: string[]; imagens: string[]; videos?: string[]; checagens: Checagem[] };
+type Detalhe = CardMkt & { caixinha?: { pergunta: string; resposta: string } | null; legenda: string; funil: string | null; pilar: string | null; intencao: string | null; slides: string[]; imagens: string[]; videos?: string[]; checagens: Checagem[] };
 
 function Telefone({ d }: { d: Detalhe }) {
   const [i, setI] = useState(0);
@@ -199,6 +199,28 @@ function Telefone({ d }: { d: Detalhe }) {
     </div>
     <div className="max-h-56 overflow-y-auto whitespace-pre-line px-3 py-2 text-[13px] leading-snug"><b>kaue.fontana</b> {d.legenda || "(sem legenda no card)"}</div>
   </div>;
+}
+
+type Evento = { id: string; data: number; autor: string; tipo: "pedido" | "resposta" | "sistema"; texto: string };
+type Historico = { eventos: Evento[]; correcoes: number; pendente: boolean };
+const EVENTO: Record<Evento["tipo"], [string, string]> = { pedido: ["Pedido de correção", "border-amber-500 bg-amber-50"], resposta: ["Ajuste aplicado", "border-emerald-600 bg-emerald-50"], sistema: ["Sistema", "border-slate-300 bg-slate-50"] };
+const quandoFoi = (ms: number) => new Date(ms).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+function HistoricoCard({ id }: { id: string }) {
+  const q = useQuery<Historico>({ queryKey: ["central-marketing", "historico", id], queryFn: () => apiRequest(`/api/central-marketing/card/${id}/historico`, { noCache: true }) as Promise<Historico>, retry: false, staleTime: 30_000 });
+  const [aberto, setAberto] = useState(false);
+  if (q.isLoading) return <p className="text-xs text-slate-400">Lendo o histórico…</p>;
+  if (q.isError || !q.data) return <p className="text-xs text-slate-400">Histórico indisponível.</p>;
+  const { eventos, correcoes, pendente } = q.data;
+  const visiveis = aberto ? eventos : eventos.slice(-3);
+  return <Card><CardHeader className="pb-2"><CardTitle className="flex items-center justify-between text-base">Histórico de correções
+    <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${!correcoes ? "bg-slate-100 text-slate-600" : pendente ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-800"}`}>{correcoes} {correcoes === 1 ? "correção" : "correções"}{pendente ? " · aguardando ajuste" : ""}</span></CardTitle></CardHeader>
+    <CardContent className="flex flex-col gap-2">
+      {!eventos.length ? <p className="text-sm text-slate-500">Nenhum comentário no card.</p> : <>
+        {eventos.length > 3 && <button type="button" className="w-fit text-xs font-semibold text-blue-700" onClick={() => setAberto(!aberto)}>{aberto ? "Mostrar só os últimos" : `Ver os ${eventos.length} comentários`}</button>}
+        <ol className="flex flex-col gap-2">{visiveis.map((e) => <li key={e.id} className={`rounded-md border-l-4 p-2 text-sm ${EVENTO[e.tipo][1]}`}>
+          <span className="block text-[11px] font-semibold text-slate-600">{EVENTO[e.tipo][0]} · {quandoFoi(e.data)}{e.autor ? ` · ${e.autor}` : ""}</span>
+          <span className="whitespace-pre-line">{e.texto}</span></li>)}</ol></>}
+    </CardContent></Card>;
 }
 
 function AcoesCard({ d, onDone }: { d: Detalhe; onDone: () => void }) {
@@ -230,11 +252,14 @@ function AcoesCard({ d, onDone }: { d: Detalhe; onDone: () => void }) {
       <label className="flex flex-col text-sm">Hora<select value={hora} onChange={(e) => setHora(Number(e.target.value))} className="rounded-md border border-slate-300 p-1.5">{Array.from({ length: 18 }, (_, k) => k + 6).map((h) => <option key={h} value={h}>{h}h</option>)}</select></label>
       <Button disabled={horario.isPending || !dia} onClick={() => horario.mutate()}>Salvar horário</Button>
     </div>}
+    <HistoricoCard id={d.id} />
     <Card><CardHeader className="pb-2"><CardTitle className="flex items-center justify-between text-base">Validador {reprovado.length ? <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800">{reprovado.length} ponto(s)</span> : <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">Tudo certo</span>}</CardTitle></CardHeader>
       <CardContent className="flex flex-col gap-1.5 text-sm">{d.checagens.map((c) => <p key={c.regra}><span className={c.ok ? "text-emerald-700" : "text-amber-700"}>{c.ok ? "✓" : "!"}</span> <b>{c.regra}</b>{!c.ok && <span className="block pl-4 text-slate-500">{c.detalhe}</span>}</p>)}</CardContent></Card>
     <Card><CardContent className="grid grid-cols-2 gap-2 p-4 text-sm">
       <p><span className="text-slate-500">Quando</span><br /><b>{d.day ? ddmm(d.day) : "—"} {d.hour}</b></p>
       <p><span className="text-slate-500">Formato</span><br /><b>{FORMATO[d.formato]}</b></p>
+      {d.caixinha && <div className="col-span-2 rounded-md bg-slate-50 p-2"><span className="text-slate-500">Pergunta</span><br /><b>{d.caixinha.pergunta}</b>
+        <span className="mt-1 block text-slate-500">Resposta</span><span className="whitespace-pre-line">{d.caixinha.resposta || "Só a pergunta: o Kaue responde ao vivo."}</span></div>}
       <p><span className="text-slate-500">Funil</span><br /><b>{d.funil || "—"}</b></p>
       <p><span className="text-slate-500">Pilar</span><br /><b>{d.pilar || "—"}</b></p>
       {d.intencao && <p className="col-span-2"><span className="text-slate-500">Intenção</span><br />{d.intencao}</p>}
@@ -273,7 +298,16 @@ function AprovarView() {
 }
 
 // ---- Stories: a sequência do dia em prévia 9:16 (Kaue, 31/10) ----
-type StoriesDia = { dia: string; meta: number; stories: CardMkt[]; previstos: number; aprovados: number; revisao: number };
+type StoriesDia = { dia: string; meta: number; stories: CardMkt[]; previstos: number; aprovados: number; revisao: number; caixinhas?: { total: number; revisao: number; aprovadas: number } };
+const ehCaixinha = (c: CardMkt) => c.tipoStory === "Caixinha";
+function AprovarTodas({ ids }: { ids: string[] }) {
+  const qc = useQueryClient();
+  const m = useMutation({ mutationFn: async () => { for (const id of ids) await apiRequest(`/api/central-marketing/aprovar/${id}`, { method: "POST" }); },
+    onSuccess: () => { toast.success(`${ids.length} caixinha(s) aprovada(s)`); qc.invalidateQueries({ queryKey: ["central-marketing"] }); },
+    onError: (e: Error) => { toast.error(e.message || "Não foi possível aprovar todas"); qc.invalidateQueries({ queryKey: ["central-marketing"] }); } });
+  if (!ids.length) return null;
+  return <Button size="sm" disabled={m.isPending} onClick={() => { if (window.confirm(`Aprovar as ${ids.length} caixinhas em revisão deste dia?`)) m.mutate(); }}>{m.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : `Aprovar as ${ids.length} em revisão`}</Button>;
+}
 const somaDia = (d: string, n: number) => new Date(Date.parse(d + "T12:00:00Z") + n * 86400000).toISOString().slice(0, 10);
 function useDetalhe(id: string | null) {
   return useQuery<Detalhe>({ queryKey: ["central-marketing", "card", id], queryFn: () => apiRequest(`/api/central-marketing/card/${id}`, { noCache: true }) as Promise<Detalhe>, enabled: Boolean(id), retry: false, staleTime: 60_000 });
@@ -304,7 +338,9 @@ function StoriesView() {
   const ir = (p: Record<string, string>) => setParams(p, { replace: true });
   const q = useQuery<StoriesDia>({ queryKey: ["central-marketing", "stories", dia], queryFn: () => apiRequest(`/api/central-marketing/stories?dia=${dia}`, { noCache: true }) as Promise<StoriesDia>, retry: false });
   const det = useDetalhe(aberto);
-  const lista = q.data?.stories || [];
+  const todos = q.data?.stories || [];
+  const caixinhas = todos.filter(ehCaixinha), outros = todos.filter((c) => !ehCaixinha(c));
+  const lista = [...outros, ...caixinhas];
   const idx = lista.findIndex((c) => c.id === aberto);
   const label = `${WEEKDAY[new Date(dia + "T12:00:00Z").getUTCDay()]} ${ddmm(dia)}${dia === hoje ? " · hoje" : ""}`;
   const fechar = () => ir({ dia });
@@ -320,8 +356,14 @@ function StoriesView() {
         <div className={`rounded-lg p-3 ${q.data.previstos >= q.data.meta ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800"}`}><p className="text-2xl font-bold">{q.data.previstos} de {q.data.meta}</p><p className="text-xs">stories previstos (meta diária)</p></div>
         <div className="rounded-lg bg-slate-50 p-3"><p className="text-2xl font-bold">{q.data.aprovados}</p><p className="text-xs text-slate-600">aprovados{q.data.revisao ? ` · ${q.data.revisao} aguardam você` : ""}</p></div>
       </div>
-      {lista.length ? <div className="flex flex-wrap gap-3">{lista.map((c, i) => <StoryThumb key={c.id} c={c} n={i + 1} onOpen={() => ir({ dia, story: c.id })} />)}</div>
-        : <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-600">Nenhum card de story com data para esse dia na lista Gestor fontana.</p>}
+      {outros.length ? <div className="flex flex-wrap gap-3">{outros.map((c, i) => <StoryThumb key={c.id} c={c} n={i + 1} onOpen={() => ir({ dia, story: c.id })} />)}</div>
+        : !caixinhas.length && <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-600">Nenhum card de story com data para esse dia na lista Gestor fontana.</p>}
+      {caixinhas.length > 0 && <section className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2"><div><b className="text-base">Caixinhas do dia ({caixinhas.length})</b>
+          <p className="text-xs text-slate-500">{caixinhas.filter((c) => c.state === "revisao").length} em revisão · {caixinhas.filter((c) => ["aprovado", "programado", "postado"].includes(c.state)).length} aprovadas. Abra uma para ver pergunta, resposta e o histórico, aprovar ou pedir correção.</p></div>
+          <AprovarTodas ids={caixinhas.filter((c) => c.state === "revisao").map((c) => c.id)} /></div>
+        <div className="flex flex-wrap gap-3">{caixinhas.map((c, i) => <StoryThumb key={c.id} c={c} n={outros.length + i + 1} onOpen={() => ir({ dia, story: c.id })} />)}</div>
+      </section>}
     </>}
     {aberto && <div className="fixed inset-0 z-50 overflow-y-auto bg-black/70 p-3 sm:p-6" onClick={fechar}>
       <div className="mx-auto flex max-w-3xl flex-col gap-3 rounded-2xl bg-white p-3 sm:p-5" onClick={(e) => e.stopPropagation()}>
@@ -354,8 +396,23 @@ const GRADE = [10, 12, 18];
 const horaDe = (c: CardMkt) => (c.due ? new Date(c.due - 3 * 3600_000).getUTCHours() : null);
 
 function CardCal({ c }: { c: CardMkt }) {
-  return <a href={c.url} target="_blank" rel="noreferrer" className={`block rounded-md border-l-4 p-2 text-xs hover:opacity-80 ${COR[c.state][1]}`}>
-    <b className="block">{c.hour} {FORMATO[c.formato]} · {COR[c.state][0]}</b><span className="text-slate-700">{c.title}</span></a>;
+  const [, setParams] = useSearchParams();
+  return <button type="button" onClick={() => setParams((p) => { const n = new URLSearchParams(p); n.set("card", c.id); return n; })} className={`block w-full rounded-md border-l-4 p-2 text-left text-xs hover:opacity-80 ${COR[c.state][1]}`}>
+    <b className="block">{c.hour} {FORMATO[c.formato]}{c.tipoStory ? ` ${c.tipoStory.toLowerCase()}` : ""} · {COR[c.state][0]}</b><span className="text-slate-700">{c.title}</span></button>;
+}
+// Card ampliado do Calendário: prévia, ações (aprovar / corrigir / horário) e histórico de correções.
+function CardModal({ id, onClose }: { id: string; onClose: () => void }) {
+  const det = useDetalhe(id);
+  return <div className="fixed inset-0 z-50 overflow-y-auto bg-black/70 p-3 sm:p-6" onClick={onClose}>
+    <div className="mx-auto flex max-w-3xl flex-col gap-3 rounded-2xl bg-white p-3 sm:p-5" onClick={(e) => e.stopPropagation()}>
+      <div className="flex justify-end"><Button variant="ghost" size="sm" onClick={onClose}>Fechar</Button></div>
+      {det.isLoading ? <Loading /> : !det.data ? <Erro e={det.error} /> : <div className="grid gap-4 md:grid-cols-[300px_1fr]">
+        {det.data.formato === "story" ? <div className="flex flex-col gap-2"><div className="mx-auto aspect-[9/16] w-full max-w-[300px] overflow-hidden rounded-2xl bg-slate-100"><MidiaStory grande img={det.data.imagens[0] || null} video={det.data.videos?.[0] || null} titulo={det.data.title} /></div>
+          <p className="whitespace-pre-line text-[13px] leading-snug">{det.data.legenda || "(sem texto no card)"}</p></div> : <Telefone d={det.data} />}
+        <AcoesCard key={det.data.id} d={det.data} onDone={onClose} />
+      </div>}
+    </div>
+  </div>;
 }
 function Vazio({ hora }: { hora: number }) {
   return <div className="rounded-md border-l-4 border-red-600 bg-red-50 p-2 text-xs font-semibold text-red-700">{hora}h · Falta post</div>;
@@ -368,6 +425,8 @@ function Dia({ d, cards, hoje }: { d: string; cards: CardMkt[]; hoje: string }) 
 }
 
 function CalendarioView() {
+  const [params, setParams] = useSearchParams();
+  const aberto = params.get("card");
   const [modo, setModo] = useState<"mes" | "semana" | "dia">("semana");
   const [offset, setOffset] = useState(0);
   const hoje = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
@@ -386,6 +445,7 @@ function CalendarioView() {
   const buracos = days.filter((d) => d >= hoje && (!mesAlvo || d.startsWith(mesAlvo))).reduce((s, d) => s + GRADE.filter((h) => !previstos.some((c) => c.day === d && horaDe(c) === h)).length, 0);
   const label = (d: string) => `${WEEKDAY[new Date(d + "T12:00:00Z").getUTCDay()]} ${d.slice(8)}/${d.slice(5, 7)}`;
   return <div className="flex flex-col gap-3">
+    {aberto && /^[a-z0-9]{6,12}$/i.test(aberto) && <CardModal id={aberto} onClose={() => setParams((p) => { const n = new URLSearchParams(p); n.delete("card"); return n; })} />}
     <div className="flex flex-wrap items-center gap-2">
       <div className="flex rounded-md border border-slate-200 p-0.5">{(["mes", "semana", "dia"] as const).map((m) => <button key={m} onClick={() => { setModo(m); setOffset(0); }} className={`rounded px-3 py-1 text-sm font-semibold ${modo === m ? "bg-blue-700 text-white" : "text-slate-600"}`}>{m === "dia" ? "Dia" : m === "mes" ? "Mês" : "Semana"}</button>)}</div>
       <Button size="sm" variant="outline" onClick={() => setOffset(offset - 1)}>Anterior</Button><Button size="sm" variant="outline" onClick={() => setOffset(0)}>{modo === "dia" ? "Hoje" : modo === "mes" ? "Este mês" : "Esta semana"}</Button><Button size="sm" variant="outline" onClick={() => setOffset(offset + 1)}>Próximo</Button>
@@ -450,7 +510,7 @@ export default function CentralMarketing() {
   const { view = "hoje" } = useParams();
   const sub = { hoje: "O que falta para fechar o dia", stories: "A sequência de stories do dia, antes de sair", aprovar: "Aprove, peça correção ou troque o horário", calendario: "Bata o olho: a semana está toda aprovada?", alertas: "O que precisa de ação agora",
     producao: "Reels da pauta ao publicado", publicacao: "O que o publicador próprio vai mandar para o Instagram", coringas: "Posts perenes pré-aprovados para cobrir buraco na grade",
-    midia: "Fotos e vídeos do Drive com etiqueta e quarentena", radar: "Mercado, concorrentes e mudanças de plataforma", automacoes: "O que roda sozinho e em que modo", formatos: "Como cada formato performou nos últimos 28 dias", caixinhas: "Agenda das caixinhas da semana",
+    midia: "Fotos do Drive por categoria: livres, em quarentena e onde cada uma foi usada", radar: "Mercado, concorrentes e mudanças de plataforma", automacoes: "O que roda sozinho e em que modo", formatos: "Como cada formato performou nos últimos 28 dias", caixinhas: "Agenda das caixinhas da semana",
     metricas: "Instagram nos últimos 28 dias", pago: "Posts que merecem verba (você decide)", rotinas: "A semana padrão e as metas" } as Record<string, string>;
   return <div className="flex flex-col gap-4 p-4 md:p-6">
     <div className="flex flex-wrap items-start justify-between gap-3"><div><h1 className="text-2xl font-bold text-slate-900">Central de Marketing · @kaue.fontana</h1><p className="text-sm text-slate-500">{sub[view] || ""}</p></div><AtualizarBtn /></div>
@@ -600,9 +660,34 @@ function Ligar({ titulo, texto, itens }: { titulo: string; texto: string; itens:
   return <Card><CardHeader className="pb-2"><CardTitle className="flex items-center justify-between text-base">{titulo}<span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600">Falta ligar a fonte</span></CardTitle></CardHeader>
     <CardContent className="flex flex-col gap-2 text-sm"><p className="text-slate-600">{texto}</p><ul className="list-disc pl-5 text-slate-600">{itens.map((i) => <li key={i}>{i}</li>)}</ul></CardContent></Card>;
 }
+type FotoResumo = { codigo: string; categoria: string; descricao: string; orientacao: string; livre: boolean; usos: Array<{ data: string; post: string }> };
+type BancoFotos = { atualizado_em: string; regra: string; categorias: Record<string, { total: number; livres: number; quarentena: number }>; fotos: FotoResumo[]; url: string };
+const CAT_FOTO: Record<string, string> = { KAUE: "Kaue", EQUIPE: "Equipe", ESCRITORIO: "Escritório", BASTIDOR: "Bastidor" };
 function MidiaView() {
-  return <Ligar titulo="Banco de mídia" texto="Mostra as fotos e vídeos da pasta do Drive com etiqueta (pessoa, cenário, uso, era, área livre, autorização) e aplica a quarentena de 3 posts sem repetir foto. Aponta para o Drive, sem copiar arquivos."
-    itens={["Acesso de leitura ao Drive para o painel (a chave Google atual só lê planilhas).", "Definir a pasta oficial de fotos do Kaue e da equipe.", "Planilha de etiquetas (uma linha por foto) para o curador preencher."]} />;
+  const [cat, setCat] = useState("");
+  const [so, setSo] = useState<"" | "livres" | "quarentena">("");
+  const q = useQuery<{ banco: BancoFotos | null }>({ queryKey: ["central-marketing", "fotos"], queryFn: () => apiRequest("/api/central-marketing/fotos", { noCache: true }) as Promise<any>, retry: false, staleTime: 5 * 60_000 });
+  if (q.isLoading) return <Loading />;
+  if (q.isError || !q.data) return <Erro e={q.error} />;
+  const b = q.data.banco;
+  if (!b) return <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-600">O resumo do banco de fotos ainda não foi publicado. Ele é gravado pelo Mac (banco_fotos.py publicar) a cada rodada do botão Atualizar.</p>;
+  const total = b.fotos.length, livres = b.fotos.filter((f) => f.livre).length;
+  const fotos = b.fotos.filter((f) => (!cat || f.categoria === cat) && (!so || (so === "livres") === f.livre));
+  return <div className="flex flex-col gap-4">
+    <div className="grid gap-3 sm:grid-cols-3"><Kpi label="Fotos no banco" value={nf(total)} hint={`atualizado em ${ddmm(b.atualizado_em)}`} /><Kpi label="Livres" value={nf(livres)} /><Kpi label="Em quarentena" value={nf(total - livres)} hint={b.regra} /></div>
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{Object.entries(b.categorias).map(([k, v]) => <button key={k} type="button" onClick={() => setCat(cat === k ? "" : k)} className={`rounded-xl border p-4 text-left ${cat === k ? "border-blue-700 bg-blue-50" : "border-slate-200 bg-white hover:border-blue-300"}`}>
+      <b>{CAT_FOTO[k] || k}</b><p className="mt-1 text-sm text-slate-600">{v.total} fotos · <span className="text-emerald-700">{v.livres} livres</span> · <span className="text-amber-700">{v.quarentena} em quarentena</span></p>
+      {v.livres === 0 && <p className="mt-1 text-xs font-semibold text-red-700">Sem foto livre: use layout tipográfico e peça fotos novas.</p>}</button>)}</div>
+    <div className="flex flex-wrap gap-1">{([["", "Todas"], ["livres", "Livres"], ["quarentena", "Em quarentena"]] as const).map(([k, l]) => <Button key={k} size="sm" variant={so === k ? "default" : "outline"} onClick={() => setSo(k)}>{l}</Button>)}
+      {cat && <Button size="sm" variant="ghost" onClick={() => setCat("")}>Limpar categoria</Button>}</div>
+    <Card><CardContent className="overflow-x-auto p-4"><table className="w-full min-w-[640px] text-sm"><thead><tr className="border-b text-left text-xs text-slate-500"><th className="py-2">Foto</th><th>Categoria</th><th>Situação</th><th>Onde foi usada</th></tr></thead>
+      <tbody>{fotos.map((f) => <tr key={f.codigo} className="border-b border-slate-100 align-top"><td className="py-2"><b className="block">{f.codigo}</b><span className="text-xs text-slate-500">{f.descricao} · {f.orientacao}</span></td>
+        <td>{CAT_FOTO[f.categoria] || f.categoria}</td>
+        <td><span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold ${f.livre ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>{f.livre ? "Livre" : "Quarentena"}</span></td>
+        <td className="text-xs text-slate-600">{f.usos.length ? f.usos.map((u) => <span key={u.data + u.post} className="block">{ddmm(u.data)} · {u.post.replace(/^\d{4}-\d{2}-\d{2} — /, "") || "registro manual"}</span>) : <span className="text-slate-400">Nunca usada</span>}</td></tr>)}</tbody></table>
+      {!fotos.length && <p className="text-sm text-slate-500">Nenhuma foto nesse filtro.</p>}</CardContent></Card>
+    <p className="text-xs text-slate-500">Os arquivos ficam no Drive e não são copiados para o painel; aqui aparecem só código, descrição e uso. O Mac atualiza este resumo a cada rodada do botão Atualizar. <a href={b.url} target="_blank" rel="noreferrer" className="text-blue-700 hover:underline">Ver no ClickUp</a></p>
+  </div>;
 }
 type RadarItem = { id: string; titulo: string; tipo: string; fato: string; fonte: string; acao: string; status: string; url: string };
 function RadarView() {

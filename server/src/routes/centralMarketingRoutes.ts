@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { requireAdmin } from "../middlewares/requireAdmin";
-import { alertas, aprovarCard, candidatosPago, cardDetalhe, coringaLigado, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, resumoIA, etapaVideo, instagramHoje, listCoringas, moverEtapa, planoDoCard, publicadorReal, trocasPendentes, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde, storiesDoDia } from "../services/centralMarketingService";
+import { alertas, aprovarCard, candidatosPago, cardDetalhe, coringaLigado, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, resumoIA, etapaVideo, instagramHoje, listCoringas, moverEtapa, planoDoCard, publicadorReal, trocasPendentes, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde, storiesDoDia, historicoCard, bancoFotos } from "../services/centralMarketingService";
 
 const router = Router();
 router.use(authenticateUser);
@@ -105,6 +105,16 @@ router.get("/producao", async (_req, res) => {
 router.get("/card/:id", async (req, res) => {
   try { res.json(await cardDetalhe(req.params.id)); }
   catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível abrir o card." }); }
+});
+
+router.get("/card/:id/historico", async (req, res) => {
+  try { res.json(await historicoCard(req.params.id)); }
+  catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível ler o histórico." }); }
+});
+
+router.get("/fotos", async (_req, res) => {
+  try { res.json({ banco: await bancoFotos() }); }
+  catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler o banco de fotos." }); }
 });
 
 router.post("/corrigir/:id", async (req, res) => {

@@ -35,10 +35,13 @@ export function tipoStory(name: string): string {
   const n = name.toLowerCase();
   return TIPOS_STORY.find(([re]) => re.test(n))?.[1] || "Story";
 }
+export const ehCaixinha = (c: Card) => c.formato === "story" && (c.tipoStory === "Caixinha" || c.tags.includes("caixinha"));
 export function storiesDoDia(cards: Card[], meta = METAS.stories) {
   const stories = cards.filter((c) => c.formato === "story").sort((a, b) => (a.due || 0) - (b.due || 0));
   const ativos = stories.filter((c) => c.state !== "standby" && c.state !== "fechado");
-  return { meta, stories, previstos: ativos.length, aprovados: ativos.filter((c) => c.state === "aprovado" || c.state === "programado" || c.state === "postado").length, revisao: ativos.filter((c) => c.state === "revisao").length };
+  const caixinhas = stories.filter(ehCaixinha);
+  return { meta, stories, caixinhas: { total: caixinhas.length, revisao: caixinhas.filter((c) => c.state === "revisao").length,
+    aprovadas: caixinhas.filter((c) => ["aprovado", "programado", "postado"].includes(c.state)).length }, previstos: ativos.length, aprovados: ativos.filter((c) => c.state === "aprovado" || c.state === "programado" || c.state === "postado").length, revisao: ativos.filter((c) => c.state === "revisao").length };
 }
 
 export function estadoDe(status: string, tags: string[]): CardState {
@@ -227,7 +230,8 @@ export function candidatosPago(posts: PostMetrica[], now = Date.now()) {
 export const HASHTAGS_BASE = ["#mercadolivre", "#ecommerce", "#marketplace", "#vendasonline"];
 const HASHTAGS_AMPLAS = ["#vendas", "#vendasnainternet", "#empreender", "#negociosonline", "#lojavirtual"];
 export type Checagem = { regra: string; ok: boolean; detalhe: string };
-export type CardDetalhe = Card & { legenda: string; funil: string | null; pilar: string | null; intencao: string | null; slides: string[]; imagens: string[]; videos: string[]; checagens: Checagem[]; descricao: string };
+export type Caixinha = { pergunta: string; resposta: string };
+export type CardDetalhe = Card & { caixinha?: Caixinha | null; legenda: string; funil: string | null; pilar: string | null; intencao: string | null; slides: string[]; imagens: string[]; videos: string[]; checagens: Checagem[]; descricao: string };
 
 export function secao(desc: string, titulo: RegExp, fim: RegExp) {
   const i = desc.search(titulo);
@@ -250,16 +254,63 @@ export function validar(legenda: string): Checagem[] {
   ];
 }
 
+// Caixinha: "Pergunta: ...\n\nResposta:\n...\n\n## Fontes ..." (gerador caixinhas.py v2). O que vem depois de "## Fontes" é interno.
+export function caixinhaDe(desc: string): Caixinha | null {
+  const texto = desc.split(/\n\s*#{1,3}\s*Fontes?\b/i)[0];
+  const pergunta = texto.match(/Pergunta:\s*([^\n]+)/i)?.[1].trim() || "";
+  if (!pergunta) return null;
+  const resposta = secao(texto, /Resposta:\s*/i, /\n\s*(Tema:|Fonte)/i).replace(/^\(s[oó] a pergunta[^)]*\)$/i, "");
+  return { pergunta, resposta };
+}
+export function checarCaixinha(cx: Caixinha, temImagem: boolean): Checagem[] {
+  const n = cx.resposta.split(/\s+/).filter(Boolean).length;
+  return [
+    { regra: "Pergunta curta", ok: cx.pergunta.length <= 120, detalhe: `${cx.pergunta.length} caracteres.` },
+    { regra: "Resposta de 20 a 90 palavras (ou ao vivo)", ok: !n || (n >= 20 && n <= 90), detalhe: n ? `${n} palavras.` : "Só a pergunta: o Kaue responde ao vivo." },
+    { regra: "Sem fonte no texto do story", ok: !/\bSOP\b|fonte:/i.test(`${cx.pergunta}\n${cx.resposta}`), detalhe: "A fonte fica só em \"## Fontes\", nunca no story." },
+    { regra: "Imagem anexada", ok: temImagem, detalhe: temImagem ? "Ok." : "O card está sem o PNG da caixinha." },
+  ];
+}
+
 export function detalhar(t: any): CardDetalhe {
   const c = toCard(t);
   const desc = String(t.markdown_description || t.description || "");
+  const cx = c.formato === "story" && (c.tipoStory === "Caixinha" || c.tags.includes("caixinha")) ? caixinhaDe(desc) : null;
   const legenda = secao(desc, /legenda pronta\s*:?/i, /\n\s*(fontes?:|produzido pela|---)/i);
   const slidesTxt = secao(desc, /\n\s*slides\s*\n/i, /\n\s*legenda pronta/i);
   const imagens = (t.attachments || []).filter((a: any) => /^(png|jpe?g|webp)$/i.test(a.extension || ""))
     .sort((a: any, b: any) => String(a.title).localeCompare(String(b.title), "pt-BR", { numeric: true })).map((a: any) => a.url);
   return { ...c, legenda, descricao: desc.slice(0, 6000), funil: desc.match(/Funil:\s*([^·\n]+)/i)?.[1].trim() || null, pilar: desc.match(/Pilar:\s*([^·\n]+)/i)?.[1].trim() || null,
     intencao: desc.match(/Inten[cç][aã]o:\s*([^\n]+)/i)?.[1].trim() || null, slides: ("\n" + slidesTxt).split(/\n\s*\d+\.\s*/).map((s) => s.trim()).filter(Boolean),
-    imagens, videos: (t.attachments || []).filter((a: any) => /^(mp4|mov)$/i.test(a.extension || "")).map((a: any) => a.url), checagens: validar(legenda) };
+    imagens, videos: (t.attachments || []).filter((a: any) => /^(mp4|mov)$/i.test(a.extension || "")).map((a: any) => a.url), checagens: validar(legenda),
+    ...(cx ? { caixinha: cx, legenda: [cx.pergunta, cx.resposta].filter(Boolean).join("\n\n"), checagens: checarCaixinha(cx, imagens.length > 0) } : {}) };
+}
+
+// ---- Histórico de correções do card (comentários do ClickUp) ----
+// Pedido: "Correção pedida pela Central…" ou comentário do Kaue que não é nosso. Resposta: "Ajuste aplicado…" / "Correção…".
+export const PREFIXOS_NOSSOS = ["Correção", "Ajuste aplicado", "Programado", "Postado", "Publicado", "Calendário reorganizado"];
+export type EventoHistorico = { id: string; data: number; autor: string; tipo: "pedido" | "resposta" | "sistema"; texto: string };
+export function tipoComentario(texto: string): EventoHistorico["tipo"] {
+  const t = texto.trim();
+  if (/^Correção pedida pela Central/i.test(t)) return "pedido";
+  if (/^(Ajuste aplicado|Correção)/i.test(t)) return "resposta";
+  if (PREFIXOS_NOSSOS.some((p) => t.startsWith(p))) return "sistema";
+  return "pedido";
+}
+export function historicoDe(comments: any[]): { eventos: EventoHistorico[]; correcoes: number; pendente: boolean } {
+  const eventos = (comments || []).map((c: any) => {
+    const texto = String(c.comment_text || "").trim();
+    return { id: String(c.id), data: Number(c.date || 0), autor: String(c.user?.username || c.user?.email || ""), tipo: tipoComentario(texto),
+      texto: texto.replace(/^Correção pedida pela Central de Marketing \([^)]*\):\s*/i, "").slice(0, 1500) };
+  }).filter((e) => e.texto).sort((a, b) => a.data - b.data);
+  const pedidos = eventos.filter((e) => e.tipo === "pedido");
+  const ult = [...eventos].reverse().find((e) => e.tipo !== "sistema");
+  return { eventos, correcoes: pedidos.length, pendente: ult?.tipo === "pedido" };
+}
+export async function historicoCard(id: string, fetcher = clickup) {
+  await cardDetalhe(id, fetcher);
+  const r = await fetcher(`/task/${id}/comment`);
+  return historicoDe(r?.comments || []);
 }
 
 export async function cardDetalhe(id: string, fetcher = clickup): Promise<CardDetalhe> {
@@ -528,3 +579,25 @@ export function indicadoresSemanas(dias: DiaInd[]): SemanaInd[] {
 // Segunda-feira da semana do dia (local).
 export function segundaDe(dia: string) { const d = new Date(`${dia}T12:00:00Z`); return localDay(dayStart(dia) + 12 * 3600_000 - ((d.getUTCDay() + 6) % 7) * DAY); }
 export const diasDesde = (de: string, n: number) => Array.from({ length: n }, (_, i) => localDay(dayStart(de) + i * DAY + 12 * 3600_000));
+
+// ---- Banco de fotos: resumo publicado pelo Mac (banco_fotos.py publicar) na tarefa "[Fotos] Banco de fotos" ----
+export type FotoResumo = { codigo: string; categoria: string; descricao: string; orientacao: string; livre: boolean; usos: Array<{ data: string; post: string }> };
+export type BancoFotos = { versao: number; atualizado_em: string; regra: string; categorias: Record<string, { total: number; livres: number; quarentena: number }>; fotos: FotoResumo[] };
+export function lerResumoFotos(desc: string): BancoFotos | null {
+  const m = desc.match(/```json\s*([\s\S]*?)```/);
+  if (!m) return null;
+  try {
+    const b = JSON.parse(m[1]);
+    if (!b || !Array.isArray(b.fotos)) return null;
+    const fotos: FotoResumo[] = b.fotos.map((f: any) => ({ codigo: String(f.codigo || ""), categoria: String(f.categoria || "OUTRA"), descricao: String(f.descricao || ""), orientacao: String(f.orientacao || ""),
+      livre: Boolean(f.livre), usos: (Array.isArray(f.usos) ? f.usos : []).map((u: any) => ({ data: String(u.data || ""), post: String(u.post || "") })) }));
+    return { versao: Number(b.versao || 1), atualizado_em: String(b.atualizado_em || ""), regra: String(b.regra || ""), categorias: b.categorias || {}, fotos };
+  } catch { return null; }
+}
+export async function bancoFotos(fetcher = clickup): Promise<(BancoFotos & { url: string }) | null> {
+  const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=fotos&include_markdown_description=true&include_closed=true`);
+  const t = (r?.tasks || []).find((x: any) => /^\[Fotos\]/.test(String(x.name)));
+  if (!t) return null;
+  const b = lerResumoFotos(String(t.markdown_description || t.description || ""));
+  return b ? { ...b, url: t.url } : null;
+}
