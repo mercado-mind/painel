@@ -137,8 +137,13 @@ export function alertas(cards: Card[], ig: IgHoje, now = Date.now()): Alerta[] {
       ? { nivel: "atencao", texto: `"${c.title}" passou do horário e segue como programado`, detalhe: `Era para ${c.hour || "hoje"}; confirme se saiu no Instagram e marque como postado.`, cardId: c.id, url: c.url }
       : { nivel: "critico", texto: `"${c.title}" passou do horário e não saiu`, detalhe: `Era para ${c.hour || "hoje"}; status no ClickUp: ${c.status}.`, cardId: c.id, url: c.url });
   const hora = new Date(now + TZ_OFFSET).getUTCHours();
-  if (!ig.erro && hora >= 15 && ig.stories < METAS.stories)
-    out.push({ nivel: "atencao", texto: `Stories abaixo da meta: ${ig.stories} de ${METAS.stories}`, detalhe: "Já passou das 15h." });
+  const pendentes = cards.filter((c) => c.day === hoje && c.state === "revisao");
+  if (hora >= 15 && pendentes.length)
+    out.push({ nivel: "critico", texto: `${pendentes.length} aprovação(ões) de hoje ainda parada(s) depois das 15h`, detalhe: "O Gabriel deve cobrar e preparar o coringa." });
+  if (!ig.erro && hora >= 18 && ig.stories < METAS.stories)
+    out.push({ nivel: "critico", texto: `Stories abaixo da meta: ${ig.stories} de ${METAS.stories}`, detalhe: "Já passou das 18h. Mostre a operação: tela, reunião, entrega (sem dado de cliente)." });
+  else if (!ig.erro && hora >= 16 && ig.stories < 5)
+    out.push({ nivel: "atencao", texto: `Poucos stories hoje: ${ig.stories}`, detalhe: "Abaixo de 5 depois das 16h. Sugestão: bastidor da operação, tela de análise, reunião do time." });
   if (ig.limite && ig.limite.usado >= ig.limite.total * 0.8)
     out.push({ nivel: "atencao", texto: `Limite de publicação perto do fim: ${ig.limite.usado} de ${ig.limite.total}`, detalhe: "Limite da Meta nas últimas 24h." });
   if (ig.erro) out.push({ nivel: "atencao", texto: "Não foi possível ler o Instagram agora", detalhe: ig.erro });
@@ -193,7 +198,7 @@ export function porFormato(posts: PostMetrica[]): Formato28[] {
     const ps = posts.filter((p) => p.tipo === tipo), alc = ps.reduce((s, p) => s + p.alcance, 0);
     const media = Math.round(alc / ps.length);
     return { tipo, posts: ps.length, alcanceMedio: media, salvosMil: porMil(ps.reduce((s, p) => s + p.salvos, 0), alc), enviosMil: porMil(ps.reduce((s, p) => s + p.compart, 0), alc),
-      leitura: media > total * 1.15 ? "acima" : media < total * 0.85 ? "abaixo" : "na média" } as Formato28;
+      leitura: media >= total * 1.3 ? "acima" : media < total * 0.7 ? "abaixo" : "na média" } as Formato28;
   }).sort((a, b) => b.alcanceMedio - a.alcanceMedio);
 }
 
@@ -202,3 +207,74 @@ export function candidatosPago(posts: PostMetrica[], now = Date.now()) {
   const alvo = posts.filter((p) => Date.parse(p.data) > now - 14 * DAY && p.alcance >= 100);
   return alvo.map((p) => ({ ...p, forca: Math.round((p.salvosMil + p.enviosMil) * 10) / 10 })).sort((a, b) => b.forca - a.forca).slice(0, 5);
 }
+
+// ---- Aprovação em 1 toque: detalhe do card, validador, correção e troca de horário ----
+export const HASHTAGS_BASE = ["#mercadolivre", "#ecommerce", "#marketplace", "#vendasonline"];
+const HASHTAGS_AMPLAS = ["#vendas", "#vendasnainternet", "#empreender", "#negociosonline", "#lojavirtual"];
+export type Checagem = { regra: string; ok: boolean; detalhe: string };
+export type CardDetalhe = Card & { legenda: string; funil: string | null; pilar: string | null; intencao: string | null; slides: string[]; imagens: string[]; checagens: Checagem[]; descricao: string };
+
+export function secao(desc: string, titulo: RegExp, fim: RegExp) {
+  const i = desc.search(titulo);
+  if (i < 0) return "";
+  const resto = desc.slice(i).replace(titulo, "");
+  const j = resto.search(fim);
+  return (j < 0 ? resto : resto.slice(0, j)).trim();
+}
+
+export function validar(legenda: string): Checagem[] {
+  const tags = (legenda.match(/#[\p{L}\d_]+/gu) || []).map((t) => t.toLowerCase());
+  const fora = tags.filter((t) => !HASHTAGS_BASE.includes(t) && !HASHTAGS_AMPLAS.includes(t));
+  const faltam = HASHTAGS_BASE.filter((t) => !tags.includes(t));
+  return [
+    { regra: "Legenda presente", ok: legenda.length > 40, detalhe: legenda.length > 40 ? "Legenda encontrada no card." : "Não achei a seção \"Legenda pronta\" no card." },
+    { regra: "5 hashtags de alcance (AJ-069)", ok: tags.length === 5 && !fora.length && !faltam.length,
+      detalhe: tags.length !== 5 ? `Tem ${tags.length} hashtags; o padrão é 5.` : fora.length ? `Fora do padrão: ${fora.join(" ")}.` : faltam.length ? `Faltam: ${faltam.join(" ")}.` : "Ok." },
+    { regra: "Sem \"dono\" (AJ-030)", ok: !/\bdon[oa]s?\b/i.test(legenda), detalhe: /\bdon[oa]s?\b/i.test(legenda) ? "A legenda usa \"dono\"; troque por seller ou vendedor." : "Ok." },
+    { regra: "Termina com pergunta ou chamada", ok: /[?]\s*(#|$)|coment[ae]|link na bio|direct/i.test(legenda.replace(/\s*#[\p{L}\d_]+/gu, "").trim().slice(-200)), detalhe: "Confere se o fim da legenda chama a pessoa para agir." },
+  ];
+}
+
+export function detalhar(t: any): CardDetalhe {
+  const c = toCard(t);
+  const desc = String(t.markdown_description || t.description || "");
+  const legenda = secao(desc, /legenda pronta\s*:?/i, /\n\s*(fontes?:|produzido pela|---)/i);
+  const slidesTxt = secao(desc, /\n\s*slides\s*\n/i, /\n\s*legenda pronta/i);
+  const imagens = (t.attachments || []).filter((a: any) => /^(png|jpe?g|webp)$/i.test(a.extension || ""))
+    .sort((a: any, b: any) => String(a.title).localeCompare(String(b.title), "pt-BR", { numeric: true })).map((a: any) => a.url);
+  return { ...c, legenda, descricao: desc.slice(0, 6000), funil: desc.match(/Funil:\s*([^·\n]+)/i)?.[1].trim() || null, pilar: desc.match(/Pilar:\s*([^·\n]+)/i)?.[1].trim() || null,
+    intencao: desc.match(/Inten[cç][aã]o:\s*([^\n]+)/i)?.[1].trim() || null, slides: ("\n" + slidesTxt).split(/\n\s*\d+\.\s*/).map((s) => s.trim()).filter(Boolean),
+    imagens, checagens: validar(legenda) };
+}
+
+export async function cardDetalhe(id: string, fetcher = clickup): Promise<CardDetalhe> {
+  if (!/^[a-z0-9]{6,12}$/i.test(id)) throw new Error("Card inválido.");
+  const t = await fetcher(`/task/${id}?include_markdown_description=true`);
+  if (String(t?.list?.id) !== CENTRAL_LIST_ID) throw new Error("Esse card não é da lista do @kaue.fontana.");
+  return detalhar(t);
+}
+
+export async function pedirCorrecao(id: string, texto: string, quem: string, fetcher = clickup) {
+  const msg = texto.trim();
+  if (msg.length < 3) throw new Error("Escreva o que precisa corrigir.");
+  await cardDetalhe(id, fetcher);
+  await fetcher(`/task/${id}/comment`, { method: "POST", body: JSON.stringify({ comment_text: `Correção pedida pela Central de Marketing (${quem}):\n${msg.slice(0, 2000)}`, notify_all: true }) });
+  await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ status: "revisão" }) });
+  cache.clear();
+}
+
+export async function trocarHorario(id: string, dia: string, hora: number, fetcher = clickup) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dia) || !Number.isInteger(hora) || hora < 6 || hora > 23) throw new Error("Data ou hora inválida.");
+  const d = await cardDetalhe(id, fetcher);
+  const due = dayStart(dia) + hora * 3600_000;
+  const dd = `${dia.slice(8)}/${dia.slice(5, 7)}`;
+  let name = d.name.replace(/\(\d{1,2}h\d{0,2}\)\s*$/, `(${hora}h)`);
+  if (!/\(\d{1,2}h\)\s*$/.test(name)) name = `${name} (${hora}h)`;
+  name = name.replace(/^(@[\w.]+ — )\d{2}\/\d{2}( — )/, `$1${dd}$2`);
+  await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ due_date: due, due_date_time: true, name }) });
+  cache.clear();
+}
+
+// ---- Leitura contra a mediana de 28 dias (replicar / ajustar / parar) ----
+export function mediana(ns: number[]) { const s = [...ns].sort((a, b) => a - b); return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : 0; }
+export function selo(valor: number, med: number): "replicar" | "ajustar" | "parar" { return valor >= med * 1.3 ? "replicar" : valor < med * 0.7 ? "parar" : "ajustar"; }
