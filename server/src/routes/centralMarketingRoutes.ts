@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { requireAdmin } from "../middlewares/requireAdmin";
-import { alertas, aprovarCard, candidatosPago, cardDetalhe, coringaLigado, etapaVideo, instagramHoje, listCoringas, moverEtapa, planoDoCard, publicadorReal, trocasPendentes, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario } from "../services/centralMarketingService";
+import { alertas, aprovarCard, candidatosPago, cardDetalhe, coringaLigado, decidirRadar, listRadar, resumoIA, etapaVideo, instagramHoje, listCoringas, moverEtapa, planoDoCard, publicadorReal, trocasPendentes, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario } from "../services/centralMarketingService";
 
 const router = Router();
 router.use(authenticateUser);
@@ -13,7 +13,7 @@ const isDay = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.tes
 router.get("/hoje", async (_req, res) => {
   try {
     const hoje = localDay(Date.now()), ontem = localDay(Date.now() - 86_400_000);
-    const [cards, proximos, ig, m] = await Promise.all([listCards(hoje, 1), listCards(hoje, 4), instagramHoje(hoje), metricas().catch(() => null)]);
+    const [cards, proximos, ig, m, ia] = await Promise.all([listCards(hoje, 1), listCards(hoje, 4), instagramHoje(hoje), metricas().catch(() => null), resumoIA(hoje).catch(() => null)]);
     const posts = m?.posts || [];
     const med = mediana(posts.map((p) => p.alcance));
     const doOntem = posts.filter((p) => localDay(Date.parse(p.data)) === ontem).sort((a, b) => b.alcance - a.alcance)[0] || null;
@@ -28,7 +28,7 @@ router.get("/hoje", async (_req, res) => {
       aguardando.length ? `Ação: ${aguardando.length} card(s) aguardando sua aprovação nos próximos dias.` : "Fato: nada aguardando sua aprovação.",
       al[0] ? `Alerta: ${al[0].texto}.` : "Fato: nenhum alerta agora.",
     ];
-    res.json({ dia: hoje, metas: METAS, cards, aguardando, instagram: ig, alertas: al, melhorOntem, resumo });
+    res.json({ dia: hoje, metas: METAS, cards, aguardando, instagram: ig, alertas: al, melhorOntem, resumo, resumoIA: ia });
   } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler a Central agora." }); }
 });
 
@@ -117,6 +117,16 @@ router.get("/publicador", async (_req, res) => {
     const ig = await instagramHoje(hoje);
     res.json({ modo: publicadorReal() ? "real" : "simulação", limite: ig.limite, planos });
   } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler o publicador." }); }
+});
+
+router.get("/radar", async (_req, res) => {
+  try { res.json({ itens: await listRadar() }); }
+  catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler o Radar." }); }
+});
+
+router.post("/radar/:id", async (req, res) => {
+  try { await decidirRadar(req.params.id, String(req.body?.decisao || "")); res.json({ ok: true }); }
+  catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível salvar a decisão." }); }
 });
 
 export default router;

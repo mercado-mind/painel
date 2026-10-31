@@ -346,3 +346,34 @@ export async function listCoringas(fetcher = clickup): Promise<Card[]> {
   const r = await fetcher(`/list/${CENTRAL_LIST_ID}/task?tags[]=coringa&include_closed=false`);
   return (r?.tasks || []).map(toCard).filter((c: Card) => c.state !== "postado");
 }
+
+// ---- Lista "Central — Sistema": resumo com IA e Radar (gravados pelas rotinas) ----
+export const SISTEMA_LIST_ID = process.env.CENTRAL_MKT_SISTEMA_LIST || "1400480000009940";
+export type RadarItem = { id: string; titulo: string; tipo: string; fato: string; fonte: string; acao: string; status: string; url: string; criado: number };
+export function linhasResumo(desc: string) {
+  return desc.split("\n").map((l) => l.replace(/^[-*]\s*/, "").trim()).filter((l) => /^(Fato|Hipótese|Hipotese|Recomendação|Recomendacao):/i.test(l));
+}
+export async function resumoIA(dia: string, fetcher = clickup) {
+  const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=resumo&include_markdown_description=true&include_closed=true`);
+  const t = (r?.tasks || []).find((x: any) => String(x.name).includes(dia));
+  return t ? { dia, linhas: linhasResumo(String(t.markdown_description || t.description || "")), url: t.url } : null;
+}
+export function toRadar(t: any): RadarItem {
+  const desc = String(t.markdown_description || t.description || "");
+  const tipos = ["plataforma", "formato", "concorrente", "instagram"];
+  return { id: t.id, titulo: String(t.name).replace(/^\[Radar\]\s*/i, ""), tipo: (t.tags || []).map((g: any) => g.name).find((n: string) => tipos.includes(n)) || "outro",
+    fato: desc.split("\n").find((l) => l.trim() && !/^(Fonte|A[cç][aã]o sugerida):/i.test(l.trim()))?.trim() || "",
+    fonte: desc.match(/Fonte:\s*([^\n]+)/i)?.[1].trim() || "", acao: desc.match(/A[cç][aã]o sugerida:\s*([^\n]+)/i)?.[1].trim() || "",
+    status: t.status?.status || "", url: t.url, criado: Number(t.date_created || 0) };
+}
+export async function listRadar(fetcher = clickup): Promise<RadarItem[]> {
+  const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?include_markdown_description=true&include_closed=true`);
+  return (r?.tasks || []).filter((t: any) => /^\[Radar\]/i.test(t.name)).map(toRadar).sort((a: RadarItem, b: RadarItem) => b.criado - a.criado);
+}
+export async function decidirRadar(id: string, decisao: string, fetcher = clickup) {
+  if (!["pauta", "guardado", "descartado"].includes(decisao)) throw new Error("Decisão inválida.");
+  if (!/^[a-z0-9]{6,12}$/i.test(id)) throw new Error("Item inválido.");
+  const t = await fetcher(`/task/${id}`);
+  if (String(t?.list?.id) !== SISTEMA_LIST_ID || !/^\[Radar\]/i.test(t.name)) throw new Error("Esse item não é do Radar.");
+  await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ status: decisao }) });
+}
