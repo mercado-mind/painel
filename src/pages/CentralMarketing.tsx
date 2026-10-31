@@ -13,7 +13,14 @@ type Ig = { feed: number; reels: number; stories: number; limite: { usado: numbe
 type Alerta = { nivel: "critico" | "atencao"; texto: string; detalhe: string; cardId?: string; url?: string };
 type Hoje = { dia: string; metas: { feed: number; reels: number; stories: number }; cards: CardMkt[]; aguardando: CardMkt[]; instagram: Ig; alertas: Alerta[]; resumo: string[];
   resumoIA: { dia: string; linhas: string[]; url: string } | null;
-  melhorOntem: (Post & { mediana: number; selo: "replicar" | "ajustar" | "parar" }) | null };
+  melhorOntem: (Post & { mediana: number; selo: "replicar" | "ajustar" | "parar" }) | null;
+  esperando?: number; semaforo?: Semaforo[]; proximo?: (CardMkt & { minutos: number; alerta: boolean }) | null; semana?: Array<DiaInd & { cumprido: boolean | null }> };
+type Sinal = "verde" | "amarelo" | "vermelho" | "cinza";
+type Semaforo = { chave: string; label: string; feito: number | null; meta: number; sinal: Sinal };
+type DiaInd = { dia: string; previstos: number; feed: number; reels: number; stories: number | null; caixinha: number | null; cumprido: boolean };
+type SemanaInd = { inicio: string; dias: number; semPost: number; previstos: number; publicados: number; abaixo: { feed: number; reels: number; stories: number | null; caixinha: number }; diasCaixinha: number };
+type Indicadores = { de: string; metas: { feed: number; reels: number; stories: number }; dias: DiaInd[]; semanas: SemanaInd[]; storiesComHistorico: boolean; erroInstagram: string | null };
+const SINAL: Record<Sinal, [string, string]> = { verde: ["bg-emerald-500", "bateu"], amarelo: ["bg-amber-400", "atrasado"], vermelho: ["bg-red-600", "estourou"], cinza: ["bg-slate-300", "no ritmo"] };
 
 const GROUPS: Array<[string, Array<[string, string]>]> = [
   ["Operar", [["hoje", "Hoje"], ["aprovar", "Aprovar"], ["calendario", "Calendário"], ["publicacao", "Publicação"], ["alertas", "Alertas"]]],
@@ -88,6 +95,7 @@ function HojeView() {
   const titulo = faltaFeed + faltaReels + faltaStories === 0 ? "Metas do dia batidas." : `Faltam ${[faltaFeed && `${faltaFeed} feed`, faltaReels && `${faltaReels} reel${faltaReels > 1 ? "s" : ""}`, faltaStories && `${faltaStories} stories`].filter(Boolean).join(", ")} para fechar o dia.`;
   const SELO = { replicar: "bg-emerald-100 text-emerald-800", ajustar: "bg-amber-100 text-amber-800", parar: "bg-red-100 text-red-700" };
   return <div className="flex flex-col gap-4">
+    <DezSegundos h={q.data} />
     <div className="grid gap-5 rounded-xl bg-blue-700 p-5 text-white md:grid-cols-[1.4fr_repeat(3,1fr)] md:items-center">
       <p className="text-2xl font-extrabold leading-tight">{titulo}</p>
       <Meta label="Feed" feito={ig.feed} meta={metas.feed} /><Meta label="Reels" feito={ig.reels} meta={metas.reels} /><Meta label="Stories" feito={ig.stories} meta={metas.stories} />
@@ -121,7 +129,48 @@ function HojeView() {
         </CardContent></Card>
       </div>
     </div>
+    <IndicadoresSemana />
   </div>;
+}
+
+// Leitura em 10 segundos: semáforo das metas, cards esperando, próximo post e a semana.
+function DezSegundos({ h }: { h: Hoje }) {
+  const p = h.proximo, sem = h.semana || [];
+  const quando = (m: number) => m < 60 ? `em ${m} min` : `em ${(m / 60).toFixed(1).replace(".", ",")} h`;
+  return <div className="flex flex-col gap-4">
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl border border-slate-200 bg-white p-4 text-lg font-bold">
+      {(h.semaforo || []).map((x) => <span key={x.chave} className="flex items-center gap-2" title={SINAL[x.sinal][1]}><i className={`h-4 w-4 rounded-full ${SINAL[x.sinal][0]}`} />
+        {x.label} {x.chave === "caixinha" ? (x.feito === null ? "—" : x.feito >= x.meta ? "✓" : "✗") : `${x.feito ?? "—"}/${x.meta}`}</span>)}
+      <span className="ml-auto text-xs font-normal text-slate-500">verde bateu · amarelo atrasado pelo horário · vermelho estourou</span>
+    </div>
+    <div className="grid gap-4 md:grid-cols-[1fr_2fr_1.3fr]">
+      <NavLink to="/marketing/central/aprovar" className={`flex flex-col justify-center rounded-xl p-5 ${h.esperando ? "bg-amber-100 text-amber-900" : "bg-emerald-50 text-emerald-800"}`}>
+        <b className="text-5xl leading-none">{h.esperando ?? h.aguardando.length}</b><span className="mt-1 text-sm font-semibold">{(h.esperando ?? 0) === 1 ? "card esperando você" : "cards esperando você"}</span></NavLink>
+      <div className={`flex items-center gap-4 rounded-xl border p-4 ${p?.alerta ? "border-red-600 bg-red-50" : "border-slate-200 bg-white"}`}>
+        {p ? <>{p.thumb ? <img src={p.thumb} alt="" className="h-20 w-16 rounded-md object-cover" /> : <div className="grid h-20 w-16 place-items-center rounded-md bg-blue-700 text-[10px] text-white">{FORMATO[p.formato]}</div>}
+          <div className="min-w-0"><p className="text-xs font-semibold uppercase text-slate-500">Próximo post · {p.day ? ddmm(p.day) : ""} {p.hour} ({quando(p.minutos)})</p>
+            <a href={p.url} target="_blank" rel="noreferrer" className="block truncate font-semibold hover:text-blue-700">{p.title}</a>
+            <div className="mt-1 flex items-center gap-2"><Pill state={p.state} />{p.alerta && <b className="text-sm text-red-700">Sai em menos de 2 h e não está aprovado</b>}</div></div></>
+          : <p className="text-sm text-slate-500">Nenhum post agendado nos próximos 14 dias.</p>}
+      </div>
+      <div className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-xs font-semibold uppercase text-slate-500">Semana (grade cumprida)</p>
+        <div className="mt-2 flex justify-between">{sem.map((d) => <span key={d.dia} className="flex flex-col items-center gap-1 text-[11px] text-slate-500" title={`${ddmm(d.dia)}: ${d.feed} feed, ${d.reels} reels`}>
+          <i className={`h-5 w-5 rounded-full border-2 ${d.cumprido === null ? "border-slate-200" : d.cumprido ? "border-emerald-600 bg-emerald-500" : "border-slate-400"}`} />{WEEKDAY[new Date(d.dia + "T12:00:00Z").getUTCDay()]}</span>)}</div></div>
+    </div>
+  </div>;
+}
+
+function IndicadoresSemana() {
+  const q = useQuery<Indicadores>({ queryKey: ["central-marketing", "indicadores"], queryFn: () => apiRequest("/api/central-marketing/indicadores", { noCache: true }) as Promise<Indicadores>, retry: false, staleTime: 10 * 60_000 });
+  return <Card><CardHeader className="pb-2"><CardTitle className="flex items-center justify-between text-base">Indicadores da semana <span className="text-xs font-normal text-slate-500">últimas 4 semanas · dias abaixo da meta</span></CardTitle></CardHeader><CardContent>
+    {q.isLoading ? <Loading /> : q.isError || !q.data ? <Erro e={q.error} /> : <>
+      <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-xs text-slate-500"><th className="py-1">Semana</th><th>Sem post</th><th>Feed &lt; {q.data.metas.feed}</th><th>Reels &lt; {q.data.metas.reels}</th><th>Stories &lt; {q.data.metas.stories}</th><th>Caixinha</th><th>Previsto → publicado</th></tr></thead>
+        <tbody>{q.data.semanas.map((w) => <tr key={w.inicio} className="border-t border-slate-100"><td className="py-1.5 font-semibold">{ddmm(w.inicio)} <span className="font-normal text-slate-400">({w.dias}d)</span></td>
+          <td className={w.semPost ? "font-bold text-red-700" : ""}>{w.semPost}</td><td>{w.abaixo.feed}</td><td>{w.abaixo.reels}</td>
+          <td>{w.abaixo.stories === null ? <span className="text-slate-400">sem histórico</span> : w.abaixo.stories}</td><td>{w.diasCaixinha ? `${w.abaixo.caixinha} de ${w.diasCaixinha}` : "—"}</td><td>{w.previstos} → {w.publicados}</td></tr>)}</tbody></table></div>
+      <p className="mt-2 text-xs text-slate-500">Previsto = cards do ClickUp; publicado = feed e reels lidos no Instagram. Stories vêm do histórico do "Resumo do dia"; sem número lá, aparece "sem histórico".{q.data.erroInstagram ? ` Instagram: ${q.data.erroInstagram}` : ""}</p>
+    </>}
+  </CardContent></Card>;
 }
 
 function AlertaItem({ a }: { a: Alerta }) {
@@ -196,22 +245,29 @@ function AcoesCard({ d, onDone }: { d: Detalhe; onDone: () => void }) {
 
 function AprovarView() {
   const [params, setParams] = useSearchParams();
-  const lista = useQuery<{ cards: CardMkt[] }>({ queryKey: ["central-marketing", "aprovar"], queryFn: () => apiRequest("/api/central-marketing/aprovar", { noCache: true }) as Promise<{ cards: CardMkt[] }>, retry: false });
-  const cards = lista.data?.cards || [];
+  const lista = useQuery<{ cards: CardMkt[]; revisao?: CardMkt[]; aprovados?: CardMkt[] }>({ queryKey: ["central-marketing", "aprovar"], queryFn: () => apiRequest("/api/central-marketing/aprovar", { noCache: true }) as Promise<{ cards: CardMkt[] }>, retry: false });
+  const revisao = lista.data?.revisao || (lista.data?.cards || []).filter((c) => c.state === "revisao");
+  const aprovados = lista.data?.aprovados || (lista.data?.cards || []).filter((c) => c.state !== "revisao");
+  const cards = [...revisao, ...aprovados];
   const atual = params.get("card") && cards.some((c) => c.id === params.get("card")) ? params.get("card")! : cards[0]?.id;
   const det = useQuery<Detalhe>({ queryKey: ["central-marketing", "card", atual], queryFn: () => apiRequest(`/api/central-marketing/card/${atual}`, { noCache: true }) as Promise<Detalhe>, enabled: Boolean(atual), retry: false });
   if (lista.isLoading) return <Loading />;
   if (lista.isError) return <Erro e={lista.error} />;
-  if (!cards.length) return <p className="text-slate-500">Nada aguardando sua aprovação e nenhum post agendado para os próximos 7 dias.</p>;
-  const nRev = cards.filter((c) => c.state === "revisao").length;
+  if (!cards.length) return <p className="rounded-xl bg-emerald-50 p-5 text-lg font-semibold text-emerald-800">Nada para aprovar agora, e nenhum post aprovado para os próximos 7 dias.</p>;
+  const nRev = revisao.length;
   const idx = cards.findIndex((c) => c.id === atual);
   const proximo = () => { const n = cards[idx + 1] || cards[idx - 1]; setParams(n ? { card: n.id } : {}); };
   return <div className="grid gap-4 lg:grid-cols-[1fr_1.1fr_260px]">
-    <div className="flex flex-col gap-2"><p className="text-sm font-semibold text-slate-600">Card {idx + 1} de {cards.length}</p>{det.isLoading ? <Loading /> : det.data ? <Telefone key={det.data.id} d={det.data} /> : <Erro e={det.error} />}</div>
+    <div className="flex flex-col gap-2">{!nRev && <p className="rounded-lg bg-emerald-50 p-3 text-sm font-semibold text-emerald-800">Nada para aprovar agora. Abaixo, os já aprovados dos próximos 7 dias.</p>}<p className="text-sm font-semibold text-slate-600">{idx < nRev ? `Para aprovar · ${idx + 1} de ${nRev}` : `Já aprovado · ${idx - nRev + 1} de ${aprovados.length}`}</p>{det.isLoading ? <Loading /> : det.data ? <Telefone key={det.data.id} d={det.data} /> : <Erro e={det.error} />}</div>
     <div>{det.data && <AcoesCard key={det.data.id} d={det.data} onDone={proximo} />}</div>
-    <Card className="h-fit"><CardHeader className="pb-2"><CardTitle className="text-base">Fila</CardTitle><p className="text-xs text-slate-500">{nRev ? `${nRev} aguardando você` : "Nada aguardando você"} · depois, os já aprovados dos próximos 7 dias (dá para pedir correção)</p></CardHeader><CardContent className="flex flex-col gap-1">
-      {cards.map((c, k) => <div key={c.id}>{k === nRev && <p className="mb-1 mt-2 border-t border-slate-100 pt-2 text-[11px] font-semibold text-slate-500">Já aprovados</p>}{(c => <button key={c.id} type="button" onClick={() => setParams({ card: c.id })} className={`w-full rounded-md p-2 text-left text-xs ${c.id === atual ? "bg-blue-50 ring-1 ring-blue-600" : "hover:bg-slate-50"}`}>
-        <b className="block">{c.day ? ddmm(c.day) : ""} {c.hour} · {FORMATO[c.formato]}</b><span className="text-slate-600">{c.title}</span></button>)(c)}</div>)}
+    <Card className="h-fit"><CardContent className="flex flex-col gap-1 p-4">
+      <p className="text-sm font-bold">Para aprovar ({nRev})</p>
+      {nRev ? revisao.map((c: CardMkt) => <button key={c.id} type="button" onClick={() => setParams({ card: c.id })} className={`w-full rounded-md p-2 text-left text-xs ${c.id === atual ? "bg-blue-50 ring-1 ring-blue-600" : "hover:bg-slate-50"}`}>
+        <b className="block">{c.day ? ddmm(c.day) : ""} {c.hour} · {FORMATO[c.formato]}</b><span className="text-slate-600">{c.title}</span></button>) : <p className="rounded-md bg-emerald-50 p-2 text-sm font-semibold text-emerald-800">Nada para aprovar agora. Tudo em dia.</p>}
+      <p className="mt-3 border-t border-slate-100 pt-3 text-sm font-bold">Já aprovados (próximos 7 dias)</p>
+      <p className="text-[11px] text-slate-500">Ainda dá para pedir correção ou trocar o horário.</p>
+      {aprovados.length ? aprovados.map((c: CardMkt) => <button key={c.id} type="button" onClick={() => setParams({ card: c.id })} className={`w-full rounded-md p-2 text-left text-xs ${c.id === atual ? "bg-blue-50 ring-1 ring-blue-600" : "hover:bg-slate-50"}`}>
+        <b className="block">{c.day ? ddmm(c.day) : ""} {c.hour} · {FORMATO[c.formato]}</b><span className="text-slate-600">{c.title}</span></button>) : <p className="text-xs text-slate-500">Nenhum aprovado nos próximos 7 dias.</p>}
     </CardContent></Card>
   </div>;
 }
