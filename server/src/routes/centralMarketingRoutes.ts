@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { requireAdmin } from "../middlewares/requireAdmin";
-import { alertas, aprovarCard, instagramHoje, listCards, localDay, METAS } from "../services/centralMarketingService";
+import { alertas, aprovarCard, candidatosPago, instagramHoje, listCards, localDay, METAS, metricas, porFormato } from "../services/centralMarketingService";
 
 const router = Router();
 router.use(authenticateUser);
@@ -37,6 +37,20 @@ router.get("/aprovar", async (_req, res) => {
 router.post("/aprovar/:id", async (req, res) => {
   try { await aprovarCard(req.params.id); res.json({ ok: true }); }
   catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível aprovar." }); }
+});
+
+router.get("/metricas", async (_req, res) => {
+  try { const m = await metricas(); res.json({ ...m, formatos: porFormato(m.posts), candidatos: candidatosPago(m.posts) }); }
+  catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler as métricas." }); }
+});
+
+router.get("/producao", async (_req, res) => {
+  try {
+    const hoje = localDay(Date.now()), de = localDay(Date.now() - 7 * 86_400_000);
+    const [cards, m] = await Promise.all([listCards(de, 22), metricas()]);
+    const semana = Date.now() - 7 * 86_400_000;
+    res.json({ hoje, cards: cards.filter((c) => c.formato === "reel"), reelsSemana: m.posts.filter((p) => p.tipo === "reel" && Date.parse(p.data) > semana).length, metaSemana: METAS.reels * 7 });
+  } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler a produção." }); }
 });
 
 export default router;

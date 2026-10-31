@@ -144,3 +144,61 @@ export function alertas(cards: Card[], ig: IgHoje, now = Date.now()): Alerta[] {
   if (ig.erro) out.push({ nivel: "atencao", texto: "Não foi possível ler o Instagram agora", detalhe: ig.erro });
   return out.sort((a, b) => (a.nivel === b.nivel ? 0 : a.nivel === "critico" ? -1 : 1));
 }
+
+// ---- Métricas, formatos e orgânico → pago (Instagram, últimos 28 dias) ----
+export type PostMetrica = { id: string; data: string; tipo: "carrossel" | "reel" | "foto"; legenda: string; link: string; thumb: string | null;
+  alcance: number; views: number; salvos: number; compart: number; coment: number; curtidas: number; salvosMil: number; enviosMil: number };
+export type Metricas = { seguidores: number | null; alcanceDia: Array<{ dia: string; alcance: number }>; alcance28: number; posts: PostMetrica[]; erro: string | null };
+
+const tipoDe = (m: any): PostMetrica["tipo"] => m.media_product_type === "REELS" || m.media_type === "VIDEO" ? "reel" : m.media_type === "CAROUSEL_ALBUM" ? "carrossel" : "foto";
+const porMil = (n: number, base: number) => base ? Math.round((n / base) * 10000) / 10 : 0;
+
+let metCache: { until: number; data: Metricas } | null = null;
+export async function metricas(g = graph): Promise<Metricas> {
+  if (metCache && metCache.until > Date.now()) return metCache.data;
+  const out: Metricas = { seguidores: null, alcanceDia: [], alcance28: 0, posts: [], erro: null };
+  if (!igToken() || !igAccount()) { out.erro = "Instagram não configurado no servidor."; return out; }
+  try {
+    const now = Math.floor(Date.now() / 1000), desde = now - 28 * 86400;
+    const [conta, reach, media] = await Promise.all([
+      g(igAccount(), { fields: "followers_count" }),
+      g(`${igAccount()}/insights`, { metric: "reach", period: "day", since: String(desde), until: String(now) }),
+      g(`${igAccount()}/media`, { fields: "id,caption,media_type,media_product_type,timestamp,permalink,thumbnail_url,media_url,like_count,comments_count", since: String(desde), limit: "100" }),
+    ]);
+    out.seguidores = conta.followers_count ?? null;
+    out.alcanceDia = (reach.data?.[0]?.values || []).map((v: any) => ({ dia: localDay(Date.parse(v.end_time) - DAY), alcance: v.value || 0 }));
+    out.alcance28 = out.alcanceDia.reduce((s, d) => s + d.alcance, 0);
+    const lista = (media.data || []).slice(0, 60);
+    for (let i = 0; i < lista.length; i += 6) {
+      const lote = await Promise.all(lista.slice(i, i + 6).map(async (m: any) => {
+        const ins = await g(`${m.id}/insights`, { metric: "reach,saved,shares,views" }).catch(() => ({ data: [] }));
+        const v = Object.fromEntries((ins.data || []).map((x: any) => [x.name, x.values?.[0]?.value || 0]));
+        const alcance = v.reach || 0;
+        return { id: m.id, data: m.timestamp, tipo: tipoDe(m), legenda: String(m.caption || "").split("\n")[0].slice(0, 120), link: m.permalink,
+          thumb: m.thumbnail_url || (m.media_type === "VIDEO" ? null : m.media_url) || null, alcance, views: v.views || 0, salvos: v.saved || 0, compart: v.shares || 0,
+          coment: m.comments_count || 0, curtidas: m.like_count || 0, salvosMil: porMil(v.saved || 0, alcance), enviosMil: porMil(v.shares || 0, alcance) } as PostMetrica;
+      }));
+      out.posts.push(...lote);
+    }
+  } catch (e: any) { out.erro = e.message; }
+  metCache = { until: Date.now() + 30 * 60_000, data: out };
+  return out;
+}
+
+export type Formato28 = { tipo: PostMetrica["tipo"]; posts: number; alcanceMedio: number; salvosMil: number; enviosMil: number; leitura: "acima" | "na média" | "abaixo" };
+export function porFormato(posts: PostMetrica[]): Formato28[] {
+  const total = posts.reduce((s, p) => s + p.alcance, 0) / (posts.length || 1);
+  const tipos = [...new Set(posts.map((p) => p.tipo))];
+  return tipos.map((tipo) => {
+    const ps = posts.filter((p) => p.tipo === tipo), alc = ps.reduce((s, p) => s + p.alcance, 0);
+    const media = Math.round(alc / ps.length);
+    return { tipo, posts: ps.length, alcanceMedio: media, salvosMil: porMil(ps.reduce((s, p) => s + p.salvos, 0), alc), enviosMil: porMil(ps.reduce((s, p) => s + p.compart, 0), alc),
+      leitura: media > total * 1.15 ? "acima" : media < total * 0.85 ? "abaixo" : "na média" } as Formato28;
+  }).sort((a, b) => b.alcanceMedio - a.alcanceMedio);
+}
+
+// Candidatos a impulsionar: últimos 14 dias, alcance mínimo, ordenados por salvos + envios por mil.
+export function candidatosPago(posts: PostMetrica[], now = Date.now()) {
+  const alvo = posts.filter((p) => Date.parse(p.data) > now - 14 * DAY && p.alcance >= 100);
+  return alvo.map((p) => ({ ...p, forca: Math.round((p.salvosMil + p.enviosMil) * 10) / 10 })).sort((a, b) => b.forca - a.forca).slice(0, 5);
+}

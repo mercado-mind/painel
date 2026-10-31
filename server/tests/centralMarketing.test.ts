@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { alertas, aprovarCard, dayStart, estadoDe, formatoDe, listCards, toCard } from "../src/services/centralMarketingService";
+import { alertas, aprovarCard, candidatosPago, dayStart, porFormato, estadoDe, formatoDe, listCards, toCard } from "../src/services/centralMarketingService";
 
 const task = (over: any = {}) => ({ id: "86abc123", name: "@kaue.fontana — 31/10 — Carrossel — Flex: quando vale ativar (16h)", status: { status: "revisão" }, tags: [], due_date: String(dayStart("2026-10-31") + 16 * 3600_000), url: "https://app.clickup.com/t/86abc123", attachments: [], ...over });
 
@@ -42,4 +42,15 @@ test("central: pagina o ClickUp e ordena por horário", async () => {
   const fake = async () => ({ tasks: [task({ id: "86abc200", due_date: String(dayStart("2026-11-02") + 18 * 3600_000) }), task()] });
   const cards = await listCards("2026-10-27", 7, fake as any);
   assert.deepEqual(cards.map((c) => c.id), ["86abc123", "86abc200"]);
+});
+
+test("central: formatos e candidatos a impulsionar", () => {
+  const now = Date.parse("2026-10-31T12:00:00Z");
+  const p = (id: string, tipo: any, alcance: number, salvos: number, dias: number) => ({ id, data: new Date(now - dias * 86400000).toISOString(), tipo, legenda: id, link: "", thumb: null, alcance, views: 0, salvos, compart: 0, coment: 0, curtidas: 0, salvosMil: alcance ? Math.round(salvos / alcance * 10000) / 10 : 0, enviosMil: 0 });
+  const posts = [p("a", "reel", 1000, 20, 2), p("b", "carrossel", 200, 4, 3), p("c", "carrossel", 50, 5, 1), p("d", "reel", 900, 1, 20)];
+  const f = porFormato(posts as any);
+  assert.equal(f[0].tipo, "reel");
+  assert.equal(f[0].leitura, "acima");
+  const c = candidatosPago(posts as any, now);
+  assert.deepEqual(c.map((x) => x.id), ["a", "b"]);
 });

@@ -13,7 +13,18 @@ type Ig = { feed: number; reels: number; stories: number; limite: { usado: numbe
 type Alerta = { nivel: "critico" | "atencao"; texto: string; detalhe: string; cardId?: string; url?: string };
 type Hoje = { dia: string; metas: { feed: number; reels: number; stories: number }; cards: CardMkt[]; instagram: Ig; alertas: Alerta[] };
 
-const TABS = [["hoje", "Hoje"], ["aprovar", "Aprovar"], ["calendario", "Calendário"], ["alertas", "Alertas"]] as const;
+const GROUPS: Array<[string, Array<[string, string]>]> = [
+  ["Operar", [["hoje", "Hoje"], ["aprovar", "Aprovar"], ["calendario", "Calendário"], ["alertas", "Alertas"]]],
+  ["Produzir", [["producao", "Produção de vídeo"], ["formatos", "Formatos"], ["caixinhas", "Caixinhas"]]],
+  ["Aprender", [["metricas", "Métricas"], ["pago", "Orgânico → Pago"]]],
+  ["Ajustes", [["rotinas", "Rotinas e metas"]]],
+];
+type Post = { id: string; data: string; tipo: "carrossel" | "reel" | "foto"; legenda: string; link: string; thumb: string | null; alcance: number; views: number; salvos: number; compart: number; coment: number; curtidas: number; salvosMil: number; enviosMil: number; forca?: number };
+type Formato28 = { tipo: Post["tipo"]; posts: number; alcanceMedio: number; salvosMil: number; enviosMil: number; leitura: "acima" | "na média" | "abaixo" };
+type Metricas = { seguidores: number | null; alcanceDia: Array<{ dia: string; alcance: number }>; alcance28: number; posts: Post[]; formatos: Formato28[]; candidatos: Post[]; erro: string | null };
+const TIPO = { carrossel: "Carrossel", reel: "Reel", foto: "Foto" };
+const nf = (n: number) => new Intl.NumberFormat("pt-BR").format(n);
+const ddmm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
 const STATE: Record<State, [string, string]> = {
   revisao: ["Aguarda você", "bg-amber-100 text-amber-800"], standby: ["Stand-by", "bg-slate-100 text-slate-600"],
   aprovado: ["Aprovado", "bg-blue-100 text-blue-800"], programado: ["Agendado", "bg-blue-100 text-blue-800"],
@@ -141,11 +152,128 @@ function AlertasView() {
 
 export default function CentralMarketing() {
   const { view = "hoje" } = useParams();
-  const sub = { hoje: "O que falta para fechar o dia", aprovar: "Cards em revisão nos próximos 14 dias", calendario: "Cards da lista Gestor fontana por dia", alertas: "O que precisa de ação agora" } as Record<string, string>;
+  const sub = { hoje: "O que falta para fechar o dia", aprovar: "Cards em revisão nos próximos 14 dias", calendario: "Cards da lista Gestor fontana por dia", alertas: "O que precisa de ação agora",
+    producao: "Reels da pauta ao publicado", formatos: "Como cada formato performou nos últimos 28 dias", caixinhas: "Agenda das caixinhas da semana",
+    metricas: "Instagram nos últimos 28 dias", pago: "Posts que merecem verba (você decide)", rotinas: "A semana padrão e as metas" } as Record<string, string>;
   return <div className="flex flex-col gap-4 p-4 md:p-6">
     <div><h1 className="text-2xl font-bold text-slate-900">Central de Marketing · @kaue.fontana</h1><p className="text-sm text-slate-500">{sub[view] || ""}</p></div>
-    <nav className="flex gap-1 overflow-x-auto border-b border-slate-200">{TABS.map(([v, l]) =>
-      <NavLink key={v} to={`/marketing/central/${v}`} className={({ isActive }) => `whitespace-nowrap border-b-2 px-3 py-2 text-sm font-semibold ${isActive ? "border-blue-700 text-blue-700" : "border-transparent text-slate-500 hover:text-slate-900"}`}>{l}</NavLink>)}</nav>
-    {view === "aprovar" ? <AprovarView /> : view === "calendario" ? <CalendarioView /> : view === "alertas" ? <AlertasView /> : <HojeView />}
+    <div className="flex flex-col gap-2 border-b border-slate-200 pb-2">
+      <div className="flex gap-1 overflow-x-auto">{GROUPS.map(([g, tabs]) => {
+        const on = tabs.some(([v]) => v === view);
+        return <NavLink key={g} to={`/marketing/central/${tabs[0][0]}`} className={`whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-semibold ${on ? "bg-blue-700 text-white" : "text-slate-600 hover:bg-slate-100"}`}>{g}</NavLink>;
+      })}</div>
+      <nav className="flex gap-1 overflow-x-auto">{(GROUPS.find(([, t]) => t.some(([v]) => v === view))?.[1] || GROUPS[0][1]).map(([v, l]) =>
+        <NavLink key={v} to={`/marketing/central/${v}`} className={({ isActive }) => `whitespace-nowrap border-b-2 px-3 py-1.5 text-sm font-semibold ${isActive ? "border-blue-700 text-blue-700" : "border-transparent text-slate-500 hover:text-slate-900"}`}>{l}</NavLink>)}</nav>
+    </div>
+    {{ aprovar: <AprovarView />, calendario: <CalendarioView />, alertas: <AlertasView />, producao: <ProducaoView />, formatos: <FormatosView />, caixinhas: <CaixinhasView />, metricas: <MetricasView />, pago: <PagoView />, rotinas: <RotinasView /> }[view] || <HojeView />}
+  </div>;
+}
+
+function useMetricas() {
+  return useQuery<Metricas>({ queryKey: ["central-marketing", "metricas"], queryFn: () => apiRequest("/api/central-marketing/metricas", { noCache: true }) as Promise<Metricas>, staleTime: 600_000, retry: false });
+}
+
+function Kpi({ label, value, hint }: { label: string; value: string; hint?: string }) {
+  return <Card><CardContent className="p-4"><p className="text-xs font-medium text-slate-500">{label}</p><p className="mt-1 text-2xl font-bold text-slate-900">{value}</p>{hint && <p className="text-xs text-slate-500">{hint}</p>}</CardContent></Card>;
+}
+
+function Linha({ pontos }: { pontos: Array<{ dia: string; alcance: number }> }) {
+  if (pontos.length < 2) return <p className="text-sm text-slate-500">Sem dados de alcance.</p>;
+  const W = 640, H = 170, l = 40, b = 22, max = Math.max(...pontos.map((p) => p.alcance)) * 1.1 || 1;
+  const x = (i: number) => l + (i * (W - l - 8)) / (pontos.length - 1), y = (n: number) => 8 + (H - 8 - b) * (1 - n / max);
+  const pts = pontos.map((p, i) => `${x(i)},${y(p.alcance)}`).join(" ");
+  return <svg viewBox={`0 0 ${W} ${H}`} className="w-full">
+    {[0, max / 2].map((n) => <g key={n}><line x1={l} x2={W - 8} y1={y(n)} y2={y(n)} stroke="#e2e8f0" /><text x={l - 6} y={y(n) + 3} textAnchor="end" fontSize="10" fill="#64748b">{nf(Math.round(n))}</text></g>)}
+    <polygon points={`${l},${y(0)} ${pts} ${x(pontos.length - 1)},${y(0)}`} fill="#dbeafe" /><polyline points={pts} fill="none" stroke="#1d4ed8" strokeWidth="2.5" />
+    <text x={l} y={H - 6} fontSize="10" fill="#64748b">{ddmm(pontos[0].dia)}</text><text x={W - 8} y={H - 6} textAnchor="end" fontSize="10" fill="#64748b">{ddmm(pontos[pontos.length - 1].dia)}</text>
+  </svg>;
+}
+
+function MetricasView() {
+  const q = useMetricas();
+  if (q.isLoading) return <Loading />;
+  if (q.isError || !q.data) return <Erro e={q.error} />;
+  const m = q.data, salvos = m.posts.reduce((s, p) => s + p.salvos, 0), alc = m.posts.reduce((s, p) => s + p.alcance, 0);
+  return <div className="flex flex-col gap-4">
+    {m.erro && <p className="text-sm text-amber-700">Instagram: {m.erro}</p>}
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <Kpi label="Seguidores" value={m.seguidores == null ? "—" : nf(m.seguidores)} />
+      <Kpi label="Alcance (28 dias)" value={nf(m.alcance28)} hint="soma do alcance diário da conta" />
+      <Kpi label="Posts no período" value={nf(m.posts.length)} />
+      <Kpi label="Salvamentos por mil de alcance" value={String(alc ? Math.round((salvos / alc) * 10000) / 10 : 0).replace(".", ",")} hint="média dos posts" />
+    </div>
+    <Card><CardHeader className="pb-2"><CardTitle className="text-base">Alcance diário</CardTitle></CardHeader><CardContent><Linha pontos={m.alcanceDia} /></CardContent></Card>
+    <Card><CardHeader className="pb-2"><CardTitle className="text-base">Posts dos últimos 28 dias</CardTitle></CardHeader><CardContent className="overflow-x-auto">
+      <table className="w-full min-w-[720px] text-sm"><thead><tr className="border-b text-left text-xs text-slate-500"><th className="py-2">Data</th><th>Formato</th><th>Post</th><th className="text-right">Alcance</th><th className="text-right">Salvos</th><th className="text-right">Envios</th><th className="text-right">Coment.</th><th className="text-right">Salvos/mil</th></tr></thead>
+        <tbody>{m.posts.map((p) => <tr key={p.id} className="border-b border-slate-100"><td className="py-2">{ddmm(p.data)}</td><td>{TIPO[p.tipo]}</td><td className="max-w-[320px] truncate"><a href={p.link} target="_blank" rel="noreferrer" className="hover:text-blue-700">{p.legenda || "(sem legenda)"}</a></td>
+          <td className="text-right">{nf(p.alcance)}</td><td className="text-right">{nf(p.salvos)}</td><td className="text-right">{nf(p.compart)}</td><td className="text-right">{nf(p.coment)}</td><td className="text-right">{String(p.salvosMil).replace(".", ",")}</td></tr>)}</tbody></table>
+    </CardContent></Card>
+  </div>;
+}
+
+function FormatosView() {
+  const q = useMetricas();
+  if (q.isLoading) return <Loading />;
+  if (q.isError || !q.data) return <Erro e={q.error} />;
+  const cor = { acima: "bg-emerald-100 text-emerald-800", "na média": "bg-slate-100 text-slate-700", abaixo: "bg-red-100 text-red-700" };
+  return <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{q.data.formatos.map((f) => <Card key={f.tipo}><CardContent className="flex flex-col gap-2 p-4">
+    <div className="flex items-center justify-between"><b className="text-lg">{TIPO[f.tipo]}</b><span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${cor[f.leitura]}`}>{f.leitura === "na média" ? "Na média" : f.leitura === "acima" ? "Acima da média" : "Abaixo da média"}</span></div>
+    <p className="text-sm text-slate-500">{f.posts} posts em 28 dias</p>
+    <div className="grid grid-cols-3 gap-2 pt-1 text-center"><div><b className="block text-lg">{nf(f.alcanceMedio)}</b><span className="text-xs text-slate-500">alcance médio</span></div>
+      <div><b className="block text-lg">{String(f.salvosMil).replace(".", ",")}</b><span className="text-xs text-slate-500">salvos/mil</span></div>
+      <div><b className="block text-lg">{String(f.enviosMil).replace(".", ",")}</b><span className="text-xs text-slate-500">envios/mil</span></div></div>
+  </CardContent></Card>)}</div>;
+}
+
+function PagoView() {
+  const q = useMetricas();
+  if (q.isLoading) return <Loading />;
+  if (q.isError || !q.data) return <Erro e={q.error} />;
+  if (!q.data.candidatos.length) return <p className="text-slate-500">Nenhum post dos últimos 14 dias com alcance suficiente para comparar.</p>;
+  return <Card><CardHeader className="pb-2"><CardTitle className="text-base">Candidatos a impulsionar</CardTitle><p className="text-sm text-slate-500">Últimos 14 dias, alcance mínimo de 100, ordenados por salvos + envios por mil de alcance. Nada é gasto sem você decidir no Gerenciador de Anúncios.</p></CardHeader>
+    <CardContent>{q.data.candidatos.map((p, i) => <div key={p.id} className="grid grid-cols-[32px_1fr_auto] items-center gap-3 border-t border-slate-100 py-3 first:border-t-0">
+      <b className="text-blue-700">#{i + 1}</b>
+      <div className="min-w-0"><p className="truncate font-medium">{p.legenda || "(sem legenda)"}</p><p className="text-xs text-slate-500">{TIPO[p.tipo]} · {ddmm(p.data)} · alcance {nf(p.alcance)} · {nf(p.salvos)} salvos · {nf(p.compart)} envios · força {String(p.forca).replace(".", ",")}</p></div>
+      <Button size="sm" variant="outline" asChild><a href={p.link} target="_blank" rel="noreferrer">Ver post</a></Button>
+    </div>)}</CardContent></Card>;
+}
+
+const ETAPAS: Array<[State, string]> = [["revisao", "Aguarda o Kaue"], ["standby", "Stand-by"], ["aprovado", "Aprovado"], ["programado", "Agendado"], ["postado", "Publicado"]];
+function ProducaoView() {
+  const q = useQuery<{ cards: CardMkt[]; reelsSemana: number; metaSemana: number }>({ queryKey: ["central-marketing", "producao"], queryFn: () => apiRequest("/api/central-marketing/producao", { noCache: true }) as Promise<any>, retry: false });
+  if (q.isLoading) return <Loading />;
+  if (q.isError || !q.data) return <Erro e={q.error} />;
+  const { cards, reelsSemana, metaSemana } = q.data;
+  return <div className="flex flex-col gap-4">
+    <div className="grid gap-3 sm:grid-cols-3"><Kpi label="Reels publicados (7 dias)" value={`${reelsSemana} / ${metaSemana}`} hint="meta de 2 por dia" /><Kpi label="Reels na pauta" value={nf(cards.filter((c) => c.state !== "postado").length)} hint="próximos 14 dias" /><Kpi label="Aguardando o Kaue" value={nf(cards.filter((c) => c.state === "revisao").length)} /></div>
+    <div className="overflow-x-auto"><div className="grid min-w-[900px] grid-cols-5 gap-2">{ETAPAS.map(([st, nome]) => {
+      const list = cards.filter((c) => c.state === st);
+      return <div key={st} className="flex flex-col gap-2 rounded-lg border border-slate-200 bg-white p-2"><div className="flex justify-between text-sm font-semibold"><span>{nome}</span><span className="text-slate-500">{list.length}</span></div>
+        {list.map((c) => <a key={c.id} href={c.url} target="_blank" rel="noreferrer" className="rounded-md bg-slate-50 p-2 text-xs hover:bg-slate-100"><b className="block">{c.day ? ddmm(c.day) : ""} {c.hour}</b>{c.title}</a>)}
+        {!list.length && <span className="text-xs text-slate-400">Vazio</span>}</div>;
+    })}</div></div>
+    <p className="text-xs text-slate-500">Reels são os cards da lista Gestor fontana com formato de vídeo (Reel, Cinema em cenas). Gravação e edição ainda não têm etapa própria no ClickUp.</p>
+  </div>;
+}
+
+const CAIXINHAS: Array<[number, string, string]> = [[1, "Segunda", "Caixinha aberta; o Kaue responde ao vivo"], [5, "Sexta", "Caixinha de dúvidas de publicidade"], [6, "Sábado", "Repost das melhores respostas com fundo novo"], [0, "Domingo", "Caixinha automática"]];
+function CaixinhasView() {
+  const q = useHoje();
+  const hoje = new Date(Date.now() - 3 * 3600_000).getUTCDay();
+  return <div className="flex flex-col gap-4">
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{CAIXINHAS.map(([d, nome, txt]) => <Card key={d} className={d === hoje ? "border-blue-700" : ""}><CardContent className="p-4"><div className="flex items-center justify-between"><b>{nome}</b>{d === hoje && <span className="rounded-full bg-blue-100 px-2 py-0.5 text-xs font-semibold text-blue-800">Hoje</span>}</div><p className="mt-1 text-sm text-slate-600">{txt}</p></CardContent></Card>)}</div>
+    {q.data && <p className="text-sm text-slate-600">Stories publicados hoje: <b>{q.data.instagram.stories}</b> de {q.data.metas.stories}. A caixinha precisa ser aberta no app do Instagram, porque a figurinha de pergunta não pode ser colocada pela API da Meta.</p>}
+  </div>;
+}
+
+const SEMANA: Array<[string, string, string]> = [["Segunda", "Diagnóstico de conta", "Caixinha aberta"], ["Terça", "Dia de gravação", "Kaue grava os reels da semana"], ["Quarta", "Erros comuns", "—"], ["Quinta", "Aula da comunidade", "14h aula: banner, chamada, começando, trechos, como foi"], ["Sexta", "Bastidor da operação", "Caixinha de publicidade"], ["Sábado", "Jornada do Herói", "Repost de caixinhas"], ["Domingo", "Leve / comunidade", "Caixinha automática"]];
+function RotinasView() {
+  return <div className="flex flex-col gap-4">
+    <div className="grid gap-3 sm:grid-cols-3"><Kpi label="Feed por dia" value="4" /><Kpi label="Reels por dia" value="2" /><Kpi label="Stories por dia" value="10" hint="com pelo menos um da operação" /></div>
+    <Card><CardHeader className="pb-2"><CardTitle className="text-base">Semana padrão</CardTitle></CardHeader><CardContent className="overflow-x-auto">
+      <table className="w-full min-w-[560px] text-sm"><thead><tr className="border-b text-left text-xs text-slate-500"><th className="py-2">Dia</th><th>Tema</th><th>Extra</th></tr></thead>
+        <tbody>{SEMANA.map(([d, t, e]) => <tr key={d} className="border-b border-slate-100"><td className="py-2 font-semibold">{d}</td><td>{t}</td><td className="text-slate-600">{e}</td></tr>)}</tbody></table>
+    </CardContent></Card>
+    <p className="text-xs text-slate-500">Metas e semana definidas pelo Kaue em 30/10/2026. Para mudar, peça no CÉREBRO; edição pela tela fica para quando houver onde salvar.</p>
   </div>;
 }
