@@ -271,8 +271,8 @@ function AcoesCard({ d, onDone }: { d: Detalhe; onDone: () => void }) {
 // ---- Aba Aprovar: fila de trabalho (Kaue, 31/10) ----
 type FilaId = "aprovar" | "corrigidos" | "aguardando" | "agendados" | "publicados";
 type TipoFila = "feed" | "reels" | "stories" | "caixinhas";
-type ItemFila = CardMkt & { fila: FilaId; tipo: TipoFila; correcoes: number; pendente: boolean; ultimoPedido: string | null; ultimaResposta: string | null; respostaEm: number | null; minutos: number | null; urgencia: "atrasado" | "vermelho" | "amarelo" | "normal" };
-type FilaResp = { itens: ItemFila[]; contagens: Record<FilaId, Record<TipoFila, number>>; geradoEm: number };
+type ItemFila = CardMkt & { fila: FilaId; tipo: TipoFila; correcoes: number; pendente: boolean; ultimoPedido: string | null; ultimaResposta: string | null; respostaEm: number | null; minutos: number | null; urgencia: "atrasado" | "vermelho" | "amarelo" | "normal"; semHistorico?: "" | "desligado" | "carregando" };
+type FilaResp = { itens: ItemFila[]; contagens: Record<FilaId, Record<TipoFila, number>>; geradoEm: number; incompleto?: number };
 const FILAS: Array<[FilaId, string]> = [["aprovar", "Para aprovar"], ["corrigidos", "Corrigidos"], ["aguardando", "Aguardando correção"], ["agendados", "Agendados"], ["publicados", "Publicados"]];
 const TIPOS: Array<[TipoFila, string]> = [["feed", "Feed/Carrossel"], ["reels", "Reels"], ["stories", "Stories"], ["caixinhas", "Caixinhas"]];
 const TIPOS_PADRAO: TipoFila[] = ["feed", "reels", "stories"];
@@ -298,7 +298,7 @@ function ItemLinha({ i, ativo, marcado, onMarcar, onOpen }: { i: ItemFila; ativo
           <span className={`rounded-full px-2 py-0.5 font-semibold ${URG[i.urgencia]}`}>{quandoSai(i)}</span>
           <span className="rounded bg-slate-900 px-1.5 py-0.5 font-semibold text-white">{i.tipo === "caixinhas" ? "Caixinha" : i.formato === "story" ? i.tipoStory || "Story" : FORMATO[i.formato]}</span>
           <Pill state={i.state} />
-          {i.correcoes > 0 && <span className="rounded-full bg-violet-100 px-2 py-0.5 font-semibold text-violet-800">{i.correcoes} {i.correcoes === 1 ? "correção" : "correções"}</span>}
+          {i.semHistorico ? <span className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-500">{i.semHistorico === "carregando" ? "correções: carregando…" : "correções: ?"}</span> : i.correcoes > 0 && <span className="rounded-full bg-violet-100 px-2 py-0.5 font-semibold text-violet-800">{i.correcoes} {i.correcoes === 1 ? "correção" : "correções"}</span>}
           {i.fila === "corrigidos" && <span className="rounded-full bg-emerald-600 px-2 py-0.5 font-semibold text-white">acabou de ser corrigido</span>}
         </div>
         <p className="mt-1 line-clamp-2 text-sm font-semibold leading-tight text-slate-900">{i.title}</p>
@@ -316,7 +316,9 @@ function AprovarView() {
   const tipos = (params.get("tipo")?.split(",").filter((t) => TIPOS.some(([x]) => x === t)) as TipoFila[] | undefined)?.length ? params.get("tipo")!.split(",") as TipoFila[] : TIPOS_PADRAO;
   const atual = params.get("card");
   const [marcados, setMarcados] = useState<string[]>([]);
-  const q = useQuery<FilaResp>({ queryKey: ["central-marketing", "fila"], queryFn: () => apiRequest("/api/central-marketing/fila", { noCache: true }) as Promise<FilaResp>, retry: false, refetchInterval: 120_000 });
+  const cx = tipos.includes("caixinhas");
+  const q = useQuery<FilaResp>({ queryKey: ["central-marketing", "fila", cx], queryFn: () => apiRequest(`/api/central-marketing/fila${cx ? "?tipo=caixinhas" : ""}`, { noCache: true }) as Promise<FilaResp>, retry: false,
+    refetchInterval: (qq) => ((qq.state.data as FilaResp | undefined)?.incompleto ? 8_000 : 120_000) });
   const lista = useMemo(() => (q.data?.itens || []).filter((i) => i.fila === fila && tipos.includes(i.tipo)), [q.data, fila, tipos.join(",")]);
   const ir = (mud: Record<string, string | null>) => setParams((p) => { const n = new URLSearchParams(p); for (const [k, v] of Object.entries(mud)) v === null ? n.delete(k) : n.set(k, v); return n; });
   const lote = useMutation({ mutationFn: (ids: string[]) => apiRequest("/api/central-marketing/aprovar-lote", { method: "POST", body: JSON.stringify({ ids }) }) as Promise<{ ok: string[]; falhas: Array<{ id: string; erro: string }> }>,

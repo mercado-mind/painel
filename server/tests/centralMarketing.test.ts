@@ -247,3 +247,22 @@ test("fila: comentários em lote com cache por versão do card", async () => {
   await resumosCorrecao([toCard(task({ date_updated: "6" }))], f as any);
   assert.equal(chamadas, 3);
 });
+
+test("fila: teto de leituras de comentários e caixinhas só com o chip ligado", async () => {
+  limparCacheComentarios();
+  const now = dayStart("2026-10-31") + 9 * 3600_000;
+  const lidos: string[] = [];
+  const f = async (path: string) => { lidos.push(path.split("/")[2]); return { comments: [] }; };
+  const cards = [10, 30, 20].map((h, k) => toCard(task({ id: `86lim00${k}`, due_date: String(dayStart("2026-11-01") + h * 3600_000) })));
+  const r = await resumosCorrecao(cards, f as any, 4, 2);
+  assert.deepEqual([...r.keys()].sort(), ["86lim000", "86lim002"]);
+  const { itens } = montarFila(cards, r, now);
+  assert.equal(itens.find((i) => i.id === "86lim001")?.semHistorico, "carregando");
+  await resumosCorrecao(cards, f as any, 4, 2);
+  assert.deepEqual(lidos, ["86lim000", "86lim002", "86lim001"]);
+  const cx = toCard(task({ id: "86cx0009", name: "@kaue.fontana — 02/11 — Story caixinha — P (20h)" }));
+  const sem = montarFila([cx], new Map(), now, false);
+  assert.equal(sem.itens[0].semHistorico, "desligado");
+  assert.equal(sem.contagens.aprovar.feed, 0);
+  assert.equal(montarFila([cx], new Map(), now, true).itens[0].semHistorico, "carregando");
+});

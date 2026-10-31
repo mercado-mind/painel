@@ -65,8 +65,8 @@ router.get("/aprovar", async (_req, res) => {
 });
 
 // Fila de trabalho da aba Aprovar: classificação + contagem de correções por card, em lote e com cache curto.
-router.get("/fila", async (_req, res) => {
-  try { res.json(await filaAprovacao()); }
+router.get("/fila", async (req, res) => {
+  try { res.json(await filaAprovacao(undefined, Date.now(), String(req.query.tipo || "").split(",").includes("caixinhas"))); }
   catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler a fila." }); }
 });
 

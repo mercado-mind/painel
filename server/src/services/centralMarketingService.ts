@@ -318,7 +318,7 @@ export type Fila = "aprovar" | "corrigidos" | "aguardando" | "agendados" | "publ
 export type TipoFila = "feed" | "reels" | "stories" | "caixinhas";
 export type ResumoCorrecao = { correcoes: number; pendente: boolean; ultimoPedido: string | null; ultimaResposta: string | null; respostaEm: number | null; pedidoEm: number | null };
 export type Urgencia = "atrasado" | "vermelho" | "amarelo" | "normal";
-export type ItemFila = Card & ResumoCorrecao & { fila: Fila; tipo: TipoFila; minutos: number | null; urgencia: Urgencia };
+export type ItemFila = Card & ResumoCorrecao & { fila: Fila; tipo: TipoFila; minutos: number | null; urgencia: Urgencia; semHistorico: "" | "desligado" | "carregando" };
 export const FILAS: Fila[] = ["aprovar", "corrigidos", "aguardando", "agendados", "publicados"];
 export const TIPOS_FILA: TipoFila[] = ["feed", "reels", "stories", "caixinhas"];
 
@@ -353,14 +353,17 @@ export function ordenarFila(itens: ItemFila[]): ItemFila[] {
   const vence = (i: ItemFila) => i.due ?? Number.MAX_SAFE_INTEGER;
   return [...itens].sort((a, b) => a.fila === "publicados" && b.fila === "publicados" ? (b.due || 0) - (a.due || 0) : vence(a) - vence(b) || a.title.localeCompare(b.title));
 }
-export function montarFila(cards: Card[], resumos: Map<string, ResumoCorrecao>, now = Date.now()) {
+export function montarFila(cards: Card[], resumos: Map<string, ResumoCorrecao>, now = Date.now(), caixinhasLigadas = true) {
   const itens: ItemFila[] = [];
   for (const c of cards) {
     const r = resumos.get(c.id);
     const fila = classificar(c, r, now);
     if (!fila) continue;
     const u = fila === "publicados" ? { minutos: null, urgencia: "normal" as Urgencia } : urgenciaDe(c.due, now);
-    itens.push({ ...c, correcoes: 0, pendente: false, ultimoPedido: null, ultimaResposta: null, respostaEm: null, pedidoEm: null, ...(r || {}), fila, tipo: tipoFila(c), ...u });
+    const tipo = tipoFila(c);
+    const precisa = c.state === "revisao" || fila === "agendados";
+    const semHistorico = r || !precisa ? "" : tipo === "caixinhas" && !caixinhasLigadas ? "desligado" : "carregando";
+    itens.push({ ...c, correcoes: 0, pendente: false, ultimoPedido: null, ultimaResposta: null, respostaEm: null, pedidoEm: null, ...(r || {}), fila, tipo, ...u, semHistorico });
   }
   const contagens = Object.fromEntries(FILAS.map((f) => [f, Object.fromEntries(TIPOS_FILA.map((t) => [t, itens.filter((i) => i.fila === f && i.tipo === t).length]))])) as Record<Fila, Record<TipoFila, number>>;
   return { itens: ordenarFila(itens), contagens };
@@ -368,13 +371,16 @@ export function montarFila(cards: Card[], resumos: Map<string, ResumoCorrecao>, 
 // Comentários por card em lote, com cache por versão do card (date_updated) e poucas chamadas simultâneas (limite do ClickUp).
 const cacheComentarios = new Map<string, { updated: number; until: number; r: ResumoCorrecao }>();
 export function limparCacheComentarios() { cacheComentarios.clear(); }
-export async function resumosCorrecao(cards: Card[], fetcher = clickup, paralelo = 4): Promise<Map<string, ResumoCorrecao>> {
+export async function resumosCorrecao(cards: Card[], fetcher = clickup, paralelo = 4, limite = Infinity): Promise<Map<string, ResumoCorrecao>> {
   const out = new Map<string, ResumoCorrecao>();
   const falta: Card[] = [];
   for (const c of cards) {
     const hit = cacheComentarios.get(c.id);
     if (hit && hit.updated === (c.updated || 0) && hit.until > Date.now()) out.set(c.id, hit.r); else falta.push(c);
   }
+  // Teto de leituras por carregamento: primeiro os que vencem antes; o resto completa na próxima chamada (cache).
+  falta.sort((a, b) => (a.due ?? Number.MAX_SAFE_INTEGER) - (b.due ?? Number.MAX_SAFE_INTEGER));
+  falta.splice(limite);
   let i = 0;
   await Promise.all(Array.from({ length: Math.min(paralelo, falta.length) }, async () => {
     while (i < falta.length) {
@@ -388,13 +394,21 @@ export async function resumosCorrecao(cards: Card[], fetcher = clickup, paralelo
   }));
   return out;
 }
-let cacheFila: { until: number; v: ReturnType<typeof montarFila> & { geradoEm: number } } | null = null;
-export async function filaAprovacao(fetcher = clickup, now = Date.now()) {
-  if (cacheFila && cacheFila.until > Date.now()) return cacheFila.v;
+export const LIMITE_COMENTARIOS = 40;
+type FilaCache = ReturnType<typeof montarFila> & { geradoEm: number; incompleto: number };
+let cacheFila: Map<string, { until: number; v: FilaCache }> | null = null;
+// Caixinhas (são ~70) só têm comentários lidos quando o chip Caixinhas está ligado; sem ele elas ficam com "?".
+export async function filaAprovacao(fetcher = clickup, now = Date.now(), caixinhas = false, limite = LIMITE_COMENTARIOS) {
+  const chave = caixinhas ? "cx" : "sem";
+  const hit = cacheFila?.get(chave);
+  if (hit && hit.until > Date.now()) return hit.v;
   const cards = await listCards(localDay(now - 7 * DAY), 22, fetcher);
-  const precisam = cards.filter((c) => c.state === "revisao" || ((c.state === "aprovado" || c.state === "programado") && (c.due || 0) > now));
-  const v = { ...montarFila(cards, await resumosCorrecao(precisam, fetcher), now), geradoEm: now };
-  cacheFila = { until: Date.now() + 45_000, v };
+  const precisam = cards.filter((c) => (c.state === "revisao" || ((c.state === "aprovado" || c.state === "programado") && (c.due || 0) > now)) && (caixinhas || !ehCaixinha(c)));
+  const base = montarFila(cards, await resumosCorrecao(precisam, fetcher, 4, limite), now, caixinhas);
+  const incompleto = base.itens.filter((i) => i.semHistorico === "carregando").length;
+  const v = { ...base, geradoEm: now, incompleto };
+  if (!cacheFila) cacheFila = new Map();
+  cacheFila.set(chave, { until: Date.now() + (incompleto ? 5_000 : 45_000), v });
   return v;
 }
 export function limparCacheFila() { cacheFila = null; }
