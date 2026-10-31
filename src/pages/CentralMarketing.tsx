@@ -12,6 +12,7 @@ type CardMkt = { id: string; name: string; title: string; status: string; state:
 type Ig = { feed: number; reels: number; stories: number; limite: { usado: number; total: number } | null; erro: string | null };
 type Alerta = { nivel: "critico" | "atencao"; texto: string; detalhe: string; cardId?: string; url?: string };
 type Hoje = { dia: string; metas: { feed: number; reels: number; stories: number }; cards: CardMkt[]; aguardando: CardMkt[]; instagram: Ig; alertas: Alerta[]; resumo: string[];
+  resumoIA: { dia: string; linhas: string[]; url: string } | null;
   melhorOntem: (Post & { mediana: number; selo: "replicar" | "ajustar" | "parar" }) | null };
 
 const GROUPS: Array<[string, Array<[string, string]>]> = [
@@ -81,7 +82,8 @@ function HojeView() {
   const q = useHoje();
   if (q.isLoading) return <Loading />;
   if (q.isError || !q.data) return <Erro e={q.error} />;
-  const { cards, instagram: ig, metas, alertas, aguardando, melhorOntem, resumo } = q.data;
+  const { cards, instagram: ig, metas, alertas, aguardando, melhorOntem, resumoIA } = q.data;
+  const resumo = resumoIA?.linhas.length ? resumoIA.linhas : q.data.resumo;
   const faltaFeed = Math.max(0, metas.feed - ig.feed), faltaReels = Math.max(0, metas.reels - ig.reels), faltaStories = Math.max(0, metas.stories - ig.stories);
   const titulo = faltaFeed + faltaReels + faltaStories === 0 ? "Metas do dia batidas." : `Faltam ${[faltaFeed && `${faltaFeed} feed`, faltaReels && `${faltaReels} reel${faltaReels > 1 ? "s" : ""}`, faltaStories && `${faltaStories} stories`].filter(Boolean).join(", ")} para fechar o dia.`;
   const SELO = { replicar: "bg-emerald-100 text-emerald-800", ajustar: "bg-amber-100 text-amber-800", parar: "bg-red-100 text-red-700" };
@@ -105,8 +107,8 @@ function HojeView() {
         </CardContent></Card>
       </div>
       <div className="flex flex-col gap-4">
-        <Card><CardHeader className="pb-2"><CardTitle className="text-base">Resumo do dia</CardTitle></CardHeader><CardContent className="flex flex-col gap-1.5 text-sm">
-          {resumo.map((r, i) => { const [tag, ...rest] = r.split(": "); return <p key={i}><b className={tag === "Alerta" ? "text-red-700" : tag === "Ação" ? "text-blue-700" : "text-slate-500"}>{tag}</b> {rest.join(": ")}</p>; })}
+        <Card><CardHeader className="pb-2"><CardTitle className="flex items-center justify-between text-base">Resumo do dia <span className="text-xs font-normal text-slate-500">{resumoIA?.linhas.length ? "IA · 08h" : "números de agora"}</span></CardTitle></CardHeader><CardContent className="flex flex-col gap-1.5 text-sm">
+          {resumo.map((r, i) => { const [tag, ...rest] = r.split(": "); return <p key={i}><b className={tag === "Alerta" ? "text-red-700" : /^(Ação|Recomendação)$/.test(tag) ? "text-blue-700" : /^Hip/.test(tag) ? "text-amber-700" : "text-slate-500"}>{tag}</b> {rest.join(": ")}</p>; })}
         </CardContent></Card>
         <Card><CardHeader className="pb-2"><CardTitle className="text-base">Alertas</CardTitle></CardHeader><CardContent className="flex flex-col gap-2">
           {alertas.length ? alertas.slice(0, 5).map((a, i) => <AlertaItem key={i} a={a} />) : <p className="text-sm text-slate-500">Nada pedindo ação agora.</p>}
@@ -399,18 +401,40 @@ function MidiaView() {
   return <Ligar titulo="Banco de mídia" texto="Mostra as fotos e vídeos da pasta do Drive com etiqueta (pessoa, cenário, uso, era, área livre, autorização) e aplica a quarentena de 3 posts sem repetir foto. Aponta para o Drive, sem copiar arquivos."
     itens={["Acesso de leitura ao Drive para o painel (a chave Google atual só lê planilhas).", "Definir a pasta oficial de fotos do Kaue e da equipe.", "Planilha de etiquetas (uma linha por foto) para o curador preencher."]} />;
 }
+type RadarItem = { id: string; titulo: string; tipo: string; fato: string; fonte: string; acao: string; status: string; url: string };
 function RadarView() {
-  return <Ligar titulo="Radar" texto="Oportunidades da varredura de segunda do Vigia de Mercado, cada uma com Virar pauta, Guardar ou Descartar com motivo."
-    itens={["A varredura de segunda passa a criar um card por oportunidade numa lista \"Radar\" do ClickUp.", "O painel lê essa lista e os botões mudam o status do card.", "Virar pauta cria o card na lista Gestor fontana em revisão."]} />;
+  const qc = useQueryClient();
+  const [ver, setVer] = useState("aberto");
+  const q = useQuery<{ itens: RadarItem[] }>({ queryKey: ["central-marketing", "radar"], queryFn: () => apiRequest("/api/central-marketing/radar", { noCache: true }) as Promise<any>, retry: false });
+  const decidir = useMutation({ mutationFn: ({ id, decisao }: { id: string; decisao: string }) => apiRequest(`/api/central-marketing/radar/${id}`, { method: "POST", body: JSON.stringify({ decisao }) }),
+    onSuccess: (_d, v) => { toast.success(v.decisao === "pauta" ? "Virou pauta" : v.decisao === "guardado" ? "Guardado" : "Descartado"); qc.invalidateQueries({ queryKey: ["central-marketing", "radar"] }); }, onError: (e: Error) => toast.error(e.message) });
+  if (q.isLoading) return <Loading />;
+  if (q.isError || !q.data) return <Erro e={q.error} />;
+  const itens = q.data.itens.filter((i) => i.status === ver);
+  const TIPO_R: Record<string, string> = { plataforma: "Mudança de plataforma", formato: "Formato em alta", concorrente: "Concorrente", instagram: "Instagram", outro: "Outro" };
+  return <div className="flex flex-col gap-3">
+    <div className="flex gap-1">{[["aberto", "Novas"], ["pauta", "Viraram pauta"], ["guardado", "Guardadas"], ["descartado", "Descartadas"]].map(([k, l]) =>
+      <Button key={k} size="sm" variant={ver === k ? "default" : "outline"} onClick={() => setVer(k)}>{l} ({q.data!.itens.filter((i) => i.status === k).length})</Button>)}</div>
+    {!itens.length && <p className="text-sm text-slate-500">Nada aqui. A varredura do Vigia roda toda segunda.</p>}
+    <div className="grid gap-3 md:grid-cols-2">{itens.map((i) => <Card key={i.id}><CardContent className="flex flex-col gap-2 p-4">
+      <span className="w-fit rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-semibold text-blue-800">{TIPO_R[i.tipo] || i.tipo}</span>
+      <b>{i.titulo}</b>{i.fato && <p className="text-sm text-slate-600">{i.fato}</p>}
+      {i.acao && <p className="text-sm"><span className="text-slate-500">Ação sugerida:</span> {i.acao}</p>}
+      {i.fonte && <p className="truncate text-xs text-slate-500">Fonte: {i.fonte}</p>}
+      {ver === "aberto" && <div className="flex gap-2 pt-1"><Button size="sm" onClick={() => decidir.mutate({ id: i.id, decisao: "pauta" })}>Virar pauta</Button><Button size="sm" variant="outline" onClick={() => decidir.mutate({ id: i.id, decisao: "guardado" })}>Guardar</Button><Button size="sm" variant="ghost" onClick={() => decidir.mutate({ id: i.id, decisao: "descartado" })}>Descartar</Button></div>}
+    </CardContent></Card>)}</div>
+  </div>;
 }
+
 function AutomacoesView() {
   const q = useQuery<{ ligado: boolean }>({ queryKey: ["central-marketing", "coringas"], queryFn: () => apiRequest("/api/central-marketing/coringas", { noCache: true }) as Promise<any>, retry: false });
   const p = useQuery<{ modo: string }>({ queryKey: ["central-marketing", "publicador"], queryFn: () => apiRequest("/api/central-marketing/publicador", { noCache: true }) as Promise<any>, retry: false });
   const linhas: Array<[string, string, string]> = [
     ["Publicador próprio", p.data?.modo === "real" ? "Publicando" : "Simulação", "Troca o Metricool. Só vira real com sua aprovação e depois de desligar o Metricool, para não sair post duplicado."],
     ["Troca pelo coringa", q.data?.ligado ? "Ligada" : "Desligada", "A 30 min do horário, card não aprovado é trocado por um coringa pré-aprovado, e você é avisado."],
-    ["Resumo do dia com IA (08h)", "A ligar", "Hoje o resumo do Hoje é montado com os números. A versão com IA sai da rotina das 08h e grava o texto no ClickUp para o painel ler."],
-    ["Alertas no celular (Pushover)", "A ligar", "Os 5 alertas do plano, pelo formatador padrão."],
+    ["Resumo do dia com IA (08h)", "Ligado", "A rotina central-resumo-diario escreve o resumo às 08h na lista Central — Sistema; o Hoje mostra esse texto (sem ele, usa os números)."],
+    ["Radar (segunda)", "Ligado", "A rotina de segunda grava as oportunidades do Vigia na lista Central — Sistema; o Radar mostra e você decide."],
+    ["Alertas no celular (Pushover)", "Testado, a agendar", "Os 5 alertas do plano, pelo formatador padrão, de hora em hora das 9h às 21h."],
   ];
   return <Card><CardContent className="overflow-x-auto p-4"><table className="w-full min-w-[620px] text-sm"><thead><tr className="border-b text-left text-xs text-slate-500"><th className="py-2">Automação</th><th>Estado</th><th>O que faz</th></tr></thead>
     <tbody>{linhas.map(([n, e, t]) => <tr key={n} className="border-b border-slate-100 align-top"><td className="py-2 font-semibold">{n}</td><td className="whitespace-nowrap pr-3">{e}</td><td className="text-slate-600">{t}</td></tr>)}</tbody></table></CardContent></Card>;
