@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { requireAdmin } from "../middlewares/requireAdmin";
-import { alertas, aprovarCard, candidatosPago, cardDetalhe, coringaLigado, decidirRadar, listRadar, resumoIA, etapaVideo, instagramHoje, listCoringas, moverEtapa, planoDoCard, publicadorReal, trocasPendentes, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario } from "../services/centralMarketingService";
+import { alertas, aprovarCard, candidatosPago, cardDetalhe, coringaLigado, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, resumoIA, etapaVideo, instagramHoje, listCoringas, moverEtapa, planoDoCard, publicadorReal, trocasPendentes, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario } from "../services/centralMarketingService";
 
 const router = Router();
 router.use(authenticateUser);
@@ -127,6 +127,24 @@ router.get("/radar", async (_req, res) => {
 router.post("/radar/:id", async (req, res) => {
   try { await decidirRadar(req.params.id, String(req.body?.decisao || "")); res.json({ ok: true }); }
   catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível salvar a decisão." }); }
+});
+
+const ultimoPedido = new Map<string, number>();
+router.get("/rodada", async (_req, res) => {
+  try { res.json({ rodada: await ultimaRodada() }); }
+  catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler a rodada." }); }
+});
+
+router.post("/rodada", async (req, res) => {
+  try {
+    const user = (req as AuthenticatedRequest).user as any;
+    const quem = user?.email || "admin";
+    if (Date.now() - (ultimoPedido.get(quem) || 0) < 60_000) return res.status(429).json({ error: "Aguarde um minuto entre um clique e outro." });
+    ultimoPedido.set(quem, Date.now());
+    const horarios = await definirHorarios();
+    const r = await pedirRodada(quem);
+    res.json({ horarios, ...r });
+  } catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível pedir a rodada." }); }
 });
 
 export default router;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { etapaVideo, planejarPublicacao, trocasPendentes, alertas, aprovarCard, candidatosPago, dayStart, detalhar, mediana, porFormato, selo, trocarHorario, validar, estadoDe, formatoDe, listCards, toCard } from "../src/services/centralMarketingService";
+import { etapaVideo, pedirRodada, proximoHorario, planejarPublicacao, trocasPendentes, alertas, aprovarCard, candidatosPago, dayStart, detalhar, mediana, porFormato, selo, trocarHorario, validar, estadoDe, formatoDe, listCards, toCard } from "../src/services/centralMarketingService";
 
 const task = (over: any = {}) => ({ id: "86abc123", name: "@kaue.fontana — 31/10 — Carrossel — Flex: quando vale ativar (16h)", status: { status: "revisão" }, tags: [], due_date: String(dayStart("2026-10-31") + 16 * 3600_000), url: "https://app.clickup.com/t/86abc123", attachments: [], ...over });
 
@@ -95,4 +95,25 @@ test("central: etapas de vídeo, coringa e plano do publicador", () => {
   assert.equal(p.tipo, "CAROUSEL");
   assert.equal(p.modo, "simulação");
   assert.ok(p.problemas.some((x) => x.includes("não aceita")));
+});
+
+test("central: horário dos aprovados segue a grade e pula ocupados", () => {
+  const c = toCard(task({ status: { status: "aprovado" }, due_date: null }));
+  const h = proximoHorario(c, new Set(["2026-11-01:10"]), "2026-10-31");
+  assert.deepEqual(h, { dia: "2026-11-02", hora: 10 });
+  assert.equal(proximoHorario(toCard(task({ name: "@kaue.fontana — 31/10 — Story — x" })), new Set(), "2026-10-31"), null);
+});
+
+test("central: rodada não duplica pedido em curso e respeita 10 min", async () => {
+  const now = Date.parse("2026-10-31T15:00:00Z");
+  const em = { id: "r1", name: "[Rodada] 31/10 11:55", tags: [{ name: "rodada" }, { name: "rodada-andamento" }], date_created: String(now - 5 * 60_000) };
+  const r = await pedirRodada("x", (async () => ({ tasks: [em] })) as any, now);
+  assert.equal(r.nova, false);
+  const pronta = { ...em, tags: [{ name: "rodada" }, { name: "rodada-pronta" }] };
+  await assert.rejects(pedirRodada("x", (async () => ({ tasks: [pronta] })) as any, now));
+  const posts: any[] = [];
+  const r2 = await pedirRodada("x", (async (p: string, i: any = {}) => { if (i.method === "POST") { posts.push(JSON.parse(i.body)); return { id: "r2" }; } return { tasks: [{ ...pronta, date_created: String(now - 3600_000) }] }; }) as any, now);
+  assert.equal(r2.nova, true);
+  assert.deepEqual(posts[0].tags, ["rodada", "rodada-pedido"]);
+  assert.equal(r2.rodada.nome, "[Rodada] 31/10 12:00");
 });

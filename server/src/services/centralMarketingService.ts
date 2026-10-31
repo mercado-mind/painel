@@ -377,3 +377,55 @@ export async function decidirRadar(id: string, decisao: string, fetcher = clicku
   if (String(t?.list?.id) !== SISTEMA_LIST_ID || !/^\[Radar\]/i.test(t.name)) throw new Error("Esse item não é do Radar.");
   await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ status: decisao }) });
 }
+
+// ---- Botão "Atualizar": horário dos aprovados (regra fixa) + pedido de rodada ao vigia do Mac ----
+// Horários da grade (Kaue, 31/10): 10h carrossel educativo, 12h formato curto, 18h provocação/história.
+export const HORA_POR_FORMATO: Record<Formato, number | null> = { carrossel: 10, estatico: 12, reel: 18, story: null };
+export function proximoHorario(c: Card, ocupados: Set<string>, hoje: string): { dia: string; hora: number } | null {
+  const hora = HORA_POR_FORMATO[c.formato];
+  if (hora === null) return null;
+  for (let i = 1; i <= 14; i++) {
+    const dia = localDay(dayStart(hoje) + i * DAY + 12 * 3600_000);
+    if (!ocupados.has(`${dia}:${hora}`)) return { dia, hora };
+  }
+  return null;
+}
+export async function definirHorarios(fetcher = clickup, now = Date.now()) {
+  const r = await fetcher(`/list/${CENTRAL_LIST_ID}/task?statuses[]=aprovado&include_closed=false`);
+  const semData = (r?.tasks || []).filter((t: any) => !t.due_date).map(toCard);
+  const hoje = localDay(now);
+  const ocupados = new Set((await listCards(hoje, 15, fetcher)).filter((c) => c.state !== "standby" && c.state !== "fechado" && c.due)
+    .map((c) => `${c.day}:${new Date(c.due! + TZ_OFFSET).getUTCHours()}`));
+  const feitos: Array<{ id: string; titulo: string; dia: string; hora: number }> = [];
+  for (const c of semData) {
+    const h = proximoHorario(c, ocupados, hoje);
+    if (!h) continue;
+    await trocarHorario(c.id, h.dia, h.hora, fetcher);
+    ocupados.add(`${h.dia}:${h.hora}`);
+    feitos.push({ id: c.id, titulo: c.title, ...h });
+  }
+  return feitos;
+}
+
+export type RodadaEstado = "pedido" | "andamento" | "pronta" | "erro";
+export type Rodada = { id: string; nome: string; estado: RodadaEstado; criado: number; resumo: string; url: string };
+const RODADA_TAGS: RodadaEstado[] = ["pedido", "andamento", "pronta", "erro"];
+export function toRodada(t: any): Rodada {
+  const tags = (t.tags || []).map((g: any) => String(g.name).toLowerCase());
+  const estado = RODADA_TAGS.find((e) => tags.includes(`rodada-${e}`)) || "pedido";
+  return { id: t.id, nome: String(t.name), estado, criado: Number(t.date_created || 0), resumo: String(t.markdown_description || t.description || ""), url: t.url };
+}
+export async function ultimaRodada(fetcher = clickup): Promise<Rodada | null> {
+  const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=rodada&include_markdown_description=true&include_closed=true&order_by=created`);
+  const ts = (r?.tasks || []).filter((t: any) => /^\[Rodada\] /.test(t.name)).map(toRodada).sort((a: Rodada, b: Rodada) => b.criado - a.criado);
+  return ts[0] || null;
+}
+export async function pedirRodada(quem: string, fetcher = clickup, now = Date.now()) {
+  const ult = await ultimaRodada(fetcher);
+  if (ult && (ult.estado === "pedido" || ult.estado === "andamento") && now - ult.criado < 30 * 60_000) return { rodada: ult, nova: false };
+  if (ult && now - ult.criado < 10 * 60_000) throw new Error("Já houve uma rodada há menos de 10 minutos. Tente daqui a pouco.");
+  const d = new Date(now + TZ_OFFSET).toISOString();
+  const nome = `[Rodada] ${d.slice(8, 10)}/${d.slice(5, 7)} ${d.slice(11, 16)}`;
+  const t = await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: nome, description: `Pedida pela Central de Marketing (${quem}).`, tags: ["rodada", "rodada-pedido"] }) });
+  return { rodada: toRodada({ name: nome, ...t, tags: [{ name: "rodada" }, { name: "rodada-pedido" }], date_created: t?.date_created || now }), nova: true };
+}
