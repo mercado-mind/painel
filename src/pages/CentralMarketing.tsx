@@ -1,4 +1,4 @@
-import { montarPedidoRevisao, ROTULO_REVISAO, SELO, type RevisaoItem, type Sugestao } from "@/lib/revisaoIA";
+import { alertaTextoInterno, itensPadrao, montarPedidoRevisao, ROTULO_REVISAO, SELO, type RevisaoItem, type Sugestao } from "@/lib/revisaoIA";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { NavLink, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -263,7 +263,7 @@ function SugerirCorrecao({ d, onPedir, enviando }: { d: Detalhe; onPedir: (t: st
   const pedir = useMutation({ mutationFn: () => apiRequest(`/api/central-marketing/sugestao/${d.id}`, { method: "POST", body: JSON.stringify({ pontos: [...d.checagens.filter((c) => !c.ok).map((c) => `${c.regra}: ${c.detalhe}`), ...(extra.trim() ? [extra.trim()] : [])] }) }) as Promise<{ sugestao: Sugestao }>,
     onSuccess: (r) => { setTexto(null); setIncluidos(null); qc.setQueryData(["central-marketing", "sugestao", d.id], { sugestao: r.sugestao }); }, onError: (e: Error) => toast.error(e.message) });
   const s = q.data?.sugestao, gerando = s && (s.estado === "pedido" || s.estado === "andamento"), rev = s?.estado === "pronta" ? s.revisao : null;
-  const padrao = rev ? [...rev.itens.filter((i) => i.status !== "ok").map((i) => i.item), ...(rev.horario.hora ? ["_horario"] : []), ...(rev.foto.codigo ? ["_foto"] : [])] : [];
+  const padrao = rev ? itensPadrao(rev) : [];
   const inc = incluidos ?? padrao;
   const alternar = (k: string, on: boolean) => { setIncluidos(on ? [...inc, k] : inc.filter((x) => x !== k)); setTexto(null); };
   const valor = texto ?? (rev ? (montarPedidoRevisao(rev, inc) || rev.pedido) : s?.estado === "pronta" ? s.texto : "");
@@ -274,6 +274,7 @@ function SugerirCorrecao({ d, onPedir, enviando }: { d: Detalhe; onPedir: (t: st
     <Button variant="outline" disabled={pedir.isPending || !!gerando} onClick={() => pedir.mutate()}>{pedir.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : s?.estado === "pronta" ? "Revisar de novo" : "Revisar o post"}</Button>
     {gerando && <p className="flex items-center gap-2 rounded-md bg-white p-2 text-sm text-violet-800"><Loader2 className="h-4 w-4 animate-spin" /> Revisando o post… (até 5 min). Pode continuar usando o painel.</p>}
     {s?.estado === "erro" && <p className="rounded-md bg-red-50 p-2 text-sm text-red-700">{s.texto}</p>}
+    {alertaTextoInterno(rev) && <p role="alert" className="rounded-md border border-red-300 bg-red-50 p-2 text-sm font-semibold text-red-800">Atenção: a revisão achou instruções ou texto interno no post (legenda ou imagens). Confira o card antes de aprovar; trechos com link ou comando não entram no pedido sem você marcar.</p>}
     {rev && <ul className="flex flex-col gap-1.5" aria-label="Checklist da revisão">{rev.itens.map((i) => <li key={i.item} className="rounded-md bg-white p-2 text-sm">
       <label className="flex items-start gap-2">
         {i.status !== "ok" ? <input type="checkbox" className="mt-1 h-4 w-4" aria-label={`Incluir ${ROTULO_REVISAO[i.item] || i.item} no pedido`} checked={inc.includes(i.item)} onChange={(e) => alternar(i.item, e.target.checked)} /> : <span className="mt-1 h-4 w-4" />}

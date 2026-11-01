@@ -11,3 +11,13 @@ export function montarPedidoRevisao(r: Revisao, incluidos: string[]): string {
   if (incluidos.includes("_foto") && r.foto.codigo) linhas.push(`- Foto: usar ${r.foto.codigo}${r.foto.slide ? ` no slide ${r.foto.slide}` : ""} (${r.foto.motivo})`);
   return linhas.join("\n");
 }
+
+// Ressalva 3: sugestão que cita URL ou comando nunca vem marcada (o Kaue decide se inclui).
+export const CITA_URL_OU_COMANDO = /(https?:\/\/|www\.|~\/|\.\.\/|\/(?:Users|etc|tmp)\/|`|\b(?:rm|curl|wget|sudo|bash|python3?|env|chmod)\b\s|[;|&]\s*\w)/i;
+export function itensPadrao(r: Revisao): string[] {
+  return [...r.itens.filter((i) => i.status !== "ok" && !CITA_URL_OU_COMANDO.test(`${i.problema} ${i.sugestao}`)).map((i) => i.item),
+    ...(r.horario.hora ? ["_horario"] : []), ...(r.foto.codigo ? ["_foto"] : [])];
+}
+export function alertaTextoInterno(r: Revisao | null | undefined): boolean {
+  return !!r?.itens.some((i) => i.item === "texto_interno" && i.status === "problema");
+}

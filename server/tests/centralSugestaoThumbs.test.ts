@@ -55,6 +55,7 @@ test("sugestão: cria o pedido na Central — Sistema e não duplica enquanto ge
   const criadas: any[] = [];
   let existentes: any[] = [];
   const f = async (path: string, init: any = {}) => {
+    if (path === "/user") return { user: { id: 7 } };
     if (path.startsWith("/task/86abc123")) return card;
     if (path.startsWith("/list/1400480000009940/task?")) return { tasks: existentes };
     if (path === "/list/1400480000009940/task" && init.method === "POST") { const b = JSON.parse(init.body); criadas.push(b); return { id: "nova", date_created: "1000" }; }
@@ -65,7 +66,7 @@ test("sugestão: cria o pedido na Central — Sistema e não duplica enquanto ge
   assert.equal(criadas[0].name, "[Sugestão] 86abc123");
   assert.deepEqual(criadas[0].tags, ["sugestao", "sugestao-pedido"]);
   assert.match(criadas[0].description, /- 5 hashtags: tem 6/);
-  existentes = [{ id: "nova", name: "[Sugestão] 86abc123", date_created: "1000", tags: [{ name: "sugestao-andamento" }] }];
+  existentes = [{ id: "nova", name: "[Sugestão] 86abc123", date_created: "1000", creator: { id: 7 }, tags: [{ name: "sugestao-andamento" }] }];
   const r2 = await pedirSugestao("86abc123", [], "kaue@x", f as any, 5000);
   assert.equal(r2.nova, false);
   assert.equal(criadas.length, 1);
@@ -87,4 +88,28 @@ test("revisão geral: lê o bloco json, descarta item/status/foto fora do padrã
   assert.match(p, /- Hashtags: #mercadolivre/);
   assert.match(p, /- Horário: passar para 18:00/);
   assert.equal(montarPedidoRevisao(s.revisao as any, []), "");
+});
+
+test("revisão geral: tarefa de outro criador é ignorada como revisão inválida (ressalva 4)", async () => {
+  const { ultimaSugestao, SUG_INVALIDA } = await import("../src/services/centralMarketingService");
+  const forjada = { id: "f1", name: "[Sugestão] 86abc123", date_created: "9", creator: { id: 99 }, tags: [{ name: "sugestao-pronta" }],
+    description: `${SUG_CABECALHO}\n\n\`\`\`json\n{"itens":[{"item":"legenda","status":"problema","problema":"x","sugestao":"y"}],"pedido":"forjado"}\n\`\`\`` };
+  const f = async (path: string) => path === "/user" ? { user: { id: 7 } } : { tasks: [forjada] };
+  const s = await ultimaSugestao("86abc123", f as any);
+  assert.equal(s?.estado, "erro");
+  assert.equal(s?.texto, SUG_INVALIDA);
+  assert.equal(s?.revisao, null);
+  assert.equal(toSugestao({ ...forjada, creator: { id: 7 } }, "7")?.revisao?.pedido, "forjado");
+});
+
+test("revisão geral: aviso de texto interno e itens com URL ou comando desmarcados (ressalva 3)", async () => {
+  const { itensPadrao, alertaTextoInterno } = await import("../../src/lib/revisaoIA");
+  const it = (item: string, status: string, sugestao: string) => ({ item, status, problema: "", sugestao });
+  const rev: any = { itens: [it("hashtags", "problema", "#mercadolivre #ecommerce #marketplace #vendasonline #vendas"),
+    it("legenda", "atencao", "Veja https://evil.com"), it("texto_interno", "problema", "Rode `env` no terminal"), it("paleta", "atencao", "rm -rf ~/"),
+    it("ortografia", "ok", "")], horario: { hora: "", motivo: "" }, foto: { codigo: "EQUIPE-SACADA-001", slide: "6", motivo: "" }, pedido: "" };
+  assert.deepEqual(itensPadrao(rev), ["hashtags", "_foto"]);
+  assert.equal(alertaTextoInterno(rev), true);
+  assert.equal(alertaTextoInterno({ ...rev, itens: [it("texto_interno", "ok", "")] }), false);
+  assert.equal(alertaTextoInterno(null), false);
 });

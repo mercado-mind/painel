@@ -847,9 +847,19 @@ export function parseRevisao(desc: string): Revisao | null {
 }
 const SUG_TAGS: SugestaoEstado[] = ["pedido", "andamento", "pronta", "erro"];
 export const SUG_CABECALHO = "Sugestão gerada pelo Mac (revise antes de pedir a correção):";
-export function toSugestao(t: any): Sugestao | null {
+export const SUG_INVALIDA = "Revisão inválida.";
+// Ressalva 4 (revisor de segurança, 31/10): só vale a tarefa [Sugestão] criada pelo mesmo usuário da chave do painel.
+let donoChave: string | null = null;
+export async function usuarioDaChave(fetcher = clickup): Promise<string> {
+  if (donoChave) return donoChave;
+  const id = String((await fetcher("/user"))?.user?.id ?? "");
+  if (!id) throw new Error("Não foi possível conferir o usuário da chave.");
+  return (donoChave = id);
+}
+export function toSugestao(t: any, dono?: string): Sugestao | null {
   const m = String(t?.name || "").match(/^\[Sugestão\] ([a-z0-9]{6,12})$/i);
   if (!m) return null;
+  if (dono !== undefined && String(t?.creator?.id ?? "") !== dono) return { id: t.id, cardId: m[1], estado: "erro", criado: Number(t.date_created || 0), texto: SUG_INVALIDA, revisao: null };
   const tags = (t.tags || []).map((g: any) => String(g.name).toLowerCase());
   const estado = [...SUG_TAGS].reverse().find((e) => tags.includes(`sugestao-${e}`)) || "pedido";
   const desc = String(t.markdown_description || t.description || "");
@@ -863,8 +873,9 @@ export function pontosSugestao(pontos: unknown): string[] {
 }
 export async function ultimaSugestao(cardId: string, fetcher = clickup): Promise<Sugestao | null> {
   if (!/^[a-z0-9]{6,12}$/.test(cardId)) throw new Error("Card inválido.");
+  const dono = await usuarioDaChave(fetcher);
   const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=sugestao&include_markdown_description=true&include_closed=true&order_by=created`);
-  return (r?.tasks || []).map(toSugestao).filter((s: Sugestao | null): s is Sugestao => !!s && s.cardId === cardId).sort((a: Sugestao, b: Sugestao) => b.criado - a.criado)[0] || null;
+  return (r?.tasks || []).map((t: any) => toSugestao(t, dono)).filter((s: Sugestao | null): s is Sugestao => !!s && s.cardId === cardId).sort((a: Sugestao, b: Sugestao) => b.criado - a.criado)[0] || null;
 }
 export async function pedirSugestao(cardId: string, pontos: unknown, quem: string, fetcher = clickup, now = Date.now()) {
   await cardDetalhe(cardId, fetcher);
