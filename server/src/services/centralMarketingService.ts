@@ -835,10 +835,11 @@ export function resumoCaixinha(dia: string, st: EstadoCaixinha | null, cards: Ca
   const pendentes = plano.filter((l) => l.cards.some((id) => cx.find((c) => c.id === id && c.state !== "postado")));
   const proxima = st?.estado === "aberta" ? pendentes.map((l) => l.hora).filter((h) => h > now - 45 * 60_000).sort((a, b) => a - b)[0] ?? null : null;
   const esperandoAprovacao = cx.filter((c) => c.state === "revisao").map((c) => ({ id: c.id, title: c.title }));
-  const refazendo = Boolean(st?.estado === "aberta" && st.frase && st.vigia?.frase_aplicada !== st.frase);
   const estado: CaixinhaFase = st?.estado || "aguardando";
   const futuro = dia > localDay(now);
-  const texto = estado === "aguardando" ? (futuro ? (st?.frase ? `Frase definida com antecedência: "${st.frase}" (abre no dia)` : "Frase ainda não definida (usa a padrão até lá)") : st?.frase ? `Aguardando abertura · frase pronta: "${st.frase}"` : "Aguardando abertura")
+  // Dia futuro com frase: o vigia do Mac refaz as imagens com antecedência (caixinha_dia.preparar_futuros).
+  const refazendo = Boolean((st?.estado === "aberta" || (futuro && estado === "aguardando")) && st?.frase && st.vigia?.frase_aplicada !== st.frase);
+  const texto = estado === "aguardando" ? (futuro ? (st?.frase ? `Frase definida com antecedência: "${st.frase}" (${st.vigia?.frase_aplicada === st.frase ? "imagens já prontas; " : ""}abre no dia)` : "Frase ainda não definida (usa a padrão até lá)") : st?.frase ? `Aguardando abertura · frase pronta: "${st.frase}"` : "Aguardando abertura")
     : estado === "encerrada" ? `Encerrada${st?.encerrada_em ? ` às ${hhmm(st.encerrada_em)}` : ""} — ${postadas} de ${cx.length} postadas`
     : `Aberta às ${st?.aberta_em ? hhmm(st.aberta_em) : "?"} com "${st?.frase}" — ${postadas} de ${cx.length} postadas` +
       (refazendo ? ", refazendo as imagens com a frase nova" : proxima ? `, próxima por volta de ${hhmm(proxima)}` : noPlano.size ? "" : ", aguardando o plano do Mac (até 2 min)");

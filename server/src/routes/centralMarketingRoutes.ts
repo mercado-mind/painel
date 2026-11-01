@@ -9,6 +9,9 @@ router.use((req, res, next) => requireAdmin(req as AuthenticatedRequest, res, ne
 router.use((_req, res, next) => { res.setHeader("Cache-Control", "private, no-store"); next(); });
 
 const isDay = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
+// Id de tarefa do ClickUp: só letras e números (o id entra no caminho da API; "../" ou "?" nunca passam).
+const isTaskId = (v: unknown) => typeof v === "string" && /^[a-z0-9]{6,15}$/i.test(v);
+router.param("id", (_req, res, next, id) => (isTaskId(id) ? next() : res.status(400).json({ error: "Card inválido." })));
 
 router.get("/hoje", async (_req, res) => {
   try {
@@ -71,7 +74,7 @@ router.get("/fila", async (req, res) => {
 });
 
 router.post("/aprovar-lote", async (req, res) => {
-  const ids: string[] = Array.isArray(req.body?.ids) ? req.body.ids.map(String).slice(0, 30) : [];
+  const ids: string[] = Array.isArray(req.body?.ids) ? req.body.ids.map(String).filter(isTaskId).slice(0, 30) : [];
   if (!ids.length) return res.status(400).json({ error: "Nenhum card selecionado." });
   const ok: string[] = [], falhas: Array<{ id: string; erro: string }> = [];
   for (const id of ids) {
