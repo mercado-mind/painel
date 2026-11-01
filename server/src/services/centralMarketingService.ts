@@ -160,7 +160,9 @@ export async function aprovarCard(id: string, fetcher = clickup, opcoes: { paraH
   if (arte) throw new Error(`Não dá para aprovar: ${arte} Use "Refazer arte" ou corrija o card.`);
   // Caixinha entra no próximo dia incompleto (fila sem data, Kaue 01/11); a de dia vencido volta a entrar. O resto sai no horário marcado.
   if (ehCaixinha(cAprov) && (cAprov.state === "revisao" || caixinhaVencida(cAprov, localDay(Date.now())))) {
-    const dia = opcoes.paraHoje ? await diaDeHojeCaixinha(fetcher) : await proximoDiaCaixinha(fetcher);
+    // Gerada ou movida para hoje fica em hoje; se a caixinha do dia já encerrou, segue para o próximo dia.
+    const ficaHoje = cAprov.state === "revisao" && cAprov.day === localDay(Date.now()) && cAprov.tags.includes("caixinha-movida");
+    const dia = opcoes.paraHoje ? await diaDeHojeCaixinha(fetcher) : ficaHoje ? await diaDeHojeCaixinha(fetcher).catch(() => proximoDiaCaixinha(fetcher)) : await proximoDiaCaixinha(fetcher);
     await colocarNoDia(cAprov, dia, fetcher, { status: "aprovado" });
   } else await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ status: "aprovado" }) });
   cache.clear(); cacheFila = null;

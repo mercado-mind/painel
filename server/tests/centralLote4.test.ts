@@ -42,6 +42,14 @@ test("aprovar sem para hoje com o dia cheio vai para o dia seguinte", async () =
   assert.ok(put[2].due_date > dayStart(h) + 12 * 3600_000);
 });
 
+test("caixinha gerada para hoje fica em hoje ao aprovar, mesmo com o dia cheio", async () => {
+  limparCacheConfig();
+  const h = hojeSP(), noDia = String(dayStart(h) + 12 * 3600_000), cheias = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`cheia${i}01`, post(`cheia${i}01`, { status: { status: "aprovado" }, due_date: noDia })]));
+  const b = banco({ ...cheias, nova00001: post("nova00001", { due_date: noDia, tags: [{ name: "caixinha" }, { name: "caixinha-movida" }] }) });
+  await aprovarCard("nova00001", b.f);
+  assert.equal(b.log.find(([m, p]) => m === "PUT" && p === "/task/nova00001")![2].due_date, Number(noDia));
+});
+
 test("gerar caixinhas leva texto limpo e destino; destino estranho vira fila", async () => {
   const b = banco({});
   await pedirGerarCaixinhas("", 5, "k", b.f, Date.now(), { texto: "  gere   sobre publicidade ", destino: "hoje" });
