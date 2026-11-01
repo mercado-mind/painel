@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { requireAdmin } from "../middlewares/requireAdmin";
-import { alertas, aprovarCard, candidatosPago, cardDetalhe, coringaLigado, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, resumoIA, etapaVideo, instagramHoje, listCoringas, moverEtapa, planoDoCard, publicadorReal, trocasPendentes, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde, storiesDoDia, historicoCard, bancoFotos, filaAprovacao, caixinhaDoDia, salvarCaixinha } from "../services/centralMarketingService";
+import { alertas, aprovarCard, candidatosPago, cardDetalhe, coringaLigado, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, resumoIA, etapaVideo, instagramHoje, listCoringas, moverEtapa, planoDoCard, publicadorReal, trocasPendentes, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde, storiesDoDia, historicoCard, bancoFotos, filaAprovacao, caixinhaDoDia, salvarCaixinha, classificarProblema, thumbDoCard, pedirSugestao, ultimaSugestao } from "../services/centralMarketingService";
 
 const router = Router();
 router.use(authenticateUser);
@@ -164,10 +164,38 @@ router.get("/publicador", async (_req, res) => {
     const hoje = localDay(Date.now());
     const cards = (await listCards(hoje, 2)).filter((c) => (c.state === "aprovado" || c.state === "programado") && (c.due || 0) > Date.now());
     const planos = [];
-    for (const c of cards.slice(0, 8)) planos.push({ ...(await planoDoCard(c.id).catch((e) => ({ cardId: c.id, titulo: c.title, problemas: [e.message], midias: [], tipo: "IMAGE", legenda: "", modo: "simulação" }))), day: c.day, hour: c.hour });
+    for (const c of cards.slice(0, 8)) {
+      const p = await planoDoCard(c.id).catch((e) => ({ cardId: c.id, titulo: c.title, problemas: [e.message], midias: [] as Array<{ url: string; ok: boolean }>, tipo: "IMAGE", legenda: "", modo: "simulação" }));
+      planos.push({ ...p, day: c.day, hour: c.hour, formato: c.formato, acoes: p.problemas.map(classificarProblema) });
+    }
     const ig = await instagramHoje(hoje);
     res.json({ modo: publicadorReal() ? "real" : "simulação", limite: ig.limite, planos });
   } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler o publicador." }); }
+});
+
+// Miniatura do card (1ª imagem anexada). A listagem do ClickUp não traz anexos; o painel pede uma a uma, sob demanda.
+router.get("/thumb/:id", async (req, res) => {
+  try { const thumb = await thumbDoCard(req.params.id); res.setHeader("Cache-Control", "private, max-age=600"); res.json({ thumb }); }
+  catch (e: any) { res.status(400).json({ error: e.message || "Sem miniatura." }); }
+});
+
+// Sugestão de correção com IA (via vigia do Mac). Limite: 1 pedido a cada 30 s e 20 por hora por usuário.
+const sugestoesUser = new Map<string, number[]>();
+router.get("/sugestao/:id", async (req, res) => {
+  try { res.json({ sugestao: await ultimaSugestao(req.params.id) }); }
+  catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível ler a sugestão." }); }
+});
+router.post("/sugestao/:id", async (req, res) => {
+  try {
+    const user = (req as AuthenticatedRequest).user as any;
+    const quem = user?.email || "admin";
+    const agora = Date.now(), hist = (sugestoesUser.get(quem) || []).filter((t) => agora - t < 3600_000);
+    if (hist.length && agora - hist[hist.length - 1] < 30_000) return res.status(429).json({ error: "Aguarde 30 segundos entre um pedido e outro." });
+    if (hist.length >= 20) return res.status(429).json({ error: "Limite de 20 sugestões por hora atingido." });
+    const r = await pedirSugestao(req.params.id, req.body?.pontos, quem);
+    if (r.nova) sugestoesUser.set(quem, [...hist, agora]);
+    res.json(r);
+  } catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível pedir a sugestão." }); }
 });
 
 router.get("/radar", async (_req, res) => {

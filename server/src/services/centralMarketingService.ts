@@ -171,7 +171,13 @@ export function alertas(cards: Card[], ig: IgHoje, now = Date.now()): Alerta[] {
 // ---- Métricas, formatos e orgânico → pago (Instagram, últimos 28 dias) ----
 export type PostMetrica = { id: string; data: string; tipo: "carrossel" | "reel" | "foto"; legenda: string; link: string; thumb: string | null;
   alcance: number; views: number; salvos: number; compart: number; coment: number; curtidas: number; salvosMil: number; enviosMil: number };
-export type Metricas = { seguidores: number | null; alcanceDia: Array<{ dia: string; alcance: number }>; alcance28: number; posts: PostMetrica[]; erro: string | null };
+export type Metricas = { seguidores: number | null; alcanceDia: Array<{ dia: string; alcance: number }>; alcance28: number; posts: PostMetrica[]; erro: string | null; alcanceFonte?: "conta" | "posts" };
+// Plano B do gráfico: soma o alcance de cada post no dia em que saiu (quando o insight diário da conta não vem).
+export function alcancePorDiaDosPosts(posts: PostMetrica[]) {
+  const m = new Map<string, number>();
+  for (const p of posts) { const d = localDay(Date.parse(p.data)); m.set(d, (m.get(d) || 0) + p.alcance); }
+  return [...m.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([dia, alcance]) => ({ dia, alcance }));
+}
 
 const tipoDe = (m: any): PostMetrica["tipo"] => m.media_product_type === "REELS" || m.media_type === "VIDEO" ? "reel" : m.media_type === "CAROUSEL_ALBUM" ? "carrossel" : "foto";
 const porMil = (n: number, base: number) => base ? Math.round((n / base) * 10000) / 10 : 0;
@@ -179,13 +185,13 @@ const porMil = (n: number, base: number) => base ? Math.round((n / base) * 10000
 let metCache: { until: number; data: Metricas } | null = null;
 export async function metricas(g = graph): Promise<Metricas> {
   if (metCache && metCache.until > Date.now()) return metCache.data;
-  const out: Metricas = { seguidores: null, alcanceDia: [], alcance28: 0, posts: [], erro: null };
+  const out: Metricas = { seguidores: null, alcanceDia: [], alcance28: 0, posts: [], erro: null, alcanceFonte: "conta" };
   if (!igToken() || !igAccount()) { out.erro = "Instagram não configurado no servidor."; return out; }
   try {
     const now = Math.floor(Date.now() / 1000), desde = now - 28 * 86400;
     const [conta, reach, media] = await Promise.all([
       g(igAccount(), { fields: "followers_count" }),
-      g(`${igAccount()}/insights`, { metric: "reach", period: "day", since: String(desde), until: String(now) }),
+      g(`${igAccount()}/insights`, { metric: "reach", period: "day", since: String(desde), until: String(now) }).catch(() => ({ data: [] })),
       g(`${igAccount()}/media`, { fields: "id,caption,media_type,media_product_type,timestamp,permalink,thumbnail_url,media_url,like_count,comments_count", since: String(desde), limit: "100" }),
     ]);
     out.seguidores = conta.followers_count ?? null;
@@ -204,7 +210,9 @@ export async function metricas(g = graph): Promise<Metricas> {
       out.posts.push(...lote);
     }
   } catch (e: any) { out.erro = e.message; }
-  metCache = { until: Date.now() + 30 * 60_000, data: out };
+  if (!out.alcanceDia.length && out.posts.length) { out.alcanceDia = alcancePorDiaDosPosts(out.posts); out.alcanceFonte = "posts"; }
+  // Erro não fica 30 min no cache (uma falha passageira apagava o gráfico da aba Aprender).
+  metCache = { until: Date.now() + (out.erro ? 2 * 60_000 : 30 * 60_000), data: out };
   return out;
 }
 
@@ -413,6 +421,26 @@ export async function filaAprovacao(fetcher = clickup, now = Date.now(), caixinh
 }
 export function limparCacheFila() { cacheFila = null; }
 
+// Miniatura real do card: a listagem de tarefas do ClickUp não traz anexos, então lê o card (cache de 1 h).
+const thumbCache = new Map<string, { until: number; thumb: string | null }>();
+export function primeiraImagem(t: any): string | null {
+  const imgs = (t?.attachments || []).filter((a: any) => /^(png|jpe?g|webp)$/i.test(a.extension || ""))
+    .sort((a: any, b: any) => String(a.title).localeCompare(String(b.title), "pt-BR", { numeric: true }));
+  const a = imgs[0];
+  return a ? a.thumbnail_medium || a.thumbnail_large || a.thumbnail_small || a.url || null : null;
+}
+export async function thumbDoCard(id: string, fetcher = clickup): Promise<string | null> {
+  if (!/^[a-z0-9]{6,12}$/i.test(id)) throw new Error("Card inválido.");
+  const hit = thumbCache.get(id);
+  if (hit && hit.until > Date.now()) return hit.thumb;
+  const t = await fetcher(`/task/${id}`);
+  if (String(t?.list?.id) !== CENTRAL_LIST_ID) throw new Error("Esse card não é da lista do @kaue.fontana.");
+  const thumb = primeiraImagem(t);
+  thumbCache.set(id, { until: Date.now() + (thumb ? 60 : 5) * 60_000, thumb });
+  if (thumbCache.size > 500) thumbCache.delete(thumbCache.keys().next().value as string);
+  return thumb;
+}
+
 export async function cardDetalhe(id: string, fetcher = clickup): Promise<CardDetalhe> {
   if (!/^[a-z0-9]{6,12}$/i.test(id)) throw new Error("Card inválido.");
   const t = await fetcher(`/task/${id}?include_markdown_description=true`);
@@ -426,7 +454,7 @@ export async function pedirCorrecao(id: string, texto: string, quem: string, fet
   await cardDetalhe(id, fetcher);
   await fetcher(`/task/${id}/comment`, { method: "POST", body: JSON.stringify({ comment_text: `Correção pedida pela Central de Marketing (${quem}):\n${msg.slice(0, 2000)}`, notify_all: true }) });
   await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ status: "revisão" }) });
-  cache.clear(); cacheFila = null;
+  cache.clear(); cacheFila = null; thumbCache.delete(id);
 }
 
 export async function trocarHorario(id: string, dia: string, hora: number, fetcher = clickup) {
@@ -497,6 +525,20 @@ export function planejarPublicacao(d: CardDetalhe, anexos: Array<{ url: string; 
   if (d.legenda.length > 2200) problemas.push("Legenda passa de 2.200 caracteres.");
   if (d.state !== "aprovado" && d.state !== "programado") problemas.push("O card não está aprovado.");
   return { cardId: d.id, titulo: d.title, tipo, midias, legenda: d.legenda, problemas, modo: publicadorReal() ? "real" : "simulação" };
+}
+
+// O que cada problema do publicador pede (Kaue, 31/10: "não sei se é só simulação ou se tem que corrigir algo").
+export type AcaoProblema = { problema: string; onde: "card" | "publicador"; acao: string; correcao: string | null };
+export function classificarProblema(problema: string): AcaoProblema {
+  const p = problema.trim();
+  if (/sem imagem ou v[ií]deo/i.test(p)) return { problema: p, onde: "card", acao: "Anexar as imagens (ou o vídeo) no card", correcao: "O card está sem imagem/vídeo anexado. Gerar e anexar as artes do post." };
+  if (/PNG|formato .* n[aã]o aceit|Meta n[aã]o aceita/i.test(p)) return { problema: p, onde: "card", acao: "Exportar as imagens em JPEG e trocar os anexos", correcao: "As imagens estão em PNG; a Meta só aceita JPEG. Exportar de novo em JPEG e trocar os anexos." };
+  if (/mais de 10 imagens/i.test(p)) return { problema: p, onde: "card", acao: "Reduzir o carrossel para no máximo 10 slides", correcao: "O carrossel passa de 10 imagens. Reduzir para no máximo 10 slides." };
+  if (/sem legenda/i.test(p)) return { problema: p, onde: "card", acao: "Escrever a legenda pronta no card", correcao: "O card está sem a seção \"Legenda pronta\". Escrever a legenda com as 5 hashtags." };
+  if (/2\.200|passa de/i.test(p)) return { problema: p, onde: "card", acao: "Encurtar a legenda", correcao: "A legenda passa de 2.200 caracteres. Encurtar mantendo a chamada final e as 5 hashtags." };
+  if (/texto interno|bloquead/i.test(p)) return { problema: p, onde: "card", acao: "Tirar o texto interno da legenda", correcao: "A legenda tem texto interno (fontes, notas de produção). Deixar só o texto que vai ao ar." };
+  if (/n[aã]o est[aá] aprovado/i.test(p)) return { problema: p, onde: "card", acao: "Aprovar o card", correcao: null };
+  return { problema: p, onde: "publicador", acao: "Problema do publicador, não do card: o TI verifica", correcao: null };
 }
 
 export async function planoDoCard(id: string, fetcher = clickup) {
@@ -776,4 +818,39 @@ export function resumoCaixinha(dia: string, st: EstadoCaixinha | null, cards: Ca
 export async function caixinhaDoDia(dia: string, fetcher = clickup, now = Date.now()) {
   const [t, cards] = await Promise.all([tarefaCaixinha(dia, fetcher), listCards(dia, 1, fetcher)]);
   return resumoCaixinha(dia, t?.st || null, cards, now);
+}
+
+// ---- Sugestão de correção com IA (Kaue, 31/10): sem chave da Anthropic no servidor, vai pelo vigia do Mac ----
+// O painel cria "[Sugestão] <card_id>" na Central — Sistema (etiquetas sugestao + sugestao-pedido); o central_rodada.py
+// (a cada 2 min) roda o Claude só com leitura, grava a sugestão na descrição e marca sugestao-pronta (ou sugestao-erro).
+// Nada é aplicado: o Kaue edita o texto e só então usa "Pedir correção".
+export type SugestaoEstado = "pedido" | "andamento" | "pronta" | "erro";
+export type Sugestao = { id: string; cardId: string; estado: SugestaoEstado; criado: number; texto: string };
+const SUG_TAGS: SugestaoEstado[] = ["pedido", "andamento", "pronta", "erro"];
+export const SUG_CABECALHO = "Sugestão gerada pelo Mac (revise antes de pedir a correção):";
+export function toSugestao(t: any): Sugestao | null {
+  const m = String(t?.name || "").match(/^\[Sugestão\] ([a-z0-9]{6,12})$/i);
+  if (!m) return null;
+  const tags = (t.tags || []).map((g: any) => String(g.name).toLowerCase());
+  const estado = [...SUG_TAGS].reverse().find((e) => tags.includes(`sugestao-${e}`)) || "pedido";
+  const desc = String(t.markdown_description || t.description || "");
+  const texto = estado === "pronta" ? desc.replace(SUG_CABECALHO, "").trim().slice(0, 4000) : estado === "erro" ? "Não deu para gerar a sugestão agora. Tente de novo em alguns minutos." : "";
+  return { id: t.id, cardId: m[1], estado, criado: Number(t.date_created || 0), texto };
+}
+export function pontosSugestao(pontos: unknown): string[] {
+  return (Array.isArray(pontos) ? pontos : []).map((p) => String(p).replace(/[\r\n]+/g, " ").trim().slice(0, 300)).filter(Boolean).slice(0, 12);
+}
+export async function ultimaSugestao(cardId: string, fetcher = clickup): Promise<Sugestao | null> {
+  if (!/^[a-z0-9]{6,12}$/i.test(cardId)) throw new Error("Card inválido.");
+  const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=sugestao&include_markdown_description=true&include_closed=true&order_by=created`);
+  return (r?.tasks || []).map(toSugestao).filter((s: Sugestao | null): s is Sugestao => !!s && s.cardId === cardId).sort((a: Sugestao, b: Sugestao) => b.criado - a.criado)[0] || null;
+}
+export async function pedirSugestao(cardId: string, pontos: unknown, quem: string, fetcher = clickup, now = Date.now()) {
+  await cardDetalhe(cardId, fetcher);
+  const ult = await ultimaSugestao(cardId, fetcher);
+  if (ult && (ult.estado === "pedido" || ult.estado === "andamento") && now - ult.criado < 15 * 60_000) return { sugestao: ult, nova: false };
+  const lista = pontosSugestao(pontos);
+  const desc = [`Pedida pela Central de Marketing (${quem}).`, "Pontos do validador marcados:", ...(lista.length ? lista.map((p) => `- ${p}`) : ["- (nenhum: revisão geral)"])].join("\n");
+  const t = await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[Sugestão] ${cardId}`, description: desc, tags: ["sugestao", "sugestao-pedido"] }) });
+  return { sugestao: { id: t?.id || "", cardId, estado: "pedido" as SugestaoEstado, criado: Number(t?.date_created || now), texto: "" }, nova: true };
 }
