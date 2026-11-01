@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { requireAdmin } from "../middlewares/requireAdmin";
-import { alertas, aprovarCard, candidatosPago, instagramHoje, listCards, localDay, METAS, metricas, porFormato } from "../services/centralMarketingService";
+import { alertas, aprovarCard, candidatosPago, cardDetalhe, coringaLigado, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, resumoIA, etapaVideo, instagramHoje, listCoringas, moverEtapa, planoDoCard, publicadorReal, trocasPendentes, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde, storiesDoDia, historicoCard, bancoFotos, filaAprovacao, caixinhaDoDia, salvarCaixinha, classificarProblema, thumbDoCard, pedirSugestao, ultimaSugestao } from "../services/centralMarketingService";
 
 const router = Router();
 router.use(authenticateUser);
@@ -9,12 +9,35 @@ router.use((req, res, next) => requireAdmin(req as AuthenticatedRequest, res, ne
 router.use((_req, res, next) => { res.setHeader("Cache-Control", "private, no-store"); next(); });
 
 const isDay = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
+// Id de tarefa do ClickUp: só letras e números (o id entra no caminho da API; "../" ou "?" nunca passam).
+const isTaskId = (v: unknown) => typeof v === "string" && /^[a-z0-9]{6,15}$/i.test(v);
+router.param("id", (_req, res, next, id) => (isTaskId(id) ? next() : res.status(400).json({ error: "Card inválido." })));
 
 router.get("/hoje", async (_req, res) => {
   try {
-    const hoje = localDay(Date.now());
-    const [cards, ig] = await Promise.all([listCards(hoje, 1), instagramHoje(hoje)]);
-    res.json({ dia: hoje, metas: METAS, cards, instagram: ig, alertas: alertas(cards, ig) });
+    const hoje = localDay(Date.now()), ontem = localDay(Date.now() - 86_400_000);
+    const seg = segundaDe(hoje);
+    const [cards, proximos, ig, m, ia, daSemana, hist] = await Promise.all([listCards(hoje, 1), listCards(hoje, 14), instagramHoje(hoje), metricas().catch(() => null), resumoIA(hoje).catch(() => null),
+      listCards(seg, 7).catch(() => [] as Awaited<ReturnType<typeof listCards>>), storiesHistorico().catch(() => ({} as Record<string, number>))]);
+    const posts = m?.posts || [];
+    const med = mediana(posts.map((p) => p.alcance));
+    const doOntem = posts.filter((p) => localDay(Date.parse(p.data)) === ontem).sort((a, b) => b.alcance - a.alcance)[0] || null;
+    const melhorOntem = doOntem ? { ...doOntem, mediana: med, selo: selo(doOntem.alcance, med) } : null;
+    const esperando = proximos.filter((c) => c.state === "revisao");
+    const aguardando = esperando.filter((c) => (c.day || "") < localDay(Date.now() + 4 * 86_400_000));
+    const semaforo = semaforoHoje(ig, cards);
+    const semana = indicadoresDias(diasDesde(seg, 7), daSemana, posts, hist).map((d) => d.dia > hoje ? { ...d, cumprido: null }
+      : d.dia === hoje ? { ...d, cumprido: semaforo.filter((x) => x.chave !== "stories").every((x) => x.sinal === "verde") } : d);
+    const al = alertas(cards, ig);
+    for (const p of posts.filter((p) => Date.parse(p.data) > Date.now() - 3 * 86_400_000 && med && p.alcance >= med * 1.3).slice(0, 2))
+      al.push({ nivel: "atencao", texto: `Oportunidade: post ${Math.round((p.alcance / med - 1) * 100)}% acima da mediana`, detalhe: `"${p.legenda.slice(0, 60)}" — replicar o formato ou avaliar impulsionar.`, url: p.link });
+    const resumo = [
+      `Fato: hoje saíram ${ig.feed} de ${METAS.feed} no feed, ${ig.reels} de ${METAS.reels} reels e ${ig.stories} de ${METAS.stories} stories.`,
+      melhorOntem ? `Fato: o melhor post de ontem alcançou ${melhorOntem.alcance} contas (mediana de 28 dias: ${Math.round(med)}).` : "Fato: sem post de ontem com dado.",
+      aguardando.length ? `Ação: ${aguardando.length} card(s) aguardando sua aprovação nos próximos dias.` : "Fato: nada aguardando sua aprovação.",
+      al[0] ? `Alerta: ${al[0].texto}.` : "Fato: nenhum alerta agora.",
+    ];
+    res.json({ dia: hoje, metas: METAS, cards, aguardando, esperando: esperando.length, semaforo, proximo: proximoPost(proximos), semana, instagram: ig, alertas: al, melhorOntem, resumo, resumoIA: ia });
   } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler a Central agora." }); }
 });
 
@@ -26,12 +49,38 @@ router.get("/semana", async (req, res) => {
   } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler o calendário agora." }); }
 });
 
+router.get("/stories", async (req, res) => {
+  try {
+    const dia = isDay(req.query.dia) ? String(req.query.dia) : localDay(Date.now());
+    res.json({ dia, ...storiesDoDia(await listCards(dia, 1)) });
+  } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler os stories agora." }); }
+});
+
 router.get("/aprovar", async (_req, res) => {
   try {
     const hoje = localDay(Date.now());
     const cards = await listCards(hoje, 14);
-    res.json({ cards: cards.filter((c) => c.state === "revisao") });
+    const agora = Date.now();
+    const revisao = cards.filter((c) => c.state === "revisao");
+    const aprovados = cards.filter((c) => (c.state === "aprovado" || c.state === "programado") && (c.due || 0) > agora && (c.due || 0) < agora + 7 * 86_400_000);
+    res.json({ revisao, aprovados, cards: [...revisao, ...aprovados] });
   } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler a fila de aprovação." }); }
+});
+
+// Fila de trabalho da aba Aprovar: classificação + contagem de correções por card, em lote e com cache curto.
+router.get("/fila", async (req, res) => {
+  try { res.json(await filaAprovacao(undefined, Date.now(), String(req.query.tipo || "").split(",").includes("caixinhas"))); }
+  catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler a fila." }); }
+});
+
+router.post("/aprovar-lote", async (req, res) => {
+  const ids: string[] = Array.isArray(req.body?.ids) ? req.body.ids.map(String).filter(isTaskId).slice(0, 30) : [];
+  if (!ids.length) return res.status(400).json({ error: "Nenhum card selecionado." });
+  const ok: string[] = [], falhas: Array<{ id: string; erro: string }> = [];
+  for (const id of ids) {
+    try { await aprovarCard(id); ok.push(id); } catch (e: any) { falhas.push({ id, erro: e.message || "falhou" }); }
+  }
+  res.json({ ok, falhas });
 });
 
 router.post("/aprovar/:id", async (req, res) => {
@@ -39,8 +88,27 @@ router.post("/aprovar/:id", async (req, res) => {
   catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível aprovar." }); }
 });
 
+// Indicadores das últimas 4 semanas (seg a dom), só dias já fechados (até ontem).
+router.get("/indicadores", async (_req, res) => {
+  try {
+    const hoje = localDay(Date.now()), de = localDay(Date.parse(`${segundaDe(hoje)}T15:00:00Z`) - 21 * 86_400_000);
+    const [cards, m, hist] = await Promise.all([listCards(de, 28), metricas(), storiesHistorico().catch(() => ({} as Record<string, number>))]);
+    const dias = indicadoresDias(diasDesde(de, 28).filter((d) => d < hoje), cards, m.posts, hist);
+    res.json({ de, metas: METAS, dias, semanas: indicadoresSemanas(dias), storiesComHistorico: dias.some((d) => d.stories !== null), erroInstagram: m.erro });
+  } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler os indicadores." }); }
+});
+
 router.get("/metricas", async (_req, res) => {
-  try { const m = await metricas(); res.json({ ...m, formatos: porFormato(m.posts), candidatos: candidatosPago(m.posts) }); }
+  try {
+    const m = await metricas();
+    const med = mediana(m.posts.map((p) => p.alcance));
+    const desde = localDay(Date.now() - 7 * 86_400_000), hoje = localDay(Date.now());
+    const previstos = (await listCards(desde, 7).catch(() => [])).filter((c) => c.day && c.day < hoje && c.state !== "standby").length;
+    const publicados = m.posts.filter((p) => Date.parse(p.data) > Date.now() - 7 * 86_400_000).length;
+    const alc = m.posts.reduce((s, p) => s + p.alcance, 0), interacoes = m.posts.reduce((s, p) => s + p.salvos + p.compart, 0);
+    res.json({ ...m, mediana: med, posts: m.posts.map((p) => ({ ...p, selo: selo(p.alcance, med) })), formatos: porFormato(m.posts), candidatos: candidatosPago(m.posts),
+      execucao: { publicados, previstos }, meioPorMil: alc ? Math.round((interacoes / alc) * 10000) / 10 : 0 });
+  }
   catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler as métricas." }); }
 });
 
@@ -49,8 +117,136 @@ router.get("/producao", async (_req, res) => {
     const hoje = localDay(Date.now()), de = localDay(Date.now() - 7 * 86_400_000);
     const [cards, m] = await Promise.all([listCards(de, 22), metricas()]);
     const semana = Date.now() - 7 * 86_400_000;
-    res.json({ hoje, cards: cards.filter((c) => c.formato === "reel"), reelsSemana: m.posts.filter((p) => p.tipo === "reel" && Date.parse(p.data) > semana).length, metaSemana: METAS.reels * 7 });
+    res.json({ hoje, cards: cards.filter((c) => c.formato === "reel").map((c) => ({ ...c, etapa: etapaVideo(c) })), reelsSemana: m.posts.filter((p) => p.tipo === "reel" && Date.parse(p.data) > semana).length, metaSemana: METAS.reels * 7 });
   } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler a produção." }); }
+});
+
+router.get("/card/:id", async (req, res) => {
+  try { res.json(await cardDetalhe(req.params.id)); }
+  catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível abrir o card." }); }
+});
+
+router.get("/card/:id/historico", async (req, res) => {
+  try { res.json(await historicoCard(req.params.id)); }
+  catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível ler o histórico." }); }
+});
+
+router.get("/fotos", async (_req, res) => {
+  try { res.json({ banco: await bancoFotos() }); }
+  catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler o banco de fotos." }); }
+});
+
+router.post("/corrigir/:id", async (req, res) => {
+  try {
+    const user = (req as AuthenticatedRequest).user as any;
+    await pedirCorrecao(req.params.id, String(req.body?.texto || ""), user?.email || "admin");
+    res.json({ ok: true });
+  } catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível pedir a correção." }); }
+});
+
+router.post("/horario/:id", async (req, res) => {
+  try { await trocarHorario(req.params.id, String(req.body?.dia || ""), Number(req.body?.hora)); res.json({ ok: true }); }
+  catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível trocar o horário." }); }
+});
+
+router.post("/etapa/:id", async (req, res) => {
+  try { await moverEtapa(req.params.id, String(req.body?.etapa || "")); res.json({ ok: true }); }
+  catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível mudar a etapa." }); }
+});
+
+router.get("/coringas", async (_req, res) => {
+  try {
+    const hoje = localDay(Date.now());
+    const [coringas, cards] = await Promise.all([listCoringas(), listCards(hoje, 1)]);
+    res.json({ ligado: coringaLigado(), coringas, trocas: trocasPendentes(cards, coringas) });
+  } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler os coringas." }); }
+});
+
+router.get("/publicador", async (_req, res) => {
+  try {
+    const hoje = localDay(Date.now());
+    const cards = (await listCards(hoje, 2)).filter((c) => (c.state === "aprovado" || c.state === "programado") && (c.due || 0) > Date.now());
+    const planos = [];
+    for (const c of cards.slice(0, 8)) {
+      // ClickUp ocupado é da leitura, não do card: sobe o erro para a tela tentar de novo (não vira "problema do card").
+      const p = await planoDoCard(c.id).catch((e) => { if (e?.status === 503) throw e; return { cardId: c.id, titulo: c.title, problemas: [e.message], midias: [] as Array<{ url: string; ok: boolean }>, tipo: "IMAGE", legenda: "", modo: "real" }; });
+      planos.push({ ...p, day: c.day, hour: c.hour, formato: c.formato, acoes: p.problemas.map(classificarProblema) });
+    }
+    const ig = await instagramHoje(hoje);
+    res.json({ modo: publicadorReal() ? "real" : "simulação", limite: ig.limite, planos, total: cards.length });
+  } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler o publicador." }); }
+});
+
+// Miniatura do card (1ª imagem anexada). A listagem do ClickUp não traz anexos; o painel pede uma a uma, sob demanda.
+router.get("/thumb/:id", async (req, res) => {
+  try { const thumb = await thumbDoCard(req.params.id, undefined, Number(req.query.v) || 0); res.setHeader("Cache-Control", "private, max-age=600"); res.json({ thumb }); }
+  catch (e: any) { res.status(e?.status === 503 ? 503 : 400).json({ error: e.message || "Sem miniatura." }); }
+});
+
+// Sugestão de correção com IA (via vigia do Mac). Limite: 1 pedido a cada 30 s e 20 por hora por usuário.
+const sugestoesUser = new Map<string, number[]>();
+router.get("/sugestao/:id", async (req, res) => {
+  try { res.json({ sugestao: await ultimaSugestao(req.params.id) }); }
+  catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível ler a sugestão." }); }
+});
+router.post("/sugestao/:id", async (req, res) => {
+  try {
+    const user = (req as AuthenticatedRequest).user as any;
+    const quem = user?.email || "admin";
+    const agora = Date.now(), hist = (sugestoesUser.get(quem) || []).filter((t) => agora - t < 3600_000);
+    if (hist.length && agora - hist[hist.length - 1] < 30_000) return res.status(429).json({ error: "Aguarde 30 segundos entre um pedido e outro." });
+    if (hist.length >= 20) return res.status(429).json({ error: "Limite de 20 sugestões por hora atingido." });
+    const r = await pedirSugestao(req.params.id, req.body?.pontos, quem);
+    if (r.nova) sugestoesUser.set(quem, [...hist, agora]);
+    res.json(r);
+  } catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível pedir a sugestão." }); }
+});
+
+router.get("/radar", async (_req, res) => {
+  try { res.json({ itens: await listRadar() }); }
+  catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler o Radar." }); }
+});
+
+router.post("/radar/:id", async (req, res) => {
+  try { await decidirRadar(req.params.id, String(req.body?.decisao || "")); res.json({ ok: true }); }
+  catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível salvar a decisão." }); }
+});
+
+const ultimoPedido = new Map<string, number>();
+router.get("/rodada", async (_req, res) => {
+  try { res.json({ rodada: await ultimaRodada() }); }
+  catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler a rodada." }); }
+});
+
+router.post("/rodada", async (req, res) => {
+  try {
+    const user = (req as AuthenticatedRequest).user as any;
+    const quem = user?.email || "admin";
+    if (Date.now() - (ultimoPedido.get(quem) || 0) < 60_000) return res.status(429).json({ error: "Aguarde um minuto entre um clique e outro." });
+    ultimoPedido.set(quem, Date.now());
+    const horarios = await definirHorarios();
+    const r = await pedirRodada(quem);
+    res.json({ horarios, ...r });
+  } catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível pedir a rodada." }); }
+});
+
+// Caixinha do dia: frase aberta no story, abertura e encerramento (a postagem fracionada é do vigia do Mac).
+router.get("/caixinha", async (req, res) => {
+  try { res.json(await caixinhaDoDia(isDay(req.query.dia) ? String(req.query.dia) : localDay(Date.now()))); }
+  catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler a caixinha do dia." }); }
+});
+
+const ultimaCaixinha = new Map<string, number>();
+router.post("/caixinha", async (req, res) => {
+  try {
+    const user = (req as AuthenticatedRequest).user as any;
+    const quem = user?.email || "admin";
+    if (Date.now() - (ultimaCaixinha.get(quem) || 0) < 10_000) return res.status(429).json({ error: "Aguarde alguns segundos entre um clique e outro." });
+    ultimaCaixinha.set(quem, Date.now());
+    const dia = isDay(req.body?.dia) ? String(req.body.dia) : localDay(Date.now());
+    await salvarCaixinha(String(req.body?.acao || ""), req.body?.frase, quem, undefined, Date.now(), dia);
+    res.json(await caixinhaDoDia(dia));
+  } catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível salvar a caixinha." }); }
 });
 
 export default router;

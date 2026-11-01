@@ -1,4 +1,5 @@
 import axios from "axios";
+import { portaoClickup } from "./clickupLimiter";
 import FormData from "form-data";
 import { DeliveryTypeKind, withDeliveryType, withoutDeliveryType } from "../config/clickupDeliveryType";
 
@@ -40,6 +41,7 @@ export class ClickUpService {
 
     private static async requestWithRetry(fn: () => Promise<any>, retries = 3, delay = 2000): Promise<any> {
         try {
+            await portaoClickup.vaga();
             return await fn();
         } catch (error: any) {
             if (error.response?.status === 429 && retries > 0) {

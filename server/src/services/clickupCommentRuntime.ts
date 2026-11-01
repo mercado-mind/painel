@@ -1,4 +1,5 @@
 import axios from "axios";
+import { portaoClickup } from "./clickupLimiter";
 import { supabase } from "../config/supabase";
 import { redis } from "../config/redis";
 import { QUEUE_NAMESPACE } from "../queues/queueNames";
@@ -35,6 +36,7 @@ const clickUpApi: CommentApi = {
         let startId: string | null = null;
         for (let page = 0; page < MAX_PAGES; page += 1) {
             await clickUpCommentRateLimiter.acquire();
+            await portaoClickup.vaga();
             let response;
             try {
                 response = await axios.get(`https://api.clickup.com/api/v2/task/${encodeURIComponent(taskId)}/comment`, {

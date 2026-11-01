@@ -2,6 +2,8 @@
 // e o que já saiu no Instagram, e monta a fila do dia, a semana e os alertas.
 // Fase 1 sem tabelas novas: o ClickUp é a fonte e as metas ficam no código.
 
+import { criarLimitador, portaoClickup } from "./clickupLimiter";
+
 const DAY = 86_400_000;
 const TZ_OFFSET = -3 * 3600_000; // America/Sao_Paulo (sem horário de verão)
 
@@ -12,7 +14,7 @@ export type CardState = "revisao" | "standby" | "aprovado" | "programado" | "pos
 export type Formato = "reel" | "story" | "carrossel" | "estatico";
 export type Card = {
   id: string; name: string; title: string; status: string; state: CardState; tags: string[];
-  due: number | null; day: string | null; hour: string | null; formato: Formato; url: string; thumb: string | null; corrigido: boolean;
+  due: number | null; day: string | null; hour: string | null; formato: Formato; url: string; thumb: string | null; corrigido: boolean; video?: string | null; tipoStory?: string | null; updated?: number;
 };
 
 const clickupKey = () => process.env.CHAVE_CLICKUP?.replace(/['"\r\n]+/g, "").trim() || "";
@@ -26,6 +28,22 @@ export function formatoDe(name: string): Formato {
   if (/\bstor(y|ies)\b/.test(n)) return "story";
   if (/carrossel|cards?\b|\[not[ií]cia\]/.test(n)) return "carrossel";
   return "estatico";
+}
+
+// Tipo do story pelo nome do card ("@kaue.fontana — DD/MM — Story caixinha — tema").
+const TIPOS_STORY: Array<[RegExp, string]> = [[/caixinha|pergunta/, "Caixinha"], [/enquete|quiz|vota/, "Enquete"], [/narrativ|hist[oó]ria|sequ[eê]ncia/, "Narrativa"],
+  [/bastidor/, "Bastidor"], [/not[ií]cia|radar/, "Notícia"], [/depoimento|case|prova/, "Prova"], [/repost|compartilh/, "Repost"], [/cta|oferta|link|diagn[oó]stico/, "CTA"], [/opini[aã]o|tweet/, "Opinião"]];
+export function tipoStory(name: string): string {
+  const n = name.toLowerCase();
+  return TIPOS_STORY.find(([re]) => re.test(n))?.[1] || "Story";
+}
+export const ehCaixinha = (c: Card) => c.formato === "story" && (c.tipoStory === "Caixinha" || c.tags.includes("caixinha"));
+export function storiesDoDia(cards: Card[], meta = METAS.stories) {
+  const stories = cards.filter((c) => c.formato === "story").sort((a, b) => (a.due || 0) - (b.due || 0));
+  const ativos = stories.filter((c) => c.state !== "standby" && c.state !== "fechado");
+  const caixinhas = stories.filter(ehCaixinha);
+  return { meta, stories, caixinhas: { total: caixinhas.length, revisao: caixinhas.filter((c) => c.state === "revisao").length,
+    aprovadas: caixinhas.filter((c) => ["aprovado", "programado", "postado"].includes(c.state)).length }, previstos: ativos.length, aprovados: ativos.filter((c) => c.state === "aprovado" || c.state === "programado" || c.state === "postado").length, revisao: ativos.filter((c) => c.state === "revisao").length };
 }
 
 export function estadoDe(status: string, tags: string[]): CardState {
@@ -43,21 +61,23 @@ export function toCard(t: any): Card {
   const name = String(t.name || "");
   const hour = name.match(/\((\d{1,2})h(\d{2})?\)\s*$/);
   const img = (t.attachments || []).find((a: any) => /^(png|jpe?g|webp)$/i.test(a.extension || ""));
+  const vid = (t.attachments || []).find((a: any) => /^(mp4|mov)$/i.test(a.extension || ""));
   const parts = name.split(" — ");
   return {
     id: t.id, name, title: parts.length >= 4 ? parts.slice(3).join(" — ").replace(/\s*\(\d{1,2}h\d{0,2}\)\s*$/, "") : name,
     status: t.status?.status || "", state: estadoDe(t.status?.status || "", tags), tags,
     due, day: due ? localDay(due) : null, hour: hour ? `${hour[1].padStart(2, "0")}h${hour[2] || ""}` : null,
     formato: formatoDe(parts[2] || name), url: t.url, thumb: img?.thumbnail_large || img?.url || null, corrigido: tags.includes("corrigido"),
+    video: vid?.url || null, updated: Number(t.date_updated || 0), tipoStory: formatoDe(parts[2] || name) === "story" ? tipoStory(parts.length >= 4 ? `${parts[2]} ${parts.slice(3).join(" ")}` : name) : null,
   };
 }
 
+// Todas as chamadas da Central passam pelo limitador (≤ 80/min, fila, 429 com espera, leituras iguais deduplicadas).
+const limitador = criarLimitador((path, init) => fetch(`https://api.clickup.com/api/v2${path}`, { ...init, headers: { Authorization: clickupKey(), "Content-Type": "application/json", ...(init.headers || {}) }, signal: AbortSignal.timeout(15000) }),
+  { portao: portaoClickup });
 async function clickup(path: string, init: RequestInit = {}) {
-  const key = clickupKey();
-  if (!key) throw new Error("ClickUp não configurado no servidor.");
-  const res = await fetch(`https://api.clickup.com/api/v2${path}`, { ...init, headers: { Authorization: key, "Content-Type": "application/json", ...(init.headers || {}) }, signal: AbortSignal.timeout(15000) });
-  if (!res.ok) throw new Error(`ClickUp respondeu ${res.status}.`);
-  return res.json();
+  if (!clickupKey()) throw new Error("ClickUp não configurado no servidor.");
+  return limitador.pedir(path, init);
 }
 
 const cache = new Map<string, { until: number; cards: Card[] }>();
@@ -83,7 +103,7 @@ export async function aprovarCard(id: string, fetcher = clickup) {
   const t = await fetcher(`/task/${id}`);
   if (String(t?.list?.id) !== CENTRAL_LIST_ID) throw new Error("Esse card não é da lista do @kaue.fontana.");
   await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ status: "aprovado" }) });
-  cache.clear();
+  cache.clear(); cacheFila = null;
 }
 
 // ---- Instagram (o que realmente saiu hoje) ----
@@ -137,8 +157,13 @@ export function alertas(cards: Card[], ig: IgHoje, now = Date.now()): Alerta[] {
       ? { nivel: "atencao", texto: `"${c.title}" passou do horário e segue como programado`, detalhe: `Era para ${c.hour || "hoje"}; confirme se saiu no Instagram e marque como postado.`, cardId: c.id, url: c.url }
       : { nivel: "critico", texto: `"${c.title}" passou do horário e não saiu`, detalhe: `Era para ${c.hour || "hoje"}; status no ClickUp: ${c.status}.`, cardId: c.id, url: c.url });
   const hora = new Date(now + TZ_OFFSET).getUTCHours();
-  if (!ig.erro && hora >= 15 && ig.stories < METAS.stories)
-    out.push({ nivel: "atencao", texto: `Stories abaixo da meta: ${ig.stories} de ${METAS.stories}`, detalhe: "Já passou das 15h." });
+  const pendentes = cards.filter((c) => c.day === hoje && c.state === "revisao");
+  if (hora >= 15 && pendentes.length)
+    out.push({ nivel: "critico", texto: `${pendentes.length} aprovação(ões) de hoje ainda parada(s) depois das 15h`, detalhe: "O Gabriel deve cobrar e preparar o coringa." });
+  if (!ig.erro && hora >= 18 && ig.stories < METAS.stories)
+    out.push({ nivel: "critico", texto: `Stories abaixo da meta: ${ig.stories} de ${METAS.stories}`, detalhe: "Já passou das 18h. Mostre a operação: tela, reunião, entrega (sem dado de cliente)." });
+  else if (!ig.erro && hora >= 16 && ig.stories < 5)
+    out.push({ nivel: "atencao", texto: `Poucos stories hoje: ${ig.stories}`, detalhe: "Abaixo de 5 depois das 16h. Sugestão: bastidor da operação, tela de análise, reunião do time." });
   if (ig.limite && ig.limite.usado >= ig.limite.total * 0.8)
     out.push({ nivel: "atencao", texto: `Limite de publicação perto do fim: ${ig.limite.usado} de ${ig.limite.total}`, detalhe: "Limite da Meta nas últimas 24h." });
   if (ig.erro) out.push({ nivel: "atencao", texto: "Não foi possível ler o Instagram agora", detalhe: ig.erro });
@@ -148,7 +173,13 @@ export function alertas(cards: Card[], ig: IgHoje, now = Date.now()): Alerta[] {
 // ---- Métricas, formatos e orgânico → pago (Instagram, últimos 28 dias) ----
 export type PostMetrica = { id: string; data: string; tipo: "carrossel" | "reel" | "foto"; legenda: string; link: string; thumb: string | null;
   alcance: number; views: number; salvos: number; compart: number; coment: number; curtidas: number; salvosMil: number; enviosMil: number };
-export type Metricas = { seguidores: number | null; alcanceDia: Array<{ dia: string; alcance: number }>; alcance28: number; posts: PostMetrica[]; erro: string | null };
+export type Metricas = { seguidores: number | null; alcanceDia: Array<{ dia: string; alcance: number }>; alcance28: number; posts: PostMetrica[]; erro: string | null; alcanceFonte?: "conta" | "posts" };
+// Plano B do gráfico: soma o alcance de cada post no dia em que saiu (quando o insight diário da conta não vem).
+export function alcancePorDiaDosPosts(posts: PostMetrica[]) {
+  const m = new Map<string, number>();
+  for (const p of posts) { const d = localDay(Date.parse(p.data)); m.set(d, (m.get(d) || 0) + p.alcance); }
+  return [...m.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([dia, alcance]) => ({ dia, alcance }));
+}
 
 const tipoDe = (m: any): PostMetrica["tipo"] => m.media_product_type === "REELS" || m.media_type === "VIDEO" ? "reel" : m.media_type === "CAROUSEL_ALBUM" ? "carrossel" : "foto";
 const porMil = (n: number, base: number) => base ? Math.round((n / base) * 10000) / 10 : 0;
@@ -156,13 +187,13 @@ const porMil = (n: number, base: number) => base ? Math.round((n / base) * 10000
 let metCache: { until: number; data: Metricas } | null = null;
 export async function metricas(g = graph): Promise<Metricas> {
   if (metCache && metCache.until > Date.now()) return metCache.data;
-  const out: Metricas = { seguidores: null, alcanceDia: [], alcance28: 0, posts: [], erro: null };
+  const out: Metricas = { seguidores: null, alcanceDia: [], alcance28: 0, posts: [], erro: null, alcanceFonte: "conta" };
   if (!igToken() || !igAccount()) { out.erro = "Instagram não configurado no servidor."; return out; }
   try {
     const now = Math.floor(Date.now() / 1000), desde = now - 28 * 86400;
     const [conta, reach, media] = await Promise.all([
       g(igAccount(), { fields: "followers_count" }),
-      g(`${igAccount()}/insights`, { metric: "reach", period: "day", since: String(desde), until: String(now) }),
+      g(`${igAccount()}/insights`, { metric: "reach", period: "day", since: String(desde), until: String(now) }).catch(() => ({ data: [] })),
       g(`${igAccount()}/media`, { fields: "id,caption,media_type,media_product_type,timestamp,permalink,thumbnail_url,media_url,like_count,comments_count", since: String(desde), limit: "100" }),
     ]);
     out.seguidores = conta.followers_count ?? null;
@@ -181,7 +212,9 @@ export async function metricas(g = graph): Promise<Metricas> {
       out.posts.push(...lote);
     }
   } catch (e: any) { out.erro = e.message; }
-  metCache = { until: Date.now() + 30 * 60_000, data: out };
+  if (!out.alcanceDia.length && out.posts.length) { out.alcanceDia = alcancePorDiaDosPosts(out.posts); out.alcanceFonte = "posts"; }
+  // Erro não fica 30 min no cache (uma falha passageira apagava o gráfico da aba Aprender).
+  metCache = { until: Date.now() + (out.erro ? 2 * 60_000 : 30 * 60_000), data: out };
   return out;
 }
 
@@ -193,7 +226,7 @@ export function porFormato(posts: PostMetrica[]): Formato28[] {
     const ps = posts.filter((p) => p.tipo === tipo), alc = ps.reduce((s, p) => s + p.alcance, 0);
     const media = Math.round(alc / ps.length);
     return { tipo, posts: ps.length, alcanceMedio: media, salvosMil: porMil(ps.reduce((s, p) => s + p.salvos, 0), alc), enviosMil: porMil(ps.reduce((s, p) => s + p.compart, 0), alc),
-      leitura: media > total * 1.15 ? "acima" : media < total * 0.85 ? "abaixo" : "na média" } as Formato28;
+      leitura: media >= total * 1.3 ? "acima" : media < total * 0.7 ? "abaixo" : "na média" } as Formato28;
   }).sort((a, b) => b.alcanceMedio - a.alcanceMedio);
 }
 
@@ -201,4 +234,686 @@ export function porFormato(posts: PostMetrica[]): Formato28[] {
 export function candidatosPago(posts: PostMetrica[], now = Date.now()) {
   const alvo = posts.filter((p) => Date.parse(p.data) > now - 14 * DAY && p.alcance >= 100);
   return alvo.map((p) => ({ ...p, forca: Math.round((p.salvosMil + p.enviosMil) * 10) / 10 })).sort((a, b) => b.forca - a.forca).slice(0, 5);
+}
+
+// ---- Aprovação em 1 toque: detalhe do card, validador, correção e troca de horário ----
+export const HASHTAGS_BASE = ["#mercadolivre", "#ecommerce", "#marketplace", "#vendasonline"];
+const HASHTAGS_AMPLAS = ["#vendas", "#vendasnainternet", "#empreender", "#negociosonline", "#lojavirtual"];
+export type Checagem = { regra: string; ok: boolean; detalhe: string };
+export type Caixinha = { pergunta: string; resposta: string };
+export type CardDetalhe = Card & { caixinha?: Caixinha | null; legenda: string; notas: string; funil: string | null; pilar: string | null; intencao: string | null; slides: string[]; imagens: string[]; videos: string[]; checagens: Checagem[]; descricao: string };
+
+// Legenda = exatamente o que o publicador do Mac (publicador_kaue.py: legenda_de / FIM_LEGENDA / INTERNO) manda ao Instagram.
+// Fontes, instruções e notas para o Kaue ficam fora e nunca contam para o limite de 2.200 caracteres.
+export const FIM_LEGENDA = String.raw`\n\s*(?:#{1,6}\s|\*\*|fontes?\b|produzido pela|---|obs\.?:|verificador)`;
+export const INTERNO = /(^|\n)\s*#{1,6}\s|\*\*|\bfontes?\s*:|verificador|acervo \d|\bAH-\d|\bPROV-\d|§|atualizado em \d|anexos s[ãa]o|material do direct|confirmar com|kaue,? responda/i;
+const RE_LEGENDA = new RegExp(String.raw`legenda pronta\s*:?\s*\n([\s\S]*?)(?:` + FIM_LEGENDA + "|$)", "i");
+export function legendaDe(desc: string): string {
+  const m = String(desc || "").match(RE_LEGENDA);
+  return m ? m[1].trim() : "";
+}
+// Tudo o que não vai ao Instagram (cabeçalho, slides, fontes, notas): mostrado à parte como "Notas para você".
+export function notasDe(desc: string): string {
+  const d = String(desc || "");
+  const m = d.match(RE_LEGENDA);
+  if (!m || m.index === undefined) return d.trim();
+  const ini = m.index, fim = ini + m[0].indexOf(m[1]) + m[1].length;
+  return (d.slice(0, ini) + "\n" + d.slice(fim)).replace(/\n{3,}/g, "\n\n").trim();
+}
+export function secao(desc: string, titulo: RegExp, fim: RegExp) {
+  const i = desc.search(titulo);
+  if (i < 0) return "";
+  const resto = desc.slice(i).replace(titulo, "");
+  const j = resto.search(fim);
+  return (j < 0 ? resto : resto.slice(0, j)).trim();
+}
+
+export function validar(legenda: string): Checagem[] {
+  const tags = (legenda.match(/#[\p{L}\d_]+/gu) || []).map((t) => t.toLowerCase());
+  const fora = tags.filter((t) => !HASHTAGS_BASE.includes(t) && !HASHTAGS_AMPLAS.includes(t));
+  const faltam = HASHTAGS_BASE.filter((t) => !tags.includes(t));
+  return [
+    { regra: "Legenda presente", ok: legenda.length > 40, detalhe: legenda.length > 40 ? "Legenda encontrada no card." : "Não achei a seção \"Legenda pronta\" no card." },
+    { regra: "5 hashtags de alcance (AJ-069)", ok: tags.length === 5 && !fora.length && !faltam.length,
+      detalhe: tags.length !== 5 ? `Tem ${tags.length} hashtags; o padrão é 5.` : fora.length ? `Fora do padrão: ${fora.join(" ")}.` : faltam.length ? `Faltam: ${faltam.join(" ")}.` : "Ok." },
+    { regra: "Sem \"dono\" (AJ-030)", ok: !/\bdon[oa]s?\b/i.test(legenda), detalhe: /\bdon[oa]s?\b/i.test(legenda) ? "A legenda usa \"dono\"; troque por seller ou vendedor." : "Ok." },
+    { regra: "Termina com pergunta ou chamada", ok: /[?]\s*(#|$)|coment[ae]|link na bio|direct/i.test(legenda.replace(/\s*#[\p{L}\d_]+/gu, "").trim().slice(-200)), detalhe: "Confere se o fim da legenda chama a pessoa para agir." },
+  ];
+}
+
+// Caixinha: "Pergunta: ...\n\nResposta:\n...\n\n## Fontes ..." (gerador caixinhas.py v2). O que vem depois de "## Fontes" é interno.
+export function caixinhaDe(desc: string): Caixinha | null {
+  const texto = desc.split(/\n\s*#{1,3}\s*Fontes?\b/i)[0];
+  const pergunta = texto.match(/Pergunta:\s*([^\n]+)/i)?.[1].trim() || "";
+  if (!pergunta) return null;
+  const resposta = secao(texto, /Resposta:\s*/i, /\n\s*(Tema:|Fonte)/i).replace(/^\(s[oó] a pergunta[^)]*\)$/i, "");
+  return { pergunta, resposta };
+}
+export function checarCaixinha(cx: Caixinha, temImagem: boolean): Checagem[] {
+  const n = cx.resposta.split(/\s+/).filter(Boolean).length;
+  return [
+    { regra: "Pergunta curta", ok: cx.pergunta.length <= 120, detalhe: `${cx.pergunta.length} caracteres.` },
+    { regra: "Resposta de 20 a 90 palavras (ou ao vivo)", ok: !n || (n >= 20 && n <= 90), detalhe: n ? `${n} palavras.` : "Só a pergunta: o Kaue responde ao vivo." },
+    { regra: "Sem fonte no texto do story", ok: !/\bSOP\b|fonte:/i.test(`${cx.pergunta}\n${cx.resposta}`), detalhe: "A fonte fica só em \"## Fontes\", nunca no story." },
+    { regra: "Imagem anexada", ok: temImagem, detalhe: temImagem ? "Ok." : "O card está sem o PNG da caixinha." },
+  ];
+}
+
+export function detalhar(t: any): CardDetalhe {
+  const c = toCard(t);
+  const desc = String(t.markdown_description || t.description || "");
+  const cx = c.formato === "story" && (c.tipoStory === "Caixinha" || c.tags.includes("caixinha")) ? caixinhaDe(desc) : null;
+  const legenda = legendaDe(desc);
+  const slidesTxt = secao(desc, /\n\s*slides\s*\n/i, /\n\s*legenda pronta/i);
+  const imagens = (t.attachments || []).filter((a: any) => /^(png|jpe?g|webp)$/i.test(a.extension || ""))
+    .sort((a: any, b: any) => String(a.title).localeCompare(String(b.title), "pt-BR", { numeric: true })).map((a: any) => a.url);
+  return { ...c, legenda, notas: notasDe(desc).slice(0, 6000), descricao: desc.slice(0, 6000), funil: desc.match(/Funil:\s*([^·\n]+)/i)?.[1].trim() || null, pilar: desc.match(/Pilar:\s*([^·\n]+)/i)?.[1].trim() || null,
+    intencao: desc.match(/Inten[cç][aã]o:\s*([^\n]+)/i)?.[1].trim() || null, slides: ("\n" + slidesTxt).split(/\n\s*\d+\.\s*/).map((s) => s.trim()).filter(Boolean),
+    imagens, videos: (t.attachments || []).filter((a: any) => /^(mp4|mov)$/i.test(a.extension || "")).map((a: any) => a.url), checagens: validar(legenda),
+    ...(cx ? { caixinha: cx, legenda: [cx.pergunta, cx.resposta].filter(Boolean).join("\n\n"), checagens: checarCaixinha(cx, imagens.length > 0) } : {}) };
+}
+
+// ---- Histórico de correções do card (comentários do ClickUp) ----
+// Pedido: "Correção pedida pela Central…" ou comentário do Kaue que não é nosso. Resposta: "Ajuste aplicado…" / "Correção…".
+export const PREFIXOS_NOSSOS = ["Correção", "Ajuste aplicado", "Programado", "Postado", "Publicado", "Calendário reorganizado"];
+export type EventoHistorico = { id: string; data: number; autor: string; tipo: "pedido" | "resposta" | "sistema"; texto: string };
+export function tipoComentario(texto: string): EventoHistorico["tipo"] {
+  const t = texto.trim();
+  if (/^Correção pedida pela Central/i.test(t)) return "pedido";
+  if (/^(Ajuste aplicado|Correção)/i.test(t)) return "resposta";
+  if (PREFIXOS_NOSSOS.some((p) => t.startsWith(p))) return "sistema";
+  return "pedido";
+}
+export function historicoDe(comments: any[]): { eventos: EventoHistorico[]; correcoes: number; pendente: boolean } {
+  const eventos = (comments || []).map((c: any) => {
+    const texto = String(c.comment_text || "").trim();
+    return { id: String(c.id), data: Number(c.date || 0), autor: String(c.user?.username || c.user?.email || ""), tipo: tipoComentario(texto),
+      texto: texto.replace(/^Correção pedida pela Central de Marketing \([^)]*\):\s*/i, "").slice(0, 1500) };
+  }).filter((e) => e.texto).sort((a, b) => a.data - b.data);
+  const pedidos = eventos.filter((e) => e.tipo === "pedido");
+  const ult = [...eventos].reverse().find((e) => e.tipo !== "sistema");
+  return { eventos, correcoes: pedidos.length, pendente: ult?.tipo === "pedido" };
+}
+export async function historicoCard(id: string, fetcher = clickup) {
+  await cardDetalhe(id, fetcher);
+  const r = await fetcher(`/task/${id}/comment`);
+  return historicoDe(r?.comments || []);
+}
+
+// ---- Fila de aprovação (aba Aprovar): classificação, prioridade e correções em lote ----
+export type Fila = "aprovar" | "corrigidos" | "aguardando" | "agendados" | "publicados";
+export type TipoFila = "feed" | "reels" | "stories" | "caixinhas";
+export type ResumoCorrecao = { correcoes: number; pendente: boolean; ultimoPedido: string | null; ultimaResposta: string | null; respostaEm: number | null; pedidoEm: number | null };
+export type Urgencia = "atrasado" | "vermelho" | "amarelo" | "normal";
+export type ItemFila = Card & ResumoCorrecao & { fila: Fila; tipo: TipoFila; minutos: number | null; urgencia: Urgencia; semHistorico: "" | "desligado" | "carregando" };
+export const FILAS: Fila[] = ["aprovar", "corrigidos", "aguardando", "agendados", "publicados"];
+export const TIPOS_FILA: TipoFila[] = ["feed", "reels", "stories", "caixinhas"];
+
+export function tipoFila(c: Card): TipoFila {
+  if (ehCaixinha(c)) return "caixinhas";
+  return c.formato === "story" ? "stories" : c.formato === "reel" ? "reels" : "feed";
+}
+export function resumoCorrecao(comments: any[]): ResumoCorrecao {
+  const h = historicoDe(comments);
+  const uteis = h.eventos.filter((e) => e.tipo !== "sistema");
+  const ped = [...uteis].reverse().find((e) => e.tipo === "pedido") || null;
+  const resp = [...uteis].reverse().find((e) => e.tipo === "resposta") || null;
+  return { correcoes: h.correcoes, pendente: h.pendente, ultimoPedido: ped?.texto.slice(0, 400) || null, ultimaResposta: resp?.texto.slice(0, 400) || null, respostaEm: resp?.data || null, pedidoEm: ped?.data || null };
+}
+export function urgenciaDe(due: number | null, now = Date.now()): { minutos: number | null; urgencia: Urgencia } {
+  if (!due) return { minutos: null, urgencia: "normal" };
+  const minutos = Math.round((due - now) / 60_000);
+  return { minutos, urgencia: minutos < 0 ? "atrasado" : minutos < 120 ? "vermelho" : minutos < 24 * 60 ? "amarelo" : "normal" };
+}
+// Para aprovar = revisão sem pedido pendente e sem ajuste a conferir; Corrigidos = último comentário útil é o ajuste,
+// depois de um pedido; Aguardando = último comentário útil é pedido; Agendados = aprovado com data futura; Publicados = postado nos últimos 7 dias.
+export function classificar(c: Card, r: ResumoCorrecao | undefined, now = Date.now()): Fila | null {
+  if (c.state === "postado") return c.due && c.due > now - 7 * DAY ? "publicados" : null;
+  if (c.state === "aprovado" || c.state === "programado") return c.due && c.due > now ? "agendados" : null;
+  if (c.state !== "revisao") return null;
+  if (r?.pendente) return "aguardando";
+  if (r && r.correcoes > 0 && r.respostaEm && (!r.pedidoEm || r.respostaEm >= r.pedidoEm)) return "corrigidos";
+  return "aprovar";
+}
+// Ordem: o que vence primeiro no topo (atrasados primeiro, por serem os menores); publicados do mais recente para trás.
+export function ordenarFila(itens: ItemFila[]): ItemFila[] {
+  const vence = (i: ItemFila) => i.due ?? Number.MAX_SAFE_INTEGER;
+  return [...itens].sort((a, b) => a.fila === "publicados" && b.fila === "publicados" ? (b.due || 0) - (a.due || 0) : vence(a) - vence(b) || a.title.localeCompare(b.title));
+}
+export function montarFila(cards: Card[], resumos: Map<string, ResumoCorrecao>, now = Date.now(), caixinhasLigadas = true) {
+  const itens: ItemFila[] = [];
+  for (const c of cards) {
+    const r = resumos.get(c.id);
+    const fila = classificar(c, r, now);
+    if (!fila) continue;
+    const u = fila === "publicados" ? { minutos: null, urgencia: "normal" as Urgencia } : urgenciaDe(c.due, now);
+    const tipo = tipoFila(c);
+    const precisa = c.state === "revisao" || fila === "agendados";
+    const semHistorico = r || !precisa ? "" : tipo === "caixinhas" && !caixinhasLigadas ? "desligado" : "carregando";
+    itens.push({ ...c, correcoes: 0, pendente: false, ultimoPedido: null, ultimaResposta: null, respostaEm: null, pedidoEm: null, ...(r || {}), fila, tipo, ...u, semHistorico });
+  }
+  const contagens = Object.fromEntries(FILAS.map((f) => [f, Object.fromEntries(TIPOS_FILA.map((t) => [t, itens.filter((i) => i.fila === f && i.tipo === t).length]))])) as Record<Fila, Record<TipoFila, number>>;
+  return { itens: ordenarFila(itens), contagens };
+}
+// Comentários por card em lote, com cache por versão do card (date_updated) e poucas chamadas simultâneas (limite do ClickUp).
+const cacheComentarios = new Map<string, { updated: number; until: number; r: ResumoCorrecao }>();
+export function limparCacheComentarios() { cacheComentarios.clear(); }
+export async function resumosCorrecao(cards: Card[], fetcher = clickup, paralelo = 4, limite = Infinity): Promise<Map<string, ResumoCorrecao>> {
+  const out = new Map<string, ResumoCorrecao>();
+  const falta: Card[] = [];
+  for (const c of cards) {
+    const hit = cacheComentarios.get(c.id);
+    if (hit && hit.updated === (c.updated || 0) && hit.until > Date.now()) out.set(c.id, hit.r); else falta.push(c);
+  }
+  // Teto de leituras por carregamento: primeiro os que vencem antes; o resto completa na próxima chamada (cache).
+  falta.sort((a, b) => (a.due ?? Number.MAX_SAFE_INTEGER) - (b.due ?? Number.MAX_SAFE_INTEGER));
+  falta.splice(limite);
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(paralelo, falta.length) }, async () => {
+    while (i < falta.length) {
+      const c = falta[i++];
+      try {
+        const r = resumoCorrecao((await fetcher(`/task/${c.id}/comment`))?.comments || []);
+        cacheComentarios.set(c.id, { updated: c.updated || 0, until: Date.now() + 30 * 60_000, r });
+        out.set(c.id, r);
+      } catch { /* sem comentários: segue sem selo */ }
+    }
+  }));
+  return out;
+}
+export const LIMITE_COMENTARIOS = 40;
+type FilaCache = ReturnType<typeof montarFila> & { geradoEm: number; incompleto: number };
+let cacheFila: Map<string, { until: number; v: FilaCache }> | null = null;
+// Caixinhas (são ~70) só têm comentários lidos quando o chip Caixinhas está ligado; sem ele elas ficam com "?".
+export async function filaAprovacao(fetcher = clickup, now = Date.now(), caixinhas = false, limite = LIMITE_COMENTARIOS) {
+  const chave = caixinhas ? "cx" : "sem";
+  const hit = cacheFila?.get(chave);
+  if (hit && hit.until > Date.now()) return hit.v;
+  const cards = await listCards(localDay(now - 7 * DAY), 22, fetcher);
+  const precisam = cards.filter((c) => (c.state === "revisao" || ((c.state === "aprovado" || c.state === "programado") && (c.due || 0) > now)) && (caixinhas || !ehCaixinha(c)));
+  const base = montarFila(cards, await resumosCorrecao(precisam, fetcher, 4, limite), now, caixinhas);
+  const incompleto = base.itens.filter((i) => i.semHistorico === "carregando").length;
+  const v = { ...base, geradoEm: now, incompleto };
+  if (!cacheFila) cacheFila = new Map();
+  cacheFila.set(chave, { until: Date.now() + (incompleto ? 5_000 : 45_000), v });
+  return v;
+}
+export function limparCacheFila() { cacheFila = null; }
+
+// Miniatura real do card: a listagem de tarefas do ClickUp não traz anexos, então lê o card (cache de 1 h).
+const thumbCache = new Map<string, { until: number; thumb: string | null; v?: number }>();
+export function primeiraImagem(t: any): string | null {
+  const imgs = (t?.attachments || []).filter((a: any) => /^(png|jpe?g|webp)$/i.test(a.extension || ""))
+    .sort((a: any, b: any) => String(a.title).localeCompare(String(b.title), "pt-BR", { numeric: true }));
+  const a = imgs[0];
+  return a ? a.thumbnail_medium || a.thumbnail_large || a.thumbnail_small || a.url || null : null;
+}
+// v = data de atualização do card (date_updated): mudou o card, a miniatura é relida mesmo dentro do cache.
+export async function thumbDoCard(id: string, fetcher = clickup, v = 0): Promise<string | null> {
+  if (!/^[a-z0-9]{6,12}$/i.test(id)) throw new Error("Card inválido.");
+  const hit = thumbCache.get(id);
+  if (hit && hit.until > Date.now() && (!v || (hit.v || 0) >= v)) return hit.thumb;
+  const t = await fetcher(`/task/${id}`);
+  if (String(t?.list?.id) !== CENTRAL_LIST_ID) throw new Error("Esse card não é da lista do @kaue.fontana.");
+  const thumb = primeiraImagem(t);
+  thumbCache.set(id, { until: Date.now() + (thumb ? 6 * 60 : 5) * 60_000, thumb, v: Number(t?.date_updated || v || 0) });
+  if (thumbCache.size > 500) thumbCache.delete(thumbCache.keys().next().value as string);
+  return thumb;
+}
+
+export async function cardDetalhe(id: string, fetcher = clickup): Promise<CardDetalhe> {
+  if (!/^[a-z0-9]{6,12}$/i.test(id)) throw new Error("Card inválido.");
+  const t = await fetcher(`/task/${id}?include_markdown_description=true`);
+  if (String(t?.list?.id) !== CENTRAL_LIST_ID) throw new Error("Esse card não é da lista do @kaue.fontana.");
+  return detalhar(t);
+}
+
+export async function pedirCorrecao(id: string, texto: string, quem: string, fetcher = clickup) {
+  const msg = texto.trim();
+  if (msg.length < 3) throw new Error("Escreva o que precisa corrigir.");
+  await cardDetalhe(id, fetcher);
+  await fetcher(`/task/${id}/comment`, { method: "POST", body: JSON.stringify({ comment_text: `Correção pedida pela Central de Marketing (${quem}):\n${msg.slice(0, 2000)}`, notify_all: true }) });
+  await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ status: "revisão" }) });
+  cache.clear(); cacheFila = null; thumbCache.delete(id);
+}
+
+export async function trocarHorario(id: string, dia: string, hora: number, fetcher = clickup) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dia) || !Number.isInteger(hora) || hora < 6 || hora > 23) throw new Error("Data ou hora inválida.");
+  const d = await cardDetalhe(id, fetcher);
+  const due = dayStart(dia) + hora * 3600_000;
+  const dd = `${dia.slice(8)}/${dia.slice(5, 7)}`;
+  let name = d.name.replace(/\(\d{1,2}h\d{0,2}\)\s*$/, `(${hora}h)`);
+  if (!/\(\d{1,2}h\)\s*$/.test(name)) name = `${name} (${hora}h)`;
+  name = name.replace(/^(@[\w.]+ — )\d{2}\/\d{2}( — )/, `$1${dd}$2`);
+  await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ due_date: due, due_date_time: true, name }) });
+  cache.clear(); cacheFila = null;
+}
+
+// ---- Leitura contra a mediana de 28 dias (replicar / ajustar / parar) ----
+export function mediana(ns: number[]) { const s = [...ns].sort((a, b) => a - b); return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : 0; }
+export function selo(valor: number, med: number): "replicar" | "ajustar" | "parar" { return valor >= med * 1.3 ? "replicar" : valor < med * 0.7 ? "parar" : "ajustar"; }
+
+// ---- Produção de vídeo: etapas por etiqueta no card do ClickUp ----
+export const ETAPAS_VIDEO = ["pauta", "roteiro", "gravado", "edicao", "revisor-interno"] as const;
+export type EtapaVideo = (typeof ETAPAS_VIDEO)[number] | "kaue" | "aprovado" | "agendado" | "publicado";
+export function etapaVideo(c: Card): EtapaVideo {
+  if (c.state === "postado") return "publicado";
+  if (c.state === "programado") return "agendado";
+  if (c.state === "aprovado") return "aprovado";
+  const tag = [...ETAPAS_VIDEO].reverse().find((e) => c.tags.includes(e));
+  if (c.state === "revisao" && (!tag || tag === "revisor-interno") && c.tags.includes("pronto-kaue")) return "kaue";
+  return tag || "pauta";
+}
+
+export async function moverEtapa(id: string, etapa: string, fetcher = clickup) {
+  if (![...ETAPAS_VIDEO, "pronto-kaue"].includes(etapa)) throw new Error("Etapa inválida.");
+  const d = await cardDetalhe(id, fetcher);
+  for (const t of [...ETAPAS_VIDEO, "pronto-kaue"]) if (d.tags.includes(t) && t !== etapa) await fetcher(`/task/${id}/tag/${encodeURIComponent(t)}`, { method: "DELETE" });
+  await fetcher(`/task/${id}/tag/${encodeURIComponent(etapa)}`, { method: "POST" });
+  cache.clear(); cacheFila = null;
+}
+
+// ---- Coringas: cards com a etiqueta "coringa", pré-aprovados e perenes ----
+export function coringaPara(alvo: Card, coringas: Card[]) {
+  const mesmo = coringas.find((c) => c.formato === alvo.formato);
+  return mesmo || coringas[0] || null;
+}
+export type TrocaCoringa = { alvo: Card; coringa: Card | null; minutos: number };
+export function trocasPendentes(cards: Card[], coringas: Card[], now = Date.now()): TrocaCoringa[] {
+  return cards.filter((c) => c.state === "revisao" && c.due && c.due > now && c.due - now <= 30 * 60_000)
+    .map((alvo) => ({ alvo, coringa: coringaPara(alvo, coringas), minutos: Math.round((alvo.due! - now) / 60_000) }));
+}
+export const coringaLigado = () => process.env.CENTRAL_CORINGA_AUTOMATICO === "ligado";
+
+// ---- Publicador próprio: confere cada card aprovado com as mesmas regras do publicador do Mac ----
+// O publicador do Mac (publicador_kaue.py) publica de verdade desde 31/10/2026; não há modo simulação.
+export const publicadorReal = () => true;
+export type PlanoPublicacao = { cardId: string; titulo: string; tipo: "CAROUSEL" | "IMAGE" | "REELS" | "STORIES"; midias: Array<{ url: string; ok: boolean; motivo?: string }>; legenda: string; problemas: string[]; modo: "simulação" | "real" };
+export function planejarPublicacao(d: CardDetalhe, anexos: Array<{ url: string; extension: string }>): PlanoPublicacao {
+  const midias = anexos.map((a) => {
+    const ext = (a.extension || "").toLowerCase();
+    if (["jpg", "jpeg"].includes(ext)) return { url: a.url, ok: true };
+    if (ext === "mp4" || ext === "mov") return { url: a.url, ok: true };
+    // PNG é convertido para JPEG pelo publicador (para_jpeg) antes de ir à Meta: não é problema.
+    if (ext === "png") return { url: a.url, ok: true };
+    return { url: a.url, ok: false, motivo: `formato ${ext || "desconhecido"}: o publicador só envia JPEG, PNG (convertido) e vídeo MP4/MOV` };
+  });
+  const video = midias.some((m) => /\.(mp4|mov)(\?|$)/i.test(m.url));
+  const tipo = d.formato === "story" ? "STORIES" : video ? "REELS" : midias.length > 1 ? "CAROUSEL" : "IMAGE";
+  const problemas: string[] = [];
+  if (!midias.length) problemas.push("Card sem imagem ou vídeo anexado.");
+  if (midias.some((m) => !m.ok)) problemas.push("Há mídia em formato que o publicador não envia (só JPEG, PNG e MP4/MOV).");
+  if (tipo === "CAROUSEL" && midias.length > 10) problemas.push("Carrossel com mais de 10 imagens.");
+  if (tipo !== "STORIES" && d.legenda.length < 40) problemas.push("Sem legenda pronta no card.");
+  if (d.legenda.length > 2200) problemas.push("Legenda passa de 2.200 caracteres.");
+  if (tipo !== "STORIES" && INTERNO.test(d.legenda)) problemas.push("Legenda com texto interno (fontes/avisos): o publicador bloqueia.");
+  if (d.state !== "aprovado" && d.state !== "programado") problemas.push("O card não está aprovado.");
+  return { cardId: d.id, titulo: d.title, tipo, midias, legenda: d.legenda, problemas, modo: publicadorReal() ? "real" : "simulação" };
+}
+
+// O que cada problema do publicador pede (Kaue, 31/10: "não sei se é só simulação ou se tem que corrigir algo").
+export type AcaoProblema = { problema: string; onde: "card" | "publicador"; acao: string; correcao: string | null };
+export function classificarProblema(problema: string): AcaoProblema {
+  const p = problema.trim();
+  if (/sem imagem ou v[ií]deo/i.test(p)) return { problema: p, onde: "card", acao: "Anexar as imagens (ou o vídeo) no card", correcao: "O card está sem imagem/vídeo anexado. Gerar e anexar as artes do post." };
+  if (/formato .* n[aã]o (aceit|envia)|publicador n[aã]o envia|Meta n[aã]o aceita/i.test(p)) return { problema: p, onde: "card", acao: "Trocar os anexos por JPEG ou PNG", correcao: "Há anexo em formato que o publicador não envia (ex.: WEBP). Exportar em JPEG ou PNG e trocar os anexos." };
+  if (/mais de 10 imagens/i.test(p)) return { problema: p, onde: "card", acao: "Reduzir o carrossel para no máximo 10 slides", correcao: "O carrossel passa de 10 imagens. Reduzir para no máximo 10 slides." };
+  if (/sem legenda/i.test(p)) return { problema: p, onde: "card", acao: "Escrever a legenda pronta no card", correcao: "O card está sem a seção \"Legenda pronta\". Escrever a legenda com as 5 hashtags." };
+  if (/2\.200|passa de/i.test(p)) return { problema: p, onde: "card", acao: "Encurtar a legenda", correcao: "A legenda passa de 2.200 caracteres. Encurtar mantendo a chamada final e as 5 hashtags." };
+  if (/texto interno|bloquead/i.test(p)) return { problema: p, onde: "card", acao: "Tirar o texto interno da legenda", correcao: "A legenda tem texto interno (fontes, notas de produção). Deixar só o texto que vai ao ar." };
+  if (/n[aã]o est[aá] aprovado/i.test(p)) return { problema: p, onde: "card", acao: "Aprovar o card", correcao: null };
+  return { problema: p, onde: "publicador", acao: "Problema do publicador, não do card: o TI verifica", correcao: null };
+}
+
+export async function planoDoCard(id: string, fetcher = clickup) {
+  const t = await fetcher(`/task/${id}?include_markdown_description=true`);
+  if (String(t?.list?.id) !== CENTRAL_LIST_ID) throw new Error("Esse card não é da lista do @kaue.fontana.");
+  const d = detalhar(t);
+  const anexos = (t.attachments || []).filter((a: any) => /^(png|jpe?g|webp|mp4|mov)$/i.test(a.extension || ""))
+    .sort((a: any, b: any) => String(a.title).localeCompare(String(b.title), "pt-BR", { numeric: true }));
+  return planejarPublicacao(d, anexos);
+}
+
+export async function listCoringas(fetcher = clickup): Promise<Card[]> {
+  const r = await fetcher(`/list/${CENTRAL_LIST_ID}/task?tags[]=coringa&include_closed=false`);
+  return (r?.tasks || []).map(toCard).filter((c: Card) => c.state !== "postado");
+}
+
+// ---- Lista "Central — Sistema": resumo com IA e Radar (gravados pelas rotinas) ----
+export const SISTEMA_LIST_ID = process.env.CENTRAL_MKT_SISTEMA_LIST || "1400480000009940";
+export type RadarItem = { id: string; titulo: string; tipo: string; fato: string; fonte: string; acao: string; status: string; url: string; criado: number };
+export function linhasResumo(desc: string) {
+  return desc.split("\n").map((l) => l.replace(/^[-*]\s*/, "").trim()).filter((l) => /^(Fato|Hipótese|Hipotese|Recomendação|Recomendacao):/i.test(l));
+}
+export async function resumoIA(dia: string, fetcher = clickup) {
+  const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=resumo&include_markdown_description=true&include_closed=true`);
+  const t = (r?.tasks || []).find((x: any) => String(x.name).includes(dia));
+  return t ? { dia, linhas: linhasResumo(String(t.markdown_description || t.description || "")), url: t.url } : null;
+}
+export function toRadar(t: any): RadarItem {
+  const desc = String(t.markdown_description || t.description || "");
+  const tipos = ["plataforma", "formato", "concorrente", "instagram"];
+  return { id: t.id, titulo: String(t.name).replace(/^\[Radar\]\s*/i, ""), tipo: (t.tags || []).map((g: any) => g.name).find((n: string) => tipos.includes(n)) || "outro",
+    fato: desc.split("\n").find((l) => l.trim() && !/^(Fonte|A[cç][aã]o sugerida):/i.test(l.trim()))?.trim() || "",
+    fonte: desc.match(/Fonte:\s*([^\n]+)/i)?.[1].trim() || "", acao: desc.match(/A[cç][aã]o sugerida:\s*([^\n]+)/i)?.[1].trim() || "",
+    status: t.status?.status || "", url: t.url, criado: Number(t.date_created || 0) };
+}
+export async function listRadar(fetcher = clickup): Promise<RadarItem[]> {
+  const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?include_markdown_description=true&include_closed=true`);
+  return (r?.tasks || []).filter((t: any) => /^\[Radar\]/i.test(t.name)).map(toRadar).sort((a: RadarItem, b: RadarItem) => b.criado - a.criado);
+}
+export async function decidirRadar(id: string, decisao: string, fetcher = clickup) {
+  if (!["pauta", "guardado", "descartado"].includes(decisao)) throw new Error("Decisão inválida.");
+  if (!/^[a-z0-9]{6,12}$/i.test(id)) throw new Error("Item inválido.");
+  const t = await fetcher(`/task/${id}`);
+  if (String(t?.list?.id) !== SISTEMA_LIST_ID || !/^\[Radar\]/i.test(t.name)) throw new Error("Esse item não é do Radar.");
+  await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ status: decisao }) });
+}
+
+// ---- Botão "Atualizar": horário dos aprovados (regra fixa) + pedido de rodada ao vigia do Mac ----
+// Horários da grade (Kaue, 31/10): 10h carrossel educativo, 12h formato curto, 18h provocação/história.
+export const HORA_POR_FORMATO: Record<Formato, number | null> = { carrossel: 10, estatico: 12, reel: 18, story: null };
+export function proximoHorario(c: Card, ocupados: Set<string>, hoje: string): { dia: string; hora: number } | null {
+  const hora = HORA_POR_FORMATO[c.formato];
+  if (hora === null) return null;
+  for (let i = 1; i <= 14; i++) {
+    const dia = localDay(dayStart(hoje) + i * DAY + 12 * 3600_000);
+    if (!ocupados.has(`${dia}:${hora}`)) return { dia, hora };
+  }
+  return null;
+}
+export async function definirHorarios(fetcher = clickup, now = Date.now()) {
+  const r = await fetcher(`/list/${CENTRAL_LIST_ID}/task?statuses[]=aprovado&include_closed=false`);
+  const semData = (r?.tasks || []).filter((t: any) => !t.due_date).map(toCard);
+  const hoje = localDay(now);
+  const ocupados = new Set((await listCards(hoje, 15, fetcher)).filter((c) => c.state !== "standby" && c.state !== "fechado" && c.due)
+    .map((c) => `${c.day}:${new Date(c.due! + TZ_OFFSET).getUTCHours()}`));
+  const feitos: Array<{ id: string; titulo: string; dia: string; hora: number }> = [];
+  for (const c of semData) {
+    const h = proximoHorario(c, ocupados, hoje);
+    if (!h) continue;
+    await trocarHorario(c.id, h.dia, h.hora, fetcher);
+    ocupados.add(`${h.dia}:${h.hora}`);
+    feitos.push({ id: c.id, titulo: c.title, ...h });
+  }
+  return feitos;
+}
+
+export type RodadaEstado = "pedido" | "andamento" | "pronta" | "erro";
+export type Rodada = { id: string; nome: string; estado: RodadaEstado; criado: number; resumo: string; url: string };
+const RODADA_TAGS: RodadaEstado[] = ["pedido", "andamento", "pronta", "erro"];
+export function toRodada(t: any): Rodada {
+  const tags = (t.tags || []).map((g: any) => String(g.name).toLowerCase());
+  const estado = RODADA_TAGS.find((e) => tags.includes(`rodada-${e}`)) || "pedido";
+  return { id: t.id, nome: String(t.name), estado, criado: Number(t.date_created || 0), resumo: String(t.markdown_description || t.description || ""), url: t.url };
+}
+export async function ultimaRodada(fetcher = clickup): Promise<Rodada | null> {
+  const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=rodada&include_markdown_description=true&include_closed=true&order_by=created`);
+  const ts = (r?.tasks || []).filter((t: any) => /^\[Rodada\] /.test(t.name)).map(toRodada).sort((a: Rodada, b: Rodada) => b.criado - a.criado);
+  return ts[0] || null;
+}
+export async function pedirRodada(quem: string, fetcher = clickup, now = Date.now()) {
+  const ult = await ultimaRodada(fetcher);
+  if (ult && (ult.estado === "pedido" || ult.estado === "andamento") && now - ult.criado < 30 * 60_000) return { rodada: ult, nova: false };
+  if (ult && now - ult.criado < 10 * 60_000) throw new Error("Já houve uma rodada há menos de 10 minutos. Tente daqui a pouco.");
+  const d = new Date(now + TZ_OFFSET).toISOString();
+  const nome = `[Rodada] ${d.slice(8, 10)}/${d.slice(5, 7)} ${d.slice(11, 16)}`;
+  const t = await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: nome, description: `Pedida pela Central de Marketing (${quem}).`, tags: ["rodada", "rodada-pedido"] }) });
+  return { rodada: toRodada({ name: nome, ...t, tags: [{ name: "rodada" }, { name: "rodada-pedido" }], date_created: t?.date_created || now }), nova: true };
+}
+
+// ---- Aba Hoje em 10 segundos: semáforo das metas, próximo post, semana e indicadores de 4 semanas ----
+// Caixinha só seg/sex/sáb/dom (getUTCDay do dia local). Conta cards com etiqueta "caixinha" postados no dia.
+export const DIAS_CAIXINHA = [1, 5, 6, 0];
+export const META_CAIXINHA = 1;
+export const temCaixinha = (dia: string) => DIAS_CAIXINHA.includes(new Date(`${dia}T12:00:00Z`).getUTCDay());
+export type Sinal = "verde" | "amarelo" | "vermelho" | "cinza";
+export type Semaforo = { chave: "feed" | "reels" | "stories" | "caixinha"; label: string; feito: number | null; meta: number; sinal: Sinal };
+
+// Ritmo esperado: a meta é distribuída entre 08h e 22h; abaixo do ritmo = amarelo; passou das 22h sem bater = vermelho.
+export function sinalMeta(feito: number | null, meta: number, now = Date.now()): Sinal {
+  if (feito === null) return "cinza";
+  if (feito >= meta) return "verde";
+  const h = (now + TZ_OFFSET) % DAY / 3600_000;
+  if (h >= 22) return "vermelho";
+  const esperado = Math.floor(meta * Math.max(0, Math.min(1, (h - 8) / 14)));
+  return feito < esperado ? "amarelo" : "cinza";
+}
+
+export function caixinhasNoDia(cards: Card[], dia: string) { return cards.filter((c) => c.day === dia && c.tags.includes("caixinha") && c.state === "postado").length; }
+
+export function semaforoHoje(ig: IgHoje, cards: Card[], now = Date.now()): Semaforo[] {
+  const hoje = localDay(now), erro = Boolean(ig.erro);
+  const out: Semaforo[] = [
+    { chave: "feed", label: "Feed", feito: erro ? null : ig.feed, meta: METAS.feed, sinal: sinalMeta(erro ? null : ig.feed, METAS.feed, now) },
+    { chave: "reels", label: "Reels", feito: erro ? null : ig.reels, meta: METAS.reels, sinal: sinalMeta(erro ? null : ig.reels, METAS.reels, now) },
+    { chave: "stories", label: "Stories", feito: erro ? null : ig.stories, meta: METAS.stories, sinal: sinalMeta(erro ? null : ig.stories, METAS.stories, now) },
+  ];
+  if (temCaixinha(hoje)) { const n = caixinhasNoDia(cards, hoje); out.push({ chave: "caixinha", label: "Caixinha", feito: n, meta: META_CAIXINHA, sinal: sinalMeta(n, META_CAIXINHA, now) }); }
+  return out;
+}
+
+export function proximoPost(cards: Card[], now = Date.now()) {
+  const c = cards.filter((c) => c.due && c.due > now && c.state !== "standby" && c.state !== "fechado" && c.state !== "postado").sort((a, b) => a.due! - b.due!)[0];
+  if (!c) return null;
+  const minutos = Math.round((c.due! - now) / 60_000);
+  return { ...c, minutos, alerta: minutos < 120 && c.state === "revisao" };
+}
+
+// Stories do histórico: as tarefas "Resumo do dia" (etiqueta resumo) trazem "N de 10 stories" ou "Stories: N".
+export function storiesDoResumo(desc: string): number | null {
+  const m = desc.match(/(\d+)\s+de\s+\d+\s+stories/i) || desc.match(/stories\s*:\s*(\d+)/i);
+  return m ? Number(m[1]) : null;
+}
+export async function storiesHistorico(fetcher = clickup): Promise<Record<string, number>> {
+  const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=resumo&include_markdown_description=true&include_closed=true`);
+  const out: Record<string, number> = {};
+  for (const t of r?.tasks || []) {
+    const nome = String(t.name || ""), iso = nome.match(/\d{4}-\d{2}-\d{2}/)?.[0];
+    const br = nome.match(/(\d{2})\/(\d{2})(?:\/(\d{4}))?/);
+    const dia = iso || (br ? `${br[3] || localDay(Number(t.date_created) || Date.now()).slice(0, 4)}-${br[2]}-${br[1]}` : null);
+    const n = storiesDoResumo(String(t.markdown_description || t.description || ""));
+    if (dia && n !== null) out[dia] = n;
+  }
+  return out;
+}
+
+export type DiaInd = { dia: string; previstos: number; feed: number; reels: number; stories: number | null; caixinha: number | null; cumprido: boolean };
+export type SemanaInd = { inicio: string; dias: number; semPost: number; previstos: number; publicados: number;
+  abaixo: { feed: number; reels: number; stories: number | null; caixinha: number }; diasCaixinha: number };
+
+// Previsto = cards do ClickUp (fora stand-by/fechado); publicado = posts do Instagram (metricas); stories = histórico do resumo.
+export function indicadoresDias(dias: string[], cards: Card[], posts: PostMetrica[], stories: Record<string, number>): DiaInd[] {
+  return dias.map((dia) => {
+    const ps = posts.filter((p) => localDay(Date.parse(p.data)) === dia);
+    const feed = ps.filter((p) => p.tipo !== "reel").length, reels = ps.filter((p) => p.tipo === "reel").length;
+    const caixinha = temCaixinha(dia) ? caixinhasNoDia(cards, dia) : null;
+    return { dia, previstos: cards.filter((c) => c.day === dia && c.state !== "standby" && c.state !== "fechado").length, feed, reels,
+      stories: dia in stories ? stories[dia] : null, caixinha, cumprido: feed >= METAS.feed && reels >= METAS.reels && (caixinha === null || caixinha >= META_CAIXINHA) };
+  });
+}
+export function indicadoresSemanas(dias: DiaInd[]): SemanaInd[] {
+  const out: SemanaInd[] = [];
+  for (let i = 0; i < dias.length; i += 7) {
+    const ds = dias.slice(i, i + 7), comStories = ds.filter((d) => d.stories !== null), comCx = ds.filter((d) => d.caixinha !== null);
+    out.push({ inicio: ds[0].dia, dias: ds.length, semPost: ds.filter((d) => !d.feed && !d.reels).length, previstos: ds.reduce((s, d) => s + d.previstos, 0), publicados: ds.reduce((s, d) => s + d.feed + d.reels, 0),
+      abaixo: { feed: ds.filter((d) => d.feed < METAS.feed).length, reels: ds.filter((d) => d.reels < METAS.reels).length,
+        stories: comStories.length ? comStories.filter((d) => d.stories! < METAS.stories).length : null, caixinha: comCx.filter((d) => d.caixinha! < META_CAIXINHA).length }, diasCaixinha: comCx.length });
+  }
+  return out;
+}
+// Segunda-feira da semana do dia (local).
+export function segundaDe(dia: string) { const d = new Date(`${dia}T12:00:00Z`); return localDay(dayStart(dia) + 12 * 3600_000 - ((d.getUTCDay() + 6) % 7) * DAY); }
+export const diasDesde = (de: string, n: number) => Array.from({ length: n }, (_, i) => localDay(dayStart(de) + i * DAY + 12 * 3600_000));
+
+// ---- Banco de fotos: resumo publicado pelo Mac (banco_fotos.py publicar) na tarefa "[Fotos] Banco de fotos" ----
+export type FotoResumo = { codigo: string; categoria: string; descricao: string; orientacao: string; livre: boolean; usos: Array<{ data: string; post: string }> };
+export type BancoFotos = { versao: number; atualizado_em: string; regra: string; categorias: Record<string, { total: number; livres: number; quarentena: number }>; fotos: FotoResumo[] };
+export function lerResumoFotos(desc: string): BancoFotos | null {
+  const m = desc.match(/```json\s*([\s\S]*?)```/);
+  if (!m) return null;
+  try {
+    const b = JSON.parse(m[1]);
+    if (!b || !Array.isArray(b.fotos)) return null;
+    const fotos: FotoResumo[] = b.fotos.map((f: any) => ({ codigo: String(f.codigo || ""), categoria: String(f.categoria || "OUTRA"), descricao: String(f.descricao || ""), orientacao: String(f.orientacao || ""),
+      livre: Boolean(f.livre), usos: (Array.isArray(f.usos) ? f.usos : []).map((u: any) => ({ data: String(u.data || ""), post: String(u.post || "") })) }));
+    return { versao: Number(b.versao || 1), atualizado_em: String(b.atualizado_em || ""), regra: String(b.regra || ""), categorias: b.categorias || {}, fotos };
+  } catch { return null; }
+}
+export async function bancoFotos(fetcher = clickup): Promise<(BancoFotos & { url: string }) | null> {
+  const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=fotos&include_markdown_description=true&include_closed=true`);
+  const t = (r?.tasks || []).find((x: any) => /^\[Fotos\]/.test(String(x.name)));
+  if (!t) return null;
+  const b = lerResumoFotos(String(t.markdown_description || t.description || ""));
+  return b ? { ...b, url: t.url } : null;
+}
+
+// ---- Caixinha do dia (Kaue, 31/10): frase da caixinha aberta no story + postagem fracionada depois da abertura ----
+// Estado na tarefa "[Caixinha] DD/MM" da lista do sistema (etiqueta caixinha-estado), JSON na descrição.
+// O painel grava dia/estado/frase/aberta_em; o vigia do Mac (caixinha_dia.py) grava só a chave "vigia" (frase aplicada, tema, plano).
+export type CaixinhaFase = "aguardando" | "aberta" | "encerrada";
+export type LoteCaixinha = { lote: number; hora: number; cards: string[] };
+export type EstadoCaixinha = { dia: string; estado: CaixinhaFase; frase: string; aberta_em: number | null; encerrada_em: number | null;
+  frases?: Array<{ frase: string; em: number; quem: string }>; vigia?: { frase_aplicada?: string; tema?: string | null; plano?: LoteCaixinha[]; canceladas?: string[]; avisos?: string[] } };
+export const TAG_CAIXINHA_ESTADO = "caixinha-estado";
+export function fraseCaixinhaValida(f: unknown): string {
+  const s = String(f ?? "").replace(/\s+/g, " ").trim();
+  // eslint-disable-next-line no-control-regex
+  if (!s || s.length > 80 || /[<>{}`\\]|https?:|www\./i.test(s) || /[\u0000-\u001f\u007f]/.test(s)) throw new Error("Frase inválida: texto puro de até 80 caracteres.");
+  return s;
+}
+export function lerEstadoCaixinha(desc: string): EstadoCaixinha | null {
+  const m = String(desc || "").match(/\{[\s\S]*\}/);
+  if (!m) return null;
+  try { const j = JSON.parse(m[0]); return j && typeof j.dia === "string" ? j : null; } catch { return null; }
+}
+const ddmmDe = (dia: string) => `${dia.slice(8, 10)}/${dia.slice(5, 7)}`;
+export async function tarefaCaixinha(dia: string, fetcher = clickup): Promise<{ id: string; st: EstadoCaixinha } | null> {
+  const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=${TAG_CAIXINHA_ESTADO}&include_closed=true`);
+  for (const t of r?.tasks || []) {
+    if (String(t.name) !== `[Caixinha] ${ddmmDe(dia)}`) continue;
+    const st = lerEstadoCaixinha(String(t.description || t.text_content || ""));
+    if (st?.dia === dia) return { id: t.id, st };
+  }
+  return null;
+}
+// diaAlvo: hoje (padrão) ou um dia futuro. Em dia futuro só dá para definir a frase com antecedência (sem abrir nem encerrar):
+// a caixinha continua "aguardando" e as imagens já podem ser geradas com essa frase.
+export async function salvarCaixinha(acao: string, frase: unknown, quem: string, fetcher = clickup, now = Date.now(), diaAlvo?: string) {
+  if (!["frase", "abrir", "encerrar"].includes(acao)) throw new Error("Ação inválida.");
+  const hoje = localDay(now);
+  const dia = diaAlvo && /^\d{4}-\d{2}-\d{2}$/.test(diaAlvo) ? diaAlvo : hoje;
+  if (dia < hoje) throw new Error("Esse dia já passou.");
+  if (dia > hoje && acao !== "frase") throw new Error("Só dá para abrir ou encerrar a caixinha no próprio dia. Com antecedência, defina só a frase.");
+  if (dayStart(dia) > dayStart(hoje) + 30 * DAY) throw new Error("Defina a frase com no máximo 30 dias de antecedência.");
+  const atual = await tarefaCaixinha(dia, fetcher);
+  const st: EstadoCaixinha = atual?.st || { dia, estado: "aguardando", frase: "", aberta_em: null, encerrada_em: null };
+  if (st.estado === "encerrada") throw new Error("As caixinhas desse dia já foram encerradas.");
+  if (acao === "encerrar") { st.estado = "encerrada"; st.encerrada_em = now; }
+  else {
+    const f = fraseCaixinhaValida(frase);
+    if (f !== st.frase) st.frases = [...(st.frases || []), { frase: f, em: now, quem }].slice(-10);
+    st.frase = f;
+    if (acao === "abrir" && st.estado === "aguardando") { st.estado = "aberta"; st.aberta_em = now; }
+  }
+  if (atual) {
+    // relê logo antes de gravar para não apagar o que o vigia escreveu nesse meio-tempo
+    const fresco = await tarefaCaixinha(dia, fetcher);
+    const body = { ...st, vigia: fresco?.st.vigia ?? st.vigia };
+    await fetcher(`/task/${atual.id}`, { method: "PUT", body: JSON.stringify({ description: JSON.stringify(body) }) });
+    return body;
+  }
+  await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[Caixinha] ${ddmmDe(dia)}`, description: JSON.stringify(st), tags: [TAG_CAIXINHA_ESTADO] }) });
+  return st;
+}
+const hhmm = (ms: number) => new Date(ms + TZ_OFFSET).toISOString().slice(11, 16);
+export function resumoCaixinha(dia: string, st: EstadoCaixinha | null, cards: Card[], now = Date.now()) {
+  const cx = cards.filter((c) => c.day === dia && ehCaixinha(c));
+  const postadas = cx.filter((c) => c.state === "postado").length;
+  const plano = st?.vigia?.plano || [];
+  const noPlano = new Set(plano.flatMap((l) => l.cards));
+  const pendentes = plano.filter((l) => l.cards.some((id) => cx.find((c) => c.id === id && c.state !== "postado")));
+  const proxima = st?.estado === "aberta" ? pendentes.map((l) => l.hora).filter((h) => h > now - 45 * 60_000).sort((a, b) => a - b)[0] ?? null : null;
+  const esperandoAprovacao = cx.filter((c) => c.state === "revisao").map((c) => ({ id: c.id, title: c.title }));
+  const estado: CaixinhaFase = st?.estado || "aguardando";
+  const futuro = dia > localDay(now);
+  // Dia futuro com frase: o vigia do Mac refaz as imagens com antecedência (caixinha_dia.preparar_futuros).
+  const refazendo = Boolean((st?.estado === "aberta" || (futuro && estado === "aguardando")) && st?.frase && st.vigia?.frase_aplicada !== st.frase);
+  const texto = estado === "aguardando" ? (futuro ? (st?.frase ? `Frase definida com antecedência: "${st.frase}" (${st.vigia?.frase_aplicada === st.frase ? "imagens já prontas; " : ""}abre no dia)` : "Frase ainda não definida (usa a padrão até lá)") : st?.frase ? `Aguardando abertura · frase pronta: "${st.frase}"` : "Aguardando abertura")
+    : estado === "encerrada" ? `Encerrada${st?.encerrada_em ? ` às ${hhmm(st.encerrada_em)}` : ""} — ${postadas} de ${cx.length} postadas`
+    : `Aberta às ${st?.aberta_em ? hhmm(st.aberta_em) : "?"} com "${st?.frase}" — ${postadas} de ${cx.length} postadas` +
+      (refazendo ? ", refazendo as imagens com a frase nova" : proxima ? `, próxima por volta de ${hhmm(proxima)}` : noPlano.size ? "" : ", aguardando o plano do Mac (até 2 min)");
+  return { dia, estado, frase: st?.frase || "", abertaEm: st?.aberta_em ?? null, encerradaEm: st?.encerrada_em ?? null, tema: st?.vigia?.tema ?? null, texto,
+    postadas, total: cx.length, proxima, refazendo, esperandoAprovacao, avisos: st?.vigia?.avisos || [],
+    plano: plano.map((l) => ({ lote: l.lote, hora: l.hora, cards: l.cards.map((id) => { const c = cx.find((x) => x.id === id); return { id, title: c?.title || id, state: c?.state || "fechado" }; }) })) };
+}
+export async function caixinhaDoDia(dia: string, fetcher = clickup, now = Date.now()) {
+  const [t, cards] = await Promise.all([tarefaCaixinha(dia, fetcher), listCards(dia, 1, fetcher)]);
+  return resumoCaixinha(dia, t?.st || null, cards, now);
+}
+
+// ---- Sugestão de correção com IA (Kaue, 31/10): sem chave da Anthropic no servidor, vai pelo vigia do Mac ----
+// O painel cria "[Sugestão] <card_id>" na Central — Sistema (etiquetas sugestao + sugestao-pedido); o central_rodada.py
+// (a cada 2 min) roda o Claude só com leitura, grava a sugestão na descrição e marca sugestao-pronta (ou sugestao-erro).
+// Nada é aplicado: o Kaue edita o texto e só então usa "Pedir correção".
+export type SugestaoEstado = "pedido" | "andamento" | "pronta" | "erro";
+export type RevisaoItem = { item: string; status: "ok" | "atencao" | "problema"; problema: string; sugestao: string };
+export type Revisao = { itens: RevisaoItem[]; horario: { hora: string; motivo: string }; foto: { codigo: string; slide: string; motivo: string }; pedido: string };
+export type Sugestao = { id: string; cardId: string; estado: SugestaoEstado; criado: number; texto: string; revisao?: Revisao | null };
+const REV_ITENS = ["legenda", "texto_interno", "horario", "formato_repetido", "legibilidade", "paleta", "criatividade", "hashtags", "foto", "gancho_cta", "ortografia"];
+const curto = (v: unknown, n: number) => String(v ?? "").replace(/[\u0000-\u0008\u000b-\u001f]/g, "").slice(0, n);
+// Revisão geral (Kaue, 31/10): o Mac grava um bloco ```json validado; aqui valida de novo (só itens conhecidos, status fixo).
+export function parseRevisao(desc: string): Revisao | null {
+  const m = desc.match(/```json\s*([\s\S]*?)```/);
+  if (!m) return null;
+  let d: any;
+  try { d = JSON.parse(m[1]); } catch { return null; }
+  const itens: RevisaoItem[] = (Array.isArray(d?.itens) ? d.itens : [])
+    .filter((i: any) => REV_ITENS.includes(i?.item) && ["ok", "atencao", "problema"].includes(i?.status))
+    .map((i: any) => ({ item: i.item, status: i.status, problema: curto(i.problema, 600), sugestao: curto(i.sugestao, 1200) }));
+  if (!itens.length) return null;
+  const h = d.horario_sugerido || {}, f = d.foto_sugerida || {};
+  return { itens, horario: { hora: /^\d{1,2}:\d{2}$/.test(h.hora || "") ? h.hora : "", motivo: curto(h.motivo, 400) },
+    foto: { codigo: /^[A-Z0-9-]{3,60}$/.test(f.codigo || "") ? f.codigo : "", slide: curto(f.slide, 4), motivo: curto(f.motivo, 400) }, pedido: curto(d.pedido, 4000) };
+}
+const SUG_TAGS: SugestaoEstado[] = ["pedido", "andamento", "pronta", "erro"];
+export const SUG_CABECALHO = "Sugestão gerada pelo Mac (revise antes de pedir a correção):";
+export const SUG_INVALIDA = "Revisão inválida.";
+// Ressalva 4 (revisor de segurança, 31/10): só vale a tarefa [Sugestão] criada pelo mesmo usuário da chave do painel.
+let donoChave: string | null = null;
+export async function usuarioDaChave(fetcher = clickup): Promise<string> {
+  if (donoChave) return donoChave;
+  const id = String((await fetcher("/user"))?.user?.id ?? "");
+  if (!id) throw new Error("Não foi possível conferir o usuário da chave.");
+  return (donoChave = id);
+}
+export function toSugestao(t: any, dono?: string): Sugestao | null {
+  const m = String(t?.name || "").match(/^\[Sugestão\] ([a-z0-9]{6,12})$/i);
+  if (!m) return null;
+  if (dono !== undefined && String(t?.creator?.id ?? "") !== dono) return { id: t.id, cardId: m[1], estado: "erro", criado: Number(t.date_created || 0), texto: SUG_INVALIDA, revisao: null };
+  const tags = (t.tags || []).map((g: any) => String(g.name).toLowerCase());
+  const estado = [...SUG_TAGS].reverse().find((e) => tags.includes(`sugestao-${e}`)) || "pedido";
+  const desc = String(t.markdown_description || t.description || "");
+  // a descrição em markdown do ClickUp escapa ``` e [ ]: o JSON é lido da descrição em texto puro
+  const revisao = estado === "pronta" ? parseRevisao(String(t.description || "")) ?? parseRevisao(desc) : null;
+  const texto = estado === "pronta" ? (revisao ? revisao.pedido : desc.replace(SUG_CABECALHO, "").trim().slice(0, 4000)) : estado === "erro" ? "Não deu para gerar a sugestão agora. Tente de novo em alguns minutos." : "";
+  return { id: t.id, cardId: m[1], estado, criado: Number(t.date_created || 0), texto, revisao };
+}
+export function pontosSugestao(pontos: unknown): string[] {
+  return (Array.isArray(pontos) ? pontos : []).map((p) => String(p).replace(/[\r\n]+/g, " ").trim().slice(0, 300)).filter(Boolean).slice(0, 12);
+}
+export async function ultimaSugestao(cardId: string, fetcher = clickup): Promise<Sugestao | null> {
+  if (!/^[a-z0-9]{6,12}$/.test(cardId)) throw new Error("Card inválido.");
+  const dono = await usuarioDaChave(fetcher);
+  const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=sugestao&include_markdown_description=true&include_closed=true&order_by=created`);
+  return (r?.tasks || []).map((t: any) => toSugestao(t, dono)).filter((s: Sugestao | null): s is Sugestao => !!s && s.cardId === cardId).sort((a: Sugestao, b: Sugestao) => b.criado - a.criado)[0] || null;
+}
+export async function pedirSugestao(cardId: string, pontos: unknown, quem: string, fetcher = clickup, now = Date.now()) {
+  await cardDetalhe(cardId, fetcher);
+  const ult = await ultimaSugestao(cardId, fetcher);
+  if (ult && (ult.estado === "pedido" || ult.estado === "andamento") && now - ult.criado < 15 * 60_000) return { sugestao: ult, nova: false };
+  const lista = pontosSugestao(pontos);
+  const desc = [`Pedida pela Central de Marketing (${quem}).`, "Pontos do validador marcados:", ...(lista.length ? lista.map((p) => `- ${p}`) : ["- (nenhum: revisão geral)"])].join("\n");
+  const t = await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[Sugestão] ${cardId}`, description: desc, tags: ["sugestao", "sugestao-pedido"] }) });
+  return { sugestao: { id: t?.id || "", cardId, estado: "pedido" as SugestaoEstado, criado: Number(t?.date_created || now), texto: "" }, nova: true };
 }
