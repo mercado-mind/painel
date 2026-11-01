@@ -8,7 +8,7 @@ import { isMissingTableError } from "./capacityRules";
 import { ContractsService } from "./contractsService";
 import { addMonths } from "./contractsRules";
 import { expenseCashMonth } from "./financeRules";
-import { CreditCard, Entry, Expense, FixedCost, asaasReceivables, cardMethod, cardPaymentDate, cardsSummary, installmentPlan, buildDre, cashByMonth, costsSummary, dueDateForMonth, fixedCostActiveIn, monthCosts, mrrKpis, nextMonthRenewalProjection, paymentListMonth, paymentsSummary } from "./financeRules";
+import { CreditCard, Entry, Expense, LoggedEntry, projectedMonth, realizedEntries, FixedCost, asaasReceivables, cardMethod, cardPaymentDate, cardsSummary, installmentPlan, buildDre, cashByMonth, costsSummary, dueDateForMonth, fixedCostActiveIn, monthCosts, mrrKpis, nextMonthRenewalProjection, paymentListMonth, paymentsSummary } from "./financeRules";
 
 export class FinanceTablesMissingError extends Error {
     constructor() { super("As tabelas do Financeiro ainda não foram criadas neste banco."); }
@@ -82,13 +82,13 @@ function toFixed(row: any): FixedCost & Record<string, any> {
 const addDays = (day: string, n: number) => { const d = new Date(`${day}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 
 /** Lançamentos de cada linha da DRE (caixa): data, descrição e valor. */
-function dreItems(entryRows: any[], expenseRows: any[], month: string) {
+function dreItems(realized: LoggedEntry[], expenseRows: any[], month: string) {
     const exp = expenseRows.map(toExpense).filter((e) => e.status === "pago" && expenseCashMonth(e) === month);
     const line = (cls: string) => exp.filter((e) => e.costClass === cls)
         .map((e) => ({ date: e.paidAt && e.paidAt >= "2000" ? e.paidAt : e.dueDate, description: e.description, category: e.category, value: Number(e.actualValue ?? e.plannedValue ?? 0) }))
         .sort((a, b) => String(a.date).localeCompare(String(b.date)));
     return {
-        gross: entryRows.filter((r) => String(r.entry_date).startsWith(month)).map((r) => ({ date: r.entry_date, description: r.client_name || "Entrada", category: r.contract_model, value: Number(r.amount) }))
+        gross: realized.filter((r) => String(r.entryDate).startsWith(month)).map((r) => ({ date: r.entryDate, description: r.clientName || "Entrada", category: r.source === "asaas" ? "Asaas" : r.contractModel, value: Number(r.amount) }))
             .sort((a, b) => String(a.date).localeCompare(String(b.date))),
         operational: line("operacao"), growth: line("crescimento"), protection: line("protecao"),
     };
@@ -424,7 +424,7 @@ export class FinanceService {
         const month = monthParam(monthInput);
         const base: any = await FinanceService.overview({ month });
         const pay: any = await FinanceService.payments(month);
-        return { month, kpis: base.kpis, dre: { ...base.dre, items: undefined }, dreByMonth: base.dreByMonth, cash: base.cash, receivables: base.receivables, payments: pay.summary, attention: pay.attention };
+        return { month, kpis: base.kpis, projected: base.projected, dre: { ...base.dre, items: undefined }, dreByMonth: base.dreByMonth, cash: base.cash, receivables: base.receivables, payments: pay.summary, attention: pay.attention };
     }
 
     static async overview(params: { month?: string }) {
@@ -433,7 +433,7 @@ export class FinanceService {
         const regime = "caixa" as const; // Pedro: só caixa
         await this.autoSyncAsaas();
         const [entryRows, expenseRows, config, contracts, asaasRows, linkedRows, legacy] = await Promise.all([
-            readAll("fin_entries", "id, entry_date, amount, contract_model, client_name, legacy_contract_id, payment_method, source"),
+            readAll("fin_entries", "id, entry_date, amount, contract_model, client_name, legacy_contract_id, payment_method, source, contract_receipt_id"),
             readAll("fin_expenses", EXPENSE_COLUMNS),
             supabase.from("fin_config").select("key, value"),
             ContractsService.loadContracts(),
@@ -441,12 +441,17 @@ export class FinanceService {
             supabase.from("fin_entries").select("contract_receipt_id").not("contract_receipt_id", "is", null),
             supabase.from("fin_legacy_contracts").select("legacy_id, months"),
         ]);
+        // Cobranças do Asaas que de fato foram pagas (recebidas/confirmadas): entram na receita REALIZADA.
+        const { data: receivedRows, error: receivedError } = await supabase.from("contract_receipts")
+            .select("id, payer_id, due_date, paid_at, amount, status, description").in("status", ["recebido", "confirmado"]);
+        if (receivedError) throw receivedError;
         if (config.error) throw config.error;
         const taxRate = Number((config.data || []).find((row: any) => row.key === "tax_rate")?.value ?? 0.06);
         const monthsByLegacy = new Map((legacy.data || []).map((row: any) => [Number(row.legacy_id), Number(row.months || 0)]));
-        const entries: Entry[] = entryRows.map((row) => ({
+        const logged: LoggedEntry[] = entryRows.map((row) => ({
             entryDate: String(row.entry_date), amount: Number(row.amount), contractModel: row.contract_model, clientName: row.client_name,
             months: row.legacy_contract_id ? monthsByLegacy.get(Number(row.legacy_contract_id)) ?? null : null,
+            source: row.source, receiptId: row.contract_receipt_id === null || row.contract_receipt_id === undefined ? null : Number(row.contract_receipt_id), method: row.payment_method,
         }));
         const expenses: Expense[] = expenseRows.map((row) => ({
             referenceMonth: row.reference_month, dueDate: row.due_date, paidAt: row.paid_at,
@@ -463,6 +468,11 @@ export class FinanceService {
         const { data: payerRows } = await supabase.from("payers").select("id, name");
         const payerName = new Map((payerRows || []).map((p: any) => [String(p.id), String(p.name)]));
         const paidByHand = new Set((linkedRows.data || []).map((r: any) => Number(r.contract_receipt_id)));
+        // Receita realizada = entradas lançadas + Asaas recebido (sem contar duas vezes). DRE, lucro, margem e saldo usam só ela.
+        const entries: LoggedEntry[] = realizedEntries(logged, (receivedRows || []).map((r: any) => ({
+            id: Number(r.id), paidAt: r.paid_at, dueDate: r.due_date, amount: Number(r.amount), status: r.status,
+            client: (r.payer_id && payerName.get(String(r.payer_id))) || r.description || null,
+        })));
         const asaasOpen = (asaasRows.data || []).filter((r: any) => !paidByHand.has(Number(r.id))).map((r: any) => ({
             id: Number(r.id), dueDate: r.due_date, amount: Number(r.amount), status: r.status,
             client: (r.payer_id && payerName.get(String(r.payer_id))) || r.description || r.raw?.customer || null,
@@ -473,6 +483,16 @@ export class FinanceService {
         const costs = monthCosts(expenses, month);
         const costCards = costsSummary(expenses, month);
         const receivables = asaasReceivables(asaasOpen, day, month);
+        const realizedGross = dre.gross;
+        const pendingCosts = Math.round(expenses.filter((e) => e.status === "pendente" && String(e.referenceMonth || "").startsWith(month))
+            .reduce((t, e) => t + Number(e.actualValue ?? e.plannedValue ?? 0), 0) * 100) / 100;
+        const openThisMonth = receivables.open[0]?.amount || 0;
+        // Vencidos só entram na projeção do mês atual (é o que ainda pode entrar agora).
+        const overdueForProjection = month === day.slice(0, 7) ? receivables.overdue : 0;
+        const projected = projectedMonth({
+            realizedGross, openThisMonth, overdue: overdueForProjection,
+            paidCosts: Math.round((dre.operational + dre.growth + dre.protection) * 100) / 100, pendingCosts, taxRate,
+        });
         const soonLimit = addDays(day, 7);
         const dueSoon = asaasOpen.filter((r: any) => r.status === "pendente" && r.dueDate && r.dueDate >= day && r.dueDate <= soonLimit)
             .sort((a: any, b: any) => String(a.dueDate).localeCompare(String(b.dueDate)));
@@ -482,19 +502,21 @@ export class FinanceService {
             kpis: {
                 ...kpis, operationalCost: dre.operational, profit: dre.profit, margin: dre.margin,
                 totalCost: costs.total, variableCost: costCards.cashOutflow, variableCategories: costs.variableCategories,
-                receivableThisMonth: receivables.open[0]?.amount || 0, overdue: receivables.overdue,
+                receivableThisMonth: openThisMonth, overdue: receivables.overdue,
+                receivedThisMonth: realizedGross, receivedPctOfMrr: kpis.mrr > 0 ? Math.round((realizedGross / kpis.mrr) * 1000) / 10 : null,
                 renewalNextMonth: nextMonthRenewalProjection(contracts, day, kpis.ticket),
                 cardSpend,
             },
+            projected: { ...projected, pendingCosts, paidCosts: Math.round((dre.operational + dre.growth + dre.protection) * 100) / 100, openThisMonth, overdue: overdueForProjection },
             receivables: { ...receivables, dueSoon },
             openInvoices: asaasOpen.map((r: any) => ({ id: r.id, client: r.client, dueDate: r.dueDate, amount: r.amount, status: r.status })),
-            dre: { ...dre, items: dreItems(entryRows, expenseRows, month) },
+            dre: { ...dre, items: dreItems(entries, expenseRows, month) },
             dreByMonth: months.map((m) => {
                 const d = buildDre({ month: m, regime, entries, expenses, taxRate });
                 return { month: m, gross: d.gross, net: d.net, operational: d.operational, profit: d.profit, margin: d.margin };
             }),
             cash: cashByMonth(entries, expenses, months),
-            entriesOfMonth: entryRows.filter((r) => String(r.entry_date).startsWith(month)).map((r) => ({ date: r.entry_date, client: r.client_name, amount: Number(r.amount), model: r.contract_model, method: r.payment_method, manual: r.source === "manual" })),
+            entriesOfMonth: entries.filter((r) => String(r.entryDate).startsWith(month)).map((r) => ({ date: r.entryDate, client: r.clientName, amount: Number(r.amount), model: r.contractModel, method: r.method || null, manual: r.source === "manual", asaas: r.source === "asaas" })),
             expensesOfMonth: expenseRows.filter((r) => String(r.reference_month || "").startsWith(month)).map((r) => ({
                 id: r.id, source: r.source, dueDate: r.due_date, description: r.description, category: r.category, costClass: r.cost_class, status: r.status,
                 value: Number(r.actual_value ?? r.planned_value ?? 0), paidAt: r.paid_at,

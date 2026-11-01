@@ -311,3 +311,45 @@ export function cardsSummary(cards: CreditCard[], expenses: CardExpense[], day: 
         };
     });
 }
+
+// ---------- Realizado × projetado (Pedro, 01/11) ----------
+
+export interface LoggedEntry extends Entry { source?: string | null; receiptId?: number | null; method?: string | null }
+export interface ReceivedCharge { id: number; paidAt: string | null; dueDate?: string | null; amount: number; status: string; client: string | null }
+
+/**
+ * Receita REALIZADA (dinheiro que de fato entrou), pela data do pagamento:
+ *  - entradas lançadas no painel (manuais) e as importadas do financeiro antigo;
+ *  - cobranças do Asaas recebidas/confirmadas.
+ * Mês que tem entradas do financeiro antigo usa só elas (o antigo já anotava o que entrou
+ * pelo Asaas): assim nada conta duas vezes. Cobrança ligada a uma entrada manual também não conta de novo.
+ */
+export function realizedEntries(entries: LoggedEntry[], received: ReceivedCharge[]): LoggedEntry[] {
+    const legacyMonths = new Set(entries.filter((e) => e.source === "financeiro_legado").map((e) => monthOf(e.entryDate)));
+    const linked = new Set(entries.map((e) => e.receiptId).filter((id): id is number => typeof id === "number"));
+    const fromAsaas: LoggedEntry[] = [];
+    for (const r of received) {
+        if (r.status !== "recebido" && r.status !== "confirmado") continue;
+        const day = r.paidAt || r.dueDate || null;
+        const month = monthOf(day);
+        if (!day || !month || legacyMonths.has(month) || linked.has(r.id)) continue;
+        fromAsaas.push({ entryDate: day, amount: r.amount, contractModel: null, clientName: r.client, source: "asaas", receiptId: r.id, method: "Asaas" });
+    }
+    return [...entries, ...fromAsaas];
+}
+
+/**
+ * PROJETADO do mês: o que já entrou + o que ainda deve entrar (a vencer no mês e, no mês atual,
+ * os vencidos em aberto) − impostos − custos (pagos + pendentes do mês).
+ */
+export function projectedMonth(input: { realizedGross: number; openThisMonth: number; overdue: number; paidCosts: number; pendingCosts: number; taxRate: number }) {
+    const gross = round2(input.realizedGross + input.openThisMonth + input.overdue);
+    const taxes = round2(gross * input.taxRate);
+    const costs = round2(input.paidCosts + input.pendingCosts);
+    const profit = round2(gross - taxes - costs);
+    return {
+        gross, taxes, costs, profit,
+        margin: gross > 0 ? Math.round((profit / gross) * 1000) / 10 : null,
+        receivable: round2(input.openThisMonth + input.overdue),
+    };
+}

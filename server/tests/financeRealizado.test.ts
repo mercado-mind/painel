@@ -1,0 +1,39 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { buildDre, projectedMonth, realizedEntries } from "../src/services/financeRules";
+
+const legacyOct = { entryDate: "2026-10-05", amount: 38623.52, contractModel: "MRR", clientName: "X", source: "financeiro_legado" };
+const received = [
+    { id: 1, paidAt: "2026-10-06", amount: 39920.52, status: "recebido", client: "A" },   // mês com legado: não conta de novo
+    { id: 2, paidAt: "2026-11-03", amount: 3000, status: "recebido", client: "B" },
+    { id: 3, paidAt: "2026-11-04", amount: 1000, status: "confirmado", client: "C" },
+    { id: 4, paidAt: "2026-11-05", amount: 500, status: "recebido", client: "D" },        // ligado a entrada manual
+    { id: 5, paidAt: null, dueDate: "2026-11-10", amount: 9999, status: "pendente", client: "E" },
+];
+const manual = { entryDate: "2026-11-05", amount: 500, contractModel: null, clientName: "D", source: "manual", receiptId: 4 };
+
+test("receita realizada: Asaas recebido entra pela data do pagamento, sem contar duas vezes", () => {
+    const all = realizedEntries([legacyOct, manual], received);
+    const sum = (m: string) => all.filter((e) => e.entryDate.startsWith(m)).reduce((t, e) => t + e.amount, 0);
+    assert.equal(sum("2026-10"), 38623.52);
+    assert.equal(sum("2026-11"), 4500);
+    const dre = buildDre({ month: "2026-11", regime: "caixa", entries: all, expenses: [], taxRate: 0.06 });
+    assert.equal(dre.gross, 4500);
+});
+
+test("cobrança só emitida (pendente/vencida) não é receita realizada", () => {
+    const all = realizedEntries([], [{ id: 9, paidAt: null, dueDate: "2026-11-10", amount: 38870, status: "pendente", client: null }, { id: 10, paidAt: null, dueDate: "2026-10-10", amount: 2300, status: "vencido", client: null }]);
+    assert.equal(all.length, 0);
+    const dre = buildDre({ month: "2026-11", regime: "caixa", entries: all, expenses: [], taxRate: 0.06 });
+    assert.equal(dre.gross, 0);
+    assert.equal(dre.margin, null);
+});
+
+test("projetado: realizado + a vencer + vencidos − impostos − custos pagos e pendentes", () => {
+    const p = projectedMonth({ realizedGross: 0, openThisMonth: 38870, overdue: 2300, paidCosts: 0, pendingCosts: 44791.82, taxRate: 0.06 });
+    assert.equal(p.gross, 41170);
+    assert.equal(p.taxes, 2470.2);
+    assert.equal(p.costs, 44791.82);
+    assert.equal(p.profit, -6092.02);
+    assert.equal(p.margin, -14.8);
+});
