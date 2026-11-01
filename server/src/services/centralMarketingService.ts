@@ -3,6 +3,7 @@
 // Fase 1 sem tabelas novas: o ClickUp é a fonte e as metas ficam no código.
 
 import { criarLimitador, portaoClickup } from "./clickupLimiter";
+import { criarFonteSupabase, fonteCentral } from "./centralSupabaseFonte";
 
 const DAY = 86_400_000;
 const TZ_OFFSET = -3 * 3600_000; // America/Sao_Paulo (sem horário de verão)
@@ -75,7 +76,17 @@ export function toCard(t: any): Card {
 // Todas as chamadas da Central passam pelo limitador (≤ 80/min, fila, 429 com espera, leituras iguais deduplicadas).
 const limitador = criarLimitador((path, init) => fetch(`https://api.clickup.com/api/v2${path}`, { ...init, headers: { Authorization: clickupKey(), "Content-Type": "application/json", ...(init.headers || {}) }, signal: AbortSignal.timeout(15000) }),
   { portao: portaoClickup });
+// CENTRAL_FONTE=supabase (PRJ-TI-008): tudo vai para as tabelas central_*; nenhuma chamada ao ClickUp. Padrão: clickup.
+let fonteSb: ((path: string, init?: RequestInit) => Promise<any>) | null = null;
+async function supabaseFetcher(path: string, init: RequestInit = {}) {
+  if (!fonteSb) {
+    const { supabase } = await import("../config/supabase");
+    fonteSb = criarFonteSupabase(supabase, { central: CENTRAL_LIST_ID, sistema: SISTEMA_LIST_ID });
+  }
+  return fonteSb(path, init);
+}
 async function clickup(path: string, init: RequestInit = {}) {
+  if (fonteCentral() === "supabase") return supabaseFetcher(path, init);
   if (!clickupKey()) throw new Error("ClickUp não configurado no servidor.");
   return limitador.pedir(path, init);
 }

@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { fonteCentral } from "../services/centralSupabaseFonte";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { requireAdmin } from "../middlewares/requireAdmin";
 import { alertas, aprovarCard, candidatosPago, cardDetalhe, coringaLigado, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, resumoIA, etapaVideo, instagramHoje, listCoringas, moverEtapa, planoDoCard, publicadorReal, trocasPendentes, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde, storiesDoDia, historicoCard, bancoFotos, filaAprovacao, caixinhaDoDia, salvarCaixinha, classificarProblema, thumbDoCard, pedirSugestao, ultimaSugestao } from "../services/centralMarketingService";
@@ -6,7 +7,7 @@ import { alertas, aprovarCard, candidatosPago, cardDetalhe, coringaLigado, decid
 const router = Router();
 router.use(authenticateUser);
 router.use((req, res, next) => requireAdmin(req as AuthenticatedRequest, res, next));
-router.use((_req, res, next) => { res.setHeader("Cache-Control", "private, no-store"); next(); });
+router.use((_req, res, next) => { res.setHeader("Cache-Control", "private, no-store"); res.setHeader("X-Central-Fonte", fonteCentral()); next(); });
 
 const isDay = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
 // Id de tarefa do ClickUp: só letras e números (o id entra no caminho da API; "../" ou "?" nunca passam).
