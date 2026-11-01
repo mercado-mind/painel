@@ -479,6 +479,14 @@ function quandoSai(i: ItemFila) {
   return i.day === hoje ? `hoje ${i.hour || ""}` : i.day === amanha ? `amanhã ${i.hour || ""}` : `${i.day ? `${WEEKDAY[new Date(i.day + "T12:00:00Z").getUTCDay()]} ${ddmm(i.day)}` : ""} ${i.hour || ""}`;
 }
 const pausarOutros = (e: React.SyntheticEvent) => { document.querySelectorAll("video").forEach((v) => { if (v !== e.target) v.pause(); }); };
+// Portão imagem × frase: só marca, não bloqueia (a revisão completa fica no card).
+function SeloPortao({ tags }: { tags?: string[] }) {
+  if ((tags || []).includes("arte-revisar")) return <span className="rounded-full bg-red-100 px-2 py-0.5 font-semibold text-red-700">Arte a revisar: não publica</span>;
+  const t = (tags || []).find((x) => x.startsWith("portao-"));
+  const m: Record<string, [string, string]> = { "portao-pendente": ["IA revisando", "bg-slate-100 text-slate-600"], "portao-ok": ["IA: ok", "bg-emerald-100 text-emerald-800"], "portao-atencao": ["IA: atenção", "bg-amber-100 text-amber-800"], "portao-problema": ["IA: problema", "bg-red-100 text-red-700"], "portao-erro": ["IA: sem revisão", "bg-slate-100 text-slate-600"] };
+  return t && m[t] ? <span className={`rounded-full px-2 py-0.5 font-semibold ${m[t][1]}`}>{m[t][0]}</span> : null;
+}
+
 function ItemLinha({ i, ativo, marcado, onMarcar, onOpen }: { i: ItemFila; ativo: boolean; marcado?: boolean; onMarcar?: (v: boolean) => void; onOpen: () => void }) {
   return <div className={`flex items-stretch gap-2 rounded-xl border p-2 ${ativo ? "border-blue-600 bg-blue-50" : i.urgencia === "atrasado" ? "border-red-300 bg-red-50" : "border-slate-200 bg-white"}`}>
     {onMarcar && <label className="flex items-center px-1"><input type="checkbox" aria-label={`Selecionar ${i.title}`} className="h-5 w-5" checked={!!marcado} onChange={(e) => onMarcar(e.target.checked)} /></label>}
@@ -488,7 +496,7 @@ function ItemLinha({ i, ativo, marcado, onMarcar, onOpen }: { i: ItemFila; ativo
         <div className="flex flex-wrap items-center gap-1 text-[11px]">
           <span className={`rounded-full px-2 py-0.5 font-semibold ${URG[i.urgencia]}`}>{quandoSai(i)}</span>
           <span className="rounded bg-slate-900 px-1.5 py-0.5 font-semibold text-white">{i.tipo === "caixinhas" ? "Caixinha" : i.formato === "story" ? i.tipoStory || "Story" : FORMATO[i.formato]}</span>
-          <Pill state={i.state} /><SeloGravar c={i} />
+          <Pill state={i.state} /><SeloGravar c={i} /><SeloPortao tags={i.tags} />
           {i.semHistorico ? <span className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-500">{i.semHistorico === "carregando" ? "correções: carregando…" : "correções: ?"}</span> : i.correcoes > 0 && <span className="rounded-full bg-violet-100 px-2 py-0.5 font-semibold text-violet-800">{i.correcoes} {i.correcoes === 1 ? "correção" : "correções"}</span>}
           {i.fila === "corrigidos" && <span className="rounded-full bg-emerald-600 px-2 py-0.5 font-semibold text-white">acabou de ser corrigido</span>}
         </div>
@@ -899,12 +907,30 @@ function Linha({ pontos }: { pontos: Array<{ dia: string; alcance: number }> }) 
   </div>;
 }
 
+type Insight = { id: string; titulo: string; texto: string; n: number; minimo: number; confianca: "dado" | "sinal" | "sem medição"; linhas: Array<{ rotulo: string; valor: string; n: number }> };
+type Aprender = { insights: Insight[]; rodadas: { postsCorrigidos: number; pedidos: number; rodadasPorPost: number; comDuasOuMais: number }; medidos: number; metricasVieram: string[] };
+function AprenderInsights() {
+  const q = useQuery<Aprender>({ queryKey: ["central-marketing", "aprender"], queryFn: () => apiRequest("/api/central-marketing/aprender", { noCache: true }) as Promise<Aprender>, staleTime: 600_000 });
+  if (q.isLoading) return <Loading />;
+  if (q.isError || !q.data) return <Erro e={q.error} />;
+  const a = q.data, cor = { dado: "bg-emerald-100 text-emerald-800", sinal: "bg-amber-100 text-amber-800", "sem medição": "bg-slate-100 text-slate-600" };
+  return <div className="flex flex-col gap-3">
+    <div className="grid gap-3 sm:grid-cols-2">
+      <Kpi label="Rodadas de correção por post" value={String(a.rodadas.rodadasPorPost).replace(".", ",")} hint={`${a.rodadas.pedidos} pedidos em ${a.rodadas.postsCorrigidos} posts, 6 semanas`} />
+      <Kpi label="Posts com 2 pedidos ou mais" value={String(a.rodadas.comDuasOuMais)} hint={`medição congelada em D+7: ${a.medidos} posts`} />
+    </div>
+    <div className="grid gap-3 lg:grid-cols-2">{a.insights.map((i) => <Card key={i.id}><CardHeader className="pb-1"><CardTitle className="flex flex-wrap items-center justify-between gap-2 text-base">{i.titulo}<span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${cor[i.confianca]}`}>{i.confianca === "sinal" ? `sinal, n=${i.n}` : i.confianca === "dado" ? `n=${i.n}` : "sem medição"}</span></CardTitle></CardHeader>
+      <CardContent className="text-sm text-slate-700"><p>{i.texto}</p>{i.linhas.length > 0 && <ul className="mt-2 flex flex-col gap-1 text-xs text-slate-600">{i.linhas.map((l) => <li key={l.rotulo} className="flex justify-between gap-2"><span className="min-w-0 truncate">{l.rotulo}</span><span className="shrink-0">{l.valor}{l.n < i.minimo ? ` · sinal, n=${l.n}` : ` · n=${l.n}`}</span></li>)}</ul>}</CardContent></Card>)}</div>
+  </div>;
+}
+
 function MetricasView() {
   const q = useMetricas();
   if (q.isLoading) return <Loading />;
   if (q.isError || !q.data) return <Erro e={q.error} />;
   const m = q.data, salvos = m.posts.reduce((s, p) => s + p.salvos, 0), alc = m.posts.reduce((s, p) => s + p.alcance, 0);
   return <div className="flex flex-col gap-4">
+    <AprenderInsights />
     {m.erro && <p className="text-sm text-amber-700">Instagram: {m.erro}</p>}
     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
       <Kpi label="Execução (7 dias)" value={`${m.execucao.publicados} / ${m.execucao.previstos}`} hint="publicados ÷ previstos no ClickUp" />

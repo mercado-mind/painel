@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { aplicarReorganizacao, aprovarCapa, cardDetalhe, CENTRAL_LIST_ID, descartarPost, detalhar, escolherDia, enquadrarCapa, lerConfig, limparCacheConfig, METAS, montarFilaCaixinhas, moverCaixinha, SISTEMA_LIST_ID, toCard } from "../src/services/centralMarketingService";
+import { insightsAprender, rodadasCorrecao, aplicarReorganizacao, aprovarCapa, cardDetalhe, CENTRAL_LIST_ID, descartarPost, detalhar, escolherDia, enquadrarCapa, lerConfig, limparCacheConfig, METAS, montarFilaCaixinhas, moverCaixinha, SISTEMA_LIST_ID, toCard } from "../src/services/centralMarketingService";
 
 const cx = (id: string, dia: string | null, status = "aprovado", tags = ["caixinha"]) => toCard({ id, name: `@k — 03/11 — Story caixinha — ${id}`, status: { status }, tags: tags.map((name) => ({ name })), due_date: dia ? String(Date.parse(`${dia}T15:00:00Z`)) : null });
 const dez = (dia: string, n = 10) => Array.from({ length: n }, (_, i) => cx(`a${dia.slice(-2)}${i}xx`, dia));
@@ -62,4 +62,27 @@ test("reorganizar: só aplica pronta, sem bloqueio; aprovado exige confirmação
     assert.equal(r.aplicadas, 0); assert.equal(r.puladas.length, 1);
   }
   assert.equal((await aplicarReorganizacao("ev000001", true, fake({ ev000001: reorg({ mudancas: [mud], bloqueios: [] }), card0001: post({ status: { status: "aprovado" } }) }).f)).aplicadas, 1);
+});
+
+test("aprender: sinal abaixo do mínimo, dado acima, sem medição sem dados", () => {
+  const med = (i: number, formato: string, hora: number, funil: string | null, extra = {}) => ({ ig_media_id: String(i), formato, dia: "2026-10-20", hora, funil, metricas: { reach: 1000, saved: i, shares: 1, ...extra } });
+  const vazio = insightsAprender([], { publicados: 0, previstos: 0 });
+  assert.equal(vazio.find((x) => x.id === "formato")!.confianca, "sem medição");
+  assert.equal(vazio.find((x) => x.id === "funil")!.confianca, "sem medição");
+  const poucos = insightsAprender([1, 2, 3].map((i) => med(i, "Cinema", 10, null)), { publicados: 3, previstos: 3 });
+  assert.equal(poucos.find((x) => x.id === "formato")!.confianca, "sinal");
+  assert.match(poucos.find((x) => x.id === "formato")!.texto, /sinal, n=3/);
+  assert.match(poucos.find((x) => x.id === "execucao")!.texto, /3 publicados de 3/);
+  const cinco = insightsAprender([1, 2, 3, 4, 5].map((i) => med(i, "Cinema", 12, null, { follows: 2 })), { publicados: 8, previstos: 9 });
+  const f = cinco.find((x) => x.id === "formato")!;
+  assert.equal(f.confianca, "dado"); assert.match(f.texto, /Cinema: 4 salvos/); // mediana (3+1)/1000*1000
+  assert.equal(cinco.find((x) => x.id === "topo")!.n, 5); // 12h sem funil conta como topo
+  assert.match(cinco.find((x) => x.id === "funil")!.texto, /10 seguidores/);
+});
+test("rodadas: conta pedido real; ✅, notícia expirada, teste e varredura ficam fora", () => {
+  const r = rodadasCorrecao(new Map([
+    ["a", [{ comment_text: "Correção pedida pela Central: x" }, { comment_text: "tira o cara do slide 2" }, { comment_text: "✅ feito" }]],
+    ["b", [{ comment_text: "Notícia expirada, card arquivado" }, { comment_text: "Correção: feito" }]],
+    ["c", [{ comment_text: "muda a capa" }]]]));
+  assert.deepEqual(r, { postsCorrigidos: 2, pedidos: 3, rodadasPorPost: 1.5, comDuasOuMais: 1 });
 });
