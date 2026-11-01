@@ -42,6 +42,21 @@ function eventoParaTarefa(e: any, listaId: string) {
     url: `/marketing/central/sistema/${e.clickup_id || e.id}`, list: { id: listaId }, creator: { id: e.criado_por }, versao: e.versao };
 }
 
+// PUT: markdown_content / markdown_description / description gravam descricao_md e descricao (igual ao central_db.py do Mac).
+function descricaoDoCorpo(body: any, patch: any) {
+  for (const k of ["markdown_content", "markdown_description", "description"]) {
+    if (typeof body?.[k] === "string") { patch.descricao_md = patch.descricao = body[k]; return; }
+  }
+}
+// Comentário no formato do ClickUp (a lista sai do mais novo para o mais antigo, como o ClickUp devolve).
+const comentarioParaClickup = (c: any) => ({ id: c.clickup_comment_id || c.id, comment_text: c.texto, date: ms(c.criado_em), tipo: c.tipo, user: { username: c.autor } });
+const pedacos = <T,>(xs: T[], n = 150) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
+
+export type FonteSupabase = ((path: string, init?: RequestInit) => Promise<any>) & {
+  comentariosEmLote: (ids: string[]) => Promise<Map<string, any[]>>;
+  thumbsEmLote: (ids: string[]) => Promise<Map<string, { lista: string; thumb: string | null; updated: number }>>;
+};
+
 export function criarFonteSupabase(db: Db, listas: IdsListas, quem = USUARIO_PAINEL) {
   const ehUuid = (id: string) => /^[0-9a-f-]{36}$/i.test(id);
   async function acharPost(id: string) {
@@ -72,17 +87,68 @@ export function criarFonteSupabase(db: Db, listas: IdsListas, quem = USUARIO_PAI
     return r[0];
   }
 
+  // Posts por id do card (clickup_id ou uuid) em poucas consultas (select/in).
+  async function postsPorIds(ids: string[], cols = "*") {
+    const uniq = [...new Set(ids.map(String))];
+    const out = new Map<string, any>();
+    // ids já vistos numa listagem recente: dispensam a consulta de posts quando só o uuid interessa
+    if (cols === "id,clickup_id") for (const i of uniq) { const u = ehUuid(i) ? i : uuidDe.get(i); if (u) out.set(i, { id: u, clickup_id: ehUuid(i) ? null : i }); }
+    const resta = uniq.filter((i) => !out.has(i));
+    const porCol: Array<[string, string[]]> = [["id", resta.filter(ehUuid)], ["clickup_id", resta.filter((i) => !ehUuid(i))]];
+    await Promise.all(porCol.flatMap(([col, vs]) => pedacos(vs).map(async (pc) => {
+      for (const p of chk(await db.from("central_posts").select(cols).in(col, pc)) || []) out.set(String(p[col]), p);
+    })));
+    return out;
+  }
+  const uuidDe = new Map<string, string>(); // clickup_id -> uuid (o vínculo não muda)
+  async function comentariosEmLote(ids: string[]) {
+    const posts = await postsPorIds(ids, "id,clickup_id");
+    const porPost = new Map<string, any[]>();
+    const pids = [...new Set([...posts.values()].map((p: any) => p.id))];
+    await Promise.all(pedacos(pids).map(async (pc) => {
+      const cs = chk(await db.from("central_comentarios").select("*").in("post_id", pc).order("criado_em", { ascending: false })) || [];
+      for (const c of cs) { if (!porPost.has(c.post_id)) porPost.set(c.post_id, []); porPost.get(c.post_id)!.push(comentarioParaClickup(c)); }
+    }));
+    const out = new Map<string, any[]>();
+    for (const [id, p] of posts) out.set(id, porPost.get(p.id) || []);
+    return out;
+  }
+  // Primeira imagem (ordem do título, como primeiraImagem) de cada card, com URLs assinadas num só pedido.
+  async function thumbsEmLote(ids: string[]) {
+    const posts = await postsPorIds(ids, "id,clickup_id");
+    const pids = [...new Set([...posts.values()].map((p: any) => p.id))];
+    const ms_: any[] = [];
+    await Promise.all(pedacos(pids).map(async (pc) => {
+      ms_.push(...(chk(await db.from("central_midias").select("post_id,titulo,extensao,storage_path,ordem").in("post_id", pc).eq("tipo", "imagem")) || []));
+    }));
+    const primeira = new Map<string, any>();
+    for (const m of ms_) {
+      const a = primeira.get(m.post_id);
+      if (!a || String(m.titulo).localeCompare(String(a.titulo), "pt-BR", { numeric: true }) < 0) primeira.set(m.post_id, m);
+    }
+    const escolhidas = [...primeira.values()];
+    const assin = escolhidas.length ? chk(await db.storage.from(BUCKET_CENTRAL).createSignedUrls(escolhidas.map((m) => m.storage_path), 3600)) || [] : [];
+    const urlDe = new Map<string, string | null>(escolhidas.map((m, i) => [m.post_id, assin[i]?.signedUrl || null]));
+    const out = new Map<string, { lista: string; thumb: string | null; updated: number }>();
+    for (const [id, p] of posts) out.set(id, { lista: listas.central, thumb: urlDe.get(p.id) || null, updated: 0 });
+    return out;
+  }
+
   async function listarPosts(q: URLSearchParams) {
-    let s = db.from("central_posts").select("*");
+    // Listagem sem include_markdown_description não leva a descrição (a Central só usa nome, status, etiquetas e data aqui).
+    const leve = q.get("include_markdown_description") !== "true";
+    let s = db.from("central_posts").select(leve ? "id,clickup_id,nome,status,tags,due_at,url_legado,criado_por,criado_em,atualizado_em,versao" : "*");
     const gt = q.get("due_date_gt"), lt = q.get("due_date_lt");
     if (gt) s = s.gt("due_at", new Date(Number(gt)).toISOString());
     if (lt) s = s.lt("due_at", new Date(Number(lt)).toISOString());
     const tags = q.getAll("tags[]"); if (tags.length) s = s.contains("tags", tags);
     const sts = q.getAll("statuses[]"); if (sts.length) s = s.in("status", sts);
     if (q.get("include_closed") === "false") s = s.neq("status", "fechado");
-    const page = Number(q.get("page") || 0);
-    s = s.order("due_at", { ascending: true }).range(page * 100, page * 100 + 99);
-    return { tasks: (chk(await s) || []).map((p: any) => postParaTarefa(p, listas.central)) };
+    const page = Number(q.get("page") || 0), tam = Math.min(1000, Math.max(1, Number(q.get("page_size")) || 100));
+    s = s.order("due_at", { ascending: true }).range(page * tam, page * tam + tam - 1);
+    const linhas = chk(await s) || [];
+    for (const p of linhas) if (p.clickup_id) uuidDe.set(p.clickup_id, p.id);
+    return { tasks: linhas.map((p: any) => postParaTarefa(p, listas.central)) };
   }
   async function listarEventos(q: URLSearchParams) {
     let s = db.from("central_eventos").select("*");
@@ -91,7 +157,7 @@ export function criarFonteSupabase(db: Db, listas: IdsListas, quem = USUARIO_PAI
     return { tasks: (chk(await s) || []).map((e: any) => eventoParaTarefa(e, listas.sistema)) };
   }
   async function criarEvento(body: any) {
-    const tags: string[] = (body.tags || []).map(String);
+    const tags: string[] = (body.tags || []).map((t: any) => String(t).toLowerCase());
     const tipo = tipoEventoDe(String(body.name || ""), tags);
     const linha = { nome: String(body.name || ""), tipo: TIPOS_EVENTO.includes(tipo) ? tipo : "outro", tags, descricao: String(body.description || ""), criado_por: quem,
       dia: /^\[Caixinha\]/.test(String(body.name)) ? (() => { try { return JSON.parse(body.description).dia || null; } catch { return null; } })() : null };
@@ -100,7 +166,7 @@ export function criarFonteSupabase(db: Db, listas: IdsListas, quem = USUARIO_PAI
     return eventoParaTarefa(e, listas.sistema);
   }
 
-  return async function fetcher(path: string, init: RequestInit = {}): Promise<any> {
+  const fetcher = async function fetcher(path: string, init: RequestInit = {}): Promise<any> {
     const metodo = (init.method || "GET").toUpperCase();
     const body = init.body ? JSON.parse(String(init.body)) : {};
     const [rota, qs = ""] = path.split("?");
@@ -119,8 +185,8 @@ export function criarFonteSupabase(db: Db, listas: IdsListas, quem = USUARIO_PAI
       const p = await acharPost(m[1]);
       if (!p) throw new Error("Card não encontrado.");
       if (metodo === "GET") {
-        const cs = chk(await db.from("central_comentarios").select("*").eq("post_id", p.id).order("criado_em", { ascending: true })) || [];
-        return { comments: cs.map((c: any) => ({ id: c.clickup_comment_id || c.id, comment_text: c.texto, date: ms(c.criado_em), user: { username: c.autor } })) };
+        const cs = chk(await db.from("central_comentarios").select("*").eq("post_id", p.id).order("criado_em", { ascending: false })) || [];
+        return { comments: cs.map(comentarioParaClickup) };
       }
       if (metodo === "POST") {
         const texto = String(body.comment_text || "");
@@ -131,13 +197,14 @@ export function criarFonteSupabase(db: Db, listas: IdsListas, quem = USUARIO_PAI
       }
     }
 
-    if ((m = rota.match(/^\/task\/([^/]+)\/tag\/([^/]+)$/))) {
-      const p = await acharPost(m[1]);
-      if (!p) throw new Error("Card não encontrado.");
+    if ((m = rota.match(/^\/task\/([^/]+)\/tag\/([^/]+)$/)) && (metodo === "POST" || metodo === "DELETE")) {
       const tag = decodeURIComponent(m[2]).toLowerCase();
-      const tags = metodo === "DELETE" ? (p.tags || []).filter((t: string) => t !== tag) : [...new Set([...(p.tags || []), tag])];
-      await atualizar("central_posts", p, { tags });
-      return {};
+      const novas = (atuais: string[]) => { const t = (atuais || []).map((x) => String(x).toLowerCase()); return metodo === "DELETE" ? t.filter((x) => x !== tag) : t.includes(tag) ? t : [...t, tag]; };
+      const p = await acharPost(m[1]);
+      if (p) { await atualizar("central_posts", p, { tags: novas(p.tags) }); return {}; }
+      const e = await acharEvento(m[1]);
+      if (e) { await atualizar("central_eventos", e, { tags: novas(e.tags) }); return {}; }
+      throw new Error("Card não encontrado.");
     }
 
     if ((m = rota.match(/^\/task\/([^/]+)$/))) {
@@ -149,7 +216,7 @@ export function criarFonteSupabase(db: Db, listas: IdsListas, quem = USUARIO_PAI
           if (body.status) patch.status = String(body.status);
           if (body.name) patch.nome = String(body.name);
           if (body.due_date) patch.due_at = new Date(Number(body.due_date)).toISOString();
-          if (typeof body.description === "string") patch.descricao = body.description;
+          descricaoDoCorpo(body, patch);
           return postParaTarefa(await atualizar("central_posts", p, patch), listas.central);
         }
       }
@@ -159,7 +226,7 @@ export function criarFonteSupabase(db: Db, listas: IdsListas, quem = USUARIO_PAI
         if (metodo === "PUT") {
           const patch: any = {};
           if (body.status) patch.status = String(body.status);
-          if (typeof body.description === "string") patch.descricao = body.description;
+          descricaoDoCorpo(body, patch);
           return eventoParaTarefa(await atualizar("central_eventos", e, patch), listas.sistema);
         }
       }
@@ -168,4 +235,5 @@ export function criarFonteSupabase(db: Db, listas: IdsListas, quem = USUARIO_PAI
 
     throw new Error(`Caminho não suportado na fonte Supabase: ${metodo} ${rota}`);
   };
+  return Object.assign(fetcher, { comentariosEmLote, thumbsEmLote }) as FonteSupabase;
 }

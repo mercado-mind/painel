@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { criarFonteSupabase, fonteCentral, ConflitoVersaoError } from "../src/services/centralSupabaseFonte";
-import { aprovarCard, cardDetalhe, dayStart, filaAprovacao, historicoCard, limparCacheFila, listCards, moverEtapa, pedirCorrecao, pedirRodada, salvarCaixinha, trocarHorario } from "../src/services/centralMarketingService";
+import { aprovarCard, cardDetalhe, dayStart, filaAprovacao, historicoCard, limparCacheComentarios, limparCacheFila, resumosCorrecao, thumbDoCard, listCards, moverEtapa, pedirCorrecao, pedirRodada, salvarCaixinha, trocarHorario } from "../src/services/centralMarketingService";
 import { importar, lerAnexo } from "../src/scripts/centralImportarClickup";
 
 // ---- Supabase simulado (em memória): só o que a fonte e a importação usam ----
@@ -130,6 +130,52 @@ test("central/supabase: rodada e caixinha viram central_eventos", async () => {
   assert.equal(cx.dia, "2026-11-02");
   await salvarCaixinha("encerrar", null, "kaue@x", f, now + 3600_000, "2026-11-02");
   assert.equal(JSON.parse(db.tabelas.central_eventos.find((e) => e.tipo === "caixinha").descricao).estado, "encerrada");
+});
+
+test("central/supabase: comentários do mais novo ao mais antigo, PUT com markdown, etiquetas em eventos", async () => {
+  const db = supabaseSimulado(); semear(db);
+  const pid = "00000000-0000-4000-8000-aaaaaaaaaaaa";
+  db.tabelas.central_comentarios.push({ id: "c1", post_id: pid, autor: "kaue", tipo: "pedido", texto: "antigo", criado_em: "2026-11-01T10:00:00.000Z" },
+    { id: "c2", post_id: pid, autor: "mac", tipo: "resposta", texto: "novo", criado_em: "2026-11-01T12:00:00.000Z" });
+  const f = criarFonteSupabase(db, LISTAS);
+  const r = await f("/task/86abc123/comment");
+  assert.deepEqual(r.comments.map((c: any) => c.comment_text), ["novo", "antigo"]);
+  for (const [k, v] of [["markdown_content", "md1"], ["markdown_description", "md2"], ["description", "txt"]]) {
+    await f("/task/86abc123", { method: "PUT", body: JSON.stringify({ [k]: v }) });
+    assert.equal(db.tabelas.central_posts[0].descricao, v); assert.equal(db.tabelas.central_posts[0].descricao_md, v);
+  }
+  const ev = await f(`/list/${LISTAS.sistema}/task`, { method: "POST", body: JSON.stringify({ name: "[Rodada] x", tags: ["Rodada", "RODADA-PEDIDO"] }) });
+  assert.deepEqual(db.tabelas.central_eventos[0].tags, ["rodada", "rodada-pedido"]);
+  await f(`/task/${ev.id}/tag/Rodada-Pronta`, { method: "POST" });
+  await f(`/task/${ev.id}/tag/rodada-pedido`, { method: "DELETE" });
+  assert.deepEqual(db.tabelas.central_eventos[0].tags, ["rodada", "rodada-pronta"]);
+  await f(`/task/${ev.id}`, { method: "PUT", body: JSON.stringify({ markdown_description: "ok" }) });
+  assert.equal(db.tabelas.central_eventos[0].descricao_md, "ok");
+});
+
+test("central/supabase: fila e miniaturas em lote (poucas consultas, sem N chamadas)", async () => {
+  const db = supabaseSimulado(); semear(db);
+  db.tabelas.central_posts.push({ ...db.tabelas.central_posts[0], id: "00000000-0000-4000-8000-bbbbbbbbbbbb", clickup_id: "86abc999", nome: "@kaue.fontana — 05/11 — Carrossel — Outro (12h)" });
+  db.tabelas.central_midias.push({ id: "m2", post_id: "00000000-0000-4000-8000-bbbbbbbbbbbb", ordem: 2, titulo: "slide-10.png", extensao: "png", tipo: "imagem", storage_path: "86abc999/b.png" },
+    { id: "m3", post_id: "00000000-0000-4000-8000-bbbbbbbbbbbb", ordem: 1, titulo: "slide-2.png", extensao: "png", tipo: "imagem", storage_path: "86abc999/a.png" });
+  db.tabelas.central_comentarios.push({ id: "c1", post_id: "00000000-0000-4000-8000-bbbbbbbbbbbb", autor: "kaue", tipo: "pedido", texto: "Correção pedida pela Central de Marketing (k):\ntroca", criado_em: "2026-11-01T10:00:00.000Z" });
+  const consultas: string[] = [];
+  const contado = { ...db, from: (t: string) => { consultas.push(t); return db.from(t); } };
+  const f = criarFonteSupabase(contado, LISTAS);
+  const volta = semClickup();
+  try {
+    limparCacheComentarios(); limparCacheFila();
+    const fila = await filaAprovacao(f, dayStart("2026-11-02") + 12 * 3600_000); // outro dia: não usa o cache de listCards do teste anterior
+    assert.equal(fila.itens.find((i) => i.id === "86abc999")?.fila, "aguardando");
+    assert.ok(consultas.filter((t) => t === "central_comentarios").length <= 1, consultas.join(","));
+    consultas.length = 0;
+    const [a, b] = await Promise.all([thumbDoCard("86abc123", f), thumbDoCard("86abc999", f)]);
+    assert.equal(a, "https://sb.test/sign/86abc123/a.png?token=x");
+    assert.equal(b, "https://sb.test/sign/86abc999/a.png?token=x"); // slide-2 antes de slide-10
+    assert.equal(consultas.filter((t) => t === "central_midias").length, 1);
+    const rs = await resumosCorrecao([{ id: "86abc123", updated: 1 } as any], f);
+    assert.equal(rs.get("86abc123")?.correcoes, 0);
+  } finally { volta(); }
 });
 
 test("central/importação: idempotente (rodar 2x não duplica) e sobe mídias", async () => {
