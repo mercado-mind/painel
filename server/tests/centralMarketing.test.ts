@@ -93,7 +93,7 @@ test("central: etapas de vídeo, coringa e plano do publicador", () => {
   const d = detalhar(task({ status: { status: "aprovado" }, markdown_description: "Legenda pronta\n\nUma legenda com mais de quarenta caracteres, pronta para sair?\n\nFontes: x" }));
   const p = planejarPublicacao(d, [{ url: "a.png", extension: "png" }, { url: "b.jpg", extension: "jpg" }]);
   assert.equal(p.tipo, "CAROUSEL");
-  assert.equal(p.modo, "simulação");
+  assert.equal(p.modo, "real");
   assert.ok(p.problemas.some((x) => x.includes("não aceita")));
 });
 
