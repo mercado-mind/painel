@@ -826,7 +826,25 @@ export async function caixinhaDoDia(dia: string, fetcher = clickup, now = Date.n
 // (a cada 2 min) roda o Claude só com leitura, grava a sugestão na descrição e marca sugestao-pronta (ou sugestao-erro).
 // Nada é aplicado: o Kaue edita o texto e só então usa "Pedir correção".
 export type SugestaoEstado = "pedido" | "andamento" | "pronta" | "erro";
-export type Sugestao = { id: string; cardId: string; estado: SugestaoEstado; criado: number; texto: string };
+export type RevisaoItem = { item: string; status: "ok" | "atencao" | "problema"; problema: string; sugestao: string };
+export type Revisao = { itens: RevisaoItem[]; horario: { hora: string; motivo: string }; foto: { codigo: string; slide: string; motivo: string }; pedido: string };
+export type Sugestao = { id: string; cardId: string; estado: SugestaoEstado; criado: number; texto: string; revisao?: Revisao | null };
+const REV_ITENS = ["legenda", "texto_interno", "horario", "formato_repetido", "legibilidade", "paleta", "criatividade", "hashtags", "foto", "gancho_cta", "ortografia"];
+const curto = (v: unknown, n: number) => String(v ?? "").replace(/[\u0000-\u0008\u000b-\u001f]/g, "").slice(0, n);
+// Revisão geral (Kaue, 31/10): o Mac grava um bloco ```json validado; aqui valida de novo (só itens conhecidos, status fixo).
+export function parseRevisao(desc: string): Revisao | null {
+  const m = desc.match(/```json\s*([\s\S]*?)```/);
+  if (!m) return null;
+  let d: any;
+  try { d = JSON.parse(m[1]); } catch { return null; }
+  const itens: RevisaoItem[] = (Array.isArray(d?.itens) ? d.itens : [])
+    .filter((i: any) => REV_ITENS.includes(i?.item) && ["ok", "atencao", "problema"].includes(i?.status))
+    .map((i: any) => ({ item: i.item, status: i.status, problema: curto(i.problema, 600), sugestao: curto(i.sugestao, 1200) }));
+  if (!itens.length) return null;
+  const h = d.horario_sugerido || {}, f = d.foto_sugerida || {};
+  return { itens, horario: { hora: /^\d{1,2}:\d{2}$/.test(h.hora || "") ? h.hora : "", motivo: curto(h.motivo, 400) },
+    foto: { codigo: /^[A-Z0-9-]{3,60}$/.test(f.codigo || "") ? f.codigo : "", slide: curto(f.slide, 4), motivo: curto(f.motivo, 400) }, pedido: curto(d.pedido, 4000) };
+}
 const SUG_TAGS: SugestaoEstado[] = ["pedido", "andamento", "pronta", "erro"];
 export const SUG_CABECALHO = "Sugestão gerada pelo Mac (revise antes de pedir a correção):";
 export function toSugestao(t: any): Sugestao | null {
@@ -835,8 +853,10 @@ export function toSugestao(t: any): Sugestao | null {
   const tags = (t.tags || []).map((g: any) => String(g.name).toLowerCase());
   const estado = [...SUG_TAGS].reverse().find((e) => tags.includes(`sugestao-${e}`)) || "pedido";
   const desc = String(t.markdown_description || t.description || "");
-  const texto = estado === "pronta" ? desc.replace(SUG_CABECALHO, "").trim().slice(0, 4000) : estado === "erro" ? "Não deu para gerar a sugestão agora. Tente de novo em alguns minutos." : "";
-  return { id: t.id, cardId: m[1], estado, criado: Number(t.date_created || 0), texto };
+  // a descrição em markdown do ClickUp escapa ``` e [ ]: o JSON é lido da descrição em texto puro
+  const revisao = estado === "pronta" ? parseRevisao(String(t.description || "")) ?? parseRevisao(desc) : null;
+  const texto = estado === "pronta" ? (revisao ? revisao.pedido : desc.replace(SUG_CABECALHO, "").trim().slice(0, 4000)) : estado === "erro" ? "Não deu para gerar a sugestão agora. Tente de novo em alguns minutos." : "";
+  return { id: t.id, cardId: m[1], estado, criado: Number(t.date_created || 0), texto, revisao };
 }
 export function pontosSugestao(pontos: unknown): string[] {
   return (Array.isArray(pontos) ? pontos : []).map((p) => String(p).replace(/[\r\n]+/g, " ").trim().slice(0, 300)).filter(Boolean).slice(0, 12);

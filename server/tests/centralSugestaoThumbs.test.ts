@@ -70,3 +70,21 @@ test("sugestão: cria o pedido na Central — Sistema e não duplica enquanto ge
   assert.equal(r2.nova, false);
   assert.equal(criadas.length, 1);
 });
+
+test("revisão geral: lê o bloco json, descarta item/status/foto fora do padrão e monta o pedido só com o que foi marcado", async () => {
+  const { parseRevisao } = await import("../src/services/centralMarketingService");
+  const { montarPedidoRevisao } = await import("../../src/lib/revisaoIA");
+  const rev = { itens: [{ item: "hashtags", status: "problema", problema: "6 hashtags", sugestao: "#mercadolivre #ecommerce #marketplace #vendasonline #vendas" },
+    { item: "legenda", status: "ok", problema: "", sugestao: "" }, { item: "inventado", status: "problema" }, { item: "paleta", status: "talvez" }],
+    horario_sugerido: { hora: "18:00", motivo: "dia lotado às 10h" }, foto_sugerida: { codigo: "../cofre", slide: "6" }, pedido: "texto" };
+  const desc = `${SUG_CABECALHO}\n\n\`\`\`json\n${JSON.stringify(rev)}\n\`\`\``;
+  const s = toSugestao({ id: "s1", name: "[Sugestão] 86abc123", date_created: "1", tags: [{ name: "sugestao-pronta" }], description: desc })!;
+  assert.deepEqual(s.revisao!.itens.map((i) => i.item), ["hashtags", "legenda"]);
+  assert.equal(s.revisao!.foto.codigo, "");
+  assert.equal(s.texto, "texto");
+  assert.equal(parseRevisao("```json\n{quebrado\n```"), null);
+  const p = montarPedidoRevisao(s.revisao as any, ["hashtags", "_horario"]);
+  assert.match(p, /- Hashtags: #mercadolivre/);
+  assert.match(p, /- Horário: passar para 18:00/);
+  assert.equal(montarPedidoRevisao(s.revisao as any, []), "");
+});

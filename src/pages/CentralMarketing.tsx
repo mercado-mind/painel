@@ -1,3 +1,4 @@
+import { montarPedidoRevisao, ROTULO_REVISAO, SELO, type RevisaoItem, type Sugestao } from "@/lib/revisaoIA";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { NavLink, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -249,32 +250,44 @@ function HistoricoCard({ id }: { id: string }) {
     </CardContent></Card>;
 }
 
-// Sugestão de correção (Kaue, 31/10): junta os pontos do validador e pede ao Claude (pelo vigia do Mac) um texto de correção.
-// Nada é aplicado sozinho: o texto aparece editável e só vira pedido quando o Kaue clica em "Pedir correção".
-type Sugestao = { id: string; cardId: string; estado: "pedido" | "andamento" | "pronta" | "erro"; criado: number; texto: string };
+// Revisão geral (IA) (Kaue, 31/10): o vigia do Mac monta um pacote do card (legenda, imagens, posts do dia, horários, regras)
+// e o Claude devolve um checklist com selos. Nada é aplicado sozinho: o Kaue escolhe os itens, edita o texto e só então
+// clica em "Pedir correção" (fluxo existente).
 function SugerirCorrecao({ d, onPedir, enviando }: { d: Detalhe; onPedir: (t: string) => void; enviando: boolean }) {
-  const reprovados = d.checagens.filter((c) => !c.ok);
-  const [marcados, setMarcados] = useState<string[]>(reprovados.map((c) => c.regra));
   const [extra, setExtra] = useState("");
   const [texto, setTexto] = useState<string | null>(null);
+  const [incluidos, setIncluidos] = useState<string[] | null>(null);
   const q = useQuery<{ sugestao: Sugestao | null }>({ queryKey: ["central-marketing", "sugestao", d.id], queryFn: () => apiRequest(`/api/central-marketing/sugestao/${d.id}`, { noCache: true }) as Promise<{ sugestao: Sugestao | null }>, retry: false,
     refetchInterval: (qq) => { const e = (qq.state.data as any)?.sugestao?.estado; return e === "pedido" || e === "andamento" ? 10_000 : false; } });
   const qc = useQueryClient();
-  const pedir = useMutation({ mutationFn: () => apiRequest(`/api/central-marketing/sugestao/${d.id}`, { method: "POST", body: JSON.stringify({ pontos: [...d.checagens.filter((c) => marcados.includes(c.regra)).map((c) => `${c.regra}: ${c.detalhe}`), ...(extra.trim() ? [extra.trim()] : [])] }) }) as Promise<{ sugestao: Sugestao }>,
-    onSuccess: (r) => { setTexto(null); qc.setQueryData(["central-marketing", "sugestao", d.id], { sugestao: r.sugestao }); }, onError: (e: Error) => toast.error(e.message) });
-  const s = q.data?.sugestao, gerando = s && (s.estado === "pedido" || s.estado === "andamento");
-  const valor = texto ?? (s?.estado === "pronta" ? s.texto : "");
+  const pedir = useMutation({ mutationFn: () => apiRequest(`/api/central-marketing/sugestao/${d.id}`, { method: "POST", body: JSON.stringify({ pontos: [...d.checagens.filter((c) => !c.ok).map((c) => `${c.regra}: ${c.detalhe}`), ...(extra.trim() ? [extra.trim()] : [])] }) }) as Promise<{ sugestao: Sugestao }>,
+    onSuccess: (r) => { setTexto(null); setIncluidos(null); qc.setQueryData(["central-marketing", "sugestao", d.id], { sugestao: r.sugestao }); }, onError: (e: Error) => toast.error(e.message) });
+  const s = q.data?.sugestao, gerando = s && (s.estado === "pedido" || s.estado === "andamento"), rev = s?.estado === "pronta" ? s.revisao : null;
+  const padrao = rev ? [...rev.itens.filter((i) => i.status !== "ok").map((i) => i.item), ...(rev.horario.hora ? ["_horario"] : []), ...(rev.foto.codigo ? ["_foto"] : [])] : [];
+  const inc = incluidos ?? padrao;
+  const alternar = (k: string, on: boolean) => { setIncluidos(on ? [...inc, k] : inc.filter((x) => x !== k)); setTexto(null); };
+  const valor = texto ?? (rev ? (montarPedidoRevisao(rev, inc) || rev.pedido) : s?.estado === "pronta" ? s.texto : "");
   return <div className="flex flex-col gap-2 rounded-lg border border-violet-300 bg-violet-50/40 p-3">
-    <p className="text-sm font-semibold">O que a sugestão deve resolver</p>
-    {d.checagens.map((c) => <label key={c.regra} className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1 h-4 w-4" checked={marcados.includes(c.regra)} onChange={(e) => setMarcados(e.target.checked ? [...marcados, c.regra] : marcados.filter((x) => x !== c.regra))} />
-      <span><b className={c.ok ? "text-slate-700" : "text-amber-800"}>{c.ok ? "✓" : "!"} {c.regra}</b>{!c.ok && <span className="block text-xs text-slate-500">{c.detalhe}</span>}</span></label>)}
-    <input value={extra} onChange={(e) => setExtra(e.target.value)} maxLength={300} placeholder="Outro ponto (opcional)" className="rounded-md border border-slate-300 p-2 text-sm" />
-    <p className="text-xs text-slate-500">A IA lê o texto, os slides e a legenda do card e propõe a correção. Nada muda no card até você clicar em "Pedir correção".</p>
-    <Button variant="outline" disabled={pedir.isPending || !!gerando || (!marcados.length && !extra.trim())} onClick={() => pedir.mutate()}>{pedir.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : s?.estado === "pronta" ? "Gerar outra sugestão" : "Gerar sugestão"}</Button>
-    {gerando && <p className="flex items-center gap-2 rounded-md bg-white p-2 text-sm text-violet-800"><Loader2 className="h-4 w-4 animate-spin" /> Gerando sugestão… (até 2 min). Pode continuar usando o painel.</p>}
+    <p className="text-sm font-semibold">Revisão geral do post (IA)</p>
+    <p className="text-xs text-slate-500">A IA olha legenda, texto interno, horário, formatos do dia, imagens, paleta, criatividade, hashtags, foto, gancho/CTA e ortografia. Os pontos do validador vão junto. Nada muda no card até você clicar em "Pedir correção".</p>
+    <input value={extra} onChange={(e) => setExtra(e.target.value)} maxLength={300} placeholder="Algo específico para olhar (opcional)" className="rounded-md border border-slate-300 p-2 text-sm" />
+    <Button variant="outline" disabled={pedir.isPending || !!gerando} onClick={() => pedir.mutate()}>{pedir.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : s?.estado === "pronta" ? "Revisar de novo" : "Revisar o post"}</Button>
+    {gerando && <p className="flex items-center gap-2 rounded-md bg-white p-2 text-sm text-violet-800"><Loader2 className="h-4 w-4 animate-spin" /> Revisando o post… (até 5 min). Pode continuar usando o painel.</p>}
     {s?.estado === "erro" && <p className="rounded-md bg-red-50 p-2 text-sm text-red-700">{s.texto}</p>}
+    {rev && <ul className="flex flex-col gap-1.5" aria-label="Checklist da revisão">{rev.itens.map((i) => <li key={i.item} className="rounded-md bg-white p-2 text-sm">
+      <label className="flex items-start gap-2">
+        {i.status !== "ok" ? <input type="checkbox" className="mt-1 h-4 w-4" aria-label={`Incluir ${ROTULO_REVISAO[i.item] || i.item} no pedido`} checked={inc.includes(i.item)} onChange={(e) => alternar(i.item, e.target.checked)} /> : <span className="mt-1 h-4 w-4" />}
+        <span className="flex-1"><span className="flex flex-wrap items-center gap-2"><b>{ROTULO_REVISAO[i.item] || i.item}</b><span className={`rounded px-1.5 text-[11px] font-semibold ${SELO[i.status][1]}`}>{SELO[i.status][0]}</span></span>
+          {i.problema && <span className="block text-xs text-slate-600">{i.problema}</span>}
+          {i.sugestao && <span className="block whitespace-pre-line text-xs text-violet-900">→ {i.sugestao}</span>}</span>
+      </label></li>)}
+      {rev.horario.hora && <li className="rounded-md bg-white p-2 text-sm"><label className="flex items-start gap-2"><input type="checkbox" className="mt-1 h-4 w-4" checked={inc.includes("_horario")} onChange={(e) => alternar("_horario", e.target.checked)} />
+        <span><b>Horário sugerido: {rev.horario.hora}</b><span className="block text-xs text-slate-600">{rev.horario.motivo}</span></span></label></li>}
+      {rev.foto.codigo && <li className="rounded-md bg-white p-2 text-sm"><label className="flex items-start gap-2"><input type="checkbox" className="mt-1 h-4 w-4" checked={inc.includes("_foto")} onChange={(e) => alternar("_foto", e.target.checked)} />
+        <span><b>Foto sugerida: {rev.foto.codigo}{rev.foto.slide ? ` (slide ${rev.foto.slide})` : ""}</b><span className="block text-xs text-slate-600">{rev.foto.motivo}</span></span></label></li>}
+    </ul>}
     {s?.estado === "pronta" && <>
-      <label htmlFor={`sug-${d.id}`} className="text-sm font-semibold">Sugestão (edite à vontade)</label>
+      <label htmlFor={`sug-${d.id}`} className="text-sm font-semibold">Pedido de correção (edite à vontade)</label>
       <textarea id={`sug-${d.id}`} rows={8} value={valor} onChange={(e) => setTexto(e.target.value)} className="rounded-md border border-slate-300 bg-white p-2 text-sm" />
       <Button disabled={enviando || valor.trim().length < 3} onClick={() => onPedir(valor.trim())}>{enviando ? <Loader2 className="h-4 w-4 animate-spin" /> : "Pedir correção"}</Button>
     </>}
@@ -297,7 +310,7 @@ function AcoesCard({ d, onDone, correcao }: { d: Detalhe; onDone: () => void; co
   return <div className="flex flex-col gap-3">
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
       <Button variant="outline" onClick={() => setModo(modo === "corrigir" ? "" : "corrigir")}>Pedir correção</Button>
-      <Button variant="outline" onClick={() => setModo(modo === "sugerir" ? "" : "sugerir")}>Sugerir correção</Button>
+      <Button variant="outline" onClick={() => setModo(modo === "sugerir" ? "" : "sugerir")}>Revisão geral (IA)</Button>
       <Button variant="outline" onClick={() => setModo(modo === "horario" ? "" : "horario")}>Trocar horário</Button>
       {d.state === "revisao" ? <Button disabled={aprovar.isPending} onClick={() => aprovar.mutate()}>{aprovar.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Aprovar"}</Button>
         : <span className="grid place-items-center rounded-md bg-emerald-50 text-sm font-semibold text-emerald-800">{d.state === "programado" ? "Já agendado" : "Já aprovado"}</span>}
