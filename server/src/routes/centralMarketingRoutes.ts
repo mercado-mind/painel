@@ -2,7 +2,7 @@ import { Router } from "express";
 import { comUsuarioCentral, fonteCentral } from "../services/centralSupabaseFonte";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { requireAdmin } from "../middlewares/requireAdmin";
-import { alertas, aprovarCard, aprovarCoringa, coringaAprovado, candidatosPago, cardDetalhe, configCoringa, salvarConfigCoringa, vouGravar, idCardValido, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, resumoIA, etapaVideo, instagramHoje, listCoringas, moverEtapa, planoDoCard, publicadorReal, trocasPendentes, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde, storiesDoDia, historicoCard, bancoFotos, filaAprovacao, caixinhaDoDia, salvarCaixinha, classificarProblema, thumbDoCard, pedirSugestao, ultimaSugestao, carregarConfig, salvarConfig, filaCaixinhas, moverCaixinha, pedirGerarCaixinhas, descartarPost, aprovarCapa, corrigirCapa, enquadrarCapa, ultimaReorganizacao, pedirReorganizacao, aplicarReorganizacao } from "../services/centralMarketingService";
+import { alertas, aprovarCard, aprovarCoringa, coringaAprovado, candidatosPago, cardDetalhe, configCoringa, salvarConfigCoringa, vouGravar, idCardValido, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, resumoIA, etapaVideo, instagramHoje, listCoringas, moverEtapa, planoDoCard, publicadorReal, trocasPendentes, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde, storiesDoDia, historicoCard, bancoFotos, filaAprovacao, caixinhaDoDia, salvarCaixinha, classificarProblema, thumbDoCard, pedirSugestao, ultimaSugestao, carregarConfig, salvarConfig, filaCaixinhas, moverCaixinha, pedirGerarCaixinhas, descartarPost, aprovarCapa, corrigirCapa, enquadrarCapa, ultimaReorganizacao, pedirReorganizacao, aplicarReorganizacao, ultimaPauta, pedirPauta, listaDescartes } from "../services/centralMarketingService";
 
 const router = Router();
 router.use(authenticateUser);
@@ -30,6 +30,10 @@ router.post("/capa/:id/enquadrar", acao(async (r) => { await enquadrarCapa(r.par
 router.get("/reorganizar", acao(async () => ({ reorganizacao: await ultimaReorganizacao() }), "Não foi possível ler a proposta."));
 router.post("/reorganizar", acao((r) => pedirReorganizacao(r.body?.instrucao, r.body?.incluirAprovados, quemE(r)), "Não foi possível pedir."));
 router.post("/reorganizar/:id/aplicar", acao((r) => aplicarReorganizacao(r.params.id, r.body?.confirmaAprovados === true), "Não foi possível aplicar."));
+
+router.get("/pauta", acao(async () => ({ pauta: await ultimaPauta() }), "Não foi possível ler a pauta."));
+router.post("/pauta", acao(async (r) => { await pedirPauta(r.body?.prioridade, r.body?.semana, quemE(r)); }, "Não foi possível pedir a pauta."));
+router.get("/descartes", acao(async () => ({ descartes: await listaDescartes() }), "Não foi possível ler os descartes."));
 
 const isDay = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
 

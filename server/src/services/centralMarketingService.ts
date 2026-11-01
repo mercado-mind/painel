@@ -1079,7 +1079,7 @@ export async function pedirSugestao(cardId: string, pontos: unknown, quem: strin
 // ---- Configurações editáveis (Kaue, 01/11): metas e regras no evento "[Config] Central", lidas também pelo Mac (central_db.config_central) ----
 export type Metas = { feed: number; reels: number; stories: number; caixinhas: number };
 export type RegrasSemana = { azul_max: number; formatos_min: number; reels_hora: number; funil: string };
-export const REGRAS_PADRAO: RegrasSemana = { azul_max: 2, formatos_min: 6, reels_hora: 18, funil: "PROPOSTA (Kaue ainda não aprovou): 10h = meio, fundo na quarta e no sábado; 12h = topo; 18h = meio, segunda fundo, sábado topo. Mix: cerca de 40% topo, 45% meio, 15% fundo." };
+export const REGRAS_PADRAO: RegrasSemana = { azul_max: 2, formatos_min: 6, reels_hora: 18, funil: "10h = meio, fundo na quarta e no sábado; 12h = topo; 18h = meio, segunda fundo, sábado topo. Mix: cerca de 40% topo, 45% meio, 15% fundo." };
 export const METAS_PADRAO: Metas = { feed: 4, reels: 1, stories: 10, caixinhas: 10 };
 export const REGRAS = { ...REGRAS_PADRAO };
 const NOME_CONFIG = "[Config] Central";
@@ -1287,4 +1287,38 @@ export async function aplicarReorganizacao(id: string, confirmaAprovados: boolea
   await fetcher(`/task/${id}/tag/reorganizar-aplicada`, { method: "POST" });
   cache.clear(); cacheFila = null;
   return { aplicadas: aplicadas.length, puladas };
+}
+
+// ---- Gerar pauta da semana (manual, Kaue 01/11): pedido ao vigia do Mac; cards nascem em revisão ----
+const NOME_PAUTA = /^\[GerarPauta\] \d{4}-\d{2}-\d{2}$/;
+function toPauta(t: any) {
+  const tags = (t.tags || []).map((g: any) => String(g.name).toLowerCase());
+  let j: any = {};
+  try { j = JSON.parse(String(t.description || "{}")); } catch { /* vazio */ }
+  return { id: t.id, semana: String(t.name).split(" ").pop(), estado: tags.includes("gerar-pauta-erro") ? "erro" : tags.includes("gerar-pauta-pronta") ? "pronta" : "pedido", prioridade: String(j.prioridade || ""), criados: Number(j.criados) || 0, vagas: Number(j.vagas) || 0, criado: Number(t.date_created || 0) };
+}
+export async function ultimaPauta(fetcher = clickup) {
+  const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=gerar-pauta`);
+  return (r?.tasks || []).filter((t: any) => NOME_PAUTA.test(t.name)).map(toPauta).sort((a: any, b: any) => b.criado - a.criado)[0] || null;
+}
+export async function pedirPauta(prioridade: unknown, semana: unknown, quem: string, fetcher = clickup, now = Date.now()) {
+  const seg = segundaDe(localDay(now)), prox = localDay(dayStart(seg) + 7 * DAY + 12 * 3600_000);
+  const alvo = String(semana || prox);
+  if (alvo !== seg && alvo !== prox) throw new Error("Escolha esta semana ou a próxima.");
+  const ult = await ultimaPauta(fetcher);
+  if (ult?.estado === "pedido" && now - ult.criado < 30 * 60_000) throw new Error("Já há uma pauta sendo gerada.");
+  const texto = String(prioridade ?? "").replace(/[\u0000-\u001f]+/g, " ").trim().slice(0, 300);
+  await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[GerarPauta] ${alvo}`, description: JSON.stringify({ prioridade: texto, quem }), tags: ["gerar-pauta", "gerar-pauta-pedido"] }) });
+}
+// Motivos de descarte, legíveis para a rodada de pauta e para a revisão geral (Mac: python3 -I central_db.py descartes).
+export function motivoDescarte(comments: any[]) {
+  const c = (comments || []).find((x: any) => /^Descartado/.test(String(x.comment_text)));
+  return c ? String(c.comment_text).replace(/^Descartado[^:]*(\([^)]*\))?:\s*/, "") : "";
+}
+export async function listaDescartes(fetcher = clickup) {
+  const r = await fetcher(`/list/${CENTRAL_LIST_ID}/task?tags[]=descartado&include_closed=true&page_size=500`);
+  const cards: Card[] = (r?.tasks || []).map(toCard);
+  const lote = await loteDe(fetcher);
+  const coms = lote ? await lote.comentariosEmLote(cards.map((c) => c.id)) : new Map<string, any[]>();
+  return cards.map((c) => ({ id: c.id, titulo: c.title, dia: c.day, motivo: motivoDescarte(coms.get(c.id) || []) }));
 }
