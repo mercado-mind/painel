@@ -1136,14 +1136,14 @@ async function colocarNoDia(c: Card, dia: string, fetcher: typeof clickup, extra
   if (c.day !== dia && !c.tags.includes("caixinha-movida")) await fetcher(`/task/${c.id}/tag/caixinha-movida`, { method: "POST" });
   await fetcher(`/task/${c.id}`, { method: "PUT", body: JSON.stringify({ ...extra, due_date: dayStart(dia) + 12 * 3600_000, due_date_time: false, name }) });
 }
-export function montarFilaCaixinhas(cards: Card[], hoje: string, meta: number) {
+export function montarFilaCaixinhas(cards: Card[], hoje: string, meta: number, hojeEncerrado = false) {
   const dias = Array.from({ length: 14 }, (_, i) => localDay(dayStart(hoje) + i * DAY + 12 * 3600_000)).map((dia) => {
     const doDia = cards.filter((c) => c.day === dia && ocupaDia(c));
     return { dia, aprovadas: doDia.length, postadas: doDia.filter((c) => c.state === "postado").length, meta, completo: doDia.length >= meta, cards: doDia };
   });
   const vencidas = cards.filter((c) => caixinhaVencida(c, hoje));
-  return { meta, hoje: dias[0], dias, fila: [...vencidas, ...cards.filter((c) => c.state === "revisao" && !c.gravar)], vencidas: vencidas.map((c) => c.id), gravar: cards.filter((c) => c.gravar && c.state !== "postado"),
-    proximoDia: dias.find((d) => !d.completo && diaAceitaCaixinha(d.dia))?.dia || null };
+  return { meta, hoje: dias[0], dias, hojeEncerrado, fila: [...vencidas, ...cards.filter((c) => c.state === "revisao" && !c.gravar && c.day !== hoje)], vencidas: vencidas.map((c) => c.id), gravar: cards.filter((c) => c.gravar && c.state !== "postado"),
+    proximoDia: dias.find((d) => !d.completo && diaAceitaCaixinha(d.dia) && !(hojeEncerrado && d.dia === hoje))?.dia || null };
 }
 // Pedido ao Mac: aceita -pedido e -andamento; sem resposta em 30 min vira erro e o botão libera para tentar de novo.
 export const PEDIDO_PARADO_MS = 30 * 60_000;
@@ -1169,9 +1169,9 @@ function toGerar(t: any, now = Date.now()) {
 }
 export async function filaCaixinhas(fetcher = clickup, now = Date.now()) {
   await carregarConfig(fetcher);
-  const [cards, g] = await Promise.all([todasCaixinhas(fetcher), fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=gerar-caixinhas`)]);
+  const [cards, g, st] = await Promise.all([todasCaixinhas(fetcher), fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=gerar-caixinhas`), tarefaCaixinha(localDay(now), fetcher)]);
   const ult = (g?.tasks || []).filter((t: any) => NOME_GERAR.test(t.name)).map((t: any) => toGerar(t, now)).sort((a: any, b: any) => b.criado - a.criado)[0] || null;
-  return { ...montarFilaCaixinhas(cards, localDay(now), METAS.caixinhas), gerar: ult };
+  return { ...montarFilaCaixinhas(cards, localDay(now), METAS.caixinhas, st?.st.estado === "encerrada"), gerar: ult };
 }
 export async function moverCaixinha(id: string, dia: string, fetcher = clickup, now = Date.now()) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dia) || dia < localDay(now)) throw new Error("Escolha hoje ou um dia futuro.");

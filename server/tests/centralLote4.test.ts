@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { aprovarCard, CENTRAL_LIST_ID, dayStart, estoqueAprovado, limparCacheConfig, pedirGerarCaixinhas, SISTEMA_LIST_ID, toCard } from "../src/services/centralMarketingService";
+import { aprovarCard, CENTRAL_LIST_ID, dayStart, estoqueAprovado, limparCacheConfig, montarFilaCaixinhas, pedirGerarCaixinhas, SISTEMA_LIST_ID, toCard } from "../src/services/centralMarketingService";
 
 const hojeSP = () => new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
 const post = (id: string, over: any = {}) => ({ id, name: `@kaue.fontana — Fila — Story caixinha — ${id}`, status: { status: "revisão" }, tags: [{ name: "caixinha" }], list: { id: CENTRAL_LIST_ID }, due_date: null, markdown_description: "Pergunta: x\n\nResposta:\ny", ...over });
@@ -69,4 +69,12 @@ test("estoque: conta dias seguidos prontos, acha o buraco e o que está no ar", 
   assert.equal(feed.diasCobertos, 2); assert.deepEqual(feed.buraco, { dia: "2026-11-06", falta: 1 }); assert.equal(feed.noAr, 1); assert.equal(feed.emRevisao, 1); assert.equal(feed.metaSemana, 7);
   assert.equal(reels.diasCobertos, 1); assert.equal(reels.noAr, 1);
   assert.equal(stories.diasCobertos, 1);
+});
+
+test("fila: a de hoje fica fora da fila; dia encerrado não é oferecido como próximo", () => {
+  const h = "2026-11-04", noDia = String(dayStart(h) + 12 * 3600_000);
+  const cards = [toCard(post("hoje0001", { due_date: noDia })), toCard(post("fila0001"))];
+  const aberto = montarFilaCaixinhas(cards, h, 10), fechado = montarFilaCaixinhas(cards, h, 10, true);
+  assert.deepEqual(aberto.fila.map((c) => c.id), ["fila0001"]);
+  assert.equal(aberto.proximoDia, h); assert.equal(fechado.proximoDia, "2026-11-05"); assert.equal(fechado.hojeEncerrado, true);
 });

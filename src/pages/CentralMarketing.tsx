@@ -1137,9 +1137,9 @@ function AutomacoesView() {
 
 // Stories > fila, progresso e geração de caixinhas (sem agenda fixa no código).
 type DiaFila = { dia: string; aprovadas: number; postadas: number; meta: number; completo: boolean; cards: CardMkt[] };
-type FilaCx = { meta: number; hoje: DiaFila; dias: DiaFila[]; fila: CardMkt[]; gravar: CardMkt[]; proximoDia: string | null; vencidas?: string[]; gerar: { estado: string; parado?: boolean; tema: string; texto?: string; destino?: string; quantidade: number; criadas: number; novasIa?: number; aviso: string } | null };
+type FilaCx = { meta: number; hojeEncerrado?: boolean; hoje: DiaFila; dias: DiaFila[]; fila: CardMkt[]; gravar: CardMkt[]; proximoDia: string | null; vencidas?: string[]; gerar: { estado: string; parado?: boolean; tema: string; texto?: string; destino?: string; quantidade: number; criadas: number; novasIa?: number; aviso: string } | null };
 // Caixinha exposta na fila: bate o olho, lê e decide sem abrir (Kaue, 01/11).
-function CaixinhaFilaCard({ c, vencida, onOpen }: { c: CardMkt; vencida?: boolean; onOpen: () => void }) {
+function CaixinhaFilaCard({ c, vencida, hojeEncerrado, onOpen }: { c: CardMkt; vencida?: boolean; hojeEncerrado?: boolean; onOpen: () => void }) {
   const qc = useQueryClient();
   const m = useMutation({ mutationFn: (paraHoje: boolean) => apiRequest(`/api/central-marketing/aprovar/${c.id}`, { method: "POST", body: JSON.stringify({ paraHoje }) }),
     onSuccess: (_r, paraHoje) => { toast.success(paraHoje ? "Aprovada para hoje" : "Aprovada para o próximo dia"); qc.invalidateQueries({ queryKey: ["central-marketing"] }); }, onError: (e: Error) => toast.error(msgErro(e) || "Não foi possível aprovar") });
@@ -1150,7 +1150,7 @@ function CaixinhaFilaCard({ c, vencida, onOpen }: { c: CardMkt; vencida?: boolea
       {vencida && c.day ? <span className="w-fit rounded bg-amber-100 px-1.5 text-[11px] font-semibold text-amber-800">dia {ddmm(c.day)} passou</span> : null}
       <SeloArte tags={c.tags} />
     </button>
-    {!arteTravada(c) && <div className="grid grid-cols-2 gap-1"><Button size="sm" className="h-auto whitespace-normal px-1 py-1.5 text-xs" disabled={m.isPending} onClick={() => m.mutate(true)}>Para hoje</Button><Button size="sm" variant="outline" className="h-auto whitespace-normal px-1 py-1.5 text-xs" disabled={m.isPending} onClick={() => m.mutate(false)}>Próximo dia</Button></div>}
+    {!arteTravada(c) && <div className="grid grid-cols-2 gap-1"><Button size="sm" className="h-auto whitespace-normal px-1 py-1.5 text-xs" disabled={m.isPending || hojeEncerrado} title={hojeEncerrado ? "A caixinha de hoje já foi encerrada" : undefined} onClick={() => m.mutate(true)}>Para hoje</Button><Button size="sm" variant="outline" className="h-auto whitespace-normal px-1 py-1.5 text-xs" disabled={m.isPending} onClick={() => m.mutate(false)}>Próximo dia</Button></div>}
   </div>;
 }
 function CaixinhasFila({ hoje, ocultarGravar }: { hoje: string; ocultarGravar: string[] }) {
@@ -1175,14 +1175,14 @@ function CaixinhasFila({ hoje, ocultarGravar }: { hoje: string; ocultarGravar: s
       <label className="flex flex-col gap-1 text-sm font-semibold">O que você quer?<input type="text" maxLength={200} value={texto} onChange={(e) => setTexto(e.target.value)} placeholder="Ex.: publicidade, ou como escolher o ROAS na promoção" className="rounded-md border border-slate-300 p-2 font-normal" /></label>
       <div className="flex flex-wrap items-end gap-2">
         <label className="flex flex-col text-sm">Quantidade<input type="number" min={1} max={30} value={qtd} onChange={(e) => setQtd(Number(e.target.value))} className="w-24 rounded-md border border-slate-300 p-1.5" /></label>
-        <Button disabled={gerar.isPending || gerando || qtd < 1 || qtd > 30} onClick={() => gerar.mutate("hoje")}>{gerando ? "Gerando…" : "Gerar para hoje"}</Button>
+        <Button disabled={gerar.isPending || gerando || d.hojeEncerrado || qtd < 1 || qtd > 30} title={d.hojeEncerrado ? "A caixinha de hoje já foi encerrada" : undefined} onClick={() => gerar.mutate("hoje")}>{gerando ? "Gerando…" : "Gerar para hoje"}</Button>
         <Button variant="outline" disabled={gerar.isPending || gerando || qtd < 1 || qtd > 30} onClick={() => gerar.mutate("fila")}>Gerar para a fila</Button></div>
       <p className="text-xs text-slate-500">Primeiro usa o banco validado. Se faltar, a IA cria a partir dos SOPs. Tudo chega para você aprovar; nada sai sozinho.</p>
       {g?.estado === "pronta" && <p className="text-sm text-emerald-700">Último pedido: {g.criadas} criada(s){g.novasIa ? `, ${g.novasIa} nova(s) pela IA` : ""}{g.destino === "hoje" ? " para hoje" : " na fila"}. {g.aviso}</p>}
       {g?.estado === "erro" && <p className="text-sm text-red-700">{g.parado ? "O Mac não respondeu em 30 minutos. Confira se ele está ligado e tente de novo." : "O último pedido deu erro no Mac. Tente de novo."}</p>}
     </CardContent></Card>
     <Card><CardHeader className="pb-2"><CardTitle className="flex items-center justify-between text-base">Fila ({d.fila.length})<AprovarTodas ids={d.fila.filter((c) => !arteTravada(c)).map((c) => c.id)} /></CardTitle></CardHeader><CardContent className="flex flex-col gap-1">
-      {d.fila.length ? <div className="flex flex-wrap gap-3">{d.fila.map((c) => <CaixinhaFilaCard key={c.id} c={c} vencida={d.vencidas?.includes(c.id)} onOpen={() => setAberto(c.id)} />)}</div> : <p className="text-sm text-slate-500">Fila vazia.</p>}
+      {d.fila.length ? <div className="flex flex-wrap gap-3">{d.fila.map((c) => <CaixinhaFilaCard key={c.id} c={c} vencida={d.vencidas?.includes(c.id)} hojeEncerrado={d.hojeEncerrado} onOpen={() => setAberto(c.id)} />)}</div> : <p className="text-sm text-slate-500">Fila vazia.</p>}
     </CardContent></Card>
     <Card><CardHeader className="pb-2"><CardTitle className="text-base">Dias</CardTitle></CardHeader><CardContent className="flex flex-col gap-3">
       {d.dias.filter((x) => x.aprovadas || x.dia === hoje).map((x) => <div key={x.dia} className="rounded-lg border border-slate-200 p-2">
