@@ -2,6 +2,8 @@
 // e o que já saiu no Instagram, e monta a fila do dia, a semana e os alertas.
 // Fase 1 sem tabelas novas: o ClickUp é a fonte e as metas ficam no código.
 
+import { criarLimitador } from "./clickupLimiter";
+
 const DAY = 86_400_000;
 const TZ_OFFSET = -3 * 3600_000; // America/Sao_Paulo (sem horário de verão)
 
@@ -70,12 +72,12 @@ export function toCard(t: any): Card {
   };
 }
 
+// Todas as chamadas da Central passam pelo limitador (≤ 80/min, fila, 429 com espera, leituras iguais deduplicadas).
+const limitador = criarLimitador((path, init) => fetch(`https://api.clickup.com/api/v2${path}`, { ...init, headers: { Authorization: clickupKey(), "Content-Type": "application/json", ...(init.headers || {}) }, signal: AbortSignal.timeout(15000) }),
+  { porMinuto: Number(process.env.CENTRAL_CLICKUP_POR_MINUTO || 80) });
 async function clickup(path: string, init: RequestInit = {}) {
-  const key = clickupKey();
-  if (!key) throw new Error("ClickUp não configurado no servidor.");
-  const res = await fetch(`https://api.clickup.com/api/v2${path}`, { ...init, headers: { Authorization: key, "Content-Type": "application/json", ...(init.headers || {}) }, signal: AbortSignal.timeout(15000) });
-  if (!res.ok) throw new Error(`ClickUp respondeu ${res.status}.`);
-  return res.json();
+  if (!clickupKey()) throw new Error("ClickUp não configurado no servidor.");
+  return limitador.pedir(path, init);
 }
 
 const cache = new Map<string, { until: number; cards: Card[] }>();
@@ -239,8 +241,25 @@ export const HASHTAGS_BASE = ["#mercadolivre", "#ecommerce", "#marketplace", "#v
 const HASHTAGS_AMPLAS = ["#vendas", "#vendasnainternet", "#empreender", "#negociosonline", "#lojavirtual"];
 export type Checagem = { regra: string; ok: boolean; detalhe: string };
 export type Caixinha = { pergunta: string; resposta: string };
-export type CardDetalhe = Card & { caixinha?: Caixinha | null; legenda: string; funil: string | null; pilar: string | null; intencao: string | null; slides: string[]; imagens: string[]; videos: string[]; checagens: Checagem[]; descricao: string };
+export type CardDetalhe = Card & { caixinha?: Caixinha | null; legenda: string; notas: string; funil: string | null; pilar: string | null; intencao: string | null; slides: string[]; imagens: string[]; videos: string[]; checagens: Checagem[]; descricao: string };
 
+// Legenda = exatamente o que o publicador do Mac (publicador_kaue.py: legenda_de / FIM_LEGENDA / INTERNO) manda ao Instagram.
+// Fontes, instruções e notas para o Kaue ficam fora e nunca contam para o limite de 2.200 caracteres.
+export const FIM_LEGENDA = String.raw`\n\s*(?:#{1,6}\s|\*\*|fontes?\b|produzido pela|---|obs\.?:|verificador)`;
+export const INTERNO = /(^|\n)\s*#{1,6}\s|\*\*|\bfontes?\s*:|verificador|acervo \d|\bAH-\d|\bPROV-\d|§|atualizado em \d|anexos s[ãa]o|material do direct|confirmar com|kaue,? responda/i;
+const RE_LEGENDA = new RegExp(String.raw`legenda pronta\s*:?\s*\n([\s\S]*?)(?:` + FIM_LEGENDA + "|$)", "i");
+export function legendaDe(desc: string): string {
+  const m = String(desc || "").match(RE_LEGENDA);
+  return m ? m[1].trim() : "";
+}
+// Tudo o que não vai ao Instagram (cabeçalho, slides, fontes, notas): mostrado à parte como "Notas para você".
+export function notasDe(desc: string): string {
+  const d = String(desc || "");
+  const m = d.match(RE_LEGENDA);
+  if (!m || m.index === undefined) return d.trim();
+  const ini = m.index, fim = ini + m[0].indexOf(m[1]) + m[1].length;
+  return (d.slice(0, ini) + "\n" + d.slice(fim)).replace(/\n{3,}/g, "\n\n").trim();
+}
 export function secao(desc: string, titulo: RegExp, fim: RegExp) {
   const i = desc.search(titulo);
   if (i < 0) return "";
@@ -284,11 +303,11 @@ export function detalhar(t: any): CardDetalhe {
   const c = toCard(t);
   const desc = String(t.markdown_description || t.description || "");
   const cx = c.formato === "story" && (c.tipoStory === "Caixinha" || c.tags.includes("caixinha")) ? caixinhaDe(desc) : null;
-  const legenda = secao(desc, /legenda pronta\s*:?/i, /\n\s*(fontes?:|produzido pela|---)/i);
+  const legenda = legendaDe(desc);
   const slidesTxt = secao(desc, /\n\s*slides\s*\n/i, /\n\s*legenda pronta/i);
   const imagens = (t.attachments || []).filter((a: any) => /^(png|jpe?g|webp)$/i.test(a.extension || ""))
     .sort((a: any, b: any) => String(a.title).localeCompare(String(b.title), "pt-BR", { numeric: true })).map((a: any) => a.url);
-  return { ...c, legenda, descricao: desc.slice(0, 6000), funil: desc.match(/Funil:\s*([^·\n]+)/i)?.[1].trim() || null, pilar: desc.match(/Pilar:\s*([^·\n]+)/i)?.[1].trim() || null,
+  return { ...c, legenda, notas: notasDe(desc).slice(0, 6000), descricao: desc.slice(0, 6000), funil: desc.match(/Funil:\s*([^·\n]+)/i)?.[1].trim() || null, pilar: desc.match(/Pilar:\s*([^·\n]+)/i)?.[1].trim() || null,
     intencao: desc.match(/Inten[cç][aã]o:\s*([^\n]+)/i)?.[1].trim() || null, slides: ("\n" + slidesTxt).split(/\n\s*\d+\.\s*/).map((s) => s.trim()).filter(Boolean),
     imagens, videos: (t.attachments || []).filter((a: any) => /^(mp4|mov)$/i.test(a.extension || "")).map((a: any) => a.url), checagens: validar(legenda),
     ...(cx ? { caixinha: cx, legenda: [cx.pergunta, cx.resposta].filter(Boolean).join("\n\n"), checagens: checarCaixinha(cx, imagens.length > 0) } : {}) };
@@ -422,21 +441,22 @@ export async function filaAprovacao(fetcher = clickup, now = Date.now(), caixinh
 export function limparCacheFila() { cacheFila = null; }
 
 // Miniatura real do card: a listagem de tarefas do ClickUp não traz anexos, então lê o card (cache de 1 h).
-const thumbCache = new Map<string, { until: number; thumb: string | null }>();
+const thumbCache = new Map<string, { until: number; thumb: string | null; v?: number }>();
 export function primeiraImagem(t: any): string | null {
   const imgs = (t?.attachments || []).filter((a: any) => /^(png|jpe?g|webp)$/i.test(a.extension || ""))
     .sort((a: any, b: any) => String(a.title).localeCompare(String(b.title), "pt-BR", { numeric: true }));
   const a = imgs[0];
   return a ? a.thumbnail_medium || a.thumbnail_large || a.thumbnail_small || a.url || null : null;
 }
-export async function thumbDoCard(id: string, fetcher = clickup): Promise<string | null> {
+// v = data de atualização do card (date_updated): mudou o card, a miniatura é relida mesmo dentro do cache.
+export async function thumbDoCard(id: string, fetcher = clickup, v = 0): Promise<string | null> {
   if (!/^[a-z0-9]{6,12}$/i.test(id)) throw new Error("Card inválido.");
   const hit = thumbCache.get(id);
-  if (hit && hit.until > Date.now()) return hit.thumb;
+  if (hit && hit.until > Date.now() && (!v || (hit.v || 0) >= v)) return hit.thumb;
   const t = await fetcher(`/task/${id}`);
   if (String(t?.list?.id) !== CENTRAL_LIST_ID) throw new Error("Esse card não é da lista do @kaue.fontana.");
   const thumb = primeiraImagem(t);
-  thumbCache.set(id, { until: Date.now() + (thumb ? 60 : 5) * 60_000, thumb });
+  thumbCache.set(id, { until: Date.now() + (thumb ? 6 * 60 : 5) * 60_000, thumb, v: Number(t?.date_updated || v || 0) });
   if (thumbCache.size > 500) thumbCache.delete(thumbCache.keys().next().value as string);
   return thumb;
 }
@@ -505,7 +525,7 @@ export function trocasPendentes(cards: Card[], coringas: Card[], now = Date.now(
 }
 export const coringaLigado = () => process.env.CENTRAL_CORINGA_AUTOMATICO === "ligado";
 
-// ---- Publicador próprio (fase de simulação: confere tudo e diz o que faria) ----
+// ---- Publicador próprio: confere cada card aprovado com as mesmas regras do publicador do Mac ----
 // O publicador do Mac (publicador_kaue.py) publica de verdade desde 31/10/2026; não há modo simulação.
 export const publicadorReal = () => true;
 export type PlanoPublicacao = { cardId: string; titulo: string; tipo: "CAROUSEL" | "IMAGE" | "REELS" | "STORIES"; midias: Array<{ url: string; ok: boolean; motivo?: string }>; legenda: string; problemas: string[]; modo: "simulação" | "real" };
@@ -514,16 +534,19 @@ export function planejarPublicacao(d: CardDetalhe, anexos: Array<{ url: string; 
     const ext = (a.extension || "").toLowerCase();
     if (["jpg", "jpeg"].includes(ext)) return { url: a.url, ok: true };
     if (ext === "mp4" || ext === "mov") return { url: a.url, ok: true };
-    return { url: a.url, ok: false, motivo: ext === "png" ? "PNG: a Meta só aceita JPEG; o gerador precisa exportar em JPEG" : `formato ${ext} não aceito` };
+    // PNG é convertido para JPEG pelo publicador (para_jpeg) antes de ir à Meta: não é problema.
+    if (ext === "png") return { url: a.url, ok: true };
+    return { url: a.url, ok: false, motivo: `formato ${ext || "desconhecido"}: o publicador só envia JPEG, PNG (convertido) e vídeo MP4/MOV` };
   });
   const video = midias.some((m) => /\.(mp4|mov)(\?|$)/i.test(m.url));
   const tipo = d.formato === "story" ? "STORIES" : video ? "REELS" : midias.length > 1 ? "CAROUSEL" : "IMAGE";
   const problemas: string[] = [];
   if (!midias.length) problemas.push("Card sem imagem ou vídeo anexado.");
-  if (midias.some((m) => !m.ok)) problemas.push("Há mídia em formato que a Meta não aceita.");
+  if (midias.some((m) => !m.ok)) problemas.push("Há mídia em formato que o publicador não envia (só JPEG, PNG e MP4/MOV).");
   if (tipo === "CAROUSEL" && midias.length > 10) problemas.push("Carrossel com mais de 10 imagens.");
   if (tipo !== "STORIES" && d.legenda.length < 40) problemas.push("Sem legenda pronta no card.");
   if (d.legenda.length > 2200) problemas.push("Legenda passa de 2.200 caracteres.");
+  if (tipo !== "STORIES" && INTERNO.test(d.legenda)) problemas.push("Legenda com texto interno (fontes/avisos): o publicador bloqueia.");
   if (d.state !== "aprovado" && d.state !== "programado") problemas.push("O card não está aprovado.");
   return { cardId: d.id, titulo: d.title, tipo, midias, legenda: d.legenda, problemas, modo: publicadorReal() ? "real" : "simulação" };
 }
@@ -533,7 +556,7 @@ export type AcaoProblema = { problema: string; onde: "card" | "publicador"; acao
 export function classificarProblema(problema: string): AcaoProblema {
   const p = problema.trim();
   if (/sem imagem ou v[ií]deo/i.test(p)) return { problema: p, onde: "card", acao: "Anexar as imagens (ou o vídeo) no card", correcao: "O card está sem imagem/vídeo anexado. Gerar e anexar as artes do post." };
-  if (/PNG|formato .* n[aã]o aceit|Meta n[aã]o aceita/i.test(p)) return { problema: p, onde: "card", acao: "Exportar as imagens em JPEG e trocar os anexos", correcao: "As imagens estão em PNG; a Meta só aceita JPEG. Exportar de novo em JPEG e trocar os anexos." };
+  if (/formato .* n[aã]o (aceit|envia)|publicador n[aã]o envia|Meta n[aã]o aceita/i.test(p)) return { problema: p, onde: "card", acao: "Trocar os anexos por JPEG ou PNG", correcao: "Há anexo em formato que o publicador não envia (ex.: WEBP). Exportar em JPEG ou PNG e trocar os anexos." };
   if (/mais de 10 imagens/i.test(p)) return { problema: p, onde: "card", acao: "Reduzir o carrossel para no máximo 10 slides", correcao: "O carrossel passa de 10 imagens. Reduzir para no máximo 10 slides." };
   if (/sem legenda/i.test(p)) return { problema: p, onde: "card", acao: "Escrever a legenda pronta no card", correcao: "O card está sem a seção \"Legenda pronta\". Escrever a legenda com as 5 hashtags." };
   if (/2\.200|passa de/i.test(p)) return { problema: p, onde: "card", acao: "Encurtar a legenda", correcao: "A legenda passa de 2.200 caracteres. Encurtar mantendo a chamada final e as 5 hashtags." };
@@ -774,12 +797,18 @@ export async function tarefaCaixinha(dia: string, fetcher = clickup): Promise<{ 
   }
   return null;
 }
-export async function salvarCaixinha(acao: string, frase: unknown, quem: string, fetcher = clickup, now = Date.now()) {
+// diaAlvo: hoje (padrão) ou um dia futuro. Em dia futuro só dá para definir a frase com antecedência (sem abrir nem encerrar):
+// a caixinha continua "aguardando" e as imagens já podem ser geradas com essa frase.
+export async function salvarCaixinha(acao: string, frase: unknown, quem: string, fetcher = clickup, now = Date.now(), diaAlvo?: string) {
   if (!["frase", "abrir", "encerrar"].includes(acao)) throw new Error("Ação inválida.");
-  const dia = localDay(now);
+  const hoje = localDay(now);
+  const dia = diaAlvo && /^\d{4}-\d{2}-\d{2}$/.test(diaAlvo) ? diaAlvo : hoje;
+  if (dia < hoje) throw new Error("Esse dia já passou.");
+  if (dia > hoje && acao !== "frase") throw new Error("Só dá para abrir ou encerrar a caixinha no próprio dia. Com antecedência, defina só a frase.");
+  if (dayStart(dia) > dayStart(hoje) + 30 * DAY) throw new Error("Defina a frase com no máximo 30 dias de antecedência.");
   const atual = await tarefaCaixinha(dia, fetcher);
   const st: EstadoCaixinha = atual?.st || { dia, estado: "aguardando", frase: "", aberta_em: null, encerrada_em: null };
-  if (st.estado === "encerrada") throw new Error("As caixinhas de hoje já foram encerradas.");
+  if (st.estado === "encerrada") throw new Error("As caixinhas desse dia já foram encerradas.");
   if (acao === "encerrar") { st.estado = "encerrada"; st.encerrada_em = now; }
   else {
     const f = fraseCaixinhaValida(frase);
@@ -808,7 +837,8 @@ export function resumoCaixinha(dia: string, st: EstadoCaixinha | null, cards: Ca
   const esperandoAprovacao = cx.filter((c) => c.state === "revisao").map((c) => ({ id: c.id, title: c.title }));
   const refazendo = Boolean(st?.estado === "aberta" && st.frase && st.vigia?.frase_aplicada !== st.frase);
   const estado: CaixinhaFase = st?.estado || "aguardando";
-  const texto = estado === "aguardando" ? "Aguardando abertura"
+  const futuro = dia > localDay(now);
+  const texto = estado === "aguardando" ? (futuro ? (st?.frase ? `Frase definida com antecedência: "${st.frase}" (abre no dia)` : "Frase ainda não definida (usa a padrão até lá)") : st?.frase ? `Aguardando abertura · frase pronta: "${st.frase}"` : "Aguardando abertura")
     : estado === "encerrada" ? `Encerrada${st?.encerrada_em ? ` às ${hhmm(st.encerrada_em)}` : ""} — ${postadas} de ${cx.length} postadas`
     : `Aberta às ${st?.aberta_em ? hhmm(st.aberta_em) : "?"} com "${st?.frase}" — ${postadas} de ${cx.length} postadas` +
       (refazendo ? ", refazendo as imagens com a frase nova" : proxima ? `, próxima por volta de ${hhmm(proxima)}` : noPlano.size ? "" : ", aguardando o plano do Mac (até 2 min)");

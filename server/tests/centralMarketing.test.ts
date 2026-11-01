@@ -94,7 +94,7 @@ test("central: etapas de vídeo, coringa e plano do publicador", () => {
   const p = planejarPublicacao(d, [{ url: "a.png", extension: "png" }, { url: "b.jpg", extension: "jpg" }]);
   assert.equal(p.tipo, "CAROUSEL");
   assert.equal(p.modo, "real");
-  assert.ok(p.problemas.some((x) => x.includes("não aceita")));
+  assert.ok(!p.problemas.some((x) => /formato/.test(x)), "PNG é convertido pelo publicador");
 });
 
 test("central: horário dos aprovados segue a grade e pula ocupados", () => {

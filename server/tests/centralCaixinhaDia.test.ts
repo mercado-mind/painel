@@ -12,7 +12,7 @@ test("frase: texto puro até 80 caracteres", () => {
 
 test("resumo: aguardando, aberta com próxima e esperando aprovação, encerrada", () => {
   const cards = [card("a", "postado"), card("b", "aprovado"), card("c", "revisão")];
-  assert.equal(resumoCaixinha(D, null, cards).texto, "Aguardando abertura");
+  assert.equal(resumoCaixinha(D, null, cards, T0 + 8 * 3600_000).texto, "Aguardando abertura");
   const st: any = { dia: D, estado: "aberta", frase: "Dúvidas de publicidade", aberta_em: T0 + 9.5 * 3600_000, encerrada_em: null,
     vigia: { frase_aplicada: "Dúvidas de publicidade", tema: "ads", plano: [{ lote: 1, hora: T0 + 10 * 3600_000 + 7 * 60_000, cards: ["a"] }, { lote: 2, hora: T0 + 11 * 3600_000 + 13 * 60_000, cards: ["b"] }] } };
   const r = resumoCaixinha(D, st, cards, T0 + 10.5 * 3600_000);
@@ -39,4 +39,21 @@ test("salvar: abrir cria a tarefa do dia; trocar frase preserva o que o vigia gr
   await salvarCaixinha("encerrar", null, "kaue", fetcher as any, now + 7200_000);
   await assert.rejects(salvarCaixinha("abrir", "x", "kaue", fetcher as any, now + 7300_000), /encerradas/);
   await assert.rejects(salvarCaixinha("apagar", "x", "kaue", fetcher as any, now), /inválida/);
+});
+
+test("salvar: frase com antecedência para dia futuro (sem abrir); dia passado e abrir no futuro são recusados", async () => {
+  const now = T0 + 9 * 3600_000; // 02/11
+  let task: any = null;
+  const fetcher = async (_path: string, init: any = {}) => {
+    if (init.method === "POST") { const b = JSON.parse(init.body); task = { id: "t2", name: b.name, description: b.description }; return task; }
+    if (init.method === "PUT") { task.description = JSON.parse(init.body).description; return {}; }
+    return { tasks: task ? [task] : [] };
+  };
+  const st = await salvarCaixinha("frase", "Dúvidas de Full", "kaue", fetcher as any, now, "2026-11-04");
+  assert.equal(st.estado, "aguardando"); assert.equal(st.frase, "Dúvidas de Full"); assert.equal(st.dia, "2026-11-04"); assert.equal(task.name, "[Caixinha] 04/11");
+  await assert.rejects(salvarCaixinha("abrir", "x", "kaue", fetcher as any, now, "2026-11-04"), /próprio dia/);
+  await assert.rejects(salvarCaixinha("frase", "x", "kaue", fetcher as any, now, "2026-11-01"), /já passou/);
+  const r = resumoCaixinha("2026-11-04", st, [], now);
+  assert.match(r.texto, /antecedência: "Dúvidas de Full"/);
+  assert.match(resumoCaixinha("2026-11-05", null, [], now).texto, /padrão/);
 });
