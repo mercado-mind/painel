@@ -62,6 +62,7 @@ const pedacos = <T,>(xs: T[], n = 150) => Array.from({ length: Math.ceil(xs.leng
 export type FonteSupabase = ((path: string, init?: RequestInit) => Promise<any>) & {
   comentariosEmLote: (ids: string[]) => Promise<Map<string, any[]>>;
   thumbsEmLote: (ids: string[]) => Promise<Map<string, { lista: string; thumb: string | null; updated: number }>>;
+  trocarCapa: (id: string, jpeg: Buffer) => Promise<void>;
 };
 
 export function criarFonteSupabase(db: Db, listas: IdsListas, auditor: () => string = usuarioCentralAtual) {
@@ -142,6 +143,19 @@ export function criarFonteSupabase(db: Db, listas: IdsListas, auditor: () => str
     return out;
   }
 
+  // Capa nova: sobe, aponta a linha e só então remove a antiga (nunca fica sem capa nem acumula).
+  async function trocarCapa(id: string, jpeg: Buffer) {
+    const p = await acharPost(id);
+    if (!p) throw new Error("Card não encontrado.");
+    const ms_ = chk(await db.from("central_midias").select("*").eq("post_id", p.id)) || [];
+    const m = ms_.find((x: any) => x.tipo === "imagem" && /capa/i.test(String(x.titulo)));
+    if (!m) throw new Error("O card não tem capa.");
+    const novo = `${String(m.storage_path).replace(/[^/]*$/, "")}capa-reel-${Date.now()}.jpg`;
+    chk(await db.storage.from(BUCKET_CENTRAL).upload(novo, jpeg, { contentType: "image/jpeg", upsert: false }));
+    const r = chk(await db.from("central_midias").update({ storage_path: novo, titulo: "capa-reel.jpg", extensao: "jpg", tamanho: jpeg.length }).eq("id", m.id).select());
+    await auditar("central_midias", m.id, "update", m, r?.[0] ?? null);
+    await db.storage.from(BUCKET_CENTRAL).remove([m.storage_path]);
+  }
   async function listarPosts(q: URLSearchParams) {
     // Listagem sem include_markdown_description não leva a descrição (a Central só usa nome, status, etiquetas e data aqui).
     const leve = q.get("include_markdown_description") !== "true";
@@ -249,5 +263,5 @@ export function criarFonteSupabase(db: Db, listas: IdsListas, auditor: () => str
 
     throw new Error(`Caminho não suportado na fonte Supabase: ${metodo} ${rota}`);
   };
-  return Object.assign(fetcher, { comentariosEmLote, thumbsEmLote }) as FonteSupabase;
+  return Object.assign(fetcher, { comentariosEmLote, thumbsEmLote, trocarCapa }) as FonteSupabase;
 }

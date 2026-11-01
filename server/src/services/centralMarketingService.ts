@@ -9,7 +9,8 @@ const DAY = 86_400_000;
 const TZ_OFFSET = -3 * 3600_000; // America/Sao_Paulo (sem horário de verão)
 
 export const CENTRAL_LIST_ID = process.env.CENTRAL_MKT_CLICKUP_LIST || "901318391679";
-export const METAS = { feed: 4, reels: 2, stories: 10 };
+// Metas editáveis no painel (evento "[Config] Central"): carregarConfig() atualiza este objeto. Padrão se não houver config.
+export const METAS = { feed: 4, reels: 1, stories: 10, caixinhas: 10 };
 // Id de card: legado do ClickUp (alfanumérico) ou uuid (card criado direto no banco). O id entra no caminho da API: "../" ou "?" nunca passam.
 export const ID_CARD = /^(?:[a-z0-9]{6,15}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 export const idCardValido = (v: unknown): v is string => typeof v === "string" && ID_CARD.test(v);
@@ -152,8 +153,13 @@ export async function aprovarCard(id: string, fetcher = clickup) {
   const t = await fetcher(`/task/${id}?include_markdown_description=true`);
   if (String(t?.list?.id) !== CENTRAL_LIST_ID) throw new Error("Esse card não é da lista do @kaue.fontana.");
   // Caixinha para gravar: "aprovar" (botão antigo, lote, API) significa só "vou gravar". Nunca vira aprovado.
-  if (toCard(t).gravar) return vouGravar(id, fetcher);
-  await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ status: "aprovado" }) });
+  const cAprov = toCard(t);
+  if (cAprov.gravar) return vouGravar(id, fetcher);
+  // Caixinha entra no próximo dia incompleto (fila sem data, Kaue 01/11). O resto sai no horário marcado.
+  if (ehCaixinha(cAprov) && cAprov.state === "revisao") {
+    const dia = await proximoDiaCaixinha(fetcher);
+    await colocarNoDia(cAprov, dia, fetcher, { status: "aprovado" });
+  } else await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ status: "aprovado" }) });
   cache.clear(); cacheFila = null;
 }
 export async function vouGravar(id: string, fetcher = clickup) {
@@ -223,7 +229,7 @@ export function alertas(todos: Card[], ig: IgHoje, now = Date.now()): Alerta[] {
   const hora = new Date(now + TZ_OFFSET).getUTCHours();
   const pendentes = cards.filter((c) => c.day === hoje && c.state === "revisao");
   if (hora >= 15 && pendentes.length)
-    out.push({ nivel: "critico", texto: `${pendentes.length} aprovação(ões) de hoje ainda parada(s) depois das 15h`, detalhe: "O Gabriel deve cobrar e preparar o coringa." });
+    out.push({ nivel: "critico", texto: `${pendentes.length} aprovação(ões) de hoje ainda parada(s) depois das 15h`, detalhe: "Aprove ou descarte para o horário não ficar vazio." });
   if (!ig.erro && hora >= 18 && ig.stories < METAS.stories)
     out.push({ nivel: "critico", texto: `Stories abaixo da meta: ${ig.stories} de ${METAS.stories}`, detalhe: "Já passou das 18h. Mostre a operação: tela, reunião, entrega (sem dado de cliente)." });
   else if (!ig.erro && hora >= 16 && ig.stories < 5)
@@ -305,7 +311,7 @@ export const HASHTAGS_BASE = ["#mercadolivre", "#ecommerce", "#marketplace", "#v
 const HASHTAGS_AMPLAS = ["#vendas", "#vendasnainternet", "#empreender", "#negociosonline", "#lojavirtual"];
 export type Checagem = { regra: string; ok: boolean; detalhe: string };
 export type Caixinha = { pergunta: string; resposta: string };
-export type CardDetalhe = Card & { caixinha?: Caixinha | null; legenda: string; notas: string; funil: string | null; pilar: string | null; intencao: string | null; slides: string[]; imagens: string[]; videos: string[]; checagens: Checagem[]; descricao: string };
+export type CardDetalhe = Card & { capa?: string | null; capaAprovada?: boolean; capaCorrecao?: boolean;  caixinha?: Caixinha | null; legenda: string; notas: string; funil: string | null; pilar: string | null; intencao: string | null; slides: string[]; imagens: string[]; videos: string[]; checagens: Checagem[]; descricao: string };
 
 // Legenda = exatamente o que o publicador do Mac (publicador_kaue.py: legenda_de / FIM_LEGENDA / INTERNO) manda ao Instagram.
 // Fontes, instruções e notas para o Kaue ficam fora e nunca contam para o limite de 2.200 caracteres.
@@ -369,17 +375,23 @@ export function detalhar(t: any): CardDetalhe {
   const cx = c.formato === "story" && (c.tipoStory === "Caixinha" || c.tags.includes("caixinha")) ? caixinhaDe(desc) : null;
   const legenda = legendaDe(desc);
   const slidesTxt = secao(desc, /\n\s*slides\s*\n/i, /\n\s*legenda pronta/i);
-  const imagens = (t.attachments || []).filter((a: any) => /^(png|jpe?g|webp)$/i.test(a.extension || ""))
-    .sort((a: any, b: any) => String(a.title).localeCompare(String(b.title), "pt-BR", { numeric: true })).map((a: any) => a.url);
+  const todasImgs = (t.attachments || []).filter((a: any) => /^(png|jpe?g|webp)$/i.test(a.extension || ""))
+    .sort((a: any, b: any) => String(a.title).localeCompare(String(b.title), "pt-BR", { numeric: true }));
+  // Capa do Reels (capa_reel.py): imagem com "capa" no nome num card com vídeo. Fica fora dos slides.
+  const temVid = (t.attachments || []).some((a: any) => /^(mp4|mov)$/i.test(a.extension || ""));
+  const capaA = temVid ? todasImgs.find((a: any) => /capa/i.test(String(a.title))) : null;
+  const imagens = todasImgs.filter((a: any) => a !== capaA).map((a: any) => a.url);
+  const capaAprovada = c.tags.includes("capa-aprovada");
+  const checaCapa: Checagem[] = c.formato === "reel" ? [{ regra: "Capa aprovada (aviso, não trava)", ok: capaAprovada, detalhe: !capaA ? "O editor ainda não mandou a capa; sem ela a Meta usa um quadro do vídeo." : c.tags.includes("capa-correcao") ? "Correção da capa pedida." : "Capa ainda não aprovada." }] : [];
   return { ...c, legenda, notas: notasDe(desc).slice(0, 6000), descricao: desc.slice(0, 6000), funil: desc.match(/Funil:\s*([^·\n]+)/i)?.[1].trim() || null, pilar: desc.match(/Pilar:\s*([^·\n]+)/i)?.[1].trim() || null,
     intencao: desc.match(/Inten[cç][aã]o:\s*([^\n]+)/i)?.[1].trim() || null, slides: ("\n" + slidesTxt).split(/\n\s*\d+\.\s*/).map((s) => s.trim()).filter(Boolean),
-    imagens, videos: (t.attachments || []).filter((a: any) => /^(mp4|mov)$/i.test(a.extension || "")).map((a: any) => a.url), checagens: validar(legenda),
+    imagens, videos: (t.attachments || []).filter((a: any) => /^(mp4|mov)$/i.test(a.extension || "")).map((a: any) => a.url), checagens: [...validar(legenda), ...checaCapa], capa: capaA?.url || null, capaAprovada, capaCorrecao: c.tags.includes("capa-correcao"),
     ...(cx ? { caixinha: cx, legenda: [cx.pergunta, cx.resposta].filter(Boolean).join("\n\n"), checagens: checarCaixinha(cx, imagens.length > 0) } : {}) };
 }
 
 // ---- Histórico de correções do card (comentários do ClickUp) ----
 // Pedido: "Correção pedida pela Central…" ou comentário do Kaue que não é nosso. Resposta: "Ajuste aplicado…" / "Correção…".
-export const PREFIXOS_NOSSOS = ["Correção", "Ajuste aplicado", "Programado", "Postado", "Publicado", "Calendário reorganizado"];
+export const PREFIXOS_NOSSOS = ["Correção", "Ajuste aplicado", "Programado", "Postado", "Publicado", "Calendário reorganizado", "Descartado", "Capa"];
 export type EventoHistorico = { id: string; data: number; autor: string; tipo: "pedido" | "resposta" | "sistema"; texto: string };
 export function tipoComentario(texto: string): EventoHistorico["tipo"] {
   const t = texto.trim();
@@ -812,7 +824,6 @@ export async function pedirRodada(quem: string, fetcher = clickup, now = Date.no
 // ---- Aba Hoje em 10 segundos: semáforo das metas, próximo post, semana e indicadores de 4 semanas ----
 // Caixinha só seg/sex/sáb/dom (getUTCDay do dia local). Conta cards com etiqueta "caixinha" postados no dia.
 export const DIAS_CAIXINHA = [1, 5, 6, 0];
-export const META_CAIXINHA = 1;
 export const temCaixinha = (dia: string) => DIAS_CAIXINHA.includes(new Date(`${dia}T12:00:00Z`).getUTCDay());
 export type Sinal = "verde" | "amarelo" | "vermelho" | "cinza";
 export type Semaforo = { chave: "feed" | "reels" | "stories" | "caixinha"; label: string; feito: number | null; meta: number; sinal: Sinal };
@@ -836,7 +847,7 @@ export function semaforoHoje(ig: IgHoje, cards: Card[], now = Date.now()): Semaf
     { chave: "reels", label: "Reels", feito: erro ? null : ig.reels, meta: METAS.reels, sinal: sinalMeta(erro ? null : ig.reels, METAS.reels, now) },
     { chave: "stories", label: "Stories", feito: erro ? null : ig.stories, meta: METAS.stories, sinal: sinalMeta(erro ? null : ig.stories, METAS.stories, now) },
   ];
-  if (temCaixinha(hoje)) { const n = caixinhasNoDia(cards, hoje); out.push({ chave: "caixinha", label: "Caixinha", feito: n, meta: META_CAIXINHA, sinal: sinalMeta(n, META_CAIXINHA, now) }); }
+  if (temCaixinha(hoje)) { const n = caixinhasNoDia(cards, hoje); out.push({ chave: "caixinha", label: "Caixinha", feito: n, meta: METAS.caixinhas, sinal: sinalMeta(n, METAS.caixinhas, now) }); }
   return out;
 }
 
@@ -876,7 +887,7 @@ export function indicadoresDias(dias: string[], cards: Card[], posts: PostMetric
     const feed = ps.filter((p) => p.tipo !== "reel").length, reels = ps.filter((p) => p.tipo === "reel").length;
     const caixinha = temCaixinha(dia) ? caixinhasNoDia(cards, dia) : null;
     return { dia, previstos: cards.filter((c) => c.day === dia && c.state !== "standby" && c.state !== "fechado").length, feed, reels,
-      stories: dia in stories ? stories[dia] : null, caixinha, cumprido: feed >= METAS.feed && reels >= METAS.reels && (caixinha === null || caixinha >= META_CAIXINHA) };
+      stories: dia in stories ? stories[dia] : null, caixinha, cumprido: feed >= METAS.feed && reels >= METAS.reels && (caixinha === null || caixinha >= METAS.caixinhas) };
   });
 }
 export function indicadoresSemanas(dias: DiaInd[]): SemanaInd[] {
@@ -885,7 +896,7 @@ export function indicadoresSemanas(dias: DiaInd[]): SemanaInd[] {
     const ds = dias.slice(i, i + 7), comStories = ds.filter((d) => d.stories !== null), comCx = ds.filter((d) => d.caixinha !== null);
     out.push({ inicio: ds[0].dia, dias: ds.length, semPost: ds.filter((d) => !d.feed && !d.reels).length, previstos: ds.reduce((s, d) => s + d.previstos, 0), publicados: ds.reduce((s, d) => s + d.feed + d.reels, 0),
       abaixo: { feed: ds.filter((d) => d.feed < METAS.feed).length, reels: ds.filter((d) => d.reels < METAS.reels).length,
-        stories: comStories.length ? comStories.filter((d) => d.stories! < METAS.stories).length : null, caixinha: comCx.filter((d) => d.caixinha! < META_CAIXINHA).length }, diasCaixinha: comCx.length });
+        stories: comStories.length ? comStories.filter((d) => d.stories! < METAS.stories).length : null, caixinha: comCx.filter((d) => d.caixinha! < METAS.caixinhas).length }, diasCaixinha: comCx.length });
   }
   return out;
 }
@@ -1063,4 +1074,217 @@ export async function pedirSugestao(cardId: string, pontos: unknown, quem: strin
   const desc = [`Pedida pela Central de Marketing (${quem}).`, "Pontos do validador marcados:", ...(lista.length ? lista.map((p) => `- ${p}`) : ["- (nenhum: revisão geral)"])].join("\n");
   const t = await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[Sugestão] ${cardId}`, description: desc, tags: ["sugestao", "sugestao-pedido"] }) });
   return { sugestao: { id: t?.id || "", cardId, estado: "pedido" as SugestaoEstado, criado: Number(t?.date_created || now), texto: "" }, nova: true };
+}
+
+// ---- Configurações editáveis (Kaue, 01/11): metas e regras no evento "[Config] Central", lidas também pelo Mac (central_db.config_central) ----
+export type Metas = { feed: number; reels: number; stories: number; caixinhas: number };
+export type RegrasSemana = { azul_max: number; formatos_min: number; reels_hora: number; funil: string };
+export const REGRAS_PADRAO: RegrasSemana = { azul_max: 2, formatos_min: 6, reels_hora: 18, funil: "PROPOSTA (Kaue ainda não aprovou): 10h = meio, fundo na quarta e no sábado; 12h = topo; 18h = meio, segunda fundo, sábado topo. Mix: cerca de 40% topo, 45% meio, 15% fundo." };
+export const METAS_PADRAO: Metas = { feed: 4, reels: 1, stories: 10, caixinhas: 10 };
+export const REGRAS = { ...REGRAS_PADRAO };
+const NOME_CONFIG = "[Config] Central";
+const inteiro = (v: unknown, min: number, max: number) => Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
+export function lerConfig(desc: string) {
+  let j: any = {};
+  try { j = JSON.parse(String(desc || "").match(/\{[\s\S]*\}/)?.[0] || "{}"); } catch { /* padrão */ }
+  const metas = { ...METAS_PADRAO }, regras = { ...REGRAS_PADRAO };
+  for (const k of Object.keys(metas) as Array<keyof Metas>) if (inteiro(j?.metas?.[k], 0, 50)) metas[k] = j.metas[k];
+  if (inteiro(j?.regras?.azul_max, 0, 21)) regras.azul_max = j.regras.azul_max;
+  if (inteiro(j?.regras?.formatos_min, 1, 21)) regras.formatos_min = j.regras.formatos_min;
+  if (inteiro(j?.regras?.reels_hora, 6, 23)) regras.reels_hora = j.regras.reels_hora;
+  if (typeof j?.regras?.funil === "string") regras.funil = j.regras.funil.slice(0, 1500);
+  return { metas, regras };
+}
+let configAte = 0;
+export function limparCacheConfig() { configAte = 0; Object.assign(METAS, METAS_PADRAO); Object.assign(REGRAS, REGRAS_PADRAO); }
+async function tarefaConfig(fetcher: typeof clickup) {
+  const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=central-config`);
+  return (r?.tasks || []).find((t: any) => t.name === NOME_CONFIG) || null;
+}
+export async function carregarConfig(fetcher = clickup, forcar = false) {
+  if (forcar || Date.now() > configAte) {
+    const t = await tarefaConfig(fetcher);
+    const c = lerConfig(String(t?.description || ""));
+    Object.assign(METAS, c.metas); Object.assign(REGRAS, c.regras);
+    configAte = Date.now() + 60_000;
+  }
+  return { metas: { ...METAS }, regras: { ...REGRAS } };
+}
+export async function salvarConfig(novo: any, fetcher = clickup) {
+  for (const k of Object.keys(METAS_PADRAO)) if (novo?.metas?.[k] !== undefined && !inteiro(novo.metas[k], 0, 50)) throw new Error("Meta inválida: use um número de 0 a 50.");
+  const atual = await carregarConfig(fetcher, true);
+  const cfg = lerConfig(JSON.stringify({ metas: { ...atual.metas, ...(novo?.metas || {}) }, regras: { ...atual.regras, ...(novo?.regras || {}) } }));
+  const t = await tarefaConfig(fetcher);
+  if (t) await fetcher(`/task/${t.id}`, { method: "PUT", body: JSON.stringify({ description: JSON.stringify(cfg) }) });
+  else await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: NOME_CONFIG, description: JSON.stringify(cfg), tags: ["central-config"] }) });
+  return carregarConfig(fetcher, true);
+}
+
+// ---- Caixinhas em fila (Kaue, 01/11): sem data até aprovar; 10 aprovadas fecham o dia ----
+const ocupaDia = (c: Card) => !c.gravar && ["aprovado", "programado", "postado"].includes(c.state);
+async function todasCaixinhas(fetcher: typeof clickup): Promise<Card[]> {
+  const r = await fetcher(`/list/${CENTRAL_LIST_ID}/task?tags[]=caixinha&include_closed=true&page_size=500`);
+  return (r?.tasks || []).map(toCard).filter(ehCaixinha);
+}
+export function escolherDia(cards: Card[], hoje: string, meta: number, hojeFechado = false) {
+  if (meta < 1) throw new Error("A meta de caixinhas por dia está em zero: ajuste em Configurações.");
+  for (let i = hojeFechado ? 1 : 0; i < 120; i++) {
+    const dia = localDay(dayStart(hoje) + i * DAY + 12 * 3600_000);
+    if (cards.filter((c) => c.day === dia && ocupaDia(c)).length < meta) return dia;
+  }
+  throw new Error("Não há dia livre nos próximos 120 dias.");
+}
+export async function proximoDiaCaixinha(fetcher = clickup, now = Date.now()) {
+  await carregarConfig(fetcher);
+  const hoje = localDay(now);
+  const [cards, st] = await Promise.all([todasCaixinhas(fetcher), tarefaCaixinha(hoje, fetcher)]);
+  return escolherDia(cards, hoje, METAS.caixinhas, st?.st.estado === "encerrada");
+}
+// Meio-dia sem hora: o sorteio do lote (caixinha_dia.py) marca o horário depois da abertura. A etiqueta avisa o vigia que o card não bate com o arquivo do dia.
+async function colocarNoDia(c: Card, dia: string, fetcher: typeof clickup, extra: Record<string, unknown> = {}) {
+  const dd = `${dia.slice(8)}/${dia.slice(5, 7)}`;
+  const name = c.name.replace(/^(@[\w.]+ — )(?:\d{2}\/\d{2}|Fila)( — )/, `$1${dd}$2`);
+  if (c.day !== dia && !c.tags.includes("caixinha-movida")) await fetcher(`/task/${c.id}/tag/caixinha-movida`, { method: "POST" });
+  await fetcher(`/task/${c.id}`, { method: "PUT", body: JSON.stringify({ ...extra, due_date: dayStart(dia) + 12 * 3600_000, due_date_time: false, name }) });
+}
+export function montarFilaCaixinhas(cards: Card[], hoje: string, meta: number) {
+  const dias = Array.from({ length: 14 }, (_, i) => localDay(dayStart(hoje) + i * DAY + 12 * 3600_000)).map((dia) => {
+    const doDia = cards.filter((c) => c.day === dia && ocupaDia(c));
+    return { dia, aprovadas: doDia.length, postadas: doDia.filter((c) => c.state === "postado").length, meta, completo: doDia.length >= meta, cards: doDia };
+  });
+  return { meta, hoje: dias[0], dias, fila: cards.filter((c) => c.state === "revisao" && !c.gravar), gravar: cards.filter((c) => c.gravar && c.state !== "postado"),
+    proximoDia: dias.find((d) => !d.completo)?.dia || null };
+}
+const NOME_GERAR = /^\[GerarCaixinhas\] \d+$/;
+function toGerar(t: any) {
+  const tags = (t.tags || []).map((g: any) => String(g.name).toLowerCase());
+  let j: any = {};
+  try { j = JSON.parse(String(t.description || "{}")); } catch { /* vazio */ }
+  const estado = tags.includes("gerar-caixinhas-erro") ? "erro" : tags.includes("gerar-caixinhas-pronta") ? "pronta" : "pedido";
+  return { id: t.id, estado, tema: String(j.tema || ""), quantidade: Number(j.quantidade) || 0, criadas: Number(j.criadas) || 0, aviso: String(j.aviso || ""), criado: Number(t.date_created || 0) };
+}
+export async function filaCaixinhas(fetcher = clickup, now = Date.now()) {
+  await carregarConfig(fetcher);
+  const [cards, g] = await Promise.all([todasCaixinhas(fetcher), fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=gerar-caixinhas`)]);
+  const ult = (g?.tasks || []).filter((t: any) => NOME_GERAR.test(t.name)).map(toGerar).sort((a: any, b: any) => b.criado - a.criado)[0] || null;
+  return { ...montarFilaCaixinhas(cards, localDay(now), METAS.caixinhas), gerar: ult };
+}
+export async function moverCaixinha(id: string, dia: string, fetcher = clickup, now = Date.now()) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dia) || dia < localDay(now)) throw new Error("Escolha hoje ou um dia futuro.");
+  await carregarConfig(fetcher);
+  const d = await cardDetalhe(id, fetcher);
+  if (!ehCaixinha(d)) throw new Error("Esse card não é uma caixinha.");
+  if (d.state === "postado" || d.tags.includes("publicando")) throw new Error("Essa caixinha já foi publicada.");
+  if (d.state === "aprovado" || d.state === "programado") {
+    const cheias = (await todasCaixinhas(fetcher)).filter((c) => c.day === dia && ocupaDia(c) && c.id !== id).length;
+    if (cheias >= METAS.caixinhas) throw new Error(`Esse dia já tem ${METAS.caixinhas} caixinhas aprovadas.`);
+  }
+  await colocarNoDia(d, dia, fetcher);
+  cache.clear(); cacheFila = null;
+}
+export const TEMAS_CAIXINHA = ["ads", "precificacao", "cadastro", "gestao", "full", "flex", "pesquisa", "promocoes", "clips", "reputacao"];
+export async function pedirGerarCaixinhas(tema: unknown, quantidade: unknown, quem: string, fetcher = clickup, now = Date.now()) {
+  const t = String(tema || ""), n = Number(quantidade);
+  if (t && !TEMAS_CAIXINHA.includes(t)) throw new Error("Tema inválido.");
+  if (!Number.isInteger(n) || n < 1 || n > 30) throw new Error("Quantidade de 1 a 30.");
+  const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=gerar-caixinhas-pedido`);
+  if ((r?.tasks || []).some((x: any) => NOME_GERAR.test(x.name))) throw new Error("Já há um pedido em andamento. Espere terminar.");
+  await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[GerarCaixinhas] ${now}`, description: JSON.stringify({ tema: t, quantidade: n, quem }), tags: ["gerar-caixinhas", "gerar-caixinhas-pedido"] }) });
+}
+
+// ---- Descartar post com motivo (Kaue, 01/11): sai das filas, nunca é publicado; rotinas de pauta leem os motivos ----
+export async function descartarPost(id: string, motivo: unknown, quem: string, fetcher = clickup) {
+  const m = String(motivo ?? "").replace(/\s+/g, " ").trim();
+  if (m.length < 5) throw new Error("Escreva o motivo do descarte.");
+  const d = await cardDetalhe(id, fetcher);
+  if (d.state === "postado" || d.tags.includes("publicando") || d.tags.includes("publicado-api")) throw new Error("Esse post já foi publicado.");
+  await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ status: "fechado" }) });
+  await fetcher(`/task/${id}/tag/descartado`, { method: "POST" });
+  await fetcher(`/task/${id}/comment`, { method: "POST", body: JSON.stringify({ comment_text: `Descartado pela Central (${quem}): ${m.slice(0, 500)}` }) });
+  cache.clear(); cacheFila = null;
+}
+
+// ---- Capa do Reels: etiquetas capa-aprovada / capa-correcao; aviso, nunca trava ----
+export async function aprovarCapa(id: string, fetcher = clickup) {
+  const d = await cardDetalhe(id, fetcher);
+  if (!d.capa) throw new Error("O card não tem capa.");
+  await fetcher(`/task/${id}/tag/capa-aprovada`, { method: "POST" });
+  if (d.capaCorrecao) await fetcher(`/task/${id}/tag/capa-correcao`, { method: "DELETE" });
+  await fetcher(`/task/${id}/comment`, { method: "POST", body: JSON.stringify({ comment_text: "Capa aprovada na Central." }) });
+  cache.clear(); cacheFila = null;
+}
+export async function corrigirCapa(id: string, texto: string, quem: string, fetcher = clickup) {
+  const m = String(texto || "").trim();
+  if (m.length < 3) throw new Error("Escreva o que corrigir na capa.");
+  const d = await cardDetalhe(id, fetcher);
+  await fetcher(`/task/${id}/tag/capa-correcao`, { method: "POST" });
+  if (d.capaAprovada) await fetcher(`/task/${id}/tag/capa-aprovada`, { method: "DELETE" });
+  await fetcher(`/task/${id}/comment`, { method: "POST", body: JSON.stringify({ comment_text: `Capa: correção pedida pela Central (${quem}): ${m.slice(0, 1500)}` }) });
+  cache.clear(); cacheFila = null;
+}
+export async function enquadrarCapa(id: string, dataUrl: unknown, fetcher = clickup) {
+  const m = String(dataUrl || "").match(/^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/);
+  if (!m) throw new Error("Imagem inválida.");
+  const buf = Buffer.from(m[1], "base64");
+  if (buf.length > 3 * 1024 * 1024 || buf[0] !== 0xff || buf[1] !== 0xd8 || buf[2] !== 0xff) throw new Error("A capa precisa ser JPEG de até 3 MB.");
+  const d = await cardDetalhe(id, fetcher);
+  if (!d.capa) throw new Error("O card não tem capa.");
+  if (d.state === "postado") throw new Error("Esse Reels já foi publicado.");
+  const lote = await loteDe(fetcher);
+  if (!lote) throw new Error("Ajuste de capa só funciona com a fonte Supabase.");
+  await lote.trocarCapa(id, buf); // novo arquivo no bucket; o antigo sai, nada acumula
+  if (d.capaAprovada) await fetcher(`/task/${id}/tag/capa-aprovada`, { method: "DELETE" }); // imagem nova: aprova de novo
+  cache.clear(); cacheFila = null; thumbCache.delete(id);
+}
+
+// ---- Reorganizar a semana (Kaue, 01/11): o vigia do Mac gera a proposta; só aplica ao confirmar ----
+const NOME_REORG = /^\[Reorganizar\] \d{4}-\d{2}-\d{2}$/;
+const REORG_ESTADOS = ["erro", "aplicada", "pronta", "andamento", "pedido"];
+type MudancaReorg = { id: string; nome: string; de_dia: string; de_hora: number | null; dia: string; hora: number; status: string; motivo: string };
+export function toReorg(t: any) {
+  const tags = (t.tags || []).map((g: any) => String(g.name).toLowerCase());
+  let j: any = {};
+  try { j = JSON.parse(String(t.description || "{}")); } catch { /* vazio */ }
+  const p = j.proposta || null;
+  return { id: t.id, de: String(t.name).split(" ").pop(), estado: REORG_ESTADOS.find((e) => tags.includes(`reorganizar-${e}`)) || "pedido", criado: Number(t.date_created || 0), instrucao: String(j.instrucao || ""), incluirAprovados: j.incluirAprovados === true, resultado: j.resultado || null,
+    proposta: p ? { mudancas: (Array.isArray(p.mudancas) ? p.mudancas : []) as MudancaReorg[], resumo: String(p.resumo || ""), observacoes: String(p.observacoes || ""), buracos: Array.isArray(p.buracos) ? p.buracos.map(String) : [], bloqueios: Array.isArray(p.bloqueios) ? p.bloqueios.map(String) : [], avisos: Array.isArray(p.avisos) ? p.avisos.map(String) : [] } : null };
+}
+export async function ultimaReorganizacao(fetcher = clickup) {
+  const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=reorganizar`);
+  return (r?.tasks || []).filter((t: any) => NOME_REORG.test(t.name)).map(toReorg).sort((a: any, b: any) => b.criado - a.criado)[0] || null;
+}
+export async function pedirReorganizacao(instrucao: unknown, incluirAprovados: unknown, quem: string, fetcher = clickup, now = Date.now()) {
+  const txt = String(instrucao ?? "").replace(/[\u0000-\u001f]+/g, " ").trim().slice(0, 500);
+  const ult = await ultimaReorganizacao(fetcher);
+  if (ult && ["pedido", "andamento"].includes(ult.estado) && now - ult.criado < 15 * 60_000) return { reorganizacao: ult, nova: false };
+  const de = localDay(now);
+  const t = await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[Reorganizar] ${de}`, description: JSON.stringify({ instrucao: txt, incluirAprovados: incluirAprovados === true, quem }), tags: ["reorganizar", "reorganizar-pedido"] }) });
+  return { reorganizacao: toReorg({ ...t, name: `[Reorganizar] ${de}`, description: JSON.stringify({ instrucao: txt }), tags: [{ name: "reorganizar-pedido" }] }), nova: true };
+}
+export async function aplicarReorganizacao(id: string, confirmaAprovados: boolean, fetcher = clickup, now = Date.now()) {
+  if (!idCardValido(id)) throw new Error("Proposta inválida.");
+  const t = await fetcher(`/task/${id}`);
+  if (String(t?.list?.id) !== SISTEMA_LIST_ID || !NOME_REORG.test(String(t?.name))) throw new Error("Proposta inválida.");
+  const r = toReorg(t);
+  if (r.estado !== "pronta" || !r.proposta) throw new Error("Essa proposta não está pronta para aplicar.");
+  if (r.proposta.bloqueios.length) throw new Error("A proposta tem bloqueios: peça outra.");
+  if (now - r.criado > 24 * 3600_000) throw new Error("Proposta com mais de 24 h: peça outra.");
+  const aplicadas: string[] = [], puladas: Array<{ nome: string; motivo: string }> = [];
+  for (const m of r.proposta.mudancas) {
+    try {
+      const d = await cardDetalhe(m.id, fetcher);
+      const hora = d.due ? new Date(d.due + TZ_OFFSET).getUTCHours() : null;
+      if (d.state === "postado" || d.state === "fechado" || d.state === "standby") puladas.push({ nome: m.nome, motivo: "saiu da fila" });
+      else if ((d.state === "aprovado" || d.state === "programado") && !confirmaAprovados) puladas.push({ nome: m.nome, motivo: "aprovado, sem sua confirmação" });
+      else if (d.day !== m.de_dia || hora !== m.de_hora) puladas.push({ nome: m.nome, motivo: "mudou de horário depois da proposta" });
+      else { await trocarHorario(m.id, m.dia, m.hora, fetcher); aplicadas.push(m.id); }
+    } catch (e: any) { puladas.push({ nome: m.nome, motivo: e.message || "falhou" }); }
+  }
+  let j: any = {};
+  try { j = JSON.parse(String(t.description || "{}")); } catch { /* vazio */ }
+  await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ description: JSON.stringify({ ...j, resultado: { aplicadas: aplicadas.length, puladas } }) }) });
+  await fetcher(`/task/${id}/tag/reorganizar-pronta`, { method: "DELETE" });
+  await fetcher(`/task/${id}/tag/reorganizar-aplicada`, { method: "POST" });
+  cache.clear(); cacheFila = null;
+  return { aplicadas: aplicadas.length, puladas };
 }
