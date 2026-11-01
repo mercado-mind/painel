@@ -2,7 +2,7 @@ import { Router } from "express";
 import { comUsuarioCentral, fonteCentral } from "../services/centralSupabaseFonte";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { requireAdmin } from "../middlewares/requireAdmin";
-import { aprender, alertas, aprovarCard, candidatosPago, cardDetalhe, vouGravar, idCardValido, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, resumoIA, sugestaoDoDia, pedirRefazerArte, enviarCapa, instagramHoje, planoDoCard, publicadorReal, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde, storiesDoDia, historicoCard, bancoFotos, filaAprovacao, caixinhaDoDia, salvarCaixinha, classificarProblema, thumbDoCard, pedirSugestao, ultimaSugestao, carregarConfig, salvarConfig, filaCaixinhas, moverCaixinha, pedirGerarCaixinhas, descartarPost, aprovarCapa, corrigirCapa, enquadrarCapa, ultimaReorganizacao, pedirReorganizacao, aplicarReorganizacao, ultimaPauta, pedirPauta, listaDescartes } from "../services/centralMarketingService";
+import { aprender, alertas, aprovarCard, estoqueAprovado, candidatosPago, cardDetalhe, vouGravar, idCardValido, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, resumoIA, sugestaoDoDia, pedirRefazerArte, enviarCapa, instagramHoje, planoDoCard, publicadorReal, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde, storiesDoDia, historicoCard, bancoFotos, filaAprovacao, caixinhaDoDia, salvarCaixinha, classificarProblema, thumbDoCard, pedirSugestao, ultimaSugestao, carregarConfig, salvarConfig, filaCaixinhas, moverCaixinha, pedirGerarCaixinhas, descartarPost, aprovarCapa, corrigirCapa, enquadrarCapa, ultimaReorganizacao, pedirReorganizacao, aplicarReorganizacao, ultimaPauta, pedirPauta, listaDescartes } from "../services/centralMarketingService";
 
 const router = Router();
 router.use(authenticateUser);
@@ -21,7 +21,7 @@ const acao = (fn: (req: any) => Promise<unknown>, erro: string) => async (req: a
 router.get("/config", acao(() => carregarConfig(undefined, true), "Não foi possível ler as configurações."));
 router.post("/config", acao((r) => salvarConfig(r.body), "Não foi possível salvar."));
 router.get("/caixinhas/fila", acao(() => filaCaixinhas(), "Não foi possível ler a fila de caixinhas."));
-router.post("/caixinhas/gerar", acao(async (r) => { await pedirGerarCaixinhas(r.body?.tema, r.body?.quantidade, quemE(r)); }, "Não foi possível pedir."));
+router.post("/caixinhas/gerar", acao(async (r) => { await pedirGerarCaixinhas(r.body?.tema, r.body?.quantidade, quemE(r), undefined, undefined, { texto: r.body?.texto, destino: r.body?.destino }); }, "Não foi possível pedir."));
 router.post("/caixinhas/:id/mover", acao(async (r) => { await moverCaixinha(r.params.id, String(r.body?.dia || "")); }, "Não foi possível mover."));
 router.post("/descartar/:id", acao(async (r) => { await descartarPost(r.params.id, r.body?.motivo, quemE(r)); }, "Não foi possível descartar."));
 router.post("/capa/:id/aprovar", acao(async (r) => { await aprovarCapa(r.params.id); }, "Não foi possível aprovar a capa."));
@@ -110,7 +110,7 @@ router.post("/aprovar-lote", async (req, res) => {
 });
 
 router.post("/aprovar/:id", async (req, res) => {
-  try { await aprovarCard(req.params.id); res.json({ ok: true }); }
+  try { await aprovarCard(req.params.id, undefined, { paraHoje: req.body?.paraHoje === true }); res.json({ ok: true }); }
   catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível aprovar." }); }
 });
 
@@ -121,6 +121,13 @@ router.post("/gravar/:id", async (req, res) => {
 });
 
 // Indicadores das últimas 4 semanas (seg a dom), só dias já fechados (até ontem).
+router.get("/estoque", async (_req, res) => {
+  try {
+    const hoje = localDay(Date.now()), seg = segundaDe(hoje);
+    res.json({ hoje, linhas: estoqueAprovado(await listCards(seg, 38), hoje, METAS) });
+  } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler o estoque." }); }
+});
+
 router.get("/indicadores", async (_req, res) => {
   try {
     const hoje = localDay(Date.now()), de = localDay(Date.parse(`${segundaDe(hoje)}T15:00:00Z`) - 21 * 86_400_000);

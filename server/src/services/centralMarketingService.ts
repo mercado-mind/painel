@@ -148,7 +148,7 @@ export async function listCards(fromDay: string, days: number, fetcher = clickup
   return out;
 }
 
-export async function aprovarCard(id: string, fetcher = clickup) {
+export async function aprovarCard(id: string, fetcher = clickup, opcoes: { paraHoje?: boolean } = {}) {
   if (!idCardValido(id)) throw new Error("Card inválido.");
   const t = await fetcher(`/task/${id}?include_markdown_description=true`);
   if (String(t?.list?.id) !== CENTRAL_LIST_ID) throw new Error("Esse card não é da lista do @kaue.fontana.");
@@ -160,7 +160,7 @@ export async function aprovarCard(id: string, fetcher = clickup) {
   if (arte) throw new Error(`Não dá para aprovar: ${arte} Use "Refazer arte" ou corrija o card.`);
   // Caixinha entra no próximo dia incompleto (fila sem data, Kaue 01/11); a de dia vencido volta a entrar. O resto sai no horário marcado.
   if (ehCaixinha(cAprov) && (cAprov.state === "revisao" || caixinhaVencida(cAprov, localDay(Date.now())))) {
-    const dia = await proximoDiaCaixinha(fetcher);
+    const dia = opcoes.paraHoje ? await diaDeHojeCaixinha(fetcher) : await proximoDiaCaixinha(fetcher);
     await colocarNoDia(cAprov, dia, fetcher, { status: "aprovado" });
   } else await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ status: "aprovado" }) });
   cache.clear(); cacheFila = null;
@@ -854,6 +854,25 @@ export function indicadoresSemanas(dias: DiaInd[]): SemanaInd[] {
   }
   return out;
 }
+// Painel rápido (Kaue, 01/11): quanto saiu na semana, até quando há post aprovado e qual o próximo dia com buraco.
+export type TipoEstoque = "feed" | "reels" | "stories";
+export type LinhaEstoque = { tipo: TipoEstoque; meta: number; noAr: number; metaSemana: number; diasCobertos: number; aprovadoAte: string | null; buraco: { dia: string; falta: number } | null; emRevisao: number };
+const tipoEstoque = (c: Card): TipoEstoque => c.formato === "reel" ? "reels" : c.formato === "story" || ehCaixinha(c) || c.tags.includes("caixinha") ? "stories" : "feed";
+export function estoqueAprovado(cards: Card[], hoje: string, metas: { feed: number; reels: number; stories: number }, diasFrente = 30): LinhaEstoque[] {
+  const seg = segundaDe(hoje), semana = diasDesde(seg, 7), frente = diasDesde(hoje, diasFrente);
+  return (["feed", "reels", "stories"] as TipoEstoque[]).map((tipo) => {
+    const meta = metas[tipo], doTipo = cards.filter((c) => !c.gravar && tipoEstoque(c) === tipo);
+    const prontos = (dia: string) => doTipo.filter((c) => c.day === dia && ["aprovado", "programado", "postado"].includes(c.state)).length;
+    let diasCobertos = 0, buraco: LinhaEstoque["buraco"] = null;
+    for (const dia of frente) {
+      const falta = meta - prontos(dia);
+      if (falta > 0) { buraco = { dia, falta }; break; }
+      diasCobertos++;
+    }
+    return { tipo, meta, noAr: doTipo.filter((c) => c.state === "postado" && c.day && semana.includes(c.day) && c.day <= hoje).length, metaSemana: meta * 7, diasCobertos,
+      aprovadoAte: diasCobertos ? frente[diasCobertos - 1] : null, buraco, emRevisao: doTipo.filter((c) => c.state === "revisao" && c.day && c.day >= hoje).length };
+  });
+}
 // Segunda-feira da semana do dia (local).
 export function segundaDe(dia: string) { const d = new Date(`${dia}T12:00:00Z`); return localDay(dayStart(dia) + 12 * 3600_000 - ((d.getUTCDay() + 6) % 7) * DAY); }
 export const diasDesde = (de: string, n: number) => Array.from({ length: n }, (_, i) => localDay(dayStart(de) + i * DAY + 12 * 3600_000));
@@ -1102,6 +1121,12 @@ export async function proximoDiaCaixinha(fetcher = clickup, now = Date.now()) {
   const [cards, st] = await Promise.all([todasCaixinhas(fetcher), tarefaCaixinha(hoje, fetcher)]);
   return escolherDia(cards, hoje, METAS.caixinhas, st?.st.estado === "encerrada");
 }
+// "Aprovar para hoje" é estoque do dia: pode passar da meta, só não entra depois de encerrar a caixinha.
+export async function diaDeHojeCaixinha(fetcher = clickup, now = Date.now()) {
+  const hoje = localDay(now), st = await tarefaCaixinha(hoje, fetcher);
+  if (st?.st.estado === "encerrada") throw new Error("A caixinha de hoje já foi encerrada. Use Aprovar para ela entrar no próximo dia.");
+  return hoje;
+}
 // Meio-dia sem hora: o sorteio do lote (caixinha_dia.py) marca o horário depois da abertura. A etiqueta avisa o vigia que o card não bate com o arquivo do dia.
 async function colocarNoDia(c: Card, dia: string, fetcher: typeof clickup, extra: Record<string, unknown> = {}) {
   const dd = `${dia.slice(8)}/${dia.slice(5, 7)}`;
@@ -1138,7 +1163,7 @@ function toGerar(t: any, now = Date.now()) {
   let j: any = {};
   try { j = JSON.parse(String(t.description || "{}")); } catch { /* vazio */ }
   const { estado, parado } = estadoPedidoMac(tags, "gerar-caixinhas", Number(t.date_created || 0), now);
-  return { id: t.id, estado, parado, tema: String(j.tema || ""), quantidade: Number(j.quantidade) || 0, criadas: Number(j.criadas) || 0, aviso: String(j.aviso || ""), criado: Number(t.date_created || 0) };
+  return { id: t.id, estado, parado, tema: String(j.tema || ""), texto: String(j.texto || ""), destino: j.destino === "hoje" ? "hoje" : "fila", quantidade: Number(j.quantidade) || 0, criadas: Number(j.criadas) || 0, novasIa: Number(j.novas_ia) || 0, aviso: String(j.aviso || ""), criado: Number(t.date_created || 0) };
 }
 export async function filaCaixinhas(fetcher = clickup, now = Date.now()) {
   await carregarConfig(fetcher);
@@ -1161,8 +1186,9 @@ export async function moverCaixinha(id: string, dia: string, fetcher = clickup, 
   cache.clear(); cacheFila = null;
 }
 export const TEMAS_CAIXINHA = ["ads", "precificacao", "cadastro", "gestao", "full", "flex", "pesquisa", "promocoes", "clips", "reputacao"];
-export async function pedirGerarCaixinhas(tema: unknown, quantidade: unknown, quem: string, fetcher = clickup, now = Date.now()) {
-  const t = String(tema || ""), n = Number(quantidade);
+export async function pedirGerarCaixinhas(tema: unknown, quantidade: unknown, quem: string, fetcher = clickup, now = Date.now(), pedido: { texto?: unknown; destino?: unknown } = {}) {
+  const t = String(tema || ""), n = Number(quantidade), destino = pedido.destino === "hoje" ? "hoje" : "fila";
+  const texto = String(pedido.texto ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
   if (t && !TEMAS_CAIXINHA.includes(t)) throw new Error("Tema inválido.");
   if (!Number.isInteger(n) || n < 1 || n > 30) throw new Error("Quantidade de 1 a 30.");
   const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=gerar-caixinhas`);
@@ -1171,7 +1197,7 @@ export async function pedirGerarCaixinhas(tema: unknown, quantidade: unknown, qu
     if (g.estado === "pedido" || g.estado === "andamento") throw new Error("Já há um pedido em andamento. Espere terminar.");
     if (g.parado) await soltarPedidoParado(x, "gerar-caixinhas", fetcher);
   }
-  await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[GerarCaixinhas] ${now}`, description: JSON.stringify({ tema: t, quantidade: n, quem }), tags: ["gerar-caixinhas", "gerar-caixinhas-pedido"] }) });
+  await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[GerarCaixinhas] ${now}`, description: JSON.stringify({ tema: t, texto, destino, quantidade: n, quem }), tags: ["gerar-caixinhas", "gerar-caixinhas-pedido"] }) });
 }
 
 // ---- Descartar post com motivo (Kaue, 01/11): sai das filas, nunca é publicado; rotinas de pauta leem os motivos ----
