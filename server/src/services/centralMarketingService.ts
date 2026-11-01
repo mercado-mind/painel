@@ -396,7 +396,8 @@ export type EventoHistorico = { id: string; data: number; autor: string; tipo: "
 export function tipoComentario(texto: string): EventoHistorico["tipo"] {
   const t = texto.trim();
   if (/^Correção pedida pela Central/i.test(t)) return "pedido";
-  if (/^(Ajuste aplicado|Correção)/i.test(t)) return "resposta";
+  if (/^(✅|Ajuste aplicado|Correção|Card anterior)/i.test(t)) return "resposta";
+  if (/not[ií]cia expirad|^teste\b/i.test(t)) return "sistema";
   if (PREFIXOS_NOSSOS.some((p) => t.startsWith(p))) return "sistema";
   return "pedido";
 }
@@ -1018,7 +1019,7 @@ export type SugestaoEstado = "pedido" | "andamento" | "pronta" | "erro";
 export type RevisaoItem = { item: string; status: "ok" | "atencao" | "problema"; problema: string; sugestao: string };
 export type Revisao = { itens: RevisaoItem[]; horario: { hora: string; motivo: string }; foto: { codigo: string; slide: string; motivo: string }; pedido: string };
 export type Sugestao = { id: string; cardId: string; estado: SugestaoEstado; criado: number; texto: string; revisao?: Revisao | null };
-const REV_ITENS = ["legenda", "texto_interno", "horario", "formato_repetido", "legibilidade", "paleta", "criatividade", "hashtags", "foto", "gancho_cta", "ortografia"];
+const REV_ITENS = ["imagem_frase", "legenda", "texto_interno", "horario", "formato_repetido", "legibilidade", "paleta", "criatividade", "hashtags", "foto", "gancho_cta", "ortografia"];
 const curto = (v: unknown, n: number) => String(v ?? "").replace(/[\u0000-\u0008\u000b-\u001f]/g, "").slice(0, n);
 // Revisão geral (Kaue, 31/10): o Mac grava um bloco ```json validado; aqui valida de novo (só itens conhecidos, status fixo).
 export function parseRevisao(desc: string): Revisao | null {
@@ -1321,4 +1322,69 @@ export async function listaDescartes(fetcher = clickup) {
   const lote = await loteDe(fetcher);
   const coms = lote ? await lote.comentariosEmLote(cards.map((c) => c.id)) : new Map<string, any[]>();
   return cards.map((c) => ({ id: c.id, titulo: c.title, dia: c.day, motivo: motivoDescarte(coms.get(c.id) || []) }));
+}
+
+
+// ---- Aba Aprender: métrica de correção e os 5 insights do Replicador (medição congelada em D+7) ----
+export type Medicao = { ig_media_id: string; formato: string; tipo_midia?: string; dia: string; hora: number; funil: string | null; dias_apos?: number; metricas: Record<string, number>; recusadas?: string[] };
+export type Insight = { id: string; titulo: string; texto: string; n: number; minimo: number; confianca: "dado" | "sinal" | "sem medição"; linhas: Array<{ rotulo: string; valor: string; n: number }> };
+export const parseMedicao = (desc: string): Medicao | null => { try { const m = JSON.parse(desc); return m?.ig_media_id && m?.metricas ? m : null; } catch { return null; } };
+const forcaMil = (m: Medicao) => { const r = m.metricas.reach || 0; return r > 0 ? (((m.metricas.saved || 0) + (m.metricas.shares || 0)) / r) * 1000 : null; };
+const f1 = (n: number) => (Math.round(n * 10) / 10).toString().replace(".", ",");
+const selo_ = (n: number, min: number) => (n >= min ? "dado" : "sinal") as "dado" | "sinal";
+const rotuloN = (n: number, min: number) => (n >= min ? `n=${n}` : `sinal, n=${n}`);
+function agrupar<T>(xs: T[], k: (x: T) => string) { const g = new Map<string, T[]>(); for (const x of xs) { const c = k(x); g.set(c, [...(g.get(c) || []), x]); } return g; }
+export const MINIMOS = { formato: 5, topo: 5, funil: 5, horario: 5, execucao: 7 };
+
+export function insightsAprender(meds: Medicao[], execucao: { publicados: number; previstos: number }): Insight[] {
+  const comForca = meds.filter((m) => forcaMil(m) !== null);
+  const medForca = mediana(comForca.map((m) => forcaMil(m)!));
+  const medAlc = mediana(meds.filter((m) => m.metricas.reach != null).map((m) => m.metricas.reach));
+  // 1. Formato que puxa
+  const fm = [...agrupar(comForca, (m) => m.formato)].map(([f, ms]) => ({ f, n: ms.length, v: mediana(ms.map((m) => forcaMil(m)!)) }))
+    .sort((a, b) => Number(b.n >= MINIMOS.formato) - Number(a.n >= MINIMOS.formato) || b.v - a.v);
+  const t1 = fm[0];
+  const i1: Insight = { id: "formato", titulo: "Formato que puxa", n: t1?.n || 0, minimo: MINIMOS.formato, confianca: !t1 ? "sem medição" : selo_(t1.n, MINIMOS.formato),
+    texto: t1 ? `${t1.f}: ${f1(t1.v)} salvos + envios por mil, contra ${f1(medForca)} da mediana da conta (${rotuloN(t1.n, MINIMOS.formato)}).` : "Sem medição ainda.",
+    linhas: fm.map((x) => ({ rotulo: x.f, valor: `${f1(x.v)} por mil`, n: x.n })) };
+  // 2. Alcance de topo (sem funil no card, 12h é topo pela lógica por horário aprovada em 01/11)
+  const topo = meds.filter((m) => m.metricas.reach != null && (m.funil === "topo" || (!m.funil && m.hora === 12)));
+  const medTopo = mediana(topo.map((m) => m.metricas.reach));
+  const i2: Insight = { id: "topo", titulo: "Alcance de topo", n: topo.length, minimo: MINIMOS.topo, confianca: !topo.length ? "sem medição" : selo_(topo.length, MINIMOS.topo),
+    texto: topo.length ? `Posts de topo: mediana de ${Math.round(medTopo)} de alcance, contra ${Math.round(medAlc)} da conta (${rotuloN(topo.length, MINIMOS.topo)}).` : "Sem medição ainda.", linhas: [] };
+  // 3. Funil real: só o que a API entregou; sem inventar conversão
+  const comFunil = meds.filter((m) => m.metricas.follows != null || m.metricas.profile_visits != null);
+  const seg = comFunil.reduce((s, m) => s + (m.metricas.follows || 0), 0), vis = comFunil.reduce((s, m) => s + (m.metricas.profile_visits || 0), 0);
+  const i3: Insight = { id: "funil", titulo: "Funil real", n: comFunil.length, minimo: MINIMOS.funil, confianca: !comFunil.length ? "sem medição" : selo_(comFunil.length, MINIMOS.funil),
+    texto: comFunil.length ? `${vis} visitas ao perfil e ${seg} seguidores vindos de ${comFunil.length} post(s) (${rotuloN(comFunil.length, MINIMOS.funil)}). Conversa e venda ainda sem medição.` : "Sem medição: a API não entregou visitas nem seguidores por post.", linhas: [] };
+  // 4. Horário dentro do formato
+  const hs = [...agrupar(comForca, (m) => `${m.formato} às ${m.hora}h`)].map(([k, ms]) => ({ k, n: ms.length, v: mediana(ms.map((m) => forcaMil(m)!)) }))
+    .sort((a, b) => Number(b.n >= MINIMOS.horario) - Number(a.n >= MINIMOS.horario) || b.v - a.v);
+  const i4: Insight = { id: "horario", titulo: "Horário dentro do formato", n: hs[0]?.n || 0, minimo: MINIMOS.horario, confianca: !hs[0] ? "sem medição" : selo_(hs[0].n, MINIMOS.horario),
+    texto: hs[0] ? `${hs[0].k}: ${f1(hs[0].v)} por mil (${rotuloN(hs[0].n, MINIMOS.horario)}).` : "Sem medição ainda.", linhas: hs.slice(0, 8).map((x) => ({ rotulo: x.k, valor: `${f1(x.v)} por mil`, n: x.n })) };
+  // 5. Execução
+  const i5: Insight = { id: "execucao", titulo: "Execução", n: execucao.previstos, minimo: MINIMOS.execucao, confianca: selo_(execucao.previstos, MINIMOS.execucao),
+    texto: `${execucao.publicados} publicados de ${execucao.previstos} previstos em 7 dias (${rotuloN(execucao.previstos, MINIMOS.execucao)}).`, linhas: [] };
+  return [i1, i2, i3, i4, i5];
+}
+
+// Rodadas de correção por post: pedidos reais do Kaue no card. Varreduras e avisos não contam; o texto decide, não o campo tipo antigo.
+export function rodadasCorrecao(porPost: Map<string, any[]>) {
+  const contagens = [...porPost.values()].map((cs) => (cs || []).filter((c) => tipoComentario(String(c.comment_text || "")) === "pedido").length).filter((n) => n > 0);
+  const pedidos = contagens.reduce((s, n) => s + n, 0);
+  return { postsCorrigidos: contagens.length, pedidos, rodadasPorPost: contagens.length ? Math.round((pedidos / contagens.length) * 10) / 10 : 0, comDuasOuMais: contagens.filter((n) => n >= 2).length };
+}
+
+export async function aprender(fetcher = clickup, now = Date.now()) {
+  const ev = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=medicao-d7`);
+  const meds = (ev?.tasks || []).map((t: any) => parseMedicao(String(t.description || ""))).filter(Boolean) as Medicao[];
+  const m = await metricas();
+  const desde = localDay(now - 7 * DAY), hoje = localDay(now);
+  const previstos = (await listCards(desde, 7, fetcher).catch(() => [] as Card[])).filter((c) => c.day && c.day < hoje && c.state !== "standby").length;
+  const publicados = m.posts.filter((p) => Date.parse(p.data) > now - 7 * DAY).length;
+  const cards = await listCards(localDay(now - 28 * DAY), 42, fetcher).catch(() => [] as Card[]);
+  const lote = await loteDe(fetcher);
+  const coms = lote ? await lote.comentariosEmLote(cards.map((c) => c.id)) : new Map<string, any[]>();
+  const metricasVieram = [...new Set(meds.flatMap((x) => Object.keys(x.metricas)))].sort();
+  return { insights: insightsAprender(meds, { publicados, previstos }), rodadas: rodadasCorrecao(coms), medidos: meds.length, metricasVieram };
 }

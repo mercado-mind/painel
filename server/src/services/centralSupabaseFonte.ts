@@ -218,9 +218,10 @@ export function criarFonteSupabase(db: Db, listas: IdsListas, auditor: () => str
       }
       if (metodo === "POST") {
         const texto = String(body.comment_text || "");
-        const tipo = /^Correção pedida pela Central/i.test(texto) ? "pedido" : /^(Ajuste aplicado|Correção)/i.test(texto) ? "resposta" : "sistema";
+        const tipo = /^Correção pedida pela Central/i.test(texto) ? "pedido" : /^(\s*✅|Ajuste aplicado|Correção|Card anterior)/i.test(texto) ? "resposta" : "sistema";
         const c = chk(await db.from("central_comentarios").insert({ post_id: p.id, autor: quem, tipo, texto }).select().single());
         await auditar("central_comentarios", c.id, "insert", null, c);
+        if (tipo === "resposta") chk(await db.from("central_comentarios").update({ resolvido_em: new Date().toISOString() }).eq("post_id", p.id).eq("tipo", "pedido").is("resolvido_em", null));
         return { id: c.id };
       }
     }
