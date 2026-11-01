@@ -705,7 +705,7 @@ const PASSOS_PRODUZIR: Array<[string, string, string, string]> = [
   ["2", "Roteiro e gravação", "Você", "Reels: você grava às terças o roteiro que está no card. Carrossel e estático não precisam de gravação."],
   ["3", "Edição e arte", "Automático", "O squad de edição monta o vídeo; as artes saem do gerador com fotos livres do Banco de fotos."],
   ["4", "Revisão", "Você", "O card chega em Operar → Aprovar. Você aprova, pede correção ou usa \"Sugerir correção\"."],
-  ["5", "Publicação", "Automático", "Aprovado sai no horário do card (hoje pelo Metricool; o publicador próprio está em simulação). Se faltar post, o coringa cobre."],
+  ["5", "Publicação", "Automático", "Aprovado sai no horário do card pelo publicador próprio. Se faltar post, o coringa cobre."],
 ];
 function ComoFuncionaProduzir() {
   const [aberto, setAberto] = useState(() => { try { return localStorage.getItem("cm-produzir-guia") !== "fechado"; } catch { return true; } });
@@ -854,7 +854,7 @@ function PublicacaoView() {
       <p className="flex flex-wrap items-center gap-2 text-lg font-extrabold"><span className={`rounded-md px-2 py-0.5 text-sm text-white ${real ? "bg-emerald-600" : "bg-slate-600"}`}>{real ? "REAL" : "SIMULAÇÃO"}</span>
         {real ? "O publicador próprio está publicando no Instagram." : "Nada é publicado por esta tela."}</p>
       <p className="mt-1 text-sm text-slate-700">{real ? "Cada card aprovado sai no horário marcado, com os anexos do card. Um problema aqui impede o post de sair: corrija antes do horário."
-        : "O publicador só confere os cards e diz o que faria; quem publica hoje é o Metricool. Mesmo assim, os problemas marcados como \"corrigir no card\" são reais: o card sairia com defeito quando o publicador for ligado."}</p>
+        : "Em simulação o publicador só confere os cards e diz o que faria, sem publicar. Os problemas marcados como \"corrigir no card\" são reais: o card sairia com defeito."}</p>
     </div>
     <div className="grid gap-3 sm:grid-cols-3"><Kpi label="Modo do publicador" value={real ? "Real (publicando)" : "Simulação"} />
       <Kpi label="Limite da Meta (24h)" value={limite ? `${limite.usado} / ${limite.total}` : "—"} /><Kpi label="Prontos para sair" value={`${planos.length - comProblema.length} / ${planos.length}`} hint={comProblema.length ? `${comProblema.length} pedindo correção` : "hoje e amanhã"} /></div>
@@ -953,7 +953,7 @@ function AutomacoesView() {
   const q = useQuery<{ ligado: boolean }>({ queryKey: ["central-marketing", "coringas"], queryFn: () => apiRequest("/api/central-marketing/coringas", { noCache: true }) as Promise<any>, retry: false });
   const p = useQuery<{ modo: string }>({ queryKey: ["central-marketing", "publicador"], queryFn: () => apiRequest("/api/central-marketing/publicador", { noCache: true }) as Promise<any>, retry: false });
   const linhas: Array<[string, string, string]> = [
-    ["Publicador próprio", p.data?.modo === "real" ? "Publicando" : "Simulação", "Troca o Metricool. Só vira real com sua aprovação e depois de desligar o Metricool, para não sair post duplicado."],
+    ["Publicador próprio", p.data?.modo === "real" ? "Publicando" : "Simulação", "Publica no Instagram os cards aprovados, no horário do card."],
     ["Troca pelo coringa", q.data?.ligado ? "Ligada" : "Desligada", "A 30 min do horário, card não aprovado é trocado por um coringa pré-aprovado, e você é avisado."],
     ["Resumo do dia com IA (08h)", "Ligado", "A rotina central-resumo-diario escreve o resumo às 08h na lista Central — Sistema; o Hoje mostra esse texto (sem ele, usa os números)."],
     ["Radar (segunda)", "Ligado", "A rotina de segunda grava as oportunidades do Vigia na lista Central — Sistema; o Radar mostra e você decide."],
