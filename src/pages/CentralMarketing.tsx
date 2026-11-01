@@ -9,7 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 
 type State = "revisao" | "standby" | "aprovado" | "programado" | "postado" | "fechado";
-type CardMkt = { id: string; name: string; title: string; status: string; state: State; due: number | null; day: string | null; hour: string | null; formato: "reel" | "story" | "carrossel" | "estatico"; url: string; thumb: string | null; corrigido: boolean; video?: string | null; tipoStory?: string | null };
+type CardMkt = { id: string; name: string; title: string; status: string; state: State; due: number | null; day: string | null; hour: string | null; formato: "reel" | "story" | "carrossel" | "estatico"; url: string; thumb: string | null; corrigido: boolean; video?: string | null; tipoStory?: string | null; updated?: number };
 type Ig = { feed: number; reels: number; stories: number; limite: { usado: number; total: number } | null; erro: string | null };
 type Alerta = { nivel: "critico" | "atencao"; texto: string; detalhe: string; cardId?: string; url?: string };
 type Hoje = { dia: string; metas: { feed: number; reels: number; stories: number }; cards: CardMkt[]; aguardando: CardMkt[]; instagram: Ig; alertas: Alerta[]; resumo: string[];
@@ -49,7 +49,7 @@ function Pill({ state }: { state: State }) {
 }
 
 // Miniatura real do post: 1ª imagem anexada no card do ClickUp, carregada só quando aparece na tela.
-function Miniatura({ c, className = "h-14 w-11" }: { c: Pick<CardMkt, "id" | "thumb" | "formato">; className?: string }) {
+function Miniatura({ c, className = "h-14 w-11" }: { c: Pick<CardMkt, "id" | "thumb" | "formato"> & { updated?: number }; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const [visivel, setVisivel] = useState(false);
   useEffect(() => {
@@ -60,8 +60,9 @@ function Miniatura({ c, className = "h-14 w-11" }: { c: Pick<CardMkt, "id" | "th
     io.observe(el);
     return () => io.disconnect();
   }, [visivel]);
-  const q = useQuery<{ thumb: string | null }>({ queryKey: ["central-marketing", "thumb", c.id], queryFn: () => apiRequest(`/api/central-marketing/thumb/${c.id}`) as Promise<{ thumb: string | null }>,
-    enabled: visivel && !c.thumb, retry: false, staleTime: 30 * 60_000 });
+  // chave com a data de atualização: o card mudou (ex.: arte refeita), a miniatura é relida; senão fica em cache.
+  const q = useQuery<{ thumb: string | null }>({ queryKey: ["central-marketing", "thumb", c.id, c.updated || 0], queryFn: () => apiRequest(`/api/central-marketing/thumb/${c.id}${c.updated ? `?v=${c.updated}` : ""}`) as Promise<{ thumb: string | null }>,
+    enabled: visivel && !c.thumb, retry: tentarSeOcupado, retryDelay: esperaOcupado, staleTime: 6 * 3600_000, gcTime: 6 * 3600_000, refetchOnWindowFocus: false });
   const src = c.thumb || q.data?.thumb || null;
   return <div ref={ref} className={`${className} shrink-0 overflow-hidden rounded-md bg-blue-700`}>
     {src ? <img src={src} alt="" loading="lazy" className="h-full w-full object-cover" /> : <span className="grid h-full w-full place-items-center p-0.5 text-center text-[9px] leading-tight text-white/80">{q.isLoading ? "…" : FORMATO[c.formato]}</span>}
@@ -73,7 +74,7 @@ function useAprovar() {
   return useMutation({
     mutationFn: (id: string) => apiRequest(`/api/central-marketing/aprovar/${id}`, { method: "POST" }),
     onSuccess: () => { toast.success("Aprovado no ClickUp"); qc.invalidateQueries({ queryKey: ["central-marketing"] }); },
-    onError: (e: Error) => toast.error(e.message || "Não foi possível aprovar"),
+    onError: (e: Error) => toast.error(msgErro(e) || "Não foi possível aprovar"),
   });
 }
 
@@ -100,11 +101,19 @@ function Meta({ label, feito, meta }: { label: string; feito: number; meta: numb
     <div className="h-2 overflow-hidden rounded-full bg-white/25"><i className="block h-full rounded-full bg-amber-300" style={{ width: `${pct}%` }} /></div></div>;
 }
 
+// ClickUp com limite de requisições: nunca mostrar "429"; a tela avisa e tenta de novo sozinha.
+const ocupado = (e: unknown) => /ocupado|429|limite de requisi/i.test((e as Error)?.message || "");
+const tentarSeOcupado = (n: number, e: unknown) => ocupado(e) && n < 4;
+const msgErro = (e: unknown) => ocupado(e) ? "ClickUp ocupado agora. Espere alguns segundos e tente de novo." : (e as Error)?.message || "";
+const esperaOcupado = (n: number) => Math.min(30_000, 4_000 * 2 ** n);
 function Loading() { return <div className="flex items-center gap-2 p-6 text-slate-500"><Loader2 className="h-4 w-4 animate-spin" /> Carregando…</div>; }
-function Erro({ e }: { e: unknown }) { return <p className="rounded-md bg-red-50 p-4 text-sm text-red-700">{(e as Error)?.message || "Não foi possível carregar."}</p>; }
+function Erro({ e }: { e: unknown }) {
+  if (ocupado(e)) return <p className="flex items-center gap-2 rounded-md bg-amber-50 p-4 text-sm text-amber-800"><Loader2 className="h-4 w-4 animate-spin" /> ClickUp ocupado, tentando de novo…</p>;
+  return <p className="rounded-md bg-red-50 p-4 text-sm text-red-700 [overflow-wrap:anywhere]">{(e as Error)?.message || "Não foi possível carregar."}</p>;
+}
 
 function useHoje() {
-  return useQuery<Hoje>({ queryKey: ["central-marketing", "hoje"], queryFn: () => apiRequest("/api/central-marketing/hoje", { noCache: true }) as Promise<Hoje>, refetchInterval: 60_000, retry: false });
+  return useQuery<Hoje>({ queryKey: ["central-marketing", "hoje"], queryFn: () => apiRequest("/api/central-marketing/hoje", { noCache: true }) as Promise<Hoje>, refetchInterval: 120_000, retry: tentarSeOcupado, retryDelay: esperaOcupado });
 }
 
 function HojeView() {
@@ -183,7 +192,7 @@ function DezSegundos({ h }: { h: Hoje }) {
 }
 
 function IndicadoresSemana() {
-  const q = useQuery<Indicadores>({ queryKey: ["central-marketing", "indicadores"], queryFn: () => apiRequest("/api/central-marketing/indicadores", { noCache: true }) as Promise<Indicadores>, retry: false, staleTime: 10 * 60_000 });
+  const q = useQuery<Indicadores>({ queryKey: ["central-marketing", "indicadores"], queryFn: () => apiRequest("/api/central-marketing/indicadores", { noCache: true }) as Promise<Indicadores>, retry: tentarSeOcupado, retryDelay: esperaOcupado, staleTime: 10 * 60_000 });
   return <Card><CardHeader className="pb-2"><CardTitle className="flex items-center justify-between text-base">Indicadores da semana <span className="text-xs font-normal text-slate-500">últimas 4 semanas · dias abaixo da meta</span></CardTitle></CardHeader><CardContent>
     {q.isLoading ? <Loading /> : q.isError || !q.data ? <Erro e={q.error} /> : <>
       <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-xs text-slate-500"><th className="py-1">Semana</th><th>Sem post</th><th>Feed &lt; {q.data.metas.feed}</th><th>Reels &lt; {q.data.metas.reels}</th><th>Stories &lt; {q.data.metas.stories}</th><th>Caixinha</th><th>Previsto → publicado</th></tr></thead>
@@ -209,7 +218,7 @@ function AlertaItem({ a }: { a: Alerta }) {
 }
 
 type Checagem = { regra: string; ok: boolean; detalhe: string };
-type Detalhe = CardMkt & { caixinha?: { pergunta: string; resposta: string } | null; legenda: string; funil: string | null; pilar: string | null; intencao: string | null; slides: string[]; imagens: string[]; videos?: string[]; checagens: Checagem[] };
+type Detalhe = CardMkt & { caixinha?: { pergunta: string; resposta: string } | null; legenda: string; notas?: string; funil: string | null; pilar: string | null; intencao: string | null; slides: string[]; imagens: string[]; videos?: string[]; checagens: Checagem[] };
 
 function Telefone({ d }: { d: Detalhe }) {
   const [i, setI] = useState(0);
@@ -224,7 +233,7 @@ function Telefone({ d }: { d: Detalhe }) {
         <button type="button" aria-label="Próximo slide" className="absolute right-1 top-1/2 h-8 w-8 -translate-y-1/2 rounded-full bg-white/80 text-lg disabled:opacity-0" disabled={i === total - 1} onClick={() => setI(i + 1)}>›</button>
         <span className="absolute right-2 top-2 rounded-full bg-black/60 px-2 py-0.5 text-[11px] text-white">{i + 1}/{total}</span></>}
     </div>
-    <div className="max-h-56 overflow-y-auto whitespace-pre-line px-3 py-2 text-[13px] leading-snug"><b>kaue.fontana</b> {d.legenda || "(sem legenda no card)"}</div>
+    <div className="max-h-56 overflow-y-auto whitespace-pre-line break-words px-3 py-2 text-[13px] leading-snug [overflow-wrap:anywhere]"><b>kaue.fontana</b> {d.legenda || "(sem legenda no card)"}</div>
   </div>;
 }
 
@@ -233,7 +242,7 @@ type Historico = { eventos: Evento[]; correcoes: number; pendente: boolean };
 const EVENTO: Record<Evento["tipo"], [string, string]> = { pedido: ["Pedido de correção", "border-amber-500 bg-amber-50"], resposta: ["Ajuste aplicado", "border-emerald-600 bg-emerald-50"], sistema: ["Sistema", "border-slate-300 bg-slate-50"] };
 const quandoFoi = (ms: number) => new Date(ms).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 function HistoricoCard({ id }: { id: string }) {
-  const q = useQuery<Historico>({ queryKey: ["central-marketing", "historico", id], queryFn: () => apiRequest(`/api/central-marketing/card/${id}/historico`, { noCache: true }) as Promise<Historico>, retry: false, staleTime: 30_000 });
+  const q = useQuery<Historico>({ queryKey: ["central-marketing", "historico", id], queryFn: () => apiRequest(`/api/central-marketing/card/${id}/historico`, { noCache: true }) as Promise<Historico>, retry: tentarSeOcupado, retryDelay: esperaOcupado, staleTime: 30_000 });
   const [aberto, setAberto] = useState(false);
   if (q.isLoading) return <p className="text-xs text-slate-400">Lendo o histórico…</p>;
   if (q.isError || !q.data) return <p className="text-xs text-slate-400">Histórico indisponível.</p>;
@@ -246,7 +255,7 @@ function HistoricoCard({ id }: { id: string }) {
         {eventos.length > 3 && <button type="button" className="w-fit text-xs font-semibold text-blue-700" onClick={() => setAberto(!aberto)}>{aberto ? "Mostrar só os últimos" : `Ver os ${eventos.length} comentários`}</button>}
         <ol className="flex flex-col gap-2">{visiveis.map((e) => <li key={e.id} className={`rounded-md border-l-4 p-2 text-sm ${EVENTO[e.tipo][1]}`}>
           <span className="block text-[11px] font-semibold text-slate-600">{EVENTO[e.tipo][0]} · {quandoFoi(e.data)}{e.autor ? ` · ${e.autor}` : ""}</span>
-          <span className="whitespace-pre-line">{e.texto}</span></li>)}</ol></>}
+          <span className="whitespace-pre-line break-words [overflow-wrap:anywhere]">{e.texto}</span></li>)}</ol></>}
     </CardContent></Card>;
 }
 
@@ -257,17 +266,17 @@ function SugerirCorrecao({ d, onPedir, enviando }: { d: Detalhe; onPedir: (t: st
   const [extra, setExtra] = useState("");
   const [texto, setTexto] = useState<string | null>(null);
   const [incluidos, setIncluidos] = useState<string[] | null>(null);
-  const q = useQuery<{ sugestao: Sugestao | null }>({ queryKey: ["central-marketing", "sugestao", d.id], queryFn: () => apiRequest(`/api/central-marketing/sugestao/${d.id}`, { noCache: true }) as Promise<{ sugestao: Sugestao | null }>, retry: false,
-    refetchInterval: (qq) => { const e = (qq.state.data as any)?.sugestao?.estado; return e === "pedido" || e === "andamento" ? 10_000 : false; } });
+  const q = useQuery<{ sugestao: Sugestao | null }>({ queryKey: ["central-marketing", "sugestao", d.id], queryFn: () => apiRequest(`/api/central-marketing/sugestao/${d.id}`, { noCache: true }) as Promise<{ sugestao: Sugestao | null }>, retry: tentarSeOcupado, retryDelay: esperaOcupado,
+    refetchInterval: (qq) => { const e = (qq.state.data as any)?.sugestao?.estado; return e === "pedido" || e === "andamento" ? 20_000 : false; } });
   const qc = useQueryClient();
   const pedir = useMutation({ mutationFn: () => apiRequest(`/api/central-marketing/sugestao/${d.id}`, { method: "POST", body: JSON.stringify({ pontos: [...d.checagens.filter((c) => !c.ok).map((c) => `${c.regra}: ${c.detalhe}`), ...(extra.trim() ? [extra.trim()] : [])] }) }) as Promise<{ sugestao: Sugestao }>,
-    onSuccess: (r) => { setTexto(null); setIncluidos(null); qc.setQueryData(["central-marketing", "sugestao", d.id], { sugestao: r.sugestao }); }, onError: (e: Error) => toast.error(e.message) });
+    onSuccess: (r) => { setTexto(null); setIncluidos(null); qc.setQueryData(["central-marketing", "sugestao", d.id], { sugestao: r.sugestao }); }, onError: (e: Error) => toast.error(msgErro(e)) });
   const s = q.data?.sugestao, gerando = s && (s.estado === "pedido" || s.estado === "andamento"), rev = s?.estado === "pronta" ? s.revisao : null;
   const padrao = rev ? itensPadrao(rev) : [];
   const inc = incluidos ?? padrao;
   const alternar = (k: string, on: boolean) => { setIncluidos(on ? [...inc, k] : inc.filter((x) => x !== k)); setTexto(null); };
   const valor = texto ?? (rev ? (montarPedidoRevisao(rev, inc) || rev.pedido) : s?.estado === "pronta" ? s.texto : "");
-  return <div className="flex flex-col gap-2 rounded-lg border border-violet-300 bg-violet-50/40 p-3">
+  return <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-violet-300 bg-violet-50/40 p-3">
     <p className="text-sm font-semibold">Revisão geral do post (IA)</p>
     <p className="text-xs text-slate-500">A IA olha legenda, texto interno, horário, formatos do dia, imagens, paleta, criatividade, hashtags, foto, gancho/CTA e ortografia. Os pontos do validador vão junto. Nada muda no card até você clicar em "Pedir correção".</p>
     <input value={extra} onChange={(e) => setExtra(e.target.value)} maxLength={300} placeholder="Algo específico para olhar (opcional)" className="rounded-md border border-slate-300 p-2 text-sm" />
@@ -278,7 +287,7 @@ function SugerirCorrecao({ d, onPedir, enviando }: { d: Detalhe; onPedir: (t: st
     {rev && <ul className="flex flex-col gap-1.5" aria-label="Checklist da revisão">{rev.itens.map((i) => <li key={i.item} className="rounded-md bg-white p-2 text-sm">
       <label className="flex items-start gap-2">
         {i.status !== "ok" ? <input type="checkbox" className="mt-1 h-4 w-4" aria-label={`Incluir ${ROTULO_REVISAO[i.item] || i.item} no pedido`} checked={inc.includes(i.item)} onChange={(e) => alternar(i.item, e.target.checked)} /> : <span className="mt-1 h-4 w-4" />}
-        <span className="flex-1"><span className="flex flex-wrap items-center gap-2"><b>{ROTULO_REVISAO[i.item] || i.item}</b><span className={`rounded px-1.5 text-[11px] font-semibold ${SELO[i.status][1]}`}>{SELO[i.status][0]}</span></span>
+        <span className="min-w-0 flex-1"><span className="flex flex-wrap items-center gap-2"><b>{ROTULO_REVISAO[i.item] || i.item}</b><span className={`rounded px-1.5 text-[11px] font-semibold ${SELO[i.status][1]}`}>{SELO[i.status][0]}</span></span>
           {i.problema && <span className="block text-xs text-slate-600">{i.problema}</span>}
           {i.sugestao && <span className="block whitespace-pre-line text-xs text-violet-900">→ {i.sugestao}</span>}</span>
       </label></li>)}
@@ -289,9 +298,27 @@ function SugerirCorrecao({ d, onPedir, enviando }: { d: Detalhe; onPedir: (t: st
     </ul>}
     {s?.estado === "pronta" && <>
       <label htmlFor={`sug-${d.id}`} className="text-sm font-semibold">Pedido de correção (edite à vontade)</label>
-      <textarea id={`sug-${d.id}`} rows={8} value={valor} onChange={(e) => setTexto(e.target.value)} className="rounded-md border border-slate-300 bg-white p-2 text-sm" />
+      <textarea id={`sug-${d.id}`} rows={8} wrap="soft" value={valor} onChange={(e) => setTexto(e.target.value)} className="w-full min-w-0 rounded-md border border-slate-300 bg-white p-2 text-sm" />
       <Button disabled={enviando || valor.trim().length < 3} onClick={() => onPedir(valor.trim())}>{enviando ? <Loader2 className="h-4 w-4 animate-spin" /> : "Pedir correção"}</Button>
     </>}
+  </div>;
+}
+
+// O que vai ao Instagram (mesma regra do publicador do Mac) separado das notas internas do card (Kaue, 31/10).
+function LegendaENotas({ d }: { d: Detalhe }) {
+  const [verNotas, setVerNotas] = useState(false);
+  const n = d.legenda.length, notas = (d.notas || "").trim();
+  return <div className="flex min-w-0 flex-col gap-2">
+    {d.formato !== "story" && <section aria-label="Legenda que vai ao Instagram" className="min-w-0 rounded-lg border-2 border-blue-600 bg-blue-50 p-3">
+      <p className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold uppercase tracking-wide text-blue-800">Legenda · vai ao Instagram
+        <span className={`rounded-full px-2 py-0.5 normal-case ${n > 2200 ? "bg-red-600 text-white" : "bg-white text-blue-800"}`}>{n.toLocaleString("pt-BR")} / 2.200</span></p>
+      <p className="mt-1.5 max-h-64 overflow-y-auto whitespace-pre-line break-words text-sm leading-snug text-slate-900 [overflow-wrap:anywhere]">{d.legenda || "(o card não tem a seção \"Legenda pronta\")"}</p>
+    </section>}
+    {notas && <section aria-label="Notas para você" className="min-w-0 rounded-lg border border-dashed border-slate-400 bg-slate-50 p-3">
+      <button type="button" className="flex w-full items-center justify-between text-left text-xs font-bold uppercase tracking-wide text-slate-600" aria-expanded={verNotas} onClick={() => setVerNotas(!verNotas)}>
+        Notas para você · não vão ao ar<span className="normal-case text-blue-700">{verNotas ? "Esconder" : "Ver"}</span></button>
+      {verNotas && <pre className="mt-1.5 max-h-72 overflow-y-auto whitespace-pre-wrap break-words font-sans text-xs leading-snug text-slate-600 [overflow-wrap:anywhere]">{notas}</pre>}
+    </section>}
   </div>;
 }
 
@@ -304,11 +331,11 @@ function AcoesCard({ d, onDone, correcao }: { d: Detalhe; onDone: () => void; co
   const [dia, setDia] = useState(d.day || "");
   const [hora, setHora] = useState(Number((d.hour || "10h").replace(/h.*/, "")));
   const done = (msg: string) => { toast.success(msg); setModo(""); setTexto(""); qc.invalidateQueries({ queryKey: ["central-marketing"] }); onDone(); };
-  const aprovar = useMutation({ mutationFn: () => apiRequest(`/api/central-marketing/aprovar/${d.id}`, { method: "POST" }), onSuccess: () => done("Aprovado"), onError: (e: Error) => toast.error(e.message) });
-  const corrigir = useMutation({ mutationFn: (t?: string) => apiRequest(`/api/central-marketing/corrigir/${d.id}`, { method: "POST", body: JSON.stringify({ texto: t ?? texto }) }), onSuccess: () => done("Correção enviada ao ClickUp"), onError: (e: Error) => toast.error(e.message) });
-  const horario = useMutation({ mutationFn: () => apiRequest(`/api/central-marketing/horario/${d.id}`, { method: "POST", body: JSON.stringify({ dia, hora }) }), onSuccess: () => done("Horário trocado"), onError: (e: Error) => toast.error(e.message) });
+  const aprovar = useMutation({ mutationFn: () => apiRequest(`/api/central-marketing/aprovar/${d.id}`, { method: "POST" }), onSuccess: () => done("Aprovado"), onError: (e: Error) => toast.error(msgErro(e)) });
+  const corrigir = useMutation({ mutationFn: (t?: string) => apiRequest(`/api/central-marketing/corrigir/${d.id}`, { method: "POST", body: JSON.stringify({ texto: t ?? texto }) }), onSuccess: () => done("Correção enviada ao ClickUp"), onError: (e: Error) => toast.error(msgErro(e)) });
+  const horario = useMutation({ mutationFn: () => apiRequest(`/api/central-marketing/horario/${d.id}`, { method: "POST", body: JSON.stringify({ dia, hora }) }), onSuccess: () => done("Horário trocado"), onError: (e: Error) => toast.error(msgErro(e)) });
   const reprovado = d.checagens.filter((c) => !c.ok);
-  return <div className="flex flex-col gap-3">
+  return <div className="flex min-w-0 flex-col gap-3 break-words [overflow-wrap:anywhere]">
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
       <Button variant="outline" onClick={() => setModo(modo === "corrigir" ? "" : "corrigir")}>Pedir correção</Button>
       <Button variant="outline" onClick={() => setModo(modo === "sugerir" ? "" : "sugerir")}>Revisão geral (IA)</Button>
@@ -317,10 +344,10 @@ function AcoesCard({ d, onDone, correcao }: { d: Detalhe; onDone: () => void; co
         : <span className="grid place-items-center rounded-md bg-emerald-50 text-sm font-semibold text-emerald-800">{d.state === "programado" ? "Já agendado" : "Já aprovado"}</span>}
     </div>
     {modo === "sugerir" && <SugerirCorrecao d={d} enviando={corrigir.isPending} onPedir={(t) => corrigir.mutate(t)} />}
-    {modo === "corrigir" && <div ref={corrRef} className={`flex flex-col gap-2 rounded-lg border p-3 ${correcao ? "border-amber-500 bg-amber-50" : "border-slate-200"}`}>
+    {modo === "corrigir" && <div ref={corrRef} className={`flex min-w-0 flex-col gap-2 rounded-lg border p-3 ${correcao ? "border-amber-500 bg-amber-50" : "border-slate-200"}`}>
       {correcao && <p className="text-xs font-semibold text-amber-800">Problema já preenchido abaixo. Ajuste se quiser e envie.</p>}
       <label htmlFor="corr" className="text-sm font-semibold">O que precisa mudar?</label>
-      <textarea id="corr" rows={3} value={texto} onChange={(e) => setTexto(e.target.value)} className="rounded-md border border-slate-300 p-2 text-sm" placeholder="Ex.: troca a foto do slide 3 e tira a palavra dono da legenda" />
+      <textarea id="corr" rows={3} value={texto} onChange={(e) => setTexto(e.target.value)} className="w-full min-w-0 rounded-md border border-slate-300 p-2 text-sm" placeholder="Ex.: troca a foto do slide 3 e tira a palavra dono da legenda" />
       <p className="text-xs text-slate-500">Vira comentário no card do ClickUp e o card volta para revisão. A revisão de cards corrige e registra o ajuste.</p>
       <Button disabled={corrigir.isPending || texto.trim().length < 3} onClick={() => corrigir.mutate(undefined)}>Enviar correção</Button>
     </div>}
@@ -329,6 +356,7 @@ function AcoesCard({ d, onDone, correcao }: { d: Detalhe; onDone: () => void; co
       <label className="flex flex-col text-sm">Hora<select value={hora} onChange={(e) => setHora(Number(e.target.value))} className="rounded-md border border-slate-300 p-1.5">{Array.from({ length: 18 }, (_, k) => k + 6).map((h) => <option key={h} value={h}>{h}h</option>)}</select></label>
       <Button disabled={horario.isPending || !dia} onClick={() => horario.mutate()}>Salvar horário</Button>
     </div>}
+    <LegendaENotas d={d} />
     <HistoricoCard id={d.id} />
     <Card><CardHeader className="pb-2"><CardTitle className="flex items-center justify-between text-base">Validador {reprovado.length ? <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800">{reprovado.length} ponto(s)</span> : <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">Tudo certo</span>}</CardTitle></CardHeader>
       <CardContent className="flex flex-col gap-1.5 text-sm">{d.checagens.map((c) => <p key={c.regra}><span className={c.ok ? "text-emerald-700" : "text-amber-700"}>{c.ok ? "✓" : "!"}</span> <b>{c.regra}</b>{!c.ok && <span className="block pl-4 text-slate-500">{c.detalhe}</span>}</p>)}</CardContent></Card>
@@ -394,13 +422,13 @@ function AprovarView() {
   const atual = params.get("card");
   const [marcados, setMarcados] = useState<string[]>([]);
   const cx = tipos.includes("caixinhas");
-  const q = useQuery<FilaResp>({ queryKey: ["central-marketing", "fila", cx], queryFn: () => apiRequest(`/api/central-marketing/fila${cx ? "?tipo=caixinhas" : ""}`, { noCache: true }) as Promise<FilaResp>, retry: false,
-    refetchInterval: (qq) => ((qq.state.data as FilaResp | undefined)?.incompleto ? 8_000 : 120_000) });
+  const q = useQuery<FilaResp>({ queryKey: ["central-marketing", "fila", cx], queryFn: () => apiRequest(`/api/central-marketing/fila${cx ? "?tipo=caixinhas" : ""}`, { noCache: true }) as Promise<FilaResp>, retry: tentarSeOcupado, retryDelay: esperaOcupado,
+    refetchInterval: (qq) => ((qq.state.data as FilaResp | undefined)?.incompleto ? 15_000 : 180_000) });
   const lista = useMemo(() => (q.data?.itens || []).filter((i) => i.fila === fila && tipos.includes(i.tipo)), [q.data, fila, tipos.join(",")]);
   const ir = (mud: Record<string, string | null>) => setParams((p) => { const n = new URLSearchParams(p); for (const [k, v] of Object.entries(mud)) v === null ? n.delete(k) : n.set(k, v); return n; });
   const lote = useMutation({ mutationFn: (ids: string[]) => apiRequest("/api/central-marketing/aprovar-lote", { method: "POST", body: JSON.stringify({ ids }) }) as Promise<{ ok: string[]; falhas: Array<{ id: string; erro: string }> }>,
     onSuccess: (r) => { r.falhas.length ? toast.error(`${r.ok.length} aprovado(s), ${r.falhas.length} falharam`) : toast.success(`${r.ok.length} aprovado(s)`); setMarcados([]); qc.invalidateQueries({ queryKey: ["central-marketing"] }); },
-    onError: (e: Error) => toast.error(e.message || "Não foi possível aprovar") });
+    onError: (e: Error) => toast.error(msgErro(e) || "Não foi possível aprovar") });
   if (q.isLoading) return <Loading />;
   if (q.isError || !q.data) return <Erro e={q.error} />;
   const cont = (f: FilaId) => tipos.reduce((s, t) => s + (q.data!.contagens[f]?.[t] || 0), 0);
@@ -415,12 +443,13 @@ function AprovarView() {
       {label}<span className={`rounded-full px-1.5 text-xs ${f === fila ? "bg-white/20" : f === "corrigidos" && cont(f) ? "bg-emerald-600 text-white" : "bg-white"}`}>{cont(f)}</span></button>)}</div>
     <div className="flex flex-wrap gap-1.5">{TIPOS.map(([t, label]) => <button key={t} type="button" aria-pressed={tipos.includes(t)} onClick={() => togTipo(t)}
       className={`rounded-full border px-3 py-1 text-xs font-semibold ${tipos.includes(t) ? "border-blue-700 bg-blue-700 text-white" : "border-slate-300 bg-white text-slate-600"}`}>{label} · {q.data!.contagens[fila]?.[t] || 0}</button>)}</div>
+    {cx && <FrasesCaixinhas hoje={hojeLocal()} dias={[...new Set([hojeLocal(), ...(q.data.itens || []).filter((i) => i.tipo === "caixinhas" && i.day).map((i) => i.day as string)])].sort()} />}
     {atrasados > 0 && fila !== "publicados" && fila !== "agendados" && <p className="rounded-lg bg-red-600 p-2.5 text-sm font-semibold text-white">{atrasados} já passou do horário e ainda não foi aprovado. Estão no topo.</p>}
     {loteOk && lista.length > 1 && <div className="flex flex-wrap items-center gap-2 text-sm">
       <Button size="sm" variant="outline" onClick={() => setMarcados(marcados.length === lista.length ? [] : lista.map((i) => i.id))}>{marcados.length === lista.length ? "Limpar seleção" : "Selecionar todos"}</Button>
       {marcados.length > 0 && <Button size="sm" disabled={lote.isPending} onClick={() => { if (window.confirm(`Aprovar ${marcados.length} card(s) selecionado(s)? Eles saem no horário marcado.`)) lote.mutate(marcados); }}>{lote.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : `Aprovar ${marcados.length} selecionado(s)`}</Button>}
     </div>}
-    <div className="grid gap-4 lg:grid-cols-[minmax(0,420px)_1fr]">
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
       <div className="flex flex-col gap-2">{lista.length ? lista.map((i) => <ItemLinha key={i.id} i={i} ativo={i.id === atual} onOpen={() => ir({ card: i.id })}
         marcado={marcados.includes(i.id)} onMarcar={loteOk ? (v) => setMarcados(v ? [...marcados, i.id] : marcados.filter((x) => x !== i.id)) : undefined} />)
         : <p className="rounded-xl bg-emerald-50 p-4 text-sm font-semibold text-emerald-800">Nada aqui {tipos.length < 4 ? "com esse filtro" : ""}. {fila === "aprovar" ? "Tudo em dia." : ""}</p>}</div>
@@ -433,14 +462,14 @@ function PainelCard({ id, onDone }: { id: string; onDone: () => void }) {
   const det = useDetalhe(id);
   if (det.isLoading) return <Loading />;
   if (!det.data) return <Erro e={det.error} />;
-  return <div className="grid gap-4 xl:grid-cols-[320px_1fr]">
+  return <div className="grid gap-4 xl:grid-cols-[320px_minmax(0,1fr)]">
     {det.data.formato === "story" ? <div className="mx-auto aspect-[9/16] w-full max-w-[300px] overflow-hidden rounded-2xl bg-slate-100"><MidiaStory grande img={det.data.imagens[0] || null} video={det.data.videos?.[0] || null} titulo={det.data.title} /></div> : <Telefone key={det.data.id} d={det.data} />}
     <AcoesCard key={det.data.id} d={det.data} onDone={onDone} />
   </div>;
 }
 function CardModalFila({ id, onClose, onDone, pos }: { id: string; onClose: () => void; onDone: () => void; pos: string }) {
-  return <div className="fixed inset-0 z-50 overflow-y-auto bg-black/70 p-2" onClick={onClose}>
-    <div className="mx-auto flex max-w-xl flex-col gap-3 rounded-2xl bg-white p-3" onClick={(e) => e.stopPropagation()}>
+  return <div className="fixed inset-0 z-50 overflow-y-auto overflow-x-hidden bg-black/70 p-2" onClick={onClose}>
+    <div className="mx-auto flex w-full min-w-0 overflow-x-hidden break-words [overflow-wrap:anywhere] max-w-xl flex-col gap-3 rounded-2xl bg-white p-3" onClick={(e) => e.stopPropagation()}>
       <div className="flex items-center justify-between"><span className="text-sm font-semibold text-slate-600">{pos}</span><Button variant="ghost" size="sm" onClick={onClose}>Fechar</Button></div>
       <PainelCard id={id} onDone={onDone} />
     </div>
@@ -454,13 +483,14 @@ function AprovarTodas({ ids }: { ids: string[] }) {
   const qc = useQueryClient();
   const m = useMutation({ mutationFn: async () => { for (const id of ids) await apiRequest(`/api/central-marketing/aprovar/${id}`, { method: "POST" }); },
     onSuccess: () => { toast.success(`${ids.length} caixinha(s) aprovada(s)`); qc.invalidateQueries({ queryKey: ["central-marketing"] }); },
-    onError: (e: Error) => { toast.error(e.message || "Não foi possível aprovar todas"); qc.invalidateQueries({ queryKey: ["central-marketing"] }); } });
+    onError: (e: Error) => { toast.error(msgErro(e) || "Não foi possível aprovar todas"); qc.invalidateQueries({ queryKey: ["central-marketing"] }); } });
   if (!ids.length) return null;
   return <Button size="sm" disabled={m.isPending} onClick={() => { if (window.confirm(`Aprovar as ${ids.length} caixinhas em revisão deste dia?`)) m.mutate(); }}>{m.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : `Aprovar as ${ids.length} em revisão`}</Button>;
 }
+const hojeLocal = () => new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
 const somaDia = (d: string, n: number) => new Date(Date.parse(d + "T12:00:00Z") + n * 86400000).toISOString().slice(0, 10);
 function useDetalhe(id: string | null) {
-  return useQuery<Detalhe>({ queryKey: ["central-marketing", "card", id], queryFn: () => apiRequest(`/api/central-marketing/card/${id}`, { noCache: true }) as Promise<Detalhe>, enabled: Boolean(id), retry: false, staleTime: 60_000 });
+  return useQuery<Detalhe>({ queryKey: ["central-marketing", "card", id], queryFn: () => apiRequest(`/api/central-marketing/card/${id}`, { noCache: true }) as Promise<Detalhe>, enabled: Boolean(id), retry: tentarSeOcupado, retryDelay: esperaOcupado, staleTime: 60_000 });
 }
 function MidiaStory({ img, video, titulo, grande }: { img: string | null; video: string | null; titulo: string; grande?: boolean }) {
   if (video) return <video src={video} poster={img || undefined} className="h-full w-full object-cover" muted={!grande} controls={grande} playsInline loop={!grande} preload="metadata" />;
@@ -486,7 +516,7 @@ function StoriesView() {
   const dia = /^\d{4}-\d{2}-\d{2}$/.test(params.get("dia") || "") ? params.get("dia")! : hoje;
   const aberto = params.get("story");
   const ir = (p: Record<string, string>) => setParams(p, { replace: true });
-  const q = useQuery<StoriesDia>({ queryKey: ["central-marketing", "stories", dia], queryFn: () => apiRequest(`/api/central-marketing/stories?dia=${dia}`, { noCache: true }) as Promise<StoriesDia>, retry: false });
+  const q = useQuery<StoriesDia>({ queryKey: ["central-marketing", "stories", dia], queryFn: () => apiRequest(`/api/central-marketing/stories?dia=${dia}`, { noCache: true }) as Promise<StoriesDia>, retry: tentarSeOcupado, retryDelay: esperaOcupado });
   const det = useDetalhe(aberto);
   const todos = q.data?.stories || [];
   const caixinhas = todos.filter(ehCaixinha), outros = todos.filter((c) => !ehCaixinha(c));
@@ -512,19 +542,20 @@ function StoriesView() {
         <div className="flex flex-wrap items-center justify-between gap-2"><div><b className="text-base">Caixinhas do dia ({caixinhas.length})</b>
           <p className="text-xs text-slate-500">{caixinhas.filter((c) => c.state === "revisao").length} em revisão · {caixinhas.filter((c) => ["aprovado", "programado", "postado"].includes(c.state)).length} aprovadas. Abra uma para ver pergunta, resposta e o histórico, aprovar ou pedir correção.</p></div>
           <AprovarTodas ids={caixinhas.filter((c) => c.state === "revisao").map((c) => c.id)} /></div>
+        <p className="text-xs text-slate-500">{AVISO_FRASE}</p>
         <CaixinhaControle dia={dia} hoje={hoje} />
         <div className="flex flex-wrap gap-3">{caixinhas.map((c, i) => <StoryThumb key={c.id} c={c} n={outros.length + i + 1} onOpen={() => ir({ dia, story: c.id })} />)}</div>
       </section>}
     </>}
-    {aberto && <div className="fixed inset-0 z-50 overflow-y-auto bg-black/70 p-3 sm:p-6" onClick={fechar}>
-      <div className="mx-auto flex max-w-3xl flex-col gap-3 rounded-2xl bg-white p-3 sm:p-5" onClick={(e) => e.stopPropagation()}>
+    {aberto && <div className="fixed inset-0 z-50 overflow-y-auto overflow-x-hidden bg-black/70 p-3 sm:p-6" onClick={fechar}>
+      <div className="mx-auto flex w-full min-w-0 overflow-x-hidden break-words [overflow-wrap:anywhere] max-w-3xl flex-col gap-3 rounded-2xl bg-white p-3 sm:p-5" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between gap-2">
           <Button variant="outline" size="sm" disabled={idx <= 0} onClick={() => ir({ dia, story: lista[idx - 1].id })}>‹</Button>
           <span className="text-sm font-semibold">{idx >= 0 ? `Story ${idx + 1} de ${lista.length}` : "Story"}</span>
           <Button variant="outline" size="sm" disabled={idx < 0 || idx >= lista.length - 1} onClick={() => ir({ dia, story: lista[idx + 1].id })}>›</Button>
           <Button variant="ghost" size="sm" onClick={fechar}>Fechar</Button>
         </div>
-        {det.isLoading ? <Loading /> : !det.data ? <Erro e={det.error} /> : <div className="grid gap-4 md:grid-cols-[300px_1fr]">
+        {det.isLoading ? <Loading /> : !det.data ? <Erro e={det.error} /> : <div className="grid gap-4 md:grid-cols-[300px_minmax(0,1fr)]">
           <div className="flex flex-col gap-2">
             <div className="mx-auto aspect-[9/16] w-full max-w-[300px] overflow-hidden rounded-2xl bg-slate-100"><MidiaStory grande img={det.data.imagens[0] || null} video={det.data.videos?.[0] || null} titulo={det.data.title} /></div>
             {det.data.imagens.length > 1 && <div className="flex gap-1 overflow-x-auto">{det.data.imagens.slice(1).map((u) => <img key={u} src={u} alt="" className="h-20 rounded" />)}</div>}
@@ -555,10 +586,10 @@ function CardCal({ c }: { c: CardMkt }) {
 // Card ampliado do Calendário: prévia, ações (aprovar / corrigir / horário) e histórico de correções.
 function CardModal({ id, onClose, correcao }: { id: string; onClose: () => void; correcao?: string }) {
   const det = useDetalhe(id);
-  return <div className="fixed inset-0 z-50 overflow-y-auto bg-black/70 p-3 sm:p-6" onClick={onClose}>
-    <div className="mx-auto flex max-w-3xl flex-col gap-3 rounded-2xl bg-white p-3 sm:p-5" onClick={(e) => e.stopPropagation()}>
+  return <div className="fixed inset-0 z-50 overflow-y-auto overflow-x-hidden bg-black/70 p-3 sm:p-6" onClick={onClose}>
+    <div className="mx-auto flex w-full min-w-0 overflow-x-hidden break-words [overflow-wrap:anywhere] max-w-3xl flex-col gap-3 rounded-2xl bg-white p-3 sm:p-5" onClick={(e) => e.stopPropagation()}>
       <div className="flex justify-end"><Button variant="ghost" size="sm" onClick={onClose}>Fechar</Button></div>
-      {det.isLoading ? <Loading /> : !det.data ? <Erro e={det.error} /> : <div className="grid gap-4 md:grid-cols-[300px_1fr]">
+      {det.isLoading ? <Loading /> : !det.data ? <Erro e={det.error} /> : <div className="grid gap-4 md:grid-cols-[300px_minmax(0,1fr)]">
         {det.data.formato === "story" ? <div className="flex flex-col gap-2"><div className="mx-auto aspect-[9/16] w-full max-w-[300px] overflow-hidden rounded-2xl bg-slate-100"><MidiaStory grande img={det.data.imagens[0] || null} video={det.data.videos?.[0] || null} titulo={det.data.title} /></div>
           <p className="whitespace-pre-line text-[13px] leading-snug">{det.data.legenda || "(sem texto no card)"}</p></div> : <Telefone d={det.data} />}
         <AcoesCard key={det.data.id} d={det.data} onDone={onClose} correcao={correcao} />
@@ -589,7 +620,7 @@ function CalendarioView() {
     return d.toISOString().slice(0, 10); }, [offset, modo]);
   const n = modo === "dia" ? 1 : modo === "mes" ? 42 : 7;
   const mesAlvo = modo === "mes" ? new Date(Date.parse(de) + 10 * 86400000).toISOString().slice(0, 7) : "";
-  const q = useQuery<{ cards: CardMkt[] }>({ queryKey: ["central-marketing", "semana", de, n], queryFn: () => apiRequest(`/api/central-marketing/semana?de=${de}&dias=${n}`, { noCache: true }) as Promise<{ cards: CardMkt[] }>, retry: false });
+  const q = useQuery<{ cards: CardMkt[] }>({ queryKey: ["central-marketing", "semana", de, n], queryFn: () => apiRequest(`/api/central-marketing/semana?de=${de}&dias=${n}`, { noCache: true }) as Promise<{ cards: CardMkt[] }>, retry: tentarSeOcupado, retryDelay: esperaOcupado });
   const days = Array.from({ length: n }, (_, i) => new Date(Date.parse(de) + i * 86400000).toISOString().slice(0, 10));
   const cards = (q.data?.cards || []).filter((c) => !mesAlvo || (c.day || "").startsWith(mesAlvo));
   const previstos = cards.filter((c) => c.state !== "standby" && c.state !== "fechado");
@@ -637,46 +668,58 @@ function CalendarioView() {
 type CaixinhaDia = { dia: string; estado: "aguardando" | "aberta" | "encerrada"; frase: string; abertaEm: number | null; tema: string | null; texto: string; postadas: number; total: number;
   proxima: number | null; refazendo: boolean; esperandoAprovacao: Array<{ id: string; title: string }>; avisos: string[]; plano: Array<{ lote: number; hora: number; cards: Array<{ id: string; title: string; state: State }> }> };
 const hhmmBr = (ms: number) => new Date(ms - 3 * 3600_000).toISOString().slice(11, 16);
-function CaixinhaControle({ dia, hoje }: { dia: string; hoje: string }) {
+// Usado em Stories > Caixinhas do dia e no topo do Aprovar (chip Caixinhas): um só componente, mesma regra.
+const AVISO_FRASE = "A frase é definida no dia, depois de abrir a caixinha no Instagram; até lá as imagens usam a frase padrão (\"Faça sua melhor pergunta\"). Se quiser, defina a frase de um dia futuro com antecedência para as imagens já saírem com ela.";
+function CaixinhaControle({ dia, hoje, compacto }: { dia: string; hoje: string; compacto?: boolean }) {
   const qc = useQueryClient();
-  const q = useQuery<CaixinhaDia>({ queryKey: ["central-marketing", "caixinha", dia], queryFn: () => apiRequest(`/api/central-marketing/caixinha?dia=${dia}`, { noCache: true }) as Promise<CaixinhaDia>, retry: false, refetchInterval: dia === hoje ? 60_000 : false });
+  const q = useQuery<CaixinhaDia>({ queryKey: ["central-marketing", "caixinha", dia], queryFn: () => apiRequest(`/api/central-marketing/caixinha?dia=${dia}`, { noCache: true }) as Promise<CaixinhaDia>, retry: tentarSeOcupado, retryDelay: esperaOcupado, refetchInterval: dia === hoje ? 120_000 : false });
   const [frase, setFrase] = useState<string | null>(null);
   const m = useMutation({
-    mutationFn: (b: { acao: "frase" | "abrir" | "encerrar"; frase?: string }) => apiRequest(`/api/central-marketing/caixinha`, { method: "POST", body: JSON.stringify(b) }) as Promise<CaixinhaDia>,
+    mutationFn: (b: { acao: "frase" | "abrir" | "encerrar"; frase?: string }) => apiRequest(`/api/central-marketing/caixinha`, { method: "POST", body: JSON.stringify({ ...b, dia }) }) as Promise<CaixinhaDia>,
     onSuccess: (r) => { setFrase(null); qc.setQueryData(["central-marketing", "caixinha", dia], r); toast.success(r.texto); },
-    onError: (e: Error) => toast.error(e.message || "Não foi possível salvar"),
+    onError: (e: Error) => toast.error(msgErro(e) || "Não foi possível salvar"),
   });
   if (q.isLoading) return <Loading />;
   if (!q.data) return <Erro e={q.error} />;
-  const d = q.data, valor = frase ?? d.frase, ehHoje = dia === hoje;
+  const d = q.data, valor = frase ?? d.frase, ehHoje = dia === hoje, futuro = dia > hoje;
   const cor = d.estado === "aberta" ? "bg-emerald-50 text-emerald-800" : d.estado === "encerrada" ? "bg-slate-100 text-slate-600" : "bg-amber-50 text-amber-800";
-  return <div className="flex flex-col gap-2 rounded-lg border border-slate-200 p-3">
-    <p className={`rounded-md px-3 py-2 text-sm font-semibold ${cor}`}>{d.texto}{d.tema ? ` · tema: ${d.tema}` : ""}</p>
-    {ehHoje && d.estado !== "encerrada" && <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-      <label className="flex flex-1 flex-col gap-1 text-xs font-semibold text-slate-600">Frase da caixinha de hoje
+  const rotulo = `${WEEKDAY[new Date(dia + "T12:00:00Z").getUTCDay()]} ${ddmm(dia)}${ehHoje ? " · hoje" : ""}`;
+  return <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-slate-200 bg-white p-3 [overflow-wrap:anywhere]">
+    <p className={`rounded-md px-3 py-2 text-sm font-semibold ${cor}`}>{compacto && <span className="mr-1 font-bold text-slate-900">{rotulo} ·</span>}{d.estado === "aguardando" ? "Aguardando" : d.estado === "aberta" ? "Aberta" : "Encerrada"} — {d.texto}{d.tema ? ` · tema: ${d.tema}` : ""}</p>
+    {(ehHoje || futuro) && d.estado !== "encerrada" && <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+      <label className="flex min-w-0 flex-1 flex-col gap-1 text-xs font-semibold text-slate-600">{ehHoje ? "Frase da caixinha de hoje" : `Frase da caixinha de ${rotulo} (com antecedência)`}
         <input className="rounded-md border border-slate-300 px-3 py-2 text-sm font-normal text-slate-900" maxLength={80} placeholder="Ex.: Dúvidas de publicidade" value={valor} onChange={(e) => setFrase(e.target.value)} /></label>
-      {d.estado === "aguardando"
+      {ehHoje && d.estado === "aguardando"
         ? <Button size="sm" disabled={m.isPending || !valor.trim()} onClick={() => m.mutate({ acao: "abrir", frase: valor })}>Abri a caixinha</Button>
-        : <Button size="sm" variant="outline" disabled={m.isPending || !valor.trim() || valor.trim() === d.frase} onClick={() => m.mutate({ acao: "frase", frase: valor })}>Trocar a frase</Button>}
-      {d.estado === "aberta" && <Button size="sm" variant="outline" disabled={m.isPending} onClick={() => { if (window.confirm("Encerrar as caixinhas de hoje? As que ainda não saíram não serão publicadas.")) m.mutate({ acao: "encerrar" }); }}>Encerrar caixinhas de hoje</Button>}
+        : <Button size="sm" variant="outline" disabled={m.isPending || !valor.trim() || valor.trim() === d.frase} onClick={() => m.mutate({ acao: "frase", frase: valor })}>{futuro ? (d.frase ? "Trocar a frase" : "Definir a frase") : "Trocar a frase"}</Button>}
+      {ehHoje && d.estado === "aberta" && <Button size="sm" variant="outline" disabled={m.isPending} onClick={() => { if (window.confirm("Encerrar as caixinhas de hoje? As que ainda não saíram não serão publicadas.")) m.mutate({ acao: "encerrar" }); }}>Encerrar caixinhas de hoje</Button>}
     </div>}
-    {ehHoje && d.estado === "aguardando" && <p className="text-xs text-slate-500">Nenhuma caixinha sai antes de você abrir o story de caixinha e clicar em "Abri a caixinha". Se a frase for diferente de "Faça sua melhor pergunta", as imagens são refeitas com ela (e, se o tema for outro, as perguntas também).</p>}
-    {d.plano.length > 0 && <ul className="flex flex-col gap-1 text-xs text-slate-700">{d.plano.map((l) => <li key={l.lote}><b>Lote {l.lote} · {hhmmBr(l.hora)}</b> — {l.cards.map((c) => `${c.title}${c.state === "postado" ? " ✓" : ""}`).join(" · ")}</li>)}</ul>}
-    {d.esperandoAprovacao.length > 0 && <p className="text-xs text-amber-700">{d.esperandoAprovacao.length} esperando aprovação (ficam de fora até você aprovar): {d.esperandoAprovacao.map((c) => c.title).join(" · ")}</p>}
+    {!compacto && ehHoje && d.estado === "aguardando" && <p className="text-xs text-slate-500">Nenhuma caixinha sai antes de você abrir o story de caixinha e clicar em "Abri a caixinha". Se a frase for diferente de "Faça sua melhor pergunta", as imagens são refeitas com ela (e, se o tema for outro, as perguntas também).</p>}
+    {!compacto && d.plano.length > 0 && <ul className="flex flex-col gap-1 text-xs text-slate-700">{d.plano.map((l) => <li key={l.lote}><b>Lote {l.lote} · {hhmmBr(l.hora)}</b> — {l.cards.map((c) => `${c.title}${c.state === "postado" ? " ✓" : ""}`).join(" · ")}</li>)}</ul>}
+    {!compacto && d.esperandoAprovacao.length > 0 && <p className="text-xs text-amber-700">{d.esperandoAprovacao.length} esperando aprovação (ficam de fora até você aprovar): {d.esperandoAprovacao.map((c) => c.title).join(" · ")}</p>}
     {d.avisos.map((a) => <p key={a} className="text-xs text-slate-500">{a}</p>)}
   </div>;
+}
+function FrasesCaixinhas({ dias, hoje }: { dias: string[]; hoje: string }) {
+  const vis = dias.filter((d) => d >= hoje).slice(0, 7);
+  if (!vis.length) return null;
+  return <section className="flex flex-col gap-2 rounded-xl border border-violet-300 bg-violet-50/50 p-3">
+    <b className="text-sm">Frase da caixinha por dia</b>
+    <p className="text-xs text-slate-600">{AVISO_FRASE}</p>
+    {vis.map((d) => <CaixinhaControle key={d} dia={d} hoje={hoje} compacto />)}
+  </section>;
 }
 
 type Rodada = { id: string; nome: string; estado: "pedido" | "andamento" | "pronta" | "erro"; criado: number; resumo: string; url: string };
 const RODADA: Record<Rodada["estado"], [string, string]> = { pedido: ["Aguardando o Mac", "text-slate-600"], andamento: ["Em andamento", "text-amber-700"], pronta: ["Pronto para revisar", "text-emerald-700"], erro: ["Deu erro", "text-red-700"] };
 function AtualizarBtn() {
   const qc = useQueryClient();
-  const q = useQuery<{ rodada: Rodada | null }>({ queryKey: ["central-marketing", "rodada"], queryFn: () => apiRequest(`/api/central-marketing/rodada`, { noCache: true }) as Promise<{ rodada: Rodada | null }>, retry: false,
+  const q = useQuery<{ rodada: Rodada | null }>({ queryKey: ["central-marketing", "rodada"], queryFn: () => apiRequest(`/api/central-marketing/rodada`, { noCache: true }) as Promise<{ rodada: Rodada | null }>, retry: tentarSeOcupado, retryDelay: esperaOcupado,
     refetchInterval: (query) => { const e = (query.state.data as any)?.rodada?.estado; return e === "pedido" || e === "andamento" ? 30_000 : false; } });
   const m = useMutation({
     mutationFn: () => apiRequest(`/api/central-marketing/rodada`, { method: "POST" }) as Promise<{ horarios: Array<{ titulo: string; dia: string; hora: number }>; nova: boolean }>,
     onSuccess: (r) => { toast.success(`${r.horarios.length ? `${r.horarios.length} aprovado(s) com horário definido. ` : ""}${r.nova ? "Rodada pedida." : "Já há uma rodada em curso."}`); qc.invalidateQueries({ queryKey: ["central-marketing"] }); },
-    onError: (e: Error) => toast.error(e.message || "Não foi possível atualizar"),
+    onError: (e: Error) => toast.error(msgErro(e) || "Não foi possível atualizar"),
   });
   const r = q.data?.rodada;
   return <div className="flex items-center gap-3">
@@ -718,7 +761,7 @@ const PASSOS_PRODUZIR: Array<[string, string, string, string]> = [
   ["1", "Pauta", "Automático", "O redator editorial e o Radar criam o card do post no ClickUp com tema, roteiro ou slides e legenda."],
   ["2", "Roteiro e gravação", "Você", "Reels: você grava às terças o roteiro que está no card. Carrossel e estático não precisam de gravação."],
   ["3", "Edição e arte", "Automático", "O squad de edição monta o vídeo; as artes saem do gerador com fotos livres do Banco de fotos."],
-  ["4", "Revisão", "Você", "O card chega em Operar → Aprovar. Você aprova, pede correção ou usa \"Sugerir correção\"."],
+  ["4", "Revisão", "Você", "O card chega em Operar → Aprovar. Você aprova, pede correção ou usa \"Revisão geral (IA)\"."],
   ["5", "Publicação", "Automático", "Aprovado sai no horário do card pelo publicador próprio. Se faltar post, o coringa cobre."],
 ];
 function ComoFuncionaProduzir() {
@@ -740,7 +783,7 @@ function ComoFuncionaProduzir() {
 }
 
 function useMetricas() {
-  return useQuery<Metricas>({ queryKey: ["central-marketing", "metricas"], queryFn: () => apiRequest("/api/central-marketing/metricas", { noCache: true }) as Promise<Metricas>, staleTime: 600_000, retry: false });
+  return useQuery<Metricas>({ queryKey: ["central-marketing", "metricas"], queryFn: () => apiRequest("/api/central-marketing/metricas", { noCache: true }) as Promise<Metricas>, staleTime: 600_000, retry: tentarSeOcupado, retryDelay: esperaOcupado });
 }
 
 function Kpi({ label, value, hint }: { label: string; value: string; hint?: string }) {
@@ -830,9 +873,9 @@ const ETAPAS_V: Array<[string, string]> = [["pauta", "Pauta"], ["roteiro", "Rote
 const MOVER = ["pauta", "roteiro", "gravado", "edicao", "revisor-interno", "pronto-kaue"];
 function ProducaoView() {
   const qc = useQueryClient();
-  const q = useQuery<{ cards: Array<CardMkt & { etapa: string }>; reelsSemana: number; metaSemana: number }>({ queryKey: ["central-marketing", "producao"], queryFn: () => apiRequest("/api/central-marketing/producao", { noCache: true }) as Promise<any>, retry: false });
+  const q = useQuery<{ cards: Array<CardMkt & { etapa: string }>; reelsSemana: number; metaSemana: number }>({ queryKey: ["central-marketing", "producao"], queryFn: () => apiRequest("/api/central-marketing/producao", { noCache: true }) as Promise<any>, retry: tentarSeOcupado, retryDelay: esperaOcupado });
   const mover = useMutation({ mutationFn: ({ id, etapa }: { id: string; etapa: string }) => apiRequest(`/api/central-marketing/etapa/${id}`, { method: "POST", body: JSON.stringify({ etapa }) }),
-    onSuccess: () => { toast.success("Etapa atualizada no ClickUp"); qc.invalidateQueries({ queryKey: ["central-marketing", "producao"] }); }, onError: (e: Error) => toast.error(e.message) });
+    onSuccess: () => { toast.success("Etapa atualizada no ClickUp"); qc.invalidateQueries({ queryKey: ["central-marketing", "producao"] }); }, onError: (e: Error) => toast.error(msgErro(e)) });
   if (q.isLoading) return <Loading />;
   if (q.isError || !q.data) return <Erro e={q.error} />;
   const { cards, reelsSemana, metaSemana } = q.data;
@@ -856,7 +899,7 @@ function ProducaoView() {
 type AcaoProblema = { problema: string; onde: "card" | "publicador"; acao: string; correcao: string | null };
 type Plano = { cardId: string; titulo: string; tipo: string; midias: Array<{ url: string; ok: boolean; motivo?: string }>; problemas: string[]; acoes?: AcaoProblema[]; day?: string; hour?: string; formato?: CardMkt["formato"] };
 function PublicacaoView() {
-  const q = useQuery<{ modo: string; limite: { usado: number; total: number } | null; planos: Plano[] }>({ queryKey: ["central-marketing", "publicador"], queryFn: () => apiRequest("/api/central-marketing/publicador", { noCache: true }) as Promise<any>, retry: false });
+  const q = useQuery<{ modo: string; limite: { usado: number; total: number } | null; planos: Plano[]; total?: number }>({ queryKey: ["central-marketing", "publicador"], queryFn: () => apiRequest("/api/central-marketing/publicador", { noCache: true }) as Promise<any>, retry: tentarSeOcupado, retryDelay: esperaOcupado });
   const [abrir, setAbrir] = useState<{ id: string; correcao?: string } | null>(null);
   if (q.isLoading) return <Loading />;
   if (q.isError || !q.data) return <Erro e={q.error} />;
@@ -865,13 +908,13 @@ function PublicacaoView() {
   return <div className="flex flex-col gap-4">
     {abrir && <CardModal id={abrir.id} correcao={abrir.correcao} onClose={() => setAbrir(null)} />}
     <div className={`rounded-xl border-2 p-4 ${real ? "border-emerald-600 bg-emerald-50" : "border-slate-400 bg-slate-50"}`}>
-      <p className="flex flex-wrap items-center gap-2 text-lg font-extrabold"><span className={`rounded-md px-2 py-0.5 text-sm text-white ${real ? "bg-emerald-600" : "bg-slate-600"}`}>{real ? "REAL" : "SIMULAÇÃO"}</span>
+      <p className="flex flex-wrap items-center gap-2 text-lg font-extrabold"><span className={`rounded-md px-2 py-0.5 text-sm text-white ${real ? "bg-emerald-600" : "bg-slate-600"}`}>{real ? "REAL" : "PARADO"}</span>
         {real ? "O publicador próprio está publicando no Instagram." : "Nada é publicado por esta tela."}</p>
       <p className="mt-1 text-sm text-slate-700">{real ? "Cada card aprovado sai no horário marcado, com os anexos do card. Um problema aqui impede o post de sair: corrija antes do horário."
-        : "Em simulação o publicador só confere os cards e diz o que faria, sem publicar. Os problemas marcados como \"corrigir no card\" são reais: o card sairia com defeito."}</p>
+        : "O publicador não está publicando agora. Os problemas marcados como \"corrigir no card\" continuam reais."}</p>
     </div>
-    <div className="grid gap-3 sm:grid-cols-3"><Kpi label="Modo do publicador" value={real ? "Real (publicando)" : "Simulação"} />
-      <Kpi label="Limite da Meta (24h)" value={limite ? `${limite.usado} / ${limite.total}` : "—"} /><Kpi label="Prontos para sair" value={`${planos.length - comProblema.length} / ${planos.length}`} hint={comProblema.length ? `${comProblema.length} pedindo correção` : "hoje e amanhã"} /></div>
+    <div className="grid gap-3 sm:grid-cols-3"><Kpi label="Modo do publicador" value={real ? "Real (publicando)" : "Parado"} />
+      <Kpi label="Limite da Meta (24h)" value={limite ? `${limite.usado} / ${limite.total}` : "—"} /><Kpi label="Prontos para sair" value={`${planos.length - comProblema.length} / ${planos.length}`} hint={`${comProblema.length ? `${comProblema.length} pedindo correção · ` : ""}${(q.data.total || 0) > planos.length ? `conferidos os ${planos.length} próximos de ${q.data.total}` : "hoje e amanhã"}`} /></div>
     <Card><CardHeader className="pb-2"><CardTitle className="text-base">Próximas publicações</CardTitle></CardHeader><CardContent>
       {planos.length ? planos.map((p) => <div key={p.cardId} className="flex gap-3 border-t border-slate-100 py-3 first:border-t-0">
         <Miniatura c={{ id: p.cardId, thumb: null, formato: p.formato || "estatico" }} className="h-16 w-12" />
@@ -892,7 +935,7 @@ function PublicacaoView() {
 }
 
 function CoringasView() {
-  const q = useQuery<{ ligado: boolean; coringas: CardMkt[]; trocas: Array<{ alvo: CardMkt; coringa: CardMkt | null; minutos: number }> }>({ queryKey: ["central-marketing", "coringas"], queryFn: () => apiRequest("/api/central-marketing/coringas", { noCache: true }) as Promise<any>, retry: false });
+  const q = useQuery<{ ligado: boolean; coringas: CardMkt[]; trocas: Array<{ alvo: CardMkt; coringa: CardMkt | null; minutos: number }> }>({ queryKey: ["central-marketing", "coringas"], queryFn: () => apiRequest("/api/central-marketing/coringas", { noCache: true }) as Promise<any>, retry: tentarSeOcupado, retryDelay: esperaOcupado });
   if (q.isLoading) return <Loading />;
   if (q.isError || !q.data) return <Erro e={q.error} />;
   const { ligado, coringas, trocas } = q.data;
@@ -915,7 +958,7 @@ const CAT_FOTO: Record<string, string> = { KAUE: "Kaue", EQUIPE: "Equipe", ESCRI
 function MidiaView() {
   const [cat, setCat] = useState("");
   const [so, setSo] = useState<"" | "livres" | "quarentena">("");
-  const q = useQuery<{ banco: BancoFotos | null }>({ queryKey: ["central-marketing", "fotos"], queryFn: () => apiRequest("/api/central-marketing/fotos", { noCache: true }) as Promise<any>, retry: false, staleTime: 5 * 60_000 });
+  const q = useQuery<{ banco: BancoFotos | null }>({ queryKey: ["central-marketing", "fotos"], queryFn: () => apiRequest("/api/central-marketing/fotos", { noCache: true }) as Promise<any>, retry: tentarSeOcupado, retryDelay: esperaOcupado, staleTime: 5 * 60_000 });
   if (q.isLoading) return <Loading />;
   if (q.isError || !q.data) return <Erro e={q.error} />;
   const b = q.data.banco;
@@ -942,9 +985,9 @@ type RadarItem = { id: string; titulo: string; tipo: string; fato: string; fonte
 function RadarView() {
   const qc = useQueryClient();
   const [ver, setVer] = useState("aberto");
-  const q = useQuery<{ itens: RadarItem[] }>({ queryKey: ["central-marketing", "radar"], queryFn: () => apiRequest("/api/central-marketing/radar", { noCache: true }) as Promise<any>, retry: false });
+  const q = useQuery<{ itens: RadarItem[] }>({ queryKey: ["central-marketing", "radar"], queryFn: () => apiRequest("/api/central-marketing/radar", { noCache: true }) as Promise<any>, retry: tentarSeOcupado, retryDelay: esperaOcupado });
   const decidir = useMutation({ mutationFn: ({ id, decisao }: { id: string; decisao: string }) => apiRequest(`/api/central-marketing/radar/${id}`, { method: "POST", body: JSON.stringify({ decisao }) }),
-    onSuccess: (_d, v) => { toast.success(v.decisao === "pauta" ? "Virou pauta" : v.decisao === "guardado" ? "Guardado" : "Descartado"); qc.invalidateQueries({ queryKey: ["central-marketing", "radar"] }); }, onError: (e: Error) => toast.error(e.message) });
+    onSuccess: (_d, v) => { toast.success(v.decisao === "pauta" ? "Virou pauta" : v.decisao === "guardado" ? "Guardado" : "Descartado"); qc.invalidateQueries({ queryKey: ["central-marketing", "radar"] }); }, onError: (e: Error) => toast.error(msgErro(e)) });
   if (q.isLoading) return <Loading />;
   if (q.isError || !q.data) return <Erro e={q.error} />;
   const itens = q.data.itens.filter((i) => i.status === ver);
@@ -964,10 +1007,10 @@ function RadarView() {
 }
 
 function AutomacoesView() {
-  const q = useQuery<{ ligado: boolean }>({ queryKey: ["central-marketing", "coringas"], queryFn: () => apiRequest("/api/central-marketing/coringas", { noCache: true }) as Promise<any>, retry: false });
-  const p = useQuery<{ modo: string }>({ queryKey: ["central-marketing", "publicador"], queryFn: () => apiRequest("/api/central-marketing/publicador", { noCache: true }) as Promise<any>, retry: false });
+  const q = useQuery<{ ligado: boolean }>({ queryKey: ["central-marketing", "coringas"], queryFn: () => apiRequest("/api/central-marketing/coringas", { noCache: true }) as Promise<any>, retry: tentarSeOcupado, retryDelay: esperaOcupado });
+  const p = useQuery<{ modo: string }>({ queryKey: ["central-marketing", "publicador"], queryFn: () => apiRequest("/api/central-marketing/publicador", { noCache: true }) as Promise<any>, retry: tentarSeOcupado, retryDelay: esperaOcupado });
   const linhas: Array<[string, string, string]> = [
-    ["Publicador próprio", p.data?.modo === "real" ? "Publicando" : "Simulação", "Publica no Instagram os cards aprovados, no horário do card."],
+    ["Publicador próprio", p.isLoading ? "…" : p.data?.modo === "real" ? "Publicando" : "Parado", "Publica no Instagram os cards aprovados, no horário do card."],
     ["Troca pelo coringa", q.data?.ligado ? "Ligada" : "Desligada", "A 30 min do horário, card não aprovado é trocado por um coringa pré-aprovado, e você é avisado."],
     ["Resumo do dia com IA (08h)", "Ligado", "A rotina central-resumo-diario escreve o resumo às 08h na lista Central — Sistema; o Hoje mostra esse texto (sem ele, usa os números)."],
     ["Radar (segunda)", "Ligado", "A rotina de segunda grava as oportunidades do Vigia na lista Central — Sistema; o Radar mostra e você decide."],
