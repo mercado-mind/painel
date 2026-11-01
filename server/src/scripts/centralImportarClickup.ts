@@ -58,7 +58,7 @@ export async function importar(db: any, dir: string, aplicar: boolean, log = con
 
   for (const t of posts) {
     const arq = path.join(dir, "comentarios", `${t.id}.json`);
-    const cs: any[] = t.comments || (fs.existsSync(arq) ? (JSON.parse(fs.readFileSync(arq, "utf8")).comments || []) : []);
+    const cs: any[] = t.comments || t.comentarios || (fs.existsSync(arq) ? (JSON.parse(fs.readFileSync(arq, "utf8")).comments || []) : []);
     r.comentarios += cs.length;
     if (!aplicar || !cs.length) continue;
     chk(await db.from("central_comentarios").upsert(cs.map((c) => ({ post_id: idPorClickup.get(String(t.id)), clickup_comment_id: String(c.id), autor: String(c.user?.username || c.user?.email || ""),
