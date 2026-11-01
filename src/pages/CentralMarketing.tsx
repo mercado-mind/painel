@@ -9,7 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 
 type State = "revisao" | "standby" | "aprovado" | "programado" | "postado" | "fechado";
-type CardMkt = { id: string; name: string; title: string; status: string; state: State; due: number | null; day: string | null; hour: string | null; formato: "reel" | "story" | "carrossel" | "estatico"; url: string; thumb: string | null; corrigido: boolean; video?: string | null; tipoStory?: string | null; updated?: number; temVideo?: boolean; gravar?: "gravar" | "confirmar" | null; vouGravar?: boolean };
+type CardMkt = { tags?: string[]; id: string; name: string; title: string; status: string; state: State; due: number | null; day: string | null; hour: string | null; formato: "reel" | "story" | "carrossel" | "estatico"; url: string; thumb: string | null; corrigido: boolean; video?: string | null; tipoStory?: string | null; updated?: number; temVideo?: boolean; gravar?: "gravar" | "confirmar" | null; vouGravar?: boolean };
 type Ig = { feed: number; reels: number; stories: number; limite: { usado: number; total: number } | null; erro: string | null };
 type Alerta = { nivel: "critico" | "atencao"; texto: string; detalhe: string; cardId?: string; url?: string };
 type Hoje = { dia: string; metas: { feed: number; reels: number; stories: number }; cards: CardMkt[]; aguardando: CardMkt[]; instagram: Ig; alertas: Alerta[]; resumo: string[];
@@ -97,7 +97,7 @@ function AprovarBtn({ id }: { id: string }) {
   return <Button size="sm" disabled={m.isPending} onClick={() => m.mutate(id)}>{m.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Aprovar"}</Button>;
 }
 
-function Row({ c }: { c: CardMkt }) {
+function Row({ c, semAcao }: { c: CardMkt; semAcao?: boolean }) {
   return <div className="grid grid-cols-[48px_44px_1fr_auto] items-center gap-3 border-t border-slate-100 py-3 first:border-t-0">
     <span className="font-semibold text-slate-500">{c.hour || "—"}</span>
     <Miniatura c={c} />
@@ -105,7 +105,7 @@ function Row({ c }: { c: CardMkt }) {
       <a href={c.url} target="_blank" rel="noreferrer" className="font-medium text-slate-900 hover:text-blue-700">{c.title}</a>
       <p className="text-xs text-slate-500">{FORMATO[c.formato]}{c.corrigido ? " · corrigido" : ""}</p>
     </div>
-    <div className="flex items-center gap-2"><Pill state={c.state} />{c.gravar ? <VouGravarBtn id={c.id} feito={c.vouGravar} /> : c.state === "revisao" && <AprovarBtn id={c.id} />}</div>
+    <div className="flex items-center gap-2"><Pill state={c.state} />{semAcao ? null : c.gravar ? <VouGravarBtn id={c.id} feito={c.vouGravar} /> : c.state === "revisao" && <AprovarBtn id={c.id} />}</div>
   </div>;
 }
 
@@ -983,12 +983,14 @@ function PublicacaoView() {
 
 function CoringasView() {
   const qc = useQueryClient();
-  const q = useQuery<{ ligado: boolean; aviso: boolean; antecedencia: number; coringas: CardMkt[]; trocas: Array<{ alvo: CardMkt; coringa: CardMkt | null; minutos: number }> }>({ queryKey: ["central-marketing", "coringas"], queryFn: () => apiRequest("/api/central-marketing/coringas", { noCache: true }) as Promise<any>, retry: tentarSeOcupado, retryDelay: esperaOcupado });
+  const q = useQuery<{ ligado: boolean; aviso: boolean; antecedencia: number; coringas: CardMkt[]; aprovados: number; trocas: Array<{ alvo: CardMkt; coringa: CardMkt | null; minutos: number }> }>({ queryKey: ["central-marketing", "coringas"], queryFn: () => apiRequest("/api/central-marketing/coringas", { noCache: true }) as Promise<any>, retry: tentarSeOcupado, retryDelay: esperaOcupado });
+  const aprovar = useMutation({ mutationFn: (id: string) => apiRequest(`/api/central-marketing/coringas/${id}/aprovar`, { method: "POST" }),
+    onSuccess: () => { toast.success("Coringa aprovado"); qc.invalidateQueries({ queryKey: ["central-marketing", "coringas"] }); }, onError: (e: Error) => toast.error(msgErro(e)) });
   const salvar = useMutation({ mutationFn: (b: { troca?: boolean; aviso?: boolean }) => apiRequest("/api/central-marketing/coringas/config", { method: "POST", body: JSON.stringify(b) }),
     onSuccess: () => { toast.success("Configuração salva"); qc.invalidateQueries({ queryKey: ["central-marketing", "coringas"] }); }, onError: (e: Error) => toast.error(msgErro(e)) });
   if (q.isLoading) return <Loading />;
   if (q.isError || !q.data) return <Erro e={q.error} />;
-  const { ligado, aviso, antecedencia, coringas, trocas } = q.data;
+  const { ligado, aviso, antecedencia, coringas, aprovados, trocas } = q.data;
   const Chave = ({ titulo, on, texto, campo }: { titulo: string; on: boolean; texto: string; campo: "troca" | "aviso" }) => <div className="flex items-start justify-between gap-3 rounded-lg border border-slate-200 bg-white p-3">
     <div><b className="text-sm">{titulo}</b><p className="text-xs text-slate-500">{texto}</p></div>
     <Button size="sm" variant={on ? "default" : "outline"} disabled={salvar.isPending} aria-pressed={on} onClick={() => { if (campo === "troca" && !on && !window.confirm("Ligar a troca automática? Sem aprovação até o horário, um coringa será publicado sozinho.")) return; salvar.mutate({ [campo]: !on }); }}>{on ? "Ligado" : "Desligado"}</Button></div>;
@@ -997,10 +999,10 @@ function CoringasView() {
       <Chave campo="aviso" titulo="Aviso no celular" on={aviso} texto={`Faltando ${antecedencia} h para um horário sem post aprovado, avisa e mostra qual coringa entraria.`} />
       <Chave campo="troca" titulo="Troca automática" on={ligado} texto="Chegou o horário e ninguém aprovou: o coringa entra, é marcado como usado e não repete. O card não aprovado vai para stand-by." />
     </div>
-    <p className={`rounded-lg p-3 text-sm font-semibold ${coringas.length < 5 ? "bg-amber-50 text-amber-800" : "bg-emerald-50 text-emerald-800"}`}>Restam {coringas.length} coringa{coringas.length === 1 ? "" : "s"} no banco{coringas.length < 5 ? " (mínimo recomendado: 5)" : ""}.</p>
+    <p className={`rounded-lg p-3 text-sm font-semibold ${aprovados < 5 ? "bg-amber-50 text-amber-800" : "bg-emerald-50 text-emerald-800"}`}>{aprovados} de {coringas.length} coringa{coringas.length === 1 ? "" : "s"} aprovado{aprovados === 1 ? "" : "s"}{aprovados < 5 ? " (mínimo recomendado: 5)" : ""}. Só coringa aprovado pode entrar na grade.</p>
     {trocas.map((t) => <p key={t.alvo.id} className="rounded-lg bg-amber-50 p-3 text-sm">"{t.alvo.title}" sai em {t.minutos} min sem aprovação. {t.coringa ? <>Coringa: <b>{t.coringa.title}</b>{ligado ? "" : " (troca desligada; só aviso)"}</> : "Sem coringa disponível."}</p>)}
-    <Card><CardHeader className="pb-2"><CardTitle className="text-base">Banco de coringas</CardTitle><p className="text-sm text-slate-500">Cards com a etiqueta "coringa": perenes, com mídia e legenda prontas. Nunca saem sozinhos enquanto têm essa etiqueta.</p></CardHeader><CardContent>
-      {coringas.length ? coringas.map((c) => <Row key={c.id} c={c} />) : <p className="text-sm text-slate-500">Nenhum coringa ainda. Para criar, peça ao redator um post perene e coloque a etiqueta "coringa" no card.</p>}
+    <Card><CardHeader className="pb-2"><CardTitle className="text-base">Banco de coringas</CardTitle><p className="text-sm text-slate-500">Cards com a etiqueta "coringa": perenes, com mídia e legenda prontas. Só entram na grade depois de "Aprovar coringa".</p></CardHeader><CardContent>
+      {coringas.length ? coringas.map((c) => <div key={c.id} className="flex items-center gap-3"><div className="min-w-0 flex-1"><Row c={c} semAcao /></div>{c.tags?.includes("coringa-aprovado") ? <span className="shrink-0 text-xs font-semibold text-emerald-700">Aprovado</span> : <Button size="sm" className="shrink-0" disabled={aprovar.isPending} onClick={() => aprovar.mutate(c.id)}>Aprovar coringa</Button>}</div>) : <p className="text-sm text-slate-500">Nenhum coringa ainda. Para criar, peça ao redator um post perene e coloque a etiqueta "coringa" no card.</p>}
     </CardContent></Card>
   </div>;
 }
