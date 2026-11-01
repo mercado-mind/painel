@@ -414,8 +414,8 @@ function quandoSai(i: ItemFila) {
   if (i.minutos === null) return "sem data";
   const m = i.minutos;
   if (m < 0) return m > -60 ? `atrasado ${-m} min` : m > -1440 ? `atrasado ${Math.round(-m / 60)}h` : `atrasado ${Math.round(-m / 1440)}d`;
-  if (m < 60) return `sai em ${m} min`;
-  if (m < 12 * 60) return `sai em ${Math.round(m / 60)}h`;
+  if (m < 60) return `sai em até ${m} min`;
+  if (m < 12 * 60) return `sai em até ${Math.round(m / 60)}h`;
   const hoje = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
   const amanha = new Date(Date.now() + 21 * 3600_000).toISOString().slice(0, 10);
   return i.day === hoje ? `hoje ${i.hour || ""}` : i.day === amanha ? `amanhã ${i.hour || ""}` : `${i.day ? `${WEEKDAY[new Date(i.day + "T12:00:00Z").getUTCDay()]} ${ddmm(i.day)}` : ""} ${i.hour || ""}`;
