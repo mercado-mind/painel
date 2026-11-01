@@ -2,7 +2,7 @@
 // e o que já saiu no Instagram, e monta a fila do dia, a semana e os alertas.
 // Fase 1 sem tabelas novas: o ClickUp é a fonte e as metas ficam no código.
 
-import { criarLimitador } from "./clickupLimiter";
+import { criarLimitador, portaoClickup } from "./clickupLimiter";
 
 const DAY = 86_400_000;
 const TZ_OFFSET = -3 * 3600_000; // America/Sao_Paulo (sem horário de verão)
@@ -74,7 +74,7 @@ export function toCard(t: any): Card {
 
 // Todas as chamadas da Central passam pelo limitador (≤ 80/min, fila, 429 com espera, leituras iguais deduplicadas).
 const limitador = criarLimitador((path, init) => fetch(`https://api.clickup.com/api/v2${path}`, { ...init, headers: { Authorization: clickupKey(), "Content-Type": "application/json", ...(init.headers || {}) }, signal: AbortSignal.timeout(15000) }),
-  { porMinuto: Number(process.env.CENTRAL_CLICKUP_POR_MINUTO || 80) });
+  { portao: portaoClickup });
 async function clickup(path: string, init: RequestInit = {}) {
   if (!clickupKey()) throw new Error("ClickUp não configurado no servidor.");
   return limitador.pedir(path, init);

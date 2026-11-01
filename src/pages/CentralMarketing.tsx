@@ -481,8 +481,16 @@ type StoriesDia = { dia: string; meta: number; stories: CardMkt[]; previstos: nu
 const ehCaixinha = (c: CardMkt) => c.tipoStory === "Caixinha";
 function AprovarTodas({ ids }: { ids: string[] }) {
   const qc = useQueryClient();
-  const m = useMutation({ mutationFn: async () => { for (const id of ids) await apiRequest(`/api/central-marketing/aprovar/${id}`, { method: "POST" }); },
-    onSuccess: () => { toast.success(`${ids.length} caixinha(s) aprovada(s)`); qc.invalidateQueries({ queryKey: ["central-marketing"] }); },
+  // Rota de aprovação em lote do servidor (até 30 por chamada; acima disso vai em partes).
+  const m = useMutation({ mutationFn: async () => {
+      const r = { ok: [] as string[], falhas: [] as Array<{ id: string; erro: string }> };
+      for (let i = 0; i < ids.length; i += 30) {
+        const p = await apiRequest("/api/central-marketing/aprovar-lote", { method: "POST", body: JSON.stringify({ ids: ids.slice(i, i + 30) }) }) as { ok: string[]; falhas: Array<{ id: string; erro: string }> };
+        r.ok.push(...p.ok); r.falhas.push(...p.falhas);
+      }
+      return r;
+    },
+    onSuccess: (r) => { r.falhas.length ? toast.error(`${r.ok.length} caixinha(s) aprovada(s), ${r.falhas.length} falharam`) : toast.success(`${r.ok.length} caixinha(s) aprovada(s)`); qc.invalidateQueries({ queryKey: ["central-marketing"] }); },
     onError: (e: Error) => { toast.error(msgErro(e) || "Não foi possível aprovar todas"); qc.invalidateQueries({ queryKey: ["central-marketing"] }); } });
   if (!ids.length) return null;
   return <Button size="sm" disabled={m.isPending} onClick={() => { if (window.confirm(`Aprovar as ${ids.length} caixinhas em revisão deste dia?`)) m.mutate(); }}>{m.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : `Aprovar as ${ids.length} em revisão`}</Button>;
@@ -739,7 +747,7 @@ export default function CentralMarketing() {
   const { view = "hoje" } = useParams();
   const sub = { hoje: "O que falta para fechar o dia", stories: "A sequência de stories do dia, antes de sair", aprovar: "Fila de trabalho: o que vence primeiro no topo", calendario: "Bata o olho: a semana está toda aprovada?", alertas: "O que precisa de ação agora",
     producao: "Reels da pauta ao publicado", publicacao: "O que o publicador próprio vai mandar para o Instagram", coringas: "Posts perenes pré-aprovados para cobrir buraco na grade",
-    midia: "Fotos do Drive por categoria: livres, em quarentena e onde cada uma foi usada", radar: "Mercado, concorrentes e mudanças de plataforma", automacoes: "O que roda sozinho e em que modo", formatos: "Como cada formato performou nos últimos 28 dias", caixinhas: "Agenda das caixinhas da semana",
+    midia: "Fotos do Drive por categoria: livres, em quarentena e onde cada uma foi usada", radar: "Mercado, concorrentes e mudanças de plataforma", automacoes: "O que roda sozinho e em que modo", formatos: "Como cada formato performou nos últimos 28 dias", caixinhas: "Frase e estado da caixinha nos próximos 7 dias",
     metricas: "Instagram nos últimos 28 dias", pago: "Posts que merecem verba (você decide)", rotinas: "A semana padrão e as metas" } as Record<string, string>;
   return <div className="flex flex-col gap-4 p-4 md:p-6">
     <div className="flex flex-wrap items-start justify-between gap-3"><div><h1 className="text-2xl font-bold text-slate-900">Central de Marketing · @kaue.fontana</h1><p className="text-sm text-slate-500">{sub[view] || ""}</p></div><AtualizarBtn /></div>
@@ -777,7 +785,7 @@ function ComoFuncionaProduzir() {
         <p><b className="text-slate-900">Produção de vídeo</b> · onde cada reel está (pauta → publicado). Botão "Avançar" muda a etapa no ClickUp.</p>
         <p><b className="text-slate-900">Coringas</b> · posts perenes já aprovados que entram se um card não for aprovado a tempo.</p>
         <p><b className="text-slate-900">Banco de fotos</b> · fotos livres e em quarentena (3 posts) para as artes.</p>
-        <p><b className="text-slate-900">Caixinhas</b> · a agenda das caixinhas de pergunta da semana.</p>
+        <p><b className="text-slate-900">Caixinhas</b> · a frase e o estado da caixinha de cada dia (a mesma do Stories e do Aprovar).</p>
       </div>
     </CardContent></Card>;
 }
@@ -1020,12 +1028,13 @@ function AutomacoesView() {
     <tbody>{linhas.map(([n, e, t]) => <tr key={n} className="border-b border-slate-100 align-top"><td className="py-2 font-semibold">{n}</td><td className="whitespace-nowrap pr-3">{e}</td><td className="text-slate-600">{t}</td></tr>)}</tbody></table></CardContent></Card>;
 }
 
-const CAIXINHAS: Array<[number, string, string]> = [[1, "Segunda", "Caixinha aberta; o Kaue responde ao vivo"], [5, "Sexta", "Caixinha de dúvidas de publicidade"], [6, "Sábado", "Repost das melhores respostas com fundo novo"], [0, "Domingo", "Caixinha automática"]];
+// Produzir > Caixinhas: mesmo bloco de frase/estado por dia do Stories e do Aprovar (sem agenda fixa no código).
 function CaixinhasView() {
   const q = useHoje();
-  const hoje = new Date(Date.now() - 3 * 3600_000).getUTCDay();
+  const hoje = hojeLocal();
+  const dias = Array.from({ length: 7 }, (_, i) => new Date(Date.parse(`${hoje}T12:00:00Z`) + i * 86_400_000).toISOString().slice(0, 10));
   return <div className="flex flex-col gap-4">
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{CAIXINHAS.map(([d, nome, txt]) => <Card key={d} className={d === hoje ? "border-blue-700" : ""}><CardContent className="p-4"><div className="flex items-center justify-between"><b>{nome}</b>{d === hoje && <span className="rounded-full bg-blue-100 px-2 py-0.5 text-xs font-semibold text-blue-800">Hoje</span>}</div><p className="mt-1 text-sm text-slate-600">{txt}</p></CardContent></Card>)}</div>
+    <FrasesCaixinhas dias={dias} hoje={hoje} />
     {q.data && <p className="text-sm text-slate-600">Stories publicados hoje: <b>{q.data.instagram.stories}</b> de {q.data.metas.stories}. A caixinha precisa ser aberta no app do Instagram, porque a figurinha de pergunta não pode ser colocada pela API da Meta.</p>}
   </div>;
 }

@@ -1,4 +1,5 @@
 import axios from "axios";
+import { portaoClickup } from "./clickupLimiter";
 import { redis } from "../config/redis";
 import { supabase } from "../config/supabase";
 import { QUEUE_NAMESPACE } from "../queues/queueNames";
@@ -12,9 +13,10 @@ function headers() {
 
 const api: WebhookSetupApi = {
     async listWebhooks() {
-        const teams = (await axios.get("https://api.clickup.com/api/v2/team", { headers: headers(), timeout: 15_000 })).data?.teams || [];
+        const teams = (await portaoClickup.vaga(), await axios.get("https://api.clickup.com/api/v2/team", { headers: headers(), timeout: 15_000 })).data?.teams || [];
         const webhooks: WebhookInfo[] = [];
         for (const team of teams) {
+            await portaoClickup.vaga();
             const response = await axios.get(`https://api.clickup.com/api/v2/team/${team.id}/webhook`, { headers: headers(), timeout: 15_000 });
             for (const webhook of response.data?.webhooks || []) {
                 webhooks.push({
@@ -28,6 +30,7 @@ const api: WebhookSetupApi = {
         return webhooks;
     },
     async updateWebhook(webhook, events) {
+        await portaoClickup.vaga();
         await axios.put(`https://api.clickup.com/api/v2/webhook/${encodeURIComponent(webhook.id)}`, {
             endpoint: webhook.endpoint,
             events,
