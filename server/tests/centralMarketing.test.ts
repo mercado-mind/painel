@@ -19,6 +19,13 @@ test("central: lê formato, estado, título e horário do card", () => {
   assert.equal(estadoDe("postado", []), "postado");
 });
 
+test("central: aprovado no horário futuro não gera aviso", () => {
+  const now = dayStart("2026-10-31") + 16.5 * 3600_000;
+  const cards = [toCard(task({ status: { status: "aprovado" }, due_date: String(dayStart("2026-10-31") + 17 * 3600_000) }))];
+  const a = alertas(cards, { feed: 3, reels: 1, stories: 10, limite: { usado: 1, total: 50 }, erro: null }, now);
+  assert.ok(!a.some((x) => x.texto.includes(cards[0].title)));
+});
+
 test("central: alertas de aprovação pendente, atraso e stories", () => {
   const now = dayStart("2026-10-31") + 16.5 * 3600_000;
   const cards0 = [toCard(task({ due_date: String(dayStart("2026-10-31") + 17 * 3600_000) }))];

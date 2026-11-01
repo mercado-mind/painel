@@ -239,8 +239,6 @@ export function alertas(todos: Card[], ig: IgHoje, now = Date.now()): Alerta[] {
     const h = (c.due! - now) / 3600_000;
     out.push({ nivel: h <= 2 ? "critico" : "atencao", texto: `"${c.title}" aguarda sua aprovação`, detalhe: `Sai às ${c.hour || "hoje"}; faltam ${h < 1 ? Math.round(h * 60) + " min" : h.toFixed(1).replace(".", ",") + " h"}.`, cardId: c.id, url: c.url });
   }
-  for (const c of cards.filter((c) => c.day === hoje && c.state === "aprovado" && c.due && c.due > now && c.due - now < 3 * 3600_000))
-    out.push({ nivel: "atencao", texto: `"${c.title}" está aprovado mas não programado`, detalhe: "Ainda não entrou na fila de publicação.", cardId: c.id, url: c.url });
   for (const c of cards.filter((c) => c.day === hoje && c.due && c.due < now && c.state !== "postado" && c.state !== "fechado"))
     out.push(c.state === "programado"
       ? { nivel: "atencao", texto: `"${c.title}" passou do horário e segue como programado`, detalhe: `Era para ${c.hour || "hoje"}; confirme se saiu no Instagram e marque como postado.`, cardId: c.id, url: c.url }
