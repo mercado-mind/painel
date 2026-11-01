@@ -48,20 +48,21 @@ test("capa: aprovar limpa correção; enquadrar recusa não JPEG", async () => {
   await assert.rejects(enquadrarCapa("card0001", "data:image/png;base64,AAAA", f));
   await assert.rejects(enquadrarCapa("card0001", `data:image/jpeg;base64,${Buffer.from("nao").toString("base64")}`, f));
 });
-const reorg = (prop: any, tags = ["reorganizar-pronta"], criado = Date.now()) => ({ id: "ev000001", name: "[Reorganizar] 2026-11-02", list: { id: SISTEMA_LIST_ID }, tags: tags.map((name) => ({ name })), date_created: String(criado), description: JSON.stringify({ proposta: prop }) });
+const AGORA = Date.parse("2026-11-01T15:00:00Z");
+const reorg = (prop: any, tags = ["reorganizar-pronta"], criado = AGORA) => ({ id: "ev000001", name: "[Reorganizar] 2026-11-02", list: { id: SISTEMA_LIST_ID }, tags: tags.map((name) => ({ name })), date_created: String(criado), description: JSON.stringify({ proposta: prop }) });
 const mud = { id: "card0001", nome: "n", de_dia: "2026-11-03", de_hora: 18, dia: "2026-11-04", hora: 18, status: "revisão", motivo: "" };
 test("reorganizar: só aplica pronta, sem bloqueio; aprovado exige confirmação; postado e horário mudado são pulados", async () => {
-  await assert.rejects(aplicarReorganizacao("ev000001", false, fake({ ev000001: reorg({ mudancas: [mud], bloqueios: ["x"] }) }).f));
-  await assert.rejects(aplicarReorganizacao("ev000001", false, fake({ ev000001: reorg({ mudancas: [mud], bloqueios: [] }, ["reorganizar-erro"]) }).f));
-  await assert.rejects(aplicarReorganizacao("ev000001", false, fake({ ev000001: reorg({ mudancas: [mud], bloqueios: [] }, undefined, Date.now() - 90_000_000) }).f));
+  await assert.rejects(aplicarReorganizacao("ev000001", false, fake({ ev000001: reorg({ mudancas: [mud], bloqueios: ["x"] }) }).f, AGORA));
+  await assert.rejects(aplicarReorganizacao("ev000001", false, fake({ ev000001: reorg({ mudancas: [mud], bloqueios: [] }, ["reorganizar-erro"]) }).f, AGORA));
+  await assert.rejects(aplicarReorganizacao("ev000001", false, fake({ ev000001: reorg({ mudancas: [mud], bloqueios: [] }, undefined, AGORA - 90_000_000) }).f, AGORA));
   const ok = fake({ ev000001: reorg({ mudancas: [mud], bloqueios: [] }), card0001: post() });
-  assert.equal((await aplicarReorganizacao("ev000001", false, ok.f)).aplicadas, 1);
+  assert.equal((await aplicarReorganizacao("ev000001", false, ok.f, AGORA)).aplicadas, 1);
   assert.ok(ok.log.some(([m, p, b]) => m === "PUT" && p === "/task/card0001" && /04\/11/.test(b?.name)));
   for (const c of [post({ status: { status: "aprovado" } }), post({ status: { status: "postado" } }), post({ due_date: String(Date.parse("2026-11-05T21:00:00Z")) })]) {
-    const r = await aplicarReorganizacao("ev000001", false, fake({ ev000001: reorg({ mudancas: [mud], bloqueios: [] }), card0001: c }).f);
+    const r = await aplicarReorganizacao("ev000001", false, fake({ ev000001: reorg({ mudancas: [mud], bloqueios: [] }), card0001: c }).f, AGORA);
     assert.equal(r.aplicadas, 0); assert.equal(r.puladas.length, 1);
   }
-  assert.equal((await aplicarReorganizacao("ev000001", true, fake({ ev000001: reorg({ mudancas: [mud], bloqueios: [] }), card0001: post({ status: { status: "aprovado" } }) }).f)).aplicadas, 1);
+  assert.equal((await aplicarReorganizacao("ev000001", true, fake({ ev000001: reorg({ mudancas: [mud], bloqueios: [] }), card0001: post({ status: { status: "aprovado" } }) }).f, AGORA)).aplicadas, 1);
 });
 
 test("aprender: sinal abaixo do mínimo, dado acima, sem medição sem dados", () => {

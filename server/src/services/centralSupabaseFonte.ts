@@ -149,9 +149,13 @@ export function criarFonteSupabase(db: Db, listas: IdsListas, auditor: () => str
     if (!p) throw new Error("Card não encontrado.");
     const ms_ = chk(await db.from("central_midias").select("*").eq("post_id", p.id)) || [];
     const m = ms_.find((x: any) => x.tipo === "imagem" && /capa/i.test(String(x.titulo)));
-    if (!m) throw new Error("O card não tem capa.");
-    const novo = `${String(m.storage_path).replace(/[^/]*$/, "")}capa-reel-${Date.now()}.jpg`;
+    const novo = `${m ? String(m.storage_path).replace(/[^/]*$/, "") : `${p.clickup_id || p.id}/`}capa-reel-${Date.now()}.jpg`;
     chk(await db.storage.from(BUCKET_CENTRAL).upload(novo, jpeg, { contentType: "image/jpeg", upsert: false }));
+    if (!m) { // primeira capa do card
+      const n = chk(await db.from("central_midias").insert({ post_id: p.id, ordem: ms_.reduce((x: number, y: any) => Math.max(x, y.ordem || 0), 0) + 1, titulo: "capa-reel.jpg", extensao: "jpg", tipo: "imagem", storage_path: novo, tamanho: jpeg.length }).select().single());
+      await auditar("central_midias", n.id, "insert", null, n);
+      return;
+    }
     const r = chk(await db.from("central_midias").update({ storage_path: novo, titulo: "capa-reel.jpg", extensao: "jpg", tamanho: jpeg.length }).eq("id", m.id).select());
     await auditar("central_midias", m.id, "update", m, r?.[0] ?? null);
     await db.storage.from(BUCKET_CENTRAL).remove([m.storage_path]);
@@ -167,7 +171,7 @@ export function criarFonteSupabase(db: Db, listas: IdsListas, auditor: () => str
     const sts = q.getAll("statuses[]"); if (sts.length) s = s.in("status", sts);
     if (q.get("include_closed") === "false") s = s.neq("status", "fechado");
     const page = Number(q.get("page") || 0), tam = Math.min(1000, Math.max(1, Number(q.get("page_size")) || 100));
-    s = s.order("due_at", { ascending: true }).range(page * tam, page * tam + tam - 1);
+    s = s.order("due_at", { ascending: true }).order("id", { ascending: true }).range(page * tam, page * tam + tam - 1);
     const linhas = chk(await s) || [];
     for (const p of linhas) if (p.clickup_id) uuidDe.set(p.clickup_id, p.id);
     // O formato do card vem da mídia real (vídeo = Reel): a listagem leva os tipos, sem URL assinada.

@@ -2,7 +2,7 @@ import { Router } from "express";
 import { comUsuarioCentral, fonteCentral } from "../services/centralSupabaseFonte";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { requireAdmin } from "../middlewares/requireAdmin";
-import { aprender, alertas, aprovarCard, aprovarCoringa, coringaAprovado, candidatosPago, cardDetalhe, configCoringa, salvarConfigCoringa, vouGravar, idCardValido, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, resumoIA, etapaVideo, instagramHoje, listCoringas, moverEtapa, planoDoCard, publicadorReal, trocasPendentes, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde, storiesDoDia, historicoCard, bancoFotos, filaAprovacao, caixinhaDoDia, salvarCaixinha, classificarProblema, thumbDoCard, pedirSugestao, ultimaSugestao, carregarConfig, salvarConfig, filaCaixinhas, moverCaixinha, pedirGerarCaixinhas, descartarPost, aprovarCapa, corrigirCapa, enquadrarCapa, ultimaReorganizacao, pedirReorganizacao, aplicarReorganizacao, ultimaPauta, pedirPauta, listaDescartes } from "../services/centralMarketingService";
+import { aprender, alertas, aprovarCard, candidatosPago, cardDetalhe, vouGravar, idCardValido, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, resumoIA, sugestaoDoDia, pedirRefazerArte, enviarCapa, instagramHoje, planoDoCard, publicadorReal, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde, storiesDoDia, historicoCard, bancoFotos, filaAprovacao, caixinhaDoDia, salvarCaixinha, classificarProblema, thumbDoCard, pedirSugestao, ultimaSugestao, carregarConfig, salvarConfig, filaCaixinhas, moverCaixinha, pedirGerarCaixinhas, descartarPost, aprovarCapa, corrigirCapa, enquadrarCapa, ultimaReorganizacao, pedirReorganizacao, aplicarReorganizacao, ultimaPauta, pedirPauta, listaDescartes } from "../services/centralMarketingService";
 
 const router = Router();
 router.use(authenticateUser);
@@ -26,6 +26,8 @@ router.post("/caixinhas/:id/mover", acao(async (r) => { await moverCaixinha(r.pa
 router.post("/descartar/:id", acao(async (r) => { await descartarPost(r.params.id, r.body?.motivo, quemE(r)); }, "Não foi possível descartar."));
 router.post("/capa/:id/aprovar", acao(async (r) => { await aprovarCapa(r.params.id); }, "Não foi possível aprovar a capa."));
 router.post("/capa/:id/corrigir", acao(async (r) => { await corrigirCapa(r.params.id, String(r.body?.texto || ""), quemE(r)); }, "Não foi possível pedir a correção."));
+router.post("/capa/:id/enviar", acao(async (r) => { await enviarCapa(r.params.id, r.body?.imagem, quemE(r)); }, "Não foi possível enviar a capa."));
+router.post("/arte/:id/refazer", acao(async (r) => { await pedirRefazerArte(r.params.id); }, "Não foi possível pedir a arte."));
 router.post("/capa/:id/enquadrar", acao(async (r) => { await enquadrarCapa(r.params.id, r.body?.imagem); }, "Não foi possível salvar a capa."));
 router.get("/reorganizar", acao(async () => ({ reorganizacao: await ultimaReorganizacao() }), "Não foi possível ler a proposta."));
 router.post("/reorganizar", acao((r) => pedirReorganizacao(r.body?.instrucao, r.body?.incluirAprovados, quemE(r)), "Não foi possível pedir."));
@@ -41,7 +43,7 @@ router.get("/hoje", async (_req, res) => {
   try {
     const hoje = localDay(Date.now()), ontem = localDay(Date.now() - 86_400_000);
     const seg = segundaDe(hoje);
-    const [cards, proximos, ig, m, ia, daSemana, hist] = await Promise.all([listCards(hoje, 1), listCards(hoje, 14), instagramHoje(hoje), metricas().catch(() => null), resumoIA(hoje).catch(() => null),
+    const [cards, proximos, ig, m, ia, sugestaoDia, daSemana, hist] = await Promise.all([listCards(hoje, 1), listCards(hoje, 14), instagramHoje(hoje), metricas().catch(() => null), resumoIA(hoje).catch(() => null), sugestaoDoDia(hoje).catch(() => null),
       listCards(seg, 7).catch(() => [] as Awaited<ReturnType<typeof listCards>>), storiesHistorico().catch(() => ({} as Record<string, number>))]);
     const posts = m?.posts || [];
     const med = mediana(posts.map((p) => p.alcance));
@@ -61,7 +63,7 @@ router.get("/hoje", async (_req, res) => {
       aguardando.length ? `Ação: ${aguardando.length} card(s) aguardando sua aprovação nos próximos dias.` : "Fato: nada aguardando sua aprovação.",
       al[0] ? `Alerta: ${al[0].texto}.` : "Fato: nenhum alerta agora.",
     ];
-    res.json({ dia: hoje, metas: METAS, esperandoPorTipo: { stories: esperando.filter((c) => c.formato === "story"), reels: esperando.filter((c) => c.formato === "reel"), feed: esperando.filter((c) => c.formato !== "story" && c.formato !== "reel") }, cards, aguardando, esperando: esperando.length, semaforo, proximo: proximoPost(proximos), semana, instagram: ig, alertas: al, melhorOntem, resumo, resumoIA: ia });
+    res.json({ dia: hoje, metas: METAS, esperandoPorTipo: { stories: esperando.filter((c) => c.formato === "story"), reels: esperando.filter((c) => c.formato === "reel"), feed: esperando.filter((c) => c.formato !== "story" && c.formato !== "reel") }, cards, aguardando, esperando: esperando.length, semaforo, proximo: proximoPost(proximos), semana, instagram: ig, alertas: al, melhorOntem, resumo, resumoIA: ia, sugestaoDia });
   } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler a Central agora." }); }
 });
 
@@ -92,8 +94,8 @@ router.get("/aprovar", async (_req, res) => {
 });
 
 // Fila de trabalho da aba Aprovar: classificação + contagem de correções por card, em lote e com cache curto.
-router.get("/fila", async (req, res) => {
-  try { res.json(await filaAprovacao(undefined, Date.now(), String(req.query.tipo || "").split(",").includes("caixinhas"))); }
+router.get("/fila", async (_req, res) => {
+  try { res.json(await filaAprovacao()); }
   catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler a fila." }); }
 });
 
@@ -144,15 +146,6 @@ router.get("/metricas", async (_req, res) => {
   catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler as métricas." }); }
 });
 
-router.get("/producao", async (_req, res) => {
-  try {
-    const hoje = localDay(Date.now()), de = localDay(Date.now() - 7 * 86_400_000);
-    const [cards, m] = await Promise.all([listCards(de, 22), metricas()]);
-    const semana = Date.now() - 7 * 86_400_000;
-    res.json({ hoje, cards: cards.filter((c) => c.formato === "reel").map((c) => ({ ...c, etapa: etapaVideo(c) })).filter((c) => c.etapa !== "fora"), reelsSemana: m.posts.filter((p) => p.tipo === "reel" && Date.parse(p.data) > semana).length, metaSemana: METAS.reels * 7 });
-  } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler a produção." }); }
-});
-
 router.get("/card/:id", async (req, res) => {
   try { res.json(await cardDetalhe(req.params.id)); }
   catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível abrir o card." }); }
@@ -179,28 +172,6 @@ router.post("/corrigir/:id", async (req, res) => {
 router.post("/horario/:id", async (req, res) => {
   try { await trocarHorario(req.params.id, String(req.body?.dia || ""), Number(req.body?.hora)); res.json({ ok: true }); }
   catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível trocar o horário." }); }
-});
-
-router.post("/etapa/:id", async (req, res) => {
-  try { await moverEtapa(req.params.id, String(req.body?.etapa || "")); res.json({ ok: true }); }
-  catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível mudar a etapa." }); }
-});
-
-router.get("/coringas", async (_req, res) => {
-  try {
-    const hoje = localDay(Date.now());
-    const [coringas, cards, cfg] = await Promise.all([listCoringas(), listCards(hoje, 1), configCoringa()]);
-    const aprovados = coringas.filter(coringaAprovado);
-    res.json({ ligado: cfg.troca, aviso: cfg.aviso, antecedencia: cfg.antecedencia_h, coringas, aprovados: aprovados.length, trocas: trocasPendentes(cards, aprovados, Date.now(), cfg.antecedencia_h * 60) });
-  } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler os coringas." }); }
-});
-router.post("/coringas/:id/aprovar", async (req, res) => {
-  try { await aprovarCoringa(req.params.id); res.json({ ok: true }); }
-  catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível aprovar o coringa." }); }
-});
-router.post("/coringas/config", async (req, res) => {
-  try { res.json(await salvarConfigCoringa({ troca: req.body?.troca, aviso: req.body?.aviso })); }
-  catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível salvar." }); }
 });
 
 router.get("/publicador", async (_req, res) => {
