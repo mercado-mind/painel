@@ -842,7 +842,7 @@ export function pontosSugestao(pontos: unknown): string[] {
   return (Array.isArray(pontos) ? pontos : []).map((p) => String(p).replace(/[\r\n]+/g, " ").trim().slice(0, 300)).filter(Boolean).slice(0, 12);
 }
 export async function ultimaSugestao(cardId: string, fetcher = clickup): Promise<Sugestao | null> {
-  if (!/^[a-z0-9]{6,12}$/i.test(cardId)) throw new Error("Card inválido.");
+  if (!/^[a-z0-9]{6,12}$/.test(cardId)) throw new Error("Card inválido.");
   const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=sugestao&include_markdown_description=true&include_closed=true&order_by=created`);
   return (r?.tasks || []).map(toSugestao).filter((s: Sugestao | null): s is Sugestao => !!s && s.cardId === cardId).sort((a: Sugestao, b: Sugestao) => b.criado - a.criado)[0] || null;
 }
