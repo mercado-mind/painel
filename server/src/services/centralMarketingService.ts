@@ -506,7 +506,8 @@ export function trocasPendentes(cards: Card[], coringas: Card[], now = Date.now(
 export const coringaLigado = () => process.env.CENTRAL_CORINGA_AUTOMATICO === "ligado";
 
 // ---- Publicador próprio (fase de simulação: confere tudo e diz o que faria) ----
-export const publicadorReal = () => process.env.CENTRAL_PUBLICADOR_MODO === "real";
+// O publicador do Mac (publicador_kaue.py) publica de verdade desde 31/10/2026; não há modo simulação.
+export const publicadorReal = () => true;
 export type PlanoPublicacao = { cardId: string; titulo: string; tipo: "CAROUSEL" | "IMAGE" | "REELS" | "STORIES"; midias: Array<{ url: string; ok: boolean; motivo?: string }>; legenda: string; problemas: string[]; modo: "simulação" | "real" };
 export function planejarPublicacao(d: CardDetalhe, anexos: Array<{ url: string; extension: string }>): PlanoPublicacao {
   const midias = anexos.map((a) => {
