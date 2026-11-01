@@ -1,6 +1,6 @@
 import { alertaTextoInterno, itensPadrao, montarPedidoRevisao, ROTULO_REVISAO, SELO, type RevisaoItem, type Sugestao } from "@/lib/revisaoIA";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { NavLink, useParams, useSearchParams } from "react-router-dom";
+import { Navigate, NavLink, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -24,7 +24,7 @@ type Indicadores = { hoje?: string; todos?: DiaInd[]; de: string; metas: { feed:
 const SINAL: Record<Sinal, [string, string]> = { verde: ["bg-emerald-500", "bateu"], amarelo: ["bg-amber-400", "atrasado"], vermelho: ["bg-red-600", "estourou"], cinza: ["bg-slate-300", "no ritmo"] };
 
 const GROUPS: Array<[string, Array<[string, string]>]> = [
-  ["Operar", [["hoje", "Hoje"], ["stories", "Stories"], ["caixinhas", "Caixinhas"], ["aprovar", "Aprovar"], ["calendario", "Calendário"], ["publicacao", "Publicação"], ["alertas", "Alertas"]]],
+  ["Operar", [["hoje", "Hoje"], ["stories", "Stories"], ["aprovar", "Aprovar"], ["calendario", "Calendário"], ["publicacao", "Publicação"], ["alertas", "Alertas"]]],
     ["Aprender", [["metricas", "Métricas"], ["formatos", "Formatos"], ["radar", "Radar"], ["pago", "Orgânico → Pago"]]],
   ["Ajustes", [["rotinas", "Configurações"], ["midia", "Banco de fotos"], ["automacoes", "Automações"]]],
 ];
@@ -533,6 +533,7 @@ function AprovarView() {
       {label}<span className={`rounded-full px-1.5 text-xs ${f === fila ? "bg-white/20" : f === "corrigidos" && cont(f) ? "bg-emerald-600 text-white" : "bg-white"}`}>{cont(f)}</span></button>)}</div>
     <div className="flex flex-wrap gap-1.5">{TIPOS.map(([t, label]) => <button key={t} type="button" aria-pressed={tipos.includes(t)} onClick={() => togTipo(t)}
       className={`rounded-full border px-3 py-1 text-xs font-semibold ${tipos.includes(t) ? "border-blue-700 bg-blue-700 text-white" : "border-slate-300 bg-white text-slate-600"}`}>{label} · {q.data!.contagens[fila]?.[t] || 0}</button>)}</div>
+    {cx && <NavLink to="/marketing/central/stories" className="text-xs text-slate-500 underline hover:text-slate-900">Definir frase em Stories</NavLink>}
         {atrasados > 0 && fila !== "publicados" && fila !== "agendados" && <p className="rounded-lg bg-red-600 p-2.5 text-sm font-semibold text-white">{atrasados} já passou do horário e ainda não foi aprovado. Estão no topo.</p>}
     {loteOk && lista.length > 1 && <div className="flex flex-wrap items-center gap-2 text-sm">
       <Button size="sm" variant="outline" onClick={() => setMarcados(marcados.length === aprovaveis.length ? [] : aprovaveis.map((i) => i.id))}>{marcados.length === aprovaveis.length && aprovaveis.length > 0 ? "Limpar seleção" : "Selecionar todos"}</Button>
@@ -584,7 +585,6 @@ function AprovarTodas({ ids }: { ids: string[] }) {
   if (!ids.length) return null;
   return <Button size="sm" disabled={m.isPending} onClick={() => { if (window.confirm(`Aprovar as ${ids.length} caixinhas em revisão deste dia?`)) m.mutate(); }}>{m.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : `Aprovar as ${ids.length} em revisão`}</Button>;
 }
-const hojeLocal = () => new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
 const somaDia = (d: string, n: number) => new Date(Date.parse(d + "T12:00:00Z") + n * 86400000).toISOString().slice(0, 10);
 function useDetalhe(id: string | null) {
   return useQuery<Detalhe>({ queryKey: ["central-marketing", "card", id], queryFn: () => apiRequest(`/api/central-marketing/card/${id}`, { noCache: true }) as Promise<Detalhe>, enabled: Boolean(id), retry: tentarSeOcupado, retryDelay: esperaOcupado, staleTime: 60_000 });
@@ -636,6 +636,11 @@ function StoriesView() {
       <Button variant="outline" size="sm" aria-label="Dia seguinte" onClick={() => ir({ dia: somaDia(dia, 1) })}>›</Button>
       {dia !== hoje && <Button variant="ghost" size="sm" onClick={() => ir({})}>Hoje</Button>}
     </div>
+    <section className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+      <b className="text-base">Frase da caixinha</b>
+      <p className="text-xs text-slate-500">{AVISO_FRASE}</p>
+      <CaixinhaControle key={dia} dia={dia} hoje={hoje} />
+    </section>
     {q.isLoading ? <Loading /> : q.isError || !q.data ? <Erro e={q.error} /> : <>
       <div className="grid grid-cols-2 gap-2 sm:max-w-md">
         <div className={`rounded-lg p-3 ${q.data.previstos >= q.data.meta ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800"}`}><p className="text-2xl font-bold">{q.data.previstos} de {q.data.meta}</p><p className="text-xs">stories previstos (meta diária)</p></div>
@@ -652,11 +657,10 @@ function StoriesView() {
         <div className="flex flex-wrap items-center justify-between gap-2"><div><b className="text-base">Caixinhas do dia ({caixinhas.length})</b>
           <p className="text-xs text-slate-500">{caixinhas.filter((c) => c.state === "revisao").length} em revisão · {caixinhas.filter((c) => ["aprovado", "programado", "postado"].includes(c.state)).length} aprovadas. Abra uma para ver pergunta, resposta e o histórico, aprovar ou pedir correção.</p></div>
           <AprovarTodas ids={caixinhas.filter((c) => c.state === "revisao").map((c) => c.id)} /></div>
-        <p className="text-xs text-slate-500">{AVISO_FRASE}</p>
-        <CaixinhaControle dia={dia} hoje={hoje} />
         <div className="flex flex-wrap gap-3">{caixinhas.map((c, i) => <StoryThumb key={c.id} c={c} n={outros.length + i + 1} onOpen={() => ir({ dia, story: c.id })} />)}</div>
       </section>}
     </>}
+    <CaixinhasFila hoje={hoje} ocultarGravar={paraGravar.map((c) => c.id)} />
     {aberto && <div className="fixed inset-0 z-50 overflow-y-auto overflow-x-hidden bg-black/70 p-3 sm:p-6" onClick={fechar}>
       <div className="mx-auto flex w-full min-w-0 overflow-x-hidden break-words [overflow-wrap:anywhere] max-w-3xl flex-col gap-3 rounded-2xl bg-white p-3 sm:p-5" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between gap-2">
@@ -778,9 +782,9 @@ function CalendarioView() {
 type CaixinhaDia = { dia: string; estado: "aguardando" | "aberta" | "encerrada"; frase: string; abertaEm: number | null; tema: string | null; texto: string; postadas: number; total: number;
   proxima: number | null; refazendo: boolean; esperandoAprovacao: Array<{ id: string; title: string }>; avisos: string[]; plano: Array<{ lote: number; hora: number; cards: Array<{ id: string; title: string; state: State }> }> };
 const hhmmBr = (ms: number) => new Date(ms - 3 * 3600_000).toISOString().slice(11, 16);
-// Usado em Stories > Caixinhas do dia e no topo do Aprovar (chip Caixinhas): um só componente, mesma regra.
+// Só existe na aba Stories (Kaue, 01/11): segue o dia escolhido lá, inclusive dias futuros.
 const AVISO_FRASE = "A frase é definida no dia, depois de abrir a caixinha no Instagram; até lá as imagens usam a frase padrão (\"Faça sua melhor pergunta\"). Se quiser, defina a frase de um dia futuro com antecedência para as imagens já saírem com ela.";
-function CaixinhaControle({ dia, hoje, compacto }: { dia: string; hoje: string; compacto?: boolean }) {
+function CaixinhaControle({ dia, hoje }: { dia: string; hoje: string }) {
   const qc = useQueryClient();
   const q = useQuery<CaixinhaDia>({ queryKey: ["central-marketing", "caixinha", dia], queryFn: () => apiRequest(`/api/central-marketing/caixinha?dia=${dia}`, { noCache: true }) as Promise<CaixinhaDia>, retry: tentarSeOcupado, retryDelay: esperaOcupado, refetchInterval: dia === hoje ? 120_000 : false });
   const [frase, setFrase] = useState<string | null>(null);
@@ -795,7 +799,7 @@ function CaixinhaControle({ dia, hoje, compacto }: { dia: string; hoje: string; 
   const cor = d.estado === "aberta" ? "bg-emerald-50 text-emerald-800" : d.estado === "encerrada" ? "bg-slate-100 text-slate-600" : "bg-amber-50 text-amber-800";
   const rotulo = `${WEEKDAY[new Date(dia + "T12:00:00Z").getUTCDay()]} ${ddmm(dia)}${ehHoje ? " · hoje" : ""}`;
   return <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-slate-200 bg-white p-3 [overflow-wrap:anywhere]">
-    <p className={`rounded-md px-3 py-2 text-sm font-semibold ${cor}`}>{compacto && <span className="mr-1 font-bold text-slate-900">{rotulo} ·</span>}{d.estado === "aguardando" ? "Aguardando" : d.estado === "aberta" ? "Aberta" : "Encerrada"} — {d.texto}{d.tema ? ` · tema: ${d.tema}` : ""}</p>
+    <p className={`rounded-md px-3 py-2 text-sm font-semibold ${cor}`}>{d.estado === "aguardando" ? "Aguardando" : d.estado === "aberta" ? "Aberta" : "Encerrada"} — {d.texto}{d.tema ? ` · tema: ${d.tema}` : ""}</p>
     {(ehHoje || futuro) && d.estado !== "encerrada" && <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
       <label className="flex min-w-0 flex-1 flex-col gap-1 text-xs font-semibold text-slate-600">{ehHoje ? "Frase da caixinha de hoje" : `Frase da caixinha de ${rotulo} (com antecedência)`}
         <input className="rounded-md border border-slate-300 px-3 py-2 text-sm font-normal text-slate-900" maxLength={80} placeholder="Ex.: Dúvidas de publicidade" value={valor} onChange={(e) => setFrase(e.target.value)} /></label>
@@ -804,20 +808,11 @@ function CaixinhaControle({ dia, hoje, compacto }: { dia: string; hoje: string; 
         : <Button size="sm" variant="outline" disabled={m.isPending || !valor.trim() || valor.trim() === d.frase} onClick={() => m.mutate({ acao: "frase", frase: valor })}>{futuro ? (d.frase ? "Trocar a frase" : "Definir a frase") : "Trocar a frase"}</Button>}
       {ehHoje && d.estado === "aberta" && <Button size="sm" variant="outline" disabled={m.isPending} onClick={() => { if (window.confirm("Encerrar as caixinhas de hoje? As que ainda não saíram não serão publicadas.")) m.mutate({ acao: "encerrar" }); }}>Encerrar caixinhas de hoje</Button>}
     </div>}
-    {!compacto && ehHoje && d.estado === "aguardando" && <p className="text-xs text-slate-500">Nenhuma caixinha sai antes de você abrir o story de caixinha e clicar em "Abri a caixinha". Se a frase for diferente de "Faça sua melhor pergunta", as imagens são refeitas com ela (e, se o tema for outro, as perguntas também).</p>}
-    {!compacto && d.plano.length > 0 && <ul className="flex flex-col gap-1 text-xs text-slate-700">{d.plano.map((l) => <li key={l.lote}><b>Lote {l.lote} · {hhmmBr(l.hora)}</b> — {l.cards.map((c) => `${c.title}${c.state === "postado" ? " ✓" : ""}`).join(" · ")}</li>)}</ul>}
-    {!compacto && d.esperandoAprovacao.length > 0 && <p className="text-xs text-amber-700">{d.esperandoAprovacao.length} esperando aprovação (ficam de fora até você aprovar): {d.esperandoAprovacao.map((c) => c.title).join(" · ")}</p>}
+    {ehHoje && d.estado === "aguardando" && <p className="text-xs text-slate-500">Nenhuma caixinha sai antes de você abrir o story de caixinha e clicar em "Abri a caixinha". Se a frase for diferente de "Faça sua melhor pergunta", as imagens são refeitas com ela (e, se o tema for outro, as perguntas também).</p>}
+    {d.plano.length > 0 && <ul className="flex flex-col gap-1 text-xs text-slate-700">{d.plano.map((l) => <li key={l.lote}><b>Lote {l.lote} · {hhmmBr(l.hora)}</b> — {l.cards.map((c) => `${c.title}${c.state === "postado" ? " ✓" : ""}`).join(" · ")}</li>)}</ul>}
+    {d.esperandoAprovacao.length > 0 && <p className="text-xs text-amber-700">{d.esperandoAprovacao.length} esperando aprovação (ficam de fora até você aprovar): {d.esperandoAprovacao.map((c) => c.title).join(" · ")}</p>}
     {d.avisos.map((a) => <p key={a} className="text-xs text-slate-500">{a}</p>)}
   </div>;
-}
-function FrasesCaixinhas({ dias, hoje }: { dias: string[]; hoje: string }) {
-  const vis = dias.filter((d) => d >= hoje).slice(0, 7);
-  if (!vis.length) return null;
-  return <section className="flex flex-col gap-2 rounded-xl border border-violet-300 bg-violet-50/50 p-3">
-    <b className="text-sm">Frase da caixinha por dia</b>
-    <p className="text-xs text-slate-600">{AVISO_FRASE}</p>
-    {vis.map((d) => <CaixinhaControle key={d} dia={d} hoje={hoje} compacto />)}
-  </section>;
 }
 
 type Rodada = { id: string; nome: string; estado: "pedido" | "andamento" | "pronta" | "erro"; criado: number; resumo: string; url: string };
@@ -847,9 +842,12 @@ function AlertasView() {
 
 export default function CentralMarketing() {
   const { view = "hoje" } = useParams();
-  const sub = { hoje: "O que falta para fechar o dia", stories: "A sequência de stories do dia, antes de sair", aprovar: "Fila de trabalho: o que vence primeiro no topo", calendario: "Bata o olho: a semana está toda aprovada?", alertas: "O que precisa de ação agora",
+  const { search } = useLocation();
+  // A aba Caixinhas foi para dentro de Stories; links antigos continuam funcionando.
+  if (view === "caixinhas") return <Navigate to={`/marketing/central/stories${search}`} replace />;
+  const sub = { hoje: "O que falta para fechar o dia", stories: "A sequência do dia, a frase e a fila de caixinhas", aprovar: "Fila de trabalho: o que vence primeiro no topo", calendario: "Bata o olho: a semana está toda aprovada?", alertas: "O que precisa de ação agora",
     publicacao: "O que o publicador próprio vai mandar para o Instagram",
-    midia: "Fotos do Drive por categoria: livres, em quarentena e onde cada uma foi usada", radar: "Mercado, concorrentes e mudanças de plataforma", automacoes: "O que roda sozinho e em que modo", formatos: "Como cada formato performou nos últimos 28 dias", caixinhas: "Fila sem data: aprovou, entra no próximo dia incompleto",
+    midia: "Fotos do Drive por categoria: livres, em quarentena e onde cada uma foi usada", radar: "Mercado, concorrentes e mudanças de plataforma", automacoes: "O que roda sozinho e em que modo", formatos: "Como cada formato performou nos últimos 28 dias",
     metricas: "Instagram nos últimos 28 dias", pago: "Posts que merecem verba (você decide)", rotinas: "Metas e regras: valem no painel e nas rotinas" } as Record<string, string>;
   return <div className="flex flex-col gap-4 p-4 md:p-6" onPlayCapture={pausarOutros}>
     <div className="flex flex-wrap items-start justify-between gap-3"><div><h1 className="text-2xl font-bold text-slate-900">Central de Marketing · @kaue.fontana</h1><p className="text-sm text-slate-500">{sub[view] || ""}</p></div><AtualizarBtn /></div>
@@ -861,7 +859,7 @@ export default function CentralMarketing() {
       <nav className="flex gap-1 overflow-x-auto">{(GROUPS.find(([, t]) => t.some(([v]) => v === view))?.[1] || GROUPS[0][1]).map(([v, l]) =>
         <NavLink key={v} to={`/marketing/central/${v}`} className={({ isActive }) => `whitespace-nowrap border-b-2 px-3 py-1.5 text-sm font-semibold ${isActive ? "border-blue-700 text-blue-700" : "border-transparent text-slate-500 hover:text-slate-900"}`}>{l}</NavLink>)}</nav>
     </div>
-    {{ stories: <StoriesView />, aprovar: <AprovarView />, calendario: <div className="flex flex-col gap-4"><GerarPauta /><ReorganizarSemana /><CalendarioView /></div>, alertas: <AlertasView />, publicacao: <PublicacaoView />, midia: <MidiaView />, radar: <RadarView />, automacoes: <AutomacoesView />, formatos: <FormatosView />, caixinhas: <CaixinhasView />, metricas: <MetricasView />, pago: <PagoView />, rotinas: <RotinasView /> }[view] || <HojeView />}
+    {{ stories: <StoriesView />, aprovar: <AprovarView />, calendario: <div className="flex flex-col gap-4"><GerarPauta /><ReorganizarSemana /><CalendarioView /></div>, alertas: <AlertasView />, publicacao: <PublicacaoView />, midia: <MidiaView />, radar: <RadarView />, automacoes: <AutomacoesView />, formatos: <FormatosView />, metricas: <MetricasView />, pago: <PagoView />, rotinas: <RotinasView /> }[view] || <HojeView />}
   </div>;
 }
 
@@ -1062,13 +1060,12 @@ function AutomacoesView() {
     <tbody>{linhas.map(([n, e, t]) => <tr key={n} className="border-b border-slate-100 align-top"><td className="py-2 font-semibold">{n}</td><td className="whitespace-nowrap pr-3">{e}</td><td className="text-slate-600">{t}</td></tr>)}</tbody></table></CardContent></Card>;
 }
 
-// Produzir > Caixinhas: mesmo bloco de frase/estado por dia do Stories e do Aprovar (sem agenda fixa no código).
+// Stories > fila, progresso e geração de caixinhas (sem agenda fixa no código).
 type DiaFila = { dia: string; aprovadas: number; postadas: number; meta: number; completo: boolean; cards: CardMkt[] };
 type FilaCx = { meta: number; hoje: DiaFila; dias: DiaFila[]; fila: CardMkt[]; gravar: CardMkt[]; proximoDia: string | null; gerar: { estado: string; tema: string; quantidade: number; criadas: number; aviso: string } | null };
 const TEMAS_CX: Array<[string, string]> = [["", "Qualquer tema"], ["ads", "Publicidade"], ["precificacao", "Preço e margem"], ["cadastro", "Cadastro"], ["gestao", "Gestão"], ["full", "Full"], ["flex", "Flex"], ["pesquisa", "Pesquisa"], ["promocoes", "Promoções"], ["clips", "Clips"], ["reputacao", "Reputação"]];
-function CaixinhasView() {
+function CaixinhasFila({ hoje, ocultarGravar }: { hoje: string; ocultarGravar: string[] }) {
   const qc = useQueryClient();
-  const hoje = hojeLocal();
   const [aberto, setAberto] = useState<string | null>(null);
   const [tema, setTema] = useState(""), [qtd, setQtd] = useState(10);
   const q = useQuery<FilaCx>({ queryKey: ["central-marketing", "caixinhas-fila"], queryFn: () => apiRequest("/api/central-marketing/caixinhas/fila", { noCache: true }) as Promise<FilaCx>, retry: tentarSeOcupado, retryDelay: esperaOcupado,
@@ -1079,7 +1076,10 @@ function CaixinhasView() {
   if (q.isError || !q.data) return <Erro e={q.error} />;
   const d = q.data, g = d.gerar;
   const rotuloDia = (x: string) => `${WEEKDAY[new Date(x + "T12:00:00Z").getUTCDay()]} ${ddmm(x)}`;
-  return <div className="flex flex-col gap-4">
+  const gravar = d.gravar.filter((c) => !ocultarGravar.includes(c.id)); // os do dia aberto já aparecem acima
+  return <div className="flex flex-col gap-4 border-t border-slate-200 pt-4">
+    <h2 className="text-lg font-bold text-slate-900">Fila de caixinhas</h2>
+    <p className="-mt-3 text-sm text-slate-500">Fila sem data: aprovou, entra no próximo dia incompleto.</p>
     <div className={`rounded-xl p-4 ${d.hoje.completo ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-900"}`}><b className="text-3xl">{d.hoje.aprovadas}/{d.meta}</b> <span className="text-sm font-semibold">aprovadas para hoje</span>
       <p className="text-sm">{d.fila.length} na fila esperando você.{d.proximoDia ? ` A próxima aprovada entra em ${rotuloDia(d.proximoDia)}.` : ""} Nada sai antes de você abrir a caixinha do dia.</p></div>
     <Card><CardHeader className="pb-2"><CardTitle className="text-base">Gerar mais caixinhas</CardTitle></CardHeader><CardContent className="flex flex-col gap-2">
@@ -1101,8 +1101,7 @@ function CaixinhasView() {
           {c.state !== "postado" && <select aria-label={`Mover ${c.title}`} value="" disabled={mover.isPending} onChange={(e) => e.target.value && mover.mutate({ id: c.id, dia: e.target.value })} className="rounded border border-slate-300 p-1 text-xs"><option value="">Mover para…</option>{d.dias.filter((o) => o.dia !== x.dia && !o.completo).map((o) => <option key={o.dia} value={o.dia}>{rotuloDia(o.dia)} ({o.aprovadas}/{o.meta})</option>)}</select>}</div>)}
       </div>)}
     </CardContent></Card>
-    {d.gravar.length > 0 && <section className="flex flex-col gap-2 rounded-xl border-2 border-fuchsia-700 bg-fuchsia-50/50 p-3"><b>Para você gravar ({d.gravar.length})</b><p className="text-xs text-slate-600">Não contam nos {d.meta} e nunca são publicadas.</p>{d.gravar.map((c) => <PerguntaGravar key={c.id} c={c} onOpen={() => setAberto(c.id)} />)}</section>}
-    <FrasesCaixinhas dias={Array.from({ length: 7 }, (_, i) => somaDia(hoje, i))} hoje={hoje} />
+    {gravar.length > 0 && <section className="flex flex-col gap-2 rounded-xl border-2 border-fuchsia-700 bg-fuchsia-50/50 p-3"><b>Para você gravar ({gravar.length})</b><p className="text-xs text-slate-600">Não contam nos {d.meta} e nunca são publicadas.</p>{gravar.map((c) => <PerguntaGravar key={c.id} c={c} onOpen={() => setAberto(c.id)} />)}</section>}
     {aberto && <CardModal id={aberto} onClose={() => setAberto(null)} />}
   </div>;
 }
