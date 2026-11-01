@@ -435,6 +435,7 @@ function StoriesView() {
         <div className="flex flex-wrap items-center justify-between gap-2"><div><b className="text-base">Caixinhas do dia ({caixinhas.length})</b>
           <p className="text-xs text-slate-500">{caixinhas.filter((c) => c.state === "revisao").length} em revisão · {caixinhas.filter((c) => ["aprovado", "programado", "postado"].includes(c.state)).length} aprovadas. Abra uma para ver pergunta, resposta e o histórico, aprovar ou pedir correção.</p></div>
           <AprovarTodas ids={caixinhas.filter((c) => c.state === "revisao").map((c) => c.id)} /></div>
+        <CaixinhaControle dia={dia} hoje={hoje} />
         <div className="flex flex-wrap gap-3">{caixinhas.map((c, i) => <StoryThumb key={c.id} c={c} n={outros.length + i + 1} onOpen={() => ir({ dia, story: c.id })} />)}</div>
       </section>}
     </>}
@@ -551,6 +552,40 @@ function CalendarioView() {
           <div><b className="text-sm">{label(d)}</b><span className="block text-[11px] font-semibold text-blue-700">{SEMANA[(new Date(d + "T12:00:00Z").getUTCDay() + 6) % 7][1]}</span></div>
           <Dia d={d} cards={cards.filter((c) => c.day === d)} hoje={hoje} />
         </div>)}</div></div>}
+  </div>;
+}
+
+// Caixinha do dia (Kaue, 31/10): a automação só posta depois que ele abre o story de caixinha e registra a frase aqui.
+type CaixinhaDia = { dia: string; estado: "aguardando" | "aberta" | "encerrada"; frase: string; abertaEm: number | null; tema: string | null; texto: string; postadas: number; total: number;
+  proxima: number | null; refazendo: boolean; esperandoAprovacao: Array<{ id: string; title: string }>; avisos: string[]; plano: Array<{ lote: number; hora: number; cards: Array<{ id: string; title: string; state: State }> }> };
+const hhmmBr = (ms: number) => new Date(ms - 3 * 3600_000).toISOString().slice(11, 16);
+function CaixinhaControle({ dia, hoje }: { dia: string; hoje: string }) {
+  const qc = useQueryClient();
+  const q = useQuery<CaixinhaDia>({ queryKey: ["central-marketing", "caixinha", dia], queryFn: () => apiRequest(`/api/central-marketing/caixinha?dia=${dia}`, { noCache: true }) as Promise<CaixinhaDia>, retry: false, refetchInterval: dia === hoje ? 60_000 : false });
+  const [frase, setFrase] = useState<string | null>(null);
+  const m = useMutation({
+    mutationFn: (b: { acao: "frase" | "abrir" | "encerrar"; frase?: string }) => apiRequest(`/api/central-marketing/caixinha`, { method: "POST", body: JSON.stringify(b) }) as Promise<CaixinhaDia>,
+    onSuccess: (r) => { setFrase(null); qc.setQueryData(["central-marketing", "caixinha", dia], r); toast.success(r.texto); },
+    onError: (e: Error) => toast.error(e.message || "Não foi possível salvar"),
+  });
+  if (q.isLoading) return <Loading />;
+  if (!q.data) return <Erro e={q.error} />;
+  const d = q.data, valor = frase ?? d.frase, ehHoje = dia === hoje;
+  const cor = d.estado === "aberta" ? "bg-emerald-50 text-emerald-800" : d.estado === "encerrada" ? "bg-slate-100 text-slate-600" : "bg-amber-50 text-amber-800";
+  return <div className="flex flex-col gap-2 rounded-lg border border-slate-200 p-3">
+    <p className={`rounded-md px-3 py-2 text-sm font-semibold ${cor}`}>{d.texto}{d.tema ? ` · tema: ${d.tema}` : ""}</p>
+    {ehHoje && d.estado !== "encerrada" && <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+      <label className="flex flex-1 flex-col gap-1 text-xs font-semibold text-slate-600">Frase da caixinha de hoje
+        <input className="rounded-md border border-slate-300 px-3 py-2 text-sm font-normal text-slate-900" maxLength={80} placeholder="Ex.: Dúvidas de publicidade" value={valor} onChange={(e) => setFrase(e.target.value)} /></label>
+      {d.estado === "aguardando"
+        ? <Button size="sm" disabled={m.isPending || !valor.trim()} onClick={() => m.mutate({ acao: "abrir", frase: valor })}>Abri a caixinha</Button>
+        : <Button size="sm" variant="outline" disabled={m.isPending || !valor.trim() || valor.trim() === d.frase} onClick={() => m.mutate({ acao: "frase", frase: valor })}>Trocar a frase</Button>}
+      {d.estado === "aberta" && <Button size="sm" variant="outline" disabled={m.isPending} onClick={() => { if (window.confirm("Encerrar as caixinhas de hoje? As que ainda não saíram não serão publicadas.")) m.mutate({ acao: "encerrar" }); }}>Encerrar caixinhas de hoje</Button>}
+    </div>}
+    {ehHoje && d.estado === "aguardando" && <p className="text-xs text-slate-500">Nenhuma caixinha sai antes de você abrir o story de caixinha e clicar em "Abri a caixinha". Se a frase for diferente de "Faça sua melhor pergunta", as imagens são refeitas com ela (e, se o tema for outro, as perguntas também).</p>}
+    {d.plano.length > 0 && <ul className="flex flex-col gap-1 text-xs text-slate-700">{d.plano.map((l) => <li key={l.lote}><b>Lote {l.lote} · {hhmmBr(l.hora)}</b> — {l.cards.map((c) => `${c.title}${c.state === "postado" ? " ✓" : ""}`).join(" · ")}</li>)}</ul>}
+    {d.esperandoAprovacao.length > 0 && <p className="text-xs text-amber-700">{d.esperandoAprovacao.length} esperando aprovação (ficam de fora até você aprovar): {d.esperandoAprovacao.map((c) => c.title).join(" · ")}</p>}
+    {d.avisos.map((a) => <p key={a} className="text-xs text-slate-500">{a}</p>)}
   </div>;
 }
 

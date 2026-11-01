@@ -701,3 +701,79 @@ export async function bancoFotos(fetcher = clickup): Promise<(BancoFotos & { url
   const b = lerResumoFotos(String(t.markdown_description || t.description || ""));
   return b ? { ...b, url: t.url } : null;
 }
+
+// ---- Caixinha do dia (Kaue, 31/10): frase da caixinha aberta no story + postagem fracionada depois da abertura ----
+// Estado na tarefa "[Caixinha] DD/MM" da lista do sistema (etiqueta caixinha-estado), JSON na descrição.
+// O painel grava dia/estado/frase/aberta_em; o vigia do Mac (caixinha_dia.py) grava só a chave "vigia" (frase aplicada, tema, plano).
+export type CaixinhaFase = "aguardando" | "aberta" | "encerrada";
+export type LoteCaixinha = { lote: number; hora: number; cards: string[] };
+export type EstadoCaixinha = { dia: string; estado: CaixinhaFase; frase: string; aberta_em: number | null; encerrada_em: number | null;
+  frases?: Array<{ frase: string; em: number; quem: string }>; vigia?: { frase_aplicada?: string; tema?: string | null; plano?: LoteCaixinha[]; canceladas?: string[]; avisos?: string[] } };
+export const TAG_CAIXINHA_ESTADO = "caixinha-estado";
+export function fraseCaixinhaValida(f: unknown): string {
+  const s = String(f ?? "").replace(/\s+/g, " ").trim();
+  // eslint-disable-next-line no-control-regex
+  if (!s || s.length > 80 || /[<>{}`\\]|https?:|www\./i.test(s) || /[\u0000-\u001f\u007f]/.test(s)) throw new Error("Frase inválida: texto puro de até 80 caracteres.");
+  return s;
+}
+export function lerEstadoCaixinha(desc: string): EstadoCaixinha | null {
+  const m = String(desc || "").match(/\{[\s\S]*\}/);
+  if (!m) return null;
+  try { const j = JSON.parse(m[0]); return j && typeof j.dia === "string" ? j : null; } catch { return null; }
+}
+const ddmmDe = (dia: string) => `${dia.slice(8, 10)}/${dia.slice(5, 7)}`;
+export async function tarefaCaixinha(dia: string, fetcher = clickup): Promise<{ id: string; st: EstadoCaixinha } | null> {
+  const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=${TAG_CAIXINHA_ESTADO}&include_closed=true`);
+  for (const t of r?.tasks || []) {
+    if (String(t.name) !== `[Caixinha] ${ddmmDe(dia)}`) continue;
+    const st = lerEstadoCaixinha(String(t.description || t.text_content || ""));
+    if (st?.dia === dia) return { id: t.id, st };
+  }
+  return null;
+}
+export async function salvarCaixinha(acao: string, frase: unknown, quem: string, fetcher = clickup, now = Date.now()) {
+  if (!["frase", "abrir", "encerrar"].includes(acao)) throw new Error("Ação inválida.");
+  const dia = localDay(now);
+  const atual = await tarefaCaixinha(dia, fetcher);
+  const st: EstadoCaixinha = atual?.st || { dia, estado: "aguardando", frase: "", aberta_em: null, encerrada_em: null };
+  if (st.estado === "encerrada") throw new Error("As caixinhas de hoje já foram encerradas.");
+  if (acao === "encerrar") { st.estado = "encerrada"; st.encerrada_em = now; }
+  else {
+    const f = fraseCaixinhaValida(frase);
+    if (f !== st.frase) st.frases = [...(st.frases || []), { frase: f, em: now, quem }].slice(-10);
+    st.frase = f;
+    if (acao === "abrir" && st.estado === "aguardando") { st.estado = "aberta"; st.aberta_em = now; }
+  }
+  if (atual) {
+    // relê logo antes de gravar para não apagar o que o vigia escreveu nesse meio-tempo
+    const fresco = await tarefaCaixinha(dia, fetcher);
+    const body = { ...st, vigia: fresco?.st.vigia ?? st.vigia };
+    await fetcher(`/task/${atual.id}`, { method: "PUT", body: JSON.stringify({ description: JSON.stringify(body) }) });
+    return body;
+  }
+  await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: `[Caixinha] ${ddmmDe(dia)}`, description: JSON.stringify(st), tags: [TAG_CAIXINHA_ESTADO] }) });
+  return st;
+}
+const hhmm = (ms: number) => new Date(ms + TZ_OFFSET).toISOString().slice(11, 16);
+export function resumoCaixinha(dia: string, st: EstadoCaixinha | null, cards: Card[], now = Date.now()) {
+  const cx = cards.filter((c) => c.day === dia && ehCaixinha(c));
+  const postadas = cx.filter((c) => c.state === "postado").length;
+  const plano = st?.vigia?.plano || [];
+  const noPlano = new Set(plano.flatMap((l) => l.cards));
+  const pendentes = plano.filter((l) => l.cards.some((id) => cx.find((c) => c.id === id && c.state !== "postado")));
+  const proxima = st?.estado === "aberta" ? pendentes.map((l) => l.hora).filter((h) => h > now - 45 * 60_000).sort((a, b) => a - b)[0] ?? null : null;
+  const esperandoAprovacao = cx.filter((c) => c.state === "revisao").map((c) => ({ id: c.id, title: c.title }));
+  const refazendo = Boolean(st?.estado === "aberta" && st.frase && st.vigia?.frase_aplicada !== st.frase);
+  const estado: CaixinhaFase = st?.estado || "aguardando";
+  const texto = estado === "aguardando" ? "Aguardando abertura"
+    : estado === "encerrada" ? `Encerrada${st?.encerrada_em ? ` às ${hhmm(st.encerrada_em)}` : ""} — ${postadas} de ${cx.length} postadas`
+    : `Aberta às ${st?.aberta_em ? hhmm(st.aberta_em) : "?"} com "${st?.frase}" — ${postadas} de ${cx.length} postadas` +
+      (refazendo ? ", refazendo as imagens com a frase nova" : proxima ? `, próxima por volta de ${hhmm(proxima)}` : noPlano.size ? "" : ", aguardando o plano do Mac (até 2 min)");
+  return { dia, estado, frase: st?.frase || "", abertaEm: st?.aberta_em ?? null, encerradaEm: st?.encerrada_em ?? null, tema: st?.vigia?.tema ?? null, texto,
+    postadas, total: cx.length, proxima, refazendo, esperandoAprovacao, avisos: st?.vigia?.avisos || [],
+    plano: plano.map((l) => ({ lote: l.lote, hora: l.hora, cards: l.cards.map((id) => { const c = cx.find((x) => x.id === id); return { id, title: c?.title || id, state: c?.state || "fechado" }; }) })) };
+}
+export async function caixinhaDoDia(dia: string, fetcher = clickup, now = Date.now()) {
+  const [t, cards] = await Promise.all([tarefaCaixinha(dia, fetcher), listCards(dia, 1, fetcher)]);
+  return resumoCaixinha(dia, t?.st || null, cards, now);
+}

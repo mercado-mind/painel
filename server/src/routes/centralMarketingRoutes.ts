@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { requireAdmin } from "../middlewares/requireAdmin";
-import { alertas, aprovarCard, candidatosPago, cardDetalhe, coringaLigado, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, resumoIA, etapaVideo, instagramHoje, listCoringas, moverEtapa, planoDoCard, publicadorReal, trocasPendentes, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde, storiesDoDia, historicoCard, bancoFotos, filaAprovacao } from "../services/centralMarketingService";
+import { alertas, aprovarCard, candidatosPago, cardDetalhe, coringaLigado, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, resumoIA, etapaVideo, instagramHoje, listCoringas, moverEtapa, planoDoCard, publicadorReal, trocasPendentes, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde, storiesDoDia, historicoCard, bancoFotos, filaAprovacao, caixinhaDoDia, salvarCaixinha } from "../services/centralMarketingService";
 
 const router = Router();
 router.use(authenticateUser);
@@ -196,6 +196,24 @@ router.post("/rodada", async (req, res) => {
     const r = await pedirRodada(quem);
     res.json({ horarios, ...r });
   } catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível pedir a rodada." }); }
+});
+
+// Caixinha do dia: frase aberta no story, abertura e encerramento (a postagem fracionada é do vigia do Mac).
+router.get("/caixinha", async (req, res) => {
+  try { res.json(await caixinhaDoDia(isDay(req.query.dia) ? String(req.query.dia) : localDay(Date.now()))); }
+  catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler a caixinha do dia." }); }
+});
+
+const ultimaCaixinha = new Map<string, number>();
+router.post("/caixinha", async (req, res) => {
+  try {
+    const user = (req as AuthenticatedRequest).user as any;
+    const quem = user?.email || "admin";
+    if (Date.now() - (ultimaCaixinha.get(quem) || 0) < 10_000) return res.status(429).json({ error: "Aguarde alguns segundos entre um clique e outro." });
+    ultimaCaixinha.set(quem, Date.now());
+    await salvarCaixinha(String(req.body?.acao || ""), req.body?.frase, quem);
+    res.json(await caixinhaDoDia(localDay(Date.now())));
+  } catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível salvar a caixinha." }); }
 });
 
 export default router;
