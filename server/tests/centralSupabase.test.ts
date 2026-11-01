@@ -3,8 +3,8 @@ import test from "node:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { criarFonteSupabase, fonteCentral, ConflitoVersaoError } from "../src/services/centralSupabaseFonte";
-import { aprovarCard, cardDetalhe, dayStart, filaAprovacao, historicoCard, limparCacheComentarios, limparCacheFila, resumosCorrecao, thumbDoCard, listCards, moverEtapa, pedirCorrecao, pedirRodada, salvarCaixinha, trocarHorario } from "../src/services/centralMarketingService";
+import { comUsuarioCentral, criarFonteSupabase, fonteCentral, ConflitoVersaoError } from "../src/services/centralSupabaseFonte";
+import { aprovarCard, aprovarCoringa, coringaAprovado, listCoringas, ultimaSugestao, cardDetalhe, dayStart, filaAprovacao, historicoCard, limparCacheComentarios, limparCacheFila, resumosCorrecao, thumbDoCard, listCards, moverEtapa, pedirCorrecao, pedirRodada, salvarCaixinha, trocarHorario } from "../src/services/centralMarketingService";
 import { importar, lerAnexo } from "../src/scripts/centralImportarClickup";
 
 // ---- Supabase simulado (em memória): só o que a fonte e a importação usam ----
@@ -197,4 +197,42 @@ test("central/importação: idempotente (rodar 2x não duplica) e sobe mídias",
   assert.equal(db.tabelas.central_midias.length, 1);
   assert.ok(db.arquivos.has("86abc123/253940c6-cc80-4d3b-af20-89e0d2173004.png"));
   assert.deepEqual(lerAnexo("17tqamf0w3t_7ae5f766-40f6-4499-bd7d-a0962f63a0f9.pdf_full.pdf"), { taskId: "17tqamf0w3t", attachmentId: "7ae5f766-40f6-4499-bd7d-a0962f63a0f9", ext: "pdf", titulo: "full.pdf" });
+});
+
+// ---- Ressalvas do parecer de segurança ----
+test("central/ressalvas: auditoria grava o e-mail logado e a autoria continua painel", async () => {
+  const db = supabaseSimulado(); semear(db);
+  const f = criarFonteSupabase(db, LISTAS);
+  await comUsuarioCentral("Kaue@X.com ", async () => {
+    await aprovarCard("86abc123", f);
+    await f(`/list/${LISTAS.sistema}/task`, { method: "POST", body: JSON.stringify({ name: "[Sugestão] 86abc123", description: "x", tags: ["sugestao"] }) });
+  });
+  assert.deepEqual([...new Set(db.tabelas.central_auditoria.map((a: any) => a.quem))], ["kaue@x.com"]);
+  assert.equal(db.tabelas.central_eventos[0].criado_por, "painel");
+  // a checagem de criador das revisões segue aceitando o que o painel criou: não vira "conteúdo inválido"
+  const s = await ultimaSugestao("86abc123", f);
+  assert.equal(s?.estado, "pedido");
+  await f("/task/86abc123/tag/x", { method: "POST" });
+  assert.equal(db.tabelas.central_auditoria.at(-1).quem, "painel"); // fora de requisição (rotinas): padrão
+});
+
+test("central/ressalvas: aprovar coringa só marca a etiqueta, sem mudar status", async () => {
+  const db = supabaseSimulado(); semear(db);
+  const p = db.tabelas.central_posts[0]; p.tags = ["coringa"];
+  const f = criarFonteSupabase(db, LISTAS);
+  assert.equal(coringaAprovado((await listCoringas(f))[0]), false);
+  await aprovarCoringa("86abc123", f);
+  assert.ok(db.tabelas.central_posts[0].tags.includes("coringa-aprovado"));
+  assert.equal(db.tabelas.central_posts[0].status, "revisão");
+  assert.equal(coringaAprovado((await listCoringas(f))[0]), true);
+});
+
+test("central/ressalvas: recusa aprovar o que não é coringa, usado ou sem mídia/legenda", async () => {
+  for (const [tags, semMidia] of [[["reels"], false], [["coringa", "coringa-usado"], false], [["coringa"], true]] as Array<[string[], boolean]>) {
+    const db = supabaseSimulado(); semear(db);
+    db.tabelas.central_posts[0].tags = tags;
+    if (semMidia) db.tabelas.central_midias.length = 0;
+    await assert.rejects(aprovarCoringa("86abc123", criarFonteSupabase(db, LISTAS)));
+    assert.ok(!db.tabelas.central_posts[0].tags.includes("coringa-aprovado"));
+  }
 });

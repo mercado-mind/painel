@@ -1,12 +1,13 @@
 import { Router } from "express";
-import { fonteCentral } from "../services/centralSupabaseFonte";
+import { comUsuarioCentral, fonteCentral } from "../services/centralSupabaseFonte";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { requireAdmin } from "../middlewares/requireAdmin";
-import { alertas, aprovarCard, candidatosPago, cardDetalhe, configCoringa, salvarConfigCoringa, vouGravar, idCardValido, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, resumoIA, etapaVideo, instagramHoje, listCoringas, moverEtapa, planoDoCard, publicadorReal, trocasPendentes, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde, storiesDoDia, historicoCard, bancoFotos, filaAprovacao, caixinhaDoDia, salvarCaixinha, classificarProblema, thumbDoCard, pedirSugestao, ultimaSugestao } from "../services/centralMarketingService";
+import { alertas, aprovarCard, aprovarCoringa, coringaAprovado, candidatosPago, cardDetalhe, configCoringa, salvarConfigCoringa, vouGravar, idCardValido, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, resumoIA, etapaVideo, instagramHoje, listCoringas, moverEtapa, planoDoCard, publicadorReal, trocasPendentes, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde, storiesDoDia, historicoCard, bancoFotos, filaAprovacao, caixinhaDoDia, salvarCaixinha, classificarProblema, thumbDoCard, pedirSugestao, ultimaSugestao } from "../services/centralMarketingService";
 
 const router = Router();
 router.use(authenticateUser);
 router.use((req, res, next) => requireAdmin(req as AuthenticatedRequest, res, next));
+router.use((req, _res, next) => comUsuarioCentral((req as AuthenticatedRequest).user?.email, next)); // auditoria com o e-mail de quem agiu
 router.use((_req, res, next) => { res.setHeader("Cache-Control", "private, no-store"); res.setHeader("X-Central-Fonte", fonteCentral()); next(); });
 
 const isDay = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
@@ -164,8 +165,13 @@ router.get("/coringas", async (_req, res) => {
   try {
     const hoje = localDay(Date.now());
     const [coringas, cards, cfg] = await Promise.all([listCoringas(), listCards(hoje, 1), configCoringa()]);
-    res.json({ ligado: cfg.troca, aviso: cfg.aviso, antecedencia: cfg.antecedencia_h, coringas, trocas: trocasPendentes(cards, coringas, Date.now(), cfg.antecedencia_h * 60) });
+    const aprovados = coringas.filter(coringaAprovado);
+    res.json({ ligado: cfg.troca, aviso: cfg.aviso, antecedencia: cfg.antecedencia_h, coringas, aprovados: aprovados.length, trocas: trocasPendentes(cards, aprovados, Date.now(), cfg.antecedencia_h * 60) });
   } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler os coringas." }); }
+});
+router.post("/coringas/:id/aprovar", async (req, res) => {
+  try { await aprovarCoringa(req.params.id); res.json({ ok: true }); }
+  catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível aprovar o coringa." }); }
 });
 router.post("/coringas/config", async (req, res) => {
   try { res.json(await salvarConfigCoringa({ troca: req.body?.troca, aviso: req.body?.aviso })); }
