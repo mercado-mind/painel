@@ -3,8 +3,15 @@
 // Em CENTRAL_FONTE=supabase este adaptador responde aos MESMOS caminhos, no MESMO formato, lendo e gravando
 // nas tabelas central_* e no bucket privado central-midias. Nenhuma chamada sai para o ClickUp.
 
+import { AsyncLocalStorage } from "node:async_hooks";
+
 export const BUCKET_CENTRAL = "central-midias";
 export const USUARIO_PAINEL = "painel";
+// Quem fez a ação (e-mail do usuário logado) vale só para central_auditoria.quem. A autoria das linhas (criado_por) e o
+// /user continuam "painel": as checagens de criador do painel e do Mac (central_db.ESCRITORES) dependem disso.
+const usuarioDaRequisicao = new AsyncLocalStorage<string>();
+export const comUsuarioCentral = <T,>(email: string | null | undefined, fn: () => T): T => usuarioDaRequisicao.run(String(email || "").trim().toLowerCase() || USUARIO_PAINEL, fn);
+export const usuarioCentralAtual = () => usuarioDaRequisicao.getStore() || USUARIO_PAINEL;
 export type FonteCentral = "clickup" | "supabase";
 export const fonteCentral = (): FonteCentral => (process.env.CENTRAL_FONTE === "supabase" ? "supabase" : "clickup");
 
@@ -57,7 +64,8 @@ export type FonteSupabase = ((path: string, init?: RequestInit) => Promise<any>)
   thumbsEmLote: (ids: string[]) => Promise<Map<string, { lista: string; thumb: string | null; updated: number }>>;
 };
 
-export function criarFonteSupabase(db: Db, listas: IdsListas, quem = USUARIO_PAINEL) {
+export function criarFonteSupabase(db: Db, listas: IdsListas, auditor: () => string = usuarioCentralAtual) {
+  const quem = USUARIO_PAINEL;
   const ehUuid = (id: string) => /^[0-9a-f-]{36}$/i.test(id);
   async function acharPost(id: string) {
     const col = ehUuid(id) ? "id" : "clickup_id";
@@ -68,7 +76,7 @@ export function criarFonteSupabase(db: Db, listas: IdsListas, quem = USUARIO_PAI
     return chk(await db.from("central_eventos").select("*").eq(col, id).maybeSingle());
   }
   async function auditar(tabela: string, registro_id: string, acao: string, antes: any, depois: any) {
-    chk(await db.from("central_auditoria").insert({ tabela, registro_id, acao, quem, antes, depois }));
+    chk(await db.from("central_auditoria").insert({ tabela, registro_id, acao, quem: auditor(), antes, depois }));
   }
   async function anexosDe(postId: string) {
     const ms_ = chk(await db.from("central_midias").select("*").eq("post_id", postId).order("ordem", { ascending: true })) || [];

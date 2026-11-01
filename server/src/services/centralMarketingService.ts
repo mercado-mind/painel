@@ -708,6 +708,19 @@ export async function planoDoCard(id: string, fetcher = clickup) {
   return planejarPublicacao(d, anexos);
 }
 
+export const TAG_CORINGA_APROVADO = "coringa-aprovado";
+export const coringaAprovado = (c: Card) => c.tags.includes(TAG_CORINGA_APROVADO);
+// Única porta da aprovação prévia: sem esta etiqueta o central_coringa.py do Mac nunca usa o card.
+export async function aprovarCoringa(id: string, fetcher = clickup) {
+  if (!idCardValido(id)) throw new Error("Card inválido.");
+  const t = await fetcher(`/task/${id}?include_markdown_description=true`);
+  if (String(t?.list?.id) !== CENTRAL_LIST_ID) throw new Error("Esse card não é da lista do @kaue.fontana.");
+  const tags = (t.tags || []).map((g: any) => String(g.name).toLowerCase());
+  if (!tags.includes("coringa") || tags.includes("coringa-usado")) throw new Error("Esse card não está no banco de coringas.");
+  if (!(t.attachments || []).length || !/legenda pronta/i.test(String(t.markdown_description || ""))) throw new Error("Coringa sem mídia ou legenda pronta: complete antes de aprovar.");
+  await fetcher(`/task/${id}/tag/${TAG_CORINGA_APROVADO}`, { method: "POST" });
+  cache.clear();
+}
 export async function listCoringas(fetcher = clickup): Promise<Card[]> {
   const r = await fetcher(`/list/${CENTRAL_LIST_ID}/task?tags[]=coringa&include_closed=false`);
   return (r?.tasks || []).map(toCard).filter((c: Card) => c.state !== "postado");
