@@ -86,5 +86,6 @@ export const HELP: Record<string, HelpText> = {
   "fin.cards.limit": { what: "Quanto do limite está comprometido.", how: "Usado = faturas em aberto + parcelas futuras. Disponível = limite − usado.", source: "Compras no cartão do painel.", limits: "Só enxerga o que foi lançado no painel." },
   "fin.cards.current": { what: "A fatura que vence primeiro e ainda não foi paga.", how: "Soma das compras, parcelas e custos fixos do cartão com esse vencimento. \"Dar baixa\" marca todos como pagos na data informada.", source: "Compras no cartão do painel." },
   "fin.cards.next": { what: "A fatura do mês seguinte.", how: "O que já está lançado para o vencimento seguinte (compras depois do fechamento e parcelas).", source: "Compras no cartão do painel." },
+  "fin.costs.type": { what: "Se o custo é fixo ou variável.", how: "Escolhido no cadastro (obrigatório). Fixo = se repete todo mês com valor parecido (folha, aluguel, ferramentas); Variável = depende do mês (viagem, evento, compras).", source: "Cadastro de custos do painel.", limits: "Os antigos vieram assim: custos fixos cadastrados = Fixo; avulsos = Variável. Ajuste no lápis se algum estiver errado." },
   "fin.costs.active": { what: "Custos fixos valendo no mês.", how: "Custos fixos ativos com vigência que inclui o mês.", source: "Cadastro de custos fixos." },
 };

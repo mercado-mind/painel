@@ -30,11 +30,14 @@ async function readAll(table: string, columns: string) {
     return rows;
 }
 
-const EXPENSE_COLUMNS = "id, source, fixed_cost_id, funding_source, reference_month, due_date, paid_at, planned_value, actual_value, status, cost_class, category, description, payment_method, notes, purchase_date, card_id, payment_date_manual, installment_group, installment_number, installment_total";
+const EXPENSE_COLUMNS = "id, source, fixed_cost_id, funding_source, reference_month, due_date, paid_at, planned_value, actual_value, status, cost_class, category, description, payment_method, notes, purchase_date, card_id, payment_date_manual, installment_group, installment_number, installment_total, cost_type";
 const CARD_COLUMNS = "id, name, credit_limit, closing_day, due_day, active";
-const FIXED_COLUMNS = "id, legacy_id, description, category, cost_class, monthly_value, payment_method, due_day, start_month, end_month, status, funding_source, notes, card_id";
+const FIXED_COLUMNS = "id, legacy_id, description, category, cost_class, monthly_value, payment_method, due_day, start_month, end_month, status, funding_source, notes, card_id, cost_type";
 const CLASSES = ["operacao", "crescimento", "protecao"];
 const SOURCES = ["Caixa operacional", "Caixa"];
+/** Tipo de custo (Pedro, 01/11): obrigatório nos cadastros. */
+export const COST_TYPES = ["fixo", "variavel"];
+const costTypeOf = (value: unknown) => (COST_TYPES.includes(String(value)) ? String(value) : null);
 /** Formas de pagamento de saídas: Pix + um "Cartão <nome>" por cartão cadastrado. */
 export const PAYMENT_METHODS = ["Pix", "Cartão C6", "Cartão Asaas"];
 /** Formas de recebimento (entradas). */
@@ -54,7 +57,7 @@ async function loadCards(): Promise<CreditCard[]> {
 const cardOf = (cards: CreditCard[], method: unknown) => cards.find((c) => cardMethod(c) === String(method || ""));
 const methodsOf = (cards: CreditCard[]) => ["Pix", ...cards.filter((c) => c.active).map(cardMethod)];
 
-function toExpense(row: any): Expense & { id: number; source: string; paymentMethod: string | null; notes: string | null; fixedCostId: number | null; purchaseDate: string | null; cardId: number | null; paymentDateManual: boolean; installmentNumber: number | null; installmentTotal: number | null } {
+function toExpense(row: any): Expense & { id: number; source: string; paymentMethod: string | null; notes: string | null; fixedCostId: number | null; purchaseDate: string | null; cardId: number | null; paymentDateManual: boolean; installmentNumber: number | null; installmentTotal: number | null; costType: string } {
     return {
         id: row.id, source: row.source, fixedCostId: row.fixed_cost_id, referenceMonth: row.reference_month, dueDate: row.due_date, paidAt: row.paid_at,
         plannedValue: row.planned_value === null ? null : Number(row.planned_value), actualValue: row.actual_value === null ? null : Number(row.actual_value),
@@ -63,6 +66,7 @@ function toExpense(row: any): Expense & { id: number; source: string; paymentMet
         paymentMethod: row.payment_method || null, notes: row.notes || null,
         purchaseDate: row.purchase_date || null, cardId: row.card_id === null || row.card_id === undefined ? null : Number(row.card_id),
         paymentDateManual: Boolean(row.payment_date_manual), installmentNumber: row.installment_number ?? null, installmentTotal: row.installment_total ?? null,
+        costType: row.cost_type || (row.source === "custo_fixo" ? "fixo" : "variavel"),
     };
 }
 
@@ -71,7 +75,7 @@ function toFixed(row: any): FixedCost & Record<string, any> {
         id: row.id, legacyId: row.legacy_id, description: row.description, category: row.category, costClass: row.cost_class,
         monthlyValue: Number(row.monthly_value || 0), paymentMethod: row.payment_method, dueDay: row.due_day,
         startMonth: row.start_month, endMonth: row.end_month, status: row.status, fundingSource: row.funding_source || "Caixa operacional", notes: row.notes,
-        cardId: row.card_id ?? null,
+        cardId: row.card_id ?? null, costType: row.cost_type || "fixo",
     };
 }
 
@@ -124,6 +128,7 @@ export class FinanceService {
                 description: cost.description, category: cost.category, cost_class: cost.costClass, planned_value: cost.monthlyValue,
                 payment_method: cost.paymentMethod, funding_source: cost.fundingSource,
                 ...(cost.cardId ? { card_id: cost.cardId } : {}),
+                cost_type: cost.costType || "fixo",
             };
             if (!current) {
                 const { error } = await supabase.from("fin_expenses").insert({ ...row, source: "custo_fixo", status: "pendente" });
@@ -179,6 +184,7 @@ export class FinanceService {
             cost_class: CLASSES.includes(body?.costClass) ? body.costClass : "operacao",
             monthly_value: num(body?.monthlyValue) ?? 0, payment_method: methods.includes(body?.paymentMethod) ? body.paymentMethod : null,
             card_id: cardOf(cards, body?.paymentMethod)?.id ?? null,
+            cost_type: costTypeOf(body?.costType),
             due_day: Math.min(31, Math.max(1, num(body?.dueDay) ?? 5)),
             start_month: /^\d{4}-\d{2}/.test(String(body?.startMonth || "")) ? `${String(body.startMonth).slice(0, 7)}-01` : null,
             end_month: /^\d{4}-\d{2}/.test(String(body?.endMonth || "")) ? `${String(body.endMonth).slice(0, 7)}-01` : null,
@@ -187,6 +193,7 @@ export class FinanceService {
             notes: body?.notes || null,
         };
         if (!row.description) return { errors: ["Informe a descrição do custo."] };
+        if (!row.cost_type) return { errors: ["Informe o tipo de custo: Fixo ou Variável."] };
         if (!row.start_month) return { errors: ["Informe o mês de início."] };
         const result = id
             ? await supabase.from("fin_fixed_costs").update(row).eq("id", id).select("id").single()
@@ -206,6 +213,8 @@ export class FinanceService {
         if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { errors: ["Informe a data do gasto."] };
         const value = num(body?.value);
         if (!value || value <= 0) return { errors: ["Informe o valor."] };
+        const costType = costTypeOf(body?.costType);
+        if (!costType) return { errors: ["Informe o tipo de custo: Fixo ou Variável."] };
         const cards = await loadCards();
         const methods = methodsOf(cards);
         const method = methods.includes(body?.paymentMethod) ? String(body.paymentMethod) : null;
@@ -215,7 +224,7 @@ export class FinanceService {
             source: "avulsa", description: String(body?.description || "").trim() || "Gasto avulso", category: body?.category || "Sem categoria",
             cost_class: CLASSES.includes(body?.costClass) ? body.costClass : "operacao",
             payment_method: method, funding_source: SOURCES.includes(body?.fundingSource) ? body.fundingSource : "Caixa operacional",
-            notes: body?.notes || null, purchase_date: date, card_id: card?.id ?? null, payment_date_manual: Boolean(card && manualDate),
+            notes: body?.notes || null, purchase_date: date, card_id: card?.id ?? null, payment_date_manual: Boolean(card && manualDate), cost_type: costType,
         };
         if (!card) {
             const status = body?.status === "pago" ? "pago" : "pendente";

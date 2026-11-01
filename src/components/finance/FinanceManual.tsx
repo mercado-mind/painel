@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { CardFields, ENTRY_METHODS, methodSelect, selectClass, usePaymentMethods, useSaver } from "./PaymentsCostsViews";
+import { CardFields, ENTRY_METHODS, costTypeSelect, methodSelect, selectClass, usePaymentMethods, useSaver } from "./PaymentsCostsViews";
 
 const brl = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const date = (d: string | null) => (d ? d.slice(0, 10).split("-").reverse().join("/") : "—");
@@ -60,7 +60,7 @@ export function ManualEntryButton({ invoices }: { invoices: OpenInvoice[] }) {
 export function ManualExitButton({ month }: { month: string }) {
   const { saving, run } = useSaver();
   const { methods, cards } = usePaymentMethods();
-  const blank = { date: today().startsWith(month) ? today() : `${month}-01`, description: "", category: "", costClass: "operacao", value: "", status: "pago", paymentMethod: "Pix", fundingSource: "Caixa", notes: "", installments: "1", paymentDate: "", paymentDateManual: false };
+  const blank = { costType: "", date: today().startsWith(month) ? today() : `${month}-01`, description: "", category: "", costClass: "operacao", value: "", status: "pago", paymentMethod: "Pix", fundingSource: "Caixa", notes: "", installments: "1", paymentDate: "", paymentDateManual: false };
   const [form, setForm] = useState<typeof blank | null>(null);
   const isCard = Boolean(form && cards.some((c) => c.method === form.paymentMethod));
   const field = (key: "date" | "description" | "category" | "value" | "notes", label: string, type = "text") => form && (
@@ -75,6 +75,7 @@ export function ManualExitButton({ month }: { month: string }) {
           {form && (
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="sm:col-span-2">{field("description", "Descrição")}</div>
+              {costTypeSelect(form.costType, (v) => setForm({ ...form, costType: v }))}
               {field("date", isCard ? "Data da compra" : "Data", "date")}
               {field("value", isCard ? "Valor total (R$)" : "Valor (R$)", "number")}
               {field("category", "Categoria")}
@@ -84,7 +85,7 @@ export function ManualExitButton({ month }: { month: string }) {
               {methodSelect(form.paymentMethod, (v) => setForm({ ...form, paymentMethod: v }), methods)}
               <CardFields form={form} cards={cards} set={(patch) => setForm({ ...form, ...patch })} />
               {field("notes", "Observação")}
-              <div className="flex justify-end sm:col-span-2"><Button type="button" disabled={saving} onClick={async () => { if (await run(() => apiPost("/api/finance/one-off", form), isCard ? (Number(form.installments) > 1 ? `Compra lançada em ${Number(form.installments)} parcelas` : "Compra no cartão registrada (entra no caixa quando a fatura for paga)") : "Saída registrada")) setForm(null); }}>Salvar</Button></div>
+              <div className="flex justify-end sm:col-span-2"><Button type="button" disabled={saving || !form.costType} title={form.costType ? undefined : "Escolha o tipo de custo"} onClick={async () => { if (await run(() => apiPost("/api/finance/one-off", form), isCard ? (Number(form.installments) > 1 ? `Compra lançada em ${Number(form.installments)} parcelas` : "Compra no cartão registrada (entra no caixa quando a fatura for paga)") : "Saída registrada")) setForm(null); }}>Salvar</Button></div>
             </div>
           )}
         </DialogContent>
