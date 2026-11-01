@@ -45,7 +45,7 @@ export async function importar(db: any, dir: string, aplicar: boolean, log = con
   const eventos = tarefas.filter((t) => String(t.list?.id) === LISTA_SISTEMA);
   const anexosDir = path.join(dir, "anexos");
   const anexos = (fs.existsSync(anexosDir) ? fs.readdirSync(anexosDir) : []).map((f) => ({ f, a: lerAnexo(f) })).filter((x) => x.a);
-  const r = { posts: posts.length, eventos: eventos.length, comentarios: 0, midias: 0, midiasSemPost: 0, ignoradas: tarefas.length - posts.length - eventos.length };
+  const r = { posts: posts.length, eventos: eventos.length, comentarios: 0, midias: 0, midiasSemPost: 0, midiasGrandes: 0, ignoradas: tarefas.length - posts.length - eventos.length };
   const idPorClickup = new Map<string, string>();
   const chk = (x: any) => { if (x.error) throw new Error(x.error.message || String(x.error)); return x.data; };
 
@@ -73,7 +73,9 @@ export async function importar(db: any, dir: string, aplicar: boolean, log = con
     const n = (ordem.get(a!.taskId) || 0) + 1; ordem.set(a!.taskId, n);
     const storage_path = `${a!.taskId}/${a!.attachmentId}.${a!.ext}`;
     const buf = fs.readFileSync(path.join(anexosDir, f));
-    chk(await db.storage.from(BUCKET_CENTRAL).upload(storage_path, buf, { upsert: true, contentType: MIME[a!.ext] || "application/octet-stream" }));
+    const up = await db.storage.from(BUCKET_CENTRAL).upload(storage_path, buf, { upsert: true, contentType: MIME[a!.ext] || "application/octet-stream" });
+    if (up.error && /maximum allowed size/i.test(up.error.message)) { log(`GRANDE DEMAIS para o bucket (${(buf.length / 1048576).toFixed(0)} MB), pulado: ${f}`); r.midiasGrandes = (r.midiasGrandes || 0) + 1; continue; }
+    chk(up);
     chk(await db.from("central_midias").upsert({ post_id: postId, clickup_attachment_id: a!.attachmentId, ordem: n, titulo: a!.titulo, extensao: a!.ext, tipo: tipoMidia(a!.ext),
       storage_path, tamanho: buf.length }, { onConflict: "clickup_attachment_id" }));
     r.midias++;
