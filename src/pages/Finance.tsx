@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { CostsView, PaymentsView, SearchBox, matches } from "@/components/finance/PaymentsCostsViews";
 import { ManualEntryButton, ManualExitButton, type OpenInvoice } from "@/components/finance/FinanceManual";
+import { CardsView } from "@/components/finance/CardsView";
 
 interface Overview {
   month: string;
@@ -22,6 +23,7 @@ interface Overview {
     mrr: number; activeMensal: number; ticket: number; operationalCost: number; profit: number; margin: number | null;
     totalCost: number; variableCost: number; variableCategories: string[]; receivableThisMonth: number; overdue: number;
     renewalNextMonth: { month: string; count: number; ticket: number; estimated: number; list: Array<{ storeName: string; endDate: string }> };
+    cardSpend?: Array<{ name: string; method: string; value: number }>;
   };
   receivables: {
     open: Array<{ month: string; amount: number; count: number }>;
@@ -56,7 +58,7 @@ function Kpi({ label, value, hint, tone, help }: { label: string; value: string;
 }
 
 const PIE_COLORS = ["#2563eb", "#16a34a", "#f59e0b", "#dc2626", "#7c3aed", "#0891b2", "#db2777", "#65a30d", "#ea580c", "#475569"];
-const VIEWS: Record<string, string> = { central: "Central", dre: "DRE", "entradas-saidas": "Entradas e saídas", "a-receber": "A receber", custos: "Custos", pagamentos: "Pagamentos" };
+const VIEWS: Record<string, string> = { central: "Central", dre: "DRE", "entradas-saidas": "Entradas e saídas", "a-receber": "A receber", custos: "Custos", pagamentos: "Pagamentos", cartoes: "Cartões" };
 const dateTime = (iso: string | null) => (iso ? new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—");
 
 /** Central · Financeiro (somente admin, regime de caixa): DRE, entradas e saídas, a receber. */
@@ -111,6 +113,7 @@ export default function Finance() {
             <Kpi help="fin.profit" label="Lucro líquido" value={brl(data.kpis.profit)} tone={data.kpis.profit < 0 ? "text-red-600" : "text-emerald-700"} />
             <Kpi help="fin.margin" label="Margem" value={data.kpis.margin === null ? "—" : `${data.kpis.margin}%`} hint="Lucro líquido ÷ receita bruta" />
             <Kpi help="fin.renewal" label={`Renovação ${monthName(next.month)}`} value={brl(next.estimated)} hint={`${next.count} contratos × ${brl(next.ticket)}`} />
+            {(data.kpis.cardSpend || []).map((c) => <Kpi key={c.method} help="fin.cards.spend" label={`Gasto no mês · ${c.method}`} value={brl(c.value)} hint="Pela data da compra · não mexe no caixa" />)}
           </div>}
 
           {view === "central" && (
@@ -144,6 +147,7 @@ export default function Finance() {
 
           {view === "custos" && <CostsView month={month} />}
           {view === "pagamentos" && <PaymentsView month={month} />}
+          {view === "cartoes" && <CardsView month={month} />}
 
           {view === "dre" && (
             <div className="space-y-5">

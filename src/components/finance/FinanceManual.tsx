@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { methodSelect, selectClass, useSaver } from "./PaymentsCostsViews";
+import { CardFields, ENTRY_METHODS, methodSelect, selectClass, usePaymentMethods, useSaver } from "./PaymentsCostsViews";
 
 const brl = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const date = (d: string | null) => (d ? d.slice(0, 10).split("-").reverse().join("/") : "—");
@@ -45,7 +45,7 @@ export function ManualEntryButton({ invoices }: { invoices: OpenInvoice[] }) {
               <div><Label htmlFor="me-amount">Valor (R$)</Label><Input id="me-amount" type="number" step="0.01" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} /></div>
               <div className="sm:col-span-2"><Label htmlFor="me-client">Cliente</Label><Input id="me-client" value={form.clientName} onChange={(e) => setForm({ ...form, clientName: e.target.value })} /></div>
               <div><Label>Formato</Label><select className={selectClass} value={form.contractModel} onChange={(e) => setForm({ ...form, contractModel: e.target.value })}><option value="">—</option><option>MRR</option><option>TCV</option></select></div>
-              {methodSelect(form.paymentMethod, (v) => setForm({ ...form, paymentMethod: v }))}
+              {methodSelect(form.paymentMethod, (v) => setForm({ ...form, paymentMethod: v }), ENTRY_METHODS)}
               <div className="sm:col-span-2"><Label htmlFor="me-notes">Observação</Label><Input id="me-notes" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></div>
               <div className="flex justify-end sm:col-span-2"><Button type="button" disabled={saving} onClick={save}>Salvar</Button></div>
             </div>
@@ -59,9 +59,11 @@ export function ManualEntryButton({ invoices }: { invoices: OpenInvoice[] }) {
 /** Saída manual = gasto avulso (o mesmo cadastro da aba Custos). */
 export function ManualExitButton({ month }: { month: string }) {
   const { saving, run } = useSaver();
-  const blank = { date: today().startsWith(month) ? today() : `${month}-01`, description: "", category: "", costClass: "operacao", value: "", status: "pago", paymentMethod: "Pix", fundingSource: "Caixa", notes: "" };
+  const { methods, cards } = usePaymentMethods();
+  const blank = { date: today().startsWith(month) ? today() : `${month}-01`, description: "", category: "", costClass: "operacao", value: "", status: "pago", paymentMethod: "Pix", fundingSource: "Caixa", notes: "", installments: "1", paymentDate: "", paymentDateManual: false };
   const [form, setForm] = useState<typeof blank | null>(null);
-  const field = (key: keyof typeof blank, label: string, type = "text") => form && (
+  const isCard = Boolean(form && cards.some((c) => c.method === form.paymentMethod));
+  const field = (key: "date" | "description" | "category" | "value" | "notes", label: string, type = "text") => form && (
     <div><Label htmlFor={`mx-${key}`}>{label}</Label><Input id={`mx-${key}`} type={type} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} /></div>
   );
   return (
@@ -73,15 +75,16 @@ export function ManualExitButton({ month }: { month: string }) {
           {form && (
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="sm:col-span-2">{field("description", "Descrição")}</div>
-              {field("date", "Data", "date")}
-              {field("value", "Valor (R$)", "number")}
+              {field("date", isCard ? "Data da compra" : "Data", "date")}
+              {field("value", isCard ? "Valor total (R$)" : "Valor (R$)", "number")}
               {field("category", "Categoria")}
               <div><Label>Tipo</Label><select className={selectClass} value={form.costClass} onChange={(e) => setForm({ ...form, costClass: e.target.value })}><option value="operacao">Operação</option><option value="crescimento">Crescimento</option><option value="protecao">Proteção</option></select></div>
               <div><Label>Fonte do dinheiro</Label><select className={selectClass} value={form.fundingSource} onChange={(e) => setForm({ ...form, fundingSource: e.target.value })}><option>Caixa operacional</option><option>Caixa</option></select></div>
-              <div><Label>Situação</Label><select className={selectClass} value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}><option value="pago">Pago</option><option value="pendente">Pendente</option></select></div>
-              {methodSelect(form.paymentMethod, (v) => setForm({ ...form, paymentMethod: v }))}
+              {!isCard && <div><Label>Situação</Label><select className={selectClass} value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}><option value="pago">Pago</option><option value="pendente">Pendente</option></select></div>}
+              {methodSelect(form.paymentMethod, (v) => setForm({ ...form, paymentMethod: v }), methods)}
+              <CardFields form={form} cards={cards} set={(patch) => setForm({ ...form, ...patch })} />
               {field("notes", "Observação")}
-              <div className="flex justify-end sm:col-span-2"><Button type="button" disabled={saving} onClick={async () => { if (await run(() => apiPost("/api/finance/one-off", form), "Saída registrada")) setForm(null); }}>Salvar</Button></div>
+              <div className="flex justify-end sm:col-span-2"><Button type="button" disabled={saving} onClick={async () => { if (await run(() => apiPost("/api/finance/one-off", form), isCard ? (Number(form.installments) > 1 ? `Compra lançada em ${Number(form.installments)} parcelas` : "Compra no cartão registrada (entra no caixa quando a fatura for paga)") : "Saída registrada")) setForm(null); }}>Salvar</Button></div>
             </div>
           )}
         </DialogContent>

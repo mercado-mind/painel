@@ -43,6 +43,11 @@ router.post("/fixed-costs", wrap("salvar custo fixo", (req) => FinanceService.sa
 router.put("/fixed-costs/:id", wrap("salvar custo fixo", (req) => FinanceService.saveFixedCost(req.body, String(req.params.id))));
 router.post("/one-off", wrap("salvar gasto avulso", (req) => FinanceService.saveOneOff(req.body)));
 router.put("/one-off/:id", wrap("salvar gasto avulso", (req) => FinanceService.saveOneOff(req.body, String(req.params.id))));
+router.get("/cards", wrap("cartões", (req) => FinanceService.cards(req.query.month)));
+router.get("/payment-methods", wrap("formas de pagamento", () => FinanceService.paymentMethods()));
+router.post("/cards", wrap("salvar cartão", (req) => FinanceService.saveCard(req.body)));
+router.put("/cards/:id", wrap("salvar cartão", (req) => FinanceService.saveCard(req.body, String(req.params.id))));
+router.post("/cards/:id/pay-invoice", wrap("dar baixa na fatura", (req) => FinanceService.payInvoice(String(req.params.id), req.body)));
 
 // Sincronizar Asaas agora (somente leitura no Asaas; grava recebimentos no painel).
 router.post("/asaas-sync", async (_req, res) => {

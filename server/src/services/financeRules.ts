@@ -230,3 +230,78 @@ export function dueDateForMonth(month: string, dueDay: number | null): string {
     const day = Math.min(Math.max(1, dueDay || 1), last);
     return `${month}-${String(day).padStart(2, "0")}`;
 }
+
+// ---------- Cartões de crédito ----------
+
+export interface CreditCard { id: number; name: string; creditLimit: number; closingDay: number; dueDay: number; active: boolean }
+export interface CardExpense { cardId: number | null; purchaseDate: string | null; dueDate: string | null; status: string; value: number; description?: string | null; installmentNumber?: number | null; installmentTotal?: number | null }
+
+/** Forma de pagamento de um cartão ("Cartão C6", "Cartão Asaas"). */
+export const cardMethod = (card: Pick<CreditCard, "name">) => `Cartão ${card.name}`;
+
+const dayIn = (month: string, day: number) => dueDateForMonth(month, day);
+
+/**
+ * Fechamento da fatura em que cai uma compra: compra antes do dia de fechamento
+ * fecha no mesmo mês; no dia do fechamento ou depois, no mês seguinte
+ * (ex.: Asaas fecha dia 05 — compra em 05/10 cai na fatura que fecha 05/11).
+ */
+export function cardClosingDate(purchaseDate: string, closingDay: number): string {
+    const month = purchaseDate.slice(0, 7);
+    const closing = dayIn(month, closingDay);
+    return purchaseDate < closing ? closing : dayIn(addMonths(`${month}-01`, 1).slice(0, 7), closingDay);
+}
+
+/** Vencimento (data de pagamento) da fatura que fecha em `closingDate`. */
+export function cardDueForClosing(closingDate: string, closingDay: number, dueDay: number): string {
+    const month = closingDate.slice(0, 7);
+    return dueDay > closingDay ? dayIn(month, dueDay) : dayIn(addMonths(`${month}-01`, 1).slice(0, 7), dueDay);
+}
+
+/** Data de pagamento de uma compra no cartão (vencimento da fatura em que ela cai). */
+export function cardPaymentDate(purchaseDate: string, card: Pick<CreditCard, "closingDay" | "dueDay">): string {
+    return cardDueForClosing(cardClosingDate(purchaseDate, card.closingDay), card.closingDay, card.dueDay);
+}
+
+/** Parcelas: uma por fatura, a partir do primeiro vencimento; centavos que sobram vão na última. */
+export function installmentPlan(value: number, count: number, firstDue: string, dueDay: number): Array<{ number: number; dueDate: string; value: number }> {
+    const n = Math.max(1, Math.min(48, Math.floor(count || 1)));
+    const each = round2(value / n);
+    return Array.from({ length: n }, (_, i) => ({
+        number: i + 1,
+        dueDate: i === 0 ? firstDue : dayIn(addMonths(`${firstDue.slice(0, 7)}-01`, i).slice(0, 7), dueDay),
+        value: i === n - 1 ? round2(value - each * (n - 1)) : each,
+    }));
+}
+
+/**
+ * Resumo de cada cartão: usado = tudo em aberto (faturas abertas + parcelas futuras),
+ * disponível = limite − usado, fatura atual (próximo vencimento a partir de hoje),
+ * próxima fatura e "gasto no mês" (compras com data de compra no mês — não mexe no caixa).
+ */
+export function cardsSummary(cards: CreditCard[], expenses: CardExpense[], day: string, month: string) {
+    return cards.map((card) => {
+        const mine = expenses.filter((e) => e.cardId === card.id && e.status !== "cancelado");
+        const open = mine.filter((e) => e.status !== "pago");
+        const used = round2(open.reduce((t, e) => t + e.value, 0));
+        // Fatura atual = a primeira em aberto que vence de hoje em diante; sem nenhuma, a que recebe as compras de hoje.
+        const firstOpenDue = open.filter((e) => (e.dueDate || "") >= day).map((e) => String(e.dueDate)).sort()[0];
+        const accumulating = cardPaymentDate(day, card);
+        const current = firstOpenDue && firstOpenDue < accumulating ? firstOpenDue : accumulating;
+        const nextDue = dayIn(addMonths(`${current.slice(0, 7)}-01`, 1).slice(0, 7), card.dueDay);
+        const invoice = (due: string) => {
+            const items = mine.filter((e) => e.dueDate === due);
+            return { dueDate: due, total: round2(items.reduce((t, e) => t + e.value, 0)), count: items.length, paid: items.length > 0 && items.every((e) => e.status === "pago") };
+        };
+        const overdue = open.filter((e) => (e.dueDate || "") < day);
+        const spentInMonth = round2(mine.filter((e) => monthOf(e.purchaseDate) === month).reduce((t, e) => t + e.value, 0));
+        return {
+            id: card.id, name: card.name, method: cardMethod(card), creditLimit: card.creditLimit, closingDay: card.closingDay, dueDay: card.dueDay, active: card.active,
+            used, available: round2(card.creditLimit - used), usedPct: card.creditLimit > 0 ? Math.round((used / card.creditLimit) * 1000) / 10 : null,
+            currentInvoice: invoice(current), nextInvoice: invoice(nextDue),
+            overdue: round2(overdue.reduce((t, e) => t + e.value, 0)),
+            futureInstallments: round2(open.filter((e) => (e.dueDate || "") > nextDue).reduce((t, e) => t + e.value, 0)),
+            spentInMonth,
+        };
+    });
+}
