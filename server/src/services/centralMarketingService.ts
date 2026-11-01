@@ -3,19 +3,22 @@
 // Fase 1 sem tabelas novas: o ClickUp é a fonte e as metas ficam no código.
 
 import { criarLimitador, portaoClickup } from "./clickupLimiter";
-import { criarFonteSupabase, fonteCentral, type FonteSupabase } from "./centralSupabaseFonte";
+import { criarFonteSupabase, fonteCentral, tipoMidia, type FonteSupabase } from "./centralSupabaseFonte";
 
 const DAY = 86_400_000;
 const TZ_OFFSET = -3 * 3600_000; // America/Sao_Paulo (sem horário de verão)
 
 export const CENTRAL_LIST_ID = process.env.CENTRAL_MKT_CLICKUP_LIST || "901318391679";
 export const METAS = { feed: 4, reels: 2, stories: 10 };
+// Id de card: legado do ClickUp (alfanumérico) ou uuid (card criado direto no banco). O id entra no caminho da API: "../" ou "?" nunca passam.
+export const ID_CARD = /^(?:[a-z0-9]{6,15}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+export const idCardValido = (v: unknown): v is string => typeof v === "string" && ID_CARD.test(v);
 
 export type CardState = "revisao" | "standby" | "aprovado" | "programado" | "postado" | "fechado";
 export type Formato = "reel" | "story" | "carrossel" | "estatico";
 export type Card = {
   id: string; name: string; title: string; status: string; state: CardState; tags: string[];
-  due: number | null; day: string | null; hour: string | null; formato: Formato; url: string; thumb: string | null; corrigido: boolean; video?: string | null; tipoStory?: string | null; updated?: number;
+  due: number | null; day: string | null; hour: string | null; formato: Formato; url: string; thumb: string | null; corrigido: boolean; video?: string | null; tipoStory?: string | null; updated?: number; temVideo?: boolean; gravar?: "gravar" | "confirmar" | null; vouGravar?: boolean;
 };
 
 const clickupKey = () => process.env.CHAVE_CLICKUP?.replace(/['"\r\n]+/g, "").trim() || "";
@@ -25,10 +28,25 @@ export function dayStart(day: string) { return Date.parse(`${day}T00:00:00Z`) - 
 
 export function formatoDe(name: string): Formato {
   const n = name.toLowerCase();
-  if (/\breels?\b|cinema em cenas|v[ií]deo/.test(n)) return "reel";
   if (/\bstor(y|ies)\b/.test(n)) return "story";
-  if (/carrossel|cards?\b|\[not[ií]cia\]/.test(n)) return "carrossel";
+  if (/\breels?\b|^\s*v[ií]deo\b/.test(n)) return "reel";
+  if (/carrossel|cards?\b|\[not[ií]cia\]|cinema em cenas/.test(n)) return "carrossel";
   return "estatico";
+}
+// A mídia real manda: vídeo = Reel, imagem = feed. O nome só decide story e card ainda sem mídia.
+export function formatoReal(nomeFormato: string, tipos: string[]): Formato {
+  const peloNome = formatoDe(nomeFormato);
+  if (peloNome === "story") return "story";
+  if (tipos.includes("video")) return "reel";
+  const imgs = tipos.filter((t) => t === "imagem").length;
+  return imgs > 1 ? "carrossel" : imgs === 1 ? "estatico" : peloNome;
+}
+// Caixinha só com pergunta: "gravar" (ao vivo, ele responde em vídeo) ou "confirmar" (regra a confirmar). Nunca é publicada.
+export function gravarDe(tags: string[], desc: string): "gravar" | "confirmar" | null {
+  if (tags.includes("gravar")) return "gravar";
+  if (tags.includes("confirmar")) return "confirmar";
+  const m = String(desc || "").match(/Status:\s*(ao_vivo|confirmar)\b/);
+  return m ? (m[1] === "confirmar" ? "confirmar" : "gravar") : /\(só a pergunta/.test(String(desc || "")) ? "gravar" : null;
 }
 
 // Tipo do story pelo nome do card ("@kaue.fontana — DD/MM — Story caixinha — tema").
@@ -41,8 +59,8 @@ export function tipoStory(name: string): string {
 export const ehCaixinha = (c: Card) => c.formato === "story" && (c.tipoStory === "Caixinha" || c.tags.includes("caixinha"));
 export function storiesDoDia(cards: Card[], meta = METAS.stories) {
   const stories = cards.filter((c) => c.formato === "story").sort((a, b) => (a.due || 0) - (b.due || 0));
-  const ativos = stories.filter((c) => c.state !== "standby" && c.state !== "fechado");
-  const caixinhas = stories.filter(ehCaixinha);
+  const ativos = stories.filter((c) => c.state !== "standby" && c.state !== "fechado" && !c.gravar);
+  const caixinhas = stories.filter((c) => ehCaixinha(c) && !c.gravar);
   return { meta, stories, caixinhas: { total: caixinhas.length, revisao: caixinhas.filter((c) => c.state === "revisao").length,
     aprovadas: caixinhas.filter((c) => ["aprovado", "programado", "postado"].includes(c.state)).length }, previstos: ativos.length, aprovados: ativos.filter((c) => c.state === "aprovado" || c.state === "programado" || c.state === "postado").length, revisao: ativos.filter((c) => c.state === "revisao").length };
 }
@@ -64,12 +82,14 @@ export function toCard(t: any): Card {
   const img = (t.attachments || []).find((a: any) => /^(png|jpe?g|webp)$/i.test(a.extension || ""));
   const vid = (t.attachments || []).find((a: any) => /^(mp4|mov)$/i.test(a.extension || ""));
   const parts = name.split(" — ");
+  const midiaTipos: string[] = t.midia_tipos ?? (t.attachments || []).map((a: any) => tipoMidia(String(a.extension || "")));
+  const formato = formatoReal(parts[2] || name, midiaTipos);
   return {
     id: t.id, name, title: parts.length >= 4 ? parts.slice(3).join(" — ").replace(/\s*\(\d{1,2}h\d{0,2}\)\s*$/, "") : name,
     status: t.status?.status || "", state: estadoDe(t.status?.status || "", tags), tags,
     due, day: due ? localDay(due) : null, hour: hour ? `${hour[1].padStart(2, "0")}h${hour[2] || ""}` : null,
-    formato: formatoDe(parts[2] || name), url: t.url, thumb: img?.thumbnail_large || img?.url || null, corrigido: tags.includes("corrigido"),
-    video: vid?.url || null, updated: Number(t.date_updated || 0), tipoStory: formatoDe(parts[2] || name) === "story" ? tipoStory(parts.length >= 4 ? `${parts[2]} ${parts.slice(3).join(" ")}` : name) : null,
+    formato, temVideo: midiaTipos.includes("video"), gravar: gravarDe(tags, String(t.markdown_description || t.description || "")), vouGravar: tags.includes("vou-gravar"), url: t.url, thumb: img?.thumbnail_large || img?.url || null, corrigido: tags.includes("corrigido"),
+    video: vid?.url || null, updated: Number(t.date_updated || 0), tipoStory: formato === "story" ? tipoStory(parts.length >= 4 ? `${parts[2]} ${parts.slice(3).join(" ")}` : name) : null,
   };
 }
 
@@ -128,16 +148,30 @@ export async function listCards(fromDay: string, days: number, fetcher = clickup
 }
 
 export async function aprovarCard(id: string, fetcher = clickup) {
-  if (!/^[a-z0-9]{6,12}$/i.test(id)) throw new Error("Card inválido.");
-  const t = await fetcher(`/task/${id}`);
+  if (!idCardValido(id)) throw new Error("Card inválido.");
+  const t = await fetcher(`/task/${id}?include_markdown_description=true`);
   if (String(t?.list?.id) !== CENTRAL_LIST_ID) throw new Error("Esse card não é da lista do @kaue.fontana.");
+  // Caixinha para gravar: "aprovar" (botão antigo, lote, API) significa só "vou gravar". Nunca vira aprovado.
+  if (toCard(t).gravar) return vouGravar(id, fetcher);
   await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ status: "aprovado" }) });
+  cache.clear(); cacheFila = null;
+}
+export async function vouGravar(id: string, fetcher = clickup) {
+  if (!idCardValido(id)) throw new Error("Card inválido.");
+  const t = await fetcher(`/task/${id}?include_markdown_description=true`);
+  if (String(t?.list?.id) !== CENTRAL_LIST_ID) throw new Error("Esse card não é da lista do @kaue.fontana.");
+  const c = toCard(t);
+  if (!c.gravar) throw new Error("Esse card não é uma caixinha para gravar.");
+  await fetcher(`/task/${id}/tag/${c.gravar}`, { method: "POST" });
+  await fetcher(`/task/${id}/tag/vou-gravar`, { method: "POST" });
+  await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ status: "stand-by" }) });
   cache.clear(); cacheFila = null;
 }
 
 // ---- Instagram (o que realmente saiu hoje) ----
 const igToken = () => process.env.META_IG_TOKEN_PUBLICAR || process.env.INST_API_KEY_KAUE || "";
-const igAccount = () => process.env.META_INSTAGRAM_ACCOUNT_ID || "";
+// Nome no Vercel: META_INSTAGRAM_ACCOUNT_ID; no cofre do Mac: META_IG_ACCOUNT_ID. Os dois valem.
+const igAccount = () => process.env.META_INSTAGRAM_ACCOUNT_ID || process.env.META_IG_ACCOUNT_ID || "";
 export type IgHoje = { feed: number; reels: number; stories: number; limite: { usado: number; total: number } | null; erro: string | null };
 
 async function graph(path: string, params: Record<string, string>) {
@@ -173,8 +207,9 @@ export async function instagramHoje(day: string, g = graph): Promise<IgHoje> {
 
 // ---- Alertas ----
 export type Alerta = { nivel: "critico" | "atencao"; texto: string; detalhe: string; cardId?: string; url?: string };
-export function alertas(cards: Card[], ig: IgHoje, now = Date.now()): Alerta[] {
+export function alertas(todos: Card[], ig: IgHoje, now = Date.now()): Alerta[] {
   const hoje = localDay(now), out: Alerta[] = [];
+  const cards = todos.filter((c) => !c.gravar); // caixinha para gravar não é publicada: não tem horário a perder
   for (const c of cards.filter((c) => c.day === hoje && c.state === "revisao" && c.due && c.due > now)) {
     const h = (c.due! - now) / 3600_000;
     out.push({ nivel: h <= 2 ? "critico" : "atencao", texto: `"${c.title}" aguarda sua aprovação`, detalhe: `Sai às ${c.hour || "hoje"}; faltam ${h < 1 ? Math.round(h * 60) + " min" : h.toFixed(1).replace(".", ",") + " h"}.`, cardId: c.id, url: c.url });
@@ -509,7 +544,7 @@ function pedirThumb(lote: FonteSupabase, id: string): Promise<ThumbLote | null> 
 }
 // v = data de atualização do card (date_updated): mudou o card, a miniatura é relida mesmo dentro do cache.
 export async function thumbDoCard(id: string, fetcher = clickup, v = 0): Promise<string | null> {
-  if (!/^[a-z0-9]{6,12}$/i.test(id)) throw new Error("Card inválido.");
+  if (!idCardValido(id)) throw new Error("Card inválido.");
   const hit = thumbCache.get(id);
   if (hit && hit.until > Date.now() && (!v || (hit.v || 0) >= v)) return hit.thumb;
   const lote = await loteDe(fetcher);
@@ -528,7 +563,7 @@ export async function thumbDoCard(id: string, fetcher = clickup, v = 0): Promise
 }
 
 export async function cardDetalhe(id: string, fetcher = clickup): Promise<CardDetalhe> {
-  if (!/^[a-z0-9]{6,12}$/i.test(id)) throw new Error("Card inválido.");
+  if (!idCardValido(id)) throw new Error("Card inválido.");
   const t = await fetcher(`/task/${id}?include_markdown_description=true`);
   if (String(t?.list?.id) !== CENTRAL_LIST_ID) throw new Error("Esse card não é da lista do @kaue.fontana.");
   return detalhar(t);
@@ -560,22 +595,28 @@ export function mediana(ns: number[]) { const s = [...ns].sort((a, b) => a - b);
 export function selo(valor: number, med: number): "replicar" | "ajustar" | "parar" { return valor >= med * 1.3 ? "replicar" : valor < med * 0.7 ? "parar" : "ajustar"; }
 
 // ---- Produção de vídeo: etapas por etiqueta no card do ClickUp ----
-export const ETAPAS_VIDEO = ["pauta", "roteiro", "gravado", "edicao", "revisor-interno"] as const;
-export type EtapaVideo = (typeof ETAPAS_VIDEO)[number] | "kaue" | "aprovado" | "agendado" | "publicado";
+// Fluxo real (Kaue, 01/11): ele grava → passa ao editor → recebe pronto. Só 3 estados; o card guarda uma etiqueta.
+// Etiquetas antigas: pauta/roteiro = ideia; gravado/edicao/revisor-interno = editor; pronto-kaue = pronto.
+export const ETAPAS_VIDEO = ["ideia", "editor", "pronto"] as const;
+export type EtapaVideo = (typeof ETAPAS_VIDEO)[number] | "aprovado" | "publicado" | "fora";
+const TAG_DA_ETAPA: Record<(typeof ETAPAS_VIDEO)[number], string> = { ideia: "ideia", editor: "editor", pronto: "pronto-kaue" };
+const TAGS_ANTIGAS = ["pauta", "roteiro", "gravado", "edicao", "revisor-interno"];
 export function etapaVideo(c: Card): EtapaVideo {
   if (c.state === "postado") return "publicado";
-  if (c.state === "programado") return "agendado";
-  if (c.state === "aprovado") return "aprovado";
-  const tag = [...ETAPAS_VIDEO].reverse().find((e) => c.tags.includes(e));
-  if (c.state === "revisao" && (!tag || tag === "revisor-interno") && c.tags.includes("pronto-kaue")) return "kaue";
-  return tag || "pauta";
+  if (c.state === "programado" || c.state === "aprovado") return "aprovado";
+  if (c.state === "standby" || c.state === "fechado") return "fora";
+  if (c.tags.includes("editor")) return "editor"; // escolha feita neste quadro: voltar um vídeo ao editor vale
+  if (c.tags.includes("pronto-kaue") || c.temVideo) return "pronto"; // vídeo que chega pronto vai direto
+  if (["gravado", "edicao", "revisor-interno"].some((t) => c.tags.includes(t))) return "editor";
+  return "ideia";
 }
 
 export async function moverEtapa(id: string, etapa: string, fetcher = clickup) {
-  if (![...ETAPAS_VIDEO, "pronto-kaue"].includes(etapa)) throw new Error("Etapa inválida.");
+  if (!(ETAPAS_VIDEO as readonly string[]).includes(etapa)) throw new Error("Etapa inválida.");
+  const quer = TAG_DA_ETAPA[etapa as (typeof ETAPAS_VIDEO)[number]];
   const d = await cardDetalhe(id, fetcher);
-  for (const t of [...ETAPAS_VIDEO, "pronto-kaue"]) if (d.tags.includes(t) && t !== etapa) await fetcher(`/task/${id}/tag/${encodeURIComponent(t)}`, { method: "DELETE" });
-  await fetcher(`/task/${id}/tag/${encodeURIComponent(etapa)}`, { method: "POST" });
+  for (const t of [...Object.values(TAG_DA_ETAPA), ...TAGS_ANTIGAS]) if (d.tags.includes(t) && t !== quer) await fetcher(`/task/${id}/tag/${encodeURIComponent(t)}`, { method: "DELETE" });
+  await fetcher(`/task/${id}/tag/${encodeURIComponent(quer)}`, { method: "POST" });
   cache.clear(); cacheFila = null;
 }
 
@@ -585,11 +626,36 @@ export function coringaPara(alvo: Card, coringas: Card[]) {
   return mesmo || coringas[0] || null;
 }
 export type TrocaCoringa = { alvo: Card; coringa: Card | null; minutos: number };
-export function trocasPendentes(cards: Card[], coringas: Card[], now = Date.now()): TrocaCoringa[] {
-  return cards.filter((c) => c.state === "revisao" && c.due && c.due > now && c.due - now <= 30 * 60_000)
+export function trocasPendentes(cards: Card[], coringas: Card[], now = Date.now(), janelaMin = 30): TrocaCoringa[] {
+  return cards.filter((c) => c.state === "revisao" && !c.gravar && c.formato !== "story" && c.due && c.due > now && c.due - now <= janelaMin * 60_000)
     .map((alvo) => ({ alvo, coringa: coringaPara(alvo, coringas), minutos: Math.round((alvo.due! - now) / 60_000) }));
 }
-export const coringaLigado = () => process.env.CENTRAL_CORINGA_AUTOMATICO === "ligado";
+// Configuração em "[Coringa] Configuração" (Central — Sistema), lida também pelo central_coringa.py do Mac.
+// Padrão: troca automática DESLIGADA, só o aviso ligado.
+export type ConfigCoringa = { troca: boolean; aviso: boolean; antecedencia_h: number };
+export const CONFIG_CORINGA_PADRAO: ConfigCoringa = { troca: false, aviso: true, antecedencia_h: 2 };
+const NOME_CONFIG_CORINGA = "[Coringa] Configuração";
+export function lerConfigCoringa(desc: string): ConfigCoringa {
+  const m = String(desc || "").match(/\{[\s\S]*\}/);
+  try { const j = m ? JSON.parse(m[0]) : {}; return { troca: j.troca === true, aviso: j.aviso !== false, antecedencia_h: Number(j.antecedencia_h) > 0 ? Number(j.antecedencia_h) : 2 }; }
+  catch { return { ...CONFIG_CORINGA_PADRAO }; }
+}
+async function tarefaConfigCoringa(fetcher: typeof clickup) {
+  const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=coringa-config&include_closed=true`);
+  return (r?.tasks || []).find((t: any) => t.name === NOME_CONFIG_CORINGA) || null;
+}
+export async function configCoringa(fetcher = clickup): Promise<ConfigCoringa> {
+  const t = await tarefaConfigCoringa(fetcher);
+  return t ? lerConfigCoringa(String(t.description || "")) : { ...CONFIG_CORINGA_PADRAO };
+}
+export async function salvarConfigCoringa(novo: { troca?: unknown; aviso?: unknown }, fetcher = clickup): Promise<ConfigCoringa> {
+  const t = await tarefaConfigCoringa(fetcher);
+  const atual = t ? lerConfigCoringa(String(t.description || "")) : { ...CONFIG_CORINGA_PADRAO };
+  const cfg = { ...atual, ...(typeof novo.troca === "boolean" ? { troca: novo.troca } : {}), ...(typeof novo.aviso === "boolean" ? { aviso: novo.aviso } : {}) };
+  if (t) await fetcher(`/task/${t.id}`, { method: "PUT", body: JSON.stringify({ description: JSON.stringify(cfg) }) });
+  else await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: NOME_CONFIG_CORINGA, description: JSON.stringify(cfg), tags: ["coringa-config"] }) });
+  return cfg;
+}
 
 // ---- Publicador próprio: confere cada card aprovado com as mesmas regras do publicador do Mac ----
 // O publicador do Mac (publicador_kaue.py) publica de verdade desde 31/10/2026; não há modo simulação.
@@ -604,7 +670,7 @@ export function planejarPublicacao(d: CardDetalhe, anexos: Array<{ url: string; 
     if (ext === "png") return { url: a.url, ok: true };
     return { url: a.url, ok: false, motivo: `formato ${ext || "desconhecido"}: o publicador só envia JPEG, PNG (convertido) e vídeo MP4/MOV` };
   });
-  const video = midias.some((m) => /\.(mp4|mov)(\?|$)/i.test(m.url));
+  const video = anexos.some((a) => /^(mp4|mov)$/i.test(a.extension || ""));
   const tipo = d.formato === "story" ? "STORIES" : video ? "REELS" : midias.length > 1 ? "CAROUSEL" : "IMAGE";
   const problemas: string[] = [];
   if (!midias.length) problemas.push("Card sem imagem ou vídeo anexado.");
@@ -614,6 +680,7 @@ export function planejarPublicacao(d: CardDetalhe, anexos: Array<{ url: string; 
   if (d.legenda.length > 2200) problemas.push("Legenda passa de 2.200 caracteres.");
   if (tipo !== "STORIES" && INTERNO.test(d.legenda)) problemas.push("Legenda com texto interno (fontes/avisos): o publicador bloqueia.");
   if (d.state !== "aprovado" && d.state !== "programado") problemas.push("O card não está aprovado.");
+  if (d.gravar) problemas.push("Caixinha para o Kaue gravar: o publicador nunca publica.");
   return { cardId: d.id, titulo: d.title, tipo, midias, legenda: d.legenda, problemas, modo: publicadorReal() ? "real" : "simulação" };
 }
 
@@ -627,6 +694,7 @@ export function classificarProblema(problema: string): AcaoProblema {
   if (/sem legenda/i.test(p)) return { problema: p, onde: "card", acao: "Escrever a legenda pronta no card", correcao: "O card está sem a seção \"Legenda pronta\". Escrever a legenda com as 5 hashtags." };
   if (/2\.200|passa de/i.test(p)) return { problema: p, onde: "card", acao: "Encurtar a legenda", correcao: "A legenda passa de 2.200 caracteres. Encurtar mantendo a chamada final e as 5 hashtags." };
   if (/texto interno|bloquead/i.test(p)) return { problema: p, onde: "card", acao: "Tirar o texto interno da legenda", correcao: "A legenda tem texto interno (fontes, notas de produção). Deixar só o texto que vai ao ar." };
+  if (/para o Kaue gravar/i.test(p)) return { problema: p, onde: "card", acao: "Gravar a resposta em vídeo; este card não sai sozinho", correcao: null };
   if (/n[aã]o est[aá] aprovado/i.test(p)) return { problema: p, onde: "card", acao: "Aprovar o card", correcao: null };
   return { problema: p, onde: "publicador", acao: "Problema do publicador, não do card: o TI verifica", correcao: null };
 }
@@ -670,7 +738,7 @@ export async function listRadar(fetcher = clickup): Promise<RadarItem[]> {
 }
 export async function decidirRadar(id: string, decisao: string, fetcher = clickup) {
   if (!["pauta", "guardado", "descartado"].includes(decisao)) throw new Error("Decisão inválida.");
-  if (!/^[a-z0-9]{6,12}$/i.test(id)) throw new Error("Item inválido.");
+  if (!idCardValido(id)) throw new Error("Item inválido.");
   const t = await fetcher(`/task/${id}`);
   if (String(t?.list?.id) !== SISTEMA_LIST_ID || !/^\[Radar\]/i.test(t.name)) throw new Error("Esse item não é do Radar.");
   await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ status: decisao }) });
@@ -760,7 +828,7 @@ export function semaforoHoje(ig: IgHoje, cards: Card[], now = Date.now()): Semaf
 }
 
 export function proximoPost(cards: Card[], now = Date.now()) {
-  const c = cards.filter((c) => c.due && c.due > now && c.state !== "standby" && c.state !== "fechado" && c.state !== "postado").sort((a, b) => a.due! - b.due!)[0];
+  const c = cards.filter((c) => !c.gravar && c.due && c.due > now && c.state !== "standby" && c.state !== "fechado" && c.state !== "postado").sort((a, b) => a.due! - b.due!)[0];
   if (!c) return null;
   const minutos = Math.round((c.due! - now) / 60_000);
   return { ...c, minutos, alerta: minutos < 120 && c.state === "revisao" };
@@ -894,7 +962,7 @@ export async function salvarCaixinha(acao: string, frase: unknown, quem: string,
 }
 const hhmm = (ms: number) => new Date(ms + TZ_OFFSET).toISOString().slice(11, 16);
 export function resumoCaixinha(dia: string, st: EstadoCaixinha | null, cards: Card[], now = Date.now()) {
-  const cx = cards.filter((c) => c.day === dia && ehCaixinha(c));
+  const cx = cards.filter((c) => c.day === dia && ehCaixinha(c) && !c.gravar);
   const postadas = cx.filter((c) => c.state === "postado").length;
   const plano = st?.vigia?.plano || [];
   const noPlano = new Set(plano.flatMap((l) => l.cards));
@@ -954,7 +1022,7 @@ export async function usuarioDaChave(fetcher = clickup): Promise<string> {
   return (donoChave = id);
 }
 export function toSugestao(t: any, dono?: string): Sugestao | null {
-  const m = String(t?.name || "").match(/^\[Sugestão\] ([a-z0-9]{6,12})$/i);
+  const m = String(t?.name || "").match(/^\[Sugestão\] ([a-z0-9]{6,15}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i);
   if (!m) return null;
   if (dono !== undefined && String(t?.creator?.id ?? "") !== dono) return { id: t.id, cardId: m[1], estado: "erro", criado: Number(t.date_created || 0), texto: SUG_INVALIDA, revisao: null };
   const tags = (t.tags || []).map((g: any) => String(g.name).toLowerCase());
@@ -969,7 +1037,7 @@ export function pontosSugestao(pontos: unknown): string[] {
   return (Array.isArray(pontos) ? pontos : []).map((p) => String(p).replace(/[\r\n]+/g, " ").trim().slice(0, 300)).filter(Boolean).slice(0, 12);
 }
 export async function ultimaSugestao(cardId: string, fetcher = clickup): Promise<Sugestao | null> {
-  if (!/^[a-z0-9]{6,12}$/.test(cardId)) throw new Error("Card inválido.");
+  if (!idCardValido(cardId)) throw new Error("Card inválido.");
   const dono = await usuarioDaChave(fetcher);
   const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=sugestao&include_markdown_description=true&include_closed=true&order_by=created`);
   return (r?.tasks || []).map((t: any) => toSugestao(t, dono)).filter((s: Sugestao | null): s is Sugestao => !!s && s.cardId === cardId).sort((a: Sugestao, b: Sugestao) => b.criado - a.criado)[0] || null;

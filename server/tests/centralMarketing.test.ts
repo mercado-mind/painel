@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { etapaVideo, pedirRodada, proximoHorario, planejarPublicacao, trocasPendentes, alertas, aprovarCard, candidatosPago, dayStart, detalhar, mediana, porFormato, selo, trocarHorario, validar, estadoDe, formatoDe, listCards, toCard, tipoStory, storiesDoDia } from "../src/services/centralMarketingService";
+import { idCardValido, toCard, cardDetalhe, storiesDoDia, lerConfigCoringa, configCoringa, salvarConfigCoringa, etapaVideo, pedirRodada, proximoHorario, planejarPublicacao, trocasPendentes, alertas, aprovarCard, candidatosPago, dayStart, detalhar, mediana, porFormato, selo, trocarHorario, validar, estadoDe, formatoDe, listCards, toCard, tipoStory, storiesDoDia } from "../src/services/centralMarketingService";
 
 const task = (over: any = {}) => ({ id: "86abc123", name: "@kaue.fontana — 31/10 — Carrossel — Flex: quando vale ativar (16h)", status: { status: "revisão" }, tags: [], due_date: String(dayStart("2026-10-31") + 16 * 3600_000), url: "https://app.clickup.com/t/86abc123", attachments: [], ...over });
 
@@ -12,7 +12,7 @@ test("central: lê formato, estado, título e horário do card", () => {
   assert.equal(c.hour, "16h");
   assert.equal(c.day, "2026-10-31");
   assert.equal(c.corrigido, true);
-  assert.equal(formatoDe("Cinema em cenas"), "reel");
+  assert.equal(formatoDe("Cinema em cenas"), "carrossel");
   assert.equal(formatoDe("Opinião tweet"), "estatico");
   assert.equal(estadoDe("aprovado", ["programado"]), "programado");
   assert.equal(estadoDe("postado", []), "postado");
@@ -81,9 +81,9 @@ test("central: validador, detalhe do card e troca de horário", async () => {
 
 test("central: etapas de vídeo, coringa e plano do publicador", () => {
   const reel = (over: any) => toCard(task({ name: "@kaue.fontana — 31/10 — Reel — Bastidor (14h)", ...over }));
-  assert.equal(etapaVideo(reel({ tags: [{ name: "gravado" }] })), "gravado");
-  assert.equal(etapaVideo(reel({ tags: [{ name: "pronto-kaue" }] })), "kaue");
-  assert.equal(etapaVideo(reel({ status: { status: "aprovado" }, tags: [{ name: "programado" }] })), "agendado");
+  assert.equal(etapaVideo(reel({ tags: [{ name: "gravado" }] })), "editor");
+  assert.equal(etapaVideo(reel({ tags: [{ name: "pronto-kaue" }] })), "pronto");
+  assert.equal(etapaVideo(reel({ status: { status: "aprovado" }, tags: [{ name: "programado" }] })), "aprovado");
   const now = dayStart("2026-10-31") + 15.6 * 3600_000;
   const alvo = toCard(task());
   const coringa = toCard(task({ id: "86cor001", name: "@kaue.fontana — 01/01 — Carrossel — Coringa perene (10h)", status: { status: "aprovado" }, tags: [{ name: "coringa" }] }));
@@ -265,4 +265,57 @@ test("fila: teto de leituras de comentários e caixinhas só com o chip ligado",
   assert.equal(sem.itens[0].semHistorico, "desligado");
   assert.equal(sem.contagens.aprovar.feed, 0);
   assert.equal(montarFila([cx], new Map(), now, true).itens[0].semHistorico, "carregando");
+});
+
+// ---- Lote do Kaue, 01/11 ----
+test("id de card: legado e uuid passam; caminho malicioso não", () => {
+  assert.ok(idCardValido("17tqamf0w5y")); assert.ok(idCardValido("86abc123"));
+  assert.ok(idCardValido("6b577389-e384-4f31-8f21-b0d9a17d68e8"));
+  for (const r of ["../x", "abc", "a?b=1cde", "6b577389-e384-4f31-8f21-b0d9a17d68e", ""]) assert.equal(idCardValido(r), false);
+});
+test("cardDetalhe abre card uuid com vídeo", async () => {
+  const id = "6b577389-e384-4f31-8f21-b0d9a17d68e8";
+  const d = await cardDetalhe(id, (async () => ({ id, name: "@kaue.fontana — 02/11 — Reel — Lousa", status: { status: "revisão" }, tags: [], list: { id: "901318391679" }, attachments: [{ title: "r.mp4", extension: "mp4", url: "https://x/r.mp4?token=1" }] })) as any);
+  assert.equal(d.formato, "reel"); assert.deepEqual(d.videos, ["https://x/r.mp4?token=1"]);
+});
+test("formato vem da mídia real, não de palavra no nome", () => {
+  const t = (name: string, midia_tipos: string[]) => toCard({ id: "abc123", name, status: { status: "aprovado" }, midia_tipos });
+  assert.equal(t("@k — 05/11 — Cinema em cenas — Antecipar", Array(5).fill("imagem")).formato, "carrossel");
+  assert.equal(t("@k — 05/11 — Frase — vídeo novo", ["imagem"]).formato, "estatico");
+  assert.equal(t("@k — 05/11 — Reel — x", ["imagem"]).formato, "estatico");
+  assert.equal(t("@k — 05/11 — Post — x", ["video"]).formato, "reel");
+  assert.equal(t("@k — 05/11 — Story — x", ["video"]).formato, "story");
+  assert.equal(t("@k — 05/11 — Reel — x", []).formato, "reel");
+});
+test("caixinha para gravar: aprovar vira 'vou gravar', nunca aprovado", async () => {
+  const chamadas: Array<[string, string, string]> = [];
+  const f: any = async (p: string, i: any = {}) => { chamadas.push([i.method || "GET", p, i.body || ""]); return { id: "abc123", name: "@k — 03/11 — Story caixinha — P", status: { status: "revisão" }, tags: [{ name: "caixinha" }], list: { id: "901318391679" }, description: "x Status: ao_vivo · y" }; };
+  await aprovarCard("abc123", f);
+  assert.ok(!chamadas.some(([, , b]) => b.includes("aprovado")));
+  assert.ok(chamadas.some(([m, p]) => m === "POST" && p.endsWith("/tag/vou-gravar")));
+  assert.ok(chamadas.some(([, , b]) => b.includes("stand-by")));
+});
+test("gravar fica fora de alertas e metas do dia", () => {
+  const now = Date.parse("2026-11-03T12:00:00Z");
+  const g = toCard({ id: "abc123", name: "@k — 03/11 — Story caixinha — P", status: { status: "revisão" }, tags: [{ name: "gravar" }, { name: "caixinha" }], due_date: String(now + 3600_000) });
+  assert.equal(g.gravar, "gravar");
+  assert.equal(alertas([g], { feed: 0, reels: 0, stories: 0, limite: null, erro: "x" }, now).filter((a) => a.cardId).length, 0);
+  assert.equal(storiesDoDia([g]).previstos, 0); assert.equal(storiesDoDia([g]).caixinhas.total, 0);
+});
+test("Produzir: 3 estados, etiquetas antigas mapeadas e vídeo direto no pronto", () => {
+  const r = (tags: string[], midia_tipos: string[] = [], status = "revisão") => etapaVideo(toCard({ id: "abc123", name: "@k — 02/11 — Reel — x", status: { status }, tags: tags.map((name) => ({ name })), midia_tipos }));
+  assert.equal(r(["pauta"]), "ideia"); assert.equal(r(["roteiro"]), "ideia"); assert.equal(r([]), "ideia");
+  assert.equal(r(["gravado"]), "editor"); assert.equal(r(["edicao"]), "editor"); assert.equal(r(["revisor-interno"]), "editor");
+  assert.equal(r(["pronto-kaue"]), "pronto"); assert.equal(r(["pauta"], ["video"]), "pronto"); assert.equal(r(["reel"], ["video"]), "pronto");
+  assert.equal(r(["editor"], ["video"]), "editor");
+  assert.equal(r([], [], "aprovado"), "aprovado"); assert.equal(r([], [], "stand-by"), "fora");
+});
+test("coringa: padrão desligado com aviso ligado; config salva", async () => {
+  assert.deepEqual(lerConfigCoringa(""), { troca: false, aviso: true, antecedencia_h: 2 });
+  assert.equal(lerConfigCoringa('{"troca":"sim"}').troca, false);
+  const posts: any[] = [];
+  const f: any = async (p: string, i: any = {}) => { if (i.method === "POST") posts.push(JSON.parse(i.body)); return { tasks: [] }; };
+  assert.equal((await configCoringa(f)).troca, false);
+  assert.equal((await salvarConfigCoringa({ troca: true }, f)).troca, true);
+  assert.deepEqual(posts[0].tags, ["coringa-config"]);
 });

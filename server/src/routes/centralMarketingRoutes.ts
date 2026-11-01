@@ -2,7 +2,7 @@ import { Router } from "express";
 import { fonteCentral } from "../services/centralSupabaseFonte";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { requireAdmin } from "../middlewares/requireAdmin";
-import { alertas, aprovarCard, candidatosPago, cardDetalhe, coringaLigado, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, resumoIA, etapaVideo, instagramHoje, listCoringas, moverEtapa, planoDoCard, publicadorReal, trocasPendentes, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde, storiesDoDia, historicoCard, bancoFotos, filaAprovacao, caixinhaDoDia, salvarCaixinha, classificarProblema, thumbDoCard, pedirSugestao, ultimaSugestao } from "../services/centralMarketingService";
+import { alertas, aprovarCard, candidatosPago, cardDetalhe, configCoringa, salvarConfigCoringa, vouGravar, idCardValido, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, resumoIA, etapaVideo, instagramHoje, listCoringas, moverEtapa, planoDoCard, publicadorReal, trocasPendentes, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde, storiesDoDia, historicoCard, bancoFotos, filaAprovacao, caixinhaDoDia, salvarCaixinha, classificarProblema, thumbDoCard, pedirSugestao, ultimaSugestao } from "../services/centralMarketingService";
 
 const router = Router();
 router.use(authenticateUser);
@@ -10,8 +10,7 @@ router.use((req, res, next) => requireAdmin(req as AuthenticatedRequest, res, ne
 router.use((_req, res, next) => { res.setHeader("Cache-Control", "private, no-store"); res.setHeader("X-Central-Fonte", fonteCentral()); next(); });
 
 const isDay = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
-// Id de tarefa do ClickUp: só letras e números (o id entra no caminho da API; "../" ou "?" nunca passam).
-const isTaskId = (v: unknown) => typeof v === "string" && /^[a-z0-9]{6,15}$/i.test(v);
+const isTaskId = idCardValido;
 router.param("id", (_req, res, next, id) => (isTaskId(id) ? next() : res.status(400).json({ error: "Card inválido." })));
 
 router.get("/hoje", async (_req, res) => {
@@ -24,7 +23,7 @@ router.get("/hoje", async (_req, res) => {
     const med = mediana(posts.map((p) => p.alcance));
     const doOntem = posts.filter((p) => localDay(Date.parse(p.data)) === ontem).sort((a, b) => b.alcance - a.alcance)[0] || null;
     const melhorOntem = doOntem ? { ...doOntem, mediana: med, selo: selo(doOntem.alcance, med) } : null;
-    const esperando = proximos.filter((c) => c.state === "revisao");
+    const esperando = proximos.filter((c) => c.state === "revisao" && !c.gravar);
     const aguardando = esperando.filter((c) => (c.day || "") < localDay(Date.now() + 4 * 86_400_000));
     const semaforo = semaforoHoje(ig, cards);
     const semana = indicadoresDias(diasDesde(seg, 7), daSemana, posts, hist).map((d) => d.dia > hoje ? { ...d, cumprido: null }
@@ -62,7 +61,7 @@ router.get("/aprovar", async (_req, res) => {
     const hoje = localDay(Date.now());
     const cards = await listCards(hoje, 14);
     const agora = Date.now();
-    const revisao = cards.filter((c) => c.state === "revisao");
+    const revisao = cards.filter((c) => c.state === "revisao" && !c.gravar);
     const aprovados = cards.filter((c) => (c.state === "aprovado" || c.state === "programado") && (c.due || 0) > agora && (c.due || 0) < agora + 7 * 86_400_000);
     res.json({ revisao, aprovados, cards: [...revisao, ...aprovados] });
   } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler a fila de aprovação." }); }
@@ -87,6 +86,12 @@ router.post("/aprovar-lote", async (req, res) => {
 router.post("/aprovar/:id", async (req, res) => {
   try { await aprovarCard(req.params.id); res.json({ ok: true }); }
   catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível aprovar." }); }
+});
+
+// Caixinha para gravar: não vira aprovado e nunca é publicada.
+router.post("/gravar/:id", async (req, res) => {
+  try { await vouGravar(req.params.id); res.json({ ok: true }); }
+  catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível marcar." }); }
 });
 
 // Indicadores das últimas 4 semanas (seg a dom), só dias já fechados (até ontem).
@@ -118,7 +123,7 @@ router.get("/producao", async (_req, res) => {
     const hoje = localDay(Date.now()), de = localDay(Date.now() - 7 * 86_400_000);
     const [cards, m] = await Promise.all([listCards(de, 22), metricas()]);
     const semana = Date.now() - 7 * 86_400_000;
-    res.json({ hoje, cards: cards.filter((c) => c.formato === "reel").map((c) => ({ ...c, etapa: etapaVideo(c) })), reelsSemana: m.posts.filter((p) => p.tipo === "reel" && Date.parse(p.data) > semana).length, metaSemana: METAS.reels * 7 });
+    res.json({ hoje, cards: cards.filter((c) => c.formato === "reel").map((c) => ({ ...c, etapa: etapaVideo(c) })).filter((c) => c.etapa !== "fora"), reelsSemana: m.posts.filter((p) => p.tipo === "reel" && Date.parse(p.data) > semana).length, metaSemana: METAS.reels * 7 });
   } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler a produção." }); }
 });
 
@@ -158,15 +163,19 @@ router.post("/etapa/:id", async (req, res) => {
 router.get("/coringas", async (_req, res) => {
   try {
     const hoje = localDay(Date.now());
-    const [coringas, cards] = await Promise.all([listCoringas(), listCards(hoje, 1)]);
-    res.json({ ligado: coringaLigado(), coringas, trocas: trocasPendentes(cards, coringas) });
+    const [coringas, cards, cfg] = await Promise.all([listCoringas(), listCards(hoje, 1), configCoringa()]);
+    res.json({ ligado: cfg.troca, aviso: cfg.aviso, antecedencia: cfg.antecedencia_h, coringas, trocas: trocasPendentes(cards, coringas, Date.now(), cfg.antecedencia_h * 60) });
   } catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler os coringas." }); }
+});
+router.post("/coringas/config", async (req, res) => {
+  try { res.json(await salvarConfigCoringa({ troca: req.body?.troca, aviso: req.body?.aviso })); }
+  catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível salvar." }); }
 });
 
 router.get("/publicador", async (_req, res) => {
   try {
     const hoje = localDay(Date.now());
-    const cards = (await listCards(hoje, 2)).filter((c) => (c.state === "aprovado" || c.state === "programado") && (c.due || 0) > Date.now());
+    const cards = (await listCards(hoje, 2)).filter((c) => (c.state === "aprovado" || c.state === "programado") && (c.due || 0) > Date.now() && !c.gravar);
     const planos = [];
     for (const c of cards.slice(0, 8)) {
       // ClickUp ocupado é da leitura, não do card: sobe o erro para a tela tentar de novo (não vira "problema do card").
