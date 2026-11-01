@@ -3,6 +3,7 @@
 // Fase 1 sem tabelas novas: o ClickUp é a fonte e as metas ficam no código.
 
 import { criarLimitador, portaoClickup } from "./clickupLimiter";
+import { criarFonteSupabase, fonteCentral, type FonteSupabase } from "./centralSupabaseFonte";
 
 const DAY = 86_400_000;
 const TZ_OFFSET = -3 * 3600_000; // America/Sao_Paulo (sem horário de verão)
@@ -75,7 +76,34 @@ export function toCard(t: any): Card {
 // Todas as chamadas da Central passam pelo limitador (≤ 80/min, fila, 429 com espera, leituras iguais deduplicadas).
 const limitador = criarLimitador((path, init) => fetch(`https://api.clickup.com/api/v2${path}`, { ...init, headers: { Authorization: clickupKey(), "Content-Type": "application/json", ...(init.headers || {}) }, signal: AbortSignal.timeout(15000) }),
   { portao: portaoClickup });
+// CENTRAL_FONTE=supabase (PRJ-TI-008): tudo vai para as tabelas central_*; nenhuma chamada ao ClickUp. Padrão: clickup.
+let fonteSb: FonteSupabase | null = null;
+async function fonteSupabase(): Promise<FonteSupabase> {
+  if (!fonteSb) {
+    const { supabase } = await import("../config/supabase");
+    fonteSb = criarFonteSupabase(supabase, { central: CENTRAL_LIST_ID, sistema: SISTEMA_LIST_ID });
+  }
+  return fonteSb;
+}
+// Leituras iguais ao mesmo tempo (ex.: Hoje pede o resumo duas vezes) viram uma consulta só.
+const lendoSb = new Map<string, Promise<any>>();
+async function supabaseFetcher(path: string, init: RequestInit = {}) {
+  const f = await fonteSupabase();
+  if ((init.method || "GET").toUpperCase() !== "GET") return f(path, init);
+  const em = lendoSb.get(path);
+  if (em) return em;
+  const pr = f(path, init).finally(() => lendoSb.delete(path));
+  lendoSb.set(path, pr);
+  return pr;
+}
+// No modo supabase as leituras em lote (comentários, miniaturas) vão direto ao banco, sem o limitador do ClickUp.
+async function loteDe(fetcher: any): Promise<FonteSupabase | null> {
+  if (typeof fetcher?.comentariosEmLote === "function") return fetcher;
+  if (fetcher === clickup && fonteCentral() === "supabase") return fonteSupabase();
+  return null;
+}
 async function clickup(path: string, init: RequestInit = {}) {
+  if (fonteCentral() === "supabase") return supabaseFetcher(path, init);
   if (!clickupKey()) throw new Error("ClickUp não configurado no servidor.");
   return limitador.pedir(path, init);
 }
@@ -87,11 +115,12 @@ export async function listCards(fromDay: string, days: number, fetcher = clickup
   if (hit && hit.until > Date.now()) return hit.cards;
   const gt = dayStart(fromDay) - 1, lt = dayStart(fromDay) + days * DAY;
   const out: Card[] = [];
+  const tam = (await loteDe(fetcher)) ? 500 : 100; // Supabase: uma página grande em vez de várias de 100
   for (let page = 0; page < 5; page++) {
-    const r = await fetcher(`/list/${CENTRAL_LIST_ID}/task?include_closed=true&subtasks=true&page=${page}&due_date_gt=${gt}&due_date_lt=${lt}&order_by=due_date&reverse=true`);
+    const r = await fetcher(`/list/${CENTRAL_LIST_ID}/task?include_closed=true&subtasks=true&page=${page}&due_date_gt=${gt}&due_date_lt=${lt}&order_by=due_date&reverse=true${tam !== 100 ? `&page_size=${tam}` : ""}`);
     const tasks = r?.tasks || [];
     out.push(...tasks.map(toCard));
-    if (tasks.length < 100) break;
+    if (tasks.length < tam) break;
   }
   out.sort((a, b) => (a.due || 0) - (b.due || 0));
   cache.set(key, { until: Date.now() + 60_000, cards: out });
@@ -406,6 +435,17 @@ export async function resumosCorrecao(cards: Card[], fetcher = clickup, paralelo
     if (hit && hit.updated === (c.updated || 0) && hit.until > Date.now()) out.set(c.id, hit.r); else falta.push(c);
   }
   // Teto de leituras por carregamento: primeiro os que vencem antes; o resto completa na próxima chamada (cache).
+  const lote = falta.length ? await loteDe(fetcher) : null;
+  if (lote) {
+    // Supabase: todos os comentários numa consulta (sem teto, sem N chamadas).
+    const porCard = await lote.comentariosEmLote(falta.map((c) => c.id));
+    for (const c of falta) {
+      const r = resumoCorrecao(porCard.get(c.id) || []);
+      cacheComentarios.set(c.id, { updated: c.updated || 0, until: Date.now() + 30 * 60_000, r });
+      out.set(c.id, r);
+    }
+    return out;
+  }
   falta.sort((a, b) => (a.due ?? Number.MAX_SAFE_INTEGER) - (b.due ?? Number.MAX_SAFE_INTEGER));
   falta.splice(limite);
   let i = 0;
@@ -448,11 +488,37 @@ export function primeiraImagem(t: any): string | null {
   const a = imgs[0];
   return a ? a.thumbnail_medium || a.thumbnail_large || a.thumbnail_small || a.url || null : null;
 }
+// Supabase: os pedidos de miniatura que chegam juntos (a tela pede uma por card) saem numa consulta e numa assinatura em lote.
+// A URL assinada vale 1 h; o cache fica abaixo disso.
+type ThumbLote = { lista: string; thumb: string | null; updated: number };
+let filaThumb: { lote: FonteSupabase; pedidos: Map<string, Array<(r: ThumbLote | null | Error) => void>> } | null = null;
+function pedirThumb(lote: FonteSupabase, id: string): Promise<ThumbLote | null> {
+  return new Promise((ok, falha) => {
+    if (!filaThumb) {
+      const f = (filaThumb = { lote, pedidos: new Map() });
+      setTimeout(async () => {
+        filaThumb = null;
+        try { const m = await f.lote.thumbsEmLote([...f.pedidos.keys()]); for (const [k, cbs] of f.pedidos) cbs.forEach((cb) => cb(m.get(k) || null)); }
+        catch (e: any) { for (const cbs of f.pedidos.values()) cbs.forEach((cb) => cb(e instanceof Error ? e : new Error(String(e)))); }
+      }, 15);
+    }
+    const cbs = filaThumb.pedidos.get(id) || [];
+    cbs.push((r) => (r instanceof Error ? falha(r) : ok(r)));
+    filaThumb.pedidos.set(id, cbs);
+  });
+}
 // v = data de atualização do card (date_updated): mudou o card, a miniatura é relida mesmo dentro do cache.
 export async function thumbDoCard(id: string, fetcher = clickup, v = 0): Promise<string | null> {
   if (!/^[a-z0-9]{6,12}$/i.test(id)) throw new Error("Card inválido.");
   const hit = thumbCache.get(id);
   if (hit && hit.until > Date.now() && (!v || (hit.v || 0) >= v)) return hit.thumb;
+  const lote = await loteDe(fetcher);
+  if (lote) {
+    const r = await pedirThumb(lote, id);
+    if (!r || r.lista !== CENTRAL_LIST_ID) throw new Error("Esse card não é da lista do @kaue.fontana.");
+    thumbCache.set(id, { until: Date.now() + (r.thumb ? 50 : 5) * 60_000, thumb: r.thumb, v: r.updated || v || 0 });
+    return r.thumb;
+  }
   const t = await fetcher(`/task/${id}`);
   if (String(t?.list?.id) !== CENTRAL_LIST_ID) throw new Error("Esse card não é da lista do @kaue.fontana.");
   const thumb = primeiraImagem(t);
