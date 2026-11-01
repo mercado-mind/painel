@@ -31,8 +31,8 @@ export function tipoEventoDe(nome: string, tags: string[]): string {
 export const tipoMidia = (ext: string) => /^(png|jpe?g|webp)$/i.test(ext) ? "imagem" : /^(mp4|mov)$/i.test(ext) ? "video" : /^pdf$/i.test(ext) ? "pdf" : "outro";
 
 // Linha do banco -> tarefa no formato do ClickUp (só os campos que a Central usa).
-function postParaTarefa(p: any, listaId: string, anexos: any[] = []) {
-  return { id: p.clickup_id || p.id, name: p.nome, status: { status: p.status }, tags: (p.tags || []).map((name: string) => ({ name })),
+function postParaTarefa(p: any, listaId: string, anexos: any[] = [], midiaTipos?: string[]) {
+  return { midia_tipos: midiaTipos, id: p.clickup_id || p.id, name: p.nome, status: { status: p.status }, tags: (p.tags || []).map((name: string) => ({ name })),
     due_date: ms(p.due_at), date_updated: ms(p.atualizado_em), date_created: ms(p.criado_em), url: p.url_legado || `/marketing/central/card/${p.clickup_id || p.id}`,
     description: p.descricao, markdown_description: p.descricao_md || p.descricao, list: { id: listaId }, attachments: anexos, creator: { id: p.criado_por }, versao: p.versao };
 }
@@ -148,7 +148,13 @@ export function criarFonteSupabase(db: Db, listas: IdsListas, quem = USUARIO_PAI
     s = s.order("due_at", { ascending: true }).range(page * tam, page * tam + tam - 1);
     const linhas = chk(await s) || [];
     for (const p of linhas) if (p.clickup_id) uuidDe.set(p.clickup_id, p.id);
-    return { tasks: linhas.map((p: any) => postParaTarefa(p, listas.central)) };
+    // O formato do card vem da mídia real (vídeo = Reel): a listagem leva os tipos, sem URL assinada.
+    const tipos = new Map<string, string[]>();
+    await Promise.all(pedacos(linhas.map((p: any) => p.id)).map(async (pc) => {
+      if (!pc.length) return;
+      for (const m of chk(await db.from("central_midias").select("post_id,tipo").in("post_id", pc)) || []) tipos.set(m.post_id, [...(tipos.get(m.post_id) || []), m.tipo]);
+    }));
+    return { tasks: linhas.map((p: any) => postParaTarefa(p, listas.central, [], tipos.get(p.id) || [])) };
   }
   async function listarEventos(q: URLSearchParams) {
     let s = db.from("central_eventos").select("*");

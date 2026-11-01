@@ -103,8 +103,8 @@ test("central/supabase: correção, histórico, horário e etapa", async () => {
   const p = db.tabelas.central_posts[0];
   assert.equal(p.nome, "@kaue.fontana — 06/11 — Carrossel — Flex (18h)");
   assert.equal(Date.parse(p.due_at), dayStart("2026-11-06") + 18 * 3600_000);
-  await moverEtapa("86abc123", "edicao", f);
-  assert.ok(db.tabelas.central_posts[0].tags.includes("edicao"));
+  await moverEtapa("86abc123", "editor", f);
+  assert.ok(db.tabelas.central_posts[0].tags.includes("editor"));
   limparCacheFila();
   const fila = await filaAprovacao(f, dayStart("2026-11-01") + 12 * 3600_000);
   assert.ok(fila.itens.some((i) => i.id === "86abc123"));
