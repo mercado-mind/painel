@@ -861,7 +861,7 @@ export default function CentralMarketing() {
       <nav className="flex gap-1 overflow-x-auto">{(GROUPS.find(([, t]) => t.some(([v]) => v === view))?.[1] || GROUPS[0][1]).map(([v, l]) =>
         <NavLink key={v} to={`/marketing/central/${v}`} className={({ isActive }) => `whitespace-nowrap border-b-2 px-3 py-1.5 text-sm font-semibold ${isActive ? "border-blue-700 text-blue-700" : "border-transparent text-slate-500 hover:text-slate-900"}`}>{l}</NavLink>)}</nav>
     </div>
-    {{ stories: <StoriesView />, aprovar: <AprovarView />, calendario: <div className="flex flex-col gap-4"><ReorganizarSemana /><CalendarioView /></div>, alertas: <AlertasView />, publicacao: <PublicacaoView />, midia: <MidiaView />, radar: <RadarView />, automacoes: <AutomacoesView />, formatos: <FormatosView />, caixinhas: <CaixinhasView />, metricas: <MetricasView />, pago: <PagoView />, rotinas: <RotinasView /> }[view] || <HojeView />}
+    {{ stories: <StoriesView />, aprovar: <AprovarView />, calendario: <div className="flex flex-col gap-4"><GerarPauta /><ReorganizarSemana /><CalendarioView /></div>, alertas: <AlertasView />, publicacao: <PublicacaoView />, midia: <MidiaView />, radar: <RadarView />, automacoes: <AutomacoesView />, formatos: <FormatosView />, caixinhas: <CaixinhasView />, metricas: <MetricasView />, pago: <PagoView />, rotinas: <RotinasView /> }[view] || <HojeView />}
   </div>;
 }
 
@@ -1107,6 +1107,23 @@ function CaixinhasView() {
   </div>;
 }
 
+function GerarPauta() {
+  const qc = useQueryClient();
+  const [abrir, setAbrir] = useState(false), [txt, setTxt] = useState("");
+  const q = useQuery<{ pauta: { estado: string; semana: string; criados: number; vagas: number } | null }>({ queryKey: ["central-marketing", "pauta"], queryFn: () => apiRequest("/api/central-marketing/pauta", { noCache: true }) as Promise<any>, retry: tentarSeOcupado, retryDelay: esperaOcupado,
+    refetchInterval: (qq) => ((qq.state.data as any)?.pauta?.estado === "pedido" ? 30_000 : false) });
+  const m = useMutation({ mutationFn: () => apiRequest("/api/central-marketing/pauta", { method: "POST", body: JSON.stringify({ prioridade: txt }) }), onSuccess: () => { toast.success("Pedido enviado ao Mac."); qc.invalidateQueries({ queryKey: ["central-marketing", "pauta"] }); }, onError: (e: Error) => toast.error(msgErro(e)) });
+  const p = q.data?.pauta;
+  return <div className="flex flex-col gap-2 rounded-xl border border-blue-200 bg-blue-50/40 p-3">
+    <div className="flex items-center justify-between gap-2"><b className="text-sm">Gerar pauta da próxima semana</b><Button size="sm" variant="outline" onClick={() => setAbrir(!abrir)}>{abrir ? "Fechar" : "Abrir"}</Button></div>
+    {abrir && <><input maxLength={300} aria-label="Prioridade" value={txt} onChange={(e) => setTxt(e.target.value)} className="min-w-0 rounded-md border border-slate-300 p-2 text-sm" placeholder="Prioridade da semana, ex.: Black" />
+      <Button size="sm" className="w-fit" disabled={m.isPending || p?.estado === "pedido"} onClick={() => m.mutate()}>{p?.estado === "pedido" ? "Gerando…" : "Gerar pauta da semana"}</Button>
+      <p className="text-xs text-slate-500">Preenche só horários vazios. Os cards nascem em revisão, com texto e legenda, e a arte fica por fazer (etiqueta sem-arte).</p>
+      {p?.estado === "pronta" && <p className="text-sm text-emerald-700">Última: {p.criados} card(s) de {p.vagas} vaga(s), semana de {ddmm(p.semana)}.</p>}
+      {p?.estado === "erro" && <p className="text-sm text-red-700">A última geração deu erro no Mac. Tente de novo.</p>}</>}
+  </div>;
+}
+
 // Reorganizar a semana: o Mac propõe, o Kaue vê antes x depois e só então aplica (Kaue, 01/11).
 type MudReorg = { id: string; nome: string; de_dia: string; de_hora: number | null; dia: string; hora: number; status: string; motivo: string };
 type Reorg = { id: string; estado: string; instrucao: string; incluirAprovados: boolean; resultado: { aplicadas: number; puladas: Array<{ nome: string; motivo: string }> } | null; proposta: { mudancas: MudReorg[]; resumo: string; observacoes: string; buracos: string[]; bloqueios: string[]; avisos: string[] } | null };
@@ -1159,16 +1176,23 @@ function ConfigView() {
   const regra = (k: "azul_max" | "formatos_min" | "reels_hora") => (n: number) => setF({ ...f, regras: { ...f.regras, [k]: n } });
   return <Card><CardHeader className="pb-2"><CardTitle className="text-base">Metas por dia</CardTitle></CardHeader><CardContent className="flex flex-col gap-3">
     <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{num("Feed", f.metas.feed, meta("feed"))}{num("Reels", f.metas.reels, meta("reels"))}{num("Stories", f.metas.stories, meta("stories"))}{num("Caixinhas", f.metas.caixinhas, meta("caixinhas"))}</div>
-    <b className="text-sm">Regras de "Reorganizar a semana" (propostas, ajuste à vontade)</b>
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{num("Azul: máximo na semana", f.regras.azul_max, regra("azul_max"), 21)}{num("Formatos: mínimo na semana", f.regras.formatos_min, regra("formatos_min"), 21)}{num("Hora do Reels", f.regras.reels_hora, regra("reels_hora"), 23)}</div>
+    <b className="text-sm">Regras de "Reorganizar a semana" (você controla)</b>
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{num("Azul: referência de variedade (só avisa)", f.regras.azul_max, regra("azul_max"), 21)}{num("Formatos: mínimo na semana", f.regras.formatos_min, regra("formatos_min"), 21)}{num("Hora do Reels", f.regras.reels_hora, regra("reels_hora"), 23)}</div>
     <label className="flex flex-col gap-1 text-sm font-semibold">Funil por horário<textarea rows={3} maxLength={1500} value={f.regras.funil} onChange={(e) => setF({ ...f, regras: { ...f.regras, funil: e.target.value } })} className="rounded-md border border-slate-300 p-2 font-normal" /></label>
     <Button className="w-fit" disabled={m.isPending} onClick={() => m.mutate()}>Salvar</Button>
     <p className="text-xs text-slate-500">Vale no painel (Hoje, indicadores, fila de caixinhas) e nas rotinas do Mac (alerta de stories, geração de caixinhas, reorganizar). O publicador não segura post por meta: ele publica o que você aprovou.</p>
   </CardContent></Card>;
 }
+function DescartesView() {
+  const q = useQuery<{ descartes: Array<{ id: string; titulo: string; dia: string | null; motivo: string }> }>({ queryKey: ["central-marketing", "descartes"], queryFn: () => apiRequest("/api/central-marketing/descartes", { noCache: true }) as Promise<any> });
+  return <Card><CardHeader className="pb-2"><CardTitle className="text-base">Posts descartados</CardTitle></CardHeader><CardContent className="flex flex-col gap-1 text-sm">
+    {q.data?.descartes.length ? q.data.descartes.map((d) => <p key={d.id}><b>{d.titulo}</b>: {d.motivo || "(sem motivo)"}</p>) : <p className="text-slate-500">Nenhum até agora.</p>}
+    <p className="text-xs text-slate-500">A geração de pauta lê esta lista para não repetir.</p></CardContent></Card>;
+}
 function RotinasView() {
   return <div className="flex flex-col gap-4">
     <ConfigView />
+    <DescartesView />
     <Card><CardHeader className="pb-2"><CardTitle className="text-base">Semana padrão</CardTitle></CardHeader><CardContent className="overflow-x-auto">
       <table className="w-full min-w-[560px] text-sm"><thead><tr className="border-b text-left text-xs text-slate-500"><th className="py-2">Dia</th><th>Tema</th><th>Extra</th></tr></thead>
         <tbody>{SEMANA.map(([d, t, e]) => <tr key={d} className="border-b border-slate-100"><td className="py-2 font-semibold">{d}</td><td>{t}</td><td className="text-slate-600">{e}</td></tr>)}</tbody></table>
