@@ -234,7 +234,11 @@ export function dueDateForMonth(month: string, dueDay: number | null): string {
 // ---------- Cartões de crédito ----------
 
 export interface CreditCard { id: number; name: string; creditLimit: number; closingDay: number; dueDay: number; active: boolean }
-export interface CardExpense { cardId: number | null; purchaseDate: string | null; dueDate: string | null; status: string; value: number; description?: string | null; installmentNumber?: number | null; installmentTotal?: number | null }
+export interface CardExpense {
+    cardId: number | null; purchaseDate: string | null; dueDate: string | null; status: string; value: number; description?: string | null; installmentNumber?: number | null; installmentTotal?: number | null;
+    /** Já cobrado no cartão (compra/parcela lançada). Custo fixo só previsto (ainda sem compra) = false: não conta no limite. Padrão: true. */
+    charged?: boolean;
+}
 
 /** Forma de pagamento de um cartão ("Cartão C6", "Cartão Asaas"). */
 export const cardMethod = (card: Pick<CreditCard, "name">) => `Cartão ${card.name}`;
@@ -275,7 +279,8 @@ export function installmentPlan(value: number, count: number, firstDue: string, 
 }
 
 /**
- * Resumo de cada cartão: usado = tudo em aberto (faturas abertas + parcelas futuras),
+ * Resumo de cada cartão: usado = o que já foi cobrado e não pago (faturas abertas + parcelas já compradas);
+ * custo fixo só previsto (ainda não cobrado) fica fora do limite (Pedro, 01/11). Ou seja:
  * disponível = limite − usado, fatura atual (próximo vencimento a partir de hoje),
  * próxima fatura e "gasto no mês" (compras com data de compra no mês — não mexe no caixa).
  */
@@ -283,7 +288,8 @@ export function cardsSummary(cards: CreditCard[], expenses: CardExpense[], day: 
     return cards.map((card) => {
         const mine = expenses.filter((e) => e.cardId === card.id && e.status !== "cancelado");
         const open = mine.filter((e) => e.status !== "pago");
-        const used = round2(open.reduce((t, e) => t + e.value, 0));
+        const charged = open.filter((e) => e.charged !== false);
+        const used = round2(charged.reduce((t, e) => t + e.value, 0));
         // Fatura atual = a primeira em aberto que vence de hoje em diante; sem nenhuma, a que recebe as compras de hoje.
         const firstOpenDue = open.filter((e) => (e.dueDate || "") >= day).map((e) => String(e.dueDate)).sort()[0];
         const accumulating = cardPaymentDate(day, card);
@@ -300,7 +306,7 @@ export function cardsSummary(cards: CreditCard[], expenses: CardExpense[], day: 
             used, available: round2(card.creditLimit - used), usedPct: card.creditLimit > 0 ? Math.round((used / card.creditLimit) * 1000) / 10 : null,
             currentInvoice: invoice(current), nextInvoice: invoice(nextDue),
             overdue: round2(overdue.reduce((t, e) => t + e.value, 0)),
-            futureInstallments: round2(open.filter((e) => (e.dueDate || "") > nextDue).reduce((t, e) => t + e.value, 0)),
+            futureInstallments: round2(charged.filter((e) => (e.dueDate || "") > nextDue).reduce((t, e) => t + e.value, 0)),
             spentInMonth,
         };
     });

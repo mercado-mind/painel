@@ -60,3 +60,23 @@ test("resumo do cartão: usado = faturas abertas + parcelas futuras; gasto no m�
     assert.equal(s.futureInstallments, 50);
     assert.equal(s.spentInMonth, 1904.66);
 });
+
+test("limite usado: custo fixo só previsto (não cobrado) fica fora; compras e parcelas já compradas contam", () => {
+    const c6 = { id: 1, name: "C6", creditLimit: 5677.63, closingDay: 14, dueDay: 20, active: true };
+    const [s] = cardsSummary([c6], [
+        { cardId: 1, purchaseDate: "2026-10-16", dueDate: "2026-11-20", status: "pendente", value: 3629.44, charged: true },
+        { cardId: 1, purchaseDate: null, dueDate: "2026-12-20", status: "pendente", value: 3504.18, charged: false },
+        { cardId: 1, purchaseDate: "2026-11-02", dueDate: "2027-01-20", status: "pendente", value: 100, charged: true },
+        { cardId: 1, purchaseDate: "2026-10-01", dueDate: "2026-10-20", status: "pago", value: 2195.97, charged: true },
+    ], "2026-11-01", "2026-11");
+    assert.equal(s.used, 3729.44);
+    assert.equal(s.available, 1948.19);
+    assert.equal(s.futureInstallments, 100);
+    assert.equal(s.nextInvoice.total, 3504.18);
+    const [only] = cardsSummary([c6], [
+        { cardId: 1, purchaseDate: "2026-10-16", dueDate: "2026-11-20", status: "pendente", value: 3629.44, charged: true },
+        { cardId: 1, purchaseDate: null, dueDate: "2026-12-20", status: "pendente", value: 3504.18, charged: false },
+    ], "2026-11-01", "2026-11");
+    assert.equal(only.used, 3629.44);
+    assert.equal(only.available, 2048.19);
+});

@@ -339,6 +339,8 @@ export class FinanceService {
         const expenses = rows.map(toExpense).filter((e) => e.cardId !== null);
         const summary = cardsSummary(cards, expenses.map((e) => ({
             cardId: e.cardId, purchaseDate: e.purchaseDate || e.dueDate, dueDate: e.dueDate, status: e.status, value: Number(e.actualValue ?? e.plannedValue ?? 0),
+            // Custo fixo sem data de compra = só previsto (ainda não cobrado): não entra no limite usado.
+            charged: Boolean(e.purchaseDate) || e.source !== "custo_fixo",
         })), day, month);
         const items = (cardId: number, due: string) => expenses.filter((e) => e.cardId === cardId && e.dueDate === due && e.status !== "cancelado")
             .map((e) => ({ id: e.id, purchaseDate: e.purchaseDate, description: e.description, category: e.category, value: Number(e.actualValue ?? e.plannedValue ?? 0), status: e.status, installment: e.installmentTotal ? `${e.installmentNumber}/${e.installmentTotal}` : null, fixed: e.source === "custo_fixo" }))
