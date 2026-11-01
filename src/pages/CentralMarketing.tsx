@@ -12,22 +12,21 @@ type State = "revisao" | "standby" | "aprovado" | "programado" | "postado" | "fe
 type CardMkt = { tags?: string[]; id: string; name: string; title: string; status: string; state: State; due: number | null; day: string | null; hour: string | null; formato: "reel" | "story" | "carrossel" | "estatico"; url: string; thumb: string | null; corrigido: boolean; video?: string | null; tipoStory?: string | null; updated?: number; temVideo?: boolean; gravar?: "gravar" | "confirmar" | null; vouGravar?: boolean };
 type Ig = { feed: number; reels: number; stories: number; limite: { usado: number; total: number } | null; erro: string | null };
 type Alerta = { nivel: "critico" | "atencao"; texto: string; detalhe: string; cardId?: string; url?: string };
-type Hoje = { dia: string; metas: { feed: number; reels: number; stories: number }; cards: CardMkt[]; aguardando: CardMkt[]; instagram: Ig; alertas: Alerta[]; resumo: string[];
+type Hoje = { dia: string; metas: { feed: number; reels: number; stories: number; caixinhas?: number }; cards: CardMkt[]; aguardando: CardMkt[]; instagram: Ig; alertas: Alerta[]; resumo: string[];
   resumoIA: { dia: string; linhas: string[]; url: string } | null;
   melhorOntem: (Post & { mediana: number; selo: "replicar" | "ajustar" | "parar" }) | null;
-  esperando?: number; semaforo?: Semaforo[]; proximo?: (CardMkt & { minutos: number; alerta: boolean }) | null; semana?: Array<DiaInd & { cumprido: boolean | null }> };
+  esperando?: number; esperandoPorTipo?: { stories: CardMkt[]; reels: CardMkt[]; feed: CardMkt[] }; semaforo?: Semaforo[]; proximo?: (CardMkt & { minutos: number; alerta: boolean }) | null; semana?: Array<DiaInd & { cumprido: boolean | null }> };
 type Sinal = "verde" | "amarelo" | "vermelho" | "cinza";
 type Semaforo = { chave: string; label: string; feito: number | null; meta: number; sinal: Sinal };
 type DiaInd = { dia: string; previstos: number; feed: number; reels: number; stories: number | null; caixinha: number | null; cumprido: boolean };
 type SemanaInd = { inicio: string; dias: number; semPost: number; previstos: number; publicados: number; abaixo: { feed: number; reels: number; stories: number | null; caixinha: number }; diasCaixinha: number };
-type Indicadores = { de: string; metas: { feed: number; reels: number; stories: number }; dias: DiaInd[]; semanas: SemanaInd[]; storiesComHistorico: boolean; erroInstagram: string | null };
+type Indicadores = { hoje?: string; todos?: DiaInd[]; de: string; metas: { feed: number; reels: number; stories: number; caixinhas?: number }; dias: DiaInd[]; semanas: SemanaInd[]; storiesComHistorico: boolean; erroInstagram: string | null };
 const SINAL: Record<Sinal, [string, string]> = { verde: ["bg-emerald-500", "bateu"], amarelo: ["bg-amber-400", "atrasado"], vermelho: ["bg-red-600", "estourou"], cinza: ["bg-slate-300", "no ritmo"] };
 
 const GROUPS: Array<[string, Array<[string, string]>]> = [
-  ["Operar", [["hoje", "Hoje"], ["stories", "Stories"], ["aprovar", "Aprovar"], ["calendario", "Calendário"], ["publicacao", "Publicação"], ["alertas", "Alertas"]]],
-  ["Produzir", [["producao", "Produção de vídeo"], ["coringas", "Coringas"], ["midia", "Banco de fotos"], ["caixinhas", "Caixinhas"]]],
-  ["Aprender", [["metricas", "Métricas"], ["formatos", "Formatos"], ["radar", "Radar"], ["pago", "Orgânico → Pago"]]],
-  ["Ajustes", [["rotinas", "Rotinas e metas"], ["automacoes", "Automações"]]],
+  ["Operar", [["hoje", "Hoje"], ["stories", "Stories"], ["caixinhas", "Caixinhas"], ["aprovar", "Aprovar"], ["calendario", "Calendário"], ["publicacao", "Publicação"], ["alertas", "Alertas"]]],
+    ["Aprender", [["metricas", "Métricas"], ["formatos", "Formatos"], ["radar", "Radar"], ["pago", "Orgânico → Pago"]]],
+  ["Ajustes", [["rotinas", "Configurações"], ["midia", "Banco de fotos"], ["automacoes", "Automações"]]],
 ];
 type Post = { id: string; data: string; tipo: "carrossel" | "reel" | "foto"; legenda: string; link: string; thumb: string | null; alcance: number; views: number; salvos: number; compart: number; coment: number; curtidas: number; salvosMil: number; enviosMil: number; forca?: number; selo?: "replicar" | "ajustar" | "parar" };
 type Formato28 = { tipo: Post["tipo"]; posts: number; alcanceMedio: number; salvosMil: number; enviosMil: number; leitura: "acima" | "na média" | "abaixo" };
@@ -149,11 +148,11 @@ function HojeView() {
     <div className="grid gap-4 lg:grid-cols-[2fr_1fr]">
       <div className="flex flex-col gap-4">
         <Card><CardHeader className="pb-2"><CardTitle className="flex items-center justify-between text-base">Aguardando você <span className="text-sm font-normal text-slate-500">próximos 4 dias</span></CardTitle></CardHeader><CardContent>
-          {aguardando.length ? aguardando.map((c) => <div key={c.id} className="grid grid-cols-[60px_44px_1fr_auto] items-center gap-3 border-t border-slate-100 py-3 first:border-t-0">
+          {aguardando.length ? ([["Stories", (c: CardMkt) => c.formato === "story"], ["Reels", (c: CardMkt) => c.formato === "reel"], ["Carrossel/Feed", (c: CardMkt) => c.formato !== "story" && c.formato !== "reel"]] as Array<[string, (c: CardMkt) => boolean]>).filter(([, f]) => aguardando.some(f)).map(([rot, f]) => <div key={rot}><p className="mt-2 text-xs font-bold uppercase text-slate-500">{rot} · {aguardando.filter(f).length}</p>{aguardando.filter(f).map((c) => <div key={c.id} className="grid grid-cols-[60px_44px_1fr_auto] items-center gap-3 border-t border-slate-100 py-3 first:border-t-0">
             <span className="text-sm font-semibold text-slate-500">{c.day ? ddmm(c.day) : ""} {c.hour}</span><Miniatura c={c} />
             <div className="min-w-0"><p className="truncate font-medium">{c.title}</p><p className="text-xs text-slate-500">{FORMATO[c.formato]}</p></div>
             <div className="flex gap-2"><Button size="sm" variant="outline" asChild><NavLink to={`/marketing/central/aprovar?card=${c.id}`}>Abrir</NavLink></Button><AprovarBtn id={c.id} /></div>
-          </div>) : <p className="text-sm text-slate-500">Nada aguardando sua aprovação.</p>}
+          </div>)}</div>) : <p className="text-sm text-slate-500">Nada aguardando sua aprovação.</p>}
         </CardContent></Card>
         <Card><CardHeader className="pb-2"><CardTitle className="text-base">Fila de hoje</CardTitle></CardHeader><CardContent>
           {cards.length ? cards.map((c) => <Row key={c.id} c={c} />) : <p className="text-sm text-slate-500">Nenhum card com data para hoje na lista Gestor fontana.</p>}
@@ -190,7 +189,8 @@ function DezSegundos({ h }: { h: Hoje }) {
     </div>
     <div className="grid gap-4 md:grid-cols-[1fr_2fr_1.3fr]">
       <NavLink to="/marketing/central/aprovar" className={`flex flex-col justify-center rounded-xl p-5 ${h.esperando ? "bg-amber-100 text-amber-900" : "bg-emerald-50 text-emerald-800"}`}>
-        <b className="text-5xl leading-none">{h.esperando ?? h.aguardando.length}</b><span className="mt-1 text-sm font-semibold">{(h.esperando ?? 0) === 1 ? "card esperando você" : "cards esperando você"}</span></NavLink>
+        <b className="text-5xl leading-none">{h.esperando ?? h.aguardando.length}</b><span className="mt-1 text-sm font-semibold">{(h.esperando ?? 0) === 1 ? "card esperando você" : "cards esperando você"}</span>
+        {h.esperandoPorTipo && <span className="mt-2 flex flex-col gap-0.5 text-sm"><span>Stories: <b>{h.esperandoPorTipo.stories.length}</b></span><span>Reels: <b>{h.esperandoPorTipo.reels.length}</b></span><span>Carrossel/Feed: <b>{h.esperandoPorTipo.feed.length}</b></span></span>}</NavLink>
       <div className={`flex items-center gap-4 rounded-xl border p-4 ${p?.alerta ? "border-red-600 bg-red-50" : "border-slate-200 bg-white"}`}>
         {p ? <><Miniatura c={p} className="h-20 w-16" />
           <div className="min-w-0"><p className="text-xs font-semibold uppercase text-slate-500">Próximo post · {p.day ? ddmm(p.day) : ""} {p.hour} ({quando(p.minutos)})</p>
@@ -205,16 +205,22 @@ function DezSegundos({ h }: { h: Hoje }) {
   </div>;
 }
 
+// Uma linha por tipo, meta x feito por dia; o que faltou fica em vermelho (Kaue, 01/11).
 function IndicadoresSemana() {
   const q = useQuery<Indicadores>({ queryKey: ["central-marketing", "indicadores"], queryFn: () => apiRequest("/api/central-marketing/indicadores", { noCache: true }) as Promise<Indicadores>, retry: tentarSeOcupado, retryDelay: esperaOcupado, staleTime: 10 * 60_000 });
-  return <Card><CardHeader className="pb-2"><CardTitle className="flex items-center justify-between text-base">Indicadores da semana <span className="text-xs font-normal text-slate-500">últimas 4 semanas · dias abaixo da meta</span></CardTitle></CardHeader><CardContent>
-    {q.isLoading ? <Loading /> : q.isError || !q.data ? <Erro e={q.error} /> : <>
-      <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-xs text-slate-500"><th className="py-1">Semana</th><th>Sem post</th><th>Feed &lt; {q.data.metas.feed}</th><th>Reels &lt; {q.data.metas.reels}</th><th>Stories &lt; {q.data.metas.stories}</th><th>Caixinha</th><th>Previsto → publicado</th></tr></thead>
-        <tbody>{q.data.semanas.map((w) => <tr key={w.inicio} className="border-t border-slate-100"><td className="py-1.5 font-semibold">{ddmm(w.inicio)} <span className="font-normal text-slate-400">({w.dias}d)</span></td>
-          <td className={w.semPost ? "font-bold text-red-700" : ""}>{w.semPost}</td><td>{w.abaixo.feed}</td><td>{w.abaixo.reels}</td>
-          <td>{w.abaixo.stories === null ? <span className="text-slate-400">sem histórico</span> : w.abaixo.stories}</td><td>{w.diasCaixinha ? `${w.abaixo.caixinha} de ${w.diasCaixinha}` : "—"}</td><td>{w.previstos} → {w.publicados}</td></tr>)}</tbody></table></div>
-      <p className="mt-2 text-xs text-slate-500">Previsto = cards do ClickUp; publicado = feed e reels lidos no Instagram. Stories vêm do histórico do "Resumo do dia"; sem número lá, aparece "sem histórico".{q.data.erroInstagram ? ` Instagram: ${q.data.erroInstagram}` : ""}</p>
-    </>}
+  const [sem, setSem] = useState(3); // 0 a 3; 3 = semana atual
+  if (q.isLoading) return <Card><CardContent className="p-4"><Loading /></CardContent></Card>;
+  if (q.isError || !q.data) return <Card><CardContent className="p-4"><Erro e={q.error} /></CardContent></Card>;
+  const d = q.data, base = d.todos || d.dias, dias = base.slice(sem * 7, sem * 7 + 7), hoje = d.hoje || "";
+  const linhas: Array<[string, (x: DiaInd) => number | null, number]> = [["Feed", (x) => x.feed, d.metas.feed], ["Reels", (x) => x.reels, d.metas.reels], ["Stories", (x) => x.stories, d.metas.stories], ["Caixinhas", (x) => x.caixinha, d.metas.caixinhas ?? 10]];
+  return <Card><CardHeader className="pb-2"><CardTitle className="flex flex-wrap items-center justify-between gap-2 text-base">Indicadores da semana
+    <span className="flex items-center gap-1 text-xs font-normal"><Button variant="outline" size="sm" disabled={sem === 0} aria-label="Semana anterior" onClick={() => setSem(sem - 1)}>‹</Button><span className="px-1">{dias[0] ? `${ddmm(dias[0].dia)} a ${ddmm(dias[dias.length - 1].dia)}` : ""}</span><Button variant="outline" size="sm" disabled={sem === 3} aria-label="Semana seguinte" onClick={() => setSem(sem + 1)}>›</Button></span></CardTitle></CardHeader><CardContent>
+    <div className="overflow-x-auto"><table className="w-full min-w-[520px] text-center text-sm"><thead><tr className="text-xs text-slate-500"><th className="py-1 text-left">Tipo</th><th>Meta/dia</th>{dias.map((x) => <th key={x.dia}>{WEEKDAY[new Date(x.dia + "T12:00:00Z").getUTCDay()]}</th>)}<th className="text-left">Faltou</th></tr></thead>
+      <tbody>{linhas.map(([rot, val, meta]) => { const fechados = dias.filter((x) => x.dia < hoje && val(x) !== null); const faltou = fechados.reduce((t, x) => t + Math.max(0, meta - (val(x) as number)), 0);
+        return <tr key={rot} className="border-t border-slate-100"><td className="py-2 text-left font-semibold">{rot}</td><td className="text-slate-500">{meta}</td>
+          {dias.map((x) => { const v = val(x), futuro = x.dia > hoje, parcial = x.dia === hoje; return <td key={x.dia} className={v === null || futuro ? "text-slate-300" : parcial ? "font-semibold text-slate-600" : v >= meta ? "font-semibold text-emerald-700" : "rounded bg-red-50 font-bold text-red-700"}>{futuro || v === null ? "—" : v}</td>; })}
+          <td className={`text-left ${faltou ? "font-bold text-red-700" : "text-emerald-700"}`}>{faltou ? `${faltou}` : "nada"}</td></tr>; })}</tbody></table></div>
+    <p className="mt-2 text-xs text-slate-500">Vermelho = abaixo da meta em dia fechado. Hoje ainda conta. "—" = sem dado (stories só existem com o resumo do dia; caixinha só nos dias previstos). Metas em Ajustes › Configurações.{d.erroInstagram ? ` Instagram: ${d.erroInstagram}` : ""}</p>
   </CardContent></Card>;
 }
 
@@ -232,7 +238,7 @@ function AlertaItem({ a }: { a: Alerta }) {
 }
 
 type Checagem = { regra: string; ok: boolean; detalhe: string };
-type Detalhe = CardMkt & { caixinha?: { pergunta: string; resposta: string } | null; legenda: string; notas?: string; funil: string | null; pilar: string | null; intencao: string | null; slides: string[]; imagens: string[]; videos?: string[]; checagens: Checagem[] };
+type Detalhe = CardMkt & { capa?: string | null; capaAprovada?: boolean; capaCorrecao?: boolean;  caixinha?: { pergunta: string; resposta: string } | null; legenda: string; notas?: string; funil: string | null; pilar: string | null; intencao: string | null; slides: string[]; imagens: string[]; videos?: string[]; checagens: Checagem[] };
 
 // Vídeo tocando minimizado dentro do card: URL assinada do bucket, playsInline para o iPhone não abrir em tela cheia.
 function VideoCompacto({ src, poster }: { src: string; poster?: string }) {
@@ -346,9 +352,54 @@ function LegendaENotas({ d }: { d: Detalhe }) {
   </div>;
 }
 
+// Capa do Reels: ver, ajustar o enquadramento (o navegador gera o JPEG novo; o servidor troca o arquivo), aprovar ou pedir correção só da capa.
+function CapaReel({ d }: { d: Detalhe }) {
+  const qc = useQueryClient();
+  const [modo, setModo] = useState<"" | "ajustar" | "corrigir">("");
+  const [texto, setTexto] = useState("");
+  const [zoom, setZoom] = useState(1), [x, setX] = useState(0), [y, setY] = useState(0);
+  const feito = (m: string) => { toast.success(m); setModo(""); setTexto(""); qc.invalidateQueries({ queryKey: ["central-marketing"] }); };
+  const erro = (e: Error) => toast.error(msgErro(e));
+  const aprovar = useMutation({ mutationFn: () => apiRequest(`/api/central-marketing/capa/${d.id}/aprovar`, { method: "POST" }), onSuccess: () => feito("Capa aprovada"), onError: erro });
+  const corrigir = useMutation({ mutationFn: () => apiRequest(`/api/central-marketing/capa/${d.id}/corrigir`, { method: "POST", body: JSON.stringify({ texto }) }), onSuccess: () => feito("Correção da capa enviada"), onError: erro });
+  const salvar = useMutation({ mutationFn: async () => {
+      const img = new Image(); img.crossOrigin = "anonymous";
+      await new Promise((ok, no) => { img.onload = ok; img.onerror = () => no(new Error("Não consegui abrir a imagem da capa.")); img.src = d.capa!; });
+      const cv = document.createElement("canvas"); cv.width = 1080; cv.height = 1920;
+      const g = cv.getContext("2d")!; g.fillStyle = "#0A1F5C"; g.fillRect(0, 0, 1080, 1920);
+      const esc = Math.max(1080 / img.width, 1920 / img.height) * zoom, w = img.width * esc, h = img.height * esc;
+      g.drawImage(img, (1080 - w) / 2 + (x / 100) * 1080, (1920 - h) / 2 + (y / 100) * 1920, w, h);
+      return apiRequest(`/api/central-marketing/capa/${d.id}/enquadrar`, { method: "POST", body: JSON.stringify({ imagem: cv.toDataURL("image/jpeg", 0.9) }) });
+    }, onSuccess: () => { setZoom(1); setX(0); setY(0); feito("Capa salva. A antiga saiu; aprove de novo."); }, onError: erro });
+  if (!d.capa) return <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Reels sem capa do editor. Aprovar é possível; sem capa a Meta usa um quadro do vídeo.</p>;
+  return <section aria-label="Capa do Reels" className="flex min-w-0 flex-col gap-2 rounded-lg border border-slate-200 p-3">
+    <p className="flex flex-wrap items-center justify-between gap-2 text-sm font-semibold">Capa do Reels
+      <span className={`rounded-full px-2 py-0.5 text-xs ${d.capaAprovada ? "bg-emerald-100 text-emerald-800" : d.capaCorrecao ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-800"}`}>{d.capaAprovada ? "aprovada" : d.capaCorrecao ? "correção pedida" : "falta aprovar"}</span></p>
+    <div className="relative mx-auto aspect-[9/16] w-40 overflow-hidden rounded-lg bg-[#0A1F5C]">
+      <img src={d.capa} alt="Capa do Reels" className="absolute h-full w-full object-cover" style={{ transform: `translate(${x}%, ${y}%) scale(${zoom})` }} />
+      {/* faixa que o perfil e o feed mostram (capa_reel.py: y 285 a 1635) */}
+      <i className="pointer-events-none absolute inset-x-0 top-[14.8%] bottom-[14.8%] border-y border-dashed border-white/70" />
+    </div>
+    <div className="grid grid-cols-3 gap-2 [&>*]:h-auto [&>*]:min-h-9 [&>*]:min-w-0 [&>*]:whitespace-normal [&>*]:px-2 [&>*]:py-2 [&>*]:leading-tight">
+      <Button variant="outline" size="sm" onClick={() => setModo(modo === "ajustar" ? "" : "ajustar")}>Ajustar</Button>
+      <Button variant="outline" size="sm" onClick={() => setModo(modo === "corrigir" ? "" : "corrigir")}>Corrigir capa</Button>
+      <Button size="sm" disabled={aprovar.isPending || d.capaAprovada} onClick={() => aprovar.mutate()}>Aprovar capa</Button>
+    </div>
+    {modo === "ajustar" && <div className="flex flex-col gap-1 text-xs">
+      <label>Horizontal<input type="range" min={-30} max={30} value={x} onChange={(e) => setX(Number(e.target.value))} className="w-full" /></label>
+      <label>Vertical<input type="range" min={-30} max={30} value={y} onChange={(e) => setY(Number(e.target.value))} className="w-full" /></label>
+      <label>Zoom<input type="range" min={1} max={2} step={0.05} value={zoom} onChange={(e) => setZoom(Number(e.target.value))} className="w-full" /></label>
+      <div className="flex gap-2"><Button variant="outline" size="sm" onClick={() => { setX(0); setY(0); setZoom(1); }}>Centralizar</Button><Button size="sm" disabled={salvar.isPending} onClick={() => salvar.mutate()}>{salvar.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Salvar enquadramento"}</Button></div>
+      <p className="text-slate-500">Move a imagem inteira, com o texto. A linha tracejada é o que o perfil mostra.</p></div>}
+    {modo === "corrigir" && <div className="flex flex-col gap-2"><textarea rows={2} aria-label="Correção da capa" value={texto} onChange={(e) => setTexto(e.target.value)} className="w-full min-w-0 rounded-md border border-slate-300 p-2 text-sm" placeholder="O que mudar na capa" /><Button size="sm" disabled={corrigir.isPending || texto.trim().length < 3} onClick={() => corrigir.mutate()}>Enviar só para a capa</Button></div>}
+  </section>;
+}
+
 function AcoesCard({ d, onDone, correcao }: { d: Detalhe; onDone: () => void; correcao?: string }) {
   const qc = useQueryClient();
-  const [modo, setModo] = useState<"" | "corrigir" | "horario" | "sugerir">(correcao ? "corrigir" : "");
+  const [modo, setModo] = useState<"" | "corrigir" | "horario" | "sugerir" | "descartar">(correcao ? "corrigir" : "");
+  const [motivo, setMotivo] = useState("");
+  const descartar = useMutation({ mutationFn: () => apiRequest(`/api/central-marketing/descartar/${d.id}`, { method: "POST", body: JSON.stringify({ motivo }) }), onSuccess: () => done("Post descartado. Não será publicado."), onError: (e: Error) => toast.error(msgErro(e)) });
   const [texto, setTexto] = useState(correcao || "");
   const corrRef = useRef<HTMLDivElement>(null);
   useEffect(() => { if (correcao) corrRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }); }, [correcao]);
@@ -360,16 +411,23 @@ function AcoesCard({ d, onDone, correcao }: { d: Detalhe; onDone: () => void; co
   const horario = useMutation({ mutationFn: () => apiRequest(`/api/central-marketing/horario/${d.id}`, { method: "POST", body: JSON.stringify({ dia, hora }) }), onSuccess: () => done("Horário trocado"), onError: (e: Error) => toast.error(msgErro(e)) });
   const reprovado = d.checagens.filter((c) => !c.ok);
   return <div className="flex min-w-0 flex-col gap-3 break-words [overflow-wrap:anywhere]">
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+    <div className="grid grid-cols-2 gap-2 [&>*]:h-auto [&>*]:min-h-9 [&>*]:min-w-0 [&>*]:whitespace-normal [&>*]:px-2 [&>*]:py-2 [&>*]:text-center [&>*]:leading-tight">
       <Button variant="outline" onClick={() => setModo(modo === "corrigir" ? "" : "corrigir")}>Pedir correção</Button>
       <Button variant="outline" onClick={() => setModo(modo === "sugerir" ? "" : "sugerir")}>Revisão geral (IA)</Button>
       <Button variant="outline" onClick={() => setModo(modo === "horario" ? "" : "horario")}>Trocar horário</Button>
+      {d.state !== "postado" && d.state !== "fechado" && <Button variant="outline" className="text-red-700" onClick={() => setModo(modo === "descartar" ? "" : "descartar")}>Descartar post</Button>}
       {d.gravar ? <VouGravarBtn id={d.id} feito={d.vouGravar} onDone={onDone} /> : d.state === "revisao" ? <Button disabled={aprovar.isPending} onClick={() => aprovar.mutate()}>{aprovar.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Aprovar"}</Button>
         : <span className="grid place-items-center rounded-md bg-emerald-50 text-sm font-semibold text-emerald-800">{d.state === "programado" ? "Já agendado" : "Já aprovado"}</span>}
     </div>
     {d.gravar && <div className="rounded-lg border-2 border-fuchsia-700 bg-fuchsia-50 p-3 text-sm"><p><SeloGravar c={d} /></p>
       <p className="mt-2 text-xs font-semibold text-slate-600">Pergunta para você responder em vídeo</p><p className="text-base font-bold">{d.caixinha?.pergunta || d.title}</p>
       <p className="mt-1 text-xs text-slate-600">{d.gravar === "confirmar" ? "A regra atual do Mercado Livre precisa ser confirmada antes de responder." : "\"Vou gravar\" só anota para você. Nada vai ao Instagram."}</p></div>}
+    {modo === "descartar" && <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-red-300 bg-red-50 p-3">
+      <label htmlFor="desc" className="text-sm font-semibold">Por que descartar? (obrigatório)</label>
+      <textarea id="desc" rows={2} maxLength={500} value={motivo} onChange={(e) => setMotivo(e.target.value)} className="w-full min-w-0 rounded-md border border-slate-300 p-2 text-sm" placeholder="Ex.: tema repetido, assunto vencido" />
+      <p className="text-xs text-slate-600">Sai das filas e não é publicado. O motivo fica para as rotinas de pauta não repetirem.</p>
+      <Button variant="destructive" disabled={descartar.isPending || motivo.trim().length < 5} onClick={() => descartar.mutate()}>Descartar</Button></div>}
+    {d.formato === "reel" && <CapaReel d={d} />}
     {modo === "sugerir" && <SugerirCorrecao d={d} enviando={corrigir.isPending} onPedir={(t) => corrigir.mutate(t)} />}
     {modo === "corrigir" && <div ref={corrRef} className={`flex min-w-0 flex-col gap-2 rounded-lg border p-3 ${correcao ? "border-amber-500 bg-amber-50" : "border-slate-200"}`}>
       {correcao && <p className="text-xs font-semibold text-amber-800">Problema já preenchido abaixo. Ajuste se quiser e envie.</p>}
@@ -420,6 +478,7 @@ function quandoSai(i: ItemFila) {
   const amanha = new Date(Date.now() + 21 * 3600_000).toISOString().slice(0, 10);
   return i.day === hoje ? `hoje ${i.hour || ""}` : i.day === amanha ? `amanhã ${i.hour || ""}` : `${i.day ? `${WEEKDAY[new Date(i.day + "T12:00:00Z").getUTCDay()]} ${ddmm(i.day)}` : ""} ${i.hour || ""}`;
 }
+const pausarOutros = (e: React.SyntheticEvent) => { document.querySelectorAll("video").forEach((v) => { if (v !== e.target) v.pause(); }); };
 function ItemLinha({ i, ativo, marcado, onMarcar, onOpen }: { i: ItemFila; ativo: boolean; marcado?: boolean; onMarcar?: (v: boolean) => void; onOpen: () => void }) {
   return <div className={`flex items-stretch gap-2 rounded-xl border p-2 ${ativo ? "border-blue-600 bg-blue-50" : i.urgencia === "atrasado" ? "border-red-300 bg-red-50" : "border-slate-200 bg-white"}`}>
     {onMarcar && <label className="flex items-center px-1"><input type="checkbox" aria-label={`Selecionar ${i.title}`} className="h-5 w-5" checked={!!marcado} onChange={(e) => onMarcar(e.target.checked)} /></label>}
@@ -447,6 +506,9 @@ function AprovarView() {
   const fila = (FILAS.some(([f]) => f === params.get("fila")) ? params.get("fila") : "aprovar") as FilaId;
   const tipos = (params.get("tipo")?.split(",").filter((t) => TIPOS.some(([x]) => x === t)) as TipoFila[] | undefined)?.length ? params.get("tipo")!.split(",") as TipoFila[] : TIPOS_PADRAO;
   const atual = params.get("card");
+  // Só um dos dois é montado: montar os dois criava dois players do mesmo Reels.
+  const [largo, setLargo] = useState(() => window.matchMedia("(min-width: 1024px)").matches);
+  useEffect(() => { const mq = window.matchMedia("(min-width: 1024px)"); const f = () => setLargo(mq.matches); mq.addEventListener("change", f); return () => mq.removeEventListener("change", f); }, []);
   const [marcados, setMarcados] = useState<string[]>([]);
   const cx = tipos.includes("caixinhas");
   const q = useQuery<FilaResp>({ queryKey: ["central-marketing", "fila", cx], queryFn: () => apiRequest(`/api/central-marketing/fila${cx ? "?tipo=caixinhas" : ""}`, { noCache: true }) as Promise<FilaResp>, retry: tentarSeOcupado, retryDelay: esperaOcupado,
@@ -471,19 +533,18 @@ function AprovarView() {
       {label}<span className={`rounded-full px-1.5 text-xs ${f === fila ? "bg-white/20" : f === "corrigidos" && cont(f) ? "bg-emerald-600 text-white" : "bg-white"}`}>{cont(f)}</span></button>)}</div>
     <div className="flex flex-wrap gap-1.5">{TIPOS.map(([t, label]) => <button key={t} type="button" aria-pressed={tipos.includes(t)} onClick={() => togTipo(t)}
       className={`rounded-full border px-3 py-1 text-xs font-semibold ${tipos.includes(t) ? "border-blue-700 bg-blue-700 text-white" : "border-slate-300 bg-white text-slate-600"}`}>{label} · {q.data!.contagens[fila]?.[t] || 0}</button>)}</div>
-    {cx && <FrasesCaixinhas hoje={hojeLocal()} dias={[...new Set([hojeLocal(), ...(q.data.itens || []).filter((i) => i.tipo === "caixinhas" && i.day).map((i) => i.day as string)])].sort()} />}
-    {atrasados > 0 && fila !== "publicados" && fila !== "agendados" && <p className="rounded-lg bg-red-600 p-2.5 text-sm font-semibold text-white">{atrasados} já passou do horário e ainda não foi aprovado. Estão no topo.</p>}
+        {atrasados > 0 && fila !== "publicados" && fila !== "agendados" && <p className="rounded-lg bg-red-600 p-2.5 text-sm font-semibold text-white">{atrasados} já passou do horário e ainda não foi aprovado. Estão no topo.</p>}
     {loteOk && lista.length > 1 && <div className="flex flex-wrap items-center gap-2 text-sm">
       <Button size="sm" variant="outline" onClick={() => setMarcados(marcados.length === aprovaveis.length ? [] : aprovaveis.map((i) => i.id))}>{marcados.length === aprovaveis.length && aprovaveis.length > 0 ? "Limpar seleção" : "Selecionar todos"}</Button>
-      {marcados.length > 0 && <Button size="sm" disabled={lote.isPending} onClick={() => { if (window.confirm(`Aprovar ${marcados.length} card(s) selecionado(s)? Eles saem no horário marcado.`)) lote.mutate(marcados); }}>{lote.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : `Aprovar ${marcados.length} selecionado(s)`}</Button>}
+      {marcados.length > 0 && <Button size="sm" disabled={lote.isPending} onClick={() => { if (window.confirm(`Aprovar ${marcados.length} card(s) selecionado(s)? Caixinhas entram no próximo dia incompleto; o resto sai no horário marcado.`)) lote.mutate(marcados); }}>{lote.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : `Aprovar ${marcados.length} selecionado(s)`}</Button>}
     </div>}
     <div className="grid gap-4 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
-      <div className="flex flex-col gap-2">{lista.length ? lista.map((i) => <ItemLinha key={i.id} i={i} ativo={i.id === atual} onOpen={() => ir({ card: i.id })}
+      <div className="flex flex-col gap-2">{lista.length ? lista.map((i) => <ItemLinha key={i.id} i={i} ativo={i.id === atual} onOpen={() => ir({ card: i.id === atual ? null : i.id })}
         marcado={marcados.includes(i.id)} onMarcar={loteOk && !i.gravar ? (v) => setMarcados(v ? [...marcados, i.id] : marcados.filter((x) => x !== i.id)) : undefined} />)
         : <p className="rounded-xl bg-emerald-50 p-4 text-sm font-semibold text-emerald-800">Nada aqui {tipos.length < 4 ? "com esse filtro" : ""}. {fila === "aprovar" ? "Tudo em dia." : ""}</p>}</div>
-      <div className="hidden lg:block">{atual && lista.some((i) => i.id === atual) ? <PainelCard id={atual} onDone={proximo} /> : <p className="rounded-xl border border-dashed border-slate-300 p-6 text-sm text-slate-500">Toque num item para ver a prévia, o histórico de correções e aprovar.</p>}</div>
+      <div className="hidden lg:block">{largo && atual && lista.some((i) => i.id === atual) ? <PainelCard id={atual} onDone={proximo} /> : <p className="rounded-xl border border-dashed border-slate-300 p-6 text-sm text-slate-500">Toque num item para ver a prévia, o histórico de correções e aprovar.</p>}</div>
     </div>
-    {atual && lista.some((i) => i.id === atual) && <div className="lg:hidden"><CardModalFila id={atual} onClose={() => ir({ card: null })} onDone={proximo} pos={`${idx + 1} de ${lista.length}`} /></div>}
+    {!largo && atual && lista.some((i) => i.id === atual) && <div className="lg:hidden"><CardModalFila id={atual} onClose={() => ir({ card: null })} onDone={proximo} pos={`${idx + 1} de ${lista.length}`} /></div>}
   </div>;
 }
 function PainelCard({ id, onDone }: { id: string; onDone: () => void }) {
@@ -538,7 +599,7 @@ function StoryThumb({ c, n, onOpen }: { c: CardMkt; n: number; onOpen: () => voi
   const texto = det.data?.legenda || det.data?.slides[0] || "";
   return <button type="button" onClick={onOpen} className="flex w-[46%] shrink-0 flex-col gap-1.5 text-left sm:w-40">
     <div className={`relative aspect-[9/16] w-full overflow-hidden rounded-xl border-4 ${COR[c.state][1].split(" ")[0]} bg-slate-100`}>
-      <MidiaStory img={det.data?.imagens[0] || c.thumb} video={det.data?.videos?.[0] || c.video || null} titulo={c.title} />
+      <MidiaStory img={det.data?.imagens[0] || c.thumb} video={null} titulo={c.title} />
       <span className="absolute left-1.5 top-1.5 rounded-full bg-black/65 px-2 py-0.5 text-[11px] font-semibold text-white">{n} · {c.hour || "—"}</span>
     </div>
     <span className="flex flex-wrap items-center gap-1 text-[11px]"><b className="rounded bg-slate-900 px-1.5 py-0.5 text-white">{c.tipoStory || "Story"}</b>{c.gravar ? <SeloGravar c={c} /> : <span className={`rounded border-l-4 px-1.5 py-0.5 ${COR[c.state][1]}`}>{COR[c.state][0]}</span>}</span>
@@ -787,10 +848,10 @@ function AlertasView() {
 export default function CentralMarketing() {
   const { view = "hoje" } = useParams();
   const sub = { hoje: "O que falta para fechar o dia", stories: "A sequência de stories do dia, antes de sair", aprovar: "Fila de trabalho: o que vence primeiro no topo", calendario: "Bata o olho: a semana está toda aprovada?", alertas: "O que precisa de ação agora",
-    producao: "Ideias, com o editor e pronto para aprovar", publicacao: "O que o publicador próprio vai mandar para o Instagram", coringas: "Posts perenes pré-aprovados para cobrir buraco na grade",
-    midia: "Fotos do Drive por categoria: livres, em quarentena e onde cada uma foi usada", radar: "Mercado, concorrentes e mudanças de plataforma", automacoes: "O que roda sozinho e em que modo", formatos: "Como cada formato performou nos últimos 28 dias", caixinhas: "Frase e estado da caixinha nos próximos 7 dias",
-    metricas: "Instagram nos últimos 28 dias", pago: "Posts que merecem verba (você decide)", rotinas: "A semana padrão e as metas" } as Record<string, string>;
-  return <div className="flex flex-col gap-4 p-4 md:p-6">
+    publicacao: "O que o publicador próprio vai mandar para o Instagram",
+    midia: "Fotos do Drive por categoria: livres, em quarentena e onde cada uma foi usada", radar: "Mercado, concorrentes e mudanças de plataforma", automacoes: "O que roda sozinho e em que modo", formatos: "Como cada formato performou nos últimos 28 dias", caixinhas: "Fila sem data: aprovou, entra no próximo dia incompleto",
+    metricas: "Instagram nos últimos 28 dias", pago: "Posts que merecem verba (você decide)", rotinas: "Metas e regras: valem no painel e nas rotinas" } as Record<string, string>;
+  return <div className="flex flex-col gap-4 p-4 md:p-6" onPlayCapture={pausarOutros}>
     <div className="flex flex-wrap items-start justify-between gap-3"><div><h1 className="text-2xl font-bold text-slate-900">Central de Marketing · @kaue.fontana</h1><p className="text-sm text-slate-500">{sub[view] || ""}</p></div><AtualizarBtn /></div>
     <div className="flex flex-col gap-2 border-b border-slate-200 pb-2">
       <div className="flex gap-1 overflow-x-auto">{GROUPS.map(([g, tabs]) => {
@@ -800,35 +861,8 @@ export default function CentralMarketing() {
       <nav className="flex gap-1 overflow-x-auto">{(GROUPS.find(([, t]) => t.some(([v]) => v === view))?.[1] || GROUPS[0][1]).map(([v, l]) =>
         <NavLink key={v} to={`/marketing/central/${v}`} className={({ isActive }) => `whitespace-nowrap border-b-2 px-3 py-1.5 text-sm font-semibold ${isActive ? "border-blue-700 text-blue-700" : "border-transparent text-slate-500 hover:text-slate-900"}`}>{l}</NavLink>)}</nav>
     </div>
-    {GROUPS.find(([g]) => g === "Produzir")![1].some(([v]) => v === view) && <ComoFuncionaProduzir />}
-    {{ stories: <StoriesView />, aprovar: <AprovarView />, calendario: <CalendarioView />, alertas: <AlertasView />, producao: <ProducaoView />, publicacao: <PublicacaoView />, coringas: <CoringasView />, midia: <MidiaView />, radar: <RadarView />, automacoes: <AutomacoesView />, formatos: <FormatosView />, caixinhas: <CaixinhasView />, metricas: <MetricasView />, pago: <PagoView />, rotinas: <RotinasView /> }[view] || <HojeView />}
+    {{ stories: <StoriesView />, aprovar: <AprovarView />, calendario: <div className="flex flex-col gap-4"><ReorganizarSemana /><CalendarioView /></div>, alertas: <AlertasView />, publicacao: <PublicacaoView />, midia: <MidiaView />, radar: <RadarView />, automacoes: <AutomacoesView />, formatos: <FormatosView />, caixinhas: <CaixinhasView />, metricas: <MetricasView />, pago: <PagoView />, rotinas: <RotinasView /> }[view] || <HojeView />}
   </div>;
-}
-
-// Passo a passo da área Produzir (Kaue, 31/10: "sem pé nem cabeça"). Só explica o que já existe.
-const PASSOS_PRODUZIR: Array<[string, string, string, string]> = [
-  ["1", "Ideia ou roteiro", "Automático", "O redator e o Radar deixam o card pronto, com tema e roteiro."],
-  ["2", "Você grava", "Você", "Grava e passa ao editor. O sistema não precisa saber: mova para \"Com o editor\" só se quiser acompanhar."],
-  ["3", "Pronto para aprovar", "Automático", "O vídeo chega no card e entra direto nesta coluna."],
-  ["4", "Aprovar", "Você", "Assista dentro do card, aprove ou peça correção."],
-  ["5", "Publicação", "Automático", "Aprovado sai no horário pelo publicador. Horário sem post aprovado gera aviso; o coringa só entra se você ligar a troca."],
-];
-function ComoFuncionaProduzir() {
-  const [aberto, setAberto] = useState(() => { try { return localStorage.getItem("cm-produzir-guia") !== "fechado"; } catch { return true; } });
-  const mudar = (v: boolean) => { setAberto(v); try { localStorage.setItem("cm-produzir-guia", v ? "aberto" : "fechado"); } catch { /* sem storage */ } };
-  if (!aberto) return <button type="button" onClick={() => mudar(true)} className="w-fit text-sm font-semibold text-blue-700">Como funciona o Produzir?</button>;
-  return <Card><CardHeader className="pb-2"><CardTitle className="flex items-center justify-between text-base">Como funciona: do card ao post <Button size="sm" variant="ghost" onClick={() => mudar(false)}>Esconder</Button></CardTitle></CardHeader>
-    <CardContent className="flex flex-col gap-3">
-      <ol className="grid gap-2 md:grid-cols-5">{PASSOS_PRODUZIR.map(([n, t, quem, txt]) => <li key={n} className="rounded-lg border border-slate-200 bg-white p-3 text-sm">
-        <div className="flex items-center justify-between"><b>{n}. {t}</b><span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${quem === "Você" ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-600"}`}>{quem}</span></div>
-        <p className="mt-1 text-slate-600">{txt}</p></li>)}</ol>
-      <div className="grid gap-2 text-sm text-slate-600 sm:grid-cols-2 lg:grid-cols-4">
-        <p><b className="text-slate-900">Produção de vídeo</b> · 3 colunas; um toque move o card.</p>
-        <p><b className="text-slate-900">Coringas</b> · posts perenes de reserva: aviso antes do horário vazio; troca só se você ligar.</p>
-        <p><b className="text-slate-900">Banco de fotos</b> · fotos livres e em quarentena (3 posts) para as artes.</p>
-        <p><b className="text-slate-900">Caixinhas</b> · a frase e o estado da caixinha de cada dia (a mesma do Stories e do Aprovar).</p>
-      </div>
-    </CardContent></Card>;
 }
 
 function useMetricas() {
@@ -918,31 +952,6 @@ function PagoView() {
     </div>)}</CardContent></Card>;
 }
 
-const ETAPAS_V: Array<[string, string]> = [["ideia", "Ideias/roteiros"], ["editor", "Com o editor"], ["pronto", "Pronto para aprovar"]];
-function ProducaoView() {
-  const qc = useQueryClient();
-  const q = useQuery<{ cards: Array<CardMkt & { etapa: string }>; reelsSemana: number; metaSemana: number }>({ queryKey: ["central-marketing", "producao"], queryFn: () => apiRequest("/api/central-marketing/producao", { noCache: true }) as Promise<any>, retry: tentarSeOcupado, retryDelay: esperaOcupado });
-  const mover = useMutation({ mutationFn: ({ id, etapa }: { id: string; etapa: string }) => apiRequest(`/api/central-marketing/etapa/${id}`, { method: "POST", body: JSON.stringify({ etapa }) }),
-    onSuccess: () => { toast.success("Card movido"); qc.invalidateQueries({ queryKey: ["central-marketing", "producao"] }); }, onError: (e: Error) => toast.error(msgErro(e)) });
-  if (q.isLoading) return <Loading />;
-  if (q.isError || !q.data) return <Erro e={q.error} />;
-  const { cards, reelsSemana, metaSemana } = q.data;
-  const depois = cards.filter((c) => c.etapa === "aprovado").length;
-  return <div className="flex flex-col gap-4">
-    <div className="grid gap-3 sm:grid-cols-3"><Kpi label="Reels publicados (7 dias)" value={`${reelsSemana} / ${metaSemana}`} hint="meta de 2 por dia" /><Kpi label="Com o editor" value={nf(cards.filter((c) => c.etapa === "editor").length)} /><Kpi label="Aprovados, aguardando o horário" value={nf(depois)} /></div>
-    <div className="grid gap-3 md:grid-cols-3">{ETAPAS_V.map(([et, nome]) => {
-      const list = cards.filter((c) => c.etapa === et);
-      return <div key={et} className="flex flex-col gap-2 rounded-lg border border-slate-200 bg-white p-3"><div className="flex justify-between text-sm font-semibold"><span>{nome}</span><span className="text-slate-500">{list.length}</span></div>
-        {list.map((c) => <div key={c.id} className="flex flex-col gap-1.5 rounded-md bg-slate-50 p-2 text-sm">
-          <NavLink to={`/marketing/central/aprovar?card=${c.id}`} className="hover:text-blue-700"><b className="block text-xs text-slate-500">{c.day ? ddmm(c.day) : ""} {c.hour}{c.temVideo ? " · vídeo no card" : ""}</b>{c.title}</NavLink>
-          <div className="flex flex-wrap gap-1">{ETAPAS_V.filter(([k]) => k !== et).map(([k, n]) => <button key={k} type="button" disabled={mover.isPending} onClick={() => mover.mutate({ id: c.id, etapa: k })} className="rounded border border-slate-300 bg-white px-2 py-1 text-xs font-semibold hover:border-blue-600">{n}</button>)}</div>
-        </div>)}
-        {!list.length && <span className="text-xs text-slate-400">Vazio</span>}</div>;
-    })}</div>
-    <p className="text-xs text-slate-500">Um toque move o card. Vídeo que chega com o arquivo no card já entra em "Pronto para aprovar". Depois de aprovado, o card sai deste quadro e segue pelo publicador.</p>
-  </div>;
-}
-
 type AcaoProblema = { problema: string; onde: "card" | "publicador"; acao: string; correcao: string | null };
 type Plano = { cardId: string; titulo: string; tipo: string; midias: Array<{ url: string; ok: boolean; motivo?: string }>; problemas: string[]; acoes?: AcaoProblema[]; day?: string; hour?: string; formato?: CardMkt["formato"] };
 function PublicacaoView() {
@@ -977,32 +986,6 @@ function PublicacaoView() {
           </div>)}
         </div>
       </div>) : <p className="text-sm text-slate-500">Nada aprovado para hoje e amanhã.</p>}
-    </CardContent></Card>
-  </div>;
-}
-
-function CoringasView() {
-  const qc = useQueryClient();
-  const q = useQuery<{ ligado: boolean; aviso: boolean; antecedencia: number; coringas: CardMkt[]; aprovados: number; trocas: Array<{ alvo: CardMkt; coringa: CardMkt | null; minutos: number }> }>({ queryKey: ["central-marketing", "coringas"], queryFn: () => apiRequest("/api/central-marketing/coringas", { noCache: true }) as Promise<any>, retry: tentarSeOcupado, retryDelay: esperaOcupado });
-  const aprovar = useMutation({ mutationFn: (id: string) => apiRequest(`/api/central-marketing/coringas/${id}/aprovar`, { method: "POST" }),
-    onSuccess: () => { toast.success("Coringa aprovado"); qc.invalidateQueries({ queryKey: ["central-marketing", "coringas"] }); }, onError: (e: Error) => toast.error(msgErro(e)) });
-  const salvar = useMutation({ mutationFn: (b: { troca?: boolean; aviso?: boolean }) => apiRequest("/api/central-marketing/coringas/config", { method: "POST", body: JSON.stringify(b) }),
-    onSuccess: () => { toast.success("Configuração salva"); qc.invalidateQueries({ queryKey: ["central-marketing", "coringas"] }); }, onError: (e: Error) => toast.error(msgErro(e)) });
-  if (q.isLoading) return <Loading />;
-  if (q.isError || !q.data) return <Erro e={q.error} />;
-  const { ligado, aviso, antecedencia, coringas, aprovados, trocas } = q.data;
-  const Chave = ({ titulo, on, texto, campo }: { titulo: string; on: boolean; texto: string; campo: "troca" | "aviso" }) => <div className="flex items-start justify-between gap-3 rounded-lg border border-slate-200 bg-white p-3">
-    <div><b className="text-sm">{titulo}</b><p className="text-xs text-slate-500">{texto}</p></div>
-    <Button size="sm" variant={on ? "default" : "outline"} disabled={salvar.isPending} aria-pressed={on} onClick={() => { if (campo === "troca" && !on && !window.confirm("Ligar a troca automática? Sem aprovação até o horário, um coringa será publicado sozinho.")) return; salvar.mutate({ [campo]: !on }); }}>{on ? "Ligado" : "Desligado"}</Button></div>;
-  return <div className="flex flex-col gap-4">
-    <div className="grid gap-3 md:grid-cols-2">
-      <Chave campo="aviso" titulo="Aviso no celular" on={aviso} texto={`Faltando ${antecedencia} h para um horário sem post aprovado, avisa e mostra qual coringa entraria.`} />
-      <Chave campo="troca" titulo="Troca automática" on={ligado} texto="Chegou o horário e ninguém aprovou: o coringa entra, é marcado como usado e não repete. O card não aprovado vai para stand-by." />
-    </div>
-    <p className={`rounded-lg p-3 text-sm font-semibold ${aprovados < 5 ? "bg-amber-50 text-amber-800" : "bg-emerald-50 text-emerald-800"}`}>{aprovados} de {coringas.length} coringa{coringas.length === 1 ? "" : "s"} aprovado{aprovados === 1 ? "" : "s"}{aprovados < 5 ? " (mínimo recomendado: 5)" : ""}. Só coringa aprovado pode entrar na grade.</p>
-    {trocas.map((t) => <p key={t.alvo.id} className="rounded-lg bg-amber-50 p-3 text-sm">"{t.alvo.title}" sai em {t.minutos} min sem aprovação. {t.coringa ? <>Coringa: <b>{t.coringa.title}</b>{ligado ? "" : " (troca desligada; só aviso)"}</> : "Sem coringa disponível."}</p>)}
-    <Card><CardHeader className="pb-2"><CardTitle className="text-base">Banco de coringas</CardTitle><p className="text-sm text-slate-500">Cards com a etiqueta "coringa": perenes, com mídia e legenda prontas. Só entram na grade depois de "Aprovar coringa".</p></CardHeader><CardContent>
-      {coringas.length ? coringas.map((c) => <div key={c.id} className="flex items-center gap-3"><div className="min-w-0 flex-1"><Row c={c} semAcao /></div>{c.tags?.includes("coringa-aprovado") ? <span className="shrink-0 text-xs font-semibold text-emerald-700">Aprovado</span> : <Button size="sm" className="shrink-0" disabled={aprovar.isPending} onClick={() => aprovar.mutate(c.id)}>Aprovar coringa</Button>}</div>) : <p className="text-sm text-slate-500">Nenhum coringa ainda. Para criar, peça ao redator um post perene e coloque a etiqueta "coringa" no card.</p>}
     </CardContent></Card>
   </div>;
 }
@@ -1080,24 +1063,116 @@ function AutomacoesView() {
 }
 
 // Produzir > Caixinhas: mesmo bloco de frase/estado por dia do Stories e do Aprovar (sem agenda fixa no código).
+type DiaFila = { dia: string; aprovadas: number; postadas: number; meta: number; completo: boolean; cards: CardMkt[] };
+type FilaCx = { meta: number; hoje: DiaFila; dias: DiaFila[]; fila: CardMkt[]; gravar: CardMkt[]; proximoDia: string | null; gerar: { estado: string; tema: string; quantidade: number; criadas: number; aviso: string } | null };
+const TEMAS_CX: Array<[string, string]> = [["", "Qualquer tema"], ["ads", "Publicidade"], ["precificacao", "Preço e margem"], ["cadastro", "Cadastro"], ["gestao", "Gestão"], ["full", "Full"], ["flex", "Flex"], ["pesquisa", "Pesquisa"], ["promocoes", "Promoções"], ["clips", "Clips"], ["reputacao", "Reputação"]];
 function CaixinhasView() {
-  const q = useHoje();
+  const qc = useQueryClient();
   const hoje = hojeLocal();
-  const dias = Array.from({ length: 7 }, (_, i) => new Date(Date.parse(`${hoje}T12:00:00Z`) + i * 86_400_000).toISOString().slice(0, 10));
+  const [aberto, setAberto] = useState<string | null>(null);
+  const [tema, setTema] = useState(""), [qtd, setQtd] = useState(10);
+  const q = useQuery<FilaCx>({ queryKey: ["central-marketing", "caixinhas-fila"], queryFn: () => apiRequest("/api/central-marketing/caixinhas/fila", { noCache: true }) as Promise<FilaCx>, retry: tentarSeOcupado, retryDelay: esperaOcupado,
+    refetchInterval: (qq) => ((qq.state.data as FilaCx | undefined)?.gerar?.estado === "pedido" ? 20_000 : 120_000) });
+  const gerar = useMutation({ mutationFn: () => apiRequest("/api/central-marketing/caixinhas/gerar", { method: "POST", body: JSON.stringify({ tema, quantidade: qtd }) }), onSuccess: () => { toast.success("Pedido enviado ao Mac (até alguns minutos)."); qc.invalidateQueries({ queryKey: ["central-marketing", "caixinhas-fila"] }); }, onError: (e: Error) => toast.error(msgErro(e)) });
+  const mover = useMutation({ mutationFn: ({ id, dia }: { id: string; dia: string }) => apiRequest(`/api/central-marketing/caixinhas/${id}/mover`, { method: "POST", body: JSON.stringify({ dia }) }), onSuccess: () => { toast.success("Caixinha movida"); qc.invalidateQueries({ queryKey: ["central-marketing"] }); }, onError: (e: Error) => toast.error(msgErro(e)) });
+  if (q.isLoading) return <Loading />;
+  if (q.isError || !q.data) return <Erro e={q.error} />;
+  const d = q.data, g = d.gerar;
+  const rotuloDia = (x: string) => `${WEEKDAY[new Date(x + "T12:00:00Z").getUTCDay()]} ${ddmm(x)}`;
   return <div className="flex flex-col gap-4">
-    <FrasesCaixinhas dias={dias} hoje={hoje} />
-    {q.data && <p className="text-sm text-slate-600">Stories publicados hoje: <b>{q.data.instagram.stories}</b> de {q.data.metas.stories}. A caixinha precisa ser aberta no app do Instagram, porque a figurinha de pergunta não pode ser colocada pela API da Meta.</p>}
+    <div className={`rounded-xl p-4 ${d.hoje.completo ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-900"}`}><b className="text-3xl">{d.hoje.aprovadas}/{d.meta}</b> <span className="text-sm font-semibold">aprovadas para hoje</span>
+      <p className="text-sm">{d.fila.length} na fila esperando você.{d.proximoDia ? ` A próxima aprovada entra em ${rotuloDia(d.proximoDia)}.` : ""} Nada sai antes de você abrir a caixinha do dia.</p></div>
+    <Card><CardHeader className="pb-2"><CardTitle className="text-base">Gerar mais caixinhas</CardTitle></CardHeader><CardContent className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="flex flex-col text-sm">Tema<select value={tema} onChange={(e) => setTema(e.target.value)} className="rounded-md border border-slate-300 p-1.5">{TEMAS_CX.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+        <label className="flex flex-col text-sm">Quantidade<input type="number" min={1} max={30} value={qtd} onChange={(e) => setQtd(Number(e.target.value))} className="w-24 rounded-md border border-slate-300 p-1.5" /></label>
+        <Button disabled={gerar.isPending || g?.estado === "pedido" || qtd < 1 || qtd > 30} onClick={() => gerar.mutate()}>{g?.estado === "pedido" ? "Gerando…" : "Gerar mais caixinhas"}</Button></div>
+      <p className="text-xs text-slate-500">Só usa perguntas e respostas já validadas nos SOPs (banco). Se faltar, gera menos e avisa; nunca inventa.</p>
+      {g?.estado === "pronta" && <p className="text-sm text-emerald-700">Último pedido: {g.criadas} criada(s). {g.aviso}</p>}
+      {g?.estado === "erro" && <p className="text-sm text-red-700">O último pedido deu erro no Mac. Tente de novo.</p>}
+    </CardContent></Card>
+    <Card><CardHeader className="pb-2"><CardTitle className="flex items-center justify-between text-base">Fila ({d.fila.length})<AprovarTodas ids={d.fila.map((c) => c.id)} /></CardTitle></CardHeader><CardContent className="flex flex-col gap-1">
+      {d.fila.length ? d.fila.map((c) => <div key={c.id} className="flex items-center gap-2 border-t border-slate-100 py-2 first:border-t-0"><button type="button" onClick={() => setAberto(c.id)} className="min-w-0 flex-1 text-left text-sm font-medium hover:text-blue-700">{c.title}</button><AprovarBtn id={c.id} /></div>) : <p className="text-sm text-slate-500">Fila vazia.</p>}
+    </CardContent></Card>
+    <Card><CardHeader className="pb-2"><CardTitle className="text-base">Dias</CardTitle></CardHeader><CardContent className="flex flex-col gap-3">
+      {d.dias.filter((x) => x.aprovadas || x.dia === hoje).map((x) => <div key={x.dia} className="rounded-lg border border-slate-200 p-2">
+        <p className="flex justify-between text-sm font-semibold"><span>{rotuloDia(x.dia)}{x.dia === hoje ? " · hoje" : ""}</span><span className={x.completo ? "text-emerald-700" : "text-amber-700"}>{x.aprovadas}/{x.meta}{x.postadas ? ` · ${x.postadas} no ar` : ""}</span></p>
+        {x.cards.map((c) => <div key={c.id} className="flex flex-wrap items-center gap-2 border-t border-slate-100 py-1.5 text-sm"><button type="button" onClick={() => setAberto(c.id)} className="min-w-0 flex-1 text-left hover:text-blue-700">{c.title}{c.state === "postado" ? " ✓" : ""}</button>
+          {c.state !== "postado" && <select aria-label={`Mover ${c.title}`} value="" disabled={mover.isPending} onChange={(e) => e.target.value && mover.mutate({ id: c.id, dia: e.target.value })} className="rounded border border-slate-300 p-1 text-xs"><option value="">Mover para…</option>{d.dias.filter((o) => o.dia !== x.dia && !o.completo).map((o) => <option key={o.dia} value={o.dia}>{rotuloDia(o.dia)} ({o.aprovadas}/{o.meta})</option>)}</select>}</div>)}
+      </div>)}
+    </CardContent></Card>
+    {d.gravar.length > 0 && <section className="flex flex-col gap-2 rounded-xl border-2 border-fuchsia-700 bg-fuchsia-50/50 p-3"><b>Para você gravar ({d.gravar.length})</b><p className="text-xs text-slate-600">Não contam nos {d.meta} e nunca são publicadas.</p>{d.gravar.map((c) => <PerguntaGravar key={c.id} c={c} onOpen={() => setAberto(c.id)} />)}</section>}
+    <FrasesCaixinhas dias={Array.from({ length: 7 }, (_, i) => somaDia(hoje, i))} hoje={hoje} />
+    {aberto && <CardModal id={aberto} onClose={() => setAberto(null)} />}
+  </div>;
+}
+
+// Reorganizar a semana: o Mac propõe, o Kaue vê antes x depois e só então aplica (Kaue, 01/11).
+type MudReorg = { id: string; nome: string; de_dia: string; de_hora: number | null; dia: string; hora: number; status: string; motivo: string };
+type Reorg = { id: string; estado: string; instrucao: string; incluirAprovados: boolean; resultado: { aplicadas: number; puladas: Array<{ nome: string; motivo: string }> } | null; proposta: { mudancas: MudReorg[]; resumo: string; observacoes: string; buracos: string[]; bloqueios: string[]; avisos: string[] } | null };
+function ReorganizarSemana() {
+  const qc = useQueryClient();
+  const [abrir, setAbrir] = useState(false), [txt, setTxt] = useState(""), [aprov, setAprov] = useState(false);
+  const q = useQuery<{ reorganizacao: Reorg | null }>({ queryKey: ["central-marketing", "reorganizar"], queryFn: () => apiRequest("/api/central-marketing/reorganizar", { noCache: true }) as Promise<{ reorganizacao: Reorg | null }>, retry: tentarSeOcupado, retryDelay: esperaOcupado,
+    refetchInterval: (qq) => { const e = (qq.state.data as any)?.reorganizacao?.estado; return e === "pedido" || e === "andamento" ? 20_000 : false; } });
+  const pedir = useMutation({ mutationFn: () => apiRequest("/api/central-marketing/reorganizar", { method: "POST", body: JSON.stringify({ instrucao: txt, incluirAprovados: aprov }) }), onSuccess: () => { toast.success("Pedido enviado ao Mac."); qc.invalidateQueries({ queryKey: ["central-marketing", "reorganizar"] }); }, onError: (e: Error) => toast.error(msgErro(e)) });
+  const r = q.data?.reorganizacao, p = r?.proposta;
+  const aplicar = useMutation({ mutationFn: (conf: boolean) => apiRequest(`/api/central-marketing/reorganizar/${r!.id}/aplicar`, { method: "POST", body: JSON.stringify({ confirmaAprovados: conf }) }) as Promise<{ aplicadas: number; puladas: unknown[] }>, onSuccess: (x) => { toast.success(`${x.aplicadas} card(s) movido(s)${x.puladas.length ? `, ${x.puladas.length} pulado(s)` : ""}`); qc.invalidateQueries({ queryKey: ["central-marketing"] }); }, onError: (e: Error) => toast.error(msgErro(e)) });
+  const gerando = r?.estado === "pedido" || r?.estado === "andamento";
+  const lugar = (d: string, h: number | null) => `${d ? `${WEEKDAY[new Date(d + "T12:00:00Z").getUTCDay()]} ${ddmm(d)}` : "sem data"} ${h ?? "—"}h`;
+  const temAprov = p?.mudancas.some((m) => m.status === "aprovado");
+  return <div className="flex flex-col gap-2 rounded-xl border border-blue-200 bg-blue-50/40 p-3">
+    <div className="flex items-center justify-between gap-2"><b className="text-sm">Reorganizar a semana</b><Button size="sm" variant="outline" onClick={() => setAbrir(!abrir)}>{abrir ? "Fechar" : "Reorganizar"}</Button></div>
+    {abrir && <>
+      <textarea rows={2} maxLength={500} aria-label="Instrução" value={txt} onChange={(e) => setTxt(e.target.value)} className="w-full min-w-0 rounded-md border border-slate-300 p-2 text-sm" placeholder='Ex.: dê prioridade a posts da Black' />
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={aprov} onChange={(e) => setAprov(e.target.checked)} /> Pode mover também os aprovados</label>
+      <Button size="sm" className="w-fit" disabled={pedir.isPending || gerando} onClick={() => pedir.mutate()}>{gerando ? "Gerando…" : "Gerar proposta"}</Button>
+      <p className="text-xs text-slate-500">Respeita funil, variedade de formato e o limite de Reels por dia. Só muda data e hora. Postado nunca muda. Nada é aplicado até você confirmar.</p>
+      {gerando && <p className="flex items-center gap-2 text-sm text-blue-800"><Loader2 className="h-4 w-4 animate-spin" /> O Mac está montando a proposta (até 6 min).</p>}
+      {r?.estado === "erro" && <p className="rounded-md bg-red-50 p-2 text-sm text-red-700">Não deu para gerar agora. Tente de novo.</p>}
+      {r?.estado === "aplicada" && r.resultado && <p className="text-sm text-emerald-700">Última proposta aplicada: {r.resultado.aplicadas} movido(s).{r.resultado.puladas.map((x) => ` ${x.nome}: ${x.motivo}.`).join("")}</p>}
+      {r?.estado === "pronta" && p && <div className="flex flex-col gap-2 rounded-lg bg-white p-2">
+        {p.resumo && <p className="text-sm">{p.resumo}</p>}
+        <div className="overflow-x-auto"><table className="w-full min-w-[440px] text-left text-xs"><thead><tr className="text-slate-500"><th>Card</th><th>Antes</th><th>Depois</th></tr></thead><tbody>{p.mudancas.map((m) => <tr key={m.id} className="border-t border-slate-100 align-top"><td className="py-1 pr-2 font-medium">{m.nome.split(" — ").slice(-1)[0]}{m.status === "aprovado" && <span className="ml-1 rounded bg-blue-100 px-1 text-blue-800">aprovado</span>}{m.motivo && <span className="block font-normal text-slate-500">{m.motivo}</span>}</td><td className="whitespace-nowrap pr-2 text-slate-500">{lugar(m.de_dia, m.de_hora)}</td><td className="whitespace-nowrap font-semibold">{lugar(m.dia, m.hora)}</td></tr>)}</tbody></table></div>
+        {!p.mudancas.length && <p className="text-sm text-slate-500">A proposta não muda nada.</p>}
+        {p.bloqueios.map((b) => <p key={b} className="rounded bg-red-50 p-1.5 text-xs font-semibold text-red-700">Bloqueio: {b}</p>)}
+        {p.avisos.map((b) => <p key={b} className="rounded bg-amber-50 p-1.5 text-xs text-amber-800">Aviso: {b}</p>)}
+        {p.buracos.length > 0 && <p className="text-xs text-slate-600"><b>Horários sem post:</b> {p.buracos.join(" · ")}. O agente não inventa post.</p>}
+        {p.observacoes && <p className="text-xs text-slate-500">{p.observacoes}</p>}
+        <Button size="sm" className="w-fit" disabled={aplicar.isPending || p.bloqueios.length > 0 || !p.mudancas.length} onClick={() => { const conf = !!temAprov && window.confirm("A proposta move cards já aprovados. Confirmar a mudança deles também?"); if (!temAprov || conf || window.confirm("Aplicar só nos cards em revisão?")) aplicar.mutate(conf); }}>Aplicar proposta</Button>
+      </div>}
+    </>}
   </div>;
 }
 
 const SEMANA: Array<[string, string, string]> = [["Segunda", "Diagnóstico de conta", "Caixinha aberta"], ["Terça", "Dia de gravação", "Kaue grava os reels da semana"], ["Quarta", "Erros comuns", "—"], ["Quinta", "Aula da comunidade", "14h aula: banner, chamada, começando, trechos, como foi"], ["Sexta", "Bastidor da operação", "Caixinha de publicidade"], ["Sábado", "Jornada do Herói", "Repost de caixinhas"], ["Domingo", "Leve / comunidade", "Caixinha automática"]];
+type ConfigC = { metas: { feed: number; reels: number; stories: number; caixinhas: number }; regras: { azul_max: number; formatos_min: number; reels_hora: number; funil: string } };
+function ConfigView() {
+  const qc = useQueryClient();
+  const q = useQuery<ConfigC>({ queryKey: ["central-marketing", "config"], queryFn: () => apiRequest("/api/central-marketing/config", { noCache: true }) as Promise<ConfigC> });
+  const [f, setF] = useState<ConfigC | null>(null);
+  useEffect(() => { if (q.data && !f) setF(q.data); }, [q.data, f]);
+  const m = useMutation({ mutationFn: () => apiRequest("/api/central-marketing/config", { method: "POST", body: JSON.stringify(f) }), onSuccess: () => { toast.success("Configurações salvas."); qc.invalidateQueries({ queryKey: ["central-marketing"] }); }, onError: (e: Error) => toast.error(msgErro(e)) });
+  if (!f) return q.isError ? <Erro e={q.error} /> : <Loading />;
+  const num = (rot: string, v: number, on: (n: number) => void, max = 50) => <label key={rot} className="flex flex-col gap-1 text-sm font-semibold">{rot}<input type="number" min={0} max={max} value={v} onChange={(e) => on(Math.trunc(Number(e.target.value)))} className="rounded-md border border-slate-300 p-2 font-normal" /></label>;
+  const meta = (k: keyof ConfigC["metas"]) => (n: number) => setF({ ...f, metas: { ...f.metas, [k]: n } });
+  const regra = (k: "azul_max" | "formatos_min" | "reels_hora") => (n: number) => setF({ ...f, regras: { ...f.regras, [k]: n } });
+  return <Card><CardHeader className="pb-2"><CardTitle className="text-base">Metas por dia</CardTitle></CardHeader><CardContent className="flex flex-col gap-3">
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{num("Feed", f.metas.feed, meta("feed"))}{num("Reels", f.metas.reels, meta("reels"))}{num("Stories", f.metas.stories, meta("stories"))}{num("Caixinhas", f.metas.caixinhas, meta("caixinhas"))}</div>
+    <b className="text-sm">Regras de "Reorganizar a semana" (propostas, ajuste à vontade)</b>
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{num("Azul: máximo na semana", f.regras.azul_max, regra("azul_max"), 21)}{num("Formatos: mínimo na semana", f.regras.formatos_min, regra("formatos_min"), 21)}{num("Hora do Reels", f.regras.reels_hora, regra("reels_hora"), 23)}</div>
+    <label className="flex flex-col gap-1 text-sm font-semibold">Funil por horário<textarea rows={3} maxLength={1500} value={f.regras.funil} onChange={(e) => setF({ ...f, regras: { ...f.regras, funil: e.target.value } })} className="rounded-md border border-slate-300 p-2 font-normal" /></label>
+    <Button className="w-fit" disabled={m.isPending} onClick={() => m.mutate()}>Salvar</Button>
+    <p className="text-xs text-slate-500">Vale no painel (Hoje, indicadores, fila de caixinhas) e nas rotinas do Mac (alerta de stories, geração de caixinhas, reorganizar). O publicador não segura post por meta: ele publica o que você aprovou.</p>
+  </CardContent></Card>;
+}
 function RotinasView() {
   return <div className="flex flex-col gap-4">
-    <div className="grid gap-3 sm:grid-cols-3"><Kpi label="Feed por dia" value="4" /><Kpi label="Reels por dia" value="2" /><Kpi label="Stories por dia" value="10" hint="com pelo menos um da operação" /></div>
+    <ConfigView />
     <Card><CardHeader className="pb-2"><CardTitle className="text-base">Semana padrão</CardTitle></CardHeader><CardContent className="overflow-x-auto">
       <table className="w-full min-w-[560px] text-sm"><thead><tr className="border-b text-left text-xs text-slate-500"><th className="py-2">Dia</th><th>Tema</th><th>Extra</th></tr></thead>
         <tbody>{SEMANA.map(([d, t, e]) => <tr key={d} className="border-b border-slate-100"><td className="py-2 font-semibold">{d}</td><td>{t}</td><td className="text-slate-600">{e}</td></tr>)}</tbody></table>
     </CardContent></Card>
-    <p className="text-xs text-slate-500">Metas e semana definidas pelo Kaue em 30/10/2026. Para mudar, peça no CÉREBRO; edição pela tela fica para quando houver onde salvar.</p>
+    <p className="text-xs text-slate-500">Semana padrão definida pelo Kaue em 30/10/2026.</p>
   </div>;
 }

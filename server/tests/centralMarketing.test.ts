@@ -1,3 +1,4 @@
+import { METAS } from "../src/services/centralMarketingService";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { idCardValido, toCard, cardDetalhe, storiesDoDia, lerConfigCoringa, configCoringa, salvarConfigCoringa, etapaVideo, pedirRodada, proximoHorario, planejarPublicacao, trocasPendentes, alertas, aprovarCard, candidatosPago, dayStart, detalhar, mediana, porFormato, selo, trocarHorario, validar, estadoDe, formatoDe, listCards, toCard, tipoStory, storiesDoDia } from "../src/services/centralMarketingService";
@@ -119,6 +120,7 @@ test("central: rodada não duplica pedido em curso e respeita 10 min", async () 
 });
 
 test("central hoje: semáforo por meta, caixinha só nos dias certos e próximo post", async () => {
+  Object.assign(METAS, { reels: 2, caixinhas: 1 }); // valores deste cenário
   const { sinalMeta, semaforoHoje, proximoPost, temCaixinha } = await import("../src/services/centralMarketingService");
   const h = (hora: number) => dayStart("2026-10-31") + hora * 3600_000;
   assert.equal(sinalMeta(4, 4, h(10)), "verde");
@@ -139,6 +141,7 @@ test("central hoje: semáforo por meta, caixinha só nos dias certos e próximo 
 });
 
 test("central hoje: indicadores por semana e stories do resumo (sem inventar)", async () => {
+  Object.assign(METAS, { reels: 2, caixinhas: 1 }); // valores deste cenário
   const { indicadoresDias, indicadoresSemanas, storiesDoResumo, storiesHistorico, diasDesde, segundaDe } = await import("../src/services/centralMarketingService");
   assert.equal(segundaDe("2026-10-31"), "2026-10-26");
   assert.equal(storiesDoResumo("Fato: hoje saíram 2 de 4 no feed, 1 de 2 reels e 7 de 10 stories."), 7);
