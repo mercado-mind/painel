@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { aprovarCard, aprovarPautaV3d, aprovarVideoV3d, CENTRAL_LIST_ID, corrigirV3d, dayStart, desfazerGravei, descartarPost, detalheVideo3d, editarLegenda, estadoV3d, filaAprovacao, hashPlanoV3d, jaGravei, limparCacheFila, listCards, localDay, montarFila, montarFilaCaixinhas, painelVideos3d, pedirCorrecao, pedirGerarCaixinhas, pedirRodada, pedirVideo3d, secoesV3d, SISTEMA_LIST_ID, tentarDeNovoV3d, textoLivreV3d, toCard, trocarHorario, vouGravar } from "../src/services/centralMarketingService";
+import { andamentoV3d, excluirVideo3d, aprovarCard, aprovarPautaV3d, aprovarVideoV3d, CENTRAL_LIST_ID, corrigirV3d, dayStart, desfazerGravei, descartarPost, detalheVideo3d, editarLegenda, estadoV3d, filaAprovacao, hashPlanoV3d, jaGravei, limparCacheFila, listCards, localDay, montarFila, montarFilaCaixinhas, painelVideos3d, pedirCorrecao, pedirGerarCaixinhas, pedirRodada, pedirVideo3d, secoesV3d, SISTEMA_LIST_ID, tentarDeNovoV3d, textoLivreV3d, toCard, trocarHorario, vouGravar } from "../src/services/centralMarketingService";
 import { criarFonteSupabase } from "../src/services/centralSupabaseFonte";
 
 const NOW = Date.parse("2026-11-02T15:00:00Z"), HOJE = localDay(NOW), ONTEM = NOW - 86_400_000;
@@ -264,4 +264,25 @@ test("gerar para gravar leva modo no pedido; publicar não leva e modo estranho 
   assert.equal(JSON.parse(pedidos[1].description).modo, undefined);
   await pedirGerarCaixinhas("", 5, "k", f, NOW, { destino: "fila", modo: "publicar-tudo" });
   assert.equal(JSON.parse(pedidos[2].description).modo, undefined);
+});
+
+test("andamento: o último aviso do Mac vale e texto ruim não quebra", () => {
+  const c = (t: string, date: number) => ({ comment_text: t, date });
+  assert.equal(andamentoV3d([]), null);
+  assert.equal(andamentoV3d([c("Sistema: andamento {quebrado", 1)]), null);
+  assert.equal(andamentoV3d([c('Sistema: andamento {"etapa":"apaga-tudo","n":1,"total":1,"falta_s":9,"em":1}', 1)]), null);
+  const a = andamentoV3d([c('Sistema: andamento {"etapa":"voz","n":1,"total":6,"falta_s":500,"em":10}', 1), c('Sistema: andamento {"etapa":"render","n":2,"total":6,"falta_s":300,"em":20}', 2)]);
+  assert.deepEqual(a, { etapa: "render", rotulo: "Montando as cenas", n: 2, total: 6, faltaS: 300, em: 20000 });
+});
+
+test("excluir: não mexe no que está sendo gerado; o resto vira descarte", async () => {
+  const chamadas: string[] = [];
+  const f = (tag: string) => (async (url: string, opt?: any) => {
+    chamadas.push(`${opt?.method || "GET"} ${url}`);
+    return { id: "abc123", list: { id: CENTRAL_LIST_ID }, name: "@kaue.fontana — Fila — Vídeo 3D — x", status: { status: "stand-by" }, tags: [{ name: "video-3d" }, { name: tag }], attachments: [], comments: [] };
+  }) as any;
+  await assert.rejects(excluirVideo3d("abc123", "k", f("v3d-video-andamento")), /gerado agora/);
+  chamadas.length = 0;
+  await excluirVideo3d("abc123", "k", f("v3d-pauta"));
+  assert.ok(chamadas.some((x) => x.includes("/tag/descartado")));
 });

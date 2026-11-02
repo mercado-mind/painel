@@ -1382,7 +1382,20 @@ export const estadoV3d = (tags: string[]): EstadoV3d => ORDEM_V3D.find((e) => ta
 export const LIMITES_V3D = { abertos: 1, roteirosDia: 5, videosDia: 3, correcoes: 3, texto: 1000 };
 // Vídeo depende de VoiceStudio e memória livre: o pedido espera, então o aviso de parado vem bem depois dos 30 min dos outros pedidos.
 export const PARADO_V3D_MS: Partial<Record<EstadoV3d, number>> = { "roteiro-pedido": 2 * 3600_000, "roteiro-andamento": 2 * 3600_000, "video-pedido": 8 * 3600_000, "video-andamento": 8 * 3600_000 };
-const MARCA_ROTEIRO = "Sistema: roteiro do vídeo 3D pedido", MARCA_VIDEO = "Sistema: vídeo 3D pedido";
+const MARCA_ROTEIRO = "Sistema: roteiro do vídeo 3D pedido", MARCA_VIDEO = "Sistema: vídeo 3D pedido", MARCA_ANDAMENTO = "Sistema: andamento ", MARCA_REVISAO = "Sistema: revisão ";
+export const ETAPA_V3D: Record<string, string> = { roteiro: "Escrevendo o roteiro e a direção", voz: "Gerando a voz", render: "Montando as cenas", som: "Mixando o som", capa: "Criando a capa", revisao: "Revisando os quadros", anexo: "Enviando o vídeo" };
+export type AndamentoV3d = { etapa: string; rotulo: string; n: number; total: number; faltaS: number; em: number };
+// O Mac avisa cada etapa num comentário "Sistema: andamento {...}", com a previsão tirada dos últimos vídeos. O último aviso vale.
+export function andamentoV3d(comments: any[]): AndamentoV3d | null {
+  const c = comments.filter((x: any) => textoComentario(x).startsWith(MARCA_ANDAMENTO)).sort((a: any, b: any) => Number(b.date || 0) - Number(a.date || 0))[0];
+  if (!c) return null;
+  try {
+    const j = JSON.parse(textoComentario(c).slice(MARCA_ANDAMENTO.length));
+    if (!ETAPA_V3D[j.etapa] || ![j.n, j.total, j.falta_s, j.em].every((v) => Number.isFinite(v))) return null;
+    return { etapa: j.etapa, rotulo: ETAPA_V3D[j.etapa], n: j.n, total: j.total, faltaS: j.falta_s, em: j.em * 1000 };
+  } catch { return null; }
+}
+const anexoV3d = (t: any) => ({ video: (t.attachments || []).filter((a: any) => /^(mp4|mov)$/i.test(a.extension || "")).at(-1)?.url || null, poster: (t.attachments || []).find((a: any) => /^(png|jpe?g|webp)$/i.test(a.extension || ""))?.url || null });
 const RE_SECAO_V3D = /^##[ \t]+(Tema|Roteiro|Dire[cç][aã]o|Legenda pronta|Notas para o Kaue|Fontes|Plano)[ \t]*$/gim;
 const CHAVE_SECAO: Record<string, keyof SecoesV3d> = { tema: "tema", roteiro: "roteiro", "direção": "direcao", direcao: "direcao", "legenda pronta": "legenda", "notas para o kaue": "notas", fontes: "fontes", plano: "plano" };
 export type SecoesV3d = { pedido: string; tema: string; roteiro: string; direcao: string; legenda: string; notas: string; fontes: string; plano: string };
@@ -1433,6 +1446,17 @@ export async function painelVideos3d(fetcher = clickup, now = Date.now()) {
   const tarefas = await tarefasV3d(fetcher);
   const cards = tarefas.filter((t) => toCard(t).state !== "fechado").map((t) => toVideo3d(t, now)).sort((a, b) => b.criado - a.criado);
   const usados = await pedidosDoDia(tarefas, fetcher, now);
+  // O vídeo pronto aparece direto na lista; quem está em andamento traz a etapa e o tempo que falta.
+  const porId = new Map(tarefas.map((t) => [String(t.id), t]));
+  await Promise.all(cards.map(async (c: any) => {
+    if (["video-pronto", "aprovado"].includes(c.estado)) {
+      const t = porId.get(c.id);
+      const completo = (t?.attachments || []).length ? t : await fetcher(`/task/${c.id}`);
+      Object.assign(c, anexoV3d(completo));
+    } else if (["roteiro-andamento", "video-andamento"].includes(c.estado)) {
+      c.andamento = andamentoV3d((await fetcher(`/task/${c.id}/comment`))?.comments || []);
+    }
+  }));
   return { cards, aberto: cards.some((c) => EM_TRABALHO.includes(c.estado) && !c.parado), limites: { roteiros: { usados: usados.roteiros, limite: LIMITES_V3D.roteirosDia }, videos: { usados: usados.videos, limite: LIMITES_V3D.videosDia }, correcoes: LIMITES_V3D.correcoes, texto: LIMITES_V3D.texto } };
 }
 async function conferirLimitesV3d(tipo: "roteiro" | "video", fetcher: typeof clickup, now: number) {
@@ -1477,12 +1501,11 @@ export function pedirVideo3d(texto: unknown, quem: string, fetcher = clickup, no
 export async function detalheVideo3d(id: string, fetcher = clickup, now = Date.now()) {
   const { t, desc, estado } = await cardV3d(id, fetcher);
   const comments = (await fetcher(`/task/${id}/comment`))?.comments || [];
-  const videos = (t.attachments || []).filter((a: any) => /^(mp4|mov)$/i.test(a.extension || ""));
-  const img = (t.attachments || []).find((a: any) => /^(png|jpe?g|webp)$/i.test(a.extension || ""));
   const { plano, ...secoes } = secoesV3d(desc);
   // Só o último aviso do Sistema explica o erro; "Sistema: ... pedido" é registro nosso, não motivo.
-  const avisos = comments.filter((c: any) => { const x = textoComentario(c); return x.startsWith("Sistema:") && !x.startsWith(MARCA_ROTEIRO) && !x.startsWith(MARCA_VIDEO); }).sort((a: any, b: any) => Number(b.date || 0) - Number(a.date || 0));
-  return { ...toVideo3d(t, now), ...secoes, temPlano: Boolean(plano), hash: hashPlanoV3d(desc), video: videos[videos.length - 1]?.url || null, poster: img?.url || null,
+  const avisos = comments.filter((c: any) => { const x = textoComentario(c); return x.startsWith("Sistema:") && !x.startsWith(MARCA_ROTEIRO) && !x.startsWith(MARCA_VIDEO) && !x.startsWith(MARCA_ANDAMENTO) && !x.startsWith(MARCA_REVISAO); }).sort((a: any, b: any) => Number(b.date || 0) - Number(a.date || 0));
+  const revisao = comments.filter((c: any) => textoComentario(c).startsWith(MARCA_REVISAO)).sort((a: any, b: any) => Number(b.date || 0) - Number(a.date || 0))[0];
+  return { ...toVideo3d(t, now), ...secoes, temPlano: Boolean(plano), hash: hashPlanoV3d(desc), ...anexoV3d(t), andamento: ["roteiro-andamento", "video-andamento"].includes(estado) ? andamentoV3d(comments) : null, revisao: revisao ? textoComentario(revisao).slice(MARCA_REVISAO.length, 900) : "",
     correcoes: comments.filter((c: any) => /^Correção pedida pela Central/i.test(textoComentario(c))).length, motivoErro: estado === "erro" ? textoComentario(avisos[0]).replace(/^Sistema:\s*/, "").slice(0, 800) : "" };
 }
 export function aprovarPautaV3d(id: string, hash: unknown, quem: string, fetcher = clickup, now = Date.now()) {
@@ -1528,6 +1551,13 @@ export function tentarDeNovoV3d(id: string, quem: string, fetcher = clickup, now
     await moverEstadoV3d(c, "roteiro-pedido", fetcher);
     return { estado: "roteiro-pedido" };
   });
+}
+
+// Excluir pela lista de Vídeos 3D (Kaue, 02/11): é o descarte comum, com motivo fixo. Nunca exclui o que o Mac está gerando agora.
+export async function excluirVideo3d(id: string, quem: string, fetcher = clickup) {
+  const { estado } = await cardV3d(id, fetcher);
+  if (estado === "video-andamento" || estado === "roteiro-andamento") throw new Error("Esse vídeo está sendo gerado agora. Espere terminar para excluir.");
+  await descartarPost(id, "Excluído na tela de Vídeos 3D.", quem, fetcher);
 }
 
 // ---- Descartar post com motivo (Kaue, 01/11): sai das filas, nunca é publicado; rotinas de pauta leem os motivos ----
