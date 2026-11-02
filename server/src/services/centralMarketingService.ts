@@ -1391,7 +1391,7 @@ export function andamentoV3d(comments: any[]): AndamentoV3d | null {
   if (!c) return null;
   try {
     const j = JSON.parse(textoComentario(c).slice(MARCA_ANDAMENTO.length));
-    if (!Object.hasOwn(ETAPA_V3D, String(j.etapa)) || ![j.n, j.total, j.falta_s, j.em].every((v) => Number.isFinite(v)) || j.n < 1 || j.total > 20 || j.n > j.total || j.falta_s < 0) return null;
+    if (!Object.prototype.hasOwnProperty.call(ETAPA_V3D, String(j.etapa)) || ![j.n, j.total, j.falta_s, j.em].every((v) => Number.isFinite(v)) || j.n < 1 || j.total > 20 || j.n > j.total || j.falta_s < 0) return null;
     return { etapa: j.etapa, rotulo: ETAPA_V3D[j.etapa], n: j.n, total: j.total, faltaS: j.falta_s, em: j.em * 1000 };
   } catch { return null; }
 }
