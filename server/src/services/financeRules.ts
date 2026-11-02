@@ -364,3 +364,22 @@ export function taxRateFor(month: string, rates: TaxRate[], fallback = 0.06): nu
         .sort((a, b) => String(a.effectiveMonth).localeCompare(String(b.effectiveMonth)));
     return valid.length ? Number(valid[valid.length - 1].rate) : fallback;
 }
+
+export const BASE_TAX_MONTH = "2000-01-01";
+
+/**
+ * Valida criar/editar/excluir uma alíquota. Regras: sempre existe a alíquota base ("desde o início"),
+ * que pode ser editada mas não excluída nem mudar de mês; não pode haver dois registros no mesmo mês.
+ */
+export function validateTaxRateChange(rates: Array<TaxRate & { id?: number }>, change: { action: "criar" | "editar" | "excluir"; id?: number; effectiveMonth?: string; rate?: number }): string | null {
+    const current = change.id !== undefined ? rates.find((r) => r.id === change.id) : undefined;
+    if (change.action !== "criar" && !current) return "Alíquota não encontrada.";
+    const isBase = current && String(current.effectiveMonth).slice(0, 10) === BASE_TAX_MONTH;
+    if (change.action === "excluir") return isBase ? "A alíquota base (desde o início) não pode ser excluída: sempre precisa existir uma." : null;
+    if (change.rate === undefined || !Number.isFinite(change.rate) || change.rate < 0 || change.rate >= 1) return "Informe a alíquota em % (ex.: 6).";
+    const month = isBase ? BASE_TAX_MONTH : String(change.effectiveMonth || "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-01$/.test(month)) return "Informe o mês a partir do qual vale.";
+    if (!isBase && month <= BASE_TAX_MONTH) return "Mês inválido.";
+    if (rates.some((r) => String(r.effectiveMonth).slice(0, 10) === month && r.id !== change.id)) return "Já existe uma alíquota para esse mês: edite ela em vez de criar outra.";
+    return null;
+}

@@ -50,3 +50,17 @@ test("imposto com vigência: mudar a partir de um mês não altera os anteriores
     assert.equal(dre.taxes, 80);
     assert.equal(dre.profit, 920);
 });
+
+test("imposto: editar/excluir — base não exclui, mês duplicado bloqueia, excluir volta a anterior", async () => {
+    const { validateTaxRateChange, taxRateFor } = await import("../src/services/financeRules");
+    const rates = [{ id: 1, effectiveMonth: "2000-01-01", rate: 0.06 }, { id: 2, effectiveMonth: "2026-12-01", rate: 0.08 }];
+    assert.match(String(validateTaxRateChange(rates, { action: "excluir", id: 1 })), /não pode ser excluída/);
+    assert.equal(validateTaxRateChange(rates, { action: "excluir", id: 2 }), null);
+    assert.match(String(validateTaxRateChange(rates, { action: "criar", effectiveMonth: "2026-12-01", rate: 0.07 })), /Já existe/);
+    assert.match(String(validateTaxRateChange(rates, { action: "editar", id: 2, effectiveMonth: "2000-01-01", rate: 0.07 })), /Já existe|inválido/);
+    assert.equal(validateTaxRateChange(rates, { action: "editar", id: 1, effectiveMonth: "2026-05-01", rate: 0.065 }), null);
+    assert.equal(validateTaxRateChange(rates, { action: "editar", id: 2, effectiveMonth: "2027-01-01", rate: 0.08 }), null);
+    assert.match(String(validateTaxRateChange(rates, { action: "criar", effectiveMonth: "2027-02-01", rate: 1.2 })), /alíquota/);
+    assert.equal(taxRateFor("2026-12", rates), 0.08);
+    assert.equal(taxRateFor("2026-12", rates.filter((r) => r.id !== 2)), 0.06);
+});

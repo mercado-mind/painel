@@ -8,7 +8,7 @@ import { isMissingTableError } from "./capacityRules";
 import { ContractsService } from "./contractsService";
 import { addMonths } from "./contractsRules";
 import { expenseCashMonth } from "./financeRules";
-import { CreditCard, Entry, Expense, LoggedEntry, TaxRate, projectedMonth, realizedEntries, taxRateFor, FixedCost, asaasReceivables, cardMethod, cardPaymentDate, cardsSummary, installmentPlan, buildDre, cashByMonth, costsSummary, dueDateForMonth, fixedCostActiveIn, monthCosts, mrrKpis, nextMonthRenewalProjection, paymentListMonth, paymentsSummary } from "./financeRules";
+import { BASE_TAX_MONTH, CreditCard, Entry, Expense, LoggedEntry, TaxRate, projectedMonth, realizedEntries, taxRateFor, validateTaxRateChange, FixedCost, asaasReceivables, cardMethod, cardPaymentDate, cardsSummary, installmentPlan, buildDre, cashByMonth, costsSummary, dueDateForMonth, fixedCostActiveIn, monthCosts, mrrKpis, nextMonthRenewalProjection, paymentListMonth, paymentsSummary } from "./financeRules";
 
 export class FinanceTablesMissingError extends Error {
     constructor() { super("As tabelas do Financeiro ainda não foram criadas neste banco."); }
@@ -372,23 +372,60 @@ export class FinanceService {
         return { id };
     }
 
-    /** Configurações: alíquotas com vigência. */
+    /** Configurações: alíquotas com vigência + registro de mudanças. */
     static async settings() {
         const rates = await loadTaxRates();
         const month = new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0, 7);
-        return { currentTaxRate: taxRateFor(month, rates), month, taxRates: rates.slice().reverse() };
+        const { data: log, error } = await supabase.from("fin_tax_rate_log").select("id, action, effective_month, rate, previous_month, previous_rate, changed_by, created_at").order("id", { ascending: false }).limit(50);
+        if (error && !isMissingTableError(error)) throw error;
+        return { currentTaxRate: taxRateFor(month, rates), month, taxRates: rates.slice().reverse(), log: log || [] };
     }
 
-    /** Muda a alíquota a partir de um mês (meses anteriores continuam com a alíquota deles). */
+    private static async logTax(entry: { action: string; effective_month: string; rate: number | null; previous_month?: string | null; previous_rate?: number | null; changed_by: string | null }) {
+        const { error } = await supabase.from("fin_tax_rate_log").insert(entry);
+        if (error && !isMissingTableError(error)) throw error;
+    }
+
+    /** Cria uma alíquota a partir de um mês (meses anteriores continuam com a alíquota deles). */
     static async saveTaxRate(body: any, user: string | null) {
         const pct = num(body?.ratePct);
-        if (pct === null || pct < 0 || pct >= 100) return { errors: ["Informe a alíquota em % (ex.: 6)."] };
-        const month = String(body?.effectiveMonth || "");
-        if (!/^\d{4}-\d{2}$/.test(month)) return { errors: ["Informe o mês a partir do qual vale."] };
-        const row = { effective_month: `${month}-01`, rate: Math.round(pct * 100) / 10000, changed_by: user, updated_at: new Date().toISOString() };
-        const { error } = await supabase.from("fin_tax_rates").upsert(row, { onConflict: "effective_month" });
+        const month = /^\d{4}-\d{2}$/.test(String(body?.effectiveMonth || "")) ? `${body.effectiveMonth}-01` : "";
+        const rate = pct === null ? NaN : Math.round(pct * 100) / 10000;
+        const rates = await loadTaxRates();
+        const problem = validateTaxRateChange(rates, { action: "criar", effectiveMonth: month, rate });
+        if (problem) return { errors: [problem] };
+        const { error } = await supabase.from("fin_tax_rates").insert({ effective_month: month, rate, changed_by: user });
         if (error) throw error;
-        return { effectiveMonth: month, rate: row.rate };
+        await this.logTax({ action: "criou", effective_month: month, rate, changed_by: user });
+        return { effectiveMonth: month.slice(0, 7), rate };
+    }
+
+    /** Edita uma alíquota (taxa e mês). A base ("desde o início") só muda a taxa. */
+    static async updateTaxRate(id: string, body: any, user: string | null) {
+        const pct = num(body?.ratePct);
+        const rate = pct === null ? NaN : Math.round(pct * 100) / 10000;
+        const rates = await loadTaxRates();
+        const current = rates.find((r) => r.id === Number(id));
+        const isBase = current && String(current.effectiveMonth).slice(0, 10) === BASE_TAX_MONTH;
+        const month = isBase ? BASE_TAX_MONTH : /^\d{4}-\d{2}$/.test(String(body?.effectiveMonth || "")) ? `${body.effectiveMonth}-01` : "";
+        const problem = validateTaxRateChange(rates, { action: "editar", id: Number(id), effectiveMonth: month, rate });
+        if (problem) return { errors: [problem] };
+        const { error } = await supabase.from("fin_tax_rates").update({ effective_month: month, rate, changed_by: user, updated_at: new Date().toISOString() }).eq("id", id);
+        if (error) throw error;
+        await this.logTax({ action: "editou", effective_month: month, rate, previous_month: current!.effectiveMonth, previous_rate: current!.rate, changed_by: user });
+        return { id };
+    }
+
+    /** Exclui uma alíquota: a anterior volta a valer a partir daquele mês. A base não exclui. */
+    static async deleteTaxRate(id: string, user: string | null) {
+        const rates = await loadTaxRates();
+        const problem = validateTaxRateChange(rates, { action: "excluir", id: Number(id) });
+        if (problem) return { errors: [problem] };
+        const current = rates.find((r) => r.id === Number(id))!;
+        const { error } = await supabase.from("fin_tax_rates").delete().eq("id", id).neq("effective_month", BASE_TAX_MONTH);
+        if (error) throw error;
+        await this.logTax({ action: "excluiu", effective_month: current.effectiveMonth, rate: null, previous_rate: current.rate, changed_by: user });
+        return { id };
     }
 
     /** Entrada manual, opcionalmente ligada a uma cobrança (fatura) do Asaas ou a um contrato. */

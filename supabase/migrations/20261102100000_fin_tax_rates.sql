@@ -13,3 +13,16 @@ alter table public.fin_tax_rates enable row level security;
 insert into public.fin_tax_rates (effective_month, rate, changed_by)
 select '2000-01-01', coalesce((select value::numeric from public.fin_config where key = 'tax_rate'), 0.06), 'migração'
 on conflict (effective_month) do nothing;
+
+-- Registro das mudanças (inclui exclusões): quem e quando.
+create table if not exists public.fin_tax_rate_log (
+    id bigserial primary key,
+    action text not null check (action in ('criou', 'editou', 'excluiu')),
+    effective_month date not null,
+    rate numeric(6,4),
+    previous_month date,
+    previous_rate numeric(6,4),
+    changed_by text,
+    created_at timestamptz not null default now()
+);
+alter table public.fin_tax_rate_log enable row level security;
