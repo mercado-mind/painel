@@ -1391,7 +1391,7 @@ export function andamentoV3d(comments: any[]): AndamentoV3d | null {
   if (!c) return null;
   try {
     const j = JSON.parse(textoComentario(c).slice(MARCA_ANDAMENTO.length));
-    if (!ETAPA_V3D[j.etapa] || ![j.n, j.total, j.falta_s, j.em].every((v) => Number.isFinite(v))) return null;
+    if (!Object.prototype.hasOwnProperty.call(ETAPA_V3D, String(j.etapa)) || ![j.n, j.total, j.falta_s, j.em].every((v) => Number.isFinite(v)) || j.n < 1 || j.total > 20 || j.n > j.total || j.falta_s < 0) return null;
     return { etapa: j.etapa, rotulo: ETAPA_V3D[j.etapa], n: j.n, total: j.total, faltaS: j.falta_s, em: j.em * 1000 };
   } catch { return null; }
 }
@@ -1404,7 +1404,8 @@ export function secoesV3d(desc: string): SecoesV3d {
   const out: SecoesV3d = { pedido: "", tema: "", roteiro: "", direcao: "", legenda: "", notas: "", fontes: "", plano: "" };
   const achados = [...d.matchAll(RE_SECAO_V3D)];
   out.pedido = d.slice(0, achados[0]?.index ?? d.length).trim();
-  achados.forEach((m, i) => { out[CHAVE_SECAO[m[1].toLowerCase()]] = d.slice(m.index! + m[0].length, achados[i + 1]?.index ?? d.length).trim(); });
+  const vistas = new Set<string>();
+  achados.forEach((m, i) => { const k = CHAVE_SECAO[m[1].toLowerCase()]; if (vistas.has(k)) return; vistas.add(k); out[k] = d.slice(m.index! + m[0].length, achados[i + 1]?.index ?? d.length).trim(); }); // vale a 1ª seção: texto injetado depois não troca o que o Kaue aprova
   return out;
 }
 export const hashPlanoV3d = (desc: string) => createHash("sha256").update(String(desc || "").replace(/\r\n?/g, "\n").trim()).digest("hex");
@@ -1566,6 +1567,7 @@ export async function descartarPost(id: string, motivo: unknown, quem: string, f
   if (m.length < 5) throw new Error("Escreva o motivo do descarte.");
   const d = await cardDetalhe(id, fetcher);
   if (d.state === "postado" || d.tags.includes("publicando") || d.tags.includes("publicado-api")) throw new Error("Esse post já foi publicado.");
+  if (ehVideo3d(d) && ["roteiro-andamento", "video-andamento"].includes(estadoV3d(d.tags))) throw new Error("Esse vídeo está sendo gerado agora. Espere terminar para excluir.");
   await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ status: "fechado" }) });
   await fetcher(`/task/${id}/tag/descartado`, { method: "POST" });
   if (ehVideo3d(d)) for (const tag of d.tags.filter((x) => TAGS_ESTADO_V3D.includes(x))) await fetcher(`/task/${id}/tag/${tag}`, { method: "DELETE" }); // sai da fila do Mac
@@ -1576,6 +1578,7 @@ export async function descartarPost(id: string, motivo: unknown, quem: string, f
 // ---- Capa do Reels: etiquetas capa-aprovada / capa-correcao; aviso, nunca trava ----
 export async function aprovarCapa(id: string, fetcher = clickup) {
   const d = await cardDetalhe(id, fetcher);
+  recusarVideo3d(d);
   if (!d.capa) throw new Error("O card não tem capa.");
   await fetcher(`/task/${id}/tag/capa-aprovada`, { method: "POST" });
   if (d.capaCorrecao) await fetcher(`/task/${id}/tag/capa-correcao`, { method: "DELETE" });
@@ -1612,12 +1615,14 @@ export async function limparPortao(d: Pick<Card, "id" | "tags">, fetcher: typeof
 }
 export async function enquadrarCapa(id: string, dataUrl: unknown, fetcher = clickup) {
   const d = await cardDetalhe(id, fetcher);
+  recusarVideo3d(d);
   if (!d.capa) throw new Error("O card não tem capa.");
   await gravarCapa(d, dataUrl, fetcher);
 }
 // Capa vinda do editor: primeira ou substituta. Exige vídeo: sem ele a imagem viraria slide e o card deixaria de ser Reels.
 export async function enviarCapa(id: string, dataUrl: unknown, quem: string, fetcher = clickup) {
   const d = await cardDetalhe(id, fetcher);
+  recusarVideo3d(d);
   if (!d.videos.length) throw new Error("Anexe o vídeo do Reels antes de enviar a capa.");
   await gravarCapa(d, dataUrl, fetcher);
   if (d.capaCorrecao) await fetcher(`/task/${id}/tag/capa-correcao`, { method: "DELETE" }); // capa nova responde ao pedido em aberto
