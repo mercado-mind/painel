@@ -198,6 +198,16 @@ export function criarFonteSupabase(db: Db, listas: IdsListas, auditor: () => str
     return eventoParaTarefa(e, listas.sistema);
   }
 
+  // O painel só cria card de vídeo 3D (pedido em texto livre, PRJ-TI-009). Os demais cards nascem no Mac.
+  async function criarPost(body: any) {
+    const tags: string[] = (body.tags || []).map((t: any) => String(t).toLowerCase());
+    if (!tags.includes("video-3d")) throw new Error("A Central só cria card de vídeo 3D.");
+    const descricao = String(body.description || "");
+    const p = chk(await db.from("central_posts").insert({ nome: String(body.name || ""), status: String(body.status || "stand-by"), tags, descricao, descricao_md: descricao, criado_por: quem }).select().single());
+    await auditar("central_posts", p.id, "insert", null, p);
+    return postParaTarefa(p, listas.central);
+  }
+
   const fetcher = async function fetcher(path: string, init: RequestInit = {}): Promise<any> {
     const metodo = (init.method || "GET").toUpperCase();
     const body = init.body ? JSON.parse(String(init.body)) : {};
@@ -208,7 +218,7 @@ export function criarFonteSupabase(db: Db, listas: IdsListas, auditor: () => str
     if (rota === "/user") return { user: { id: USUARIO_PAINEL, username: "Painel" } };
 
     if ((m = rota.match(/^\/list\/([^/]+)\/task$/))) {
-      if (m[1] === listas.central) { if (metodo === "GET") return listarPosts(q); }
+      if (m[1] === listas.central) { if (metodo === "GET") return listarPosts(q); if (metodo === "POST") return criarPost(body); }
       else if (m[1] === listas.sistema) { if (metodo === "GET") return listarEventos(q); if (metodo === "POST") return criarEvento(body); }
       throw new Error("Lista desconhecida na Central.");
     }

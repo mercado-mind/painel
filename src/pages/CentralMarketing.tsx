@@ -25,6 +25,7 @@ const SINAL: Record<Sinal, [string, string]> = { verde: ["bg-emerald-500", "bate
 
 const GROUPS: Array<[string, Array<[string, string]>]> = [
   ["Operar", [["hoje", "Hoje"], ["stories", "Stories"], ["aprovar", "Aprovar"], ["calendario", "Calendário"], ["publicacao", "Publicação"], ["alertas", "Alertas"]]],
+  ["Produzir", [["videos3d", "Vídeos 3D"]]],
     ["Aprender", [["metricas", "Métricas"], ["formatos", "Formatos"], ["radar", "Radar"], ["pago", "Orgânico → Pago"]]],
   ["Ajustes", [["rotinas", "Configurações"], ["midia", "Banco de fotos"], ["automacoes", "Automações"]]],
 ];
@@ -776,11 +777,43 @@ function StoryThumb({ c, n, onOpen }: { c: CardMkt; n: number; onOpen: () => voi
   </button>;
 }
 function PerguntaGravar({ c, onOpen }: { c: CardMkt; onOpen: () => void }) {
+  const qc = useQueryClient();
   const det = useDetalhe(c.id);
+  const atualizar = () => qc.invalidateQueries({ queryKey: ["central-marketing"] });
+  const desfazer = () => apiRequest(`/api/central-marketing/gravei/${c.id}/desfazer`, { method: "POST" }).then(() => { toast.success("Voltou para a lista."); atualizar(); }).catch((e: Error) => toast.error(msgErro(e)));
+  const gravei = useMutation({ mutationFn: () => apiRequest(`/api/central-marketing/gravei/${c.id}`, { method: "POST" }),
+    onSuccess: () => { toast.success("Marcada como gravada.", { action: { label: "Desfazer", onClick: () => void desfazer() } }); atualizar(); }, onError: (e: Error) => toast.error(msgErro(e)) });
   return <div className="flex flex-wrap items-center gap-2 rounded-lg bg-white p-2">
-    <button type="button" onClick={onOpen} className="min-w-0 flex-1 text-left"><span className="block text-sm font-semibold leading-tight">{det.data?.caixinha?.pergunta || c.title}</span><SeloGravar c={c} /></button>
-    <VouGravarBtn id={c.id} feito={c.vouGravar} />
+    <button type="button" onClick={onOpen} className="min-w-[60%] flex-1 text-left [overflow-wrap:anywhere]"><span className="block text-sm font-semibold leading-tight">{det.data?.caixinha?.pergunta || c.title}</span>{c.gravar === "confirmar" && <span className="mt-1 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800">Regra a confirmar</span>}</button>
+    <div className="flex flex-wrap gap-2">
+      {!c.vouGravar && <VouGravarBtn id={c.id} />}
+      <Button size="sm" variant="outline" disabled={gravei.isPending} onClick={() => gravei.mutate()}>{gravei.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Já gravei"}</Button>
+    </div>
   </div>;
+}
+function useFilaCaixinhas() {
+  return useQuery<FilaCx>({ queryKey: ["central-marketing", "caixinhas-fila"], queryFn: () => apiRequest("/api/central-marketing/caixinhas/fila", { noCache: true }) as Promise<FilaCx>, retry: tentarSeOcupado, retryDelay: esperaOcupado,
+    refetchInterval: (qq) => (["pedido", "andamento"].includes((qq.state.data as FilaCx | undefined)?.gerar?.estado || "") ? 20_000 : 120_000) });
+}
+// Lista única, independente do dia: tudo o que ele escolheu gravar acumula aqui até marcar "Já gravei".
+function ParaGravar({ onOpen, onGerar }: { onOpen: (id: string) => void; onGerar: () => void }) {
+  const qc = useQueryClient();
+  const q = useFilaCaixinhas();
+  const desfazer = useMutation({ mutationFn: (id: string) => apiRequest(`/api/central-marketing/gravei/${id}/desfazer`, { method: "POST" }), onSuccess: () => { toast.success("Voltou para a lista."); qc.invalidateQueries({ queryKey: ["central-marketing"] }); }, onError: (e: Error) => toast.error(msgErro(e)) });
+  if (q.isLoading) return <Loading />;
+  if (q.isError || !q.data) return <Erro e={q.error} />;
+  const vou = q.data.gravar.filter((c) => c.vouGravar), sugestoes = q.data.gravar.filter((c) => !c.vouGravar), gravados = q.data.gravados || [];
+  return <section className="flex flex-col gap-3 rounded-xl border-2 border-fuchsia-700 bg-fuchsia-50/50 p-3">
+    <div className="flex flex-wrap items-center justify-between gap-2"><div className="min-w-0"><h2 className="text-lg font-bold text-slate-900">Para você gravar</h2>
+      <p className="text-xs text-slate-600">Vale para qualquer dia. Nada aqui é publicado: leia a pergunta e responda em vídeo.</p></div>
+      <Button size="sm" variant="outline" onClick={onGerar}>Gerar mais perguntas</Button></div>
+    <div className="flex flex-col gap-2"><b className="text-sm">Vou gravar ({vou.length})</b>
+      {vou.length ? vou.map((c) => <PerguntaGravar key={c.id} c={c} onOpen={() => onOpen(c.id)} />) : <p className="text-sm text-slate-500">Nada escolhido ainda.</p>}</div>
+    <div className="flex flex-col gap-2"><b className="text-sm">Sugestões ({sugestoes.length})</b>
+      {sugestoes.length ? sugestoes.map((c) => <PerguntaGravar key={c.id} c={c} onOpen={() => onOpen(c.id)} />) : <p className="text-sm text-slate-500">Sem sugestões. Use "Gerar mais perguntas".</p>}</div>
+    {gravados.length > 0 && <details className="text-sm"><summary className="cursor-pointer font-semibold text-slate-600">Já gravadas ({gravados.length})</summary>
+      <div className="mt-2 flex flex-col gap-1">{gravados.map((c) => <div key={c.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-white p-2"><span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{c.title}</span><Button size="sm" variant="ghost" disabled={desfazer.isPending} onClick={() => desfazer.mutate(c.id)}>Desfazer</Button></div>)}</div></details>}
+  </section>;
 }
 function StoriesView() {
   const [params, setParams] = useSearchParams();
@@ -791,9 +824,10 @@ function StoriesView() {
   const q = useQuery<StoriesDia>({ queryKey: ["central-marketing", "stories", dia], queryFn: () => apiRequest(`/api/central-marketing/stories?dia=${dia}`, { noCache: true }) as Promise<StoriesDia>, retry: tentarSeOcupado, retryDelay: esperaOcupado });
   const det = useDetalhe(aberto);
   const todos = q.data?.stories || [];
-  const paraGravar = todos.filter((c) => c.gravar);
+  const [modoGerar, setModoGerar] = useState<ModoGerar>("publicar");
   const caixinhas = todos.filter((c) => ehCaixinha(c) && !c.gravar), outros = todos.filter((c) => !ehCaixinha(c) && !c.gravar);
-  const lista = [...outros, ...caixinhas, ...paraGravar];
+  const lista = [...outros, ...caixinhas];
+  const irParaGerar = () => { setModoGerar("gravar"); document.getElementById("gerar-caixinhas")?.scrollIntoView({ behavior: "smooth", block: "center" }); };
   const idx = lista.findIndex((c) => c.id === aberto);
   const label = `${WEEKDAY[new Date(dia + "T12:00:00Z").getUTCDay()]} ${ddmm(dia)}${dia === hoje ? " · hoje" : ""}`;
   const fechar = () => ir({ dia });
@@ -804,6 +838,7 @@ function StoriesView() {
       <Button variant="outline" size="sm" aria-label="Dia seguinte" onClick={() => ir({ dia: somaDia(dia, 1) })}>›</Button>
       {dia !== hoje && <Button variant="ghost" size="sm" onClick={() => ir({})}>Hoje</Button>}
     </div>
+    <ParaGravar onOpen={(id) => ir({ dia, story: id })} onGerar={irParaGerar} />
     <section className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
       <b className="text-base">Frase da caixinha</b>
       <p className="text-xs text-slate-500">{AVISO_FRASE}</p>
@@ -816,11 +851,6 @@ function StoriesView() {
       </div>
       {outros.length ? <div className="flex flex-wrap gap-3">{outros.map((c, i) => <StoryThumb key={c.id} c={c} n={i + 1} onOpen={() => ir({ dia, story: c.id })} />)}</div>
         : !caixinhas.length && <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-600">Nenhum card de story com data para esse dia.</p>}
-      {paraGravar.length > 0 && <section className="flex flex-col gap-2 rounded-xl border-2 border-fuchsia-700 bg-fuchsia-50/50 p-3">
-        <b className="text-base">Para você gravar ({paraGravar.length})</b>
-        <p className="text-xs text-slate-600">Estas não serão publicadas: fora do plano de lotes e do "Aprovar todas". Leia a pergunta e responda em vídeo.</p>
-        {paraGravar.map((c) => <PerguntaGravar key={c.id} c={c} onOpen={() => ir({ dia, story: c.id })} />)}
-      </section>}
       {caixinhas.length > 0 && <section className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3">
         <div className="flex flex-wrap items-center justify-between gap-2"><div><b className="text-base">Caixinhas do dia ({caixinhas.length})</b>
           <p className="text-xs text-slate-500">{caixinhas.filter((c) => c.state === "revisao").length} em revisão · {caixinhas.filter((c) => ["aprovado", "programado", "postado"].includes(c.state)).length} aprovadas. Abra uma para ver pergunta, resposta e o histórico, aprovar ou pedir correção.</p></div>
@@ -828,7 +858,7 @@ function StoriesView() {
         <div className="flex flex-wrap gap-3">{caixinhas.map((c, i) => <StoryThumb key={c.id} c={c} n={outros.length + i + 1} onOpen={() => ir({ dia, story: c.id })} />)}</div>
       </section>}
     </>}
-    <CaixinhasFila hoje={hoje} ocultarGravar={paraGravar.map((c) => c.id)} />
+    <CaixinhasFila hoje={hoje} modo={modoGerar} setModo={setModoGerar} />
     {aberto && <div className="fixed inset-0 z-50 overflow-y-auto overflow-x-hidden bg-black/70 p-3 sm:p-6" onClick={fechar}>
       <div className="mx-auto flex w-full min-w-0 overflow-x-hidden break-words [overflow-wrap:anywhere] max-w-3xl flex-col gap-3 rounded-2xl bg-white p-3 sm:p-5" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between gap-2">
@@ -843,7 +873,7 @@ function StoriesView() {
             {det.data.imagens.length > 1 && <div className="flex gap-1 overflow-x-auto">{det.data.imagens.slice(1).map((u) => <img key={u} src={u} alt="" className="h-20 rounded" />)}</div>}
             <p className="whitespace-pre-line text-[13px] leading-snug">{det.data.legenda || det.data.slides.join("\n") || "(sem texto no card)"}</p>
           </div>
-          <AcoesCard key={det.data.id} d={det.data} onDone={() => { const n = lista[idx + 1]; ir(n ? { dia, story: n.id } : { dia }); }} />
+          <AcoesCard key={det.data.id} d={det.data} onDone={() => { const n = idx >= 0 ? lista[idx + 1] : null; ir(n ? { dia, story: n.id } : { dia }); }} />
         </div>}
       </div>
     </div>}
@@ -1019,7 +1049,7 @@ export default function CentralMarketing() {
   const sub = { hoje: "O que falta para fechar o dia", stories: "A sequência do dia, a frase e a fila de caixinhas", aprovar: "Fila de trabalho: o que vence primeiro no topo", calendario: "Bata o olho: a semana está toda aprovada?", alertas: "O que precisa de ação agora",
     publicacao: "O que o publicador próprio vai mandar para o Instagram",
     midia: "Fotos do Drive por categoria: livres, em quarentena e onde cada uma foi usada", radar: "Mercado, concorrentes e mudanças de plataforma", automacoes: "O que roda sozinho e em que modo", formatos: "Como cada formato performou nos últimos 28 dias",
-    metricas: "Instagram nos últimos 28 dias", pago: "Posts que merecem verba (você decide)", rotinas: "Metas e regras: valem no painel e nas rotinas" } as Record<string, string>;
+    metricas: "Instagram nos últimos 28 dias", pago: "Posts que merecem verba (você decide)", rotinas: "Metas e regras: valem no painel e nas rotinas", videos3d: "Peça, aprove o roteiro e confira o vídeo pronto" } as Record<string, string>;
   return <div className="flex flex-col gap-4 p-4 md:p-6" onPlayCapture={pausarOutros}>
     <div className="flex flex-wrap items-start justify-between gap-3"><div><h1 className="text-2xl font-bold text-slate-900">Central de Marketing · @kaue.fontana</h1><p className="text-sm text-slate-500">{sub[view] || ""}</p></div><AtualizarBtn /></div>
     <div className="flex flex-col gap-2 border-b border-slate-200 pb-2">
@@ -1030,7 +1060,7 @@ export default function CentralMarketing() {
       <nav className="flex gap-1 overflow-x-auto">{(GROUPS.find(([, t]) => t.some(([v]) => v === view))?.[1] || GROUPS[0][1]).map(([v, l]) =>
         <NavLink key={v} to={`/marketing/central/${v}`} className={({ isActive }) => `whitespace-nowrap border-b-2 px-3 py-1.5 text-sm font-semibold ${isActive ? "border-blue-700 text-blue-700" : "border-transparent text-slate-500 hover:text-slate-900"}`}>{l}</NavLink>)}</nav>
     </div>
-    {{ stories: <StoriesView />, aprovar: <AprovarView />, calendario: <div className="flex flex-col gap-4"><GerarPauta /><ReorganizarSemana /><CalendarioView /></div>, alertas: <AlertasView />, publicacao: <PublicacaoView />, midia: <MidiaView />, radar: <RadarView />, automacoes: <AutomacoesView />, formatos: <FormatosView />, metricas: <MetricasView />, pago: <PagoView />, rotinas: <RotinasView /> }[view] || <HojeView />}
+    {{ stories: <StoriesView />, aprovar: <AprovarView />, calendario: <div className="flex flex-col gap-4"><GerarPauta /><ReorganizarSemana /><CalendarioView /></div>, alertas: <AlertasView />, publicacao: <PublicacaoView />, midia: <MidiaView />, radar: <RadarView />, automacoes: <AutomacoesView />, formatos: <FormatosView />, metricas: <MetricasView />, pago: <PagoView />, rotinas: <RotinasView />, videos3d: <Videos3dView /> }[view] || <HojeView />}
   </div>;
 }
 
@@ -1250,7 +1280,8 @@ function AutomacoesView() {
 
 // Stories > fila, progresso e geração de caixinhas (sem agenda fixa no código).
 type DiaFila = { dia: string; aprovadas: number; postadas: number; meta: number; completo: boolean; cards: CardMkt[] };
-type FilaCx = { meta: number; hojeEncerrado?: boolean; hoje: DiaFila; dias: DiaFila[]; fila: CardMkt[]; gravar: CardMkt[]; proximoDia: string | null; vencidas?: string[]; gerar: { estado: string; parado?: boolean; tema: string; texto?: string; destino?: string; quantidade: number; criadas: number; novasIa?: number; aviso: string } | null };
+type ModoGerar = "publicar" | "gravar";
+type FilaCx = { meta: number; hojeEncerrado?: boolean; hoje: DiaFila; dias: DiaFila[]; fila: CardMkt[]; gravar: CardMkt[]; gravados?: CardMkt[]; proximoDia: string | null; vencidas?: string[]; gerar: { estado: string; parado?: boolean; tema: string; texto?: string; destino?: string; modo?: ModoGerar; quantidade: number; criadas: number; novasIa?: number; aviso: string } | null };
 // Caixinha exposta na fila: bate o olho, lê e decide sem abrir (Kaue, 01/11).
 function CaixinhaFilaCard({ c, vencida, hojeEncerrado, onOpen }: { c: CardMkt; vencida?: boolean; hojeEncerrado?: boolean; onOpen: () => void }) {
   const qc = useQueryClient();
@@ -1266,32 +1297,34 @@ function CaixinhaFilaCard({ c, vencida, hojeEncerrado, onOpen }: { c: CardMkt; v
     {!arteTravada(c) && <div className="grid grid-cols-2 gap-1"><Button size="sm" className="h-auto whitespace-normal px-1 py-1.5 text-xs" disabled={m.isPending || hojeEncerrado} title={hojeEncerrado ? "A caixinha de hoje já foi encerrada" : undefined} onClick={() => m.mutate(true)}>Para hoje</Button><Button size="sm" variant="outline" className="h-auto whitespace-normal px-1 py-1.5 text-xs" disabled={m.isPending} onClick={() => m.mutate(false)}>Próximo dia</Button></div>}
   </div>;
 }
-function CaixinhasFila({ hoje, ocultarGravar }: { hoje: string; ocultarGravar: string[] }) {
+function CaixinhasFila({ hoje, modo, setModo }: { hoje: string; modo: ModoGerar; setModo: (m: ModoGerar) => void }) {
   const qc = useQueryClient();
   const [aberto, setAberto] = useState<string | null>(null);
   const [texto, setTexto] = useState(""), [qtd, setQtd] = useState(10);
-  const q = useQuery<FilaCx>({ queryKey: ["central-marketing", "caixinhas-fila"], queryFn: () => apiRequest("/api/central-marketing/caixinhas/fila", { noCache: true }) as Promise<FilaCx>, retry: tentarSeOcupado, retryDelay: esperaOcupado,
-    refetchInterval: (qq) => (["pedido", "andamento"].includes((qq.state.data as FilaCx | undefined)?.gerar?.estado || "") ? 20_000 : 120_000) });
-  const gerar = useMutation({ mutationFn: (destino: "hoje" | "fila") => apiRequest("/api/central-marketing/caixinhas/gerar", { method: "POST", body: JSON.stringify({ texto, destino, quantidade: qtd }) }), onSuccess: () => { toast.success("Pedido enviado ao Mac (até alguns minutos)."); qc.invalidateQueries({ queryKey: ["central-marketing", "caixinhas-fila"] }); }, onError: (e: Error) => toast.error(msgErro(e)) });
+  const q = useFilaCaixinhas();
+  const gerar = useMutation({ mutationFn: (destino: "hoje" | "fila") => apiRequest("/api/central-marketing/caixinhas/gerar", { method: "POST", body: JSON.stringify({ texto, destino, quantidade: qtd, ...(modo === "gravar" ? { modo } : {}) }) }), onSuccess: () => { toast.success("Pedido enviado ao Mac (até alguns minutos)."); qc.invalidateQueries({ queryKey: ["central-marketing", "caixinhas-fila"] }); }, onError: (e: Error) => toast.error(msgErro(e)) });
   const mover = useMutation({ mutationFn: ({ id, dia }: { id: string; dia: string }) => apiRequest(`/api/central-marketing/caixinhas/${id}/mover`, { method: "POST", body: JSON.stringify({ dia }) }), onSuccess: () => { toast.success("Caixinha movida"); qc.invalidateQueries({ queryKey: ["central-marketing"] }); }, onError: (e: Error) => toast.error(msgErro(e)) });
   if (q.isLoading) return <Loading />;
   if (q.isError || !q.data) return <Erro e={q.error} />;
   const d = q.data, g = d.gerar, gerando = g?.estado === "pedido" || g?.estado === "andamento";
   const rotuloDia = (x: string) => `${WEEKDAY[new Date(x + "T12:00:00Z").getUTCDay()]} ${ddmm(x)}`;
-  const gravar = d.gravar.filter((c) => !ocultarGravar.includes(c.id)); // os do dia aberto já aparecem acima
+  const hojeTravado = d.hojeEncerrado && modo !== "gravar"; // pergunta para gravar não é publicada: a caixinha encerrada não importa
   return <div className="flex flex-col gap-4 border-t border-slate-200 pt-4">
     <h2 className="text-lg font-bold text-slate-900">Fila de caixinhas</h2>
     <p className="-mt-3 text-sm text-slate-500">Fila sem data: aprovou, entra no próximo dia incompleto.</p>
     <div className={`rounded-xl p-4 ${d.hoje.completo ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-900"}`}><b className="text-3xl">{d.hoje.aprovadas}/{d.meta}</b> <span className="text-sm font-semibold">aprovadas para hoje</span>
       <p className="text-sm">{d.fila.length} na fila esperando você.{d.proximoDia ? ` A próxima aprovada entra em ${rotuloDia(d.proximoDia)}.` : ""} Nada sai antes de você abrir a caixinha do dia.</p></div>
-    <Card><CardHeader className="pb-2"><CardTitle className="text-base">Gerar mais caixinhas</CardTitle></CardHeader><CardContent className="flex flex-col gap-2">
+    <Card id="gerar-caixinhas"><CardHeader className="pb-2"><CardTitle className="text-base">Gerar mais caixinhas</CardTitle></CardHeader><CardContent className="flex flex-col gap-2">
+      <div role="radiogroup" aria-label="Para que são as caixinhas" className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1 text-sm font-semibold sm:max-w-md">
+        {([["publicar", "Para publicar"], ["gravar", "Para responder em vídeo"]] as Array<[ModoGerar, string]>).map(([m, l]) => <button key={m} type="button" role="radio" aria-checked={modo === m} onClick={() => setModo(m)} className={`rounded-md px-2 py-1.5 leading-tight ${modo === m ? "bg-white text-blue-800 shadow-sm" : "text-slate-600"}`}>{l}</button>)}
+      </div>
       <label className="flex flex-col gap-1 text-sm font-semibold">O que você quer?<input type="text" maxLength={200} value={texto} onChange={(e) => setTexto(e.target.value)} placeholder="Ex.: publicidade, ou como escolher o ROAS na promoção" className="rounded-md border border-slate-300 p-2 font-normal" /></label>
       <div className="flex flex-wrap items-end gap-2">
         <label className="flex flex-col text-sm">Quantidade<input type="number" min={1} max={30} value={qtd} onChange={(e) => setQtd(Number(e.target.value))} className="w-24 rounded-md border border-slate-300 p-1.5" /></label>
-        <Button disabled={gerar.isPending || gerando || d.hojeEncerrado || qtd < 1 || qtd > 30} title={d.hojeEncerrado ? "A caixinha de hoje já foi encerrada" : undefined} onClick={() => gerar.mutate("hoje")}>{gerando ? "Gerando…" : "Gerar para hoje"}</Button>
+        <Button disabled={gerar.isPending || gerando || hojeTravado || qtd < 1 || qtd > 30} title={hojeTravado ? "A caixinha de hoje já foi encerrada" : undefined} onClick={() => gerar.mutate("hoje")}>{gerando ? "Gerando…" : "Gerar para hoje"}</Button>
         <Button variant="outline" disabled={gerar.isPending || gerando || qtd < 1 || qtd > 30} onClick={() => gerar.mutate("fila")}>Gerar para a fila</Button></div>
-      <p className="text-xs text-slate-500">Primeiro usa o banco validado. Se faltar, a IA cria a partir dos SOPs. Tudo chega para você aprovar; nada sai sozinho.</p>
-      {g?.estado === "pronta" && <p className="text-sm text-emerald-700">Último pedido: {g.criadas} criada(s){g.novasIa ? `, ${g.novasIa} nova(s) pela IA` : ""}{g.destino === "hoje" ? " para hoje" : " na fila"}. {g.aviso}</p>}
+      <p className="text-xs text-slate-500">{modo === "gravar" ? "Só a pergunta, sem resposta na imagem. Chega em \"Para você gravar\" e nunca é publicada. Hoje não respeita a meta diária." : "Primeiro usa o banco validado. Se faltar, a IA cria a partir dos SOPs. Tudo chega para você aprovar; nada sai sozinho."}</p>
+      {g?.estado === "pronta" && <p className="text-sm text-emerald-700">Último pedido: {g.criadas} criada(s){g.novasIa ? `, ${g.novasIa} nova(s) pela IA` : ""}{g.modo === "gravar" ? " para gravar" : ""}{g.destino === "hoje" ? " para hoje" : " na fila"}. {g.aviso}</p>}
       {g?.estado === "erro" && <p className="text-sm text-red-700">{g.parado ? "O Mac não respondeu em 30 minutos. Confira se ele está ligado e tente de novo." : "O último pedido deu erro no Mac. Tente de novo."}</p>}
     </CardContent></Card>
     <Card><CardHeader className="pb-2"><CardTitle className="flex items-center justify-between text-base">Fila ({d.fila.length})<AprovarTodas ids={d.fila.filter((c) => !arteTravada(c)).map((c) => c.id)} /></CardTitle></CardHeader><CardContent className="flex flex-col gap-1">
@@ -1304,8 +1337,113 @@ function CaixinhasFila({ hoje, ocultarGravar }: { hoje: string; ocultarGravar: s
           {c.state !== "postado" && <select aria-label={`Mover ${c.title}`} value="" disabled={mover.isPending} onChange={(e) => e.target.value && mover.mutate({ id: c.id, dia: e.target.value })} className="rounded border border-slate-300 p-1 text-xs"><option value="">Mover para…</option>{d.dias.filter((o) => o.dia !== x.dia && !o.completo).map((o) => <option key={o.dia} value={o.dia}>{rotuloDia(o.dia)} ({o.aprovadas}/{o.meta})</option>)}</select>}</div>)}
       </div>)}
     </CardContent></Card>
-    {gravar.length > 0 && <section className="flex flex-col gap-2 rounded-xl border-2 border-fuchsia-700 bg-fuchsia-50/50 p-3"><b>Para você gravar ({gravar.length})</b><p className="text-xs text-slate-600">Não contam nos {d.meta} e nunca são publicadas.</p>{gravar.map((c) => <PerguntaGravar key={c.id} c={c} onOpen={() => setAberto(c.id)} />)}</section>}
     {aberto && <CardModal id={aberto} onClose={() => setAberto(null)} />}
+  </div>;
+}
+
+// ---- Vídeos 3D (PRJ-TI-009): pedido em texto livre, pauta para aprovar, vídeo para conferir. Nada aqui é agendado ou publicado. ----
+type EstadoV3d = "roteiro-pedido" | "roteiro-andamento" | "pauta" | "video-pedido" | "video-andamento" | "video-pronto" | "erro" | "aprovado";
+type ItemV3d = { id: string; titulo: string; pedido: string; estado: EstadoV3d; parado: boolean; criado: number; atualizado: number };
+type PainelV3d = { cards: ItemV3d[]; aberto: boolean; limites: { roteiros: { usados: number; limite: number }; videos: { usados: number; limite: number }; correcoes: number; texto: number } };
+type DetalheV3d = ItemV3d & { tema: string; roteiro: string; direcao: string; legenda: string; notas: string; fontes: string; temPlano: boolean; hash: string; video: string | null; poster: string | null; correcoes: number; motivoErro: string };
+const MSG_APROVADO_V3D = "Aprovado: aguardando a decisão da licença para agendar";
+const ESTADO_V3D: Record<EstadoV3d, [string, string]> = {
+  "roteiro-pedido": ["Na fila para escrever o roteiro", "bg-slate-100 text-slate-700"], "roteiro-andamento": ["Escrevendo o roteiro", "bg-blue-100 text-blue-800"],
+  pauta: ["Aguarda você aprovar a pauta", "bg-amber-100 text-amber-800"], "video-pedido": ["Na fila para criar o vídeo", "bg-slate-100 text-slate-700"],
+  "video-andamento": ["Criando o vídeo", "bg-blue-100 text-blue-800"], "video-pronto": ["Vídeo pronto para você conferir", "bg-amber-100 text-amber-800"],
+  erro: ["Deu erro", "bg-red-100 text-red-700"], aprovado: [MSG_APROVADO_V3D, "bg-emerald-100 text-emerald-800"],
+};
+const GRUPOS_V3D: Array<[string, EstadoV3d[]]> = [["Aguardando você", ["pauta", "video-pronto"]], ["Em andamento", ["roteiro-pedido", "roteiro-andamento", "video-pedido", "video-andamento"]], ["Com erro", ["erro"]], ["Aprovados", ["aprovado"]]];
+const PARADO_V3D = "O Mac não respondeu ainda. O pedido continua na fila e roda quando ele voltar: confira se está ligado e com o VoiceStudio aberto.";
+function SecaoV3d({ titulo, texto }: { titulo: string; texto: string }) {
+  return <section className="flex min-w-0 flex-col gap-1 border-t border-slate-100 pt-3 first:border-t-0 first:pt-0"><h3 className="text-sm font-bold text-slate-900">{titulo}</h3>
+    <p className="whitespace-pre-line text-sm leading-snug text-slate-700 [overflow-wrap:anywhere]">{texto || "(vazio)"}</p></section>;
+}
+function CardVideo3d({ id, limiteCorrecoes, onClose }: { id: string; limiteCorrecoes: number; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [modo, setModo] = useState<"" | "corrigir" | "descartar">(""), [texto, setTexto] = useState("");
+  const q = useQuery<DetalheV3d>({ queryKey: ["central-marketing", "videos3d", id], queryFn: () => apiRequest(`/api/central-marketing/videos3d/${id}`, { noCache: true }) as Promise<DetalheV3d>, retry: tentarSeOcupado, retryDelay: esperaOcupado });
+  const feito = (msg: string, fechar = false) => { toast.success(msg); setModo(""); setTexto(""); qc.invalidateQueries({ queryKey: ["central-marketing"] }); if (fechar) onClose(); };
+  const erro = (e: Error) => { toast.error(msgErro(e)); qc.invalidateQueries({ queryKey: ["central-marketing", "videos3d"] }); };
+  const post = (acao: string, corpo?: unknown) => apiRequest(`/api/central-marketing/videos3d/${id}/${acao}`, { method: "POST", body: JSON.stringify(corpo ?? {}) });
+  const aprovarPauta = useMutation({ mutationFn: (hash: string) => post("aprovar-pauta", { hash }), onSuccess: () => feito("Pauta aprovada. O vídeo entra na fila do Mac."), onError: erro });
+  const corrigir = useMutation({ mutationFn: () => post("corrigir", { texto }), onSuccess: () => feito("Correção enviada. O roteiro volta para a fila.", true), onError: erro });
+  const aprovarVideo = useMutation({ mutationFn: () => post("aprovar-video"), onSuccess: () => feito(MSG_APROVADO_V3D), onError: erro });
+  const tentar = useMutation({ mutationFn: () => post("tentar"), onSuccess: () => feito("Pedido de novo na fila."), onError: erro });
+  const descartar = useMutation({ mutationFn: () => apiRequest(`/api/central-marketing/descartar/${id}`, { method: "POST", body: JSON.stringify({ motivo: texto }) }), onSuccess: () => feito("Vídeo descartado.", true), onError: erro });
+  const d = q.data, ocupadoAgora = aprovarPauta.isPending || corrigir.isPending || aprovarVideo.isPending || tentar.isPending || descartar.isPending;
+  const naPauta = d?.estado === "pauta", noResultado = d?.estado === "video-pronto", acabou = (d?.correcoes || 0) >= limiteCorrecoes;
+  const mostraPlano = d && (naPauta || noResultado || d.estado === "aprovado" || d.estado === "video-pedido" || d.estado === "video-andamento" || (d.estado === "erro" && d.temPlano));
+  return <div className="fixed inset-0 z-50 overflow-y-auto overflow-x-hidden bg-black/70 p-3 sm:p-6" onClick={onClose}>
+    <div className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-3 overflow-x-hidden break-words rounded-2xl bg-white p-3 [overflow-wrap:anywhere] sm:p-5" onClick={(e) => e.stopPropagation()}>
+      <div className="flex items-center justify-between gap-2">{d ? <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${ESTADO_V3D[d.estado][1]}`}>{ESTADO_V3D[d.estado][0]}</span> : <span />}<Button variant="ghost" size="sm" onClick={onClose}>Fechar</Button></div>
+      {q.isLoading ? <Loading /> : q.isError || !d ? <Erro e={q.error} /> : <>
+        <h2 className="text-lg font-bold leading-tight text-slate-900">{d.titulo}</h2>
+        {d.parado && <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-800">{PARADO_V3D}</p>}
+        {d.estado === "erro" && <p role="alert" className="rounded-md bg-red-50 p-3 text-sm text-red-700">{d.motivoErro || "O Mac não conseguiu terminar este pedido."}</p>}
+        {d.estado === "aprovado" && <p className="rounded-md bg-emerald-50 p-3 text-sm font-semibold text-emerald-800">{MSG_APROVADO_V3D}</p>}
+        {d.video && (noResultado || d.estado === "aprovado") && <div className="rounded-xl bg-slate-50 p-2"><VideoCompacto src={d.video} poster={d.poster || undefined} /></div>}
+        {d.pedido && <SecaoV3d titulo="Seu pedido" texto={d.pedido} />}
+        {mostraPlano && <>
+          <SecaoV3d titulo="Tema" texto={d.tema} /><SecaoV3d titulo="Roteiro" texto={d.roteiro} /><SecaoV3d titulo="Direção" texto={d.direcao} />
+          <SecaoV3d titulo="Legenda pronta" texto={d.legenda} /><SecaoV3d titulo="Notas" texto={d.notas} /><SecaoV3d titulo="Fontes" texto={d.fontes} />
+        </>}
+        {modo && <div className="flex flex-col gap-2 rounded-lg bg-slate-50 p-2">
+          <label className="flex flex-col gap-1 text-sm font-semibold">{modo === "corrigir" ? "O que precisa corrigir?" : "Por que descartar?"}
+            <textarea rows={4} maxLength={2000} value={texto} onChange={(e) => setTexto(e.target.value)} className="w-full min-w-0 rounded-md border border-slate-300 bg-white p-2 font-normal" /></label>
+          <div className="grid grid-cols-2 gap-2">
+            <Button variant="outline" disabled={ocupadoAgora} onClick={() => { setModo(""); setTexto(""); }}>Cancelar</Button>
+            <Button disabled={ocupadoAgora || texto.trim().length < (modo === "corrigir" ? 3 : 5)} onClick={() => (modo === "corrigir" ? corrigir : descartar).mutate()}>{ocupadoAgora ? <Loader2 className="h-4 w-4 animate-spin" /> : modo === "corrigir" ? "Enviar correção" : "Descartar"}</Button>
+          </div></div>}
+        {!modo && <div className="flex flex-col gap-2 border-t border-slate-200 pt-3">
+          {(naPauta || noResultado) && <p className="text-xs text-slate-500">Correções usadas: {d.correcoes} de {limiteCorrecoes}.</p>}
+          <div className="flex flex-wrap gap-2 [&>*]:h-auto [&>*]:min-h-9 [&>*]:whitespace-normal [&>*]:leading-tight">
+            {naPauta && <Button disabled={ocupadoAgora || !d.temPlano} onClick={() => aprovarPauta.mutate(d.hash)}>{aprovarPauta.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Aprovar e criar o vídeo"}</Button>}
+            {noResultado && <Button disabled={ocupadoAgora || !d.video} onClick={() => aprovarVideo.mutate()}>{aprovarVideo.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Aprovar"}</Button>}
+            {(naPauta || noResultado) && <Button variant="outline" disabled={ocupadoAgora || acabou} title={acabou ? "Limite de correções atingido" : undefined} onClick={() => setModo("corrigir")}>Pedir correção</Button>}
+            {d.estado === "erro" && <Button disabled={ocupadoAgora} onClick={() => tentar.mutate()}>{tentar.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Tentar de novo"}</Button>}
+            {d.estado !== "aprovado" && <Button variant="ghost" disabled={ocupadoAgora} onClick={() => setModo("descartar")}>Descartar</Button>}
+          </div></div>}
+      </>}
+    </div>
+  </div>;
+}
+function Videos3dView() {
+  const qc = useQueryClient();
+  const [params, setParams] = useSearchParams();
+  const [texto, setTexto] = useState("");
+  const q = useQuery<PainelV3d>({ queryKey: ["central-marketing", "videos3d"], queryFn: () => apiRequest("/api/central-marketing/videos3d", { noCache: true }) as Promise<PainelV3d>, retry: tentarSeOcupado, retryDelay: esperaOcupado,
+    refetchInterval: (qq) => ((qq.state.data as PainelV3d | undefined)?.aberto ? 20_000 : 120_000) });
+  const pedir = useMutation({ mutationFn: () => apiRequest("/api/central-marketing/videos3d", { method: "POST", body: JSON.stringify({ texto }) }), onSuccess: () => { toast.success("Pedido enviado. O Mac escreve o roteiro e ele volta aqui para você aprovar."); setTexto(""); qc.invalidateQueries({ queryKey: ["central-marketing", "videos3d"] }); }, onError: (e: Error) => toast.error(msgErro(e)) });
+  const aberto = ID_CARD_FRONT.test(params.get("video") || "") ? params.get("video") : null;
+  const fechar = () => setParams({}, { replace: true });
+  if (q.isLoading) return <Loading />;
+  if (q.isError || !q.data) return <Erro e={q.error} />;
+  const { cards, limites: l, aberto: emAndamento } = q.data;
+  const semRoteiros = l.roteiros.usados >= l.roteiros.limite, n = texto.trim().length;
+  return <div className="flex flex-col gap-4">
+    <Card><CardHeader className="pb-2"><CardTitle className="text-base">Solicitar vídeo</CardTitle></CardHeader><CardContent className="flex flex-col gap-2">
+      <textarea aria-label="O que você quer no vídeo" rows={4} maxLength={l.texto} value={texto} onChange={(e) => setTexto(e.target.value)} placeholder="Quero um vídeo para a comunidade de vendedores do Mercado Livre, a Mercado Mind Club" className="w-full min-w-0 rounded-md border border-slate-300 p-2 text-sm" />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs text-slate-500">{n.toLocaleString("pt-BR")} / {l.texto.toLocaleString("pt-BR")} caracteres · hoje: {l.roteiros.usados} de {l.roteiros.limite} roteiros e {l.videos.usados} de {l.videos.limite} vídeos</span>
+        <Button disabled={pedir.isPending || emAndamento || semRoteiros || n < 10} onClick={() => pedir.mutate()}>{pedir.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Solicitar vídeo"}</Button></div>
+      {emAndamento && <p className="text-xs text-amber-800">Um vídeo por vez: espere o que está em andamento terminar.</p>}
+      {semRoteiros && <p className="text-xs text-amber-800">Os roteiros de hoje acabaram. Amanhã libera de novo.</p>}
+      <p className="text-xs text-slate-500">Você aprova o roteiro e a direção antes de o vídeo ser criado, e confere o vídeo pronto aqui. Nada é agendado nem publicado por esta tela.</p>
+    </CardContent></Card>
+    {!cards.length && <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-600">Nenhum vídeo pedido ainda.</p>}
+    {GRUPOS_V3D.map(([grupo, estados]) => {
+      const doGrupo = cards.filter((c) => estados.includes(c.estado));
+      if (!doGrupo.length) return null;
+      return <section key={grupo} className="flex flex-col gap-2"><h2 className="text-base font-bold text-slate-900">{grupo} ({doGrupo.length})</h2>
+        {doGrupo.map((c) => <button key={c.id} type="button" onClick={() => setParams({ video: c.id }, { replace: true })} className="flex min-w-0 flex-col gap-1.5 rounded-xl border border-slate-200 bg-white p-3 text-left hover:border-blue-400">
+          <span className="font-semibold leading-tight text-slate-900 [overflow-wrap:anywhere]">{c.titulo}</span>
+          <span className={`w-fit rounded-full px-2.5 py-0.5 text-xs font-semibold ${ESTADO_V3D[c.estado][1]}`}>{ESTADO_V3D[c.estado][0]}</span>
+          {c.parado && <span className="text-xs text-amber-800">{PARADO_V3D}</span>}
+          <span className="text-xs text-slate-500">Pedido em {quandoFoi(c.criado)}</span>
+        </button>)}</section>;
+    })}
+    {aberto && <CardVideo3d key={aberto} id={aberto} limiteCorrecoes={l.correcoes} onClose={fechar} />}
   </div>;
 }
 
