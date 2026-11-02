@@ -2,7 +2,7 @@ import { Router } from "express";
 import { comUsuarioCentral, fonteCentral } from "../services/centralSupabaseFonte";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { requireAdmin } from "../middlewares/requireAdmin";
-import { aprender, alertas, aprovarCard, estoqueAprovado, candidatosPago, cardDetalhe, vouGravar, idCardValido, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, estadoCorrecoes, editarLegenda, resolverPedido, resumoIA, sugestaoDoDia, pedirRefazerArte, enviarCapa, instagramHoje, planoDoCard, publicadorReal, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde, storiesDoDia, historicoCard, bancoFotos, filaAprovacao, caixinhaDoDia, salvarCaixinha, classificarProblema, thumbDoCard, pedirSugestao, ultimaSugestao, carregarConfig, salvarConfig, filaCaixinhas, moverCaixinha, pedirGerarCaixinhas, descartarPost, aprovarCapa, corrigirCapa, enquadrarCapa, ultimaReorganizacao, pedirReorganizacao, aplicarReorganizacao, ultimaPauta, pedirPauta, listaDescartes } from "../services/centralMarketingService";
+import { aprender, alertas, aprovarCard, estoqueAprovado, candidatosPago, cardDetalhe, vouGravar, idCardValido, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, estadoCorrecoes, editarLegenda, jaGravei, desfazerGravei, painelVideos3d, pedirVideo3d, detalheVideo3d, aprovarPautaV3d, corrigirV3d, aprovarVideoV3d, tentarDeNovoV3d, resolverPedido, resumoIA, sugestaoDoDia, pedirRefazerArte, enviarCapa, instagramHoje, planoDoCard, publicadorReal, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde, storiesDoDia, historicoCard, bancoFotos, filaAprovacao, caixinhaDoDia, salvarCaixinha, classificarProblema, thumbDoCard, pedirSugestao, ultimaSugestao, carregarConfig, salvarConfig, filaCaixinhas, moverCaixinha, pedirGerarCaixinhas, descartarPost, aprovarCapa, corrigirCapa, enquadrarCapa, ultimaReorganizacao, pedirReorganizacao, aplicarReorganizacao, ultimaPauta, pedirPauta, listaDescartes } from "../services/centralMarketingService";
 
 const router = Router();
 router.use(authenticateUser);
@@ -21,8 +21,17 @@ const acao = (fn: (req: any) => Promise<unknown>, erro: string) => async (req: a
 router.get("/config", acao(() => carregarConfig(undefined, true), "Não foi possível ler as configurações."));
 router.post("/config", acao((r) => salvarConfig(r.body), "Não foi possível salvar."));
 router.get("/caixinhas/fila", acao(() => filaCaixinhas(), "Não foi possível ler a fila de caixinhas."));
-router.post("/caixinhas/gerar", acao(async (r) => { await pedirGerarCaixinhas(r.body?.tema, r.body?.quantidade, quemE(r), undefined, undefined, { texto: r.body?.texto, destino: r.body?.destino }); }, "Não foi possível pedir."));
+router.post("/caixinhas/gerar", acao(async (r) => { await pedirGerarCaixinhas(r.body?.tema, r.body?.quantidade, quemE(r), undefined, undefined, { texto: r.body?.texto, destino: r.body?.destino, modo: r.body?.modo }); }, "Não foi possível pedir."));
 router.post("/caixinhas/:id/mover", acao(async (r) => { await moverCaixinha(r.params.id, String(r.body?.dia || "")); }, "Não foi possível mover."));
+router.post("/gravei/:id", acao(async (r) => { await jaGravei(r.params.id); }, "Não foi possível marcar."));
+router.post("/gravei/:id/desfazer", acao(async (r) => { await desfazerGravei(r.params.id); }, "Não foi possível desfazer."));
+router.get("/videos3d", acao(() => painelVideos3d(), "Não foi possível ler os vídeos."));
+router.post("/videos3d", acao((r) => pedirVideo3d(r.body?.texto, quemE(r)), "Não foi possível pedir o vídeo."));
+router.get("/videos3d/:id", acao((r) => detalheVideo3d(r.params.id), "Não foi possível abrir o vídeo."));
+router.post("/videos3d/:id/aprovar-pauta", acao(async (r) => { await aprovarPautaV3d(r.params.id, r.body?.hash, quemE(r)); }, "Não foi possível aprovar a pauta."));
+router.post("/videos3d/:id/corrigir", acao(async (r) => { await corrigirV3d(r.params.id, r.body?.texto, quemE(r)); }, "Não foi possível pedir a correção."));
+router.post("/videos3d/:id/aprovar-video", acao(async (r) => { await aprovarVideoV3d(r.params.id, quemE(r)); }, "Não foi possível aprovar o vídeo."));
+router.post("/videos3d/:id/tentar", acao((r) => tentarDeNovoV3d(r.params.id, quemE(r)), "Não foi possível tentar de novo."));
 router.post("/descartar/:id", acao(async (r) => { await descartarPost(r.params.id, r.body?.motivo, quemE(r)); }, "Não foi possível descartar."));
 router.post("/capa/:id/aprovar", acao(async (r) => { await aprovarCapa(r.params.id); }, "Não foi possível aprovar a capa."));
 router.post("/capa/:id/corrigir", acao(async (r) => { await corrigirCapa(r.params.id, String(r.body?.texto || ""), quemE(r)); }, "Não foi possível pedir a correção."));
