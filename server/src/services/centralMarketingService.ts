@@ -160,6 +160,15 @@ export async function aprovarCard(id: string, fetcher = clickup, opcoes: { paraH
   if (arte) throw new Error(`Não dá para aprovar: ${arte} Use "Refazer arte" ou corrija o card.`);
   // Caixinha entra no próximo dia incompleto (fila sem data, Kaue 01/11); a de dia vencido volta a entrar. O resto sai no horário marcado.
   if (ehCaixinha(cAprov) && (cAprov.state === "revisao" || caixinhaVencida(cAprov, localDay(Date.now())))) {
+    // Corrigida (Corrigir agora): continua no dia dela. Só o dia encerrado ou vencido segue a regra geral.
+    const hojeCx = localDay(Date.now());
+    const diaFixo = !opcoes.paraHoje && cAprov.state === "revisao" && cAprov.tags.includes("caixinha-corrigida") && cAprov.day && cAprov.day >= hojeCx
+      ? (cAprov.day === hojeCx ? await diaDeHojeCaixinha(fetcher).catch(() => null) : cAprov.day) : null;
+    if (diaFixo) {
+      await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ status: "aprovado" }) });
+      cache.clear(); cacheFila = null;
+      return;
+    }
     // Gerada ou movida para hoje fica em hoje; se a caixinha do dia já encerrou, segue para o próximo dia.
     const ficaHoje = cAprov.state === "revisao" && cAprov.day === localDay(Date.now()) && cAprov.tags.includes("caixinha-movida");
     const dia = opcoes.paraHoje ? await diaDeHojeCaixinha(fetcher) : ficaHoje ? await diaDeHojeCaixinha(fetcher).catch(() => proximoDiaCaixinha(fetcher)) : await proximoDiaCaixinha(fetcher);
@@ -334,7 +343,7 @@ export type CardDetalhe = Card & { capa?: string | null; capaAprovada?: boolean;
 
 // Legenda = exatamente o que o publicador do Mac (publicador_kaue.py: legenda_de / FIM_LEGENDA / INTERNO) manda ao Instagram.
 // Fontes, instruções e notas para o Kaue ficam fora e nunca contam para o limite de 2.200 caracteres.
-export const FIM_LEGENDA = String.raw`\n\s*(?:#{1,6}\s|\*\*|fontes?\b|produzido pela|---|obs\.?:|verificador)`;
+export const FIM_LEGENDA = String.raw`\n\s*(?:#{1,6}\s|\*\*|fontes?\b|produzido pela|---|obs\.?:|verificador|notas para o kaue|material do direct)`;
 export const INTERNO = /(^|\n)\s*#{1,6}\s|\*\*|\bfontes?\s*:|verificador|acervo \d|\bAH-\d|\bPROV-\d|§|atualizado em \d|anexos s[ãa]o|material do direct|confirmar com|kaue,? responda/i;
 const RE_LEGENDA = new RegExp(String.raw`legenda pronta\s*:?\s*\n([\s\S]*?)(?:` + FIM_LEGENDA + "|$)", "i");
 export function legendaDe(desc: string): string {
@@ -766,7 +775,13 @@ export async function ultimaRodada(fetcher = clickup): Promise<Rodada | null> {
   const ts = (r?.tasks || []).filter((t: any) => /^\[Rodada\] /.test(t.name)).map(toRodada).sort((a: Rodada, b: Rodada) => b.criado - a.criado);
   return ts[0] || null;
 }
-export async function pedirRodada(quem: string, fetcher = clickup, now = Date.now()) {
+export async function pedirRodada(quem: string, fetcher = clickup, now = Date.now(), cards?: unknown) {
+  if (cards !== undefined) {
+    // Um por vez nesta instância: dois cliques ao mesmo tempo não criam dois pedidos do mesmo card (o Mac também confere).
+    const r = filaDirecionada.then(() => pedirDirecionada(quem, cards, fetcher, now));
+    filaDirecionada = r.catch(() => null);
+    return r;
+  }
   const ult = await ultimaRodada(fetcher);
   if (ult && (ult.estado === "pedido" || ult.estado === "andamento") && now - ult.criado < 30 * 60_000) return { rodada: ult, nova: false };
   if (ult && now - ult.criado < 10 * 60_000) throw new Error("Já houve uma rodada há menos de 10 minutos. Tente daqui a pouco.");
@@ -774,6 +789,121 @@ export async function pedirRodada(quem: string, fetcher = clickup, now = Date.no
   const nome = `[Rodada] ${d.slice(8, 10)}/${d.slice(5, 7)} ${d.slice(11, 16)}`;
   const t = await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: nome, description: `Pedida pela Central de Marketing (${quem}).`, tags: ["rodada", "rodada-pedido"] }) });
   return { rodada: toRodada({ name: nome, ...t, tags: [{ name: "rodada" }, { name: "rodada-pedido" }], date_created: t?.date_created || now }), nova: true };
+}
+
+// ---- Corrigir agora: corrige só os cards pedidos, sem a varredura da revisão geral ----
+// Mesmo evento da rodada. O nome não bate com o padrão "[Rodada] DD/MM HH:MM" e não leva a etiqueta "rodada": a revisão geral nem enxerga.
+export const TAG_DIRECIONADA = "rodada-direcionada";
+export const MAX_CARDS_DIRECIONADA = 10;
+const JANELA_ESTADO_MS = 24 * 3600_000;
+let filaDirecionada: Promise<unknown> = Promise.resolve();
+export type EstadoCorrecao = { estado: "fila" | "corrigindo" | "corrigido" | "erro"; mensagem: string; criado: number };
+function toDirecionada(t: any, now: number) {
+  const tags = (t.tags || []).map((g: any) => String(g.name).toLowerCase());
+  let j: any = {};
+  try { j = JSON.parse(String(t.description || "{}")); } catch { /* vazio */ }
+  const { estado, parado } = estadoPedidoMac(tags, "rodada", Number(t.date_created || 0), now);
+  return { id: String(t.id), t, estado, parado, criado: Number(t.date_created || 0), cards: (Array.isArray(j.cards) ? j.cards : []).filter(idCardValido) as string[],
+    resultados: (j.resultados && typeof j.resultados === "object" ? j.resultados : {}) as Record<string, string>, mensagem: String(j.mensagem || "") };
+}
+async function eventosDirecionados(fetcher: typeof clickup, now: number) {
+  const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=${TAG_DIRECIONADA}&include_closed=true`);
+  return (r?.tasks || []).filter((t: any) => /^\[Rodada\] Corrigir agora /.test(t.name)).map((t: any) => toDirecionada(t, now))
+    .filter((e: any) => now - e.criado < JANELA_ESTADO_MS).sort((a: any, b: any) => a.criado - b.criado);
+}
+// Estado por card para a tela: o pedido mais novo do card é o que vale.
+export async function estadoCorrecoes(fetcher = clickup, now = Date.now()): Promise<Record<string, EstadoCorrecao>> {
+  const out: Record<string, EstadoCorrecao> = {};
+  for (const e of await eventosDirecionados(fetcher, now)) {
+    for (const id of e.cards) {
+      const r = e.resultados[id];
+      out[id] = e.parado ? { estado: "erro", mensagem: "O Mac não respondeu em 30 minutos.", criado: e.criado }
+        : e.estado === "pedido" ? { estado: "fila", mensagem: "", criado: e.criado }
+        : e.estado === "andamento" ? { estado: "corrigindo", mensagem: "", criado: e.criado }
+        : e.estado === "pronta" && r === "corrigido" ? { estado: "corrigido", mensagem: "", criado: e.criado }
+        : { estado: "erro", mensagem: e.mensagem || (r === "sem_pedido" ? "O card não tinha pedido em aberto." : "A correção não fechou este card."), criado: e.criado };
+    }
+  }
+  return out;
+}
+async function pedirDirecionada(quem: string, cards: unknown, fetcher: typeof clickup, now: number) {
+  if (!Array.isArray(cards) || !cards.length) throw new Error("Nenhum card selecionado.");
+  const ids = [...new Set(cards)];
+  if (ids.length > MAX_CARDS_DIRECIONADA) throw new Error(`Selecione no máximo ${MAX_CARDS_DIRECIONADA} cards por vez.`);
+  if (!ids.every(idCardValido)) throw new Error("Card inválido.");
+  const eventos = await eventosDirecionados(fetcher, now);
+  const abertos = eventos.filter((e: any) => !e.parado && (e.estado === "pedido" || e.estado === "andamento"));
+  const emCurso = new Set(abertos.flatMap((e: any) => e.cards as string[]));
+  const aceitos: string[] = [], jaNaFila: string[] = [], recusados: Array<{ id: string; motivo: string }> = [];
+  for (const id of ids as string[]) {
+    if (emCurso.has(id)) { jaNaFila.push(id); continue; }
+    const t = await fetcher(`/task/${id}?include_markdown_description=true`);
+    if (String(t?.list?.id) !== CENTRAL_LIST_ID) throw new Error("Esse card não é da lista do @kaue.fontana.");
+    const c = toCard(t);
+    const capa = c.tags.includes("capa-correcao");
+    const { pendente } = historicoDe((await fetcher(`/task/${id}/comment`))?.comments || []);
+    if (c.state === "fechado") recusados.push({ id, motivo: "O card está fechado." });
+    else if (!pendente && !capa) recusados.push({ id, motivo: "O card não tem pedido de correção em aberto." });
+    else aceitos.push(id);
+  }
+  if (!aceitos.length && !jaNaFila.length) throw new Error(recusados[0]?.motivo || "Nenhum card com pedido em aberto.");
+  if (!aceitos.length) return { rodada: null, nova: false, cards: aceitos, jaNaFila, recusados };
+  // Tentar de novo: tira da fila do Mac o pedido parado que tinha o card, senão os dois rodariam quando o Mac voltasse.
+  for (const e of eventos.filter((x: any) => x.parado && x.cards.some((i: string) => aceitos.includes(i)))) await soltarPedidoParado(e.t, "rodada", fetcher);
+  const d = new Date(now + TZ_OFFSET).toISOString();
+  const nome = `[Rodada] Corrigir agora ${d.slice(8, 10)}/${d.slice(5, 7)} ${d.slice(11, 16)}`;
+  const t = await fetcher(`/list/${SISTEMA_LIST_ID}/task`, { method: "POST", body: JSON.stringify({ name: nome, description: JSON.stringify({ cards: aceitos, quem }), tags: [TAG_DIRECIONADA, "rodada-pedido"] }) });
+  return { rodada: { id: t?.id, nome }, nova: true, cards: aceitos, jaNaFila, recusados };
+}
+
+// ---- Editar a legenda à mão (sem IA): mesmas regras do comando "legenda" do Mac e do publicador ----
+export const SEGREDO = /pk_\d+_[A-Z0-9]{20,}|sk-[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]{20,}\.|BEGIN [A-Z ]*PRIVATE KEY|sb_secret_[A-Za-z0-9_-]{6,}|sbp_[A-Za-z0-9]{16,}|EAA[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|[A-Z_]{4,}(TOKEN|KEY|SECRET)\s*=/i;
+export const LIMITE_LEGENDA = 2200;
+const normLegenda = (s: unknown) => String(s ?? "").replace(/\r\n?/g, "\n").trim();
+// Troca só o bloco que o publicador lê: o que vem antes e depois (Notas, Fontes) fica byte a byte.
+export function trocarBlocoLegenda(desc: string, legenda: string): string {
+  const m = desc.match(RE_LEGENDA);
+  if (!m || m.index === undefined) throw new Error("O card não tem o bloco \"Legenda pronta\": não dá para editar por aqui.");
+  const ini = m.index + /^legenda pronta\s*:?\s*\n/i.exec(m[0])![0].length;
+  const nova = desc.slice(0, ini) + legenda + desc.slice(ini + m[1].length);
+  if (legendaDe(nova) !== legenda) throw new Error("O Instagram receberia a legenda cortada: uma linha começa com palavra de fim de legenda (Fontes, Obs., Verificador…). Reescreva essa linha.");
+  return nova;
+}
+export function validarLegendaManual(texto: unknown): string {
+  const legenda = normLegenda(texto);
+  if (!legenda) throw new Error("A legenda está vazia.");
+  if (legenda.length > LIMITE_LEGENDA) throw new Error(`A legenda tem ${legenda.length} caracteres. O limite do Instagram é ${LIMITE_LEGENDA}.`);
+  if (SEGREDO.test(legenda)) throw new Error("A legenda parece ter uma chave ou senha. Tire antes de salvar.");
+  if (INTERNO.test(legenda)) throw new Error("A legenda tem texto interno (título, negrito, fontes, avisos). Deixe só o que vai ao ar.");
+  return legenda;
+}
+const momentoSP = (now: number) => { const d = new Date(now + TZ_OFFSET).toISOString(); return `${d.slice(8, 10)}/${d.slice(5, 7)} ${d.slice(11, 16)}`; };
+// O status não muda (decisão do Kaue: quem edita é ele). "Sistema:" não conta como resposta: o pedido em aberto continua em aberto.
+export async function editarLegenda(id: string, texto: unknown, base: unknown, quem: string, fetcher = clickup, now = Date.now()) {
+  if (!idCardValido(id)) throw new Error("Card inválido.");
+  const legenda = validarLegendaManual(texto);
+  const t = await fetcher(`/task/${id}?include_markdown_description=true`);
+  if (String(t?.list?.id) !== CENTRAL_LIST_ID) throw new Error("Esse card não é da lista do @kaue.fontana.");
+  const c = toCard(t);
+  if (ehCaixinha(c)) throw new Error("Caixinha não tem legenda: peça a correção da pergunta ou da resposta.");
+  if (c.state === "postado" || c.state === "fechado" || t.ig_media_id || c.tags.includes("publicando") || c.tags.includes("publicado-api")) throw new Error("Esse post já saiu ou está sendo publicado: a legenda não muda mais.");
+  const desc = String(t.markdown_description || t.description || "");
+  // O texto que a pessoa abriu tem de ser o atual: editar sobre uma versão velha apagaria a edição mais nova.
+  if (normLegenda(base) !== legendaDe(desc)) throw Object.assign(new Error("A legenda mudou enquanto você editava. Recarregue e tente de novo."), { status: 409 });
+  const nova = trocarBlocoLegenda(desc, legenda);
+  if (nova === desc) return { mudou: false, legenda };
+  await fetcher(`/task/${id}`, { method: "PUT", body: JSON.stringify({ markdown_description: nova, versao_esperada: t.versao }) });
+  await fetcher(`/task/${id}/comment`, { method: "POST", body: JSON.stringify({ comment_text: `Sistema: legenda editada à mão por ${quem} em ${momentoSP(now)}.`, notify_all: false }) });
+  cache.clear(); cacheFila = null; thumbCache.delete(id);
+  return { mudou: true, legenda };
+}
+// Só quando a pessoa clica: fecha o pedido em aberto, sem IA.
+export async function resolverPedido(id: string, quem: string, fetcher = clickup, now = Date.now()) {
+  await cardDetalhe(id, fetcher);
+  const { pendente } = historicoDe((await fetcher(`/task/${id}/comment`))?.comments || []);
+  if (!pendente) throw new Error("Esse card não tem pedido em aberto.");
+  await fetcher(`/task/${id}/comment`, { method: "POST", body: JSON.stringify({ comment_text: `Ajuste aplicado à mão por ${quem} em ${momentoSP(now)}.`, notify_all: false }) });
+  cache.clear(); cacheFila = null;
 }
 
 // ---- Aba Hoje em 10 segundos: semáforo das metas, próximo post, semana e indicadores de 4 semanas ----
