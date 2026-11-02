@@ -2,7 +2,7 @@ import { Router } from "express";
 import { comUsuarioCentral, fonteCentral } from "../services/centralSupabaseFonte";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { requireAdmin } from "../middlewares/requireAdmin";
-import { aprender, alertas, aprovarCard, estoqueAprovado, candidatosPago, cardDetalhe, vouGravar, idCardValido, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, estadoCorrecoes, editarLegenda, resolverPedido, resumoIA, sugestaoDoDia, pedirRefazerArte, enviarCapa, instagramHoje, planoDoCard, publicadorReal, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde, storiesDoDia, historicoCard, bancoFotos, filaAprovacao, caixinhaDoDia, salvarCaixinha, classificarProblema, thumbDoCard, pedirSugestao, ultimaSugestao, carregarConfig, salvarConfig, filaCaixinhas, moverCaixinha, pedirGerarCaixinhas, descartarPost, aprovarCapa, corrigirCapa, enquadrarCapa, ultimaReorganizacao, pedirReorganizacao, aplicarReorganizacao, ultimaPauta, pedirPauta, listaDescartes } from "../services/centralMarketingService";
+import { aprender, alertas, avisosDatas, aprovarCard, estoqueAprovado, candidatosPago, cardDetalhe, vouGravar, idCardValido, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, estadoCorrecoes, editarLegenda, resolverPedido, resumoIA, sugestaoDoDia, pedirRefazerArte, enviarCapa, instagramHoje, planoDoCard, publicadorReal, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde, storiesDoDia, historicoCard, bancoFotos, filaAprovacao, caixinhaDoDia, salvarCaixinha, classificarProblema, thumbDoCard, pedirSugestao, ultimaSugestao, carregarConfig, salvarConfig, filaCaixinhas, moverCaixinha, pedirGerarCaixinhas, descartarPost, aprovarCapa, corrigirCapa, enquadrarCapa, ultimaReorganizacao, pedirReorganizacao, aplicarReorganizacao, ultimaPauta, pedirPauta, listaDescartes } from "../services/centralMarketingService";
 
 const router = Router();
 router.use(authenticateUser);
@@ -94,6 +94,11 @@ router.get("/aprovar", async (_req, res) => {
 });
 
 // Fila de trabalho da aba Aprovar: classificação + contagem de correções por card, em lote e com cache curto.
+router.get("/avisos-datas", async (_req, res) => {
+  try { res.json({ avisos: await avisosDatas() }); }
+  catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível conferir as datas agora." }); }
+});
+
 router.get("/fila", async (_req, res) => {
   try { res.json(await filaAprovacao()); }
   catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler a fila." }); }
@@ -177,7 +182,7 @@ router.post("/corrigir/:id", async (req, res) => {
 });
 
 router.post("/horario/:id", async (req, res) => {
-  try { await trocarHorario(req.params.id, String(req.body?.dia || ""), Number(req.body?.hora)); res.json({ ok: true }); }
+  try { await trocarHorario(req.params.id, String(req.body?.dia || ""), Number(req.body?.hora), undefined, Number(req.body?.minuto) || 0); res.json({ ok: true }); }
   catch (e: any) { res.status(400).json({ error: e.message || "Não foi possível trocar o horário." }); }
 });
 
