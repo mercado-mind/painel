@@ -797,14 +797,14 @@ export const TAG_DIRECIONADA = "rodada-direcionada";
 export const MAX_CARDS_DIRECIONADA = 10;
 const JANELA_ESTADO_MS = 24 * 3600_000;
 let filaDirecionada: Promise<unknown> = Promise.resolve();
-export type EstadoCorrecao = { estado: "fila" | "corrigindo" | "corrigido" | "erro"; mensagem: string; criado: number };
+export type EstadoCorrecao = { estado: "fila" | "corrigindo" | "corrigido" | "erro"; mensagem: string; criado: number; etapa?: string; posicao?: number };
 function toDirecionada(t: any, now: number) {
   const tags = (t.tags || []).map((g: any) => String(g.name).toLowerCase());
   let j: any = {};
   try { j = JSON.parse(String(t.description || "{}")); } catch { /* vazio */ }
   const { estado, parado } = estadoPedidoMac(tags, "rodada", Number(t.date_created || 0), now);
   return { id: String(t.id), t, estado, parado, criado: Number(t.date_created || 0), cards: (Array.isArray(j.cards) ? j.cards : []).filter(idCardValido) as string[],
-    resultados: (j.resultados && typeof j.resultados === "object" ? j.resultados : {}) as Record<string, string>, mensagem: String(j.mensagem || "") };
+    resultados: (j.resultados && typeof j.resultados === "object" ? j.resultados : {}) as Record<string, string>, mensagens: (j.mensagens && typeof j.mensagens === "object" ? j.mensagens : {}) as Record<string, string>, mensagem: String(j.mensagem || ""), etapa: String(j.etapa || "").slice(0, 40) };
 }
 async function eventosDirecionados(fetcher: typeof clickup, now: number) {
   const r = await fetcher(`/list/${SISTEMA_LIST_ID}/task?tags[]=${TAG_DIRECIONADA}&include_closed=true`);
@@ -814,14 +814,17 @@ async function eventosDirecionados(fetcher: typeof clickup, now: number) {
 // Estado por card para a tela: o pedido mais novo do card é o que vale.
 export async function estadoCorrecoes(fetcher = clickup, now = Date.now()): Promise<Record<string, EstadoCorrecao>> {
   const out: Record<string, EstadoCorrecao> = {};
-  for (const e of await eventosDirecionados(fetcher, now)) {
+  const eventos = await eventosDirecionados(fetcher, now);
+  // Posição na fila: quantos pedidos vão antes, contando o que está sendo corrigido agora.
+  const vivos = eventos.filter((e: any) => !e.parado && (e.estado === "pedido" || e.estado === "andamento")).sort((a: any, b: any) => Number(b.estado === "andamento") - Number(a.estado === "andamento") || a.criado - b.criado);
+  for (const e of eventos) {
     for (const id of e.cards) {
       const r = e.resultados[id];
       out[id] = e.parado ? { estado: "erro", mensagem: "O Mac não respondeu em 30 minutos.", criado: e.criado }
-        : e.estado === "pedido" ? { estado: "fila", mensagem: "", criado: e.criado }
-        : e.estado === "andamento" ? { estado: "corrigindo", mensagem: "", criado: e.criado }
+        : e.estado === "pedido" ? { estado: "fila", mensagem: "", criado: e.criado, posicao: vivos.indexOf(e) + 1 }
+        : e.estado === "andamento" ? { estado: "corrigindo", mensagem: "", criado: e.criado, etapa: e.etapa }
         : e.estado === "pronta" && r === "corrigido" ? { estado: "corrigido", mensagem: "", criado: e.criado }
-        : { estado: "erro", mensagem: e.mensagem || (r === "sem_pedido" ? "O card não tinha pedido em aberto." : "A correção não fechou este card."), criado: e.criado };
+        : { estado: "erro", mensagem: e.mensagens[id] || e.mensagem || (r === "sem_pedido" ? "O card não tinha pedido em aberto." : "A correção não fechou este card."), criado: e.criado };
     }
   }
   return out;

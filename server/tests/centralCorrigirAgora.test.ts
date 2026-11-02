@@ -107,6 +107,19 @@ test("corrigir agora: estado por card, o pedido mais novo vale e parado há mais
   assert.equal(s.hhh888, undefined, "pedido de mais de 24 h sai da tela");
 });
 
+test("corrigir agora: a tela recebe a posição na fila, a etapa e o que faltou", async () => {
+  const b = banco({}, {}, [
+    ev("e1", ["aaa111"], ["rodada-andamento"], NOW - 90_000, { etapa: "gerando as imagens" }),
+    ev("e2", ["bbb222"], ["rodada-pedido"], NOW - 60_000), ev("e3", ["ccc333"], ["rodada-pedido"], NOW - 30_000),
+    ev("e4", ["ddd444"], ["rodada-pronta"], NOW - 60_000, { resultados: { ddd444: "erro" }, mensagens: { ddd444: "falta a foto do slide 3" } }),
+  ]);
+  const s = await estadoCorrecoes(b.f, NOW);
+  assert.equal(s.aaa111.etapa, "gerando as imagens");
+  assert.equal(s.bbb222.posicao, 2);
+  assert.equal(s.ccc333.posicao, 3);
+  assert.equal(s.ddd444.mensagem, "falta a foto do slide 3");
+});
+
 test("corrigir agora: tentar de novo tira o pedido parado da fila do Mac", async () => {
   const velho = ev("e1", ["abc123"], ["rodada-pedido"], NOW - 31 * 60_000);
   const b = banco({ abc123: card("abc123") }, comPedido("abc123"), [velho]);

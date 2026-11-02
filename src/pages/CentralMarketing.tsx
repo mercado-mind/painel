@@ -286,12 +286,19 @@ function useHistorico(id: string) {
   return useQuery<Historico>({ queryKey: ["central-marketing", "historico", id], queryFn: () => apiRequest(`/api/central-marketing/card/${id}/historico`, { noCache: true }) as Promise<Historico>, retry: tentarSeOcupado, retryDelay: esperaOcupado });
 }
 // ---- Corrigir agora: só este post, sem a revisão geral ----
-type EstadoCorrecao = { estado: "fila" | "corrigindo" | "corrigido" | "erro"; mensagem: string; criado: number };
+type EstadoCorrecao = { estado: "fila" | "corrigindo" | "corrigido" | "erro"; mensagem: string; criado: number; etapa?: string; posicao?: number };
+// Tempo desde o clique, para ele ver que está andando.
+function Decorrido({ desde }: { desde: number }) {
+  const [agora, setAgora] = useState(Date.now());
+  useEffect(() => { const i = setInterval(() => setAgora(Date.now()), 1000); return () => clearInterval(i); }, []);
+  const s = Math.max(0, Math.round((agora - desde) / 1000));
+  return <span className="tabular-nums">{Math.floor(s / 60)}:{String(s % 60).padStart(2, "0")}</span>;
+}
 const ativoCorrecao = (e?: EstadoCorrecao) => e?.estado === "fila" || e?.estado === "corrigindo";
 function useCorrecoes() {
   const qc = useQueryClient();
   const q = useQuery<{ cards: Record<string, EstadoCorrecao> }>({ queryKey: ["central-marketing", "corrigir-agora"], queryFn: () => apiRequest("/api/central-marketing/corrigir-agora", { noCache: true }) as Promise<{ cards: Record<string, EstadoCorrecao> }>, retry: tentarSeOcupado, retryDelay: esperaOcupado,
-    refetchInterval: (qq) => (Object.values((qq.state.data as any)?.cards || {}).some((e: any) => ativoCorrecao(e)) ? 15_000 : 60_000) });
+    refetchInterval: (qq) => (Object.values((qq.state.data as any)?.cards || {}).some((e: any) => ativoCorrecao(e)) ? 6_000 : 60_000) });
   const emCurso = Object.values(q.data?.cards || {}).filter(ativoCorrecao).length;
   const antes = useRef(emCurso);
   // Terminou uma correção: fila, card e histórico mudaram.
@@ -320,7 +327,7 @@ function CorrigirAgora({ id, pedidoEm, largo }: { id: string; pedidoEm?: number 
   const e = bruto && (ativoCorrecao(bruto) || !pedidoEm || bruto.criado >= pedidoEm) ? bruto : undefined;
   const base = `h-auto min-h-9 max-w-full min-w-0 whitespace-normal px-3 py-1.5 text-center leading-tight ${largo ? "w-full" : ""}`;
   const clique = (ev: React.MouseEvent) => { ev.stopPropagation(); if (clicou.current || pedir.isPending) return; clicou.current = true; pedir.mutate([id]); };
-  if (ativoCorrecao(e) || pedir.isPending) return <span role="status" className={`inline-flex items-center justify-center gap-1.5 rounded-md bg-blue-50 text-sm font-semibold text-blue-800 ${base}`}><Loader2 className="h-4 w-4 shrink-0 animate-spin" />{e?.estado === "corrigindo" ? "Corrigindo…" : "Na fila…"}</span>;
+  if (ativoCorrecao(e) || pedir.isPending) return <span role="status" className={`inline-flex items-center justify-center gap-1.5 rounded-md bg-blue-50 text-sm font-semibold text-blue-800 ${base}`}><Loader2 className="h-4 w-4 shrink-0 animate-spin" /><span>{e?.estado === "corrigindo" ? `Corrigindo${e.etapa ? `: ${e.etapa}` : "…"}` : e?.posicao && e.posicao > 1 ? `Na fila (${e.posicao}º)` : "Na fila…"}</span>{e && <span className="font-normal opacity-80">· <Decorrido desde={e.criado} /></span>}</span>;
   if (e?.estado === "corrigido") return <span role="status" className={`inline-flex items-center justify-center rounded-md bg-emerald-50 text-sm font-semibold text-emerald-800 ${base}`}>Corrigido ✓</span>;
   if (e?.estado === "erro") return <div className={`flex min-w-0 flex-col gap-1 ${largo ? "w-full" : ""}`}><span role="alert" className="rounded-md bg-red-50 px-2 py-1 text-xs font-semibold text-red-700 [overflow-wrap:anywhere]">Deu erro: {e.mensagem}</span>
     <Button size="sm" variant="outline" className={base} onClick={clique}>Tentar de novo</Button></div>;
