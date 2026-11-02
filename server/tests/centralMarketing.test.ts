@@ -1,6 +1,7 @@
+import { METAS } from "../src/services/centralMarketingService";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { idCardValido, toCard, cardDetalhe, storiesDoDia, lerConfigCoringa, configCoringa, salvarConfigCoringa, etapaVideo, pedirRodada, proximoHorario, planejarPublicacao, trocasPendentes, alertas, aprovarCard, candidatosPago, dayStart, detalhar, mediana, porFormato, selo, trocarHorario, validar, estadoDe, formatoDe, listCards, toCard, tipoStory, storiesDoDia } from "../src/services/centralMarketingService";
+import { idCardValido, toCard, cardDetalhe, storiesDoDia, pedirRodada, proximoHorario, planejarPublicacao, alertas, aprovarCard, candidatosPago, dayStart, detalhar, mediana, porFormato, selo, trocarHorario, validar, estadoDe, formatoDe, listCards, toCard, tipoStory, storiesDoDia } from "../src/services/centralMarketingService";
 
 const task = (over: any = {}) => ({ id: "86abc123", name: "@kaue.fontana — 31/10 — Carrossel — Flex: quando vale ativar (16h)", status: { status: "revisão" }, tags: [], due_date: String(dayStart("2026-10-31") + 16 * 3600_000), url: "https://app.clickup.com/t/86abc123", attachments: [], ...over });
 
@@ -16,6 +17,13 @@ test("central: lê formato, estado, título e horário do card", () => {
   assert.equal(formatoDe("Opinião tweet"), "estatico");
   assert.equal(estadoDe("aprovado", ["programado"]), "programado");
   assert.equal(estadoDe("postado", []), "postado");
+});
+
+test("central: aprovado no horário futuro não gera aviso", () => {
+  const now = dayStart("2026-10-31") + 16.5 * 3600_000;
+  const cards = [toCard(task({ status: { status: "aprovado" }, due_date: String(dayStart("2026-10-31") + 17 * 3600_000) }))];
+  const a = alertas(cards, { feed: 3, reels: 1, stories: 10, limite: { usado: 1, total: 50 }, erro: null }, now);
+  assert.ok(!a.some((x) => x.texto.includes(cards[0].title)));
 });
 
 test("central: alertas de aprovação pendente, atraso e stories", () => {
@@ -79,17 +87,7 @@ test("central: validador, detalhe do card e troca de horário", async () => {
   assert.equal(selo(6, 10), "parar");
 });
 
-test("central: etapas de vídeo, coringa e plano do publicador", () => {
-  const reel = (over: any) => toCard(task({ name: "@kaue.fontana — 31/10 — Reel — Bastidor (14h)", ...over }));
-  assert.equal(etapaVideo(reel({ tags: [{ name: "gravado" }] })), "editor");
-  assert.equal(etapaVideo(reel({ tags: [{ name: "pronto-kaue" }] })), "pronto");
-  assert.equal(etapaVideo(reel({ status: { status: "aprovado" }, tags: [{ name: "programado" }] })), "aprovado");
-  const now = dayStart("2026-10-31") + 15.6 * 3600_000;
-  const alvo = toCard(task());
-  const coringa = toCard(task({ id: "86cor001", name: "@kaue.fontana — 01/01 — Carrossel — Coringa perene (10h)", status: { status: "aprovado" }, tags: [{ name: "coringa" }] }));
-  const t = trocasPendentes([alvo], [coringa], now);
-  assert.equal(t.length, 1);
-  assert.equal(t[0].coringa?.id, "86cor001");
+test("central: plano do publicador", () => {
   const d = detalhar(task({ status: { status: "aprovado" }, markdown_description: "Legenda pronta\n\nUma legenda com mais de quarenta caracteres, pronta para sair?\n\nFontes: x" }));
   const p = planejarPublicacao(d, [{ url: "a.png", extension: "png" }, { url: "b.jpg", extension: "jpg" }]);
   assert.equal(p.tipo, "CAROUSEL");
@@ -118,7 +116,8 @@ test("central: rodada não duplica pedido em curso e respeita 10 min", async () 
   assert.equal(r2.rodada.nome, "[Rodada] 31/10 12:00");
 });
 
-test("central hoje: semáforo por meta, caixinha só nos dias certos e próximo post", async () => {
+test("central hoje: semáforo por meta, caixinha nos dias que têm caixinha e próximo post", async () => {
+  Object.assign(METAS, { reels: 2, caixinhas: 1 }); // valores deste cenário
   const { sinalMeta, semaforoHoje, proximoPost, temCaixinha } = await import("../src/services/centralMarketingService");
   const h = (hora: number) => dayStart("2026-10-31") + hora * 3600_000;
   assert.equal(sinalMeta(4, 4, h(10)), "verde");
@@ -126,9 +125,9 @@ test("central hoje: semáforo por meta, caixinha só nos dias certos e próximo 
   assert.equal(sinalMeta(1, 4, h(9)), "cinza");
   assert.equal(sinalMeta(3, 4, h(22.5)), "vermelho");
   assert.equal(sinalMeta(null, 4, h(12)), "cinza");
-  assert.equal(temCaixinha("2026-10-31"), true); // sábado
-  assert.equal(temCaixinha("2026-10-28"), false); // quarta
   const cx = toCard(task({ id: "86cx0001", status: { status: "postado" }, tags: [{ name: "caixinha" }] }));
+  assert.equal(temCaixinha([cx], "2026-10-31"), true);
+  assert.equal(temCaixinha([cx], "2026-10-28"), false); // dia sem caixinha fica de fora
   const s = semaforoHoje({ feed: 4, reels: 0, stories: 2, limite: null, erro: null }, [cx], h(20));
   assert.deepEqual(s.map((x) => [x.chave, x.sinal]), [["feed", "verde"], ["reels", "amarelo"], ["stories", "amarelo"], ["caixinha", "verde"]]);
   assert.equal(semaforoHoje({ feed: 0, reels: 0, stories: 0, limite: null, erro: null }, [], dayStart("2026-10-28") + 12 * 3600_000).length, 3);
@@ -139,6 +138,7 @@ test("central hoje: semáforo por meta, caixinha só nos dias certos e próximo 
 });
 
 test("central hoje: indicadores por semana e stories do resumo (sem inventar)", async () => {
+  Object.assign(METAS, { reels: 2, caixinhas: 1 }); // valores deste cenário
   const { indicadoresDias, indicadoresSemanas, storiesDoResumo, storiesHistorico, diasDesde, segundaDe } = await import("../src/services/centralMarketingService");
   assert.equal(segundaDe("2026-10-31"), "2026-10-26");
   assert.equal(storiesDoResumo("Fato: hoje saíram 2 de 4 no feed, 1 de 2 reels e 7 de 10 stories."), 7);
@@ -158,8 +158,8 @@ test("central hoje: indicadores por semana e stories do resumo (sem inventar)", 
   assert.equal(dias[2].previstos, 1);
   const [sem] = indicadoresSemanas(dias);
   assert.equal(sem.semPost, 5);
-  assert.deepEqual(sem.abaixo, { feed: 6, reels: 6, stories: 0, caixinha: 3 });
-  assert.equal(sem.diasCaixinha, 4);
+  assert.deepEqual(sem.abaixo, { feed: 6, reels: 6, stories: 0, caixinha: 0 });
+  assert.equal(sem.diasCaixinha, 1);
   assert.equal(indicadoresSemanas(indicadoresDias(["2026-10-30"], [], [], {}))[0].abaixo.stories, null);
 });
 
@@ -301,21 +301,4 @@ test("gravar fica fora de alertas e metas do dia", () => {
   assert.equal(g.gravar, "gravar");
   assert.equal(alertas([g], { feed: 0, reels: 0, stories: 0, limite: null, erro: "x" }, now).filter((a) => a.cardId).length, 0);
   assert.equal(storiesDoDia([g]).previstos, 0); assert.equal(storiesDoDia([g]).caixinhas.total, 0);
-});
-test("Produzir: 3 estados, etiquetas antigas mapeadas e vídeo direto no pronto", () => {
-  const r = (tags: string[], midia_tipos: string[] = [], status = "revisão") => etapaVideo(toCard({ id: "abc123", name: "@k — 02/11 — Reel — x", status: { status }, tags: tags.map((name) => ({ name })), midia_tipos }));
-  assert.equal(r(["pauta"]), "ideia"); assert.equal(r(["roteiro"]), "ideia"); assert.equal(r([]), "ideia");
-  assert.equal(r(["gravado"]), "editor"); assert.equal(r(["edicao"]), "editor"); assert.equal(r(["revisor-interno"]), "editor");
-  assert.equal(r(["pronto-kaue"]), "pronto"); assert.equal(r(["pauta"], ["video"]), "pronto"); assert.equal(r(["reel"], ["video"]), "pronto");
-  assert.equal(r(["editor"], ["video"]), "editor");
-  assert.equal(r([], [], "aprovado"), "aprovado"); assert.equal(r([], [], "stand-by"), "fora");
-});
-test("coringa: padrão desligado com aviso ligado; config salva", async () => {
-  assert.deepEqual(lerConfigCoringa(""), { troca: false, aviso: true, antecedencia_h: 2 });
-  assert.equal(lerConfigCoringa('{"troca":"sim"}').troca, false);
-  const posts: any[] = [];
-  const f: any = async (p: string, i: any = {}) => { if (i.method === "POST") posts.push(JSON.parse(i.body)); return { tasks: [] }; };
-  assert.equal((await configCoringa(f)).troca, false);
-  assert.equal((await salvarConfigCoringa({ troca: true }, f)).troca, true);
-  assert.deepEqual(posts[0].tags, ["coringa-config"]);
 });

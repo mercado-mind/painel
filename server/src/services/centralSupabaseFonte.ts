@@ -62,6 +62,7 @@ const pedacos = <T,>(xs: T[], n = 150) => Array.from({ length: Math.ceil(xs.leng
 export type FonteSupabase = ((path: string, init?: RequestInit) => Promise<any>) & {
   comentariosEmLote: (ids: string[]) => Promise<Map<string, any[]>>;
   thumbsEmLote: (ids: string[]) => Promise<Map<string, { lista: string; thumb: string | null; updated: number }>>;
+  trocarCapa: (id: string, jpeg: Buffer) => Promise<void>;
 };
 
 export function criarFonteSupabase(db: Db, listas: IdsListas, auditor: () => string = usuarioCentralAtual) {
@@ -142,6 +143,23 @@ export function criarFonteSupabase(db: Db, listas: IdsListas, auditor: () => str
     return out;
   }
 
+  // Capa nova: sobe, aponta a linha e só então remove a antiga (nunca fica sem capa nem acumula).
+  async function trocarCapa(id: string, jpeg: Buffer) {
+    const p = await acharPost(id);
+    if (!p) throw new Error("Card não encontrado.");
+    const ms_ = chk(await db.from("central_midias").select("*").eq("post_id", p.id)) || [];
+    const m = ms_.find((x: any) => x.tipo === "imagem" && /capa/i.test(String(x.titulo)));
+    const novo = `${m ? String(m.storage_path).replace(/[^/]*$/, "") : `${p.clickup_id || p.id}/`}capa-reel-${Date.now()}.jpg`;
+    chk(await db.storage.from(BUCKET_CENTRAL).upload(novo, jpeg, { contentType: "image/jpeg", upsert: false }));
+    if (!m) { // primeira capa do card
+      const n = chk(await db.from("central_midias").insert({ post_id: p.id, ordem: ms_.reduce((x: number, y: any) => Math.max(x, y.ordem || 0), 0) + 1, titulo: "capa-reel.jpg", extensao: "jpg", tipo: "imagem", storage_path: novo, tamanho: jpeg.length }).select().single());
+      await auditar("central_midias", n.id, "insert", null, n);
+      return;
+    }
+    const r = chk(await db.from("central_midias").update({ storage_path: novo, titulo: "capa-reel.jpg", extensao: "jpg", tamanho: jpeg.length }).eq("id", m.id).select());
+    await auditar("central_midias", m.id, "update", m, r?.[0] ?? null);
+    await db.storage.from(BUCKET_CENTRAL).remove([m.storage_path]);
+  }
   async function listarPosts(q: URLSearchParams) {
     // Listagem sem include_markdown_description não leva a descrição (a Central só usa nome, status, etiquetas e data aqui).
     const leve = q.get("include_markdown_description") !== "true";
@@ -153,7 +171,7 @@ export function criarFonteSupabase(db: Db, listas: IdsListas, auditor: () => str
     const sts = q.getAll("statuses[]"); if (sts.length) s = s.in("status", sts);
     if (q.get("include_closed") === "false") s = s.neq("status", "fechado");
     const page = Number(q.get("page") || 0), tam = Math.min(1000, Math.max(1, Number(q.get("page_size")) || 100));
-    s = s.order("due_at", { ascending: true }).range(page * tam, page * tam + tam - 1);
+    s = s.order("due_at", { ascending: true }).order("id", { ascending: true }).range(page * tam, page * tam + tam - 1);
     const linhas = chk(await s) || [];
     for (const p of linhas) if (p.clickup_id) uuidDe.set(p.clickup_id, p.id);
     // O formato do card vem da mídia real (vídeo = Reel): a listagem leva os tipos, sem URL assinada.
@@ -204,9 +222,10 @@ export function criarFonteSupabase(db: Db, listas: IdsListas, auditor: () => str
       }
       if (metodo === "POST") {
         const texto = String(body.comment_text || "");
-        const tipo = /^Correção pedida pela Central/i.test(texto) ? "pedido" : /^(Ajuste aplicado|Correção)/i.test(texto) ? "resposta" : "sistema";
+        const tipo = /^Correção pedida pela Central/i.test(texto) ? "pedido" : /^(\s*✅|Ajuste aplicado|Correção|Card anterior)/i.test(texto) ? "resposta" : "sistema";
         const c = chk(await db.from("central_comentarios").insert({ post_id: p.id, autor: quem, tipo, texto }).select().single());
         await auditar("central_comentarios", c.id, "insert", null, c);
+        if (tipo === "resposta") chk(await db.from("central_comentarios").update({ resolvido_em: new Date().toISOString() }).eq("post_id", p.id).eq("tipo", "pedido").is("resolvido_em", null));
         return { id: c.id };
       }
     }
@@ -249,5 +268,5 @@ export function criarFonteSupabase(db: Db, listas: IdsListas, auditor: () => str
 
     throw new Error(`Caminho não suportado na fonte Supabase: ${metodo} ${rota}`);
   };
-  return Object.assign(fetcher, { comentariosEmLote, thumbsEmLote }) as FonteSupabase;
+  return Object.assign(fetcher, { comentariosEmLote, thumbsEmLote, trocarCapa }) as FonteSupabase;
 }
