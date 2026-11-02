@@ -1343,9 +1343,10 @@ function CaixinhasFila({ hoje, modo, setModo }: { hoje: string; modo: ModoGerar;
 
 // ---- Vídeos 3D (PRJ-TI-009): pedido em texto livre, pauta para aprovar, vídeo para conferir. Nada aqui é agendado ou publicado. ----
 type EstadoV3d = "roteiro-pedido" | "roteiro-andamento" | "pauta" | "video-pedido" | "video-andamento" | "video-pronto" | "erro" | "aprovado";
-type ItemV3d = { id: string; titulo: string; pedido: string; estado: EstadoV3d; parado: boolean; criado: number; atualizado: number };
+type AndamentoV3d = { etapa: string; rotulo: string; n: number; total: number; faltaS: number; em: number };
+type ItemV3d = { id: string; titulo: string; pedido: string; estado: EstadoV3d; parado: boolean; criado: number; atualizado: number; video?: string | null; poster?: string | null; andamento?: AndamentoV3d | null };
 type PainelV3d = { cards: ItemV3d[]; aberto: boolean; limites: { roteiros: { usados: number; limite: number }; videos: { usados: number; limite: number }; correcoes: number; texto: number } };
-type DetalheV3d = ItemV3d & { tema: string; roteiro: string; direcao: string; legenda: string; notas: string; fontes: string; temPlano: boolean; hash: string; video: string | null; poster: string | null; correcoes: number; motivoErro: string };
+type DetalheV3d = ItemV3d & { tema: string; roteiro: string; direcao: string; legenda: string; notas: string; fontes: string; temPlano: boolean; hash: string; video: string | null; poster: string | null; andamento: AndamentoV3d | null; revisao: string; correcoes: number; motivoErro: string };
 const MSG_APROVADO_V3D = "Aprovado: aguardando a decisão da licença para agendar";
 const ESTADO_V3D: Record<EstadoV3d, [string, string]> = {
   "roteiro-pedido": ["Na fila para escrever o roteiro", "bg-slate-100 text-slate-700"], "roteiro-andamento": ["Escrevendo o roteiro", "bg-blue-100 text-blue-800"],
@@ -1355,6 +1356,18 @@ const ESTADO_V3D: Record<EstadoV3d, [string, string]> = {
 };
 const GRUPOS_V3D: Array<[string, EstadoV3d[]]> = [["Aguardando você", ["pauta", "video-pronto"]], ["Em andamento", ["roteiro-pedido", "roteiro-andamento", "video-pedido", "video-andamento"]], ["Com erro", ["erro"]], ["Aprovados", ["aprovado"]]];
 const PARADO_V3D = "O Mac não respondeu ainda. O pedido continua na fila e roda quando ele voltar: confira se está ligado e com o VoiceStudio aberto.";
+// Barra de tempo: a previsão vem do Mac (últimos vídeos); o segundo a segundo é só contagem local. Para em 97% até o Mac confirmar a etapa.
+function BarraV3d({ a, estado }: { a?: AndamentoV3d | null; estado: EstadoV3d }) {
+  const [agora, setAgora] = useState(Date.now());
+  useEffect(() => { const t = setInterval(() => setAgora(Date.now()), 1000); return () => clearInterval(t); }, []);
+  if (!a) return <div className="flex flex-col gap-1"><div className="h-2 overflow-hidden rounded-full bg-slate-200"><div className="h-full w-1/4 animate-pulse rounded-full bg-blue-500" /></div><p className="text-xs text-slate-600">{estado === "roteiro-andamento" ? "Começando o roteiro..." : "Começando o vídeo..."}</p></div>;
+  const passou = Math.max(0, (agora - a.em) / 1000), falta = Math.max(0, a.faltaS - passou);
+  const base = (a.n - 1) / a.total, pct = Math.min(97, Math.round((base + (1 - base) * Math.min(1, passou / Math.max(1, a.faltaS))) * 100));
+  const txt = falta < 30 ? "quase lá" : falta < 90 ? "falta cerca de 1 min" : `faltam cerca de ${Math.round(falta / 60)} min`;
+  return <div className="flex flex-col gap-1" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Andamento do vídeo">
+    <div className="h-2 overflow-hidden rounded-full bg-slate-200"><div className="h-full rounded-full bg-blue-600 transition-[width] duration-1000" style={{ width: `${pct}%` }} /></div>
+    <p className="text-xs text-slate-600">{a.total > 1 ? `Etapa ${a.n} de ${a.total}: ` : ""}{a.rotulo} · {txt}</p></div>;
+}
 function SecaoV3d({ titulo, texto }: { titulo: string; texto: string }) {
   return <section className="flex min-w-0 flex-col gap-1 border-t border-slate-100 pt-3 first:border-t-0 first:pt-0"><h3 className="text-sm font-bold text-slate-900">{titulo}</h3>
     <p className="whitespace-pre-line text-sm leading-snug text-slate-700 [overflow-wrap:anywhere]">{texto || "(vazio)"}</p></section>;
@@ -1382,7 +1395,9 @@ function CardVideo3d({ id, limiteCorrecoes, onClose }: { id: string; limiteCorre
         {d.parado && <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-800">{PARADO_V3D}</p>}
         {d.estado === "erro" && <p role="alert" className="rounded-md bg-red-50 p-3 text-sm text-red-700">{d.motivoErro || "O Mac não conseguiu terminar este pedido."}</p>}
         {d.estado === "aprovado" && <p className="rounded-md bg-emerald-50 p-3 text-sm font-semibold text-emerald-800">{MSG_APROVADO_V3D}</p>}
-        {d.video && (noResultado || d.estado === "aprovado") && <div className="rounded-xl bg-slate-50 p-2"><VideoCompacto src={d.video} poster={d.poster || undefined} /></div>}
+        {(d.estado === "roteiro-andamento" || d.estado === "video-andamento") && <BarraV3d a={d.andamento} estado={d.estado} />}
+        {d.video && (noResultado || d.estado === "aprovado") && <video controls playsInline preload="metadata" src={d.video} poster={d.poster || undefined} className="mx-auto aspect-[9/16] max-h-[70vh] w-full max-w-sm rounded-xl bg-black" />}
+        {d.revisao && noResultado && <p className="rounded-md bg-slate-50 p-3 text-sm text-slate-700">Revisor (só olha os quadros, não ouve): {d.revisao}</p>}
         {d.pedido && <SecaoV3d titulo="Seu pedido" texto={d.pedido} />}
         {mostraPlano && <>
           <SecaoV3d titulo="Tema" texto={d.tema} /><SecaoV3d titulo="Roteiro" texto={d.roteiro} /><SecaoV3d titulo="Direção" texto={d.direcao} />
@@ -1414,6 +1429,7 @@ function Videos3dView() {
   const [texto, setTexto] = useState("");
   const q = useQuery<PainelV3d>({ queryKey: ["central-marketing", "videos3d"], queryFn: () => apiRequest("/api/central-marketing/videos3d", { noCache: true }) as Promise<PainelV3d>, retry: tentarSeOcupado, retryDelay: esperaOcupado,
     refetchInterval: (qq) => ((qq.state.data as PainelV3d | undefined)?.aberto ? 20_000 : 120_000) });
+  const excluir = useMutation({ mutationFn: (id: string) => apiRequest(`/api/central-marketing/videos3d/${id}/excluir`, { method: "POST" }), onSuccess: () => { toast.success("Vídeo excluído."); qc.invalidateQueries({ queryKey: ["central-marketing", "videos3d"] }); }, onError: (e: Error) => toast.error(msgErro(e)) });
   const pedir = useMutation({ mutationFn: () => apiRequest("/api/central-marketing/videos3d", { method: "POST", body: JSON.stringify({ texto }) }), onSuccess: () => { toast.success("Pedido enviado. O Mac escreve o roteiro e ele volta aqui para você aprovar."); setTexto(""); qc.invalidateQueries({ queryKey: ["central-marketing", "videos3d"] }); }, onError: (e: Error) => toast.error(msgErro(e)) });
   const aberto = ID_CARD_FRONT.test(params.get("video") || "") ? params.get("video") : null;
   const fechar = () => setParams({}, { replace: true });
@@ -1436,12 +1452,20 @@ function Videos3dView() {
       const doGrupo = cards.filter((c) => estados.includes(c.estado));
       if (!doGrupo.length) return null;
       return <section key={grupo} className="flex flex-col gap-2"><h2 className="text-base font-bold text-slate-900">{grupo} ({doGrupo.length})</h2>
-        {doGrupo.map((c) => <button key={c.id} type="button" onClick={() => setParams({ video: c.id }, { replace: true })} className="flex min-w-0 flex-col gap-1.5 rounded-xl border border-slate-200 bg-white p-3 text-left hover:border-blue-400">
-          <span className="font-semibold leading-tight text-slate-900 [overflow-wrap:anywhere]">{c.titulo}</span>
-          <span className={`w-fit rounded-full px-2.5 py-0.5 text-xs font-semibold ${ESTADO_V3D[c.estado][1]}`}>{ESTADO_V3D[c.estado][0]}</span>
-          {c.parado && <span className="text-xs text-amber-800">{PARADO_V3D}</span>}
-          <span className="text-xs text-slate-500">Pedido em {quandoFoi(c.criado)}</span>
-        </button>)}</section>;
+        <div className={grupo === "Em andamento" ? "flex flex-col gap-2" : "grid gap-2 sm:grid-cols-2"}>{doGrupo.map((c) => <article key={c.id} className="flex min-w-0 flex-col gap-2 rounded-xl border border-slate-200 bg-white p-3">
+          {c.video && <video controls playsInline preload="metadata" src={c.video} poster={c.poster || undefined} className="mx-auto aspect-[9/16] max-h-[60vh] w-full max-w-xs rounded-lg bg-black" />}
+          <button type="button" onClick={() => setParams({ video: c.id }, { replace: true })} className="flex min-w-0 flex-col gap-1.5 text-left hover:text-blue-700">
+            <span className="font-semibold leading-tight [overflow-wrap:anywhere]">{c.titulo}</span>
+            <span className={`w-fit rounded-full px-2.5 py-0.5 text-xs font-semibold ${ESTADO_V3D[c.estado][1]}`}>{ESTADO_V3D[c.estado][0]}</span>
+            {c.parado && <span className="text-xs text-amber-800">{PARADO_V3D}</span>}
+            <span className="text-xs text-slate-500">Pedido em {quandoFoi(c.criado)}</span>
+          </button>
+          {(c.estado === "roteiro-andamento" || c.estado === "video-andamento") && !c.parado && <BarraV3d a={c.andamento} estado={c.estado} />}
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" onClick={() => setParams({ video: c.id }, { replace: true })}>Abrir</Button>
+            {c.estado !== "roteiro-andamento" && c.estado !== "video-andamento" && <Button size="sm" variant="ghost" className="text-red-700 hover:text-red-800" disabled={excluir.isPending} onClick={() => { if (window.confirm(`Excluir "${c.titulo}"? Ele sai da lista e não pode ser publicado.`)) excluir.mutate(c.id); }}>Excluir</Button>}
+          </div>
+        </article>)}</div></section>;
     })}
     {aberto && <CardVideo3d key={aberto} id={aberto} limiteCorrecoes={l.correcoes} onClose={fechar} />}
   </div>;
