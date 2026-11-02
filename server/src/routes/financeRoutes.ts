@@ -32,7 +32,14 @@ const wrap = (label: string, fn: (req: any) => Promise<any>) => async (req: any,
 
 router.put("/payments/:id", wrap("editar lançamento", (req) => FinanceService.updatePayment(String(req.params.id), req.body)));
 router.delete("/fixed-costs/:id", wrap("excluir custo", (req) => FinanceService.deleteFixedCost(String(req.params.id))));
-router.delete("/one-off/:id", wrap("excluir gasto", (req) => FinanceService.deleteOneOff(String(req.params.id))));
+router.delete("/one-off/:id", wrap("excluir gasto", (req) => FinanceService.deleteOneOff(String(req.params.id), req.query.all === "1")));
+router.put("/entries/:id", wrap("editar entrada", (req) => FinanceService.updateEntry(String(req.params.id), req.body)));
+router.delete("/entries/:id", wrap("excluir entrada", (req) => FinanceService.deleteEntry(String(req.params.id))));
+router.post("/payments/:id/unpay", wrap("voltar para pendente", (req) => FinanceService.unpay(String(req.params.id))));
+router.get("/settings", wrap("configurações", () => FinanceService.settings()));
+router.post("/settings/tax-rate", wrap("salvar imposto", (req) => FinanceService.saveTaxRate(req.body, req.user?.email || null)));
+router.put("/settings/tax-rate/:id", wrap("editar imposto", (req) => FinanceService.updateTaxRate(String(req.params.id), req.body, req.user?.email || null)));
+router.delete("/settings/tax-rate/:id", wrap("excluir imposto", (req) => FinanceService.deleteTaxRate(String(req.params.id), req.user?.email || null)));
 router.get("/entries", wrap("entradas", (req) => FinanceService.entries(req.query.month)));
 router.post("/entries", wrap("salvar entrada", (req) => FinanceService.createEntry({ ...req.body, createdBy: req.user?.email || null })));
 router.get("/central", wrap("central", (req) => FinanceService.central(req.query.month)));
@@ -43,6 +50,11 @@ router.post("/fixed-costs", wrap("salvar custo fixo", (req) => FinanceService.sa
 router.put("/fixed-costs/:id", wrap("salvar custo fixo", (req) => FinanceService.saveFixedCost(req.body, String(req.params.id))));
 router.post("/one-off", wrap("salvar gasto avulso", (req) => FinanceService.saveOneOff(req.body)));
 router.put("/one-off/:id", wrap("salvar gasto avulso", (req) => FinanceService.saveOneOff(req.body, String(req.params.id))));
+router.get("/cards", wrap("cartões", (req) => FinanceService.cards(req.query.month)));
+router.get("/payment-methods", wrap("formas de pagamento", () => FinanceService.paymentMethods()));
+router.post("/cards", wrap("salvar cartão", (req) => FinanceService.saveCard(req.body)));
+router.put("/cards/:id", wrap("salvar cartão", (req) => FinanceService.saveCard(req.body, String(req.params.id))));
+router.post("/cards/:id/pay-invoice", wrap("dar baixa na fatura", (req) => FinanceService.payInvoice(String(req.params.id), req.body)));
 
 // Sincronizar Asaas agora (somente leitura no Asaas; grava recebimentos no painel).
 router.post("/asaas-sync", async (_req, res) => {

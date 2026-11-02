@@ -12,7 +12,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { CostsView, PaymentsView, SearchBox, matches } from "@/components/finance/PaymentsCostsViews";
-import { ManualEntryButton, ManualExitButton, type OpenInvoice } from "@/components/finance/FinanceManual";
+import { EntryRowActions, ExpenseRowActions, ManualEntryButton, ManualExitButton, type OpenInvoice } from "@/components/finance/FinanceManual";
+import { SettingsView } from "@/components/finance/SettingsView";
+import { CardsView } from "@/components/finance/CardsView";
 
 interface Overview {
   month: string;
@@ -22,7 +24,10 @@ interface Overview {
     mrr: number; activeMensal: number; ticket: number; operationalCost: number; profit: number; margin: number | null;
     totalCost: number; variableCost: number; variableCategories: string[]; receivableThisMonth: number; overdue: number;
     renewalNextMonth: { month: string; count: number; ticket: number; estimated: number; list: Array<{ storeName: string; endDate: string }> };
+    cardSpend?: Array<{ name: string; method: string; value: number }>;
+    receivedThisMonth?: number; receivedPctOfMrr?: number | null; openCostsThisMonth?: number;
   };
+  projected?: { gross: number; taxes: number; costs: number; profit: number; margin: number | null; receivable: number; paidCosts: number; pendingCosts: number; openThisMonth: number; overdue: number };
   receivables: {
     open: Array<{ month: string; amount: number; count: number }>;
     openList: Array<{ client: string | null; dueDate: string | null; amount: number }>;
@@ -34,8 +39,8 @@ interface Overview {
   dre: { lines: Array<{ key: string; label: string; value: number; pct: number | null }>; byCategory: Array<{ costClass: string; category: string; value: number }>; items?: Record<string, Array<{ date: string | null; description: string | null; category: string | null; value: number }>> };
   dreByMonth: Array<{ month: string; gross: number; net: number; operational: number; profit: number; margin: number | null }>;
   cash: Array<{ month: string; inflow: number; outflow: number; balance: number; pendingOut: number }>;
-  entriesOfMonth: Array<{ date: string; client: string | null; amount: number; model: string | null; method?: string | null; manual?: boolean }>;
-  expensesOfMonth: Array<{ description: string | null; category: string | null; costClass: string; status: string; value: number; paidAt: string | null }>;
+  entriesOfMonth: Array<{ id: number | null; date: string; client: string | null; amount: number; model: string | null; method?: string | null; notes?: string | null; manual?: boolean; asaas?: boolean; source?: string | null }>;
+  expensesOfMonth: Array<{ id: number; source: string; description: string | null; category: string | null; costClass: string; status: string; value: number; paidAt: string | null; dueDate: string | null; purchaseDate?: string | null; cardId?: number | null; paymentMethod?: string | null; costType?: string; installmentTotal?: number | null; legacy?: boolean }>;
 }
 
 const brl = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -56,7 +61,7 @@ function Kpi({ label, value, hint, tone, help }: { label: string; value: string;
 }
 
 const PIE_COLORS = ["#2563eb", "#16a34a", "#f59e0b", "#dc2626", "#7c3aed", "#0891b2", "#db2777", "#65a30d", "#ea580c", "#475569"];
-const VIEWS: Record<string, string> = { central: "Central", dre: "DRE", "entradas-saidas": "Entradas e saídas", "a-receber": "A receber", custos: "Custos", pagamentos: "Pagamentos" };
+const VIEWS: Record<string, string> = { central: "Central", dre: "DRE", "entradas-saidas": "Entradas e saídas", "a-receber": "A receber", custos: "Custos", pagamentos: "Pagamentos", cartoes: "Cartões", configuracoes: "Configurações" };
 const dateTime = (iso: string | null) => (iso ? new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—");
 
 /** Central · Financeiro (somente admin, regime de caixa): DRE, entradas e saídas, a receber. */
@@ -103,15 +108,28 @@ export default function Finance() {
       {data && next && (
         <>
           {view === "central" && <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(170px,1fr))]">
-            <Kpi help="fin.mrr" label="MRR" value={brl(data.kpis.mrr)} hint={`${data.kpis.activeMensal} contratos MRR ativos`} />
+            <Kpi help="fin.mrr" label="MRR (contratado)" value={brl(data.kpis.mrr)} hint={`Recebido no mês: ${brl(data.kpis.receivedThisMonth || 0)}${data.kpis.receivedPctOfMrr === null || data.kpis.receivedPctOfMrr === undefined ? "" : ` (${String(data.kpis.receivedPctOfMrr).replace(".", ",")}%)`} · ${data.kpis.activeMensal} contratos`} />
             <Kpi help="fin.ticket" label="Ticket médio" value={brl(data.kpis.ticket)} hint="MRR ÷ contratos MRR ativos" />
-            <Kpi help="fin.receivable" label="A receber (este mês)" value={brl(data.kpis.receivableThisMonth)} hint={data.kpis.overdue ? `Vencidos: ${brl(data.kpis.overdue)}` : "Cobranças em aberto no Asaas"} />
-            <Kpi help="fin.totalCost" label="Custo total do mês" value={brl(data.kpis.totalCost)} hint="Tudo o que foi pago no mês" />
+            <Kpi help="fin.receivable" label="A receber (projetado)" value={brl(data.kpis.receivableThisMonth + data.kpis.overdue)} hint={`A vencer: ${brl(data.kpis.receivableThisMonth)} · Vencidos: ${brl(data.kpis.overdue)}`} tone={data.kpis.overdue ? "text-amber-700" : undefined} />
+            <Kpi help="fin.totalCost" label="Custo pago no mês" value={brl(data.kpis.totalCost)} hint={`Ainda em aberto: ${brl(data.kpis.openCostsThisMonth || 0)}`} />
             <Kpi help="fin.variableCost" label="Custo variável" value={brl(data.kpis.variableCost)} hint="Saída do caixa: fonte Caixa, pago no mês" />
-            <Kpi help="fin.profit" label="Lucro líquido" value={brl(data.kpis.profit)} tone={data.kpis.profit < 0 ? "text-red-600" : "text-emerald-700"} />
-            <Kpi help="fin.margin" label="Margem" value={data.kpis.margin === null ? "—" : `${data.kpis.margin}%`} hint="Lucro líquido ÷ receita bruta" />
+            <Kpi help="fin.profit" label="Lucro líquido (realizado)" value={brl(data.kpis.profit)} tone={data.kpis.profit < 0 ? "text-red-600" : "text-emerald-700"} hint={`Recebido ${brl(data.kpis.receivedThisMonth || 0)} − impostos − custos pagos`} />
+            <Kpi help="fin.margin" label="Margem (realizada)" value={data.kpis.margin === null ? "—" : `${String(data.kpis.margin).replace(".", ",")}%`} hint={data.kpis.margin === null ? "Ainda não entrou dinheiro no mês" : "Lucro realizado ÷ receita recebida"} />
             <Kpi help="fin.renewal" label={`Renovação ${monthName(next.month)}`} value={brl(next.estimated)} hint={`${next.count} contratos × ${brl(next.ticket)}`} />
+            {(data.kpis.cardSpend || []).map((c) => <Kpi key={c.method} help="fin.cards.spend" label={`Gasto no mês · ${c.method}`} value={brl(c.value)} hint="Pela data da compra · não mexe no caixa" />)}
           </div>}
+
+          {view === "central" && data.projected && (
+            <div className="space-y-2">
+              <p className="flex items-center gap-1 text-sm font-semibold text-slate-700">Projetado do mês (o que ainda deve entrar e sair)<HelpButton title="Projetado do mês" help={HELP["fin.proj"]} /></p>
+              <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(170px,1fr))]">
+                <Kpi help="fin.proj.gross" label="Receita projetada" value={brl(data.projected.gross)} hint={`Recebido ${brl(data.kpis.receivedThisMonth || 0)} + a vencer ${brl(data.projected.openThisMonth)}${data.projected.overdue ? ` + vencidos ${brl(data.projected.overdue)}` : ""}`} />
+                <Kpi help="fin.proj.costs" label="Custo projetado" value={brl(data.projected.costs)} hint={`Pago ${brl(data.projected.paidCosts)} + pendente ${brl(data.projected.pendingCosts)}`} />
+                <Kpi help="fin.proj.profit" label="Lucro projetado" value={brl(data.projected.profit)} tone={data.projected.profit < 0 ? "text-red-600" : "text-emerald-700"} hint={`Impostos ${brl(data.projected.taxes)}`} />
+                <Kpi help="fin.proj.margin" label="Margem projetada" value={data.projected.margin === null ? "—" : `${String(data.projected.margin).replace(".", ",")}%`} hint="Lucro projetado ÷ receita projetada" />
+              </div>
+            </div>
+          )}
 
           {view === "central" && (
             <div className="grid gap-5 lg:grid-cols-2">
@@ -144,6 +162,8 @@ export default function Finance() {
 
           {view === "custos" && <CostsView month={month} />}
           {view === "pagamentos" && <PaymentsView month={month} />}
+          {view === "cartoes" && <CardsView month={month} />}
+          {view === "configuracoes" && <SettingsView />}
 
           {view === "dre" && (
             <div className="space-y-5">
@@ -259,7 +279,7 @@ export default function Finance() {
                   <CardHeader><CardTitle className="flex items-center gap-1 text-base">Entradas de {monthName(data.month)}<HelpButton title="Entradas do mês" help={HELP["fin.entries"]} /></CardTitle></CardHeader>
                   <CardContent>
                     <ul className="divide-y divide-slate-100 text-sm">
-                      {data.entriesOfMonth.filter((e) => matches(q, e.client)).map((e, i) => <li key={i} className="flex justify-between gap-2 py-2"><span className="min-w-0">{date(e.date)} · {e.client} <span className="text-xs text-slate-500">{e.model}{e.manual ? " · manual" : ""}</span></span><span className="whitespace-nowrap">{brl(e.amount)}</span></li>)}
+                      {data.entriesOfMonth.filter((e) => matches(q, e.client)).map((e, i) => <li key={i} className="flex justify-between gap-2 py-2"><span className="min-w-0">{date(e.date)} · {e.client} <span className="text-xs text-slate-500">{e.model}{e.manual ? " · manual" : ""}{e.asaas ? " · Asaas (recebido)" : ""}</span></span><span className="flex items-center gap-1 whitespace-nowrap">{brl(e.amount)}<EntryRowActions entry={e} /></span></li>)}
                     </ul>
                   </CardContent>
                 </Card>
@@ -267,7 +287,7 @@ export default function Finance() {
                   <CardHeader><CardTitle className="flex items-center gap-1 text-base">Saídas de {monthName(data.month)}<HelpButton title="Saídas do mês" help={HELP["fin.exits"]} /></CardTitle></CardHeader>
                   <CardContent>
                     <ul className="divide-y divide-slate-100 text-sm">
-                      {data.expensesOfMonth.filter((e) => matches(q, e.description, e.category)).map((e, i) => <li key={i} className="flex justify-between gap-2 py-2"><span className="min-w-0">{e.description} <span className="text-xs text-slate-500">{CLASS[e.costClass]} · {e.status}</span></span><span className="whitespace-nowrap">{brl(e.value)}</span></li>)}
+                      {data.expensesOfMonth.filter((e) => matches(q, e.description, e.category)).map((e, i) => <li key={i} className="flex justify-between gap-2 py-2"><span className="min-w-0">{e.description} <span className="text-xs text-slate-500">{CLASS[e.costClass]} · {e.status}</span></span><span className="flex items-center gap-1 whitespace-nowrap">{brl(e.value)}<ExpenseRowActions row={e} /></span></li>)}
                     </ul>
                   </CardContent>
                 </Card>

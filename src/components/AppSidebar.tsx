@@ -76,6 +76,8 @@ const allItems = [
       { title: "A receber", url: "/financeiro/a-receber", value: "finance_receivables" },
       { title: "Custos", url: "/financeiro/custos", value: "finance_costs" },
       { title: "Pagamentos", url: "/financeiro/pagamentos", value: "finance_payments" },
+      { title: "Cartões", url: "/financeiro/cartoes", value: "finance_cards" },
+      { title: "Configurações", url: "/financeiro/configuracoes", value: "finance_settings" },
     ],
   },
   {

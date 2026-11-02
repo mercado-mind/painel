@@ -230,3 +230,156 @@ export function dueDateForMonth(month: string, dueDay: number | null): string {
     const day = Math.min(Math.max(1, dueDay || 1), last);
     return `${month}-${String(day).padStart(2, "0")}`;
 }
+
+// ---------- Cartões de crédito ----------
+
+export interface CreditCard { id: number; name: string; creditLimit: number; closingDay: number; dueDay: number; active: boolean }
+export interface CardExpense {
+    cardId: number | null; purchaseDate: string | null; dueDate: string | null; status: string; value: number; description?: string | null; installmentNumber?: number | null; installmentTotal?: number | null;
+    /** Já cobrado no cartão (compra/parcela lançada). Custo fixo só previsto (ainda sem compra) = false: não conta no limite. Padrão: true. */
+    charged?: boolean;
+}
+
+/** Forma de pagamento de um cartão ("Cartão C6", "Cartão Asaas"). */
+export const cardMethod = (card: Pick<CreditCard, "name">) => `Cartão ${card.name}`;
+
+const dayIn = (month: string, day: number) => dueDateForMonth(month, day);
+
+/**
+ * Fechamento da fatura em que cai uma compra: compra antes do dia de fechamento
+ * fecha no mesmo mês; no dia do fechamento ou depois, no mês seguinte
+ * (ex.: Asaas fecha dia 05 — compra em 05/10 cai na fatura que fecha 05/11).
+ */
+export function cardClosingDate(purchaseDate: string, closingDay: number): string {
+    const month = purchaseDate.slice(0, 7);
+    const closing = dayIn(month, closingDay);
+    return purchaseDate < closing ? closing : dayIn(addMonths(`${month}-01`, 1).slice(0, 7), closingDay);
+}
+
+/** Vencimento (data de pagamento) da fatura que fecha em `closingDate`. */
+export function cardDueForClosing(closingDate: string, closingDay: number, dueDay: number): string {
+    const month = closingDate.slice(0, 7);
+    return dueDay > closingDay ? dayIn(month, dueDay) : dayIn(addMonths(`${month}-01`, 1).slice(0, 7), dueDay);
+}
+
+/** Data de pagamento de uma compra no cartão (vencimento da fatura em que ela cai). */
+export function cardPaymentDate(purchaseDate: string, card: Pick<CreditCard, "closingDay" | "dueDay">): string {
+    return cardDueForClosing(cardClosingDate(purchaseDate, card.closingDay), card.closingDay, card.dueDay);
+}
+
+/** Parcelas: uma por fatura, a partir do primeiro vencimento; centavos que sobram vão na última. */
+export function installmentPlan(value: number, count: number, firstDue: string, dueDay: number): Array<{ number: number; dueDate: string; value: number }> {
+    const n = Math.max(1, Math.min(48, Math.floor(count || 1)));
+    const each = round2(value / n);
+    return Array.from({ length: n }, (_, i) => ({
+        number: i + 1,
+        dueDate: i === 0 ? firstDue : dayIn(addMonths(`${firstDue.slice(0, 7)}-01`, i).slice(0, 7), dueDay),
+        value: i === n - 1 ? round2(value - each * (n - 1)) : each,
+    }));
+}
+
+/**
+ * Resumo de cada cartão: usado = o que já foi cobrado e não pago (faturas abertas + parcelas já compradas);
+ * custo fixo só previsto (ainda não cobrado) fica fora do limite (Pedro, 01/11). Ou seja:
+ * disponível = limite − usado, fatura atual (próximo vencimento a partir de hoje),
+ * próxima fatura e "gasto no mês" (compras com data de compra no mês — não mexe no caixa).
+ */
+export function cardsSummary(cards: CreditCard[], expenses: CardExpense[], day: string, month: string) {
+    return cards.map((card) => {
+        const mine = expenses.filter((e) => e.cardId === card.id && e.status !== "cancelado");
+        const open = mine.filter((e) => e.status !== "pago");
+        const charged = open.filter((e) => e.charged !== false);
+        const used = round2(charged.reduce((t, e) => t + e.value, 0));
+        // Fatura atual = a primeira em aberto que vence de hoje em diante; sem nenhuma, a que recebe as compras de hoje.
+        const firstOpenDue = open.filter((e) => (e.dueDate || "") >= day).map((e) => String(e.dueDate)).sort()[0];
+        const accumulating = cardPaymentDate(day, card);
+        const current = firstOpenDue && firstOpenDue < accumulating ? firstOpenDue : accumulating;
+        const nextDue = dayIn(addMonths(`${current.slice(0, 7)}-01`, 1).slice(0, 7), card.dueDay);
+        const invoice = (due: string) => {
+            const items = mine.filter((e) => e.dueDate === due);
+            return { dueDate: due, total: round2(items.reduce((t, e) => t + e.value, 0)), count: items.length, paid: items.length > 0 && items.every((e) => e.status === "pago") };
+        };
+        const overdue = open.filter((e) => (e.dueDate || "") < day);
+        const spentInMonth = round2(mine.filter((e) => monthOf(e.purchaseDate) === month).reduce((t, e) => t + e.value, 0));
+        return {
+            id: card.id, name: card.name, method: cardMethod(card), creditLimit: card.creditLimit, closingDay: card.closingDay, dueDay: card.dueDay, active: card.active,
+            used, available: round2(card.creditLimit - used), usedPct: card.creditLimit > 0 ? Math.round((used / card.creditLimit) * 1000) / 10 : null,
+            currentInvoice: invoice(current), nextInvoice: invoice(nextDue),
+            overdue: round2(overdue.reduce((t, e) => t + e.value, 0)),
+            futureInstallments: round2(charged.filter((e) => (e.dueDate || "") > nextDue).reduce((t, e) => t + e.value, 0)),
+            spentInMonth,
+        };
+    });
+}
+
+// ---------- Realizado × projetado (Pedro, 01/11) ----------
+
+export interface LoggedEntry extends Entry { source?: string | null; receiptId?: number | null; method?: string | null; id?: number | null; notes?: string | null }
+export interface ReceivedCharge { id: number; paidAt: string | null; dueDate?: string | null; amount: number; status: string; client: string | null }
+
+/**
+ * Receita REALIZADA (dinheiro que de fato entrou), pela data do pagamento:
+ *  - entradas lançadas no painel (manuais) e as importadas do financeiro antigo;
+ *  - cobranças do Asaas recebidas/confirmadas.
+ * Mês que tem entradas do financeiro antigo usa só elas (o antigo já anotava o que entrou
+ * pelo Asaas): assim nada conta duas vezes. Cobrança ligada a uma entrada manual também não conta de novo.
+ */
+export function realizedEntries(entries: LoggedEntry[], received: ReceivedCharge[]): LoggedEntry[] {
+    const legacyMonths = new Set(entries.filter((e) => e.source === "financeiro_legado").map((e) => monthOf(e.entryDate)));
+    const linked = new Set(entries.map((e) => e.receiptId).filter((id): id is number => typeof id === "number"));
+    const fromAsaas: LoggedEntry[] = [];
+    for (const r of received) {
+        if (r.status !== "recebido" && r.status !== "confirmado") continue;
+        const day = r.paidAt || r.dueDate || null;
+        const month = monthOf(day);
+        if (!day || !month || legacyMonths.has(month) || linked.has(r.id)) continue;
+        fromAsaas.push({ entryDate: day, amount: r.amount, contractModel: null, clientName: r.client, source: "asaas", receiptId: r.id, method: "Asaas" });
+    }
+    return [...entries, ...fromAsaas];
+}
+
+/**
+ * PROJETADO do mês: o que já entrou + o que ainda deve entrar (a vencer no mês e, no mês atual,
+ * os vencidos em aberto) − impostos − custos (pagos + pendentes do mês).
+ */
+export function projectedMonth(input: { realizedGross: number; openThisMonth: number; overdue: number; paidCosts: number; pendingCosts: number; taxRate: number }) {
+    const gross = round2(input.realizedGross + input.openThisMonth + input.overdue);
+    const taxes = round2(gross * input.taxRate);
+    const costs = round2(input.paidCosts + input.pendingCosts);
+    const profit = round2(gross - taxes - costs);
+    return {
+        gross, taxes, costs, profit,
+        margin: gross > 0 ? Math.round((profit / gross) * 1000) / 10 : null,
+        receivable: round2(input.openThisMonth + input.overdue),
+    };
+}
+
+// ---------- Imposto com vigência ----------
+
+export interface TaxRate { effectiveMonth: string; rate: number }
+
+/** Alíquota do mês: a última com vigência até o mês; sem nenhuma, o padrão. */
+export function taxRateFor(month: string, rates: TaxRate[], fallback = 0.06): number {
+    const valid = rates.filter((r) => monthOf(r.effectiveMonth) && String(monthOf(r.effectiveMonth)) <= month)
+        .sort((a, b) => String(a.effectiveMonth).localeCompare(String(b.effectiveMonth)));
+    return valid.length ? Number(valid[valid.length - 1].rate) : fallback;
+}
+
+export const BASE_TAX_MONTH = "2000-01-01";
+
+/**
+ * Valida criar/editar/excluir uma alíquota. Regras: sempre existe a alíquota base ("desde o início"),
+ * que pode ser editada mas não excluída nem mudar de mês; não pode haver dois registros no mesmo mês.
+ */
+export function validateTaxRateChange(rates: Array<TaxRate & { id?: number }>, change: { action: "criar" | "editar" | "excluir"; id?: number; effectiveMonth?: string; rate?: number }): string | null {
+    const current = change.id !== undefined ? rates.find((r) => r.id === change.id) : undefined;
+    if (change.action !== "criar" && !current) return "Alíquota não encontrada.";
+    const isBase = current && String(current.effectiveMonth).slice(0, 10) === BASE_TAX_MONTH;
+    if (change.action === "excluir") return isBase ? "A alíquota base (desde o início) não pode ser excluída: sempre precisa existir uma." : null;
+    if (change.rate === undefined || !Number.isFinite(change.rate) || change.rate < 0 || change.rate >= 1) return "Informe a alíquota em % (ex.: 6).";
+    const month = isBase ? BASE_TAX_MONTH : String(change.effectiveMonth || "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-01$/.test(month)) return "Informe o mês a partir do qual vale.";
+    if (!isBase && month <= BASE_TAX_MONTH) return "Mês inválido.";
+    if (rates.some((r) => String(r.effectiveMonth).slice(0, 10) === month && r.id !== change.id)) return "Já existe uma alíquota para esse mês: edite ela em vez de criar outra.";
+    return null;
+}
