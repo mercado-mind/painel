@@ -547,7 +547,7 @@ function AcoesCard({ d, onDone, correcao }: { d: Detalhe; onDone: () => void; co
   const correcoes = useCorrecoes();
   const ultPedido = [...(hist.data?.eventos || [])].reverse().find((e) => e.tipo === "pedido")?.data ?? null;
   const estadoCard = correcoes[d.id];
-  const mostraCorrigir = hist.data?.pendente || (estadoCard && !d.capaCorrecao);
+  const mostraCorrigir = hist.data?.pendente || (estadoCard && !d.capaCorrecao) || (d.capaCorrecao && d.formato !== "reel");
   return <div className="flex min-w-0 flex-col gap-3 break-words [overflow-wrap:anywhere]">
     {mostraCorrigir && <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm">
       {hist.data?.pendente && <p className="text-slate-700">Você já pediu uma correção neste post. Ela sai sem esperar a revisão geral.</p>}
