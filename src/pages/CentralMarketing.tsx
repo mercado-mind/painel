@@ -282,8 +282,52 @@ type Evento = { id: string; data: number; autor: string; tipo: "pedido" | "respo
 type Historico = { eventos: Evento[]; correcoes: number; pendente: boolean };
 const EVENTO: Record<Evento["tipo"], [string, string]> = { pedido: ["Pedido de correção", "border-amber-500 bg-amber-50"], resposta: ["Ajuste aplicado", "border-emerald-600 bg-emerald-50"], sistema: ["Sistema", "border-slate-300 bg-slate-50"] };
 const quandoFoi = (ms: number) => new Date(ms).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+function useHistorico(id: string) {
+  return useQuery<Historico>({ queryKey: ["central-marketing", "historico", id], queryFn: () => apiRequest(`/api/central-marketing/card/${id}/historico`, { noCache: true }) as Promise<Historico>, retry: tentarSeOcupado, retryDelay: esperaOcupado });
+}
+// ---- Corrigir agora: só este post, sem a revisão geral ----
+type EstadoCorrecao = { estado: "fila" | "corrigindo" | "corrigido" | "erro"; mensagem: string; criado: number };
+const ativoCorrecao = (e?: EstadoCorrecao) => e?.estado === "fila" || e?.estado === "corrigindo";
+function useCorrecoes() {
+  const qc = useQueryClient();
+  const q = useQuery<{ cards: Record<string, EstadoCorrecao> }>({ queryKey: ["central-marketing", "corrigir-agora"], queryFn: () => apiRequest("/api/central-marketing/corrigir-agora", { noCache: true }) as Promise<{ cards: Record<string, EstadoCorrecao> }>, retry: tentarSeOcupado, retryDelay: esperaOcupado,
+    refetchInterval: (qq) => (Object.values((qq.state.data as any)?.cards || {}).some((e: any) => ativoCorrecao(e)) ? 15_000 : 60_000) });
+  const emCurso = Object.values(q.data?.cards || {}).filter(ativoCorrecao).length;
+  const antes = useRef(emCurso);
+  // Terminou uma correção: fila, card e histórico mudaram.
+  useEffect(() => { if (emCurso < antes.current) qc.invalidateQueries({ queryKey: ["central-marketing"] }); antes.current = emCurso; }, [emCurso]);
+  return q.data?.cards || {};
+}
+function usePedirCorrecao(aoPedir?: () => void) {
+  const qc = useQueryClient();
+  return useMutation({ mutationFn: (cards: string[]) => apiRequest("/api/central-marketing/rodada", { method: "POST", body: JSON.stringify({ cards }) }) as Promise<{ nova: boolean; cards: string[]; jaNaFila: string[]; recusados: Array<{ id: string; motivo: string }> }>,
+    onSuccess: (r, cards) => {
+      if (r.recusados?.length) toast.error(`${r.recusados.length} card(s) ficaram de fora: ${r.recusados[0].motivo}`);
+      if (r.cards?.length) toast.success(`${r.cards.length === 1 ? "Correção na fila" : `${r.cards.length} correções na fila`}. O Mac começa em até 2 minutos.`);
+      else if (r.jaNaFila?.length) toast.info("Esse pedido já está na fila.");
+      qc.setQueryData<{ cards: Record<string, EstadoCorrecao> }>(["central-marketing", "corrigir-agora"], (v) => { const n = { ...(v?.cards || {}) }; for (const id of r.cards || []) n[id] = { estado: "fila", mensagem: "", criado: Date.now() }; return { cards: n }; });
+      qc.invalidateQueries({ queryKey: ["central-marketing", "corrigir-agora"] });
+      void cards; aoPedir?.();
+    }, onError: (e: Error) => toast.error(msgErro(e) || "Não foi possível pedir a correção.") });
+}
+// Estado no próprio card. Pedido feito depois da última tentativa recomeça do botão.
+function CorrigirAgora({ id, pedidoEm, largo }: { id: string; pedidoEm?: number | null; largo?: boolean }) {
+  const correcoes = useCorrecoes();
+  const pedir = usePedirCorrecao();
+  const clicou = useRef(false);
+  useEffect(() => { if (!pedir.isPending) clicou.current = false; }, [pedir.isPending]);
+  const bruto = correcoes[id];
+  const e = bruto && (ativoCorrecao(bruto) || !pedidoEm || bruto.criado >= pedidoEm) ? bruto : undefined;
+  const base = `h-auto min-h-9 max-w-full min-w-0 whitespace-normal px-3 py-1.5 text-center leading-tight ${largo ? "w-full" : ""}`;
+  const clique = (ev: React.MouseEvent) => { ev.stopPropagation(); if (clicou.current || pedir.isPending) return; clicou.current = true; pedir.mutate([id]); };
+  if (ativoCorrecao(e) || pedir.isPending) return <span role="status" className={`inline-flex items-center justify-center gap-1.5 rounded-md bg-blue-50 text-sm font-semibold text-blue-800 ${base}`}><Loader2 className="h-4 w-4 shrink-0 animate-spin" />{e?.estado === "corrigindo" ? "Corrigindo…" : "Na fila…"}</span>;
+  if (e?.estado === "corrigido") return <span role="status" className={`inline-flex items-center justify-center rounded-md bg-emerald-50 text-sm font-semibold text-emerald-800 ${base}`}>Corrigido ✓</span>;
+  if (e?.estado === "erro") return <div className={`flex min-w-0 flex-col gap-1 ${largo ? "w-full" : ""}`}><span role="alert" className="rounded-md bg-red-50 px-2 py-1 text-xs font-semibold text-red-700 [overflow-wrap:anywhere]">Deu erro: {e.mensagem}</span>
+    <Button size="sm" variant="outline" className={base} onClick={clique}>Tentar de novo</Button></div>;
+  return <Button size="sm" className={base} title="Corrige só este post, com o que você pediu" onClick={clique}>Corrigir agora</Button>;
+}
 function HistoricoCard({ id }: { id: string }) {
-  const q = useQuery<Historico>({ queryKey: ["central-marketing", "historico", id], queryFn: () => apiRequest(`/api/central-marketing/card/${id}/historico`, { noCache: true }) as Promise<Historico>, retry: tentarSeOcupado, retryDelay: esperaOcupado, staleTime: 30_000 });
+  const q = useHistorico(id);
   const [aberto, setAberto] = useState(false);
   if (q.isLoading) return <p className="text-xs text-slate-400">Lendo o histórico…</p>;
   if (q.isError || !q.data) return <p className="text-xs text-slate-400">Histórico indisponível.</p>;
@@ -346,14 +390,54 @@ function SugerirCorrecao({ d, onPedir, enviando }: { d: Detalhe; onPedir: (t: st
 }
 
 // O que vai ao Instagram (mesma regra do publicador do Mac) separado das notas internas do card (Kaue, 31/10).
+// Editar a legenda à mão, sem IA: mantém o status do card. O pedido em aberto só fecha se a pessoa clicar.
+const HASHTAG = /#[\p{L}\d_]+/gu;
+function EditarLegenda({ d, onFechar }: { d: Detalhe; onFechar: (salvou: boolean) => void }) {
+  const qc = useQueryClient();
+  const [texto, setTexto] = useState(d.legenda);
+  const salvar = useMutation({ mutationFn: () => apiRequest(`/api/central-marketing/legenda/${d.id}`, { method: "POST", body: JSON.stringify({ texto, base: d.legenda }) }) as Promise<{ mudou: boolean }>,
+    onSuccess: (r) => { toast.success(r.mudou ? "Legenda salva. O status do card não mudou." : "A legenda já estava assim."); qc.invalidateQueries({ queryKey: ["central-marketing"] }); onFechar(r.mudou); },
+    onError: (e: Error) => toast.error(msgErro(e) || "Não foi possível salvar a legenda.") });
+  const n = texto.trim().length, tags = (texto.match(HASHTAG) || []).length;
+  return <div className="mt-2 flex min-w-0 flex-col gap-2">
+    <textarea aria-label="Legenda do post" rows={9} value={texto} onChange={(e) => setTexto(e.target.value)} className="w-full min-w-0 rounded-md border border-slate-300 bg-white p-2 text-sm leading-snug" />
+    <p className="flex flex-wrap items-center justify-between gap-2 text-xs"><span className={n > 2200 ? "font-bold text-red-700" : "text-slate-600"}>{n.toLocaleString("pt-BR")} / 2.200 caracteres</span>
+      {tags !== 5 && <span className="rounded bg-amber-100 px-1.5 py-0.5 font-semibold text-amber-800">{tags === 1 ? "1 hashtag" : `${tags} hashtags`}; o padrão são 5</span>}</p>
+    <div className="grid grid-cols-2 gap-2 [&>*]:h-auto [&>*]:min-h-9 [&>*]:min-w-0 [&>*]:whitespace-normal [&>*]:px-2 [&>*]:py-2 [&>*]:leading-tight">
+      <Button variant="outline" disabled={salvar.isPending} onClick={() => onFechar(false)}>Cancelar</Button>
+      <Button disabled={salvar.isPending || !n || n > 2200} onClick={() => salvar.mutate()}>{salvar.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Salvar"}</Button>
+    </div>
+    <p className="text-xs text-slate-500">Só a legenda muda; notas e fontes ficam. O card mantém o status e fica registrado quem editou.</p>
+  </div>;
+}
+function ResolverPedido({ id, onFeito }: { id: string; onFeito: () => void }) {
+  const qc = useQueryClient();
+  const m = useMutation({ mutationFn: () => apiRequest(`/api/central-marketing/resolver/${id}`, { method: "POST" }),
+    onSuccess: () => { toast.success("Pedido marcado como resolvido."); qc.invalidateQueries({ queryKey: ["central-marketing"] }); onFeito(); }, onError: (e: Error) => toast.error(msgErro(e)) });
+  return <div className="mt-2 flex min-w-0 flex-col gap-2 rounded-md border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900">
+    <span className="[overflow-wrap:anywhere]">Este card ainda tem um pedido de correção em aberto. Sua edição resolveu?</span>
+    <div className="flex flex-wrap gap-2 [&>*]:h-auto [&>*]:min-h-9 [&>*]:whitespace-normal">
+      <Button size="sm" disabled={m.isPending} onClick={() => m.mutate()}>{m.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Marcar como resolvido"}</Button>
+      <Button size="sm" variant="ghost" onClick={onFeito}>Deixar em aberto</Button>
+    </div>
+  </div>;
+}
 function LegendaENotas({ d }: { d: Detalhe }) {
   const [verNotas, setVerNotas] = useState(false);
+  const [editando, setEditando] = useState(false);
+  const [oferecer, setOferecer] = useState(false);
+  const hist = useHistorico(d.id);
+  const editavel = d.formato !== "story" && d.state !== "postado" && d.state !== "fechado" && !(d.tags || []).some((x) => x === "publicando" || x === "publicado-api");
   const n = d.legenda.length, notas = (d.notas || "").trim();
   return <div className="flex min-w-0 flex-col gap-2">
     {d.formato !== "story" && <section aria-label="Legenda que vai ao Instagram" className="min-w-0 rounded-lg border-2 border-blue-600 bg-blue-50 p-3">
       <p className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold uppercase tracking-wide text-blue-800">Legenda · vai ao Instagram
         <span className={`rounded-full px-2 py-0.5 normal-case ${n > 2200 ? "bg-red-600 text-white" : "bg-white text-blue-800"}`}>{n.toLocaleString("pt-BR")} / 2.200</span></p>
-      <p className="mt-1.5 max-h-64 overflow-y-auto whitespace-pre-line break-words text-sm leading-snug text-slate-900 [overflow-wrap:anywhere]">{d.legenda || "(o card não tem a seção \"Legenda pronta\")"}</p>
+      {editando ? <EditarLegenda d={d} onFechar={(salvou) => { setEditando(false); if (salvou) setOferecer(true); }} /> : <>
+        <p className="mt-1.5 max-h-64 overflow-y-auto whitespace-pre-line break-words text-sm leading-snug text-slate-900 [overflow-wrap:anywhere]">{d.legenda || "(o card não tem a seção \"Legenda pronta\")"}</p>
+        {editavel && d.legenda && <Button size="sm" variant="outline" className="mt-2 h-auto min-h-9 whitespace-normal bg-white" onClick={() => { setOferecer(false); setEditando(true); }}>Editar legenda</Button>}
+      </>}
+      {oferecer && hist.data?.pendente && <ResolverPedido id={d.id} onFeito={() => setOferecer(false)} />}
     </section>}
     {notas && <section aria-label="Notas para você" className="min-w-0 rounded-lg border border-dashed border-slate-400 bg-slate-50 p-3">
       <button type="button" className="flex w-full items-center justify-between text-left text-xs font-bold uppercase tracking-wide text-slate-600" aria-expanded={verNotas} onClick={() => setVerNotas(!verNotas)}>
@@ -425,6 +509,7 @@ function CapaReel({ d }: { d: Detalhe }) {
       <i className="pointer-events-none absolute inset-x-0 top-[14.8%] bottom-[14.8%] border-y border-dashed border-white/70" />
     </div>
     {pedidoAberto}
+    {d.capaCorrecao && !hist.data?.pendente && <CorrigirAgora id={d.id} largo />}
     <div className="grid grid-cols-2 gap-2 [&>*]:h-auto [&>*]:min-h-9 [&>*]:min-w-0 [&>*]:whitespace-normal [&>*]:px-2 [&>*]:py-2 [&>*]:leading-tight">
       {botaoEnviar}
       <Button variant="outline" size="sm" onClick={() => setModo(modo === "ajustar" ? "" : "ajustar")}>Ajustar</Button>
@@ -458,7 +543,16 @@ function AcoesCard({ d, onDone, correcao }: { d: Detalhe; onDone: () => void; co
   const refazer = useMutation({ mutationFn: () => apiRequest(`/api/central-marketing/arte/${d.id}/refazer`, { method: "POST" }), onSuccess: () => { toast.success("Pedido enviado ao Mac. O selo sai quando a arte passar."); qc.invalidateQueries({ queryKey: ["central-marketing"] }); }, onError: (e: Error) => toast.error(msgErro(e)) });
   const refazendo = (d.tags || []).includes("refazer-arte-pedido");
   const reprovado = d.checagens.filter((c) => !c.ok);
+  const hist = useHistorico(d.id);
+  const correcoes = useCorrecoes();
+  const ultPedido = [...(hist.data?.eventos || [])].reverse().find((e) => e.tipo === "pedido")?.data ?? null;
+  const estadoCard = correcoes[d.id];
+  const mostraCorrigir = hist.data?.pendente || (estadoCard && !d.capaCorrecao);
   return <div className="flex min-w-0 flex-col gap-3 break-words [overflow-wrap:anywhere]">
+    {mostraCorrigir && <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm">
+      {hist.data?.pendente && <p className="text-slate-700">Você já pediu uma correção neste post. Ela sai sem esperar a revisão geral.</p>}
+      <CorrigirAgora id={d.id} pedidoEm={ultPedido} largo />
+    </div>}
     <div className="grid grid-cols-2 gap-2 [&>*]:h-auto [&>*]:min-h-9 [&>*]:min-w-0 [&>*]:whitespace-normal [&>*]:px-2 [&>*]:py-2 [&>*]:text-center [&>*]:leading-tight">
       <Button variant="outline" onClick={() => setModo(modo === "corrigir" ? "" : "corrigir")}>Pedir correção</Button>
       <Button variant="outline" onClick={() => setModo(modo === "sugerir" ? "" : "sugerir")}>Revisão geral (IA)</Button>
@@ -509,7 +603,7 @@ function AcoesCard({ d, onDone, correcao }: { d: Detalhe; onDone: () => void; co
 // ---- Aba Aprovar: fila de trabalho (Kaue, 31/10) ----
 type FilaId = "aprovar" | "corrigidos" | "aguardando" | "agendados" | "publicados";
 type TipoFila = "feed" | "reels" | "stories" | "caixinhas";
-type ItemFila = CardMkt & { fila: FilaId; tipo: TipoFila; correcoes: number; pendente: boolean; ultimoPedido: string | null; ultimaResposta: string | null; respostaEm: number | null; minutos: number | null; urgencia: "atrasado" | "vermelho" | "amarelo" | "normal"; semHistorico?: "" | "desligado" | "carregando" };
+type ItemFila = CardMkt & { fila: FilaId; tipo: TipoFila; correcoes: number; pendente: boolean; ultimoPedido: string | null; ultimaResposta: string | null; respostaEm: number | null; pedidoEm?: number | null; minutos: number | null; urgencia: "atrasado" | "vermelho" | "amarelo" | "normal"; semHistorico?: "" | "desligado" | "carregando" };
 type FilaResp = { itens: ItemFila[]; contagens: Record<FilaId, Record<TipoFila, number>>; geradoEm: number; incompleto?: number };
 const FILAS: Array<[FilaId, string]> = [["aprovar", "Para aprovar"], ["corrigidos", "Corrigidos"], ["aguardando", "Aguardando correção"], ["agendados", "Agendados"], ["publicados", "Publicados"]];
 // Stories e caixinhas ficam só na aba Stories (Kaue, 01/11).
@@ -536,7 +630,7 @@ function SeloPortao({ tags }: { tags?: string[] }) {
 }
 
 function ItemLinha({ i, ativo, marcado, onMarcar, onOpen }: { i: ItemFila; ativo: boolean; marcado?: boolean; onMarcar?: (v: boolean) => void; onOpen: () => void }) {
-  return <div className={`flex items-stretch gap-2 rounded-xl border p-2 ${ativo ? "border-blue-600 bg-blue-50" : i.urgencia === "atrasado" ? "border-red-300 bg-red-50" : "border-slate-200 bg-white"}`}>
+  return <div className={`flex flex-wrap items-stretch gap-2 rounded-xl border p-2 ${ativo ? "border-blue-600 bg-blue-50" : i.urgencia === "atrasado" ? "border-red-300 bg-red-50" : "border-slate-200 bg-white"}`}>
     {onMarcar && <label className="flex items-center px-1"><input type="checkbox" aria-label={`Selecionar ${i.title}`} className="h-5 w-5" checked={!!marcado} onChange={(e) => onMarcar(e.target.checked)} /></label>}
     <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 items-start gap-3 text-left">
       <Miniatura c={i} className="aspect-[4/5] w-14" />
@@ -555,6 +649,7 @@ function ItemLinha({ i, ativo, marcado, onMarcar, onOpen }: { i: ItemFila; ativo
         {i.fila === "aguardando" && i.ultimoPedido && <span className="mt-1 line-clamp-2 block rounded bg-amber-50 px-1.5 py-1 text-[11px]"><b>Você pediu:</b> {i.ultimoPedido}</span>}
       </div>
     </button>
+    {i.fila === "aguardando" && <div className="w-full min-w-0"><CorrigirAgora id={i.id} pedidoEm={i.pedidoEm} largo /></div>}
   </div>;
 }
 function AprovarView() {
@@ -567,6 +662,8 @@ function AprovarView() {
   const [largo, setLargo] = useState(() => window.matchMedia("(min-width: 1024px)").matches);
   useEffect(() => { const mq = window.matchMedia("(min-width: 1024px)"); const f = () => setLargo(mq.matches); mq.addEventListener("change", f); return () => mq.removeEventListener("change", f); }, []);
   const [marcados, setMarcados] = useState<string[]>([]);
+  const correcoes = useCorrecoes();
+  const pedirVarios = usePedirCorrecao(() => setMarcados([]));
   const q = useQuery<FilaResp>({ queryKey: ["central-marketing", "fila"], queryFn: () => apiRequest("/api/central-marketing/fila", { noCache: true }) as Promise<FilaResp>, retry: tentarSeOcupado, retryDelay: esperaOcupado,
     refetchInterval: (qq) => ((qq.state.data as FilaResp | undefined)?.incompleto ? 15_000 : 180_000) });
   const lista = useMemo(() => (q.data?.itens || []).filter((i) => i.fila === fila && tipos.includes(i.tipo)), [q.data, fila, tipos.join(",")]);
@@ -583,6 +680,8 @@ function AprovarView() {
   const idx = lista.findIndex((i) => i.id === atual);
   const proximo = () => { const n = lista[idx + 1] || lista[idx - 1]; ir({ card: n && n.id !== atual ? n.id : null }); };
   const loteOk = fila === "aprovar" || fila === "corrigidos";
+  const selCorrigir = fila === "aguardando";
+  const corrigiveis = lista.filter((i) => !ativoCorrecao(correcoes[i.id]));
   const togTipo = (t: TipoFila) => { const n = tipos.includes(t) ? tipos.filter((x) => x !== t) : [...tipos, t]; ir({ tipo: n.length ? n.join(",") : null, card: null }); setMarcados([]); };
   const aprovaveis = lista.filter((i) => !i.gravar && !arteTravada(i));
   const atrasados = aprovaveis.filter((i) => i.urgencia === "atrasado").length;
@@ -597,9 +696,13 @@ function AprovarView() {
       <Button size="sm" variant="outline" onClick={() => setMarcados(marcados.length === aprovaveis.length ? [] : aprovaveis.map((i) => i.id))}>{marcados.length === aprovaveis.length && aprovaveis.length > 0 ? "Limpar seleção" : "Selecionar todos"}</Button>
       {marcados.length > 0 && <Button size="sm" disabled={lote.isPending} onClick={() => { if (window.confirm(`Aprovar ${marcados.length} card(s) selecionado(s)? Eles saem no horário marcado.`)) lote.mutate(marcados); }}>{lote.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : `Aprovar ${marcados.length} selecionado(s)`}</Button>}
     </div>}
+    {selCorrigir && lista.length > 1 && <div className="flex flex-wrap items-center gap-2 text-sm">
+      <Button size="sm" variant="outline" className="h-auto min-h-9 whitespace-normal" onClick={() => setMarcados(marcados.length ? [] : corrigiveis.slice(0, 10).map((i) => i.id))}>{marcados.length ? "Limpar seleção" : corrigiveis.length > 10 ? "Selecionar os 10 primeiros" : "Selecionar todos"}</Button>
+      {marcados.length > 0 && <Button size="sm" className="h-auto min-h-9 whitespace-normal" disabled={pedirVarios.isPending} onClick={() => pedirVarios.mutate(marcados)}>{pedirVarios.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : `Corrigir selecionados (${marcados.length})`}</Button>}
+    </div>}
     <div className="grid gap-4 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
       <div className="flex flex-col gap-2">{lista.length ? lista.map((i) => <ItemLinha key={i.id} i={i} ativo={i.id === atual} onOpen={() => ir({ card: i.id === atual ? null : i.id })}
-        marcado={marcados.includes(i.id)} onMarcar={loteOk && !i.gravar && !arteTravada(i) ? (v) => setMarcados(v ? [...marcados, i.id] : marcados.filter((x) => x !== i.id)) : undefined} />)
+        marcado={marcados.includes(i.id)} onMarcar={selCorrigir ? (ativoCorrecao(correcoes[i.id]) ? undefined : (v) => { if (v && marcados.length >= 10) { toast.error("Selecione no máximo 10 por vez."); return; } setMarcados(v ? [...marcados, i.id] : marcados.filter((x) => x !== i.id)); }) : loteOk && !i.gravar && !arteTravada(i) ? (v) => setMarcados(v ? [...marcados, i.id] : marcados.filter((x) => x !== i.id)) : undefined} />)
         : <p className="rounded-xl bg-emerald-50 p-4 text-sm font-semibold text-emerald-800">Nada aqui {tipos.length < TIPOS.length ? "com esse filtro" : ""}. {fila === "aprovar" ? "Tudo em dia." : ""}</p>}</div>
       <div className="hidden lg:block">{largo && atual && lista.some((i) => i.id === atual) ? <PainelCard id={atual} onDone={proximo} /> : <p className="rounded-xl border border-dashed border-slate-300 p-6 text-sm text-slate-500">Toque num item para ver a prévia, o histórico de correções e aprovar.</p>}</div>
     </div>
@@ -881,13 +984,16 @@ function AtualizarBtn() {
     refetchInterval: (query) => { const e = (query.state.data as any)?.rodada?.estado; return e === "pedido" || e === "andamento" ? 30_000 : false; } });
   const m = useMutation({
     mutationFn: () => apiRequest(`/api/central-marketing/rodada`, { method: "POST" }) as Promise<{ horarios: Array<{ titulo: string; dia: string; hora: number }>; nova: boolean }>,
-    onSuccess: (r) => { toast.success(`${r.horarios.length ? `${r.horarios.length} aprovado(s) com horário definido. ` : ""}${r.nova ? "Rodada pedida." : "Já há uma rodada em curso."}`); qc.invalidateQueries({ queryKey: ["central-marketing"] }); },
+    onSuccess: (r) => { toast.success(`${r.horarios.length ? `${r.horarios.length} aprovado(s) com horário definido. ` : ""}${r.nova ? "Revisão geral pedida." : "Já há uma revisão geral em curso."}`); qc.invalidateQueries({ queryKey: ["central-marketing"] }); },
     onError: (e: Error) => toast.error(msgErro(e) || "Não foi possível atualizar"),
   });
   const r = q.data?.rodada;
-  return <div className="flex items-center gap-3">
+  return <div className="flex flex-wrap items-center gap-3">
     {r && <a href={r.url} target="_blank" rel="noreferrer" className={`text-xs font-semibold ${RODADA[r.estado][1]}`} title={r.resumo.slice(0, 400)}>{RODADA[r.estado][0]} · {r.nome.replace("[Rodada] ", "")}</a>}
-    <Button size="sm" disabled={m.isPending || r?.estado === "andamento"} onClick={() => m.mutate()}>{m.isPending || r?.estado === "andamento" ? <Loader2 className="h-4 w-4 animate-spin" /> : "Atualizar"}</Button>
+    <span className="flex min-w-0 flex-col items-end gap-0.5">
+      <Button size="sm" variant="outline" className="h-auto min-h-9 whitespace-normal" title="Lê todos os cards e consome bem mais do plano. Para corrigir um post só, use Corrigir agora no card." disabled={m.isPending || r?.estado === "andamento"} onClick={() => m.mutate()}>{m.isPending || r?.estado === "andamento" ? <Loader2 className="h-4 w-4 animate-spin" /> : "Atualizar (revisão geral)"}</Button>
+      <span className="text-[11px] text-slate-500">Lê todos os cards. Para um post só, use Corrigir agora.</span>
+    </span>
   </div>;
 }
 

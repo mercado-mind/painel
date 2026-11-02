@@ -41,7 +41,7 @@ export const tipoMidia = (ext: string) => /^(png|jpe?g|webp)$/i.test(ext) ? "ima
 function postParaTarefa(p: any, listaId: string, anexos: any[] = [], midiaTipos?: string[]) {
   return { midia_tipos: midiaTipos, id: p.clickup_id || p.id, name: p.nome, status: { status: p.status }, tags: (p.tags || []).map((name: string) => ({ name })),
     due_date: ms(p.due_at), date_updated: ms(p.atualizado_em), date_created: ms(p.criado_em), url: p.url_legado || `/marketing/central/card/${p.clickup_id || p.id}`,
-    description: p.descricao, markdown_description: p.descricao_md || p.descricao, list: { id: listaId }, attachments: anexos, creator: { id: p.criado_por }, versao: p.versao };
+    description: p.descricao, markdown_description: p.descricao_md || p.descricao, list: { id: listaId }, attachments: anexos, creator: { id: p.criado_por }, versao: p.versao, ig_media_id: p.ig_media_id ?? null };
 }
 function eventoParaTarefa(e: any, listaId: string) {
   return { id: e.clickup_id || e.id, name: e.nome, status: { status: e.status }, tags: (e.tags || []).map((name: string) => ({ name })),
@@ -245,6 +245,8 @@ export function criarFonteSupabase(db: Db, listas: IdsListas, auditor: () => str
       if (p) {
         if (metodo === "GET") return postParaTarefa(p, listas.central, await anexosDe(p.id));
         if (metodo === "PUT") {
+          // versao_esperada: quem leu o card antes de editar não sobrescreve o que mudou depois da leitura.
+          if (body.versao_esperada != null && Number(body.versao_esperada) !== Number(p.versao)) throw new ConflitoVersaoError();
           const patch: any = {};
           if (body.status) patch.status = String(body.status);
           if (body.name) patch.nome = String(body.name);
