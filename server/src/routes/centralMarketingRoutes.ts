@@ -2,7 +2,7 @@ import { Router } from "express";
 import { comUsuarioCentral, fonteCentral } from "../services/centralSupabaseFonte";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
 import { requireAdmin } from "../middlewares/requireAdmin";
-import { aprender, alertas, aprovarCard, estoqueAprovado, candidatosPago, cardDetalhe, vouGravar, idCardValido, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, resumoIA, sugestaoDoDia, pedirRefazerArte, enviarCapa, instagramHoje, planoDoCard, publicadorReal, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde, storiesDoDia, historicoCard, bancoFotos, filaAprovacao, caixinhaDoDia, salvarCaixinha, classificarProblema, thumbDoCard, pedirSugestao, ultimaSugestao, carregarConfig, salvarConfig, filaCaixinhas, moverCaixinha, pedirGerarCaixinhas, descartarPost, aprovarCapa, corrigirCapa, enquadrarCapa, ultimaReorganizacao, pedirReorganizacao, aplicarReorganizacao, ultimaPauta, pedirPauta, listaDescartes } from "../services/centralMarketingService";
+import { aprender, alertas, aprovarCard, estoqueAprovado, candidatosPago, cardDetalhe, vouGravar, idCardValido, decidirRadar, definirHorarios, listRadar, pedirRodada, ultimaRodada, estadoCorrecoes, editarLegenda, resolverPedido, resumoIA, sugestaoDoDia, pedirRefazerArte, enviarCapa, instagramHoje, planoDoCard, publicadorReal, listCards, localDay, mediana, METAS, metricas, pedirCorrecao, porFormato, selo, trocarHorario, semaforoHoje, proximoPost, indicadoresDias, indicadoresSemanas, storiesHistorico, segundaDe, diasDesde, storiesDoDia, historicoCard, bancoFotos, filaAprovacao, caixinhaDoDia, salvarCaixinha, classificarProblema, thumbDoCard, pedirSugestao, ultimaSugestao, carregarConfig, salvarConfig, filaCaixinhas, moverCaixinha, pedirGerarCaixinhas, descartarPost, aprovarCapa, corrigirCapa, enquadrarCapa, ultimaReorganizacao, pedirReorganizacao, aplicarReorganizacao, ultimaPauta, pedirPauta, listaDescartes } from "../services/centralMarketingService";
 
 const router = Router();
 router.use(authenticateUser);
@@ -237,10 +237,16 @@ router.get("/rodada", async (_req, res) => {
   catch (e: any) { res.status(503).json({ error: e.message || "Não foi possível ler a rodada." }); }
 });
 
+router.get("/corrigir-agora", acao(async () => ({ cards: await estadoCorrecoes() }), "Não foi possível ler as correções."));
+router.post("/legenda/:id", acao((r) => editarLegenda(r.params.id, r.body?.texto, r.body?.base, quemE(r)), "Não foi possível salvar a legenda."));
+router.post("/resolver/:id", acao(async (r) => { await resolverPedido(r.params.id, quemE(r)); }, "Não foi possível marcar como resolvido."));
+
 router.post("/rodada", async (req, res) => {
   try {
     const user = (req as AuthenticatedRequest).user as any;
     const quem = user?.email || "admin";
+    // Corrigir agora: só os cards pedidos. Sem o limite de 1 por minuto (ele clica em vários seguidos); quem barra duplicidade é o pedido.
+    if (req.body?.cards !== undefined) return res.json(await pedirRodada(quem, undefined, undefined, req.body.cards));
     if (Date.now() - (ultimoPedido.get(quem) || 0) < 60_000) return res.status(429).json({ error: "Aguarde um minuto entre um clique e outro." });
     ultimoPedido.set(quem, Date.now());
     const horarios = await definirHorarios();
