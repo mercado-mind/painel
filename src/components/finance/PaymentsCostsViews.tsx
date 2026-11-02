@@ -13,6 +13,7 @@ import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { cardPaymentDate, installmentDates, type CardCycle } from "@/lib/cardCycle";
+import { deleteOneOffFlow } from "./FinanceManual";
 
 const brl = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const date = (d: string | null) => (d ? d.slice(0, 10).split("-").reverse().join("/") : "—");
@@ -23,7 +24,7 @@ const value = (r: { actualValue: number | null; plannedValue: number | null }) =
 interface ExpenseRow {
   id: number; source: string; description: string | null; category: string | null; costClass: string; fundingSource: string | null;
   dueDate: string | null; paidAt: string | null; plannedValue: number | null; actualValue: number | null; status: string; paymentMethod: string | null; notes: string | null;
-  costType?: string; purchaseDate?: string | null; cardId?: number | null; paymentDateManual?: boolean; installmentNumber?: number | null; installmentTotal?: number | null;
+  costType?: string; purchaseDate?: string | null; cardId?: number | null; paymentDateManual?: boolean; installmentNumber?: number | null; installmentTotal?: number | null; legacy?: boolean;
 }
 interface FixedRow {
   id: number; description: string; category: string | null; costClass: string; monthlyValue: number; paymentMethod: string | null; dueDay: number | null;
@@ -138,7 +139,8 @@ export function PaymentsView({ month }: { month: string }) {
     queryFn: () => apiGet("/api/finance/payments", { month }) as Promise<Resp>,
   });
   const [q, setQ] = useState("");
-  const [editing, setEditing] = useState<{ id: number; name: string; value: string; dueDate: string } | null>(null);
+  const [editing, setEditing] = useState<{ id: number; name: string; value: string; dueDate: string; paid: boolean; paidAt: string; paymentMethod: string } | null>(null);
+  const { methods } = usePaymentMethods();
   const { saving, run } = useSaver();
   const [paying, setPaying] = useState<{ id: number; name: string; paidAt: string; value: string } | null>(null);
   if (query.isLoading) return <div className="flex min-h-[200px] items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-blue-600" /></div>;
@@ -183,10 +185,10 @@ export function PaymentsView({ month }: { month: string }) {
                     <td className="py-2 pr-3">{r.source === "custo_fixo" ? "Custo fixo" : "Custo avulso"}</td>
                     <td className="whitespace-nowrap py-2 pr-3 text-right">{brl(value(r))}</td>
                     <td className="py-2 pr-3"><Badge variant={r.status === "pago" ? "outline" : overdue ? "destructive" : "secondary"}>{r.status === "pago" ? `Pago ${date(r.paidAt)}` : overdue ? "Vencido" : "Pendente"}</Badge></td>
-                    <td className="whitespace-nowrap py-2 text-right">{r.status !== "pago" && <>
-                      <Button type="button" variant="ghost" size="icon" aria-label={`Editar valor de ${r.description}`} title="Editar valor só deste mês" onClick={() => setEditing({ id: r.id, name: r.description || "", value: String(value(r)), dueDate: (r.dueDate || "").slice(0, 10) })}><Pencil className="h-4 w-4" /></Button>
-                      <Button type="button" size="sm" variant="outline" onClick={() => setPaying({ id: r.id, name: r.description || "", paidAt: today, value: String(value(r)) })}>Dar baixa</Button>
-                    </>}</td>
+                    <td className="whitespace-nowrap py-2 text-right">
+                      <Button type="button" variant="ghost" size="icon" aria-label={`Editar ${r.description}`} title={r.status === "pago" ? "Editar valor, data do pagamento e forma" : "Editar valor só deste mês"} onClick={() => setEditing({ id: r.id, name: r.description || "", value: String(value(r)), dueDate: (r.dueDate || "").slice(0, 10), paid: r.status === "pago", paidAt: (r.paidAt || "").slice(0, 10), paymentMethod: r.paymentMethod || "" })}><Pencil className="h-4 w-4" /></Button>
+                      {r.status !== "pago" && <Button type="button" size="sm" variant="outline" onClick={() => setPaying({ id: r.id, name: r.description || "", paidAt: today, value: String(value(r)) })}>Dar baixa</Button>}
+                    </td>
                   </tr>
                 );
               })}
@@ -208,12 +210,17 @@ export function PaymentsView({ month }: { month: string }) {
       </Dialog>
       <Dialog open={editing !== null} onOpenChange={(open) => !open && setEditing(null)}>
         <DialogContent className="sm:max-w-sm">
-          <DialogHeader><DialogTitle>Editar · {editing?.name}</DialogTitle><DialogDescription>Muda só este lançamento. O custo fixo continua igual.</DialogDescription></DialogHeader>
+          <DialogHeader><DialogTitle>Editar · {editing?.name}</DialogTitle><DialogDescription>Muda só este lançamento. O custo fixo continua igual.{editing?.paid ? " Já pago: dá para corrigir valor, data e forma, ou voltar para pendente." : ""}</DialogDescription></DialogHeader>
           {editing && (
             <div className="space-y-3">
               <div><Label htmlFor="ed-value">Valor (R$)</Label><Input id="ed-value" type="number" step="0.01" value={editing.value} onChange={(e) => setEditing({ ...editing, value: e.target.value })} /></div>
               <div><Label htmlFor="ed-due">Vencimento</Label><Input id="ed-due" type="date" value={editing.dueDate} onChange={(e) => setEditing({ ...editing, dueDate: e.target.value })} /></div>
-              <div className="flex justify-end"><Button type="button" disabled={saving} onClick={async () => { if (await run(() => apiPut(`/api/finance/payments/${editing.id}`, { value: Number(editing.value), dueDate: editing.dueDate }), "Lançamento atualizado")) setEditing(null); }}>Salvar</Button></div>
+              {editing.paid && <div><Label htmlFor="ed-paid">Data do pagamento</Label><Input id="ed-paid" type="date" value={editing.paidAt} onChange={(e) => setEditing({ ...editing, paidAt: e.target.value })} /></div>}
+              {methodSelect(editing.paymentMethod, (v) => setEditing({ ...editing, paymentMethod: v }), methods)}
+              <div className="flex flex-wrap justify-between gap-2">
+                {editing.paid ? <Button type="button" variant="outline" disabled={saving} onClick={async () => { if (!window.confirm(`Voltar "${editing.name}" para pendente? Ele sai do caixa do mês.`)) return; if (await run(() => apiPost(`/api/finance/payments/${editing.id}/unpay`), "Voltou para pendente")) setEditing(null); }}>Voltar para pendente</Button> : <span />}
+                <Button type="button" disabled={saving} onClick={async () => { if (await run(() => apiPut(`/api/finance/payments/${editing.id}`, { value: Number(editing.value), dueDate: editing.dueDate, ...(editing.paid ? { paidAt: editing.paidAt } : {}), ...(editing.paymentMethod ? { paymentMethod: editing.paymentMethod } : {}) }), "Lançamento atualizado")) setEditing(null); }}>Salvar</Button>
+              </div>
             </div>
           )}
         </DialogContent>
@@ -340,7 +347,7 @@ export function CostsView({ month }: { month: string }) {
                   <td className="py-2 pr-3">{e.fundingSource}</td>
                   <td className="whitespace-nowrap py-2 pr-3 text-right">{brl(value(e))}</td>
                   <td className="py-2 pr-3">{e.status}</td>
-                  <td className="whitespace-nowrap py-2 text-right"><Button type="button" variant="ghost" size="icon" aria-label={`Editar ${e.description}`} onClick={() => setOneOffForm({ id: e.id, costType: e.costType || "variavel", date: ((e.cardId ? e.purchaseDate : null) || e.dueDate || "").slice(0, 10), description: e.description || "", category: e.category || "", costClass: e.costClass, value: String(value(e)), status: e.status, paymentMethod: e.paymentMethod || "", fundingSource: e.fundingSource || "Caixa operacional", notes: e.notes || "", installments: "1", paymentDate: e.paymentDateManual ? (e.dueDate || "").slice(0, 10) : "", paymentDateManual: Boolean(e.paymentDateManual) })}><Pencil className="h-4 w-4" /></Button><Button type="button" variant="ghost" size="icon" aria-label={`Excluir ${e.description}`} onClick={() => remove(`/api/finance/one-off/${e.id}`, e.description || "gasto", "")}><Trash2 className="h-4 w-4 text-red-600" /></Button></td>
+                  <td className="whitespace-nowrap py-2 text-right"><Button type="button" variant="ghost" size="icon" aria-label={`Editar ${e.description}`} onClick={() => setOneOffForm({ id: e.id, costType: e.costType || "variavel", date: ((e.cardId ? e.purchaseDate : null) || e.dueDate || "").slice(0, 10), description: e.description || "", category: e.category || "", costClass: e.costClass, value: String(value(e)), status: e.status, paymentMethod: e.paymentMethod || "", fundingSource: e.fundingSource || "Caixa operacional", notes: e.notes || "", installments: "1", paymentDate: e.paymentDateManual ? (e.dueDate || "").slice(0, 10) : "", paymentDateManual: Boolean(e.paymentDateManual) })}><Pencil className="h-4 w-4" /></Button>{e.legacy ? <span title="Importado do financeiro antigo: pode editar, mas não excluir." className="inline-flex h-9 w-9 items-center justify-center"><Trash2 className="h-4 w-4 text-slate-300" /></span> : <Button type="button" variant="ghost" size="icon" aria-label={`Excluir ${e.description}`} onClick={() => deleteOneOffFlow(e, run)}><Trash2 className="h-4 w-4 text-red-600" /></Button>}</td>
                 </tr>
               ))}
             </tbody>

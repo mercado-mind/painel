@@ -37,3 +37,16 @@ test("projetado: realizado + a vencer + vencidos − impostos − custos pagos e
     assert.equal(p.profit, -6092.02);
     assert.equal(p.margin, -14.8);
 });
+
+test("imposto com vigência: mudar a partir de um mês não altera os anteriores", async () => {
+    const { taxRateFor } = await import("../src/services/financeRules");
+    const rates = [{ effectiveMonth: "2000-01-01", rate: 0.06 }, { effectiveMonth: "2026-12-01", rate: 0.08 }];
+    assert.equal(taxRateFor("2026-10", rates), 0.06);
+    assert.equal(taxRateFor("2026-11", rates), 0.06);
+    assert.equal(taxRateFor("2026-12", rates), 0.08);
+    assert.equal(taxRateFor("2027-03", rates), 0.08);
+    assert.equal(taxRateFor("2026-10", [], 0.06), 0.06);
+    const dre = buildDre({ month: "2026-12", regime: "caixa", entries: [{ entryDate: "2026-12-05", amount: 1000, contractModel: null, clientName: null }], expenses: [], taxRate: taxRateFor("2026-12", rates) });
+    assert.equal(dre.taxes, 80);
+    assert.equal(dre.profit, 920);
+});

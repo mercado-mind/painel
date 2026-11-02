@@ -8,7 +8,7 @@ import { isMissingTableError } from "./capacityRules";
 import { ContractsService } from "./contractsService";
 import { addMonths } from "./contractsRules";
 import { expenseCashMonth } from "./financeRules";
-import { CreditCard, Entry, Expense, LoggedEntry, projectedMonth, realizedEntries, FixedCost, asaasReceivables, cardMethod, cardPaymentDate, cardsSummary, installmentPlan, buildDre, cashByMonth, costsSummary, dueDateForMonth, fixedCostActiveIn, monthCosts, mrrKpis, nextMonthRenewalProjection, paymentListMonth, paymentsSummary } from "./financeRules";
+import { CreditCard, Entry, Expense, LoggedEntry, TaxRate, projectedMonth, realizedEntries, taxRateFor, FixedCost, asaasReceivables, cardMethod, cardPaymentDate, cardsSummary, installmentPlan, buildDre, cashByMonth, costsSummary, dueDateForMonth, fixedCostActiveIn, monthCosts, mrrKpis, nextMonthRenewalProjection, paymentListMonth, paymentsSummary } from "./financeRules";
 
 export class FinanceTablesMissingError extends Error {
     constructor() { super("As tabelas do Financeiro ainda não foram criadas neste banco."); }
@@ -30,7 +30,7 @@ async function readAll(table: string, columns: string) {
     return rows;
 }
 
-const EXPENSE_COLUMNS = "id, source, fixed_cost_id, funding_source, reference_month, due_date, paid_at, planned_value, actual_value, status, cost_class, category, description, payment_method, notes, purchase_date, card_id, payment_date_manual, installment_group, installment_number, installment_total, cost_type";
+const EXPENSE_COLUMNS = "id, source, fixed_cost_id, funding_source, reference_month, due_date, paid_at, planned_value, actual_value, status, cost_class, category, description, payment_method, notes, purchase_date, card_id, payment_date_manual, installment_group, installment_number, installment_total, cost_type, legacy_id";
 const CARD_COLUMNS = "id, name, credit_limit, closing_day, due_day, active";
 const FIXED_COLUMNS = "id, legacy_id, description, category, cost_class, monthly_value, payment_method, due_day, start_month, end_month, status, funding_source, notes, card_id, cost_type";
 const CLASSES = ["operacao", "crescimento", "protecao"];
@@ -54,10 +54,19 @@ async function loadCards(): Promise<CreditCard[]> {
     }
     return (data || []).map(toCard);
 }
+/** Alíquotas com vigência (Financeiro › Configurações). Sem a tabela, usa fin_config.tax_rate. */
+async function loadTaxRates(): Promise<Array<TaxRate & { id?: number; changedBy?: string | null; createdAt?: string | null; updatedAt?: string | null }>> {
+    const { data, error } = await supabase.from("fin_tax_rates").select("id, effective_month, rate, changed_by, created_at, updated_at").order("effective_month");
+    if (error) {
+        if (isMissingTableError(error)) return [];
+        throw error;
+    }
+    return (data || []).map((r: any) => ({ id: Number(r.id), effectiveMonth: String(r.effective_month), rate: Number(r.rate), changedBy: r.changed_by, createdAt: r.created_at, updatedAt: r.updated_at }));
+}
 const cardOf = (cards: CreditCard[], method: unknown) => cards.find((c) => cardMethod(c) === String(method || ""));
 const methodsOf = (cards: CreditCard[]) => ["Pix", ...cards.filter((c) => c.active).map(cardMethod)];
 
-function toExpense(row: any): Expense & { id: number; source: string; paymentMethod: string | null; notes: string | null; fixedCostId: number | null; purchaseDate: string | null; cardId: number | null; paymentDateManual: boolean; installmentNumber: number | null; installmentTotal: number | null; costType: string } {
+function toExpense(row: any): Expense & { id: number; source: string; paymentMethod: string | null; notes: string | null; fixedCostId: number | null; purchaseDate: string | null; cardId: number | null; paymentDateManual: boolean; installmentNumber: number | null; installmentTotal: number | null; costType: string; installmentGroup: string | null; legacy: boolean } {
     return {
         id: row.id, source: row.source, fixedCostId: row.fixed_cost_id, referenceMonth: row.reference_month, dueDate: row.due_date, paidAt: row.paid_at,
         plannedValue: row.planned_value === null ? null : Number(row.planned_value), actualValue: row.actual_value === null ? null : Number(row.actual_value),
@@ -67,6 +76,7 @@ function toExpense(row: any): Expense & { id: number; source: string; paymentMet
         purchaseDate: row.purchase_date || null, cardId: row.card_id === null || row.card_id === undefined ? null : Number(row.card_id),
         paymentDateManual: Boolean(row.payment_date_manual), installmentNumber: row.installment_number ?? null, installmentTotal: row.installment_total ?? null,
         costType: row.cost_type || (row.source === "custo_fixo" ? "fixo" : "variavel"),
+        installmentGroup: row.installment_group ?? null, legacy: row.legacy_id !== null && row.legacy_id !== undefined,
     };
 }
 
@@ -208,7 +218,20 @@ export class FinanceService {
      * vencimento da fatura (calculado pelo ciclo do cartão, ou informado à mão) e
      * fica pendente até dar baixa na fatura. Parcelado: uma parcela por fatura.
      */
-    static async saveOneOff(body: any, id?: string) {
+    static async saveOneOff(input: any, id?: string) {
+        let body = input;
+        if (id) {
+            // Edição: o que não veio no corpo fica como estava (não zera categoria, tipo, fonte etc.).
+            const { data: current, error: currentError } = await supabase.from("fin_expenses").select(EXPENSE_COLUMNS).eq("id", id).eq("source", "avulsa").single();
+            if (currentError) throw currentError;
+            const e = toExpense(current);
+            const base = {
+                date: (e.cardId ? e.purchaseDate : null) || e.dueDate, value: e.actualValue ?? e.plannedValue, description: e.description, category: e.category,
+                costClass: e.costClass, costType: e.costType, status: e.status, paymentMethod: e.paymentMethod, fundingSource: e.fundingSource, notes: e.notes,
+                paymentDate: e.paymentDateManual ? e.dueDate : undefined, paymentDateManual: e.paymentDateManual,
+            };
+            body = { ...base, ...Object.fromEntries(Object.entries(input || {}).filter(([, v]) => v !== undefined)) };
+        }
         const date = String(body?.date || "");
         if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { errors: ["Informe a data do gasto."] };
         const value = num(body?.value);
@@ -258,16 +281,26 @@ export class FinanceService {
         return { id: data?.[0]?.id, installments: rows.length, firstPayment: firstDue };
     }
 
-    /** Edita o valor/vencimento de UM lançamento (sem mexer no custo fixo). */
+    /** Edita UM lançamento (sem mexer no custo fixo). Pago também edita: valor, data do pagamento e forma. */
     static async updatePayment(id: string, body: any) {
         const value = num(body?.value);
         if (value === null || value < 0) return { errors: ["Informe o valor."] };
         const due = /^\d{4}-\d{2}-\d{2}$/.test(String(body?.dueDate || "")) ? String(body.dueDate) : undefined;
+        const paidAt = /^\d{4}-\d{2}-\d{2}$/.test(String(body?.paidAt || "")) ? String(body.paidAt) : undefined;
         const { data: row, error: readError } = await supabase.from("fin_expenses").select("status").eq("id", id).single();
         if (readError) throw readError;
         const patch: any = { planned_value: value, manual_override: true, ...(due ? { due_date: due } : {}) };
         if (row?.status !== "pago") patch.actual_value = null;
-        else patch.actual_value = value;
+        else {
+            patch.actual_value = value;
+            if (paidAt) patch.paid_at = paidAt;
+        }
+        if (body?.paymentMethod !== undefined) {
+            const cards = await loadCards();
+            if (!methodsOf(cards).includes(body.paymentMethod)) return { errors: ["Forma de pagamento inválida."] };
+            patch.payment_method = body.paymentMethod;
+            patch.card_id = cardOf(cards, body.paymentMethod)?.id ?? null;
+        }
         const { error } = await supabase.from("fin_expenses").update(patch).eq("id", id);
         if (error) throw error;
         return { id };
@@ -284,11 +317,78 @@ export class FinanceService {
         return { id };
     }
 
-    /** Exclui um gasto avulso. */
-    static async deleteOneOff(id: string) {
-        const { error } = await supabase.from("fin_expenses").delete().eq("id", id).eq("source", "avulsa");
+    /** Exclui um gasto avulso (lançado à mão). Importado do financeiro antigo não exclui. Parcelado: `all` exclui todas as parcelas. */
+    static async deleteOneOff(id: string, all = false) {
+        const { data: row, error: readError } = await supabase.from("fin_expenses").select("id, source, legacy_id, installment_group").eq("id", id).single();
+        if (readError) throw readError;
+        if (row?.source !== "avulsa") return { errors: ["Só gasto avulso pode ser excluído aqui."] };
+        if (row?.legacy_id !== null && row?.legacy_id !== undefined) return { errors: ["Lançamento importado do financeiro antigo: pode editar, mas não excluir."] };
+        const query = all && row?.installment_group
+            ? supabase.from("fin_expenses").delete().eq("installment_group", row.installment_group).eq("source", "avulsa")
+            : supabase.from("fin_expenses").delete().eq("id", id).eq("source", "avulsa");
+        const { data, error } = await query.select("id");
+        if (error) throw error;
+        return { id, deleted: (data || []).length };
+    }
+
+    /** Edita uma entrada (manual ou importada). Cobrança do Asaas não passa por aqui (é sincronizada). */
+    static async updateEntry(id: string, body: any) {
+        const patch: any = {};
+        if (body?.date !== undefined) {
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(String(body.date))) return { errors: ["Informe a data da entrada."] };
+            patch.entry_date = String(body.date);
+        }
+        if (body?.amount !== undefined) {
+            const amount = num(body.amount);
+            if (!amount || amount <= 0) return { errors: ["Informe o valor."] };
+            patch.amount = amount;
+        }
+        if (body?.clientName !== undefined) patch.client_name = String(body.clientName || "").trim() || null;
+        if (body?.contractModel !== undefined) patch.contract_model = body.contractModel === "TCV" ? "TCV" : body.contractModel === "MRR" ? "MRR" : null;
+        if (body?.paymentMethod !== undefined) patch.payment_method = ENTRY_METHODS.includes(body.paymentMethod) ? body.paymentMethod : null;
+        if (body?.notes !== undefined) patch.notes = body.notes || null;
+        const { error } = await supabase.from("fin_entries").update(patch).eq("id", id);
         if (error) throw error;
         return { id };
+    }
+
+    /** Exclui uma entrada lançada à mão (importadas não excluem). */
+    static async deleteEntry(id: string) {
+        const { data: row, error: readError } = await supabase.from("fin_entries").select("id, source").eq("id", id).single();
+        if (readError) throw readError;
+        if (row?.source !== "manual") return { errors: ["Entrada importada: pode editar, mas não excluir."] };
+        const { error } = await supabase.from("fin_entries").delete().eq("id", id).eq("source", "manual");
+        if (error) throw error;
+        return { id };
+    }
+
+    /** Volta um lançamento pago para pendente (desfaz a baixa). */
+    static async unpay(id: string) {
+        const { data: row, error: readError } = await supabase.from("fin_expenses").select("status, actual_value, planned_value").eq("id", id).single();
+        if (readError) throw readError;
+        if (row?.status !== "pago") return { errors: ["Esse lançamento não está pago."] };
+        const { error } = await supabase.from("fin_expenses").update({ status: "pendente", paid_at: null, planned_value: row.actual_value ?? row.planned_value, actual_value: null, manual_override: true }).eq("id", id);
+        if (error) throw error;
+        return { id };
+    }
+
+    /** Configurações: alíquotas com vigência. */
+    static async settings() {
+        const rates = await loadTaxRates();
+        const month = new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0, 7);
+        return { currentTaxRate: taxRateFor(month, rates), month, taxRates: rates.slice().reverse() };
+    }
+
+    /** Muda a alíquota a partir de um mês (meses anteriores continuam com a alíquota deles). */
+    static async saveTaxRate(body: any, user: string | null) {
+        const pct = num(body?.ratePct);
+        if (pct === null || pct < 0 || pct >= 100) return { errors: ["Informe a alíquota em % (ex.: 6)."] };
+        const month = String(body?.effectiveMonth || "");
+        if (!/^\d{4}-\d{2}$/.test(month)) return { errors: ["Informe o mês a partir do qual vale."] };
+        const row = { effective_month: `${month}-01`, rate: Math.round(pct * 100) / 10000, changed_by: user, updated_at: new Date().toISOString() };
+        const { error } = await supabase.from("fin_tax_rates").upsert(row, { onConflict: "effective_month" });
+        if (error) throw error;
+        return { effectiveMonth: month, rate: row.rate };
     }
 
     /** Entrada manual, opcionalmente ligada a uma cobrança (fatura) do Asaas ou a um contrato. */
@@ -433,7 +533,7 @@ export class FinanceService {
         const regime = "caixa" as const; // Pedro: só caixa
         await this.autoSyncAsaas();
         const [entryRows, expenseRows, config, contracts, asaasRows, linkedRows, legacy] = await Promise.all([
-            readAll("fin_entries", "id, entry_date, amount, contract_model, client_name, legacy_contract_id, payment_method, source, contract_receipt_id"),
+            readAll("fin_entries", "id, entry_date, amount, contract_model, client_name, legacy_contract_id, payment_method, source, contract_receipt_id, notes"),
             readAll("fin_expenses", EXPENSE_COLUMNS),
             supabase.from("fin_config").select("key, value"),
             ContractsService.loadContracts(),
@@ -446,12 +546,16 @@ export class FinanceService {
             .select("id, payer_id, due_date, paid_at, amount, status, description").in("status", ["recebido", "confirmado"]);
         if (receivedError) throw receivedError;
         if (config.error) throw config.error;
-        const taxRate = Number((config.data || []).find((row: any) => row.key === "tax_rate")?.value ?? 0.06);
+        const defaultTax = Number((config.data || []).find((row: any) => row.key === "tax_rate")?.value ?? 0.06);
+        const taxRates = await loadTaxRates();
+        const taxOf = (m: string) => taxRateFor(m, taxRates, defaultTax);
+        const taxRate = taxOf(month);
         const monthsByLegacy = new Map((legacy.data || []).map((row: any) => [Number(row.legacy_id), Number(row.months || 0)]));
         const logged: LoggedEntry[] = entryRows.map((row) => ({
             entryDate: String(row.entry_date), amount: Number(row.amount), contractModel: row.contract_model, clientName: row.client_name,
             months: row.legacy_contract_id ? monthsByLegacy.get(Number(row.legacy_contract_id)) ?? null : null,
             source: row.source, receiptId: row.contract_receipt_id === null || row.contract_receipt_id === undefined ? null : Number(row.contract_receipt_id), method: row.payment_method,
+            id: Number(row.id), notes: row.notes ?? null,
         }));
         const expenses: Expense[] = expenseRows.map((row) => ({
             referenceMonth: row.reference_month, dueDate: row.due_date, paidAt: row.paid_at,
@@ -502,7 +606,7 @@ export class FinanceService {
             kpis: {
                 ...kpis, operationalCost: dre.operational, profit: dre.profit, margin: dre.margin,
                 totalCost: costs.total, variableCost: costCards.cashOutflow, variableCategories: costs.variableCategories,
-                receivableThisMonth: openThisMonth, overdue: receivables.overdue,
+                receivableThisMonth: openThisMonth, overdue: receivables.overdue, openCostsThisMonth: pendingCosts,
                 receivedThisMonth: realizedGross, receivedPctOfMrr: kpis.mrr > 0 ? Math.round((realizedGross / kpis.mrr) * 1000) / 10 : null,
                 renewalNextMonth: nextMonthRenewalProjection(contracts, day, kpis.ticket),
                 cardSpend,
@@ -512,14 +616,16 @@ export class FinanceService {
             openInvoices: asaasOpen.map((r: any) => ({ id: r.id, client: r.client, dueDate: r.dueDate, amount: r.amount, status: r.status })),
             dre: { ...dre, items: dreItems(entries, expenseRows, month) },
             dreByMonth: months.map((m) => {
-                const d = buildDre({ month: m, regime, entries, expenses, taxRate });
+                const d = buildDre({ month: m, regime, entries, expenses, taxRate: taxOf(m) });
                 return { month: m, gross: d.gross, net: d.net, operational: d.operational, profit: d.profit, margin: d.margin };
             }),
             cash: cashByMonth(entries, expenses, months),
-            entriesOfMonth: entries.filter((r) => String(r.entryDate).startsWith(month)).map((r) => ({ date: r.entryDate, client: r.clientName, amount: Number(r.amount), model: r.contractModel, method: r.method || null, manual: r.source === "manual", asaas: r.source === "asaas" })),
+            entriesOfMonth: entries.filter((r) => String(r.entryDate).startsWith(month)).map((r) => ({
+                id: r.id ?? null, date: r.entryDate, client: r.clientName, amount: Number(r.amount), model: r.contractModel, method: r.method || null, notes: r.notes ?? null,
+                manual: r.source === "manual", asaas: r.source === "asaas", source: r.source || null,
+            })),
             expensesOfMonth: expenseRows.filter((r) => String(r.reference_month || "").startsWith(month)).map((r) => ({
-                id: r.id, source: r.source, dueDate: r.due_date, description: r.description, category: r.category, costClass: r.cost_class, status: r.status,
-                value: Number(r.actual_value ?? r.planned_value ?? 0), paidAt: r.paid_at,
+                ...toExpense(r), value: Number(r.actual_value ?? r.planned_value ?? 0), legacy: r.legacy_id !== null && r.legacy_id !== undefined,
             })),
         };
     }

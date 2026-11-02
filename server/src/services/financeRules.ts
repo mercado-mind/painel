@@ -314,7 +314,7 @@ export function cardsSummary(cards: CreditCard[], expenses: CardExpense[], day: 
 
 // ---------- Realizado × projetado (Pedro, 01/11) ----------
 
-export interface LoggedEntry extends Entry { source?: string | null; receiptId?: number | null; method?: string | null }
+export interface LoggedEntry extends Entry { source?: string | null; receiptId?: number | null; method?: string | null; id?: number | null; notes?: string | null }
 export interface ReceivedCharge { id: number; paidAt: string | null; dueDate?: string | null; amount: number; status: string; client: string | null }
 
 /**
@@ -352,4 +352,15 @@ export function projectedMonth(input: { realizedGross: number; openThisMonth: nu
         margin: gross > 0 ? Math.round((profit / gross) * 1000) / 10 : null,
         receivable: round2(input.openThisMonth + input.overdue),
     };
+}
+
+// ---------- Imposto com vigência ----------
+
+export interface TaxRate { effectiveMonth: string; rate: number }
+
+/** Alíquota do mês: a última com vigência até o mês; sem nenhuma, o padrão. */
+export function taxRateFor(month: string, rates: TaxRate[], fallback = 0.06): number {
+    const valid = rates.filter((r) => monthOf(r.effectiveMonth) && String(monthOf(r.effectiveMonth)) <= month)
+        .sort((a, b) => String(a.effectiveMonth).localeCompare(String(b.effectiveMonth)));
+    return valid.length ? Number(valid[valid.length - 1].rate) : fallback;
 }
