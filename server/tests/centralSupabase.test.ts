@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { comUsuarioCentral, criarFonteSupabase, fonteCentral, ConflitoVersaoError } from "../src/services/centralSupabaseFonte";
-import { aprovarCard, aprovarCoringa, coringaAprovado, listCoringas, ultimaSugestao, cardDetalhe, dayStart, filaAprovacao, historicoCard, limparCacheComentarios, limparCacheFila, resumosCorrecao, thumbDoCard, listCards, moverEtapa, pedirCorrecao, pedirRodada, salvarCaixinha, trocarHorario } from "../src/services/centralMarketingService";
+import { aprovarCard, ultimaSugestao, cardDetalhe, dayStart, filaAprovacao, historicoCard, limparCacheComentarios, limparCacheFila, resumosCorrecao, thumbDoCard, listCards, pedirCorrecao, pedirRodada, salvarCaixinha, trocarHorario } from "../src/services/centralMarketingService";
 import { importar, lerAnexo } from "../src/scripts/centralImportarClickup";
 
 // ---- Supabase simulado (em memória): só o que a fonte e a importação usam ----
@@ -103,8 +103,6 @@ test("central/supabase: correção, histórico, horário e etapa", async () => {
   const p = db.tabelas.central_posts[0];
   assert.equal(p.nome, "@kaue.fontana — 06/11 — Carrossel — Flex (18h)");
   assert.equal(Date.parse(p.due_at), dayStart("2026-11-06") + 18 * 3600_000);
-  await moverEtapa("86abc123", "editor", f);
-  assert.ok(db.tabelas.central_posts[0].tags.includes("editor"));
   limparCacheFila();
   const fila = await filaAprovacao(f, dayStart("2026-11-01") + 12 * 3600_000);
   assert.ok(fila.itens.some((i) => i.id === "86abc123"));
@@ -216,23 +214,3 @@ test("central/ressalvas: auditoria grava o e-mail logado e a autoria continua pa
   assert.equal(db.tabelas.central_auditoria.at(-1).quem, "painel"); // fora de requisição (rotinas): padrão
 });
 
-test("central/ressalvas: aprovar coringa só marca a etiqueta, sem mudar status", async () => {
-  const db = supabaseSimulado(); semear(db);
-  const p = db.tabelas.central_posts[0]; p.tags = ["coringa"];
-  const f = criarFonteSupabase(db, LISTAS);
-  assert.equal(coringaAprovado((await listCoringas(f))[0]), false);
-  await aprovarCoringa("86abc123", f);
-  assert.ok(db.tabelas.central_posts[0].tags.includes("coringa-aprovado"));
-  assert.equal(db.tabelas.central_posts[0].status, "revisão");
-  assert.equal(coringaAprovado((await listCoringas(f))[0]), true);
-});
-
-test("central/ressalvas: recusa aprovar o que não é coringa, usado ou sem mídia/legenda", async () => {
-  for (const [tags, semMidia] of [[["reels"], false], [["coringa", "coringa-usado"], false], [["coringa"], true]] as Array<[string[], boolean]>) {
-    const db = supabaseSimulado(); semear(db);
-    db.tabelas.central_posts[0].tags = tags;
-    if (semMidia) db.tabelas.central_midias.length = 0;
-    await assert.rejects(aprovarCoringa("86abc123", criarFonteSupabase(db, LISTAS)));
-    assert.ok(!db.tabelas.central_posts[0].tags.includes("coringa-aprovado"));
-  }
-});
