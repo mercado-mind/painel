@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
-import { aprovarCard, CENTRAL_LIST_ID, dayStart, editarLegenda, estadoCorrecoes, FIM_LEGENDA, legendaDe, limparCacheConfig, MAX_CARDS_DIRECIONADA, notasDe, pedirRodada, resolverPedido, SISTEMA_LIST_ID, TAG_DIRECIONADA, trocarBlocoLegenda, ultimaRodada, validarLegendaManual } from "../src/services/centralMarketingService";
+import { aprovarCard, CENTRAL_LIST_ID, dayStart, editarLegenda, estadoCorrecoes, FIM_LEGENDA, historicoDe, legendaDe, limparCacheConfig, MAX_CARDS_DIRECIONADA, notasDe, pedirRodada, resolverPedido, SISTEMA_LIST_ID, TAG_DIRECIONADA, trocarBlocoLegenda, ultimaRodada, validarLegendaManual } from "../src/services/centralMarketingService";
 import { criarFonteSupabase } from "../src/services/centralSupabaseFonte";
 
 const NOW = Date.parse("2026-11-02T15:00:00Z");
@@ -148,6 +148,17 @@ test("legenda: troca só o bloco; notas e fontes ficam byte a byte; o status nã
   assert.equal(put[2].status, undefined);
   const com = b.log.find(([m, p]) => m === "POST" && p.endsWith("/comment"))!;
   assert.match(com[2].comment_text, /^Sistema: legenda editada à mão por k@x\.com em 02\/11 12:00\.$/);
+});
+
+test("legenda: a nota da edição não vira pedido nem fecha o pedido aberto", async () => {
+  const sem = banco({ abc123: card("abc123") });
+  await editarLegenda("abc123", NOVA, BASE, "k@x.com", sem.f, NOW);
+  assert.equal(historicoDe((await sem.f("/task/abc123/comment")).comments).pendente, false, "editar não cria pedido");
+  const com = banco({ abc123: card("abc123") }, comPedido("abc123"));
+  await editarLegenda("abc123", NOVA, BASE, "k@x.com", com.f, NOW);
+  const h = historicoDe((await com.f("/task/abc123/comment")).comments);
+  assert.equal(h.pendente, true, "o pedido segue aberto até ele marcar");
+  assert.equal(h.correcoes, 1);
 });
 
 test("legenda: recusa postado, publicando, com ig_media_id, fechado e caixinha", async () => {

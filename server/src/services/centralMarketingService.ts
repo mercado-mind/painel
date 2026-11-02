@@ -419,7 +419,7 @@ export function detalhar(t: any): CardDetalhe {
 
 // ---- Histórico de correções do card (comentários do ClickUp) ----
 // Pedido: "Correção pedida pela Central…" ou comentário do Kaue que não é nosso. Resposta: "Ajuste aplicado…" / "Correção…".
-export const PREFIXOS_NOSSOS = ["Correção", "Ajuste aplicado", "Programado", "Postado", "Publicado", "Calendário reorganizado", "Descartado", "Capa"];
+export const PREFIXOS_NOSSOS = ["Sistema:", "Correção", "Ajuste aplicado", "Programado", "Postado", "Publicado", "Calendário reorganizado", "Descartado", "Capa"];
 export type EventoHistorico = { id: string; data: number; autor: string; tipo: "pedido" | "resposta" | "sistema"; texto: string };
 export function tipoComentario(texto: string): EventoHistorico["tipo"] {
   const t = texto.trim();
