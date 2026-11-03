@@ -930,6 +930,8 @@ export class AuthController {
                 .toLowerCase();
 
             let normalizedRole = rawRole === 'cliente' ? 'cliente' : rawRole === 'admin' ? 'admin' : 'funcionario';
+            // Meta operacional: só vê a aba Meta. Só o admin cria.
+            if (rawRole === 'meta_operacional' && userRoleData.role === 'admin') normalizedRole = 'meta_operacional';
             let linkedOwnerId = (requestBody.linked_owner_id ?? requestBody.linkedOwnerId ?? requestBody.linkedOwner ?? requestBody.owner_id) || null;
 
             // Aluno White Label restrictions

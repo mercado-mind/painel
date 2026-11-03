@@ -8,7 +8,8 @@ import { HelpButton } from "@/components/HelpDialog";
 import { HELP } from "@/lib/sectionHelp";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import { MonthPicker } from "@/components/MonthPicker";
+import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
 
 type Status = "sem_meta" | "batida" | "no_ritmo" | "abaixo" | "ok" | "acima";
@@ -127,6 +128,8 @@ export default function Goals() {
   const query = useQuery<Overview>({ queryKey: ["goals", "overview", month], queryFn: () => apiGet("/api/goals/overview", { month }) as Promise<Overview>, staleTime: 60_000 });
   const d = query.data;
   const { toast } = useToast();
+  const { role } = useAuth();
+  const isAdmin = role === "admin";
   const queryClient = useQueryClient();
   const [refreshing, setRefreshing] = useState(false);
   const refresh = async () => {
@@ -148,7 +151,7 @@ export default function Goals() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-lg font-bold text-slate-900">Meta</h1>
         <div className="flex items-center gap-2">
-          <Input aria-label="Mês" type="month" className="h-9 w-40" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} />
+          <MonthPicker value={month} onChange={setMonth} />
           <Button type="button" variant="outline" size="sm" className="h-9" disabled={refreshing} onClick={refresh}><RefreshCw className={cn("mr-1 h-4 w-4", refreshing && "animate-spin")} />Atualizar</Button>
         </div>
       </div>
@@ -161,7 +164,7 @@ export default function Goals() {
           {!d.goal && (
             <Card className="border-blue-200 bg-blue-50"><CardContent className="flex flex-wrap items-center justify-between gap-2 p-4 text-sm text-blue-900">
               <span>Ainda não há meta para {monthTitle(d.month)}. Os números abaixo mostram só o realizado.</span>
-              <Button asChild size="sm"><Link to="/configuracoes/meta">Definir a meta do mês</Link></Button>
+              {isAdmin && <Button asChild size="sm"><Link to="/configuracoes/meta">Definir a meta do mês</Link></Button>}
             </CardContent></Card>
           )}
 

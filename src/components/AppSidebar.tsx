@@ -44,7 +44,7 @@ import { Button } from "./ui/button";
 import { OPERATIONAL_MANAGEMENT_TITLE } from "@/lib/operationalManagement";
 import { isActiveAdmin } from "@/lib/routeAccess";
 
-type UserRole = "admin" | "funcionario" | "cliente" | "cliente_saas" | "aluno_white_label" | "cliente_white_label" | null;
+type UserRole = "admin" | "funcionario" | "cliente" | "cliente_saas" | "aluno_white_label" | "cliente_white_label" | "meta_operacional" | null;
 
 const allItems = [
   // Admin Exclusive Items
@@ -64,7 +64,7 @@ const allItems = [
     ],
   },
   // Central (somente admin): uma seção por área.
-  { title: "Meta", url: "/meta/visao-geral", icon: Target, value: "goals", roles: ["admin"] },
+  { title: "Meta", url: "/meta/visao-geral", icon: Target, value: "goals", roles: ["admin", "meta_operacional"] },
   {
     title: "Financeiro",
     url: "/financeiro/central",
