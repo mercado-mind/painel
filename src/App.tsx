@@ -31,6 +31,8 @@ const Finance = lazy(() => import("./pages/Finance"));
 const Marketing = lazy(() => import("./pages/Marketing"));
 const CentralMarketing = lazy(() => import("./pages/CentralMarketing"));
 const Comercial = lazy(() => import("./pages/Comercial"));
+const Goals = lazy(() => import("./pages/Goals"));
+const SettingsCentral = lazy(() => import("./pages/SettingsCentral"));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const ClientePricing = lazy(() => import("./pages/ClientePricing"));
 const ClienteOverview = lazy(() => import("./pages/ClienteOverview"));
@@ -96,10 +98,15 @@ const App = () => (
                 <Route path="/admin-announcements" element={<ProtectedRoute allowedRoles={["admin"]}><AdminAnnouncements /></ProtectedRoute>} />
                 <Route path="/admin-logs" element={<ProtectedRoute allowedRoles={["admin"]}><AdminLogs /></ProtectedRoute>} />
                 <Route path="/gestao-operacional/dashboard" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><OperationalManagement /></ProtectedRoute>} />
-                <Route path="/marketing/central/:view" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><CentralMarketing /></ProtectedRoute>} />
-                <Route path="/marketing/:view" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><Marketing /></ProtectedRoute>} />
-                <Route path="/comercial/:view" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><Comercial /></ProtectedRoute>} />
+                <Route path="/marketing/central/:view" element={<ProtectedRoute section="marketing"><CentralMarketing /></ProtectedRoute>} />
+                <Route path="/marketing/:view" element={<ProtectedRoute section="marketing"><Marketing /></ProtectedRoute>} />
+                <Route path="/comercial/:view" element={<ProtectedRoute section="comercial"><Comercial /></ProtectedRoute>} />
                 <Route path="/comercial" element={<Navigate to="/comercial/visao-geral" replace />} />
+                <Route path="/meta/visao-geral" element={<ProtectedRoute section="meta"><Goals /></ProtectedRoute>} />
+                <Route path="/meta" element={<Navigate to="/meta/visao-geral" replace />} />
+                <Route path="/configuracoes/:view" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><SettingsCentral /></ProtectedRoute>} />
+                <Route path="/configuracoes" element={<Navigate to="/configuracoes/financeiro" replace />} />
+                <Route path="/financeiro/configuracoes" element={<Navigate to="/configuracoes/financeiro" replace />} />
                 <Route path="/financeiro/:view" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><Finance /></ProtectedRoute>} />
                 <Route path="/juridico/:view" element={<ProtectedRoute allowedRoles={["admin"]} adminOnly><Contracts /></ProtectedRoute>} />
                 <Route path="/gestao-operacional/financeiro" element={<Navigate to="/financeiro/dre" replace />} />

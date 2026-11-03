@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { attributeCrmLeads, calculateCpl, createMarketingCache, crmUrl, fetchCrmLeads, normalizeCrmLead, paceCrmRequest, parseMarketingPeriod, UTM_FIELDS, listMarketingLeads, leadCommercialProfile } from "../src/services/marketingLeadsService";
+import { attributeCrmLeads, calculateCpl, createMarketingCache, crmUrl, periodBoundsUtc, fetchCrmLeads, normalizeCrmLead, paceCrmRequest, parseMarketingPeriod, UTM_FIELDS, listMarketingLeads, leadCommercialProfile } from "../src/services/marketingLeadsService";
 import { normalizeMetaFunds, fetchMetaAccountFunds } from "../src/services/marketingFundsService";
 import { brasiliaDateTime } from "../../src/lib/marketingLeadDisplay";
 import { createMarketingGraphClient } from "../src/services/marketingGraphService";
@@ -67,8 +67,8 @@ test("period accepts presets, valid leap days and rejects invalid/future/reverse
 test("uses documented server-side date filters and complete additional fields", () => {
   const params = crmUrl(period, 123).searchParams;
   assert.equal(params.get("complete[additionalFields]"), "true");
-  assert.equal(params.get("filter[createdAtGreaterOrEqual]"), "2026-10-01T00:00:00.000Z");
-  assert.equal(params.get("filter[createdAtLessOrEqual]"), "2026-10-27T23:59:59.999Z");
+  assert.equal(params.get("filter[createdAtGreaterOrEqual]"), "2026-10-01T03:00:00.000Z"); // 01/10 00:00 em Brasília
+  assert.equal(params.get("filter[createdAtLessOrEqual]"), "2026-10-28T02:59:59.999Z"); // 27/10 23:59 em Brasília
   assert.equal(params.get("skip"), "123");
 });
 
@@ -319,4 +319,13 @@ test("financial query returns only minimized account amounts and safe provider e
   const failed = await fetchMetaAccountFunds("fake-secret", undefined, async () => { throw new Error("fake-secret"); });
   assert.equal(failed.complete, false);
   assert.equal(JSON.stringify(failed).includes("fake-secret"), false);
+});
+
+test("período no horário de Brasília: lead das 21h51 do dia 02 entra em 01/11–02/11", () => {
+  const b = periodBoundsUtc({ since: "2026-11-01", until: "2026-11-02" });
+  assert.equal(b.from, "2026-11-01T03:00:00.000Z");
+  assert.equal(b.to, "2026-11-03T02:59:59.999Z");
+  const laerte = "2026-11-03T00:51:31.134Z"; // 02/11 21:51 em Brasília
+  assert.ok(laerte >= b.from && laerte <= b.to);
+  assert.ok(!("2026-11-01T02:30:00.000Z" >= b.from)); // 31/10 23:30 em Brasília fica fora
 });

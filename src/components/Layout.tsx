@@ -4,7 +4,7 @@ import { useAuth, isCliente } from "@/hooks/useAuth";
 import { useLocation, useNavigate } from "react-router-dom";
 import { cn } from "@/lib/utils";
 import { OnboardingQualificationModal } from "./OnboardingQualificationModal";
-import { isAdminAllowedPath } from "@/lib/routeAccess";
+import { ACCESS_ONLY_ROLE, firstSectionHome, hasSection, isAdminAllowedPath, sectionOfPath } from "@/lib/routeAccess";
 
 // Lazy loading components that are only used inside the dashboard
 const AppSidebar = lazy(() => import("./AppSidebar").then(module => ({ default: module.AppSidebar })));
@@ -55,6 +55,15 @@ export function Layout({ children }: { children: React.ReactNode }) {
                     navigate("/admin-dashboard", { replace: true });
                     return;
                 }
+            }
+
+            // 1b. Acesso extra (Marketing, Comercial, Meta) liberado na Gestão de usuários: a página é permitida para este usuário.
+            const section = sectionOfPath(currentPath);
+            if (section && role !== 'admin' && hasSection(role, roleData, section)) return;
+            // Só áreas (sem cargo): fora das áreas liberadas, vai para a primeira delas.
+            if (role === ACCESS_ONLY_ROLE) {
+                if (!isNoSidebarPath) navigate(firstSectionHome(roleData?.extra_access), { replace: true });
+                return;
             }
 
             // 2. White Label Aluno (Gestor) redirection logic
@@ -118,7 +127,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 }
             }
         }
-    }, [loading, role, roleData?.plano, tier, location.pathname, navigate, isNoSidebarPath, isMarketResearchOnly]);
+    }, [loading, role, roleData, tier, location.pathname, navigate, isNoSidebarPath, isMarketResearchOnly]);
 
     if (isNoSidebarPath) {
         return <main>{children}</main>;

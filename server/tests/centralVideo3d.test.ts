@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { andamentoV3d, excluirVideo3d, aprovarCard, aprovarPautaV3d, aprovarVideoV3d, CENTRAL_LIST_ID, corrigirV3d, dayStart, desfazerGravei, descartarPost, detalheVideo3d, editarLegenda, estadoV3d, filaAprovacao, hashPlanoV3d, jaGravei, limparCacheFila, listCards, localDay, montarFila, montarFilaCaixinhas, painelVideos3d, pedirCorrecao, pedirGerarCaixinhas, pedirRodada, pedirVideo3d, secoesV3d, SISTEMA_LIST_ID, tentarDeNovoV3d, textoLivreV3d, toCard, trocarHorario, vouGravar } from "../src/services/centralMarketingService";
 import { criarFonteSupabase } from "../src/services/centralSupabaseFonte";
@@ -285,4 +286,11 @@ test("excluir: não mexe no que está sendo gerado; o resto vira descarte", asyn
   chamadas.length = 0;
   await excluirVideo3d("abc123", "k", f("v3d-pauta"));
   assert.ok(chamadas.some((x) => x.includes("/tag/descartado")));
+});
+
+test("rotas de escrita do vídeo 3D exigem admin, mesmo com o acesso extra marketing", () => {
+    const rotas = readFileSync(new URL("../src/routes/centralMarketingRoutes.ts", import.meta.url), "utf8");
+    const posts = rotas.split("\n").filter((l) => l.startsWith('router.post("/videos3d'));
+    assert.equal(posts.length, 6);
+    for (const l of posts) assert.ok(l.includes(", soAdmin, acao("), l);
 });

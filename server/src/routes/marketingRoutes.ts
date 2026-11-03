@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
-import { requireAdmin } from "../middlewares/requireAdmin";
+import { requireSection } from "../middlewares/requireAdmin";
 import { attributeCrmLeads, parseMarketingPeriod, listMarketingLeads, type Period } from "../services/marketingLeadsService";
 import { fetchMetaAccountFunds } from "../services/marketingFundsService";
 import { marketingStore } from "../services/marketingStore";
@@ -11,7 +11,7 @@ import { ensureFunds, igAccount } from "../services/marketingFill";
 
 const router = Router();
 router.use(authenticateUser);
-router.use((req, res, next) => requireAdmin(req as AuthenticatedRequest, res, next));
+router.use((req, res, next) => requireSection("marketing")(req as AuthenticatedRequest, res, next)); // admin ou acesso extra "marketing"
 router.use((_req, res, next) => { res.setHeader("Cache-Control", "private, no-store"); next(); });
 const readError = (res: any) => res.status(503).json({ error: "Não foi possível ler os dados de Marketing agora." });
 const syncError = (res: any) => res.status(503).json({ error: "Não foi possível atualizar agora. Os dados já salvos foram preservados." });

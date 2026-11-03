@@ -149,12 +149,22 @@ export function listMarketingLeads(crm: CrmSnapshot, meta: MetaSnapshot, page: n
       crmCpl: calculateCpl(scopedSpend ?? NaN, rows.length, complete && !search && marketplace === "all" && !revenues.length) } };
 }
 
+/**
+ * Limites do período no horário de Brasília (UTC-3), em UTC. "01/11 a 02/11" = 01/11 00:00 até 02/11 23:59:59 de Brasília.
+ * Antes era 00:00–23:59 UTC: leads que chegavam depois das 21h ficavam no dia seguinte.
+ */
+export function periodBoundsUtc(period: Period) {
+  const from = new Date(Date.parse(`${period.since}T00:00:00.000-03:00`)).toISOString();
+  const to = new Date(Date.parse(`${period.until}T23:59:59.999-03:00`)).toISOString();
+  return { from, to };
+}
+
 /** Documented filters: https://docs.datacrazy.io/api-reference/leads/buscar-leads */
 export function crmUrl(period: Period, skip: number, take = 100) {
   const url = new URL("https://api.g1.datacrazy.io/api/v1/leads");
   url.search = new URLSearchParams({ "complete[additionalFields]": "true", take: String(take), skip: String(skip),
-    "filter[createdAtGreaterOrEqual]": `${period.since}T00:00:00.000Z`,
-    "filter[createdAtLessOrEqual]": `${period.until}T23:59:59.999Z` }).toString();
+    "filter[createdAtGreaterOrEqual]": periodBoundsUtc(period).from,
+    "filter[createdAtLessOrEqual]": periodBoundsUtc(period).to }).toString();
   return url;
 }
 
@@ -194,7 +204,7 @@ export async function fetchCrmLeads(period: Period, key: string, options: {
         const lead = row && typeof row === "object" ? normalizeCrmLead(row) : null;
         if (!lead) { warnings.push("Há registros sem identificador ou data de criação válida."); continue; }
         if (!seen.has(lead.id)) { seen.add(lead.id); newIds++; }
-        const day = lead.createdAt.slice(0, 10);
+        const day = new Date(Date.parse(lead.createdAt) - 3 * 3_600_000).toISOString().slice(0, 10); // dia em Brasília
         if (day < period.since || day > period.until) {
           warnings.push("O CRM retornou registros fora do filtro de criação; eles foram excluídos.");
           continue;
