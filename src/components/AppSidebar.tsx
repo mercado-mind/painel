@@ -42,9 +42,9 @@ import { AccountSwitcher } from "./AccountSwitcher";
 import { useAccountSelection } from "@/hooks/useAccountSelection";
 import { Button } from "./ui/button";
 import { OPERATIONAL_MANAGEMENT_TITLE } from "@/lib/operationalManagement";
-import { isActiveAdmin } from "@/lib/routeAccess";
+import { hasSection, isActiveAdmin, type ExtraSection } from "@/lib/routeAccess";
 
-type UserRole = "admin" | "funcionario" | "cliente" | "cliente_saas" | "aluno_white_label" | "cliente_white_label" | "meta_operacional" | null;
+type UserRole = "admin" | "funcionario" | "cliente" | "cliente_saas" | "aluno_white_label" | "cliente_white_label" | null;
 
 const allItems = [
   // Admin Exclusive Items
@@ -64,7 +64,7 @@ const allItems = [
     ],
   },
   // Central (somente admin): uma seção por área.
-  { title: "Meta", url: "/meta/visao-geral", icon: Target, value: "goals", roles: ["admin", "meta_operacional"] },
+  { title: "Meta", url: "/meta/visao-geral", icon: Target, value: "goals", roles: ["admin"] },
   {
     title: "Financeiro",
     url: "/financeiro/central",
@@ -221,7 +221,7 @@ export function AppSidebar() {
     (activeRole === "cliente" || activeRole === "cliente_saas") &&
     roleData?.plano?.trim().toLowerCase() === "pesquisa de mercado";
 
-  const items = allItems.filter(item => {
+  const baseItems = allItems.filter(item => {
     if (!activeRole || !item.roles.includes(activeRole)) return false;
     // Gestão operacional: só admin ativo.
     if (item.value === "operational_management" && !isActiveAdmin(activeRole, roleData)) return false;
@@ -234,6 +234,18 @@ export function AppSidebar() {
     }
     return true;
   });
+
+  // Acessos extras (Gestão de usuários): Marketing, Comercial e Meta entram depois da última aba do cargo,
+  // mas nunca abaixo de Configurações. O admin já vê tudo na ordem normal.
+  const EXTRA_ITEM: Record<ExtraSection, string> = { marketing: "marketing", comercial: "comercial", meta: "goals" };
+  const extraItems = activeRole && activeRole !== "admin" && !isMarketResearchOnly
+    ? (Object.keys(EXTRA_ITEM) as ExtraSection[])
+      .filter((section) => hasSection(activeRole, roleData, section))
+      .map((section) => allItems.find((item) => item.value === EXTRA_ITEM[section]))
+      .filter((item): item is NonNullable<typeof item> => !!item && !baseItems.includes(item))
+    : [];
+  const settingsAt = baseItems.findIndex((item) => item.title === "Configurações");
+  const items = settingsAt === -1 ? [...baseItems, ...extraItems] : [...baseItems.slice(0, settingsAt), ...extraItems, ...baseItems.slice(settingsAt)];
 
   const isActive = (value: string) => {
     if (value === "admin_dashboard") return location.pathname === "/admin-dashboard";

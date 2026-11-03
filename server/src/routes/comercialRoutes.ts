@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
-import { requireAdmin } from "../middlewares/requireAdmin";
+import { requireSection } from "../middlewares/requireAdmin";
 import { supabase } from "../config/supabase";
 import { parseMarketingPeriod, type Period } from "../services/marketingLeadsService";
 import { assertMarketingDevelopment } from "../services/marketingStore";
@@ -11,7 +11,7 @@ import { DEFAULT_STALL_LIMITS, RESPONSE_TRACKING_SINCE, indexByLead, leadFacts, 
 /** Comercial (somente admin, somente leitura do CRM). */
 const router = Router();
 router.use(authenticateUser);
-router.use((req, res, next) => requireAdmin(req as AuthenticatedRequest, res, next));
+router.use((req, res, next) => requireSection("comercial")(req as AuthenticatedRequest, res, next)); // admin ou acesso extra "comercial"
 router.use((_req, res, next) => { res.setHeader("Cache-Control", "private, no-store"); next(); });
 
 const CAVEATS = [

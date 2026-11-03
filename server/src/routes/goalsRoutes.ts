@@ -1,12 +1,12 @@
 import { Router } from "express";
 import { authenticateUser, AuthenticatedRequest } from "../middlewares/authMiddleware";
-import { requireAdmin, requireGoalsViewer } from "../middlewares/requireAdmin";
+import { requireAdmin, requireSection } from "../middlewares/requireAdmin";
 import { GoalsService, GoalsTablesMissingError } from "../services/goalsService";
 
-/** Aba Meta (admin e meta_operacional, só leitura + Atualizar) e Configurações › Meta (só admin). */
+/** Aba Meta (admin e quem tem o acesso extra "meta": leitura + Atualizar) e Configurações › Meta (só admin). */
 const router = Router();
 router.use(authenticateUser);
-router.use((req, res, next) => requireGoalsViewer(req as AuthenticatedRequest, res, next));
+router.use((req, res, next) => requireSection("meta")(req as AuthenticatedRequest, res, next));
 const adminOnly = (req: any, res: any, next: any) => requireAdmin(req as AuthenticatedRequest, res, next);
 router.use((_req, res, next) => { res.setHeader("Cache-Control", "private, no-store"); next(); });
 
