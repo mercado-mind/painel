@@ -17,7 +17,7 @@ interface Overview {
   month: string; day: string; elapsed: number;
   goal: Record<string, number | null> | null;
   revenue: { realized: number | null; projected: number | null; goal: number | null; superGoal: number | null; missingToGoal: number | null; missingToSuper: number | null; pct: number | null; expected: number | null; status: Status };
-  leads: Metric & { withoutUtm?: number }; cpl: Metric; adSpend: Metric & { lastDay: string | null }; meetings: Metric & { stage: string };
+  leads: Metric & { withoutUtm?: number; crmPeople?: number }; cpl: Metric; adSpend: Metric & { lastDay: string | null }; meetings: Metric & { stage: string };
   noShow: { actual: number; pct: number | null; goalPct: number | null; stage: string; status: Status };
   renewal: {
     count: number; renewedCount: number; dueValue: number; renewedValue: number; openValue: number; rate: number | null; goalPct: number | null; goalValue: number | null; status: Status;
@@ -169,7 +169,7 @@ export default function Goals() {
 
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             <GoalCard title="Leads gerados" help="goal.leads" value={int(d.leads.actual)} status={d.leads.status}
-              goalText={d.leads.goal !== null ? `Meta: ${int(d.leads.goal)} · ${pctTxt(d.leads.pct)}` : null} progress={d.leads.pct} sub={[paceText(d.leads, int), d.leads.withoutUtm ? `${int(d.leads.withoutUtm)} sem UTM (quiz não concluído) não contam` : null].filter(Boolean).join(" · ") || undefined} />
+              goalText={d.leads.goal !== null ? `Meta: ${int(d.leads.goal)} · ${pctTxt(d.leads.pct)}` : null} progress={d.leads.pct} sub={[paceText(d.leads, int), d.leads.crmPeople !== undefined ? `No CRM: ${int(d.leads.crmPeople)} pessoas novas com UTM${d.leads.withoutUtm ? ` (+${int(d.leads.withoutUtm)} sem UTM, quiz não concluído)` : ""}` : null].filter(Boolean).join(" · ") || undefined} />
             <GoalCard title="Custo por lead" help="goal.cpl" value={brl(d.cpl.actual)} status={d.cpl.status} tone="down"
               goalText={d.cpl.goal !== null ? `Máximo: ${brl(d.cpl.goal)}` : null} progress={d.cpl.pct} />
             <GoalCard title="Investimento em tráfego" help="goal.spend" value={brl(d.adSpend.actual)} status={d.adSpend.status}
