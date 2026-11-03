@@ -15,7 +15,7 @@ export const OPERATIONAL_BONUS = {
         { maxPct: 10, value: 200 }, // grupo também até 10%: R$ 150 + R$ 50
         { maxPct: 15, value: 150 },
     ],
-    groupAboveValue: 75, // grupo acima de 15%: metade
+    groupAboveValue: 0, // grupo acima de 15%: sem bônus (só existem as duas faixas)
 };
 export const REVENUE_BONUS = { goal: 200, superGoal: 350, extras: "1 dia de folga para a melhor entrega + churrasco" };
 export const RENEWAL_BONUS = { perPerson: 100 };
@@ -147,7 +147,7 @@ function countOf(tasks: TaskForDelay[]): DelayCount {
 export function groupBand(pct: number | null): { label: string; value: number } {
     if (pct === null) return { label: "Sem tarefas avaliadas", value: 0 };
     for (const b of OPERATIONAL_BONUS.groupBands) if (pct <= b.maxPct) return { label: `Grupo até ${b.maxPct}%`, value: b.value };
-    return { label: `Grupo acima de ${OPERATIONAL_BONUS.groupBands[OPERATIONAL_BONUS.groupBands.length - 1].maxPct}%`, value: OPERATIONAL_BONUS.groupAboveValue };
+    return { label: `Grupo acima de ${OPERATIONAL_BONUS.groupBands[OPERATIONAL_BONUS.groupBands.length - 1].maxPct}%: sem bônus`, value: OPERATIONAL_BONUS.groupAboveValue };
 }
 
 export interface TeamMember { id: string; name: string; email: string | null }
