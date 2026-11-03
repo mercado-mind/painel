@@ -88,11 +88,13 @@ test("acessos extras: Marketing, Comercial e Meta somam ao cargo (front e API)",
     assert.deepEqual(cleanExtraAccess("meta"), []);
 });
 
-test("rotas de metas: configurações só para admin", () => {
+test("rotas de metas: configurações, time e Aprovar Tarefas só para admin", () => {
     const src = readFileSync(new URL("../src/routes/goalsRoutes.ts", import.meta.url), "utf8");
-    for (const route of ['router.get("/settings", adminOnly', 'router.put("/settings/month/:month", adminOnly', 'router.delete("/settings/month/:month", adminOnly', 'router.put("/settings/stages", adminOnly'])
+    for (const route of ['router.get("/settings", adminOnly', 'router.put("/settings/month/:month", adminOnly', 'router.delete("/settings/month/:month", adminOnly', 'router.put("/settings/stages", adminOnly',
+        'router.get("/settings/team", adminOnly', 'router.put("/settings/team", adminOnly', 'router.get("/due-changes", adminOnly', 'router.post("/due-changes/:id/decision", adminOnly'])
         assert.ok(src.includes(route), route);
-    assert.ok(src.includes('requireSection("meta")'));
+    assert.ok(src.includes("canSeeGoals((req as AuthenticatedRequest).user)"));
+    assert.ok(src.includes("goalsViewOf(req.user)"));
 });
 
 test("cargo e acessos como caixas: cargo exclusivo, sem cargo = só áreas", async () => {
@@ -110,4 +112,26 @@ test("cargo e acessos como caixas: cargo exclusivo, sem cargo = só áreas", asy
     assert.ok("error" in toggleAccess({ role: "admin", extra_access: [] }, "meta"));
     assert.equal(firstSectionHome(["comercial", "meta"]), "/comercial/visao-geral");
     assert.equal(firstSectionHome(["meta"]), "/meta/visao-geral");
+});
+
+test("aba Meta: admin, funcionário e quem tem Meta, Marketing ou Comercial; cliente e inativo não", async () => {
+    const { canSeeGoals } = await import("../../src/lib/routeAccess");
+    assert.equal(canSeeGoals("admin", { is_active: true }), true);
+    assert.equal(canSeeGoals("funcionario", { is_active: true, extra_access: [] }), true);
+    assert.equal(canSeeGoals("acessos", { is_active: true, extra_access: ["marketing"] }), true);
+    assert.equal(canSeeGoals("acessos", { is_active: true, extra_access: ["comercial"] }), true);
+    assert.equal(canSeeGoals("cliente", { is_active: true, extra_access: [] }), false);
+    assert.equal(canSeeGoals("funcionario", { is_active: false }), false);
+});
+
+test("servidor: cada um recebe só os blocos dele na aba Meta", async () => {
+    const { canSeeGoals, goalsViewOf } = await import("../src/middlewares/requireAdmin");
+    const func = { id: "1", email: "Vitor@x.com", role: "funcionario", isActive: true, extraAccess: [] as string[] };
+    assert.equal(canSeeGoals(func), true);
+    assert.deepEqual(goalsViewOf(func), { isAdmin: false, email: "vitor@x.com", finance: true, operational: true, marketing: false, comercial: false });
+    const mkt = { id: "2", role: "acessos", isActive: true, extraAccess: ["marketing"] };
+    assert.deepEqual({ ...goalsViewOf(mkt), email: undefined }, { isAdmin: false, email: undefined, finance: true, operational: false, marketing: true, comercial: false });
+    assert.equal(canSeeGoals({ id: "3", role: "cliente", isActive: true, extraAccess: [] }), false);
+    const admin = goalsViewOf({ id: "4", role: "admin", isActive: true, extraAccess: [] });
+    assert.equal(admin.operational && admin.marketing && admin.comercial, true);
 });

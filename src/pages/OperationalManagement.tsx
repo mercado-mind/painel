@@ -16,6 +16,7 @@ import { OPERATIONAL_MANAGEMENT_TITLE } from "@/lib/operationalManagement";
 import { groupOutOfScope, type OutOfScopeTask } from "@/lib/outOfScope";
 import { HelpDialog } from "@/components/HelpDialog";
 import { RobotSettingsView } from "@/components/operational/RobotSettingsView";
+import { DueDateApprovalsView } from "@/components/operational/DueDateApprovalsView";
 import { DASHBOARD_HELP, EXTRA_LISTS_HELP, SETTINGS_HELP, type HelpSection } from "@/lib/operationalManagementHelp";
 import { CompletionsChartCard, type CompletionsData } from "@/components/operational/CompletionsChartCard";
 import {
@@ -783,11 +784,12 @@ function CapacitySettingsView() {
 export default function OperationalManagement() {
   const location = useLocation();
   const isSettings = location.pathname.endsWith("/configuracoes");
+  const isApprovals = location.pathname.endsWith("/aprovar-tarefas");
   const settingsTab = new URLSearchParams(location.search).get("aba") === "robo" ? "robo" : "capacidade";
   return (
     <div className="flex min-h-screen w-full flex-col bg-slate-50">
       <header className="sticky top-0 z-10 flex h-16 items-center border-b bg-white px-6">
-        <h1 className="text-lg font-bold text-slate-900">{OPERATIONAL_MANAGEMENT_TITLE} · {isSettings ? "Configurações" : "Dashboard"}</h1>
+        <h1 className="text-lg font-bold text-slate-900">{OPERATIONAL_MANAGEMENT_TITLE} · {isSettings ? "Configurações" : isApprovals ? "Aprovar Tarefas" : "Dashboard"}</h1>
       </header>
       <div className="mx-auto w-full max-w-[1500px] space-y-6 p-4 sm:p-6 lg:p-8">
         {isSettings && (
@@ -797,7 +799,7 @@ export default function OperationalManagement() {
             ))}
           </div>
         )}
-        {isSettings ? (settingsTab === "robo" ? <RobotSettingsView /> : <CapacitySettingsView />) : <CapacityDashboardView />}
+        {isSettings ? (settingsTab === "robo" ? <RobotSettingsView /> : <CapacitySettingsView />) : isApprovals ? <DueDateApprovalsView /> : <CapacityDashboardView />}
       </div>
     </div>
   );

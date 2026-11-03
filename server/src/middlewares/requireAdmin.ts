@@ -30,6 +30,28 @@ export function requireSection(section: ExtraSection) {
     };
 }
 
+/**
+ * Aba Meta: admin, funcionário ativo ou quem tem Meta, Marketing ou Comercial nos acessos.
+ * O que cada um vê dentro dela está em goalsViewOf (meta financeira para todos).
+ */
+export function canSeeGoals(user: AuthenticatedRequest["user"]): boolean {
+    if (isActiveAdmin(user)) return true;
+    if (user?.isActive !== true) return false;
+    return user.role === "funcionario" || (["meta", "marketing", "comercial"] as const).some((s) => (user.extraAccess || []).includes(s));
+}
+export function goalsViewOf(user: AuthenticatedRequest["user"]) {
+    const admin = isActiveAdmin(user);
+    return {
+        isAdmin: admin,
+        email: user?.email ? String(user.email).toLowerCase() : null,
+        finance: canSeeGoals(user),
+        operational: admin || (user?.isActive === true && user.role === "funcionario"),
+        marketing: hasSection(user, "marketing"),
+        comercial: hasSection(user, "comercial"),
+    };
+}
+export type GoalsView = ReturnType<typeof goalsViewOf>;
+
 export function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     if (!isActiveAdmin(req.user)) return res.status(403).json({ error: "Acesso exclusivo para administradores" });
     return next();

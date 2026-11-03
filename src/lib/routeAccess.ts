@@ -27,6 +27,16 @@ export function hasSection(role: string | null | undefined, roleData: { is_activ
   return !!role && roleData?.is_active !== false && Array.isArray(roleData?.extra_access) && roleData!.extra_access!.includes(section);
 }
 
+/**
+ * Aba Meta: admin, funcionário ativo ou quem tem Meta, Marketing ou Comercial nos acessos.
+ * Dentro dela cada um vê só os blocos dele (o servidor filtra: server/src/middlewares/requireAdmin.ts › goalsViewOf).
+ */
+export function canSeeGoals(role: string | null | undefined, roleData: { is_active?: boolean | null; extra_access?: string[] | null } | null | undefined): boolean {
+  if (isActiveAdmin(role, roleData)) return true;
+  if (!role || roleData?.is_active === false) return false;
+  return role === "funcionario" || (["meta", "marketing", "comercial"] as const).some((s) => hasSection(role, roleData, s));
+}
+
 export function isAdminAllowedPath(path: string): boolean {
   return ADMIN_ALLOWED_PATHS.includes(path) || ADMIN_ALLOWED_PREFIXES.some((prefix) => path.startsWith(prefix));
 }
